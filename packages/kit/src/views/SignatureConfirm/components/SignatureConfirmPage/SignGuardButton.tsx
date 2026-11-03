@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { Icon, Page, SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IButtonProps, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+
+import { SignGuardRing } from './SignGuardRing';
+
+import type { ISignGuardRingState } from './SignGuardRing';
+import type { LayoutChangeEvent } from 'react-native';
 
 // "Checked" stays this long after SignGuard finds nothing, then the button reads as the action.
 const CHECKED_MS = 400;
@@ -26,6 +31,14 @@ const LOOK: Record<
   ready: { bg: '$bgPrimary', color: '$textInverse' },
   sending: { bg: '$bgPrimary', color: '$textInverse' },
   blocked: { bg: '$bgDisabled', color: '$textSubdued', disabled: true },
+};
+
+const RING: Record<ISignGuardButtonState, ISignGuardRingState> = {
+  checking: 'running',
+  checked: 'sealed',
+  ready: 'released',
+  sending: 'released',
+  blocked: 'released',
 };
 
 const MARK: Partial<
@@ -55,17 +68,19 @@ function useSignGuardState({
   isBlocked: boolean;
 }): ISignGuardButtonState {
   const [isShowingChecked, setIsShowingChecked] = useState(false);
-  const wasChecking = useRef(isChecking);
+  const [wasChecking, setWasChecking] = useState(isChecking);
+  // Checked lands in the very render the check ends, so the action never shows in between (the ring reads it to seal).
+  if (wasChecking !== isChecking) {
+    setWasChecking(isChecking);
+    setIsShowingChecked(wasChecking && !isChecking && isNothingFound);
+  }
   useEffect(() => {
-    const finished = wasChecking.current && !isChecking;
-    wasChecking.current = isChecking;
-    if (!finished || !isNothingFound) {
+    if (!isShowingChecked) {
       return undefined;
     }
-    setIsShowingChecked(true);
     const timer = setTimeout(() => setIsShowingChecked(false), CHECKED_MS);
     return () => clearTimeout(timer);
-  }, [isChecking, isNothingFound]);
+  }, [isShowingChecked]);
 
   if (isSending) {
     return 'sending';
@@ -90,7 +105,11 @@ export function useSignGuardButton({
   isNothingFound: boolean;
   isSending: boolean;
   isBlocked: boolean;
-}): { buttonProps: IButtonProps; content: ReactNode } {
+}): {
+  buttonProps: IButtonProps;
+  content: ReactNode;
+  ringState: ISignGuardRingState;
+} {
   const intl = useIntl();
   const state = useSignGuardState(status);
   const look = LOOK[state];
@@ -133,5 +152,38 @@ export function useSignGuardButton({
         </SizableText>
       </XStack>
     ),
+    ringState: RING[state],
   };
+}
+
+type ISignGuardConfirmButtonProps = Parameters<typeof useSignGuardButton>[0] &
+  Pick<ComponentProps<typeof Page.ConfirmButton>, 'onConfirm'>;
+
+export function SignGuardConfirmButton({
+  onConfirm,
+  ...status
+}: ISignGuardConfirmButtonProps) {
+  const { buttonProps, content, ringState } = useSignGuardButton(status);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setSize((current) =>
+      current.width === width && current.height === height
+        ? current
+        : { width, height },
+    );
+  };
+  return (
+    // The ring is drawn just outside the button, so both sit in one box the size of the button.
+    <YStack $md={{ flexGrow: 1, flexBasis: 0 }} onLayout={handleLayout}>
+      <Page.ConfirmButton onConfirm={onConfirm} stacked {...buttonProps}>
+        {content}
+      </Page.ConfirmButton>
+      <SignGuardRing
+        width={size.width}
+        height={size.height}
+        state={ringState}
+      />
+    </YStack>
+  );
 }

@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 
+import { useEffect } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
 import { useSignGuardButton } from './SignGuardButton';
@@ -55,6 +57,29 @@ describe('useSignGuardButton', () => {
       jest.advanceTimersByTime(400);
     });
     expect(result.current.buttonProps['aria-label']).toBe('Confirm');
+  });
+
+  it('goes from Checking straight to Checked, so the ring seals instead of fading', () => {
+    // Only what is committed reaches the ring.
+    const committed: string[] = [];
+    const { rerender } = renderHook(
+      (props: IStatus) => {
+        const result = useSignGuardButton(props);
+        const entry = `${String(result.buttonProps['aria-label'])}|${
+          result.ringState
+        }`;
+        useEffect(() => {
+          committed.push(entry);
+        }, [entry]);
+        return result;
+      },
+      { initialProps: { ...READY, isChecking: true } },
+    );
+    rerender({ ...READY, isNothingFound: true });
+    expect(committed).toEqual([
+      'global_checking|running',
+      'security_check_checked__title|sealed',
+    ]);
   });
 
   it('goes straight to the action when the check had other findings', () => {

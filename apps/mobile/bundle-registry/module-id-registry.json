@@ -26524,6 +26524,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmLoading/SignatureConfirmLoading.tsx": 21574,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmLoading/index.tsx": 18766,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardButton.tsx": 4102,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardRing.native.tsx": 12517,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody.tsx": 2565,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/index.tsx": 2177,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmProvider/SignatureConfirmProviderMirror.tsx": 1276,

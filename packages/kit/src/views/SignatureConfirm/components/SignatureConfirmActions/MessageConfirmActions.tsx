@@ -30,7 +30,7 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { useSignGuardButton } from '../SignatureConfirmPage/SignGuardButton';
+import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 
 import type {
   ISecurityCheckConfirmation,
@@ -321,13 +321,6 @@ function MessageConfirmActions(props: IProps) {
 
   // A risk to accept keeps today's buttons for now.
   const isGuardButton = Boolean(isNewLayout) && !showTakeRiskAlert;
-  const guardButton = useSignGuardButton({
-    label: intl.formatMessage({ id: ETranslations.dapp_connect_confirm }),
-    isChecking: isSecurityCheckPending,
-    isNothingFound: securityCheckStatus === 'success',
-    isSending: isLoading,
-    isBlocked: false,
-  });
 
   return (
     <Page.Footer
@@ -346,12 +339,16 @@ function MessageConfirmActions(props: IProps) {
         onCancel={isGuardButton ? undefined : handleOnCancel}
         confirmButton={
           isGuardButton ? (
-            <Page.ConfirmButton
+            <SignGuardConfirmButton
+              label={intl.formatMessage({
+                id: ETranslations.dapp_connect_confirm,
+              })}
+              isChecking={isSecurityCheckPending}
+              isNothingFound={securityCheckStatus === 'success'}
+              isSending={isLoading}
+              isBlocked={false}
               onConfirm={(close) => handleSignMessage(close)}
-              {...guardButton.buttonProps}
-            >
-              {guardButton.content}
-            </Page.ConfirmButton>
+            />
           ) : undefined
         }
         confirmButtonProps={

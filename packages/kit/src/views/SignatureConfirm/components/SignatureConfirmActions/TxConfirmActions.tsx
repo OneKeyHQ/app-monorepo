@@ -93,7 +93,7 @@ import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
-import { useSignGuardButton } from '../SignatureConfirmPage/SignGuardButton';
+import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import TxFeeInfo from '../TxFee';
 
 import type {
@@ -1290,13 +1290,6 @@ function TxConfirmActions(props: IProps) {
   // A risk to accept, a queue to step through and a review-only page keep today's buttons for now.
   const isGuardButton =
     Boolean(isNewLayout) && !showTakeRiskAlert && !isQueueMode && !readOnly;
-  const guardButton = useSignGuardButton({
-    label: confirmText,
-    isChecking: isSecurityCheckPending || isConfirmInitializing,
-    isNothingFound: securityCheckStatus === 'success',
-    isSending: Boolean(sendTxStatus.isSubmitting),
-    isBlocked: isSubmitDisabled,
-  });
 
   return (
     <Page.Footer
@@ -1311,12 +1304,14 @@ function TxConfirmActions(props: IProps) {
         // signing again).
         confirmButton={
           isGuardButton ? (
-            <Page.ConfirmButton
+            <SignGuardConfirmButton
+              label={confirmText}
+              isChecking={isSecurityCheckPending || isConfirmInitializing}
+              isNothingFound={securityCheckStatus === 'success'}
+              isSending={Boolean(sendTxStatus.isSubmitting)}
+              isBlocked={isSubmitDisabled}
               onConfirm={handleOnConfirm}
-              {...guardButton.buttonProps}
-            >
-              {guardButton.content}
-            </Page.ConfirmButton>
+            />
           ) : undefined
         }
         confirmButtonProps={
