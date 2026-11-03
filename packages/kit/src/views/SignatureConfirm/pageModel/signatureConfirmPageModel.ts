@@ -1,0 +1,624 @@
+import BigNumber from 'bignumber.js';
+
+import {
+  EParseTxComponentRole,
+  EParseTxComponentType,
+  ETransferDirection,
+} from '@onekeyhq/shared/types/signatureConfirm';
+import type {
+  IDisplayComponent,
+  IDisplayComponentAddress,
+  IDisplayComponentApprove,
+  IDisplayComponentDateTime,
+  IDisplayComponentInternalAssets,
+  IDisplayComponentNFT,
+  IDisplayComponentToken,
+  ISignatureConfirmDisplay,
+} from '@onekeyhq/shared/types/signatureConfirm';
+
+export type ISignatureConfirmPageKind = 'transaction' | 'message';
+
+export type ISignatureConfirmPageTitleKey =
+  | 'send'
+  | 'swap'
+  | 'stake'
+  | 'approval'
+  | 'revoke'
+  | 'order'
+  | 'deployContract'
+  | 'multisigSignature'
+  | 'submitMultisigTransaction'
+  | 'transferOwnership'
+  | 'contractInteraction'
+  | 'signMessage'
+  | 'signatureRequest';
+
+export type ISignatureConfirmPageTitle =
+  | { source: 'client'; key: ISignatureConfirmPageTitleKey }
+  | { source: 'server'; text: string };
+
+export type ISignatureConfirmPageAsset =
+  | IDisplayComponentToken
+  | IDisplayComponentNFT
+  | IDisplayComponentInternalAssets;
+
+export type ISignatureConfirmPageTag = {
+  text: string;
+  tone: 'risk' | 'neutral';
+};
+
+export type ISignatureConfirmPageHero =
+  | { kind: 'asset'; asset: ISignatureConfirmPageAsset }
+  | {
+      kind: 'orderSide';
+      side: 'sell' | 'buyAtLeast';
+      asset: ISignatureConfirmPageAsset;
+    }
+  | { kind: 'approval'; approval: IDisplayComponentApprove }
+  | { kind: 'approvalNft'; asset: IDisplayComponentNFT }
+  | { kind: 'collection'; name: string; revoke: boolean }
+  | { kind: 'revoked'; asset: ISignatureConfirmPageAsset }
+  | {
+      kind: 'account';
+      role: 'multisig' | 'newOwner';
+      address: string;
+      tags: ISignatureConfirmPageTag[];
+    }
+  | { kind: 'text'; value: string }
+  | { kind: 'message' }
+  | { kind: 'unreadable' };
+
+export type ISignatureConfirmPageAddressRole =
+  | 'recipient'
+  | 'spender'
+  | 'revokeFrom'
+  | 'contract'
+  | 'counterparty';
+
+export type ISignatureConfirmPageTimeRole =
+  | 'signatureDeadline'
+  | 'approvalExpiry'
+  | 'orderExpiry'
+  | 'other';
+
+export type ISignatureConfirmPageRow =
+  | { kind: 'network'; networkId: string }
+  | { kind: 'fee' }
+  | { kind: 'rent'; asset: ISignatureConfirmPageAsset }
+  | { kind: 'from' }
+  | {
+      kind: 'address';
+      role: ISignatureConfirmPageAddressRole;
+      // The server's label; empty for an address the app adds itself.
+      label: string;
+      address: string;
+      tags: ISignatureConfirmPageTag[];
+    }
+  | {
+      kind: 'time';
+      role: ISignatureConfirmPageTimeRole;
+      label: string;
+      value: number;
+      format: string;
+    }
+  | { kind: 'tokenId'; value: string }
+  | { kind: 'operation'; label: string; value: string }
+  | { kind: 'data' }
+  | { kind: 'message' };
+
+export type ISignatureConfirmPageRecipient = {
+  label: string;
+  address: string;
+  tags: ISignatureConfirmPageTag[];
+  asset?: ISignatureConfirmPageAsset;
+};
+
+export type ISignatureConfirmPageModel = {
+  title: ISignatureConfirmPageTitle;
+  hero: ISignatureConfirmPageHero[];
+  rows: ISignatureConfirmPageRow[];
+  // A bulk send's addresses, each with what it gets.
+  recipients: ISignatureConfirmPageRecipient[];
+  // Show more.
+  more: ISignatureConfirmPageRow[];
+};
+
+export type ISignatureConfirmPageInput = {
+  kind: ISignatureConfirmPageKind;
+  display: ISignatureConfirmDisplay | null | undefined;
+  // The server's type for the request: send, swap, approveToken, permit, order, …; unknown when it can't name the call.
+  parseType?: string;
+  isLocalParsed?: boolean;
+  networkId: string;
+  accountAddress: string;
+  // The site that sent the request; none for the wallet's own sends and revokes.
+  origin?: string;
+  // Transaction only: the address it calls (encodedTx.to).
+  toAddress?: string;
+  // Message only.
+  typedData?: {
+    domain?: { verifyingContract?: string };
+    message?: unknown;
+  };
+  messageFormat?: 'text' | 'hex' | 'typedData';
+  // A wallet send that opens the recipient's token account: the rent the wallet worked out, in the network's coin.
+  accountRent?: string;
+};
+
+const TRANSACTION_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
+  send: 'send',
+  batchTransfer: 'send',
+  swap: 'swap',
+  stake: 'stake',
+  approveToken: 'approval',
+  revokeApproval: 'revoke',
+  deployContract: 'deployContract',
+  pushMultiSignature: 'submitMultisigTransaction',
+  transferOwnership: 'transferOwnership',
+  unknown: 'contractInteraction',
+};
+
+const MESSAGE_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
+  permit: 'approval',
+  order: 'order',
+  multiSignature: 'multisigSignature',
+  unknown: 'signatureRequest',
+};
+
+const COUNTERPARTY_ROLES: Record<
+  string,
+  Exclude<ISignatureConfirmPageAddressRole, 'contract'>
+> = {
+  send: 'recipient',
+  batchTransfer: 'recipient',
+  approveToken: 'spender',
+  permit: 'spender',
+  revokeApproval: 'revokeFrom',
+};
+
+// Address roles the server may send: only the swap's receiver today; the others were agreed with the backend on 11-03.
+const SERVER_ADDRESS_ROLES = new Set([
+  'account',
+  'recipient',
+  'spender',
+  'revokeFrom',
+  'contract',
+  'multisig',
+  'newOwner',
+]);
+
+const SERVER_TIME_ROLES = new Set<string>([
+  'signatureDeadline',
+  'approvalExpiry',
+  'orderExpiry',
+]);
+
+// Typed-data fields a parsed time can come from, by name.
+const TIME_FIELDS: Record<string, ISignatureConfirmPageTimeRole> = {
+  sigDeadline: 'signatureDeadline',
+  deadline: 'signatureDeadline',
+  expiration: 'approvalExpiry',
+  validTo: 'orderExpiry',
+  endTime: 'orderExpiry',
+  expiry: 'orderExpiry',
+};
+
+// Where these requests are about the contract itself, their details stay on the page instead of folding.
+const DETAILS_ON_PAGE = new Set([
+  'deployContract',
+  'transferOwnership',
+  'pushMultiSignature',
+  'multiSignature',
+]);
+
+type IAddressPlace =
+  | { place: 'drop' }
+  | { place: 'hero'; role: 'multisig' | 'newOwner' }
+  | {
+      place: 'rows';
+      role: Exclude<ISignatureConfirmPageAddressRole, 'contract'>;
+    }
+  | { place: 'contract' };
+
+function isSameAddress(a: string | undefined, b: string | undefined) {
+  if (!a || !b) {
+    return false;
+  }
+  // Hex addresses differ only in checksum case; base58 and other encodings are case-sensitive.
+  return /^0x[0-9a-f]+$/i.test(a)
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+}
+
+function toTags(
+  component: IDisplayComponentAddress,
+): ISignatureConfirmPageTag[] {
+  return (component.tags ?? [])
+    .filter((tag) => Boolean(tag.value))
+    .map((tag) => ({
+      text: tag.value,
+      tone: tag.displayType === 'critical' ? 'risk' : 'neutral',
+    }));
+}
+
+function getTitle(
+  input: ISignatureConfirmPageInput,
+): ISignatureConfirmPageTitle {
+  const { kind, display, parseType, isLocalParsed } = input;
+  const fallback: ISignatureConfirmPageTitleKey =
+    kind === 'transaction' ? 'contractInteraction' : 'signatureRequest';
+  if (!display) {
+    return {
+      source: 'client',
+      key:
+        kind === 'message' && input.messageFormat === 'text'
+          ? 'signMessage'
+          : fallback,
+    };
+  }
+  // A display the app built itself already carries the title of what it decoded.
+  if (!isLocalParsed && parseType) {
+    const key = (kind === 'transaction' ? TRANSACTION_TITLES : MESSAGE_TITLES)[
+      parseType
+    ];
+    if (key) {
+      return { source: 'client', key };
+    }
+  }
+  return display.title
+    ? { source: 'server', text: display.title }
+    : { source: 'client', key: fallback };
+}
+
+function placeAddress(
+  component: IDisplayComponentAddress,
+  input: ISignatureConfirmPageInput,
+  isAccount: boolean,
+): IAddressPlace {
+  const role = component.role as string | undefined;
+  if (role === EParseTxComponentRole.SwapReceiver) {
+    return isSameAddress(component.address, input.accountAddress)
+      ? { place: 'drop' }
+      : { place: 'rows', role: 'recipient' };
+  }
+  if (role && SERVER_ADDRESS_ROLES.has(role)) {
+    if (role === 'account') return { place: 'drop' };
+    if (role === 'contract') return { place: 'contract' };
+    if (role === 'multisig' || role === 'newOwner') {
+      return { place: 'hero', role };
+    }
+    return {
+      place: 'rows',
+      role: role as Exclude<ISignatureConfirmPageAddressRole, 'contract'>,
+    };
+  }
+  // Without a role, an address is placed by what the app knows: the account signing, the contract called, the request's type.
+  if (isAccount) {
+    return { place: 'drop' };
+  }
+  const { parseType } = input;
+  if (parseType === 'multiSignature' || parseType === 'pushMultiSignature') {
+    return { place: 'hero', role: 'multisig' };
+  }
+  if (parseType === 'transferOwnership') {
+    return { place: 'hero', role: 'newOwner' };
+  }
+  const target =
+    input.kind === 'transaction'
+      ? input.toAddress
+      : input.typedData?.domain?.verifyingContract;
+  // A plain send calls its recipient, so there the address it calls is not a contract.
+  if (parseType !== 'send' && isSameAddress(component.address, target)) {
+    return { place: 'contract' };
+  }
+  return {
+    place: 'rows',
+    role: COUNTERPARTY_ROLES[parseType ?? ''] ?? 'counterparty',
+  };
+}
+
+function findFieldByValue(
+  value: unknown,
+  target: string,
+  key?: string,
+): string | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFieldByValue(item, target, key);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (value && typeof value === 'object') {
+    for (const [childKey, child] of Object.entries(value)) {
+      const found = findFieldByValue(child, target, childKey);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  return key !== undefined && String(value) === target ? key : undefined;
+}
+
+function getTimeRole(
+  component: IDisplayComponentDateTime,
+  input: ISignatureConfirmPageInput,
+): ISignatureConfirmPageTimeRole {
+  const role = (component as { role?: string }).role;
+  if (role && SERVER_TIME_ROLES.has(role)) {
+    return role as ISignatureConfirmPageTimeRole;
+  }
+  // A signature's two times differ only in their labels' wording, so match the value to the field it came from.
+  const field = findFieldByValue(
+    input.typedData?.message,
+    String(component.value),
+  );
+  return (field && TIME_FIELDS[field]) || 'other';
+}
+
+function getAssets(component: IDisplayComponent): ISignatureConfirmPageAsset[] {
+  switch (component.type) {
+    case EParseTxComponentType.Token:
+    case EParseTxComponentType.NFT:
+    case EParseTxComponentType.InternalAssets:
+      return [component];
+    case EParseTxComponentType.Assets:
+    case EParseTxComponentType.Simulation:
+      return component.assets;
+    default:
+      return [];
+  }
+}
+
+function getAmountParsed(asset: ISignatureConfirmPageAsset) {
+  return asset.type === EParseTxComponentType.NFT
+    ? asset.amount
+    : asset.amountParsed;
+}
+
+export function buildSignatureConfirmPageModel(
+  input: ISignatureConfirmPageInput,
+): ISignatureConfirmPageModel {
+  const { kind, display, parseType } = input;
+  const components = display?.components ?? [];
+  const isTransaction = kind === 'transaction';
+  const isDescribedSignature =
+    !isTransaction &&
+    (parseType === 'permit' ||
+      parseType === 'order' ||
+      parseType === 'multiSignature');
+  const hasSimulation = components.some(
+    (component) =>
+      component.type === EParseTxComponentType.Simulation &&
+      component.assets.length > 0,
+  );
+  const isBulkSend = parseType === 'batchTransfer';
+
+  const hero: ISignatureConfirmPageHero[] = [];
+  const counterparts: ISignatureConfirmPageRow[] = [];
+  const recipients: ISignatureConfirmPageRecipient[] = [];
+  const orderTimes: ISignatureConfirmPageRow[] = [];
+  const approvalTimes: ISignatureConfirmPageRow[] = [];
+  const contracts: ISignatureConfirmPageRow[] = [];
+  const details: ISignatureConfirmPageRow[] = [];
+  const nfts: IDisplayComponentNFT[] = [];
+  let accountSeen = false;
+  let pendingRecipientAsset: ISignatureConfirmPageAsset | undefined;
+
+  for (const component of components) {
+    switch (component.type) {
+      case EParseTxComponentType.Simulation:
+        for (const asset of component.assets) {
+          hero.push({ kind: 'asset', asset });
+        }
+        break;
+      case EParseTxComponentType.Approve:
+        hero.push({ kind: 'approval', approval: component });
+        break;
+      case EParseTxComponentType.Token:
+      case EParseTxComponentType.NFT:
+      case EParseTxComponentType.InternalAssets:
+      case EParseTxComponentType.Assets:
+        for (const asset of getAssets(component)) {
+          if (asset.type === EParseTxComponentType.NFT) {
+            nfts.push(asset);
+          }
+          if (parseType === 'revokeApproval') {
+            hero.push({ kind: 'revoked', asset });
+          } else if (
+            parseType === 'approveToken' &&
+            asset.type === EParseTxComponentType.NFT
+          ) {
+            hero.push({ kind: 'approvalNft', asset });
+          } else if (!isTransaction && parseType === 'order') {
+            hero.push({
+              kind: 'orderSide',
+              side:
+                asset.transferDirection === ETransferDirection.In
+                  ? 'buyAtLeast'
+                  : 'sell',
+              asset,
+            });
+          } else if (isBulkSend) {
+            // Each amount of a bulk send comes right before the address it goes to.
+            pendingRecipientAsset = asset;
+          } else if (!hasSimulation) {
+            hero.push({ kind: 'asset', asset });
+          }
+          // With a simulation, a swap's Pay and Receive lines repeat it.
+        }
+        break;
+      case EParseTxComponentType.Address: {
+        const isAccount: boolean =
+          !accountSeen &&
+          isSameAddress(component.address, input.accountAddress);
+        accountSeen = accountSeen || isAccount;
+        const placed = placeAddress(component, input, isAccount);
+        const row = {
+          kind: 'address' as const,
+          label: component.label,
+          address: component.address,
+          tags: toTags(component),
+        };
+        if (placed.place === 'hero') {
+          hero.push({
+            kind: 'account',
+            role: placed.role,
+            address: row.address,
+            tags: row.tags,
+          });
+        } else if (placed.place === 'contract') {
+          contracts.push({ ...row, role: 'contract' });
+        } else if (placed.place === 'rows') {
+          if (isBulkSend && placed.role === 'recipient') {
+            recipients.push({
+              label: row.label,
+              address: row.address,
+              tags: row.tags,
+              asset: pendingRecipientAsset,
+            });
+            pendingRecipientAsset = undefined;
+          } else {
+            counterparts.push({ ...row, role: placed.role });
+          }
+        }
+        break;
+      }
+      case EParseTxComponentType.DateTime: {
+        const role = getTimeRole(component, input);
+        const row: ISignatureConfirmPageRow = {
+          kind: 'time',
+          role,
+          label: component.label,
+          value: component.value,
+          format: component.format,
+        };
+        if (role === 'orderExpiry') orderTimes.push(row);
+        else if (role === 'approvalExpiry') approvalTimes.push(row);
+        else details.push(row);
+        break;
+      }
+      case EParseTxComponentType.Default:
+        if (parseType === 'approveToken' || parseType === 'revokeApproval') {
+          // A whole collection reads as its name only.
+          hero.push({
+            kind: 'collection',
+            name: component.value,
+            revoke: parseType === 'revokeApproval',
+          });
+        } else if (parseType === 'deployContract') {
+          hero.push({ kind: 'text', value: component.value });
+        } else {
+          details.push({
+            kind: 'operation',
+            label: component.label,
+            value: component.value,
+          });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // The wallet opened the recipient's token account, so the coin that pays for it is that rent, not an amount sent.
+  const rents: ISignatureConfirmPageRow[] = [];
+  const rentIndex = input.accountRent
+    ? hero.findIndex(
+        (line) =>
+          line.kind === 'asset' &&
+          line.asset.type === EParseTxComponentType.Token &&
+          Boolean(line.asset.token.info.isNative) &&
+          line.asset.transferDirection === ETransferDirection.Out &&
+          new BigNumber(getAmountParsed(line.asset)).isEqualTo(
+            input.accountRent ?? '',
+          ),
+      )
+    : -1;
+  const rentLine = hero[rentIndex];
+  if (rentLine?.kind === 'asset') {
+    hero.splice(rentIndex, 1);
+    rents.push({ kind: 'rent', asset: rentLine.asset });
+  }
+
+  if (!isTransaction && !isDescribedSignature) {
+    // The server doesn't describe a plain message or other typed data: the app shows the message itself.
+    hero.unshift({ kind: 'message' });
+  } else if (isTransaction && hero.length === 0) {
+    hero.push({ kind: 'unreadable' });
+  }
+
+  // Show more holds the technical details. The wallet's own coin sends and revokes have none worth a look; a few requests
+  // about a contract itself keep them on the page.
+  const isWalletOwn = !input.origin;
+  const singleNft = nfts.length === 1 ? nfts[0] : undefined;
+  if (
+    isTransaction &&
+    contracts.length === 0 &&
+    input.toAddress &&
+    !hero.some(
+      (line) =>
+        line.kind === 'account' && isSameAddress(line.address, input.toAddress),
+    ) &&
+    !counterparts.some(
+      (row) =>
+        row.kind === 'address' && isSameAddress(row.address, input.toAddress),
+    )
+  ) {
+    contracts.push({
+      kind: 'address',
+      role: 'contract',
+      label: '',
+      address: input.toAddress,
+      tags: [],
+    });
+  }
+  let more: ISignatureConfirmPageRow[] = [
+    ...contracts,
+    ...(singleNft?.nft.itemId
+      ? [{ kind: 'tokenId' as const, value: singleNft.nft.itemId }]
+      : []),
+    ...details,
+  ];
+  if (isTransaction) {
+    more.push({ kind: 'data' });
+  } else if (isDescribedSignature) {
+    more.push({ kind: 'message' });
+  }
+  if (
+    isTransaction &&
+    isWalletOwn &&
+    (parseType === 'send' || parseType === 'revokeApproval')
+  ) {
+    // An NFT the wallet sends still names its contract and token ID.
+    more =
+      parseType === 'send' && singleNft
+        ? more.filter((row) => row.kind === 'address' || row.kind === 'tokenId')
+        : [];
+  }
+
+  const rows: ISignatureConfirmPageRow[] = [
+    { kind: 'network', networkId: input.networkId },
+    ...orderTimes,
+    ...(isTransaction ? [{ kind: 'fee' as const }] : []),
+    ...rents,
+    { kind: 'from' },
+    ...counterparts,
+    ...approvalTimes,
+  ];
+  if (DETAILS_ON_PAGE.has(parseType ?? '')) {
+    rows.push(...more);
+    more = [];
+  }
+  if (!isTransaction && !isDescribedSignature && display) {
+    // Other typed data keeps its raw message on the page, under the fields the app shows.
+    rows.push({ kind: 'message' });
+  }
+
+  return {
+    title: getTitle(input),
+    hero,
+    rows,
+    recipients,
+    more,
+  };
+}

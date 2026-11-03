@@ -1,0 +1,1 @@
+{"name":"lightning","about":"T2.7 Lightning · pay an invoice","request":{"path":"parse-transaction","networkId":"lightning--0","accountAddress":"lnaddress-unknown"},"reply":{"code":0,"message":"Success","data":{}}}

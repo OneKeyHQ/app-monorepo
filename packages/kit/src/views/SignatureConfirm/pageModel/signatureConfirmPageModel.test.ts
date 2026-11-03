@@ -1,0 +1,792 @@
+import fs from 'fs';
+import path from 'path';
+
+import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import type {
+  EParseTxComponentRole,
+  IDisplayComponent,
+  ISignatureConfirmDisplay,
+} from '@onekeyhq/shared/types/signatureConfirm';
+
+import { buildSignatureConfirmPageModel } from './signatureConfirmPageModel';
+
+import type {
+  ISignatureConfirmPageAsset,
+  ISignatureConfirmPageHero,
+  ISignatureConfirmPageInput,
+  ISignatureConfirmPageModel,
+  ISignatureConfirmPageRow,
+  ISignatureConfirmPageTag,
+} from './signatureConfirmPageModel';
+
+// Real replies from the test parse API (11-03), with the accounts swapped for well-known test addresses.
+type IFixture = {
+  name: string;
+  about: string;
+  request: {
+    path: 'parse-transaction' | 'parse-signature';
+    networkId: string;
+    accountAddress: string;
+    origin?: string;
+    encodedTx?: { to?: string };
+    data?: unknown;
+  };
+  reply: {
+    data?: {
+      type?: string;
+      display?: ISignatureConfirmDisplay;
+    } | null;
+  };
+};
+
+type IPageSummary = {
+  title: string;
+  hero: string[];
+  rows: string[];
+  recipients?: string[];
+  more: string[];
+};
+
+const FIXTURE_DIR = path.join(__dirname, '__fixtures__');
+const fixtures: IFixture[] = fs
+  .readdirSync(FIXTURE_DIR)
+  .filter((file) => file.endsWith('.json'))
+  .map(
+    (file) =>
+      JSON.parse(
+        fs.readFileSync(path.join(FIXTURE_DIR, file), 'utf8'),
+      ) as IFixture,
+  );
+
+function toInput(fixture: IFixture): ISignatureConfirmPageInput {
+  const { request, reply } = fixture;
+  const isMessage = request.path === 'parse-signature';
+  const typedData =
+    isMessage && request.data && typeof request.data === 'object'
+      ? (request.data as ISignatureConfirmPageInput['typedData'])
+      : undefined;
+  let messageFormat: ISignatureConfirmPageInput['messageFormat'];
+  if (isMessage) {
+    if (typedData) messageFormat = 'typedData';
+    else messageFormat = String(request.data).startsWith('0x') ? 'hex' : 'text';
+  }
+  return {
+    kind: isMessage ? 'message' : 'transaction',
+    display: reply.data?.display,
+    parseType: reply.data?.type,
+    networkId: request.networkId,
+    accountAddress: request.accountAddress,
+    origin: request.origin,
+    toAddress: request.encodedTx?.to,
+    typedData,
+    messageFormat,
+  };
+}
+
+const short = (address: string) => `${address.slice(0, 6)}…`;
+
+function assetText(asset: ISignatureConfirmPageAsset) {
+  if (asset.type === EParseTxComponentType.NFT) {
+    return asset.nft.metadata?.name || asset.nft.collectionName;
+  }
+  if (asset.type === EParseTxComponentType.InternalAssets) {
+    return `${asset.amountParsed} ${asset.symbol}`;
+  }
+  return `${asset.amountParsed} ${asset.token.info.symbol}`;
+}
+
+function tagsText(tags: ISignatureConfirmPageTag[]) {
+  return tags.length
+    ? ` [${tags
+        .map((tag) => (tag.tone === 'risk' ? `${tag.text}!` : tag.text))
+        .join(', ')}]`
+    : '';
+}
+
+function heroText(line: ISignatureConfirmPageHero) {
+  switch (line.kind) {
+    case 'asset': {
+      let sign = '';
+      if (line.asset.transferDirection === 'out') sign = '−';
+      if (line.asset.transferDirection === 'in') sign = '+';
+      return `${sign}${assetText(line.asset)}`;
+    }
+    case 'orderSide':
+      return `${line.side} ${assetText(line.asset)}`;
+    case 'approval':
+      return `approve ${
+        line.approval.isInfiniteAmount
+          ? 'unlimited'
+          : line.approval.amountParsed
+      } ${line.approval.token.info.symbol}${
+        line.approval.isEditable ? ' (editable)' : ''
+      }`;
+    case 'approvalNft':
+      return `approve ${assetText(line.asset)}`;
+    case 'collection':
+      return `${line.revoke ? 'revoke ' : ''}collection ${line.name}`;
+    case 'revoked':
+      return `revoke ${
+        line.asset.type === EParseTxComponentType.Token
+          ? line.asset.token.info.symbol
+          : assetText(line.asset)
+      }`;
+    case 'account':
+      return `${line.role} ${short(line.address)}${tagsText(line.tags)}`;
+    case 'text':
+      return `text ${line.value}`;
+    default:
+      return line.kind;
+  }
+}
+
+function rowText(row: ISignatureConfirmPageRow) {
+  switch (row.kind) {
+    case 'network':
+      return 'network';
+    case 'rent':
+      return `rent ${assetText(row.asset)}`;
+    case 'address':
+      return `${row.role} ${short(row.address)}${tagsText(row.tags)}`;
+    case 'time':
+      return row.role;
+    case 'tokenId':
+      return `tokenId ${row.value}`;
+    case 'operation':
+      return `operation ${row.value}`;
+    default:
+      return row.kind;
+  }
+}
+
+function summarize(model: ISignatureConfirmPageModel): IPageSummary {
+  const summary: IPageSummary = {
+    title:
+      model.title.source === 'client'
+        ? model.title.key
+        : `server: ${model.title.text}`,
+    hero: model.hero.map(heroText),
+    rows: model.rows.map(rowText),
+    more: model.more.map(rowText),
+  };
+  if (model.recipients.length) {
+    summary.recipients = model.recipients.map(
+      (recipient) =>
+        `${short(recipient.address)}${
+          recipient.asset ? ` ${assetText(recipient.asset)}` : ''
+        }${tagsText(recipient.tags)}`,
+    );
+  }
+  return summary;
+}
+
+// The pages these replies make, reviewed against the frozen canvas (11-03). A new fixture needs its page written here.
+const EXPECTED: Record<
+  string,
+  IPageSummary & { input?: Partial<ISignatureConfirmPageInput> }
+> = {
+  // T2.11 AddLiquidity
+  add_liquidity: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x1b02… [SushiSwap, Initial interact]',
+      'operation addLiquidityETH',
+      'data',
+    ],
+  },
+  // T1.5 Approve
+  approve_1000: {
+    title: 'approval',
+    hero: ['approve 1000 USDC (editable)'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'spender 0x68b3… [Uniswap, Initial interact]',
+    ],
+    more: ['contract 0xaf88…', 'data'],
+  },
+  // Approve to a wallet
+  approve_eoa: {
+    title: 'approval',
+    hero: ['approve unlimited USDC (editable)'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'spender 0x7099… [EOA!, Initial interact]',
+    ],
+    more: ['contract 0xaf88…', 'data'],
+  },
+  // T1.5 Approve · unlimited
+  approve_max: {
+    title: 'approval',
+    hero: ['approve unlimited USDC (editable)'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'spender 0x68b3… [Uniswap, Initial interact]',
+    ],
+    more: ['contract 0xaf88…', 'data'],
+  },
+  // T5.2 ApproveNft
+  approve_nft: {
+    title: 'approval',
+    hero: ['approve BoredApeYachtClub'],
+    rows: ['network', 'fee', 'from', 'spender 0x1e00… [OpenSea]'],
+    more: ['contract 0xbc4c…', 'tokenId 1', 'data'],
+  },
+  // T2.3 Bridge
+  bridge: {
+    title: 'contractInteraction',
+    hero: ['−0.0001 ETH'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x0000… [Arbitrum, Initial interact]',
+      'operation withdrawEth',
+      'data',
+    ],
+  },
+  // T2.8 BulkSend
+  bulk_send: {
+    title: 'send',
+    hero: ['−0.00005 ETH'],
+    rows: ['network', 'fee', 'from'],
+    recipients: ['0x7099… 0.00002 ETH', '0x3e5c… 0.00003 ETH [Contract]'],
+    more: ['contract 0xd152… [Disperse.app, Interacted before]', 'data'],
+  },
+  // T5.10 CancelTx
+  cancel: {
+    title: 'send',
+    hero: ['−0 ETH'],
+    rows: ['network', 'fee', 'from', 'recipient 0xf39f… [Transferred]'],
+    more: [],
+  },
+  // T5.8 Claim
+  claim: {
+    title: 'send',
+    hero: ['−0 ETH'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'recipient 0x67a2… [Arbitrum, Initial Transfer]',
+    ],
+    more: ['data'],
+  },
+  // T5.8 Claim · a reward claim that runs
+  claim_aave: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x929e… [Aave, Initial interact]',
+      'operation claimAllRewardsToSelf',
+      'data',
+    ],
+  },
+  // T5.11 Deploy
+  deploy: {
+    title: 'deployContract',
+    hero: ['text You are deploying a smart contract'],
+    rows: ['network', 'fee', 'from', 'data'],
+    more: [],
+  },
+  // T1.8 Permit
+  eip2612: {
+    title: 'approval',
+    hero: ['approve 1000 USDC'],
+    rows: ['network', 'from', 'spender 0x68b3… [Uniswap, Initial interact]'],
+    more: ['signatureDeadline', 'message'],
+  },
+  // T2.7 Lightning · pay an invoice
+  lightning: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.10 · ltc_change2
+  ltc_change2: {
+    title: 'send',
+    hero: ['−0.001 LTC'],
+    rows: ['network', 'fee', 'from', 'recipient MDemoR… [Initial Transfer]'],
+    more: [],
+  },
+  // T2.10 BatchPsbt · two recipients and change
+  ltc_multi: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.10 · ltc_multi2
+  ltc_multi2: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.10 BatchPsbt · UTXO (backend LTC sample)
+  ltc_send: {
+    title: 'send',
+    hero: ['−0.00268184 LTC'],
+    rows: ['network', 'fee', 'from', 'recipient MDemoR… [Initial Transfer]'],
+    more: [],
+  },
+  // T5.3 ApproveCollection
+  nft_all: {
+    title: 'approval',
+    hero: ['collection BoredApeYachtClub'],
+    rows: ['network', 'fee', 'from', 'spender 0x1e00… [OpenSea]'],
+    more: ['contract 0xbc4c…', 'data'],
+  },
+  // T1.4 NftSend
+  nft_send: {
+    title: 'send',
+    hero: ['−BoredApeYachtClub'],
+    rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
+    more: ['contract 0xbc4c…', 'tokenId 1'],
+  },
+  // (3) order paid to another address
+  order_other: {
+    title: 'order',
+    hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH'],
+    rows: ['network', 'orderExpiry', 'from', 'recipient 0x7099…'],
+    more: ['contract 0x9008… [CoW Protocol, Initial interact]', 'message'],
+  },
+  // T1.11 SignOrder (receiver = you)
+  order_self: {
+    title: 'order',
+    hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH'],
+    rows: ['network', 'orderExpiry', 'from'],
+    more: ['contract 0x9008… [CoW Protocol, Initial interact]', 'message'],
+  },
+  // S2.20 PermitWallet
+  permit2_eoa: {
+    title: 'approval',
+    hero: ['approve 1000 USDC'],
+    rows: [
+      'network',
+      'from',
+      'spender 0x7099… [EOA!, Interacted before]',
+      'approvalExpiry',
+    ],
+    more: ['signatureDeadline', 'message'],
+  },
+  // T1.8 Permit2 (site not verified)
+  permit2_router_unverified: {
+    title: 'approval',
+    hero: ['approve 1000 USDC'],
+    rows: [
+      'network',
+      'from',
+      'spender 0x68b3… [Uniswap, Initial interact]',
+      'approvalExpiry',
+    ],
+    more: ['signatureDeadline', 'message'],
+  },
+  // T5.1 PermitBatch
+  permit_batch: {
+    title: 'approval',
+    hero: ['approve unlimited USDC', 'approve unlimited USDT'],
+    rows: [
+      'network',
+      'from',
+      'spender 0x68b3… [Uniswap, Initial interact]',
+      'approvalExpiry',
+    ],
+    more: ['signatureDeadline', 'message'],
+  },
+  // T1.9 SignText
+  personal_sign: {
+    title: 'signMessage',
+    hero: ['message'],
+    rows: ['network', 'from'],
+    more: [],
+  },
+  // T1.12 SignRaw
+  raw_hash: {
+    title: 'signatureRequest',
+    hero: ['message'],
+    rows: ['network', 'from'],
+    more: [],
+  },
+  // T1.6 Revoke
+  revoke: {
+    title: 'revoke',
+    hero: ['revoke USDC'],
+    rows: ['network', 'fee', 'from', 'revokeFrom 0x68b3… [Uniswap]'],
+    more: ['contract 0xaf88…', 'data'],
+  },
+  // T5.4 RevokeBatch
+  revoke_batch: {
+    title: 'revoke',
+    hero: ['revoke USDC', 'revoke USDT'],
+    rows: ['network', 'fee', 'from', 'revokeFrom 0x68b3… [Uniswap]'],
+    more: ['contract 0x0000…', 'data'],
+  },
+  // T5.6 RevokeCollection
+  revoke_collection: {
+    title: 'revoke',
+    hero: ['revoke collection BoredApeYachtClub'],
+    rows: ['network', 'fee', 'from', 'revokeFrom 0x1e00… [OpenSea]'],
+    more: ['contract 0xbc4c…', 'data'],
+  },
+  // T5.5 RevokeNft
+  revoke_nft: {
+    title: 'revoke',
+    hero: ['revoke BoredApeYachtClub'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0xbc4c…', 'tokenId 1', 'data'],
+  },
+  // T5.13 SafeExec
+  safe_exec: {
+    title: 'submitMultisigTransaction',
+    hero: ['multisig 0x3e5c…'],
+    rows: ['network', 'fee', 'from', 'data'],
+    more: [],
+  },
+  // T5.12 SafeSign
+  safe_sign: {
+    title: 'multisigSignature',
+    hero: ['multisig 0x3e5c…'],
+    rows: ['network', 'from', 'operation CALL', 'message'],
+    more: [],
+  },
+  // T5.9 OrderNft
+  seaport: {
+    title: 'order',
+    hero: ['sell BoredApeYachtClub', 'buyAtLeast 9.75 ETH'],
+    rows: ['network', 'orderExpiry', 'from'],
+    more: [
+      'contract 0x0000… [OpenSea, Initial interact]',
+      'tokenId 1',
+      'message',
+    ],
+  },
+  // T1.3 WalletFloat · native send
+  send_native: {
+    title: 'send',
+    hero: ['−0.0001 ETH'],
+    rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
+    more: [],
+  },
+  // T1.10 SignTyped
+  sign_typed: {
+    title: 'signatureRequest',
+    hero: ['message'],
+    rows: ['network', 'from', 'message'],
+    more: ['contract 0x0000… [Initial interact]', 'operation Login'],
+  },
+  // T1.13 SignEth (sign-in)
+  sign_in_message: {
+    title: 'signMessage',
+    hero: ['message'],
+    rows: ['network', 'from'],
+    more: [],
+  },
+  // T2.6 · a real Jupiter swap (USDC → SOL)
+  sol_jupiter: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.1 SendTag · Solana send with a memo
+  sol_memo: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.2 SendRent · USDC to a new account
+  sol_rent: {
+    input: { accountRent: '0.00148844' },
+    title: 'send',
+    hero: ['−0.005 USDC'],
+    rows: [
+      'network',
+      'fee',
+      'rent 0.00148844 SOL',
+      'from',
+      'recipient AtWSNZ… [Initial Transfer]',
+    ],
+    more: [],
+  },
+  // Solana (backend sample)
+  sol_sample: {
+    title: 'send',
+    hero: ['−0.010009961 SOL'],
+    rows: ['network', 'fee', 'from', 'recipient DemoRe… [Transferred]'],
+    more: [],
+  },
+  // T2.6 SignOnly · a program the server can’t read
+  sol_unknown: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T2.4 Stake
+  stake: {
+    title: 'stake',
+    hero: ['−0.0001 ETH', '+0.000099999999999999 stETH'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0xae7a… [Lido, Interacted before]', 'data'],
+  },
+  // (3) swap paid to another address
+  swap_other: {
+    title: 'contractInteraction',
+    hero: ['−0.0001 ETH'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x68b3… [Uniswap, Initial interact]',
+      'operation exactInputSingle',
+      'data',
+    ],
+  },
+  // T1.1 Main · dApp swap
+  swap_self: {
+    title: 'contractInteraction',
+    hero: ['−0.0001 ETH', '+0.224065 USDC'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x68b3… [Uniswap, Initial interact]',
+      'operation exactInputSingle',
+      'data',
+    ],
+  },
+  // T1.3 · token send (backend sample)
+  token_send: {
+    title: 'send',
+    hero: ['−1.281969 USDC'],
+    rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
+    more: [],
+  },
+  // T2.1 SendTag · TON with a comment
+  ton_memo: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+  // T5.14 TransferOwner
+  transfer_owner: {
+    title: 'transferOwnership',
+    hero: ['newOwner 0x7099… [Transferred]'],
+    rows: ['network', 'fee', 'from', 'contract 0x3e5c…', 'data'],
+    more: [],
+  },
+  // T1.5 · a Tron approval (unlimited USDT)
+  tron_approve: {
+    title: 'approval',
+    hero: ['approve unlimited USDT'],
+    rows: ['network', 'fee', 'from', 'spender TKzxdS… [SUN.io]'],
+    more: ['data'],
+  },
+  // T1.2 TronSend (backend sample)
+  tron_send: {
+    title: 'send',
+    hero: ['−2.460038 TRX'],
+    rows: ['network', 'fee', 'from', 'recipient TDemoR… [Transferred]'],
+    more: [],
+  },
+  // T1.2 TronSend · USDT
+  tron_usdt: {
+    title: 'send',
+    hero: ['−1 USDT'],
+    rows: ['network', 'fee', 'from', 'recipient TDemoR… [Transferred]'],
+    more: [],
+  },
+  // Contract interaction
+  unknown_call: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0x68b3… [Uniswap, Initial interact]', 'data'],
+  },
+  // T5.7 Wrap (unwrap)
+  unwrap: {
+    title: 'swap',
+    hero: ['−0.0001 WETH', '+0.0001 ETH'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0x82af… [Wrapped Ether, Interacted before]', 'data'],
+  },
+  // T1.1 Main · Uniswap site swap
+  ur_a: {
+    title: 'swap',
+    hero: ['−0.0001 ETH', '+0.22407 USDC'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0xa51a… [Uniswap, Interacted before]', 'data'],
+  },
+  // T1.1 Main · Uniswap site swap
+  ur_b: {
+    title: 'swap',
+    hero: ['−0.0001 ETH', '+0.224077 USDC'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0x5e32… [Uniswap, Interacted before]', 'data'],
+  },
+  // T1.1 Main · Uniswap site swap
+  ur_c: {
+    title: 'contractInteraction',
+    hero: ['−0.0001 ETH', '+0.224077 USDC'],
+    rows: ['network', 'fee', 'from'],
+    more: [
+      'contract 0x4c60… [Uniswap, Initial interact]',
+      'operation execute',
+      'data',
+    ],
+  },
+  // T1.1 Main · Uniswap site swap
+  ur_other: {
+    title: 'swap',
+    hero: ['−0.0001 ETH'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0xa51a… [Uniswap, Interacted before]', 'data'],
+  },
+  // T5.7 Wrap
+  wrap: {
+    title: 'swap',
+    hero: ['−0.0001 ETH', '+0.0001 WETH'],
+    rows: ['network', 'fee', 'from'],
+    more: ['contract 0x82af… [Wrapped Ether, Interacted before]', 'data'],
+  },
+  // T2.1 SendTag · XRP with a destination tag
+  xrp_tag: {
+    title: 'contractInteraction',
+    hero: ['unreadable'],
+    rows: ['network', 'fee', 'from'],
+    more: ['data'],
+  },
+};
+
+const OWN = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const OTHER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const CONTRACT = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
+
+function addressComponent(
+  value: string,
+  extra: Partial<
+    Extract<IDisplayComponent, { type: EParseTxComponentType.Address }>
+  > = {},
+): IDisplayComponent {
+  return {
+    type: EParseTxComponentType.Address,
+    label: 'Address',
+    address: value,
+    tags: [],
+    ...extra,
+  };
+}
+
+function page(
+  components: IDisplayComponent[],
+  input: Partial<ISignatureConfirmPageInput> = {},
+) {
+  return summarize(
+    buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: { title: 'Server title', components, alerts: [] },
+      parseType: 'unknown',
+      networkId: 'evm--1',
+      accountAddress: OWN,
+      origin: 'https://app.example.org',
+      toAddress: CONTRACT,
+      ...input,
+    }),
+  );
+}
+
+describe('buildSignatureConfirmPageModel', () => {
+  it('has a reviewed page for every fixture', () => {
+    expect(new Set(Object.keys(EXPECTED))).toEqual(
+      new Set(fixtures.map((fixture) => fixture.name)),
+    );
+  });
+
+  it.each(fixtures.map((fixture) => [fixture.name, fixture] as const))(
+    'lays out %s',
+    (name, fixture) => {
+      const { input, ...expected } = EXPECTED[name];
+      expect(
+        summarize(
+          buildSignatureConfirmPageModel({ ...toInput(fixture), ...input }),
+        ),
+      ).toEqual(expected);
+    },
+  );
+
+  it('follows the server role over the address it matches', () => {
+    expect(
+      page(
+        [
+          addressComponent(OWN),
+          addressComponent(CONTRACT, {
+            role: 'spender' as EParseTxComponentRole,
+          }),
+        ],
+        {
+          parseType: 'approveToken',
+        },
+      ).rows,
+    ).toEqual(['network', 'fee', 'from', 'spender 0x3C44…']);
+  });
+
+  it('keeps only a critical tag as a risk', () => {
+    expect(
+      page(
+        [
+          addressComponent(OTHER, {
+            tags: [
+              { value: 'Initial interact', displayType: 'warning' },
+              { value: 'EOA', displayType: 'critical' },
+              { value: '', displayType: 'success' },
+            ],
+          }),
+        ],
+        { parseType: 'approveToken' },
+      ).rows,
+    ).toEqual([
+      'network',
+      'fee',
+      'from',
+      'spender 0x7099… [Initial interact, EOA!]',
+    ]);
+  });
+
+  it('keeps an account that comes back later as the other side', () => {
+    expect(
+      page([addressComponent(OWN), addressComponent(OWN)], {
+        parseType: 'send',
+      }).rows,
+    ).toEqual(['network', 'fee', 'from', 'recipient 0xf39F…']);
+  });
+
+  it('keeps the title of a display the app built itself', () => {
+    expect(page([], { isLocalParsed: true }).title).toBe(
+      'server: Server title',
+    );
+    expect(page([]).title).toBe('contractInteraction');
+  });
+
+  it('names a message the server returns nothing for by what it is', () => {
+    const message = (
+      messageFormat: ISignatureConfirmPageInput['messageFormat'],
+    ) =>
+      summarize(
+        buildSignatureConfirmPageModel({
+          kind: 'message',
+          display: undefined,
+          networkId: 'evm--1',
+          accountAddress: OWN,
+          messageFormat,
+        }),
+      ).title;
+    expect(message('text')).toBe('signMessage');
+    expect(message('hex')).toBe('signatureRequest');
+  });
+});
