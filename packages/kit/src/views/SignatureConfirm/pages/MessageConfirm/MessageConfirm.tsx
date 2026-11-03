@@ -505,6 +505,8 @@ function MessageConfirm() {
         unsignedMessage={unsignedMessage}
         securityCheckConfirmation={securityCheckModel.confirmation}
         securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
+        securityCheckStatus={securityCheckModel.status}
+        isNewLayout={Boolean(pageModel)}
         sourceInfo={sourceInfo}
         walletInternalSign={walletInternalSign}
         skipBackupCheck={skipBackupCheck}

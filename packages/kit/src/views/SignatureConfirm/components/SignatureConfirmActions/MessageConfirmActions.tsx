@@ -30,8 +30,12 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { useSignGuardButton } from '../SignatureConfirmPage/SignGuardButton';
 
-import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type {
+  ISecurityCheckConfirmation,
+  ISecurityCheckStatus,
+} from '../SecurityCheckCard';
 
 type IProps = {
   accountId: string;
@@ -39,6 +43,9 @@ type IProps = {
   unsignedMessage: IUnsignedMessage;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
+  securityCheckStatus?: ISecurityCheckStatus;
+  // The new confirm page: one button carries SignGuard's check.
+  isNewLayout?: boolean;
   sourceInfo?: IDappSourceInfo;
   walletInternalSign?: boolean;
   skipBackupCheck?: boolean;
@@ -54,6 +61,8 @@ function MessageConfirmActions(props: IProps) {
     unsignedMessage,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
+    securityCheckStatus,
+    isNewLayout,
     sourceInfo,
     walletInternalSign,
     skipBackupCheck,
@@ -310,6 +319,16 @@ function MessageConfirmActions(props: IProps) {
     }
   });
 
+  // A risk to accept keeps today's buttons for now.
+  const isGuardButton = Boolean(isNewLayout) && !showTakeRiskAlert;
+  const guardButton = useSignGuardButton({
+    label: intl.formatMessage({ id: ETranslations.dapp_connect_confirm }),
+    isChecking: isSecurityCheckPending,
+    isNothingFound: securityCheckStatus === 'success',
+    isSending: isLoading,
+    isBlocked: false,
+  });
+
   return (
     <Page.Footer
       disableKeyboardAnimation
@@ -320,14 +339,32 @@ function MessageConfirmActions(props: IProps) {
         onConfirmText={intl.formatMessage({
           id: ETranslations.dapp_connect_confirm,
         })}
-        onConfirm={(params) => handleSignMessage(params)}
-        onCancel={handleOnCancel}
-        confirmButtonProps={{
-          loading: isLoading,
-          disabled:
-            isSecurityCheckPending || (showTakeRiskAlert && !continueOperate),
-          variant: showTakeRiskAlert ? 'destructive' : 'primary',
-        }}
+        onConfirm={
+          isGuardButton ? undefined : (params) => handleSignMessage(params)
+        }
+        // ✕ in the header rejects when the button stands alone.
+        onCancel={isGuardButton ? undefined : handleOnCancel}
+        confirmButton={
+          isGuardButton ? (
+            <Page.ConfirmButton
+              onConfirm={(close) => handleSignMessage(close)}
+              {...guardButton.buttonProps}
+            >
+              {guardButton.content}
+            </Page.ConfirmButton>
+          ) : undefined
+        }
+        confirmButtonProps={
+          isGuardButton
+            ? undefined
+            : {
+                loading: isLoading,
+                disabled:
+                  isSecurityCheckPending ||
+                  (showTakeRiskAlert && !continueOperate),
+                variant: showTakeRiskAlert ? 'destructive' : 'primary',
+              }
+        }
       >
         <Stack gap="$3" flexShrink={1}>
           {showTakeRiskAlert ? (

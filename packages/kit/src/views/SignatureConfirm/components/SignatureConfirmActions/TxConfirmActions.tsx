@@ -93,9 +93,13 @@ import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
+import { useSignGuardButton } from '../SignatureConfirmPage/SignGuardButton';
 import TxFeeInfo from '../TxFee';
 
-import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type {
+  ISecurityCheckConfirmation,
+  ISecurityCheckStatus,
+} from '../SecurityCheckCard';
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
@@ -132,6 +136,9 @@ type IProps = {
   gasAccountScenario?: IGasAccountScenario;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
+  securityCheckStatus?: ISecurityCheckStatus;
+  // The new confirm page: one button carries SignGuard's check.
+  isNewLayout?: boolean;
 };
 
 type IGasAccountActionDetails = Omit<
@@ -164,6 +171,8 @@ function TxConfirmActions(props: IProps) {
     gasAccountScenario,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
+    securityCheckStatus,
+    isNewLayout,
   } = props;
   const intl = useIntl();
   const isSubmitted = useRef(false);
@@ -1278,6 +1287,17 @@ function TxConfirmActions(props: IProps) {
     signOnly,
   ]);
 
+  // A risk to accept, a queue to step through and a review-only page keep today's buttons for now.
+  const isGuardButton =
+    Boolean(isNewLayout) && !showTakeRiskAlert && !isQueueMode && !readOnly;
+  const guardButton = useSignGuardButton({
+    label: confirmText,
+    isChecking: isSecurityCheckPending || isConfirmInitializing,
+    isNothingFound: securityCheckStatus === 'success',
+    isSending: Boolean(sendTxStatus.isSubmitting),
+    isBlocked: isSubmitDisabled,
+  });
+
   return (
     <Page.Footer
       disableKeyboardAnimation
@@ -1289,8 +1309,18 @@ function TxConfirmActions(props: IProps) {
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
         // signing again).
+        confirmButton={
+          isGuardButton ? (
+            <Page.ConfirmButton
+              onConfirm={handleOnConfirm}
+              {...guardButton.buttonProps}
+            >
+              {guardButton.content}
+            </Page.ConfirmButton>
+          ) : undefined
+        }
         confirmButtonProps={
-          readOnly
+          readOnly || isGuardButton
             ? undefined
             : {
                 disabled: isSubmitDisabled,
@@ -1298,22 +1328,28 @@ function TxConfirmActions(props: IProps) {
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
               }
         }
-        cancelButtonProps={{
-          // Keep Cancel enabled during the 90212 retry wait so the user can
-          // abandon the flow instead of being parked on a disabled screen for
-          // up to 3 × retryAfterSec. The background retry loop is not torn
-          // down (handoff §10.2 allows background completion), but the user
-          // regains control of the UI.
-          disabled: sendTxStatus.isSubmitting && gasAccountRetryState === null,
-        }}
+        cancelButtonProps={
+          isGuardButton
+            ? undefined
+            : {
+                // Keep Cancel enabled during the 90212 retry wait so the user can
+                // abandon the flow instead of being parked on a disabled screen for
+                // up to 3 × retryAfterSec. The background retry loop is not torn
+                // down (handoff §10.2 allows background completion), but the user
+                // regains control of the UI.
+                disabled:
+                  sendTxStatus.isSubmitting && gasAccountRetryState === null,
+              }
+        }
         onConfirmText={confirmText}
-        onConfirm={readOnly ? undefined : handleOnConfirm}
+        onConfirm={readOnly || isGuardButton ? undefined : handleOnConfirm}
         onCancelText={
           cancelAsBack
             ? intl.formatMessage({ id: ETranslations.global_back })
             : undefined
         }
-        onCancel={handleOnCancel}
+        // ✕ in the header rejects when the button stands alone.
+        onCancel={isGuardButton ? undefined : handleOnCancel}
         $gtMd={{
           flexDirection: 'row',
           alignItems: 'flex-end',

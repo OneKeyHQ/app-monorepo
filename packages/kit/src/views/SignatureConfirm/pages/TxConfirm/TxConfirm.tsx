@@ -734,6 +734,8 @@ function TxConfirm() {
         networkId={networkId}
         securityCheckConfirmation={securityCheckModel.confirmation}
         securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
+        securityCheckStatus={securityCheckModel.status}
+        isNewLayout={Boolean(pageModel)}
       />
     </Page>
   );
