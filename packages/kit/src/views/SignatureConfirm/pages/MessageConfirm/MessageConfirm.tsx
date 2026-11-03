@@ -7,6 +7,7 @@ import { Page, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -25,6 +26,7 @@ import {
   convertNetworkToSignatureConfirmNetwork,
 } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
   EParseTxComponentType,
   type IParseMessageResp,
@@ -46,11 +48,19 @@ import { MessageDataViewer } from '../../components/SignatureConfirmDataViewer';
 import { MessageConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { MessageConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { SignatureConfirmLoading } from '../../components/SignatureConfirmLoading';
+import {
+  SignatureConfirmMessage,
+  SignatureConfirmPageBody,
+  getSignatureConfirmPageTitle,
+} from '../../components/SignatureConfirmPage';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
+import { getSignatureConfirmMessageContent } from '../../pageModel/signatureConfirmMessage';
+import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
+import type { ISignatureConfirmPageInput } from '../../pageModel/signatureConfirmPageModel';
 import type { RouteProp } from '@react-navigation/core';
 
 export function useDappCloseHandler(
@@ -184,6 +194,8 @@ function MessageConfirm() {
         p,
         isConfirmationRequired: m?.isConfirmationRequired,
         isMessageParseFallback,
+        parseType: isMessageParseFallback ? undefined : m.type,
+        accountAddress,
       };
     },
     [
@@ -215,6 +227,61 @@ function MessageConfirm() {
     isConfirmationRequired,
     isMessageParseFallback,
   } = messageParseResult ?? {};
+
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewConfirmLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  const messageContent = useMemo(
+    () => getSignatureConfirmMessageContent(unsignedMessage),
+    [unsignedMessage],
+  );
+  const pageModel = useMemo(() => {
+    if (!isNewConfirmLayout || isMessageParserPending) {
+      return undefined;
+    }
+    const isTypedData = [
+      EMessageTypesEth.TYPED_DATA_V1,
+      EMessageTypesEth.TYPED_DATA_V3,
+      EMessageTypesEth.TYPED_DATA_V4,
+    ].includes(unsignedMessage.type as EMessageTypesEth);
+    let typedData: ISignatureConfirmPageInput['typedData'];
+    if (isTypedData) {
+      try {
+        const parsed: unknown = JSON.parse(unsignedMessage.message);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          typedData = parsed as ISignatureConfirmPageInput['typedData'];
+        }
+      } catch {
+        typedData = undefined;
+      }
+    }
+    const messageFormat: ISignatureConfirmPageInput['messageFormat'] =
+      messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
+    return buildSignatureConfirmPageModel({
+      kind: 'message',
+      // A fallback display is the app's own placeholder: the page shows the message instead.
+      display: !result || result.isMessageParseFallback ? undefined : result.p,
+      parseType: result && 'parseType' in result ? result.parseType : undefined,
+      networkId,
+      accountAddress:
+        (result && 'accountAddress' in result
+          ? result.accountAddress
+          : undefined) ?? '',
+      origin: sourceInfo?.origin,
+      typedData,
+      messageFormat,
+    });
+  }, [
+    isNewConfirmLayout,
+    isMessageParserPending,
+    result,
+    networkId,
+    sourceInfo?.origin,
+    unsignedMessage.message,
+    unsignedMessage.type,
+    messageContent.kind,
+  ]);
 
   const showMessageHeaderInfo = useMemo(
     () => !walletInternalSign,
@@ -314,12 +381,29 @@ function MessageConfirm() {
           </>
         ) : null}
 
-        <MessageConfirmDetails
-          accountId={accountId}
-          networkId={networkId}
-          displayComponents={parsedMessage.components}
-        />
-        <MessageDataViewer unsignedMessage={unsignedMessage} />
+        {pageModel ? (
+          <SignatureConfirmPageBody
+            model={pageModel}
+            kind="message"
+            accountId={accountId}
+            networkId={networkId}
+            renderMessage={() => (
+              <SignatureConfirmMessage content={messageContent} />
+            )}
+            renderDetails={() => (
+              <MessageDataViewer unsignedMessage={unsignedMessage} />
+            )}
+          />
+        ) : (
+          <>
+            <MessageConfirmDetails
+              accountId={accountId}
+              networkId={networkId}
+              displayComponents={parsedMessage.components}
+            />
+            <MessageDataViewer unsignedMessage={unsignedMessage} />
+          </>
+        )}
         <MessageConfirmExtraInfo
           accountId={accountId}
           networkId={networkId}
@@ -342,6 +426,8 @@ function MessageConfirm() {
     swapInfo,
     securityCheckModel,
     retryTransactionSecurityCheck,
+    pageModel,
+    messageContent,
   ]);
 
   const handleOnClose = useCallback(
@@ -394,8 +480,20 @@ function MessageConfirm() {
     >
       <Page.Header
         title={
-          parsedMessage?.title ||
-          intl.formatMessage({ id: ETranslations.sig_signature_request_label })
+          pageModel
+            ? getSignatureConfirmPageTitle({
+                intl,
+                title: pageModel.title,
+                fallback:
+                  parsedMessage?.title ||
+                  intl.formatMessage({
+                    id: ETranslations.sig_signature_request_label,
+                  }),
+              })
+            : parsedMessage?.title ||
+              intl.formatMessage({
+                id: ETranslations.sig_signature_request_label,
+              })
         }
       />
       <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">

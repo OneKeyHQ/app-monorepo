@@ -477,7 +477,7 @@ const EXPECTED: Record<
   },
   // T1.10 SignTyped
   sign_typed: {
-    title: 'signatureRequest',
+    title: 'signMessage',
     hero: ['message'],
     rows: ['network', 'from', 'message'],
     more: ['contract 0x0000… [Initial interact]', 'operation Login'],
@@ -787,6 +787,7 @@ describe('buildSignatureConfirmPageModel', () => {
         }),
       ).title;
     expect(message('text')).toBe('signMessage');
+    expect(message('typedData')).toBe('signMessage');
     expect(message('hex')).toBe('signatureRequest');
   });
 });

@@ -1,0 +1,690 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
+
+import {
+  Badge,
+  HeightTransition,
+  Icon,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
+import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+
+import {
+  Assets,
+  HERO_AMOUNT_LAST_STEP,
+  HeroAmountFitContext,
+  formatSignatureDateTime,
+} from '../SignatureConfirmComponents';
+
+import type {
+  ISignatureConfirmMessageContent,
+  ISignatureConfirmMessageField,
+} from '../../pageModel/signatureConfirmMessage';
+import type {
+  ISignatureConfirmPageAsset,
+  ISignatureConfirmPageHero,
+  ISignatureConfirmPageKind,
+  ISignatureConfirmPageModel,
+  ISignatureConfirmPageRow,
+  ISignatureConfirmPageTag,
+  ISignatureConfirmPageTitle,
+  ISignatureConfirmPageTitleKey,
+} from '../../pageModel/signatureConfirmPageModel';
+import type { IntlShape } from 'react-intl';
+
+const TITLE_IDS: Partial<Record<ISignatureConfirmPageTitleKey, ETranslations>> =
+  {
+    send: ETranslations.global_send,
+    swap: ETranslations.global_swap,
+    approval: ETranslations.sig_approval_label,
+    revoke: ETranslations.global_revoke,
+    contractInteraction: ETranslations.transaction__contract_interaction,
+    signatureRequest: ETranslations.sig_signature_request_label,
+    signMessage: ETranslations.message_signing_sign_action,
+  };
+
+// A title the app has no words for yet keeps the server's.
+export function getSignatureConfirmPageTitle({
+  intl,
+  title,
+  fallback,
+}: {
+  intl: IntlShape;
+  title: ISignatureConfirmPageTitle;
+  fallback: string;
+}) {
+  if (title.source === 'server') {
+    return title.text;
+  }
+  const id = TITLE_IDS[title.key];
+  return id ? intl.formatMessage({ id }) : fallback;
+}
+
+type IProps = {
+  model: ISignatureConfirmPageModel;
+  kind: ISignatureConfirmPageKind;
+  accountId: string;
+  networkId: string;
+  approveInfo?: IApproveInfo;
+  isSendNativeTokenOnly?: boolean;
+  nativeTokenTransferAmountToUpdate?: {
+    isMaxSend: boolean;
+    amountToUpdate: string;
+  };
+  // The request's own viewers for now: the message, and the raw data or message under Show more.
+  renderMessage?: () => ReactNode;
+  renderDetails?: () => ReactNode;
+};
+
+const ADDRESS_LINE_MAX = 22;
+const ADDRESS_TAIL = 6;
+
+// Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
+// "verified". Long addresses break into even lines of at most 22 characters.
+function AddressText({
+  address,
+  size = '$bodyMd',
+  align = 'right',
+}: {
+  address: string;
+  size?: ISizableTextProps['size'];
+  align?: 'left' | 'right';
+}) {
+  const head = address.startsWith('0x') ? 8 : 6;
+  const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
+  const lineSize = Math.ceil(
+    address.length / Math.ceil(address.length / ADDRESS_LINE_MAX),
+  );
+  const lines: string[][] = [];
+  for (let start = 0; start < address.length; start += lineSize) {
+    const end = Math.min(start + lineSize, address.length);
+    lines.push([
+      address.slice(start, Math.min(end, head)),
+      address.slice(Math.max(start, head), Math.min(end, tailStart)),
+      address.slice(Math.max(start, tailStart), end),
+    ]);
+  }
+  return (
+    <YStack alignItems={align === 'right' ? 'flex-end' : 'flex-start'}>
+      {lines.map(([lead, middle, trail], index) => (
+        <SizableText
+          key={index}
+          size={size}
+          fontFamily="$monoRegular"
+          color="$text"
+        >
+          {lead}
+          {middle ? (
+            <SizableText
+              size={size}
+              fontFamily="$monoRegular"
+              color="$textSubdued"
+            >
+              {middle}
+            </SizableText>
+          ) : null}
+          {trail}
+        </SizableText>
+      ))}
+    </YStack>
+  );
+}
+
+function Tags({
+  tags,
+  align = 'flex-end',
+}: {
+  tags: ISignatureConfirmPageTag[];
+  align?: 'flex-start' | 'flex-end';
+}) {
+  if (!tags.length) {
+    return null;
+  }
+  return (
+    <XStack gap="$1" flexWrap="wrap" justifyContent={align}>
+      {tags.map((tag) => (
+        <Badge
+          key={tag.text}
+          badgeType={tag.tone === 'risk' ? 'critical' : 'default'}
+        >
+          {tag.text}
+        </Badge>
+      ))}
+    </XStack>
+  );
+}
+
+function Row({
+  label,
+  alignTop,
+  children,
+}: {
+  label: string;
+  alignTop?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <XStack
+      py="$3"
+      gap="$4"
+      justifyContent="space-between"
+      alignItems={alignTop ? 'flex-start' : 'center'}
+    >
+      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+        {label}
+      </SizableText>
+      <YStack flexShrink={1} alignItems="flex-end" gap="$1">
+        {children}
+      </YStack>
+    </XStack>
+  );
+}
+
+function NetworkValue({ networkId }: { networkId: string }) {
+  const { network } = useAccountData({ networkId });
+  return (
+    <XStack gap="$2" alignItems="center">
+      <NetworkAvatar size="$5" networkId={networkId} />
+      <SizableText size="$bodyMd">{network?.name}</SizableText>
+    </XStack>
+  );
+}
+
+function FromValue({
+  accountId,
+  networkId,
+}: {
+  accountId: string;
+  networkId: string;
+}) {
+  const { account, wallet } = useAccountData({
+    accountId,
+    networkId,
+    walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+  });
+  return (
+    <SizableText size="$bodyMd" textAlign="right">
+      {[wallet?.name, account?.name].filter(Boolean).join(' / ')}
+    </SizableText>
+  );
+}
+
+const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
+
+function MessageFields({
+  fields,
+}: {
+  fields: ISignatureConfirmMessageField[];
+}) {
+  return (
+    <YStack gap="$2">
+      {fields.map((field, index) =>
+        'fields' in field ? (
+          <YStack key={index} gap="$2">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {field.label}
+            </SizableText>
+            <YStack pl="$3">
+              <MessageFields fields={field.fields} />
+            </YStack>
+          </YStack>
+        ) : (
+          <XStack key={index} gap="$3" alignItems="flex-start">
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              width={88}
+              flexShrink={0}
+            >
+              {field.label}
+            </SizableText>
+            <YStack flex={1} minWidth={0}>
+              {ADDRESS_PATTERN.test(field.value) ? (
+                <AddressText address={field.value} align="left" />
+              ) : (
+                <SizableText
+                  size="$bodyMd"
+                  style={{ overflowWrap: 'anywhere' }}
+                >
+                  {field.value}
+                </SizableText>
+              )}
+            </YStack>
+          </XStack>
+        ),
+      )}
+    </YStack>
+  );
+}
+
+// A message reads as written, on a card: text in the page's type, typed data field by field under its type and app, and
+// bytes that aren't text in mono.
+export function SignatureConfirmMessage({
+  content,
+}: {
+  content: ISignatureConfirmMessageContent;
+}) {
+  let body: ReactNode;
+  if (content.kind === 'text') {
+    body = (
+      <SizableText size="$bodyMd" style={{ overflowWrap: 'anywhere' }}>
+        {content.text}
+      </SizableText>
+    );
+  } else if (content.kind === 'raw') {
+    body = (
+      <SizableText
+        size="$bodyMd"
+        fontFamily="$monoRegular"
+        style={{ wordBreak: 'break-all' }}
+      >
+        {content.raw}
+      </SizableText>
+    );
+  } else {
+    body = (
+      <>
+        {content.title || content.app ? (
+          <XStack justifyContent="space-between" alignItems="baseline" gap="$3">
+            <SizableText size="$bodyMdMedium">{content.title}</SizableText>
+            <SizableText size="$bodySm" color="$textSubdued">
+              {content.app}
+            </SizableText>
+          </XStack>
+        ) : null}
+        <MessageFields fields={content.fields} />
+      </>
+    );
+  }
+  return (
+    <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$3" gap="$3">
+      {body}
+    </YStack>
+  );
+}
+
+const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageHero['kind']>([
+  'asset',
+  'orderSide',
+  'approval',
+  'approvalNft',
+]);
+
+function assetAmountText(asset: ISignatureConfirmPageAsset) {
+  if (asset.type === EParseTxComponentType.NFT) {
+    return asset.nft.metadata?.name || asset.nft.collectionName;
+  }
+  if (asset.type === EParseTxComponentType.InternalAssets) {
+    return `${asset.amountParsed} ${asset.symbol}`;
+  }
+  return `${asset.amountParsed} ${asset.token.info.symbol}`;
+}
+
+function SignatureConfirmPageBody(props: IProps) {
+  const {
+    model,
+    kind,
+    accountId,
+    networkId,
+    approveInfo,
+    isSendNativeTokenOnly,
+    nativeTokenTransferAmountToUpdate,
+    renderMessage,
+    renderDetails,
+  } = props;
+  const intl = useIntl();
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const showsMessage = model.hero.some((line) => line.kind === 'message');
+  // A request nobody could read has nothing to lead with: the rows start under the title.
+  const heroLines = model.hero.filter((line) => line.kind !== 'unreadable');
+  const amountCount = heroLines.filter((line) =>
+    HERO_AMOUNT_KINDS.has(line.kind),
+  ).length;
+  const [heroStep, setHeroStep] = useState(0);
+  useEffect(() => {
+    setHeroStep(0);
+  }, [model.hero]);
+  const heroFit = useMemo(
+    () => ({
+      step: heroStep,
+      isSingle: amountCount === 1,
+      onWrap: (step: number) =>
+        setHeroStep((current) =>
+          current === step
+            ? Math.min(current + 1, HERO_AMOUNT_LAST_STEP)
+            : current,
+        ),
+    }),
+    [heroStep, amountCount],
+  );
+
+  const renderAsset = (
+    asset: ISignatureConfirmPageAsset,
+    key: string | number,
+  ) => {
+    if (asset.type === EParseTxComponentType.NFT) {
+      return (
+        // oxlint-disable-next-line react/jsx-pascal-case -- NFT is an acronym
+        <Assets.NFT
+          key={key}
+          component={asset}
+          networkId={networkId}
+          hideLabel
+          isHero
+        />
+      );
+    }
+    if (asset.type === EParseTxComponentType.InternalAssets) {
+      return (
+        <Assets.InternalAssets
+          key={key}
+          component={asset}
+          networkId={networkId}
+          hideLabel
+          isHero
+        />
+      );
+    }
+    return (
+      <Assets.Token
+        key={key}
+        component={asset}
+        networkId={networkId}
+        hideLabel
+        isHero
+        isSendNativeTokenOnly={isSendNativeTokenOnly}
+        nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
+      />
+    );
+  };
+
+  const renderHero = (line: ISignatureConfirmPageHero, index: number) => {
+    switch (line.kind) {
+      case 'asset':
+        return renderAsset(line.asset, index);
+      case 'orderSide':
+        // Signing an order moves nothing yet, so its amounts carry no sign.
+        return (
+          <YStack key={index} gap="$2">
+            {line.side === 'sell' ? (
+              <SizableText size="$bodyMdMedium">
+                {intl.formatMessage({ id: ETranslations.global_sell })}
+              </SizableText>
+            ) : null}
+            {renderAsset({ ...line.asset, transferDirection: undefined }, 0)}
+          </YStack>
+        );
+      case 'approval':
+        return (
+          <Assets.TokenApproval
+            key={index}
+            component={line.approval}
+            accountId={accountId}
+            networkId={networkId}
+            approveInfo={approveInfo}
+            editable
+            hideLabel
+            isHero
+          />
+        );
+      case 'approvalNft':
+        return renderAsset(line.asset, index);
+      case 'collection':
+        return (
+          <SizableText
+            key={index}
+            size="$heading3xl"
+            color={line.revoke ? '$textSubdued' : '$text'}
+            textDecorationLine={line.revoke ? 'line-through' : 'none'}
+          >
+            {line.name}
+          </SizableText>
+        );
+      case 'revoked':
+        return (
+          <XStack key={index} gap="$3" alignItems="center">
+            {line.asset.type === EParseTxComponentType.Token ? (
+              <Token
+                size="lg"
+                tokenImageUri={line.asset.token.info.logoURI}
+                networkId={networkId}
+              />
+            ) : null}
+            <SizableText
+              size="$heading3xl"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+            >
+              {line.asset.type === EParseTxComponentType.Token
+                ? line.asset.token.info.symbol
+                : assetAmountText(line.asset)}
+            </SizableText>
+          </XStack>
+        );
+      case 'account':
+        return (
+          <YStack key={index} gap="$2">
+            <AddressText
+              address={line.address}
+              size="$headingXl"
+              align="left"
+            />
+            <Tags tags={line.tags} align="flex-start" />
+          </YStack>
+        );
+      case 'text':
+        return (
+          <SizableText key={index} size="$headingLg">
+            {line.value}
+          </SizableText>
+        );
+      case 'message':
+        return <YStack key={index}>{renderMessage?.()}</YStack>;
+      default:
+        return null;
+    }
+  };
+
+  const addressLabel = (
+    row: Extract<ISignatureConfirmPageRow, { kind: 'address' }>,
+  ) => {
+    switch (row.role) {
+      case 'recipient':
+        return intl.formatMessage({
+          id:
+            kind === 'message'
+              ? ETranslations.global_recipient
+              : ETranslations.global_to,
+        });
+      case 'spender':
+        return intl.formatMessage({ id: ETranslations.sig_approve_to_label });
+      case 'revokeFrom':
+        return intl.formatMessage({ id: ETranslations.sig_revoke_from_label });
+      case 'contract':
+        return intl.formatMessage({
+          id: ETranslations.sig_interact_contract_label,
+        });
+      default:
+        return row.label || intl.formatMessage({ id: ETranslations.global_to });
+    }
+  };
+
+  const renderRow = (row: ISignatureConfirmPageRow, index: number) => {
+    switch (row.kind) {
+      case 'network':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({ id: ETranslations.global_network })}
+          >
+            <NetworkValue networkId={row.networkId} />
+          </Row>
+        );
+      case 'from':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({ id: ETranslations.global_from })}
+          >
+            <FromValue accountId={accountId} networkId={networkId} />
+          </Row>
+        );
+      case 'rent':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({
+              id: ETranslations.sig_account_rent_label,
+            })}
+          >
+            <SizableText size="$bodyMd">
+              {assetAmountText(row.asset)}
+            </SizableText>
+          </Row>
+        );
+      case 'address':
+        return (
+          <Row key={index} label={addressLabel(row)} alignTop>
+            <AddressText address={row.address} />
+            <Tags tags={row.tags} />
+          </Row>
+        );
+      case 'time':
+        return (
+          <Row key={index} label={row.label}>
+            <SizableText size="$bodyMd">
+              {formatSignatureDateTime({ component: row, intl })}
+            </SizableText>
+          </Row>
+        );
+      case 'tokenId':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({ id: ETranslations.nft_token_id })}
+          >
+            <SizableText size="$bodyMd">{row.value}</SizableText>
+          </Row>
+        );
+      case 'operation':
+        return (
+          <Row key={index} label={row.label}>
+            <SizableText size="$bodyMd">{row.value}</SizableText>
+          </Row>
+        );
+      case 'data':
+        return <YStack key={index}>{renderDetails?.()}</YStack>;
+      case 'message':
+        // A message already on show doesn't repeat under it.
+        return showsMessage ? null : (
+          <YStack key={index}>{renderDetails?.()}</YStack>
+        );
+      default:
+        // The fee stays under the button until its row lands.
+        return null;
+    }
+  };
+
+  return (
+    <YStack>
+      {heroLines.length ? (
+        <HeroAmountFitContext.Provider value={heroFit}>
+          <YStack gap="$3" pb="$4">
+            {heroLines.map(renderHero)}
+          </YStack>
+        </HeroAmountFitContext.Provider>
+      ) : null}
+      <YStack
+        borderTopWidth={StyleSheet.hairlineWidth}
+        borderTopColor="$borderSubdued"
+        pt="$1"
+      >
+        {model.rows.map(renderRow)}
+      </YStack>
+      {model.recipients.length ? (
+        <YStack pt="$2">
+          <SizableText size="$bodyMdMedium">
+            {intl.formatMessage({ id: ETranslations.global_to })}
+          </SizableText>
+          {model.recipients.map((recipient, index) => (
+            <XStack
+              key={index}
+              py="$3"
+              gap="$4"
+              justifyContent="space-between"
+              alignItems="flex-start"
+            >
+              <YStack flexShrink={1} gap="$1">
+                <AddressText address={recipient.address} align="left" />
+                <Tags tags={recipient.tags} align="flex-start" />
+              </YStack>
+              {recipient.asset ? (
+                <SizableText size="$bodyMd">
+                  {assetAmountText(recipient.asset)}
+                </SizableText>
+              ) : null}
+            </XStack>
+          ))}
+        </YStack>
+      ) : null}
+      {model.more.length ? (
+        <YStack>
+          <XStack
+            role="button"
+            alignItems="center"
+            gap="$3"
+            py="$3"
+            cursor="pointer"
+            onPress={() => setIsMoreOpen((open) => !open)}
+          >
+            <YStack
+              flex={1}
+              height={StyleSheet.hairlineWidth}
+              bg="$borderSubdued"
+            />
+            <XStack alignItems="center" gap="$0.5">
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({
+                  id: isMoreOpen
+                    ? ETranslations.global_show_less
+                    : ETranslations.global_show_more,
+                })}
+              </SizableText>
+              <Icon
+                name={
+                  isMoreOpen
+                    ? 'ChevronTopSmallOutline'
+                    : 'ChevronDownSmallOutline'
+                }
+                size="$5"
+                color="$iconSubdued"
+              />
+            </XStack>
+            <YStack
+              flex={1}
+              height={StyleSheet.hairlineWidth}
+              bg="$borderSubdued"
+            />
+          </XStack>
+          <HeightTransition hide={!isMoreOpen}>
+            <YStack>{model.more.map(renderRow)}</YStack>
+          </HeightTransition>
+        </YStack>
+      ) : null}
+    </YStack>
+  );
+}
+
+export { SignatureConfirmPageBody };

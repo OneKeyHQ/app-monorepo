@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isNil } from 'lodash';
@@ -12,6 +19,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { fs } from '@onekeyhq/components/src/utils/scale';
 import type { ITokenProps } from '@onekeyhq/kit/src/components/Token';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -23,6 +31,7 @@ import {
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
 import {
@@ -39,6 +48,7 @@ import { EApproveType } from '@onekeyhq/shared/types/tx';
 import { showApproveEditor } from '../ApproveEditor';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
 
+import type { LayoutChangeEvent } from 'react-native';
 import type { FontSizeTokens } from 'tamagui';
 
 type IAssetsCommonProps = {
@@ -52,6 +62,8 @@ type IAssetsCommonProps = {
     amountToUpdate: string;
   };
   inSimulation?: boolean;
+  // The new confirm page leads with the amount at heading size.
+  isHero?: boolean;
 } & ISignatureConfirmItemType;
 
 type IAssetsTokenProps = IAssetsCommonProps & {
@@ -78,6 +90,47 @@ type IAssetsProps = IAssetsCommonProps & {
 
 type ISignatureConfirmItemType = IYStackProps;
 
+// The new page's leading amount reads as a balance does; text such as Unlimited passes through.
+function formatHeroAmount(value: string, isHero?: boolean) {
+  if (!isHero || !new BigNumber(value).isFinite()) {
+    return value;
+  }
+  return numberFormat(value, { formatter: 'balance' });
+}
+
+// The new page's amounts step down together until each fits on one line: one amount 40, 32, 28; several 28, 24, 20. Past
+// the last step the symbol takes its own line, so a number is never cut.
+const HERO_AMOUNT_STEPS: Record<
+  'single' | 'several',
+  {
+    size: FontSizeTokens;
+    lineHeight: number;
+    tokenSize: NonNullable<ITokenProps['size']>;
+  }[]
+> = {
+  single: [
+    { size: '$heading5xl', lineHeight: 48, tokenSize: 'xl' },
+    { size: '$heading4xl', lineHeight: 40, tokenSize: 'lg' },
+    { size: '$heading3xl', lineHeight: 36, tokenSize: 'lg' },
+  ],
+  several: [
+    { size: '$heading3xl', lineHeight: 36, tokenSize: 'lg' },
+    { size: '$heading2xl', lineHeight: 32, tokenSize: 'lg' },
+    { size: '$headingXl', lineHeight: 28, tokenSize: 'lg' },
+  ],
+};
+export const HERO_AMOUNT_LAST_STEP = 2;
+
+export const HeroAmountFitContext = createContext<
+  | {
+      step: number;
+      isSingle: boolean;
+      // An amount that wrapped at this step asks every amount to take the next one.
+      onWrap: (step: number) => void;
+    }
+  | undefined
+>(undefined);
+
 function SignatureAssetDetailItem({
   type,
   label,
@@ -97,6 +150,7 @@ function SignatureAssetDetailItem({
   isSendNativeTokenOnly,
   inSimulation,
   isSmallSize,
+  isHero,
   ...rest
 }: {
   type?: 'token' | 'nft';
@@ -120,10 +174,47 @@ function SignatureAssetDetailItem({
   isSendNativeTokenOnly?: boolean;
   inSimulation?: boolean;
   isSmallSize?: boolean;
+  isHero?: boolean;
 } & ISignatureConfirmItemType) {
   const { network } = useAccountData({
     networkId: tokenProps?.networkId,
   });
+  const heroFit = useContext(HeroAmountFitContext);
+  const heroStep = isHero
+    ? HERO_AMOUNT_STEPS[heroFit?.isSingle ? 'single' : 'several'][
+        heroFit?.step ?? 0
+      ]
+    : undefined;
+  const isLastHeroStep = (heroFit?.step ?? 0) >= HERO_AMOUNT_LAST_STEP;
+  const [isSymbolBelow, setIsSymbolBelow] = useState(false);
+
+  const shownAmount =
+    isSendNativeTokenOnly &&
+    nativeTokenTransferAmountToUpdate?.isMaxSend &&
+    !isNil(nativeTokenTransferAmountToUpdate.amountToUpdate) &&
+    transferDirection === ETransferDirection.Out
+      ? nativeTokenTransferAmountToUpdate.amountToUpdate
+      : amount;
+  // A zero amount moves nothing, so the new page gives it no sign.
+  const isSigned = !isHero || !new BigNumber(shownAmount).isZero();
+
+  const handleAmountLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      if (
+        !heroFit ||
+        !heroStep ||
+        event.nativeEvent.layout.height <= fs(heroStep.lineHeight) * 1.5
+      ) {
+        return;
+      }
+      if (heroFit.step < HERO_AMOUNT_LAST_STEP) {
+        heroFit.onWrap(heroFit.step);
+      } else {
+        setIsSymbolBelow(true);
+      }
+    },
+    [heroFit, heroStep],
+  );
 
   const renderDetails = useCallback(() => {
     if (isLoading) {
@@ -136,84 +227,98 @@ function SignatureAssetDetailItem({
 
     const amountTextProps: {
       size: FontSizeTokens;
-    } = isSmallSize
-      ? {
-          size: '$headingSm',
-        }
-      : {
-          size: '$headingMd',
-        };
+    } = {
+      size: heroStep?.size ?? (isSmallSize ? '$headingSm' : '$headingMd'),
+    };
 
+    let symbolSize: FontSizeTokens = inSimulation ? '$bodyLgMedium' : '$bodyLg';
+    if (isSmallSize) {
+      symbolSize = inSimulation ? '$bodyMdMedium' : '$bodyMd';
+    }
     const symbolTextProps: {
       size: FontSizeTokens;
-    } = isSmallSize
-      ? {
-          size: inSimulation ? '$bodyMdMedium' : '$bodyMd',
-        }
-      : {
-          size: inSimulation ? '$bodyLgMedium' : '$bodyLg',
-        };
+    } = { size: heroStep?.size ?? symbolSize };
+
+    const textColor =
+      transferDirection === ETransferDirection.In
+        ? '$textSuccess'
+        : '$textText';
+    const isLabelBelow = Boolean(heroStep) && isLastHeroStep && isSymbolBelow;
+    let labelText: string | undefined;
+    if (type !== 'nft' && symbol) {
+      labelText = symbol;
+    } else if (type === 'nft' && name) {
+      labelText = name;
+    }
+    const labelGap = heroStep ? ' ' : '  ';
+
+    const amountLine = (
+      <SizableText
+        maxWidth={editable && !heroStep ? '80%' : '100%'}
+        alignItems="center"
+        style={{
+          wordBreak: 'break-all',
+          overflowWrap: 'break-word',
+        }}
+      >
+        {isSigned && transferDirection === ETransferDirection.Out ? (
+          <SizableText size={amountTextProps.size}>
+            {isHero ? '−' : '-'}
+          </SizableText>
+        ) : null}
+        {isSigned && transferDirection === ETransferDirection.In ? (
+          <SizableText size={amountTextProps.size} color="$textSuccess">
+            +
+          </SizableText>
+        ) : null}
+        {type !== 'nft' || (type === 'nft' && NFTType === ENFTType.ERC1155) ? (
+          <SizableText
+            size={amountTextProps.size}
+            color={textColor}
+            {...textProps}
+          >
+            {formatHeroAmount(shownAmount, isHero)}
+          </SizableText>
+        ) : null}
+        {labelText && !isLabelBelow ? (
+          <SizableText
+            size={symbolTextProps.size}
+            color={textColor}
+            {...textProps}
+          >{`${labelGap}${labelText}`}</SizableText>
+        ) : null}
+      </SizableText>
+    );
+
+    let amountBlock = amountLine;
+    if (isLabelBelow) {
+      amountBlock = (
+        <YStack maxWidth={editable ? '80%' : '100%'}>
+          {amountLine}
+          <SizableText
+            size={symbolTextProps.size}
+            color={textColor}
+            {...textProps}
+          >
+            {labelText}
+          </SizableText>
+        </YStack>
+      );
+    } else if (heroStep) {
+      // Text doesn't report its size, so the line sits in a view that does.
+      amountBlock = (
+        <YStack
+          maxWidth={editable ? '80%' : '100%'}
+          onLayout={handleAmountLayout}
+        >
+          {amountLine}
+        </YStack>
+      );
+    }
 
     return (
       <>
-        <SizableText
-          maxWidth={editable ? '80%' : '100%'}
-          alignItems="center"
-          style={{
-            wordBreak: 'break-all',
-            overflowWrap: 'break-word',
-          }}
-        >
-          {transferDirection === ETransferDirection.Out ? (
-            <SizableText size={amountTextProps.size}>-</SizableText>
-          ) : null}
-          {transferDirection === ETransferDirection.In ? (
-            <SizableText size={amountTextProps.size} color="$textSuccess">
-              +
-            </SizableText>
-          ) : null}
-          {type !== 'nft' ||
-          (type === 'nft' && NFTType === ENFTType.ERC1155) ? (
-            <SizableText
-              size={amountTextProps.size}
-              color={
-                transferDirection === ETransferDirection.In
-                  ? '$textSuccess'
-                  : '$textText'
-              }
-              {...textProps}
-            >
-              {isSendNativeTokenOnly &&
-              nativeTokenTransferAmountToUpdate?.isMaxSend &&
-              !isNil(nativeTokenTransferAmountToUpdate.amountToUpdate) &&
-              transferDirection === ETransferDirection.Out
-                ? nativeTokenTransferAmountToUpdate.amountToUpdate
-                : amount}
-            </SizableText>
-          ) : null}
-          {type !== 'nft' && symbol ? (
-            <SizableText
-              size={symbolTextProps.size}
-              color={
-                transferDirection === ETransferDirection.In
-                  ? '$textSuccess'
-                  : '$textText'
-              }
-              {...textProps}
-            >{`  ${symbol}`}</SizableText>
-          ) : null}
-          {type === 'nft' && name ? (
-            <SizableText
-              size={symbolTextProps.size}
-              color={
-                transferDirection === ETransferDirection.In
-                  ? '$textSuccess'
-                  : '$textText'
-              }
-              {...textProps}
-            >{`  ${name}`}</SizableText>
-          ) : null}
-        </SizableText>
+        {amountBlock}
         {editable ? (
           <Icon name="PencilOutline" size="$4.5" color="$iconSubdued" />
         ) : null}
@@ -222,26 +327,32 @@ function SignatureAssetDetailItem({
   }, [
     isLoading,
     isSmallSize,
+    heroStep,
+    isHero,
+    isLastHeroStep,
+    isSymbolBelow,
     inSimulation,
     editable,
     transferDirection,
     type,
     NFTType,
     textProps,
-    isSendNativeTokenOnly,
-    nativeTokenTransferAmountToUpdate?.isMaxSend,
-    nativeTokenTransferAmountToUpdate?.amountToUpdate,
-    amount,
+    shownAmount,
+    isSigned,
+    handleAmountLayout,
     symbol,
     name,
   ]);
 
   const tokenSize = useMemo(() => {
+    if (heroStep) {
+      return heroStep.tokenSize;
+    }
     if (inSimulation) {
       return 'md';
     }
     return isSmallSize ? 'xs' : 'lg';
-  }, [inSimulation, isSmallSize]);
+  }, [heroStep, inSimulation, isSmallSize]);
 
   return (
     <SignatureConfirmItem {...rest}>

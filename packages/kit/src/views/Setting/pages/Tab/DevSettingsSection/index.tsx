@@ -3141,6 +3141,14 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LayoutTopOutline"
+                        name="newConfirmLayout"
+                        title="新版交易确认页"
+                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
                     </Accordion.Content>
                   </Accordion.HeightAnimator>
                 </Accordion.Item>,

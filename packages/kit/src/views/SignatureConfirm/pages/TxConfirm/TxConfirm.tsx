@@ -13,11 +13,16 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useDecodedTxsInitAtom,
   useEffectiveFeePayerAtom,
+  useNativeTokenTransferAmountToUpdateAtom,
+  useSendTxStatusAtom,
   useSignatureConfirmActions,
   useTxFeeInfoInitAtom,
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
-import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDevSettingsPersistAtom,
+  useInscriptionProtectionStateAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { POLLING_INTERVAL_FOR_NATIVE_TOKEN_INFO } from '@onekeyhq/shared/src/consts/walletConsts';
 import {
   EAppEventBusNames,
@@ -39,6 +44,10 @@ import {
   type IDisplayComponentSimulation,
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
+import {
+  EDecodedTxActionType,
+  type IDecodedTx,
+} from '@onekeyhq/shared/types/tx';
 
 import { getBorrowTxTitle } from '../../../Borrow/borrowUtils';
 import {
@@ -62,15 +71,32 @@ import {
   getTxConfirmMevProtectionProvider,
 } from '../../components/SignatureConfirmHeader';
 import { SignatureConfirmLoading } from '../../components/SignatureConfirmLoading';
+import {
+  SignatureConfirmPageBody,
+  getSignatureConfirmPageTitle,
+} from '../../components/SignatureConfirmPage';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
 import TaskQueueController from '../../components/TaskQueueController/TaskQueueController';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
+import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
+
+// A display the app built itself has no server type; its own decode says what the request does.
+function getLocalParseType(decodedTx: IDecodedTx) {
+  switch (decodedTx.actions?.[0]?.type) {
+    case EDecodedTxActionType.ASSET_TRANSFER:
+      return 'send';
+    case EDecodedTxActionType.TOKEN_APPROVE:
+      return 'approveToken';
+    default:
+      return undefined;
+  }
+}
 
 function TxConfirm() {
   const route =
@@ -358,6 +384,46 @@ function TxConfirm() {
     });
   }, [decodedTxs, intl, decodedTxsInit, stakingInfo]);
 
+  const [devSettings] = useDevSettingsPersistAtom();
+  const [nativeTokenTransferAmountToUpdate] =
+    useNativeTokenTransferAmountToUpdateAtom();
+  const [{ isSendNativeTokenOnly }] = useSendTxStatusAtom();
+  const isNewConfirmLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  // The new layout reads one request; several in a row keep today's list.
+  const pageModel = useMemo(() => {
+    const decodedTx = decodedTxs?.[0];
+    if (!isNewConfirmLayout || decodedTxs?.length !== 1 || !decodedTx) {
+      return undefined;
+    }
+    return buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: decodedTx.txDisplay,
+      parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
+      isLocalParsed: decodedTx.isLocalParsed,
+      networkId,
+      accountAddress: decodedTx.signer,
+      origin: sourceInfo?.origin,
+      toAddress: decodedTx.to,
+    });
+  }, [decodedTxs, isNewConfirmLayout, networkId, sourceInfo?.origin]);
+
+  const pageTitle = useMemo(() => {
+    if (
+      !pageModel ||
+      !txConfirmTitle ||
+      stakingInfo?.tags?.includes(EEarnLabels.Borrow)
+    ) {
+      return txConfirmTitle;
+    }
+    return getSignatureConfirmPageTitle({
+      intl,
+      title: pageModel.title,
+      fallback: txConfirmTitle,
+    });
+  }, [intl, pageModel, stakingInfo, txConfirmTitle]);
+
   const swapInfo = useMemo(() => {
     const swapTx = find(unsignedTxs, 'swapInfo');
     return swapTx?.swapInfo;
@@ -535,17 +601,36 @@ function TxConfirm() {
           model={securityCheckModel}
           onRetry={retryTransactionSecurityCheck}
         />
-        {visibleSimulationComponents.length ? (
-          <TransactionPreview
-            key={securityCheckRequestKey}
-            simulationComponents={visibleSimulationComponents}
+        {pageModel ? (
+          <SignatureConfirmPageBody
+            model={pageModel}
+            kind="transaction"
+            accountId={accountId}
+            networkId={networkId}
+            approveInfo={unsignedTxs?.[0]?.approveInfo}
+            isSendNativeTokenOnly={isSendNativeTokenOnly}
+            nativeTokenTransferAmountToUpdate={
+              nativeTokenTransferAmountToUpdate
+            }
+            renderDetails={() => (
+              <TxAdvancedSettings accountId={accountId} networkId={networkId} />
+            )}
           />
-        ) : null}
-        <TxConfirmDetails
-          accountId={accountId}
-          networkId={networkId}
-          hideSimulation={shouldHideSimulationInDetails}
-        />
+        ) : (
+          <>
+            {visibleSimulationComponents.length ? (
+              <TransactionPreview
+                key={securityCheckRequestKey}
+                simulationComponents={visibleSimulationComponents}
+              />
+            ) : null}
+            <TxConfirmDetails
+              accountId={accountId}
+              networkId={networkId}
+              hideSimulation={shouldHideSimulationInDetails}
+            />
+          </>
+        )}
         <TxConfirmExtraInfo
           accountId={accountId}
           networkId={networkId}
@@ -554,7 +639,13 @@ function TxConfirm() {
         <DeFiActionInfo unsignedTxs={unsignedTxs} />
         {swapInfo ? <SwapInfo data={swapInfo} /> : null}
         {stakingInfo ? <StakingInfo data={stakingInfo} /> : null}
-        <TxAdvancedSettings accountId={accountId} networkId={networkId} />
+        {/* Without a Data row (the wallet's own sends) the nonce and data stay reachable here. */}
+        {!pageModel ||
+        ![...pageModel.rows, ...pageModel.more].some(
+          (row) => row.kind === 'data',
+        ) ? (
+          <TxAdvancedSettings accountId={accountId} networkId={networkId} />
+        ) : null}
       </YStack>
     );
   }, [
@@ -575,6 +666,9 @@ function TxConfirm() {
     swapInfo,
     stakingInfo,
     decodedTxsInit,
+    pageModel,
+    isSendNativeTokenOnly,
+    nativeTokenTransferAmountToUpdate,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -626,7 +720,7 @@ function TxConfirm() {
       testID={SignatureConfirmTestIDs.TxConfirmPage}
     >
       <Page.Header
-        title={txConfirmTitle}
+        title={pageTitle}
         headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
         unstable_headerRightItems={undefined}
       />

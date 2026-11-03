@@ -1,0 +1,114 @@
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
+
+import { getSignatureConfirmMessageContent } from './signatureConfirmMessage';
+
+const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const SPENDER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+
+const toHex = (text: string) =>
+  `0x${Buffer.from(text, 'utf8').toString('hex')}`;
+
+describe('getSignatureConfirmMessageContent', () => {
+  it('reads a personal_sign message sent as hex as its text', () => {
+    const text = 'Sign in to app.example.org\n\nNonce: 8f2c41d9';
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: toHex(text),
+      }),
+    ).toEqual({ kind: 'text', text });
+  });
+
+  it('keeps bytes that are not text as sent', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0x01',
+      }),
+    ).toEqual({ kind: 'raw', raw: '0x01' });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0xff',
+      }),
+    ).toEqual({ kind: 'raw', raw: '0xff' });
+  });
+
+  it('never reads an eth_sign hash as text', () => {
+    const hash = `0x${'9a3f5c1e'.repeat(8)}`;
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.ETH_SIGN,
+        message: hash,
+      }),
+    ).toEqual({ kind: 'raw', raw: hash });
+  });
+
+  it('lists typed data field by field under its type and app', () => {
+    const message = JSON.stringify({
+      types: {},
+      primaryType: 'Order',
+      domain: { name: 'Example Exchange', chainId: 1 },
+      message: {
+        maker: OWNER,
+        details: { spender: SPENDER, amount: '1000', partial: false },
+        fees: [10, 20],
+      },
+    });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      title: 'Order',
+      app: 'Example Exchange',
+      fields: [
+        { label: 'Maker', value: OWNER },
+        {
+          label: 'Details',
+          fields: [
+            { label: 'Spender', value: SPENDER },
+            { label: 'Amount', value: '1000' },
+            { label: 'Partial', value: 'false' },
+          ],
+        },
+        {
+          label: 'Fees',
+          fields: [
+            { label: '#1', value: '10' },
+            { label: '#2', value: '20' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('lists v1 typed data by name', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V1,
+        message: JSON.stringify([
+          { type: 'string', name: 'note', value: 'Hello' },
+          { type: 'uint32', name: 'count', value: '7' },
+        ]),
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      fields: [
+        { label: 'Note', value: 'Hello' },
+        { label: 'Count', value: '7' },
+      ],
+    });
+  });
+
+  it('shows typed data that does not parse as its text', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: '{not json',
+      }),
+    ).toEqual({ kind: 'text', text: '{not json' });
+  });
+});

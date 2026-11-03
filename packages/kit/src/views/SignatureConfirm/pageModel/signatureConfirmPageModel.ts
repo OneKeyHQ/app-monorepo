@@ -162,7 +162,6 @@ const MESSAGE_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
   permit: 'approval',
   order: 'order',
   multiSignature: 'multisigSignature',
-  unknown: 'signatureRequest',
 };
 
 const COUNTERPARTY_ROLES: Record<
@@ -245,29 +244,33 @@ function getTitle(
   input: ISignatureConfirmPageInput,
 ): ISignatureConfirmPageTitle {
   const { kind, display, parseType, isLocalParsed } = input;
-  const fallback: ISignatureConfirmPageTitleKey =
-    kind === 'transaction' ? 'contractInteraction' : 'signatureRequest';
-  if (!display) {
+  if (kind === 'message') {
+    const key = display && parseType ? MESSAGE_TITLES[parseType] : undefined;
+    if (key) {
+      return { source: 'client', key };
+    }
+    // Any other message is named by whether it reads: text and typed data are a message to sign, bytes are not.
     return {
       source: 'client',
       key:
-        kind === 'message' && input.messageFormat === 'text'
+        input.messageFormat === 'text' || input.messageFormat === 'typedData'
           ? 'signMessage'
-          : fallback,
+          : 'signatureRequest',
     };
+  }
+  if (!display) {
+    return { source: 'client', key: 'contractInteraction' };
   }
   // A display the app built itself already carries the title of what it decoded.
   if (!isLocalParsed && parseType) {
-    const key = (kind === 'transaction' ? TRANSACTION_TITLES : MESSAGE_TITLES)[
-      parseType
-    ];
+    const key = TRANSACTION_TITLES[parseType];
     if (key) {
       return { source: 'client', key };
     }
   }
   return display.title
     ? { source: 'server', text: display.title }
-    : { source: 'client', key: fallback };
+    : { source: 'client', key: 'contractInteraction' };
 }
 
 function placeAddress(
