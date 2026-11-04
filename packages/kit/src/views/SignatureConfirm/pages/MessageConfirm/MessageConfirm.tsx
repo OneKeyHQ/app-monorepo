@@ -38,6 +38,10 @@ import {
   shouldHideDAppSiteRiskStyle,
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
+import {
+  ConfirmModalSizeProvider,
+  useConfirmModalSize,
+} from '../../components/ConfirmSheet/ConfirmModalSize';
 import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import {
   SecurityCheckCard,
@@ -549,38 +553,49 @@ function MessageConfirm() {
   }, [sourceInfo, accountId, skipBackupCheck]);
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  const confirmModal = useConfirmModalSize(
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+  );
 
   return (
-    <Page
-      scrollEnabled
-      scrollProps={confirmSheetScrollProps}
-      onClose={handleOnClose}
-      safeAreaEnabled
-      testID={SignatureConfirmTestIDs.MessageConfirmPage}
-    >
-      <Page.Header title={pageTitle} {...signGuardDetails.headerProps} />
-      <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
-        {renderMessageConfirmContent()}
-      </Page.Body>
-      <MessageConfirmActions
-        accountId={accountId}
-        networkId={networkId}
-        unsignedMessage={unsignedMessage}
-        securityCheckConfirmation={securityCheckModel.confirmation}
-        securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
-        securityCheckStatus={securityCheckModel.status}
-        isNewLayout={Boolean(pageModel)}
-        signGuard={signGuardDetails.footer}
-        securityCheckRiskKey={securityCheckModel.riskKey}
-        isSignGuardPastLimit={isSignGuardPastLimit}
-        sourceInfo={sourceInfo}
-        walletInternalSign={walletInternalSign}
-        skipBackupCheck={skipBackupCheck}
-        onSuccess={onSuccess}
-        onFail={onFail}
-        onCancel={onCancel}
-      />
-    </Page>
+    <ConfirmModalSizeProvider value={confirmModal.contextValue}>
+      <Page
+        scrollEnabled
+        scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        onClose={handleOnClose}
+        safeAreaEnabled
+        testID={SignatureConfirmTestIDs.MessageConfirmPage}
+      >
+        <Page.Header
+          title={pageTitle}
+          {...signGuardDetails.headerProps}
+          {...confirmModal.headerProps}
+        />
+        <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
+          {renderMessageConfirmContent()}
+        </Page.Body>
+        <MessageConfirmActions
+          accountId={accountId}
+          networkId={networkId}
+          unsignedMessage={unsignedMessage}
+          securityCheckConfirmation={securityCheckModel.confirmation}
+          securityCheckAcknowledgementKey={
+            securityCheckModel.acknowledgementKey
+          }
+          securityCheckStatus={securityCheckModel.status}
+          isNewLayout={Boolean(pageModel)}
+          signGuard={signGuardDetails.footer}
+          securityCheckRiskKey={securityCheckModel.riskKey}
+          isSignGuardPastLimit={isSignGuardPastLimit}
+          sourceInfo={sourceInfo}
+          walletInternalSign={walletInternalSign}
+          skipBackupCheck={skipBackupCheck}
+          onSuccess={onSuccess}
+          onFail={onFail}
+          onCancel={onCancel}
+        />
+      </Page>
+    </ConfirmModalSizeProvider>
   );
 }
 

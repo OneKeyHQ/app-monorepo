@@ -227,7 +227,7 @@ export function SignGuardConfirmButton(
     transform: [{ scale: scale.value }],
   }));
   return (
-    <YStack $md={{ flexGrow: 1, flexBasis: 0 }}>
+    <YStack flexGrow={1} flexBasis={0}>
       {/* The ring is drawn just outside the button, so both sit in one box the size of the button, and sink together. */}
       <Animated.View style={scaleStyle} onLayout={handleLayout}>
         <Animated.View

@@ -14,6 +14,7 @@ import {
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 
+import { useConfirmModalOpeningProps } from '../../components/ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type {
@@ -135,11 +136,14 @@ function MessageConfirmFromDapp() {
     _$t,
   ]);
 
+  const confirmModalOpeningProps = useConfirmModalOpeningProps();
+
   return (
     <Page
       onClose={handlePageClose}
       testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
     >
+      <Page.Header {...confirmModalOpeningProps} />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

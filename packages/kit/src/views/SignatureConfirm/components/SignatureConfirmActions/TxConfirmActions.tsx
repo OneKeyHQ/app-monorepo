@@ -92,6 +92,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { useConfirmModalFooterProps } from '../ConfirmSheet/ConfirmModalSize';
 import { useConfirmSheetFooterBottom } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
@@ -166,6 +167,10 @@ type IGasAccountActionDetails = Omit<
 function TxConfirmActions(props: IProps) {
   // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
   const confirmSheetFooterBottom = useConfirmSheetFooterBottom();
+  // In the desktop modal the footer reports its height and its button runs across.
+  const confirmModalFooterProps = useConfirmModalFooterProps(
+    Boolean(props.isNewLayout),
+  );
   const {
     accountId,
     networkId,
@@ -1451,6 +1456,7 @@ function TxConfirmActions(props: IProps) {
         {...(bottom && {
           mb: bottom,
         })}
+        {...confirmModalFooterProps}
       >
         <Stack
           gap="$2.5"

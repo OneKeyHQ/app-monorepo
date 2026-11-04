@@ -164,7 +164,7 @@ const modalScreenGtMdStyle = {
   height: '90%',
   maxWidth: '$160',
   maxHeight: '$160',
-  borderRadius: '$4',
+  borderRadius: '$6',
   outlineWidth: '$px',
   outlineStyle: 'solid',
   outlineColor: '$borderSubdued',

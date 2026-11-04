@@ -301,5 +301,9 @@ export function SignGuardFindingFooter({
       </YStack>
     );
   }
-  return <YStack $md={{ flexGrow: 1, flexBasis: 0 }}>{content}</YStack>;
+  return (
+    <YStack flexGrow={1} flexBasis={0}>
+      {content}
+    </YStack>
+  );
 }

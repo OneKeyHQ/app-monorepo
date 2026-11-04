@@ -55,6 +55,10 @@ import {
   shouldHideDAppSiteRiskStyle,
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
+import {
+  ConfirmModalSizeProvider,
+  useConfirmModalSize,
+} from '../../components/ConfirmSheet/ConfirmModalSize';
 import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import DeFiActionInfo from '../../components/DeFiActionInfo';
 import {
@@ -773,38 +777,46 @@ function TxConfirm() {
   ]);
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  const confirmModal = useConfirmModalSize(
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+  );
 
   return (
-    <Page
-      scrollEnabled
-      scrollProps={confirmSheetScrollProps}
-      onClose={handleOnClose}
-      safeAreaEnabled
-      testID={SignatureConfirmTestIDs.TxConfirmPage}
-    >
-      <Page.Header
-        title={pageTitle}
-        headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
-        unstable_headerRightItems={undefined}
-        {...signGuardDetails.headerProps}
-      />
-      <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
-        {renderTxQueueController()}
-        {renderTxConfirmContent()}
-      </Page.Body>
-      <TxConfirmActions
-        {...route.params}
-        accountId={accountId}
-        networkId={networkId}
-        securityCheckConfirmation={securityCheckModel.confirmation}
-        securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
-        securityCheckStatus={securityCheckModel.status}
-        isNewLayout={Boolean(pageModel)}
-        signGuard={signGuardDetails.footer}
-        securityCheckRiskKey={securityCheckModel.riskKey}
-        isSignGuardPastLimit={isSignGuardPastLimit}
-      />
-    </Page>
+    <ConfirmModalSizeProvider value={confirmModal.contextValue}>
+      <Page
+        scrollEnabled
+        scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        onClose={handleOnClose}
+        safeAreaEnabled
+        testID={SignatureConfirmTestIDs.TxConfirmPage}
+      >
+        <Page.Header
+          title={pageTitle}
+          headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
+          unstable_headerRightItems={undefined}
+          {...signGuardDetails.headerProps}
+          {...confirmModal.headerProps}
+        />
+        <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+          {renderTxQueueController()}
+          {renderTxConfirmContent()}
+        </Page.Body>
+        <TxConfirmActions
+          {...route.params}
+          accountId={accountId}
+          networkId={networkId}
+          securityCheckConfirmation={securityCheckModel.confirmation}
+          securityCheckAcknowledgementKey={
+            securityCheckModel.acknowledgementKey
+          }
+          securityCheckStatus={securityCheckModel.status}
+          isNewLayout={Boolean(pageModel)}
+          signGuard={signGuardDetails.footer}
+          securityCheckRiskKey={securityCheckModel.riskKey}
+          isSignGuardPastLimit={isSignGuardPastLimit}
+        />
+      </Page>
+    </ConfirmModalSizeProvider>
   );
 }
 

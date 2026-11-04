@@ -17,6 +17,8 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 
+import { useConfirmModalOpeningProps } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+
 import type {
   NavigationAction,
   StackActionType,
@@ -189,8 +191,11 @@ function SendConfirmFromDApp() {
     signatureConfirmRoute,
   ]);
 
+  const confirmModalOpeningProps = useConfirmModalOpeningProps();
+
   return (
     <Page onClose={handlePageClose}>
+      <Page.Header {...confirmModalOpeningProps} />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

@@ -26461,6 +26461,7 @@
     "packages/kit/src/views/SignAndVerifyMessage/testIDs.ts": 2855,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/ApproveEditor.tsx": 5799,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/index.tsx": 14945,
+    "packages/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmModalSize.tsx": 23500,
     "packages/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight.tsx": 6830,
     "packages/kit/src/views/SignatureConfirm/components/CustomHexDataAlert/CustomHexDataAlert.tsx": 8168,
     "packages/kit/src/views/SignatureConfirm/components/CustomHexDataAlert/index.ts": 13674,
