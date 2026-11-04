@@ -53,6 +53,7 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
@@ -131,7 +132,12 @@ function MessageConfirm() {
     closeWindowAfterResolved: true,
   });
 
-  const { urlSecurityInfo, isRiskSignMethod } = useRiskDetection({
+  const {
+    urlSecurityInfo,
+    isRiskSignMethod,
+    isRiskCheckPending,
+    isRiskCheckFailed,
+  } = useRiskDetection({
     origin: sourceInfo?.origin ?? '',
     unsignedMessage,
     walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
@@ -357,6 +363,14 @@ function MessageConfirm() {
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
   });
+  const isSignGuardPastLimit = useSignGuardCheckLimit({
+    isChecking: Boolean(pageModel) && securityCheckModel.isPending,
+    requestKey: String(sourceInfo?.id ?? ''),
+  });
+  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
+  const isSiteCheckIncomplete =
+    Boolean(pageModel) &&
+    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
 
   const renderMessageConfirmContent = useCallback(() => {
     if (isMessageParserPending) {
@@ -386,6 +400,7 @@ function MessageConfirm() {
                     ? false
                     : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
                 }
+                isCheckIncomplete={isSiteCheckIncomplete}
               />
             ) : null}
             {pageModel ? null : (
@@ -445,6 +460,7 @@ function MessageConfirm() {
     pageModel,
     messageContent,
     signGuardDetails.details,
+    isSiteCheckIncomplete,
   ]);
 
   const handleOnClose = useCallback(
@@ -526,6 +542,8 @@ function MessageConfirm() {
         securityCheckStatus={securityCheckModel.status}
         isNewLayout={Boolean(pageModel)}
         signGuard={signGuardDetails.footer}
+        securityCheckRiskKey={securityCheckModel.riskKey}
+        isSignGuardPastLimit={isSignGuardPastLimit}
         sourceInfo={sourceInfo}
         walletInternalSign={walletInternalSign}
         skipBackupCheck={skipBackupCheck}

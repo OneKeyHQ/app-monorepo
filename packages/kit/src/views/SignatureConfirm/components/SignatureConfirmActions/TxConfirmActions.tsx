@@ -95,6 +95,10 @@ import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics'
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import { SignGuardFindingFooter } from '../SignatureConfirmPage/SignGuardFindingFooter';
+import {
+  showSignGuardNotSent,
+  useSignGuardWait,
+} from '../SignatureConfirmPage/signGuardTiming';
 import TxFeeInfo from '../TxFee';
 
 import type {
@@ -142,6 +146,10 @@ type IProps = {
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
   signGuard?: ISignGuardFooterState;
+  // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
+  securityCheckRiskKey?: string;
+  // The check ran past its limit: the button confirms as usual while it carries on.
+  isSignGuardPastLimit?: boolean;
 };
 
 type IGasAccountActionDetails = Omit<
@@ -177,6 +185,8 @@ function TxConfirmActions(props: IProps) {
     securityCheckStatus,
     isNewLayout,
     signGuard,
+    securityCheckRiskKey,
+    isSignGuardPastLimit,
   } = props;
   const intl = useIntl();
   const isSubmitted = useRef(false);
@@ -951,24 +961,51 @@ function TxConfirmActions(props: IProps) {
     isFeeSponsored,
   ]);
 
+  const waitForSignGuard = useSignGuardWait({
+    isEnabled: Boolean(isNewLayout),
+    isChecking: securityCheckConfirmation === 'pending',
+    riskKey: securityCheckRiskKey ?? '',
+    findingKind: signGuard?.finding.kind,
+  });
+  // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
+  const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
+  const [wasStoppedBySignGuard, setWasStoppedBySignGuard] = useState(false);
+
   const handleOnConfirm = useCallback(async () => {
     logGasAccountAction({ action: 'confirmClicked' });
-    if (decodedTxs[0]?.isCustomHexData) {
-      showCustomHexDataAlert({
-        decodedTx: decodedTxs[0],
-        toAddress: transferPayload?.originalRecipient ?? decodedTxs[0].to ?? '',
-        onConfirm: async () => {
-          await submitTxs();
-        },
-      });
-    } else {
-      await submitTxs();
+    setIsAwaitingSignGuard(true);
+    try {
+      // Confirmed while SignGuard's check still runs (past its limit): the request waits for it, and a finding stops it.
+      const { isStopped, findingKind } = await waitForSignGuard();
+      if (isStopped) {
+        setWasStoppedBySignGuard(true);
+        showSignGuardNotSent(findingKind);
+        return;
+      }
+      if (isExitHandledRef.current) {
+        return;
+      }
+      if (decodedTxs[0]?.isCustomHexData) {
+        showCustomHexDataAlert({
+          decodedTx: decodedTxs[0],
+          toAddress:
+            transferPayload?.originalRecipient ?? decodedTxs[0].to ?? '',
+          onConfirm: async () => {
+            await submitTxs();
+          },
+        });
+      } else {
+        await submitTxs();
+      }
+    } finally {
+      setIsAwaitingSignGuard(false);
     }
   }, [
     decodedTxs,
     logGasAccountAction,
     submitTxs,
     transferPayload?.originalRecipient,
+    waitForSignGuard,
   ]);
 
   // If a 90212 retry loop is in flight, tear it down before the flow
@@ -1298,8 +1335,11 @@ function TxConfirmActions(props: IProps) {
     !readOnly &&
     (!showTakeRiskAlert || Boolean(signGuard));
 
+  const isGuardSending = Boolean(
+    sendTxStatus.isSubmitting || isAwaitingSignGuard,
+  );
   const renderGuardButton = () => {
-    if (signGuard && showTakeRiskAlert && !sendTxStatus.isSubmitting) {
+    if (signGuard && !isGuardSending) {
       return (
         <SignGuardFindingFooter
           finding={signGuard.finding}
@@ -1307,6 +1347,9 @@ function TxConfirmActions(props: IProps) {
           hasLooked={signGuard.hasLooked}
           isStatementTicked={signGuard.isStatementTicked}
           isBlocked={isSubmitBlocked}
+          enteredFrom={
+            isSignGuardPastLimit || wasStoppedBySignGuard ? 'action' : 'waiting'
+          }
           onOpenDetails={signGuard.onOpenDetails}
           onConfirm={() => {
             // The hold is the acceptance.
@@ -1320,11 +1363,15 @@ function TxConfirmActions(props: IProps) {
     return (
       <SignGuardConfirmButton
         label={confirmText}
-        isChecking={isSecurityCheckPending || isConfirmInitializing}
+        isChecking={isSecurityCheckPending}
+        isLoading={isConfirmInitializing}
+        isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
-        isSending={Boolean(sendTxStatus.isSubmitting)}
+        isSending={isGuardSending}
         isBlocked={isSubmitBlocked}
-        onConfirm={handleOnConfirm}
+        onConfirm={() => {
+          void handleOnConfirm();
+        }}
       />
     );
   };

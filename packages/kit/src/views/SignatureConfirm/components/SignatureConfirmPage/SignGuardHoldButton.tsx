@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -10,9 +10,7 @@ import Animated, {
 
 import {
   Haptics,
-  Icon,
   ImpactFeedbackStyle,
-  SizableText,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -23,6 +21,7 @@ import type {
 } from '@onekeyhq/components';
 
 import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
+import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -64,8 +63,12 @@ const LOOK: Record<
   },
 };
 
-const LET_GO_MS = 200;
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+// Let go before full, the fill drains in 300 ms; held, the capsule sinks to 0.97, and light ticks mark a quarter, a half
+// and three quarters.
+const LET_GO_MS = 300;
+const PRESSED_SCALE = 0.97;
+const PRESS_IN_MS = 150;
+const TICKS = [0.25, 0.5, 0.75];
 
 function Words({
   tone,
@@ -77,23 +80,17 @@ function Words({
   onFill?: boolean;
 }) {
   const look = LOOK[tone];
-  const color = onFill ? look.fillColor : look.color;
   return (
-    <XStack
-      h="$14"
-      px="$4"
-      gap="$2"
-      alignItems="center"
-      justifyContent="center"
-    >
-      <Icon
-        name={look.icon}
-        size="$5"
-        color={onFill ? look.fillIconColor : look.iconColor}
+    <XStack h="$14" px="$4" alignItems="center" justifyContent="center">
+      <SignGuardWords
+        isEntering
+        words={{
+          text,
+          color: onFill ? look.fillColor : look.color,
+          icon: look.icon,
+          iconColor: onFill ? look.fillIconColor : look.iconColor,
+        }}
       />
-      <SizableText size="$bodyLgMedium" color={color} numberOfLines={1}>
-        {text}
-      </SizableText>
     </XStack>
   );
 }
@@ -115,7 +112,12 @@ export function SignGuardHoldButton({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isFull, setIsFull] = useState(false);
   const isOff = useRef(false);
+  const ticks = useRef<ReturnType<typeof setTimeout>[]>([]);
   const progress = useSharedValue(0);
+  const scale = useSharedValue(1);
+  const scaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
   const fillStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: (progress.value - 1) * size.width }],
   }));
@@ -124,9 +126,22 @@ export function SignGuardHoldButton({
     transform: [{ translateX: (1 - progress.value) * size.width }],
   }));
 
+  const clearTicks = () => {
+    ticks.current.forEach(clearTimeout);
+    ticks.current = [];
+  };
+  useEffect(() => clearTicks, []);
   const letGo = () => {
+    clearTicks();
     setIsFull(false);
-    progress.value = withTiming(0, { duration: LET_GO_MS, easing: EASE_OUT });
+    progress.value = withTiming(0, {
+      duration: LET_GO_MS,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
+    scale.value = withTiming(1, {
+      duration: LET_GO_MS,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
   };
   const gesture = Gesture.LongPress()
     .runOnJS(true)
@@ -139,6 +154,14 @@ export function SignGuardHoldButton({
         duration: holdMs,
         easing: Easing.linear,
       });
+      scale.value = withTiming(PRESSED_SCALE, {
+        duration: PRESS_IN_MS,
+        easing: SIGN_GUARD_EASE_OUT,
+      });
+      clearTicks();
+      ticks.current = TICKS.map((share) =>
+        setTimeout(() => Haptics.selection(), holdMs * share),
+      );
     })
     .onTouchesMove((event, stateManager) => {
       const touch = event.allTouches[0];
@@ -154,6 +177,7 @@ export function SignGuardHoldButton({
       }
     })
     .onStart(() => {
+      clearTicks();
       setIsFull(true);
       Haptics.impact(ImpactFeedbackStyle.Light);
     })
@@ -180,48 +204,50 @@ export function SignGuardHoldButton({
 
   return (
     <GestureDetector gesture={gesture}>
-      <YStack
-        role="button"
-        aria-label={text}
-        aria-disabled={disabled}
-        h="$14"
-        borderRadius="$full"
-        borderCurve="continuous"
-        borderWidth="$px"
-        borderColor={look.borderColor}
-        bg={look.bg}
-        overflow="hidden"
-        opacity={disabled ? 0.5 : 1}
-        onLayout={handleLayout}
-      >
-        <Words tone={tone} text={text} />
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              left: 0,
-              right: 0,
-              overflow: 'hidden',
-            },
-            fillStyle,
-          ]}
+      <Animated.View style={scaleStyle}>
+        <YStack
+          role="button"
+          aria-label={text}
+          aria-disabled={disabled}
+          h="$14"
+          borderRadius="$full"
+          borderCurve="continuous"
+          borderWidth="$px"
+          borderColor={look.borderColor}
+          bg={look.bg}
+          overflow="hidden"
+          opacity={disabled ? 0.5 : 1}
+          onLayout={handleLayout}
         >
-          <YStack
-            position="absolute"
-            top={0}
-            bottom={0}
-            left={0}
-            right={0}
-            bg={look.fill}
-          />
-          <Animated.View style={fillWordsStyle}>
-            <Words tone={tone} text={text} onFill />
+          <Words tone={tone} text={text} />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                right: 0,
+                overflow: 'hidden',
+              },
+              fillStyle,
+            ]}
+          >
+            <YStack
+              position="absolute"
+              top={0}
+              bottom={0}
+              left={0}
+              right={0}
+              bg={look.fill}
+            />
+            <Animated.View style={fillWordsStyle}>
+              <Words tone={tone} text={text} onFill />
+            </Animated.View>
           </Animated.View>
-        </Animated.View>
-      </YStack>
+        </YStack>
+      </Animated.View>
     </GestureDetector>
   );
 }

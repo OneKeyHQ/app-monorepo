@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 
 import {
+  Haptics,
   NavBackButton,
   NavCloseButton,
   glassBarItem,
@@ -40,14 +41,29 @@ export function useSignGuardDetails({
   const [isOpen, setIsOpen] = useState(false);
   const [hasLooked, setHasLooked] = useState(false);
   const [isStatementTicked, setIsStatementTicked] = useState(false);
-  // A new risk is looked at, and accepted, afresh.
-  const [riskKey, setRiskKey] = useState(model.acknowledgementKey);
-  if (riskKey !== model.acknowledgementKey) {
-    setRiskKey(model.acknowledgementKey);
+  // A new risk is looked at, and accepted, afresh; a check that ends without one keeps the look.
+  const [riskKey, setRiskKey] = useState(model.riskKey);
+  if (riskKey !== model.riskKey) {
+    setRiskKey(model.riskKey);
     setIsOpen(false);
     setHasLooked(false);
     setIsStatementTicked(false);
   }
+
+  // A finding lands with its haptic, once for each new risk.
+  const [feltRiskKey, setFeltRiskKey] = useState<string>();
+  const landedKind = finding?.kind;
+  useEffect(() => {
+    if (!landedKind || feltRiskKey === model.riskKey) {
+      return;
+    }
+    setFeltRiskKey(model.riskKey);
+    if (landedKind === 'critical') {
+      Haptics.error();
+    } else {
+      Haptics.warning();
+    }
+  }, [feltRiskKey, landedKind, model.riskKey]);
 
   const openDetails = useCallback(() => {
     setIsOpen(true);
@@ -70,10 +86,14 @@ export function useSignGuardDetails({
     [finding, isDetailsOpen, hasLooked, isStatementTicked, openDetails],
   );
   const navigation = useNavigation();
-  // Header options stay set once given, so a request with a finding always states its title and left button: the close
-  // button comes back explicitly when the details close.
+  // Header options stay set once given, so once a request has had a finding it always states its title and left button:
+  // the close button comes back explicitly when the details close, or when the finding goes away (a check run again).
+  const [hasHadFinding, setHasHadFinding] = useState(false);
+  if (finding && !hasHadFinding) {
+    setHasHadFinding(true);
+  }
   const headerProps = useMemo(() => {
-    if (!finding) {
+    if (!finding && !hasHadFinding) {
       return undefined;
     }
     const button = isDetailsOpen ? (
@@ -90,7 +110,7 @@ export function useSignGuardDetails({
         ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
         : { headerLeft: () => button }),
     };
-  }, [finding, isDetailsOpen, closeDetails, navigation]);
+  }, [finding, hasHadFinding, isDetailsOpen, closeDetails, navigation]);
   const details =
     finding && isDetailsOpen ? (
       <SignGuardDetails

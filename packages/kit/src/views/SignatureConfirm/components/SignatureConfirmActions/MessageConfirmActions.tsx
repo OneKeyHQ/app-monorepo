@@ -33,6 +33,10 @@ import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidRefer
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import { SignGuardFindingFooter } from '../SignatureConfirmPage/SignGuardFindingFooter';
+import {
+  showSignGuardNotSent,
+  useSignGuardWait,
+} from '../SignatureConfirmPage/signGuardTiming';
 
 import type {
   ISecurityCheckConfirmation,
@@ -50,6 +54,10 @@ type IProps = {
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
   signGuard?: ISignGuardFooterState;
+  // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
+  securityCheckRiskKey?: string;
+  // The check ran past its limit: the button confirms as usual while it carries on.
+  isSignGuardPastLimit?: boolean;
   sourceInfo?: IDappSourceInfo;
   walletInternalSign?: boolean;
   skipBackupCheck?: boolean;
@@ -68,6 +76,8 @@ function MessageConfirmActions(props: IProps) {
     securityCheckStatus,
     isNewLayout,
     signGuard,
+    securityCheckRiskKey,
+    isSignGuardPastLimit,
     sourceInfo,
     walletInternalSign,
     skipBackupCheck,
@@ -329,8 +339,37 @@ function MessageConfirmActions(props: IProps) {
     Boolean(isNewLayout) && (!showTakeRiskAlert || Boolean(signGuard));
   const { pop } = usePageNavigation();
 
+  const waitForSignGuard = useSignGuardWait({
+    isEnabled: Boolean(isNewLayout),
+    isChecking: isSecurityCheckPending,
+    riskKey: securityCheckRiskKey ?? '',
+    findingKind: signGuard?.finding.kind,
+  });
+  // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
+  const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
+  const [wasStoppedBySignGuard, setWasStoppedBySignGuard] = useState(false);
+  const handleGuardedSign = useCallback(async () => {
+    setIsAwaitingSignGuard(true);
+    try {
+      // Confirmed while SignGuard's check still runs (past its limit): the signature waits for it, and a finding stops it.
+      const { isStopped, findingKind } = await waitForSignGuard();
+      if (isStopped) {
+        setWasStoppedBySignGuard(true);
+        showSignGuardNotSent(findingKind);
+        return;
+      }
+      if (cancelCalledRef.current) {
+        return;
+      }
+      await handleSignMessage(pop);
+    } finally {
+      setIsAwaitingSignGuard(false);
+    }
+  }, [handleSignMessage, pop, waitForSignGuard]);
+  const isGuardSending = isLoading || isAwaitingSignGuard;
+
   const renderGuardButton = () => {
-    if (signGuard && showTakeRiskAlert && !isLoading) {
+    if (signGuard && !isGuardSending) {
       return (
         <SignGuardFindingFooter
           finding={signGuard.finding}
@@ -338,11 +377,14 @@ function MessageConfirmActions(props: IProps) {
           hasLooked={signGuard.hasLooked}
           isStatementTicked={signGuard.isStatementTicked}
           isBlocked={false}
+          enteredFrom={
+            isSignGuardPastLimit || wasStoppedBySignGuard ? 'action' : 'waiting'
+          }
           onOpenDetails={signGuard.onOpenDetails}
           onConfirm={() => {
             // The hold is the acceptance.
             setSecurityCheckAccepted(true);
-            void handleSignMessage(pop);
+            void handleGuardedSign();
           }}
           onReject={handleOnCancel}
         />
@@ -354,10 +396,14 @@ function MessageConfirmActions(props: IProps) {
           id: ETranslations.dapp_connect_confirm,
         })}
         isChecking={isSecurityCheckPending}
+        isLoading={false}
+        isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
-        isSending={isLoading}
+        isSending={isGuardSending}
         isBlocked={false}
-        onConfirm={(close) => handleSignMessage(close)}
+        onConfirm={() => {
+          void handleGuardedSign();
+        }}
       />
     );
   };

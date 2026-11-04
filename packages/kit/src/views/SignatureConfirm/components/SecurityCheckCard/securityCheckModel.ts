@@ -113,6 +113,10 @@ export type ISecurityCheckViewModel = {
   status?: ISecurityCheckStatus;
   confirmation: ISecurityCheckConfirmation;
   acknowledgementKey: string;
+  // A risk to accept that has already landed, while other checks may still run, and the key of what it is: SignGuard's
+  // button names a finding as soon as it is known, and a new one (never the end of a check) asks for a fresh look.
+  hasRisk: boolean;
+  riskKey: string;
   findings: ISecurityCheckFinding[];
   coverage: ISecurityCheckCoverageItem[];
   isPending: boolean;
@@ -1102,12 +1106,19 @@ export function buildSecurityCheckModel(
     confirmation,
     ...causes,
   });
+  const riskKey = stableStringify({
+    requestKey: params.requestKey ?? '',
+    kind,
+    ...causes,
+  });
 
   return {
     kind,
     status,
     confirmation,
     acknowledgementKey,
+    hasRisk: hasRiskConfirmation,
+    riskKey,
     findings,
     coverage,
     isPending: isSecurityCheckPending,

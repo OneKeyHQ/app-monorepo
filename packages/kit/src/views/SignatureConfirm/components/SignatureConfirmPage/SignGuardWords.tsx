@@ -1,0 +1,283 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { Icon, SizableText, XStack, useTheme } from '@onekeyhq/components';
+import type {
+  IIconProps,
+  IKeyOfIcons,
+  ISizableTextProps,
+} from '@onekeyhq/components';
+
+import type { ViewStyle } from 'react-native';
+
+export const SIGN_GUARD_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_IN_OUT = Easing.bezier(0.645, 0.045, 0.355, 1);
+
+// Words leave 6 px up in 120 ms and the new ones rise from 6 px below in 220 ms, 80 ms later, so the two never cross. With
+// Reduce Motion they cross-fade in 150 ms. No blur: React Native draws one only behind a flag the app keeps off.
+const OUT_MS = 120;
+const IN_MS = 220;
+const IN_DELAY_MS = 80;
+const SHIFT = 6;
+const REDUCED_MS = 150;
+
+export type ISignGuardWords = {
+  text: string;
+  color?: ISizableTextProps['color'];
+  icon?: IKeyOfIcons;
+  iconColor?: IIconProps['color'];
+  iconOpacity?: number;
+  // A finding's shield arrives on its own, from 0.9, rather than riding the words.
+  isIconArriving?: boolean;
+  trailingIcon?: IKeyOfIcons;
+};
+
+type ISlot = {
+  id: number;
+  key: string;
+  words: ISignGuardWords;
+  role: 'shown' | 'entering' | 'leaving';
+  // Words that roll in after others wait for them to leave; the first words of a new button rise at once.
+  delay: number;
+};
+
+function wordsKey(words: ISignGuardWords) {
+  return `${words.icon ?? ''}|${words.text}|${words.trailingIcon ?? ''}`;
+}
+
+function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
+  return (
+    a.color === b.color &&
+    a.iconColor === b.iconColor &&
+    a.iconOpacity === b.iconOpacity
+  );
+}
+
+function Line({
+  words,
+  isArriving,
+}: {
+  words: ISignGuardWords;
+  isArriving: boolean;
+}) {
+  const reduceMotion = useReducedMotion();
+  const iconScale = useSharedValue(isArriving && !reduceMotion ? 0.9 : 1);
+  const iconOpacity = useSharedValue(isArriving ? 0 : 1);
+  useEffect(() => {
+    if (!isArriving) {
+      return;
+    }
+    iconOpacity.value = withTiming(1, {
+      duration: reduceMotion ? REDUCED_MS : IN_MS,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
+    if (!reduceMotion) {
+      iconScale.value = withSpring(1, { duration: 300, dampingRatio: 1 });
+    }
+  }, [iconOpacity, iconScale, isArriving, reduceMotion]);
+  const iconStyle = useAnimatedStyle(() => ({
+    opacity: iconOpacity.value,
+    transform: [{ scale: iconScale.value }],
+  }));
+  return (
+    <XStack gap="$2" alignItems="center" justifyContent="center">
+      {words.icon ? (
+        <Animated.View style={iconStyle}>
+          <Icon
+            name={words.icon}
+            size="$5"
+            color={words.iconColor}
+            opacity={words.iconOpacity}
+          />
+        </Animated.View>
+      ) : null}
+      <SizableText
+        size="$bodyLgMedium"
+        color={words.color}
+        numberOfLines={1}
+        flexShrink={1}
+      >
+        {words.text}
+      </SizableText>
+      {words.trailingIcon ? (
+        <Icon name={words.trailingIcon} size="$5" color="$iconSubdued" />
+      ) : null}
+    </XStack>
+  );
+}
+
+function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
+  const reduceMotion = useReducedMotion();
+  const isEntering = slot.role === 'entering';
+  const opacity = useSharedValue(isEntering ? 0 : 1);
+  const shift = useSharedValue(isEntering && !reduceMotion ? SHIFT : 0);
+  const { role, id } = slot;
+  const { delay: enterDelay } = slot;
+  useEffect(() => {
+    if (role === 'entering') {
+      const duration = reduceMotion ? REDUCED_MS : IN_MS;
+      const delay = reduceMotion ? 0 : enterDelay;
+      opacity.value = withDelay(
+        delay,
+        withTiming(1, { duration, easing: SIGN_GUARD_EASE_OUT }),
+      );
+      shift.value = withDelay(
+        delay,
+        withTiming(0, { duration, easing: SIGN_GUARD_EASE_OUT }),
+      );
+      return undefined;
+    }
+    if (role === 'leaving') {
+      const duration = reduceMotion ? REDUCED_MS : OUT_MS;
+      // Carries on from the frame it is at, so an interrupted roll never jumps.
+      opacity.value = withTiming(0, { duration, easing: SIGN_GUARD_EASE_OUT });
+      if (!reduceMotion) {
+        shift.value = withTiming(-SHIFT, {
+          duration,
+          easing: SIGN_GUARD_EASE_OUT,
+        });
+      }
+      const timer = setTimeout(() => onGone(id), duration);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [enterDelay, id, onGone, opacity, reduceMotion, role, shift]);
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: shift.value }],
+  }));
+  return (
+    <Animated.View
+      style={[
+        role === 'leaving'
+          ? {
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              justifyContent: 'center',
+            }
+          : null,
+        style,
+      ]}
+    >
+      <Line
+        words={slot.words}
+        isArriving={Boolean(slot.words.isIconArriving)}
+      />
+    </Animated.View>
+  );
+}
+
+// SignGuard's button keeps one place for its words: when they change they roll in place, so the page never moves. A
+// button that takes over another's slot (a finding landing) brings its words in rising.
+export function SignGuardWords({
+  words,
+  isEntering,
+}: {
+  words: ISignGuardWords;
+  isEntering?: boolean;
+}) {
+  const key = wordsKey(words);
+  const [slots, setSlots] = useState<ISlot[]>(() => [
+    { id: 0, key, words, role: isEntering ? 'entering' : 'shown', delay: 0 },
+  ]);
+  const head = slots[slots.length - 1];
+  if (head.key !== key) {
+    setSlots([
+      ...slots.map((slot) => ({ ...slot, role: 'leaving' as const })),
+      { id: head.id + 1, key, words, role: 'entering', delay: IN_DELAY_MS },
+    ]);
+  } else if (!isSameLook(head.words, words)) {
+    setSlots([...slots.slice(0, -1), { ...head, words }]);
+  }
+  const [removeSlot] = useState(
+    () => (id: number) =>
+      setSlots((current) => current.filter((slot) => slot.id !== id)),
+  );
+  return (
+    <XStack flex={1} alignItems="center" justifyContent="center">
+      {slots.map((slot) => (
+        <Slot key={slot.id} slot={slot} onGone={removeSlot} />
+      ))}
+    </XStack>
+  );
+}
+
+// The surface layer drawn behind a SignGuard capsule.
+export const SIGN_GUARD_SURFACE_STYLE: ViewStyle = {
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+  borderRadius: 9999,
+  borderCurve: 'continuous',
+};
+
+// A part that joins a button already in place (a finding's reason, the hold in its details) rises in 8 px, 100 ms later.
+export function SignGuardRiseIn({ children }: { children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const opacity = useSharedValue(0);
+  const shift = useSharedValue(reduceMotion ? 0 : 8);
+  useEffect(() => {
+    const config = {
+      duration: reduceMotion ? REDUCED_MS : IN_MS,
+      easing: SIGN_GUARD_EASE_OUT,
+    };
+    opacity.value = withDelay(100, withTiming(1, config));
+    shift.value = withDelay(100, withTiming(0, config));
+  }, [opacity, reduceMotion, shift]);
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: shift.value }],
+  }));
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+export type ISignGuardSurface =
+  | 'waiting'
+  | 'action'
+  | 'blocked'
+  | 'caution'
+  | 'critical';
+
+// The capsule's surface eases when a result lands (220 ms ease-out); turning back from the action to waiting eases in-out.
+export function useSignGuardSurfaceStyle(
+  surface: ISignGuardSurface,
+  from?: ISignGuardSurface,
+) {
+  const theme = useTheme();
+  const colors: Record<ISignGuardSurface, string> = {
+    waiting: theme.bgStrong.val,
+    action: theme.bgPrimary.val,
+    blocked: theme.bgDisabled.val,
+    caution: theme.bgCautionSubdued.val,
+    critical: theme.bgCritical.val,
+  };
+  const reduceMotion = useReducedMotion();
+  const [start] = useState(() => from ?? surface);
+  const previous = useRef(start);
+  const color = useSharedValue(colors[start]);
+  const target = colors[surface];
+  useEffect(() => {
+    const isTurningBack = previous.current === 'action' && surface !== 'action';
+    previous.current = surface;
+    color.value = withTiming(target, {
+      duration: reduceMotion ? REDUCED_MS : IN_MS,
+      easing: isTurningBack ? EASE_IN_OUT : SIGN_GUARD_EASE_OUT,
+    });
+  }, [color, reduceMotion, surface, target]);
+  return useAnimatedStyle(() => ({ backgroundColor: color.value }));
+}

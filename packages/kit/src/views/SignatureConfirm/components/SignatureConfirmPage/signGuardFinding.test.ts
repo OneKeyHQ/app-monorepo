@@ -17,6 +17,7 @@ describe('getSignGuardFinding', () => {
     expect(
       getSignGuardFinding({
         confirmation: 'none',
+        hasRisk: false,
         status: 'warning',
         findings: [finding('a', 'warning', 'Review required')],
       }),
@@ -24,6 +25,7 @@ describe('getSignGuardFinding', () => {
     expect(
       getSignGuardFinding({
         confirmation: 'pending',
+        hasRisk: false,
         status: 'loading',
         findings: [],
       }),
@@ -33,6 +35,7 @@ describe('getSignGuardFinding', () => {
   it('names the worst finding, a malicious one before a warning', () => {
     const result = getSignGuardFinding({
       confirmation: 'risk',
+      hasRisk: true,
       status: 'critical',
       findings: [
         finding('typed', 'warning', 'Typed data signature request'),
@@ -49,9 +52,21 @@ describe('getSignGuardFinding', () => {
     ]);
   });
 
+  it('names a risk that has landed while other checks still run', () => {
+    const result = getSignGuardFinding({
+      confirmation: 'pending',
+      hasRisk: true,
+      status: 'critical',
+      findings: [finding('site', 'critical', 'Malicious site', 'site')],
+    });
+    expect(result?.kind).toBe('critical');
+    expect(result?.lead?.id).toBe('site');
+  });
+
   it('asks for a look and a hold on a warning', () => {
     const result = getSignGuardFinding({
       confirmation: 'risk',
+      hasRisk: true,
       status: 'warning',
       findings: [
         finding('site', 'warning', 'Suspected malicious behavior', 'site'),
@@ -66,11 +81,13 @@ describe('getSignGuardButtonTitle', () => {
   it('puts a short title on the button and keeps a long sentence for the details', () => {
     const short = getSignGuardFinding({
       confirmation: 'risk',
+      hasRisk: true,
       status: 'warning',
       findings: [finding('a', 'warning', 'Review Permit authorization')],
     });
     const long = getSignGuardFinding({
       confirmation: 'risk',
+      hasRisk: true,
       status: 'warning',
       findings: [
         finding(

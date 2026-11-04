@@ -1,19 +1,34 @@
-import { useEffect, useState } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useIntl } from 'react-intl';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
-import { Icon, Page, SizableText, XStack, YStack } from '@onekeyhq/components';
-import type { IButtonProps, IKeyOfIcons } from '@onekeyhq/components';
+import { Page, YStack } from '@onekeyhq/components';
+import type { IButtonProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { SignGuardRing } from './SignGuardRing';
+import {
+  SIGN_GUARD_EASE_OUT,
+  SIGN_GUARD_SURFACE_STYLE,
+  SignGuardWords,
+  useSignGuardSurfaceStyle,
+} from './SignGuardWords';
 
 import type { ISignGuardRingState } from './SignGuardRing';
+import type { ISignGuardSurface, ISignGuardWords } from './SignGuardWords';
 import type { LayoutChangeEvent } from 'react-native';
 
 // "Checked" stays this long after SignGuard finds nothing, then the button reads as the action.
 const CHECKED_MS = 400;
+// Pressed, the capsule sinks to 0.97 in 150 ms and comes back in 200 ms; a tap kept while checking holds it down.
+const PRESSED_SCALE = 0.97;
+const PRESS_IN_MS = 150;
+const PRESS_OUT_MS = 200;
 
 type ISignGuardButtonState =
   | 'checking'
@@ -22,15 +37,12 @@ type ISignGuardButtonState =
   | 'sending'
   | 'blocked';
 
-const LOOK: Record<
-  ISignGuardButtonState,
-  Pick<IButtonProps, 'bg' | 'color' | 'disabled' | 'opacity'>
-> = {
-  checking: { bg: '$bgStrong', color: '$textSubdued', disabled: true },
-  checked: { bg: '$bgPrimary', color: '$textInverse' },
-  ready: { bg: '$bgPrimary', color: '$textInverse' },
-  sending: { bg: '$bgPrimary', color: '$textInverse' },
-  blocked: { bg: '$bgDisabled', color: '$textSubdued', disabled: true },
+const SURFACE: Record<ISignGuardButtonState, ISignGuardSurface> = {
+  checking: 'waiting',
+  checked: 'action',
+  ready: 'action',
+  sending: 'action',
+  blocked: 'blocked',
 };
 
 const RING: Record<ISignGuardButtonState, ISignGuardRingState> = {
@@ -41,38 +53,43 @@ const RING: Record<ISignGuardButtonState, ISignGuardRingState> = {
   blocked: 'released',
 };
 
-const MARK: Partial<
-  Record<
-    ISignGuardButtonState,
-    { name: IKeyOfIcons; color: IButtonProps['color']; opacity?: number }
-  >
-> = {
-  checking: { name: 'ShieldOutline', color: '$iconSubdued' },
-  // The checked shield says SignGuard looked, never that the request is safe.
-  checked: {
-    name: 'ShieldCheckDoneOutline',
-    color: '$iconInverse',
-    opacity: 0.64,
-  },
+type ISignGuardButtonStatus = {
+  // SignGuard's check is still running.
+  isChecking: boolean;
+  // The request itself is still loading (its fee, its parse): the button waits for it whatever the check does.
+  isLoading: boolean;
+  // The check ran past its limit: the button confirms as usual while the check carries on.
+  isPastCheckLimit: boolean;
+  isNothingFound: boolean;
+  isSending: boolean;
+  isBlocked: boolean;
 };
 
 function useSignGuardState({
   isChecking,
+  isLoading,
+  isPastCheckLimit,
   isNothingFound,
   isSending,
   isBlocked,
-}: {
-  isChecking: boolean;
-  isNothingFound: boolean;
-  isSending: boolean;
-  isBlocked: boolean;
-}): ISignGuardButtonState {
+  onNothingFoundWhileKept,
+}: ISignGuardButtonStatus & { onNothingFoundWhileKept: () => void }) {
+  const isWaiting = isLoading || (isChecking && !isPastCheckLimit);
   const [isShowingChecked, setIsShowingChecked] = useState(false);
-  const [wasChecking, setWasChecking] = useState(isChecking);
-  // Checked lands in the very render the check ends, so the action never shows in between (the ring reads it to seal).
-  if (wasChecking !== isChecking) {
-    setWasChecking(isChecking);
-    setIsShowingChecked(wasChecking && !isChecking && isNothingFound);
+  const [isTapKept, setIsTapKept] = useState(false);
+  const [shouldConfirm, setShouldConfirm] = useState(false);
+  const [wasWaiting, setWasWaiting] = useState(isWaiting);
+  // Checked lands in the very render the wait ends, so the action never shows in between (the ring reads it to seal). A
+  // check that ends past its limit lands on a button that already reads as the action, so it says nothing.
+  if (wasWaiting !== isWaiting) {
+    setWasWaiting(isWaiting);
+    const hasEnded = wasWaiting && !isWaiting;
+    setIsShowingChecked(hasEnded && isNothingFound);
+    if (hasEnded && isTapKept) {
+      // A tap kept while checking goes ahead at once when nothing is found; the limit or a blocked request drops it.
+      setIsTapKept(false);
+      setShouldConfirm(isNothingFound && !isBlocked && !isSending);
+    }
   }
   useEffect(() => {
     if (!isShowingChecked) {
@@ -81,48 +98,78 @@ function useSignGuardState({
     const timer = setTimeout(() => setIsShowingChecked(false), CHECKED_MS);
     return () => clearTimeout(timer);
   }, [isShowingChecked]);
+  useEffect(() => {
+    if (!shouldConfirm) {
+      return;
+    }
+    setShouldConfirm(false);
+    onNothingFoundWhileKept();
+  }, [onNothingFoundWhileKept, shouldConfirm]);
 
+  let state: ISignGuardButtonState = isShowingChecked ? 'checked' : 'ready';
   if (isSending) {
-    return 'sending';
+    state = 'sending';
+  } else if (isWaiting) {
+    state = 'checking';
+  } else if (isBlocked) {
+    state = 'blocked';
   }
-  if (isChecking) {
-    return 'checking';
-  }
-  if (isBlocked) {
-    return 'blocked';
-  }
-  return isShowingChecked ? 'checked' : 'ready';
+  return { state, isTapKept: isTapKept && state === 'checking', setIsTapKept };
 }
 
-// The confirm button carries SignGuard's check: it waits while the check runs, says "Checked" for a moment when nothing is
-// found, then reads as the action. It is the only button; ✕ in the header rejects.
+// The confirm button carries SignGuard's check: it waits while the check runs (up to its limit), says "Checked" for a
+// moment when nothing is found, then reads as the action. It is the only button; ✕ in the header rejects.
 export function useSignGuardButton({
   label,
+  onConfirm,
   ...status
-}: {
+}: ISignGuardButtonStatus & {
   label: string;
-  isChecking: boolean;
-  isNothingFound: boolean;
-  isSending: boolean;
-  isBlocked: boolean;
+  onConfirm: () => void;
 }): {
   buttonProps: IButtonProps;
-  content: ReactNode;
+  words: ISignGuardWords;
+  surface: ISignGuardSurface;
   ringState: ISignGuardRingState;
+  isTapKept: boolean;
+  onPress: () => void;
 } {
   const intl = useIntl();
-  const state = useSignGuardState(status);
-  const look = LOOK[state];
-  const mark = MARK[state];
+  const { state, isTapKept, setIsTapKept } = useSignGuardState({
+    ...status,
+    onNothingFoundWhileKept: onConfirm,
+  });
 
-  let text = label;
+  let words: ISignGuardWords = { text: label, color: '$textInverse' };
   if (state === 'checking') {
-    text = intl.formatMessage({ id: ETranslations.global_checking });
+    words = {
+      text: intl.formatMessage({ id: ETranslations.global_checking }),
+      color: '$textSubdued',
+      icon: 'ShieldOutline',
+      iconColor: '$iconSubdued',
+    };
   } else if (state === 'checked') {
-    text = intl.formatMessage({
-      id: ETranslations.security_check_checked__title,
-    });
+    // The checked shield says SignGuard looked, never that the request is safe.
+    words = {
+      text: intl.formatMessage({
+        id: ETranslations.security_check_checked__title,
+      }),
+      color: '$textInverse',
+      icon: 'ShieldCheckDoneOutline',
+      iconColor: '$iconInverse',
+      iconOpacity: 0.64,
+    };
+  } else if (state === 'blocked') {
+    words = { text: label, color: '$textSubdued' };
   }
+
+  const onPress = useCallback(() => {
+    if (state === 'checking') {
+      setIsTapKept(true);
+      return;
+    }
+    onConfirm();
+  }, [onConfirm, setIsTapKept, state]);
 
   return {
     buttonProps: {
@@ -132,38 +179,28 @@ export function useSignGuardButton({
       py: '$0',
       childrenAsText: false,
       loading: state === 'sending',
-      // Waiting and blocked keep their own surface instead of the faded one.
+      disabled: state === 'sending' || state === 'blocked',
+      // The surface is drawn behind the button so it can ease; the button itself stays clear, never faded.
+      bg: '$transparent',
+      hoverStyle: { bg: '$transparent' },
+      pressStyle: { bg: '$transparent' },
       opacity: 1,
-      ...look,
-      'aria-label': text,
+      'aria-label': words.text,
     },
-    content: (
-      <XStack gap="$2" alignItems="center">
-        {mark ? (
-          <Icon
-            name={mark.name}
-            size="$5"
-            color={mark.color}
-            opacity={mark.opacity}
-          />
-        ) : null}
-        <SizableText size="$bodyLgMedium" color={look.color} numberOfLines={1}>
-          {text}
-        </SizableText>
-      </XStack>
-    ),
+    words,
+    surface: SURFACE[state],
     ringState: RING[state],
+    isTapKept,
+    onPress,
   };
 }
 
-type ISignGuardConfirmButtonProps = Parameters<typeof useSignGuardButton>[0] &
-  Pick<ComponentProps<typeof Page.ConfirmButton>, 'onConfirm'>;
-
-export function SignGuardConfirmButton({
-  onConfirm,
-  ...status
-}: ISignGuardConfirmButtonProps) {
-  const { buttonProps, content, ringState } = useSignGuardButton(status);
+export function SignGuardConfirmButton(
+  props: Parameters<typeof useSignGuardButton>[0],
+) {
+  const { buttonProps, words, surface, ringState, isTapKept, onPress } =
+    useSignGuardButton(props);
+  const surfaceStyle = useSignGuardSurfaceStyle(surface);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -173,17 +210,45 @@ export function SignGuardConfirmButton({
         : { width, height },
     );
   };
+  const scale = useSharedValue(1);
+  const press = useCallback(
+    (isDown: boolean) => {
+      scale.value = withTiming(isDown ? PRESSED_SCALE : 1, {
+        duration: isDown ? PRESS_IN_MS : PRESS_OUT_MS,
+        easing: SIGN_GUARD_EASE_OUT,
+      });
+    },
+    [scale],
+  );
+  useEffect(() => {
+    press(isTapKept);
+  }, [isTapKept, press]);
+  const scaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
   return (
-    // The ring is drawn just outside the button, so both sit in one box the size of the button.
-    <YStack $md={{ flexGrow: 1, flexBasis: 0 }} onLayout={handleLayout}>
-      <Page.ConfirmButton onConfirm={onConfirm} stacked {...buttonProps}>
-        {content}
-      </Page.ConfirmButton>
-      <SignGuardRing
-        width={size.width}
-        height={size.height}
-        state={ringState}
-      />
+    <YStack $md={{ flexGrow: 1, flexBasis: 0 }}>
+      {/* The ring is drawn just outside the button, so both sit in one box the size of the button, and sink together. */}
+      <Animated.View style={scaleStyle} onLayout={handleLayout}>
+        <Animated.View
+          pointerEvents="none"
+          style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
+        />
+        <Page.ConfirmButton
+          stacked
+          onConfirm={onPress}
+          onPressIn={() => press(true)}
+          onPressOut={() => press(false)}
+          {...buttonProps}
+        >
+          <SignGuardWords words={words} />
+        </Page.ConfirmButton>
+        <SignGuardRing
+          width={size.width}
+          height={size.height}
+          state={ringState}
+        />
+      </Animated.View>
     </YStack>
   );
 }

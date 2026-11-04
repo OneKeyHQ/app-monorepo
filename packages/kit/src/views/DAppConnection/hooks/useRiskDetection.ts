@@ -66,9 +66,10 @@ function useRiskDetection({
   isWalletConnectRequest?: boolean;
 }) {
   const { result: backendSecurityResult } = usePromiseResult(
-    async () => ({
-      origin,
-      info: origin
+    async () => {
+      // A check that timed out or failed reads as Unknown, and says it didn't finish.
+      let isFailed = false;
+      const info = origin
         ? await makeTimeoutPromise({
             asyncFunc: async () =>
               backgroundApiProxy.serviceDiscovery.checkUrlSecurity({
@@ -79,15 +80,17 @@ function useRiskDetection({
             timeoutRejectError: new OneKeyLocalError(
               'Site security check timed out',
             ),
-          })(undefined).catch(() =>
-            overrideSecurityLevel(
+          })(undefined).catch(() => {
+            isFailed = true;
+            return overrideSecurityLevel(
               undefined,
               EHostSecurityLevel.Unknown,
               origin,
-            ),
-          )
-        : ({} as IHostSecurity),
-    }),
+            );
+          })
+        : ({} as IHostSecurity);
+      return { origin, info, isFailed };
+    },
     [origin],
     { undefinedResultIfReRun: true },
   );
@@ -275,6 +278,11 @@ function useRiskDetection({
     urlSecurityInfo,
     riskLevel,
     isRiskSignMethod,
+    // The site check is still running, or didn't finish (timed out or failed).
+    isRiskCheckPending,
+    isRiskCheckFailed: Boolean(
+      isBackendSecurityResultCurrent && backendSecurityResult.isFailed,
+    ),
   };
 }
 

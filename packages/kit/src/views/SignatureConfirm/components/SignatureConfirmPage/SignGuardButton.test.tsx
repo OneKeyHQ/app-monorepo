@@ -9,6 +9,12 @@ import { useSignGuardButton } from './SignGuardButton';
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+// The hook is under test; the drawing (Reanimated, the ring) is not.
+jest.mock('react-native-reanimated', () => ({}));
+jest.mock('./SignGuardWords', () => ({
+  SignGuardWords: () => null,
+  useSignGuardSurfaceStyle: () => ({}),
+}));
 jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   SizableText: () => null,
@@ -20,9 +26,12 @@ type IStatus = Parameters<typeof useSignGuardButton>[0];
 const READY: IStatus = {
   label: 'Confirm',
   isChecking: false,
+  isLoading: false,
+  isPastCheckLimit: false,
   isNothingFound: false,
   isSending: false,
   isBlocked: false,
+  onConfirm: () => {},
 };
 
 function render(initial: IStatus) {
@@ -41,8 +50,66 @@ describe('useSignGuardButton', () => {
 
   it('waits while the check runs', () => {
     const { result } = render({ ...READY, isChecking: true });
-    expect(result.current.buttonProps.disabled).toBe(true);
+    expect(result.current.surface).toBe('waiting');
     expect(result.current.buttonProps['aria-label']).toBe('global_checking');
+  });
+
+  it('keeps a tap made while checking and goes ahead at once when nothing is found', () => {
+    const onConfirm = jest.fn();
+    const { result, rerender } = render({
+      ...READY,
+      isChecking: true,
+      onConfirm,
+    });
+    act(() => {
+      result.current.onPress();
+    });
+    expect(result.current.isTapKept).toBe(true);
+    expect(onConfirm).not.toHaveBeenCalled();
+    rerender({ ...READY, isNothingFound: true, onConfirm });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(result.current.isTapKept).toBe(false);
+  });
+
+  it('drops a kept tap when the check runs past its limit, and confirms as usual after it', () => {
+    const onConfirm = jest.fn();
+    const { result, rerender } = render({
+      ...READY,
+      isChecking: true,
+      onConfirm,
+    });
+    act(() => {
+      result.current.onPress();
+    });
+    rerender({ ...READY, isChecking: true, isPastCheckLimit: true, onConfirm });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(result.current.isTapKept).toBe(false);
+    expect(result.current.buttonProps['aria-label']).toBe('Confirm');
+    expect(result.current.surface).toBe('action');
+    act(() => {
+      result.current.onPress();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('still waits for the request itself past the limit', () => {
+    const { result } = render({
+      ...READY,
+      isChecking: true,
+      isLoading: true,
+      isPastCheckLimit: true,
+    });
+    expect(result.current.buttonProps['aria-label']).toBe('global_checking');
+  });
+
+  it('does not say Checked when the check ends after the limit', () => {
+    const { result, rerender } = render({
+      ...READY,
+      isChecking: true,
+      isPastCheckLimit: true,
+    });
+    rerender({ ...READY, isPastCheckLimit: true, isNothingFound: true });
+    expect(result.current.buttonProps['aria-label']).toBe('Confirm');
   });
 
   it('says Checked for a moment when nothing is found, then reads as the action', () => {
@@ -52,7 +119,7 @@ describe('useSignGuardButton', () => {
       'security_check_checked__title',
     );
     // Checked is live: a tap confirms.
-    expect(result.current.buttonProps.disabled).toBeUndefined();
+    expect(result.current.buttonProps.disabled).toBe(false);
     act(() => {
       jest.advanceTimersByTime(400);
     });
@@ -96,7 +163,7 @@ describe('useSignGuardButton', () => {
   it('keeps a blocked request from going ahead', () => {
     const { result } = render({ ...READY, isBlocked: true });
     expect(result.current.buttonProps.disabled).toBe(true);
-    expect(result.current.buttonProps.bg).toBe('$bgDisabled');
+    expect(result.current.surface).toBe('blocked');
   });
 
   it('shows the action while it is sent', () => {

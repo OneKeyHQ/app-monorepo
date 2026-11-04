@@ -75,6 +75,7 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import StakingInfo from '../../components/StakingInfo';
@@ -149,11 +150,12 @@ function TxConfirm() {
     closeWindowAfterResolved: true,
   });
 
-  const { urlSecurityInfo } = useRiskDetection({
-    origin: sourceInfo?.origin ?? '',
-    walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
-    isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
-  });
+  const { urlSecurityInfo, isRiskCheckPending, isRiskCheckFailed } =
+    useRiskDetection({
+      origin: sourceInfo?.origin ?? '',
+      walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
+      isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
+    });
 
   const { result: decodedTxs, isLoading: isBuildingDecodedTxs } =
     usePromiseResult(
@@ -511,6 +513,14 @@ function TxConfirm() {
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
   });
+  const isSignGuardPastLimit = useSignGuardCheckLimit({
+    isChecking: Boolean(pageModel) && securityCheckModel.isPending,
+    requestKey: securityCheckRequestKey,
+  });
+  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
+  const isSiteCheckIncomplete =
+    Boolean(pageModel) &&
+    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
 
   const handleOnClose = (extra?: { flag?: string }) => {
     if (extra?.flag !== EDAppModalPageStatus.Confirmed) {
@@ -607,6 +617,7 @@ function TxConfirm() {
             hideRiskStyle={
               pageModel ? false : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
             }
+            isCheckIncomplete={isSiteCheckIncomplete}
           />
         ) : null}
         {pageModel ? null : (
@@ -684,6 +695,7 @@ function TxConfirm() {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     signGuardDetails.details,
+    isSiteCheckIncomplete,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -753,6 +765,8 @@ function TxConfirm() {
         securityCheckStatus={securityCheckModel.status}
         isNewLayout={Boolean(pageModel)}
         signGuard={signGuardDetails.footer}
+        securityCheckRiskKey={securityCheckModel.riskKey}
+        isSignGuardPastLimit={isSignGuardPastLimit}
       />
     </Page>
   );

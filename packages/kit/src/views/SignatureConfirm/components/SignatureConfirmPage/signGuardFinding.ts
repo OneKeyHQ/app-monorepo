@@ -15,11 +15,18 @@ export type ISignGuardFinding = {
   findings: ISecurityCheckFinding[];
 };
 
-// Only a request with something to accept has a finding on its button; anything else confirms as usual.
+// Only a request with something to accept has a finding on its button; anything else confirms as usual. A risk names
+// itself as soon as it lands, even while other checks still run: it will not un-happen.
 export function getSignGuardFinding(
-  model: Pick<ISecurityCheckViewModel, 'confirmation' | 'status' | 'findings'>,
+  model: Pick<
+    ISecurityCheckViewModel,
+    'confirmation' | 'hasRisk' | 'status' | 'findings'
+  >,
 ): ISignGuardFinding | undefined {
-  if (model.confirmation !== 'risk') {
+  if (
+    model.confirmation !== 'risk' &&
+    !(model.confirmation === 'pending' && model.hasRisk)
+  ) {
     return undefined;
   }
   const { allDecisionFindings, visibleFindings } = getCardSecurityFindings(

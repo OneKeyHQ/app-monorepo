@@ -43,6 +43,8 @@ const PAD = 10;
 const LAP_MS = 800;
 const SEAL_MS = 180;
 const FADE_MS = 150;
+// A check that ends sooner never shows its light.
+const SHOW_AFTER_MS = 300;
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 // A bright head and its tail fading: each streak ends at the head, its length a share of the edge.
 const COMET = [
@@ -115,6 +117,7 @@ function SkiaSignGuardRing({ width, height, state }: ISignGuardRingProps) {
   const sealShare = useSharedValue(SEAL_START);
   const sealFade = useSharedValue(0);
   const previousState = useRef<ISignGuardRingState>('released');
+  const runningSince = useRef(0);
 
   const path = useMemo(() => {
     const r = (height - 2) / 2;
@@ -138,6 +141,7 @@ function SkiaSignGuardRing({ width, height, state }: ISignGuardRingProps) {
     const wasRunning = previousState.current === 'running';
     previousState.current = state;
     if (state === 'running') {
+      runningSince.current = Date.now();
       sealFade.value = 0;
       head.value = 0;
       head.value = withRepeat(
@@ -145,14 +149,18 @@ function SkiaSignGuardRing({ width, height, state }: ISignGuardRingProps) {
         -1,
         false,
       );
-      cometFade.value = withTiming(1, { duration: FADE_MS, easing: EASE_OUT });
+      cometFade.value = withDelay(
+        SHOW_AFTER_MS,
+        withTiming(1, { duration: FADE_MS, easing: EASE_OUT }),
+      );
       return undefined;
     }
     if (!wasRunning) {
       return undefined;
     }
     cometFade.value = withTiming(0, { duration: FADE_MS, easing: EASE_OUT });
-    if (state === 'sealed') {
+    const wasShown = Date.now() - runningSince.current >= SHOW_AFTER_MS;
+    if (state === 'sealed' && wasShown) {
       // The head stops where it is and the seal grows on from there.
       cancelAnimation(head);
       sealShare.value = SEAL_START;
