@@ -67,7 +67,11 @@ import {
   buildSecurityCheckModel,
 } from '../../components/SecurityCheckCard';
 import { TxConfirmActions } from '../../components/SignatureConfirmActions';
-import { TxAdvancedSettings } from '../../components/SignatureConfirmAdvanced';
+import {
+  TxAdvancedSettings,
+  TxDataPage,
+  TxMoreRows,
+} from '../../components/SignatureConfirmAdvanced';
 import { TxConfirmAlert } from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
@@ -578,11 +582,21 @@ function TxConfirm() {
   const feeCustomTitle = intl.formatMessage({
     id: ETranslations.content__custom,
   });
-  let feePushedPage;
-  if (feeChoicesMode) {
-    feePushedPage = isFeeCustomOpen
+  // Show more's Data › opens the raw data in place (S7.2).
+  const [isDataOpen, setIsDataOpen] = useState(false);
+  const openData = useCallback(() => setIsDataOpen(true), []);
+  const closeData = useCallback(() => setIsDataOpen(false), []);
+  const dataTitle = intl.formatMessage({ id: ETranslations.transaction_data });
+  let pushedPage;
+  let inPlacePage: 'feeChoices' | 'feeCustom' | 'data' | undefined;
+  if (isDataOpen) {
+    pushedPage = { title: dataTitle, onBack: closeData };
+    inPlacePage = 'data';
+  } else if (feeChoicesMode) {
+    pushedPage = isFeeCustomOpen
       ? { title: feeCustomTitle, onBack: closeFeeCustom, depth: 2 }
       : { title: feeChoicesTitle, onBack: closeFeeChoices };
+    inPlacePage = isFeeCustomOpen ? 'feeCustom' : 'feeChoices';
   }
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
@@ -591,33 +605,39 @@ function TxConfirm() {
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
     renderRequestTitle,
-    pushedPage: feePushedPage,
+    pushedPage,
   });
-  const inPlaceDetails = useMemo(
-    () =>
-      signGuardDetails.details ??
-      (feeChoicesMode ? (
-        <SignGuardPush
-          page={
-            <TxFeeChoices
-              isHighFeeReview={feeChoicesMode === 'highFee'}
-              onClose={closeFeeChoices}
-              onOpenCustom={openFeeCustom}
-            />
-          }
-          details={
-            isFeeCustomOpen ? <TxFeeCustom onSaved={closeFeeChoices} /> : null
-          }
-        />
-      ) : null),
-    [
-      closeFeeChoices,
-      feeChoicesMode,
-      isFeeCustomOpen,
-      openFeeCustom,
-      signGuardDetails.details,
-    ],
-  );
+  const inPlaceDetails = useMemo(() => {
+    if (signGuardDetails.details) {
+      return signGuardDetails.details;
+    }
+    if (isDataOpen) {
+      return <TxDataPage accountId={accountId} networkId={networkId} />;
+    }
+    return feeChoicesMode ? (
+      <SignGuardPush
+        page={
+          <TxFeeChoices
+            isHighFeeReview={feeChoicesMode === 'highFee'}
+            onClose={closeFeeChoices}
+            onOpenCustom={openFeeCustom}
+          />
+        }
+        details={
+          isFeeCustomOpen ? <TxFeeCustom onSaved={closeFeeChoices} /> : null
+        }
+      />
+    ) : null;
+  }, [
+    accountId,
+    closeFeeChoices,
+    feeChoicesMode,
+    isDataOpen,
+    isFeeCustomOpen,
+    networkId,
+    openFeeCustom,
+    signGuardDetails.details,
+  ]);
 
   const handleOnClose = (extra?: { flag?: string }) => {
     if (extra?.flag !== EDAppModalPageStatus.Confirmed) {
@@ -734,7 +754,11 @@ function TxConfirm() {
               nativeTokenTransferAmountToUpdate
             }
             renderDetails={() => (
-              <TxAdvancedSettings accountId={accountId} networkId={networkId} />
+              <TxMoreRows
+                accountId={accountId}
+                networkId={networkId}
+                onOpenData={openData}
+              />
             )}
             renderFee={() => (
               <TxFeeInfo
@@ -816,6 +840,7 @@ function TxConfirm() {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     inPlaceDetails,
+    openData,
     openFeeChoices,
   ]);
 
@@ -900,10 +925,7 @@ function TxConfirm() {
           }
           securityCheckStatus={securityCheckModel.status}
           isNewLayout={isNewLayoutPage}
-          isFeeChoicesOpen={
-            Boolean(feeChoicesMode) && !signGuardDetails.isDetailsOpen
-          }
-          isFeeCustomOpen={isFeeCustomOpen}
+          inPlacePage={signGuardDetails.isDetailsOpen ? undefined : inPlacePage}
           isHighFeeReview={feeChoicesMode === 'highFee'}
           onReviewHighFee={reviewHighFee}
           signGuard={signGuardDetails.footer}

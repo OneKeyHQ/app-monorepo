@@ -1,6 +1,9 @@
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
-import { getSignatureConfirmMessageContent } from './signatureConfirmMessage';
+import {
+  getMessagePageText,
+  getSignatureConfirmMessageContent,
+} from './signatureConfirmMessage';
 
 const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const SPENDER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
@@ -110,5 +113,40 @@ describe('getSignatureConfirmMessageContent', () => {
         message: '{not json',
       }),
     ).toEqual({ kind: 'text', text: '{not json' });
+  });
+});
+
+describe('getMessagePageText', () => {
+  it('lays out typed data whole, domain included', () => {
+    const typedData = {
+      types: { Permit: [{ name: 'owner', type: 'address' }] },
+      primaryType: 'Permit',
+      domain: { name: 'USD Coin', chainId: 1 },
+      message: { owner: '0x00000000000000000000000000000000000000aa' },
+    };
+    const text = getMessagePageText({
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: JSON.stringify(typedData),
+    });
+    expect(text).toBe(JSON.stringify(typedData, null, 2));
+    expect(text).toContain('"domain"');
+  });
+
+  it('keeps typed data that does not parse as sent', () => {
+    expect(
+      getMessagePageText({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: 'not json',
+      }),
+    ).toBe('not json');
+  });
+
+  it('reads a personal_sign message sent as hex as its text', () => {
+    expect(
+      getMessagePageText({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0x68656c6c6f',
+      }),
+    ).toBe('hello');
   });
 });

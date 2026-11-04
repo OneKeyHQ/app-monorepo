@@ -1,13 +1,28 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
+
+import { useController } from 'react-hook-form';
 
 import {
   Icon,
+  Input,
   SizableText,
   Skeleton,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
+import type {
+  IIconProps,
+  IKeyOfIcons,
+  IXStackProps,
+} from '@onekeyhq/components';
+
+import type {
+  Control,
+  FieldValues,
+  Path,
+  UseControllerProps,
+} from 'react-hook-form';
 
 // A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
 // in ⇕ when it opens choices (the network fee).
@@ -136,5 +151,123 @@ export function SignatureConfirmRowNote({
         />
       ) : null}
     </XStack>
+  );
+}
+
+// A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value in a small field at the
+// right. The field in use is ringed (T3.4); what stands in its way runs under the row.
+export function SignatureConfirmFieldRow<T extends FieldValues>({
+  control,
+  name,
+  rules,
+  label,
+  labelAddon,
+  description,
+  unit,
+  isInteger,
+  fieldWidth,
+  placeholder,
+  alert,
+  testID,
+  onFocus,
+}: {
+  control: Control<T>;
+  name: Path<T>;
+  rules: UseControllerProps<T>['rules'];
+  label: string;
+  // Beside the label: a way to learn what the field is.
+  labelAddon?: ReactNode;
+  description?: string;
+  unit?: string;
+  isInteger?: boolean;
+  fieldWidth?: number;
+  placeholder?: string;
+  alert?: string;
+  testID?: string;
+  onFocus?: () => void;
+}) {
+  const { field, fieldState } = useController({ control, name, rules });
+  const [isFocused, setIsFocused] = useState(false);
+  const errorMessage = fieldState.error?.message;
+  let ringColor: IXStackProps['borderColor'] = '$transparent';
+  if (fieldState.error) {
+    ringColor = '$borderCritical';
+  } else if (isFocused) {
+    ringColor = '$borderActive';
+  }
+  // Room for a base fee to nine places with its unit; a long unit (micro-lamports) takes more.
+  let width = (unit?.length ?? 0) > 6 ? 200 : 160;
+  if (fieldWidth) {
+    width = fieldWidth;
+  }
+  return (
+    <YStack py="$3" gap="$1.5">
+      <XStack alignItems="center" justifyContent="space-between" gap="$4">
+        <YStack flexShrink={1} gap="$0.5">
+          <XStack alignItems="center" gap="$1">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {label}
+            </SizableText>
+            {labelAddon}
+          </XStack>
+          {description ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {description}
+            </SizableText>
+          ) : null}
+        </YStack>
+        <Input
+          ref={field.ref}
+          testID={testID}
+          aria-label={label}
+          value={String(field.value ?? '')}
+          placeholder={placeholder}
+          onChangeText={field.onChange}
+          onFocus={() => {
+            setIsFocused(true);
+            onFocus?.();
+          }}
+          onBlur={() => {
+            setIsFocused(false);
+            field.onBlur();
+          }}
+          keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
+          size="small"
+          h={32}
+          pl="$2.5"
+          pr={unit ? '$1' : '$2.5'}
+          textAlign="right"
+          containerProps={{
+            width,
+            bg: '$bgStrong',
+            borderWidth: 2,
+            borderColor: ringColor,
+          }}
+          addOns={
+            unit
+              ? [
+                  {
+                    renderContent: (
+                      <XStack h="100%" alignItems="center" pr="$2.5">
+                        <SizableText size="$bodyMd" color="$textSubdued">
+                          {unit}
+                        </SizableText>
+                      </XStack>
+                    ),
+                  },
+                ]
+              : undefined
+          }
+        />
+      </XStack>
+      {errorMessage || alert ? (
+        <SizableText
+          size="$bodySm"
+          color={errorMessage ? '$textCritical' : '$textCaution'}
+        >
+          {errorMessage || alert}
+        </SizableText>
+      ) : null}
+    </YStack>
   );
 }

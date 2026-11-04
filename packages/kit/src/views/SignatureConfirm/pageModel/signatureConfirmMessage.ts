@@ -125,6 +125,24 @@ export function getMessageViewerText(unsignedMessage: IUnsignedMessage) {
   }
 }
 
+// The message as Show more opens it (S7.3): typed data whole, its domain and types included, laid out; anything else
+// as the message viewer reads it.
+export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
+  const { message, type } = unsignedMessage;
+  if (
+    type === EMessageTypesEth.TYPED_DATA_V1 ||
+    type === EMessageTypesEth.TYPED_DATA_V3 ||
+    type === EMessageTypesEth.TYPED_DATA_V4
+  ) {
+    try {
+      return JSON.stringify(JSON.parse(message), null, 2);
+    } catch {
+      return message;
+    }
+  }
+  return getMessageViewerText(unsignedMessage);
+}
+
 const TYPED_DATA_TYPES = new Set<string>([
   EMessageTypesEth.TYPED_DATA_V1,
   EMessageTypesEth.TYPED_DATA_V3,

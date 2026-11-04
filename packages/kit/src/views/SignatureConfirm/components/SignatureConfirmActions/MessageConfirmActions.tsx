@@ -62,6 +62,8 @@ type IProps = {
   isNewLayout?: boolean;
   // The message is still being read: the button waits, so nothing is signed before it is on screen.
   isPageLoading?: boolean;
+  // The message is open in place of the request (S7.3): the page has no button until ‹ brings the request back.
+  isInPlacePageOpen?: boolean;
   signGuard?: ISignGuardFooterState;
   // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
   securityCheckRiskKey?: string;
@@ -91,6 +93,7 @@ function MessageConfirmActions(props: IProps) {
     securityCheckStatus,
     isNewLayout,
     isPageLoading,
+    isInPlacePageOpen,
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
@@ -401,6 +404,9 @@ function MessageConfirmActions(props: IProps) {
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
 
   const renderGuardButton = () => {
+    if (isInPlacePageOpen) {
+      return undefined;
+    }
     if (isFindingShown && signGuard) {
       return (
         <SignGuardFindingFooter

@@ -106,6 +106,11 @@ export function ConfirmSheetHeightProvider({
   );
 }
 
+// Whether the page is in the confirm sheet: iOS lifts the whole sheet above the keyboard there.
+export function useIsInConfirmSheet() {
+  return Boolean(useContext(ConfirmSheetContext));
+}
+
 // The bottom padding of a confirm page's footer in the sheet; undefined outside it.
 export function useConfirmSheetFooterBottom() {
   return useContext(ConfirmSheetContext)?.footerBottom;

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -49,7 +49,10 @@ import {
 } from '../../components/SecurityCheckCard';
 import { MessageConfirmActions } from '../../components/SignatureConfirmActions';
 import { MessageAdvancedSettings } from '../../components/SignatureConfirmAdvanced';
-import { MessageDataViewer } from '../../components/SignatureConfirmDataViewer';
+import {
+  DataViewerPage,
+  MessageDataViewer,
+} from '../../components/SignatureConfirmDataViewer';
 import { MessageConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { MessageConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { SignatureConfirmLoading } from '../../components/SignatureConfirmLoading';
@@ -64,6 +67,7 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { SignatureConfirmRow } from '../../components/SignatureConfirmPage/SignatureConfirmRow';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
@@ -71,7 +75,10 @@ import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSi
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
-import { getSignatureConfirmMessageContent } from '../../pageModel/signatureConfirmMessage';
+import {
+  getMessagePageText,
+  getSignatureConfirmMessageContent,
+} from '../../pageModel/signatureConfirmMessage';
 import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
@@ -416,6 +423,13 @@ function MessageConfirm() {
     ),
     [pageTitle, siteHost, siteState],
   );
+  // Show more's Message › opens the message as it is signed, in place (S7.3).
+  const [isMessageOpen, setIsMessageOpen] = useState(false);
+  const openMessage = useCallback(() => setIsMessageOpen(true), []);
+  const closeMessage = useCallback(() => setIsMessageOpen(false), []);
+  const messageTitle = intl.formatMessage({
+    id: ETranslations.dapp_connect_message,
+  });
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
@@ -423,7 +437,20 @@ function MessageConfirm() {
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
     renderRequestTitle,
+    pushedPage: isMessageOpen
+      ? { title: messageTitle, onBack: closeMessage }
+      : undefined,
   });
+  const messageDataGroup = useMemo(
+    () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
+    [unsignedMessage],
+  );
+  const inPlaceDetails = useMemo(
+    () =>
+      signGuardDetails.details ??
+      (isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null),
+    [isMessageOpen, messageDataGroup, signGuardDetails.details],
+  );
 
   const renderMessageConfirmContent = useCallback(() => {
     if (isMessageParserPending && !isNewConfirmLayout) {
@@ -469,7 +496,9 @@ function MessageConfirm() {
               <SignatureConfirmMessage content={messageContent} />
             )}
             renderDetails={() => (
-              <MessageDataViewer unsignedMessage={unsignedMessage} />
+              <SignatureConfirmRow label={messageTitle} onPress={openMessage}>
+                {null}
+              </SignatureConfirmRow>
             )}
           />
         ) : (
@@ -490,14 +519,15 @@ function MessageConfirm() {
           />
         ) : null}
         {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
-        {isRead ? (
+        {/* The new page opens the message from Show more instead (S7.3). */}
+        {isRead && !isNewConfirmLayout ? (
           <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
         ) : null}
       </YStack>
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.
     return isNewConfirmLayout ? (
-      <SignGuardPush page={content} details={signGuardDetails.details} />
+      <SignGuardPush page={content} details={inPlaceDetails} />
     ) : (
       content
     );
@@ -517,7 +547,9 @@ function MessageConfirm() {
     retryTransactionSecurityCheck,
     pageModel,
     messageContent,
-    signGuardDetails.details,
+    messageTitle,
+    openMessage,
+    inPlaceDetails,
   ]);
 
   const handleOnClose = useCallback(
@@ -598,6 +630,7 @@ function MessageConfirm() {
           isNewLayout={isNewConfirmLayout}
           isPageLoading={!pageModel}
           signGuard={signGuardDetails.footer}
+          isInPlacePageOpen={isMessageOpen && !signGuardDetails.isDetailsOpen}
           securityCheckRiskKey={securityCheckModel.riskKey}
           isSignGuardPastLimit={isSignGuardPastLimit}
           sourceInfo={sourceInfo}

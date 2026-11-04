@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isEqual, isNaN, isNil, omit, pickBy } from 'lodash';
-import { useController } from 'react-hook-form';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
@@ -53,16 +52,10 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { SignatureConfirmFieldRow } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { TxFeeAmount } from './TxFeeChoices';
 import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
-
-import type {
-  Control,
-  FieldValues,
-  Path,
-  UseControllerProps,
-} from 'react-hook-form';
 
 type IFeeInfoItem = {
   label: string;
@@ -190,104 +183,6 @@ function FeeInfoItem({
         ) : null}
       </XStack>
     </XStack>
-  );
-}
-
-// A field of the custom fee on the new confirm page (T3.3): what it is at the left, its value in a small field at the
-// right. The field in use is ringed (T3.4); what stands in its way runs under the row.
-function CustomFeeFieldRow<T extends FieldValues>({
-  control,
-  name,
-  rules,
-  label,
-  description,
-  unit,
-  isInteger,
-  alert,
-  testID,
-}: {
-  control: Control<T>;
-  name: Path<T>;
-  rules: UseControllerProps<T>['rules'];
-  label: string;
-  description?: string;
-  unit?: string;
-  isInteger?: boolean;
-  alert?: string;
-  testID?: string;
-}) {
-  const { field, fieldState } = useController({ control, name, rules });
-  const [isFocused, setIsFocused] = useState(false);
-  const errorMessage = fieldState.error?.message;
-  let ringColor: IXStackProps['borderColor'] = '$transparent';
-  if (fieldState.error) {
-    ringColor = '$borderCritical';
-  } else if (isFocused) {
-    ringColor = '$borderActive';
-  }
-  return (
-    <YStack py="$3" gap="$1.5">
-      <XStack alignItems="center" justifyContent="space-between" gap="$4">
-        <YStack flexShrink={1} gap="$0.5">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {label}
-          </SizableText>
-          {description ? (
-            <SizableText size="$bodySm" color="$textSubdued">
-              {description}
-            </SizableText>
-          ) : null}
-        </YStack>
-        <Input
-          ref={field.ref}
-          testID={testID}
-          aria-label={label}
-          value={String(field.value ?? '')}
-          onChangeText={field.onChange}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => {
-            setIsFocused(false);
-            field.onBlur();
-          }}
-          keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
-          size="small"
-          h={32}
-          pl="$2.5"
-          pr={unit ? '$1' : '$2.5'}
-          textAlign="right"
-          containerProps={{
-            // Room for a base fee to nine places with its unit; a long unit (micro-lamports) takes more.
-            width: (unit?.length ?? 0) > 6 ? 200 : 160,
-            bg: '$bgStrong',
-            borderWidth: 2,
-            borderColor: ringColor,
-          }}
-          addOns={
-            unit
-              ? [
-                  {
-                    renderContent: (
-                      <XStack h="100%" alignItems="center" pr="$2.5">
-                        <SizableText size="$bodyMd" color="$textSubdued">
-                          {unit}
-                        </SizableText>
-                      </XStack>
-                    ),
-                  },
-                ]
-              : undefined
-          }
-        />
-      </XStack>
-      {errorMessage || alert ? (
-        <SizableText
-          size="$bodySm"
-          color={errorMessage ? '$textCritical' : '$textCaution'}
-        >
-          {errorMessage || alert}
-        </SizableText>
-      ) : null}
-    </YStack>
   );
 }
 
@@ -2516,7 +2411,7 @@ function TxFeeEditor(props: IProps) {
       <YStack>
         <YStack>
           {customFeeFields.map((customFeeField) => (
-            <CustomFeeFieldRow
+            <SignatureConfirmFieldRow
               key={customFeeField.name}
               control={form.control}
               name={customFeeField.name}

@@ -162,13 +162,12 @@ type IProps = {
   securityCheckStatus?: ISecurityCheckStatus;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
-  // The network fee's choices are open in place: the page has no button until a pick brings the request back (T3.2).
-  isFeeChoicesOpen?: boolean;
-  // They were opened for an unusually high fee: a hold goes ahead with it (T3.10).
+  // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
+  // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2).
+  inPlacePage?: 'feeChoices' | 'feeCustom' | 'data';
+  // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
   isHighFeeReview?: boolean;
   onReviewHighFee?: () => void;
-  // The custom fee's fields are open over the choices: the button is their Save (T3.3).
-  isFeeCustomOpen?: boolean;
   signGuard?: ISignGuardFooterState;
   // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
   securityCheckRiskKey?: string;
@@ -214,10 +213,9 @@ function TxConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     securityCheckStatus,
     isNewLayout,
-    isFeeChoicesOpen,
+    inPlacePage,
     isHighFeeReview,
     onReviewHighFee,
-    isFeeCustomOpen,
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
@@ -1465,7 +1463,10 @@ function TxConfirmActions(props: IProps) {
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = () => {
-    if (isFeeChoicesOpen && isFeeCustomOpen) {
+    if (inPlacePage === 'data') {
+      return undefined;
+    }
+    if (inPlacePage === 'feeCustom') {
       return feeCustomSave ? (
         <YStack flexGrow={1} flexBasis={0}>
           <Button
@@ -1482,7 +1483,7 @@ function TxConfirmActions(props: IProps) {
         </YStack>
       ) : undefined;
     }
-    if (isFeeChoicesOpen) {
+    if (inPlacePage === 'feeChoices') {
       // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.
       if (!isHighFeeReview || !isHighFee) {
         return undefined;

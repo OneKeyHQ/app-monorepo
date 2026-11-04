@@ -3,8 +3,17 @@ import { useCallback, useMemo } from 'react';
 import BigNumber from 'bignumber.js';
 import { isNaN, isNil } from 'lodash';
 import { useIntl } from 'react-intl';
+import { Keyboard } from 'react-native';
 
-import { Button, Dialog, Form, Input, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Dialog,
+  Form,
+  Icon,
+  Input,
+  YStack,
+  useScrollView,
+} from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -19,7 +28,12 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { DataViewerTab } from '../SignatureConfirmDataViewer';
+import { useIsInConfirmSheet } from '../ConfirmSheet/ConfirmSheetHeight';
+import { DataViewerPage, DataViewerTab } from '../SignatureConfirmDataViewer';
+import {
+  SignatureConfirmFieldRow,
+  SignatureConfirmRow,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { AdvancedSettings } from './AdvancedSettings';
 
@@ -62,29 +76,11 @@ export const showHexDataFaq = (intl: IntlShape) => {
   });
 };
 
-function TxAdvancedSettings(props: IProps) {
-  const { accountId, networkId } = props;
-  const intl = useIntl();
+// The transaction's raw data, as the data viewer's tabs: the transaction with its fee, the decoded ABI, the call's hex.
+export function useTxDataGroups({ accountId, networkId }: IProps) {
   const [unsignedTxs] = useUnsignedTxsAtom();
   const [{ decodedTxs }] = useDecodedTxsAtom();
-  const [settings] = useSettingsPersistAtom();
-  const { updateTxAdvancedSettings } = useSignatureConfirmActions().current;
   const [selectedFee] = useSendSelectedFeeInfoAtom();
-  const vaultSettings = usePromiseResult(
-    async () =>
-      backgroundApiProxy.serviceNetwork.getVaultSettings({ networkId }),
-    [networkId],
-  ).result;
-
-  const isInternalSwapTx = useMemo(
-    () => unsignedTxs.length === 1 && unsignedTxs[0].swapInfo,
-    [unsignedTxs],
-  );
-
-  const isInternalStakingTx = useMemo(
-    () => unsignedTxs.length === 1 && unsignedTxs[0].stakingInfo,
-    [unsignedTxs],
-  );
 
   const { result: txContent } = usePromiseResult(async () => {
     if (!unsignedTxs || unsignedTxs.length === 0) {
@@ -146,6 +142,39 @@ function TxAdvancedSettings(props: IProps) {
       return acc;
     }, '');
   }, [unsignedTxs]);
+
+  return useMemo(
+    () => [
+      { title: 'DATA', data: txContent ?? '' },
+      { title: 'ABI', data: abiContent },
+      { title: 'HEX', data: hexContent },
+    ],
+    [abiContent, hexContent, txContent],
+  );
+}
+
+// The transaction's nonce: whether it can be changed here (the custom nonce setting is on), its current value, the
+// check on a new one, and the form that holds it.
+function useTxNonce({ accountId, networkId }: IProps) {
+  const intl = useIntl();
+  const [unsignedTxs] = useUnsignedTxsAtom();
+  const [settings] = useSettingsPersistAtom();
+  const { updateTxAdvancedSettings } = useSignatureConfirmActions().current;
+  const vaultSettings = usePromiseResult(
+    async () =>
+      backgroundApiProxy.serviceNetwork.getVaultSettings({ networkId }),
+    [networkId],
+  ).result;
+
+  const isInternalSwapTx = useMemo(
+    () => unsignedTxs.length === 1 && unsignedTxs[0].swapInfo,
+    [unsignedTxs],
+  );
+
+  const isInternalStakingTx = useMemo(
+    () => unsignedTxs.length === 1 && unsignedTxs[0].stakingInfo,
+    [unsignedTxs],
+  );
 
   const canEditNonce = useMemo(
     () =>
@@ -213,6 +242,50 @@ function TxAdvancedSettings(props: IProps) {
     [accountId, currentNonce, intl, networkId],
   );
 
+  const nonceRules = useMemo(
+    () => ({
+      validate: handleValidateNonce,
+      onChange: (e: { target: { name: string; value: string } }) => {
+        const value = e.target?.value;
+        let finalValue = '';
+
+        if (value === '') {
+          finalValue = '';
+        } else {
+          const formattedValue = Number.parseInt(value, 10);
+
+          if (isNaN(formattedValue)) {
+            form.setValue('nonce', '');
+            finalValue = '';
+          } else {
+            form.setValue('nonce', String(formattedValue));
+            finalValue = String(formattedValue);
+          }
+        }
+
+        updateTxAdvancedSettings({
+          nonce: finalValue,
+        });
+      },
+    }),
+    [form, handleValidateNonce, updateTxAdvancedSettings],
+  );
+
+  return {
+    vaultSettings,
+    canEditNonce: Boolean(canEditNonce),
+    currentNonce,
+    form,
+    nonceRules,
+  };
+}
+
+function TxAdvancedSettings(props: IProps) {
+  const intl = useIntl();
+  const dataGroup = useTxDataGroups(props);
+  const { vaultSettings, canEditNonce, currentNonce, form, nonceRules } =
+    useTxNonce(props);
+
   const renderAdvancedSettings = useCallback(
     () => (
       <YStack gap="$5">
@@ -223,31 +296,7 @@ function TxAdvancedSettings(props: IProps) {
                 id: ETranslations.global_nonce,
               })}
               name="nonce"
-              rules={{
-                validate: handleValidateNonce,
-                onChange: (e: { target: { name: string; value: string } }) => {
-                  const value = e.target?.value;
-                  let finalValue = '';
-
-                  if (value === '') {
-                    finalValue = '';
-                  } else {
-                    const formattedValue = Number.parseInt(value, 10);
-
-                    if (isNaN(formattedValue)) {
-                      form.setValue('nonce', '');
-                      finalValue = '';
-                    } else {
-                      form.setValue('nonce', String(formattedValue));
-                      finalValue = String(formattedValue);
-                    }
-                  }
-
-                  updateTxAdvancedSettings({
-                    nonce: finalValue,
-                  });
-                },
-              }}
+              rules={nonceRules}
               description={intl.formatMessage(
                 {
                   id: ETranslations.global_nonce_desc,
@@ -278,27 +327,10 @@ function TxAdvancedSettings(props: IProps) {
           </Form>
         ) : null}
 
-        <DataViewerTab
-          dataGroup={[
-            { title: 'DATA', data: txContent ?? '' },
-            { title: 'ABI', data: abiContent },
-            { title: 'HEX', data: hexContent },
-          ]}
-          showCopy
-        />
+        <DataViewerTab dataGroup={dataGroup} showCopy />
       </YStack>
     ),
-    [
-      abiContent,
-      canEditNonce,
-      currentNonce,
-      form,
-      handleValidateNonce,
-      hexContent,
-      intl,
-      txContent,
-      updateTxAdvancedSettings,
-    ],
+    [canEditNonce, currentNonce, dataGroup, form, intl, nonceRules],
   );
 
   if (!canEditNonce && !vaultSettings?.canEditData) {
@@ -312,4 +344,88 @@ function TxAdvancedSettings(props: IProps) {
   );
 }
 
-export { TxAdvancedSettings };
+// The new confirm page's technical rows under Show more (S7.1): the nonce, when the custom nonce setting is on, then
+// Data ›, which opens the raw data in place (S7.2).
+function TxMoreRows({
+  accountId,
+  networkId,
+  onOpenData,
+}: IProps & {
+  onOpenData: () => void;
+}) {
+  const intl = useIntl();
+  const { vaultSettings, canEditNonce, currentNonce, form, nonceRules } =
+    useTxNonce({ accountId, networkId });
+  const { scrollViewRef } = useScrollView() ?? {};
+  const isInConfirmSheet = useIsInConfirmSheet();
+  // In the confirm sheet iOS lifts the sheet above the keyboard and the page doesn't scroll for it; the nonce sits at the
+  // page's end, so once the keyboard is up the page scrolls there.
+  const revealNonce = useCallback(() => {
+    if (!isInConfirmSheet) {
+      return;
+    }
+    const scrollToEnd = () =>
+      scrollViewRef?.current?.scrollToEnd({ animated: true });
+    if (Keyboard.isVisible()) {
+      scrollToEnd();
+      return;
+    }
+    const subscription = Keyboard.addListener('keyboardDidShow', () => {
+      subscription.remove();
+      scrollToEnd();
+    });
+    setTimeout(() => subscription.remove(), 1000);
+  }, [isInConfirmSheet, scrollViewRef]);
+  return (
+    <>
+      {canEditNonce ? (
+        <SignatureConfirmFieldRow
+          control={form.control}
+          name="nonce"
+          rules={nonceRules}
+          label={intl.formatMessage({ id: ETranslations.global_nonce })}
+          labelAddon={
+            <YStack
+              role="button"
+              aria-label={intl.formatMessage({
+                id: ETranslations.global_nonce_faq,
+              })}
+              p="$3"
+              m="$-3"
+              cursor="pointer"
+              pressStyle={{ opacity: 0.6 }}
+              onPress={() => showNonceFaq(intl)}
+            >
+              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+            </YStack>
+          }
+          description={intl.formatMessage(
+            { id: ETranslations.global_nonce_desc },
+            { amount: currentNonce },
+          )}
+          isInteger
+          fieldWidth={96}
+          placeholder={currentNonce}
+          testID={SignatureConfirmTestIDs.NonceInput}
+          onFocus={revealNonce}
+        />
+      ) : null}
+      {vaultSettings?.canEditData ? (
+        <SignatureConfirmRow
+          label={intl.formatMessage({ id: ETranslations.transaction_data })}
+          onPress={onOpenData}
+        >
+          {null}
+        </SignatureConfirmRow>
+      ) : null}
+    </>
+  );
+}
+
+// The raw data pushed in place of the request (S7.2).
+function TxDataPage(props: IProps) {
+  const dataGroup = useTxDataGroups(props);
+  return <DataViewerPage dataGroup={dataGroup} />;
+}
+
+export { TxAdvancedSettings, TxDataPage, TxMoreRows };
