@@ -1106,10 +1106,28 @@ export function buildSecurityCheckModel(
     confirmation,
     ...causes,
   });
+  // A cause a verified site would drop (a signature's parser alerts, its confirmation flag) hasn't landed while the site
+  // check runs: it could still un-happen, so it neither names itself on SignGuard's button nor counts as a new risk.
+  const {
+    parserAlerts: _parserAlerts,
+    messageConfirmationRequired: _messageConfirmationRequired,
+    ...siteIndependentCauses
+  } = causes;
+  const landedCauses: typeof causes =
+    siteCoverage === 'pending' ? siteIndependentCauses : causes;
+  const hasLandedRisk = Boolean(
+    landedCauses.site ||
+    landedCauses.prime ||
+    landedCauses.txConfirmationRequired ||
+    landedCauses.messageConfirmationRequired ||
+    landedCauses.isRiskSignMethod ||
+    landedCauses.parserAlerts?.length ||
+    landedCauses.addressRisk?.length,
+  );
   const riskKey = stableStringify({
     requestKey: params.requestKey ?? '',
     kind,
-    ...causes,
+    ...landedCauses,
   });
 
   return {
@@ -1117,7 +1135,7 @@ export function buildSecurityCheckModel(
     status,
     confirmation,
     acknowledgementKey,
-    hasRisk: hasRiskConfirmation,
+    hasRisk: hasLandedRisk,
     riskKey,
     findings,
     coverage,

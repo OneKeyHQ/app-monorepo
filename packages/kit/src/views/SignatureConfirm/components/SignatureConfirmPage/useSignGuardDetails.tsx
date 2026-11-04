@@ -12,10 +12,16 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import SignGuardIcon from '../SimilarAddressDialog/SignGuardIcon';
 
-import { SignGuardDetails } from './SignGuardDetails';
+import {
+  SignGuardDetails,
+  SignGuardIncompleteDetails,
+} from './SignGuardDetails';
 import { getSignGuardFinding } from './signGuardFinding';
 
-import type { ISignGuardFinding } from './signGuardFinding';
+import type {
+  ISignGuardAllowance,
+  ISignGuardFinding,
+} from './signGuardFinding';
 import type { ISecurityCheckViewModel } from '../SecurityCheckCard/securityCheckModel';
 
 export type ISignGuardFooterState = {
@@ -30,23 +36,52 @@ export type ISignGuardFooterState = {
 export function useSignGuardDetails({
   model,
   isEnabled,
+  isPastCheckLimit,
+  allowance,
+  origin,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
+  // The check ran past its limit; a request that gives away the power to spend then asks for a look and a hold.
+  isPastCheckLimit: boolean;
+  allowance?: ISignGuardAllowance;
+  origin?: string;
 }) {
-  const finding = useMemo(
+  const riskFinding = useMemo(
     () => (isEnabled ? getSignGuardFinding(model) : undefined),
     [isEnabled, model],
   );
+  const isIncompleteNow = Boolean(
+    isEnabled &&
+    !riskFinding &&
+    allowance &&
+    isPastCheckLimit &&
+    model.isPending,
+  );
   const [isOpen, setIsOpen] = useState(false);
+  // Opened while the check ran, the details stay when it finishes, so its result lands in place.
+  const [isIncompleteKept, setIsIncompleteKept] = useState(false);
+  if (isIncompleteNow && isOpen && !isIncompleteKept) {
+    setIsIncompleteKept(true);
+  } else if (!isOpen && isIncompleteKept) {
+    setIsIncompleteKept(false);
+  }
+  const finding = useMemo<ISignGuardFinding | undefined>(() => {
+    if (riskFinding) {
+      return riskFinding;
+    }
+    return isIncompleteNow || isIncompleteKept
+      ? { kind: 'incomplete', findings: [], allowance }
+      : undefined;
+  }, [allowance, isIncompleteKept, isIncompleteNow, riskFinding]);
   const [hasLooked, setHasLooked] = useState(false);
   const [isStatementTicked, setIsStatementTicked] = useState(false);
-  // A new risk is looked at, and accepted, afresh; a check that ends without one keeps the look.
+  // A new risk is looked at, and accepted, afresh; a check that ends without one keeps the look. One that lands while the
+  // details are open lands in place, and counts as looked at only because it is on screen.
   const [riskKey, setRiskKey] = useState(model.riskKey);
   if (riskKey !== model.riskKey) {
     setRiskKey(model.riskKey);
-    setIsOpen(false);
-    setHasLooked(false);
+    setHasLooked(isOpen);
     setIsStatementTicked(false);
   }
 
@@ -54,7 +89,12 @@ export function useSignGuardDetails({
   const [feltRiskKey, setFeltRiskKey] = useState<string>();
   const landedKind = finding?.kind;
   useEffect(() => {
-    if (!landedKind || feltRiskKey === model.riskKey) {
+    // An unfinished check found nothing: it lands without a haptic.
+    if (
+      !landedKind ||
+      landedKind === 'incomplete' ||
+      feltRiskKey === model.riskKey
+    ) {
       return;
     }
     setFeltRiskKey(model.riskKey);
@@ -111,14 +151,23 @@ export function useSignGuardDetails({
         : { headerLeft: () => button }),
     };
   }, [finding, hasHadFinding, isDetailsOpen, closeDetails, navigation]);
-  const details =
-    finding && isDetailsOpen ? (
-      <SignGuardDetails
-        finding={finding}
-        isStatementTicked={isStatementTicked}
-        onStatementChange={setIsStatementTicked}
-      />
-    ) : null;
+  let details = null;
+  if (finding && isDetailsOpen) {
+    details =
+      finding.kind === 'incomplete' ? (
+        <SignGuardIncompleteDetails
+          model={model}
+          origin={origin}
+          allowance={finding.allowance}
+        />
+      ) : (
+        <SignGuardDetails
+          finding={finding}
+          isStatementTicked={isStatementTicked}
+          onStatementChange={setIsStatementTicked}
+        />
+      );
+  }
 
   return { footer, headerProps, details, isDetailsOpen };
 }

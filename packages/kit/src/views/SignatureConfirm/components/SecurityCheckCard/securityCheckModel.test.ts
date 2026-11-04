@@ -1287,6 +1287,49 @@ describe('securityCheckModel', () => {
     },
   );
 
+  it('holds back a Permit parser alert while the site check runs, and lands it as a new risk when the site is unknown', () => {
+    const permitDisplay: ISignatureConfirmDisplay = {
+      ...parsedMessage,
+      alerts: [trustedArbitraryParserAlert],
+    };
+    const pending = buildSecurityCheckModel({
+      kind: 'message',
+      requestKey: 'permit-1',
+      origin: 'https://app.example.com',
+      messageDisplay: permitDisplay,
+      unsignedMessage: permitMessage,
+      intl,
+    });
+    expect(pending.confirmation).toBe('pending');
+    // A verified site would drop the alert, so it hasn't landed yet.
+    expect(pending.hasRisk).toBe(false);
+
+    const unknown = buildSecurityCheckModel({
+      kind: 'message',
+      requestKey: 'permit-1',
+      origin: 'https://app.example.com',
+      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
+      messageDisplay: permitDisplay,
+      unsignedMessage: permitMessage,
+      intl,
+    });
+    expect(unknown.hasRisk).toBe(true);
+    expect(unknown.riskKey).not.toBe(pending.riskKey);
+
+    const verified = buildSecurityCheckModel({
+      kind: 'message',
+      requestKey: 'permit-1',
+      origin: 'https://app.example.com',
+      urlSecurityInfo: verifiedSite,
+      messageDisplay: permitDisplay,
+      unsignedMessage: permitMessage,
+      intl,
+    });
+    expect(verified.hasRisk).toBe(false);
+    // Nothing new landed, so a request waiting on the check goes on.
+    expect(verified.riskKey).toBe(pending.riskKey);
+  });
+
   it('keeps Security-site eth_sign gated by isRiskSignMethod', () => {
     // Intentional strengthening versus the historical Security short-circuit.
     const model = buildSecurityCheckModel({

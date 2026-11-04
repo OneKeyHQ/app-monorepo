@@ -1,21 +1,34 @@
+import type { ReactNode } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import {
   Checkbox,
   Icon,
   SizableText,
+  Spinner,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import { DAppRiskyAlertDetail } from '../../../DAppConnection/components/DAppRequestLayout/DAppRiskyAlertDetail';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCheckCard';
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
-import type { ISignGuardFinding } from './signGuardFinding';
-import type { ISecurityCheckFinding } from '../SecurityCheckCard/securityCheckModel';
+import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
+
+import type {
+  ISignGuardAllowance,
+  ISignGuardFinding,
+} from './signGuardFinding';
+import type {
+  ISecurityCheckFinding,
+  ISecurityCheckViewModel,
+} from '../SecurityCheckCard/securityCheckModel';
 
 const DOT: Record<
   ISecurityCheckFinding['status'],
@@ -99,6 +112,180 @@ export function SignGuardDetails({
           />
         </YStack>
       ) : null}
+    </YStack>
+  );
+}
+
+function hostOf(origin: string | undefined) {
+  if (!origin) {
+    return '';
+  }
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+}
+
+function allowanceSentence(
+  allowance: ISignGuardAllowance,
+  kind: ISecurityCheckViewModel['kind'],
+) {
+  const copy = SIGN_GUARD_PENDING_COPY;
+  const subject =
+    kind === 'message' ? copy.thisSignature : copy.thisTransaction;
+  switch (allowance.kind) {
+    case 'tokens':
+      return allowance.amount
+        ? copy.allowsTokens(
+            subject,
+            String(numberFormat(allowance.amount, { formatter: 'balance' })),
+            allowance.symbol,
+          )
+        : copy.allowsAllTokens(subject, allowance.symbol);
+    case 'collection':
+      return copy.allowsCollection(subject, allowance.name);
+    default:
+      return copy.allowsUnknown;
+  }
+}
+
+function CheckRow({
+  mark,
+  title,
+  isLead,
+  note,
+  onPress,
+}: {
+  mark: ReactNode;
+  title: string;
+  isLead?: boolean;
+  note?: string;
+  onPress?: () => void;
+}) {
+  return (
+    <XStack
+      gap="$3"
+      py="$4"
+      alignItems="flex-start"
+      role={onPress ? 'button' : undefined}
+      cursor={onPress ? 'pointer' : undefined}
+      pressStyle={onPress ? { opacity: 0.6 } : undefined}
+      onPress={onPress}
+    >
+      <YStack
+        pt="$0.5"
+        w="$5"
+        h="$5"
+        alignItems="center"
+        justifyContent="center"
+      >
+        {mark}
+      </YStack>
+      <YStack flex={1} minWidth={0} gap="$3">
+        <XStack alignItems="center" gap="$3">
+          <SizableText
+            flex={1}
+            minWidth={0}
+            size={isLead ? '$bodyLgMedium' : '$bodyLg'}
+          >
+            {title}
+          </SizableText>
+          {onPress ? (
+            <Icon
+              name="ChevronRightSmallOutline"
+              size="$5"
+              color="$iconSubdued"
+              mr="$-1.5"
+            />
+          ) : null}
+        </XStack>
+        {note ? (
+          <YStack px="$3.5" py="$3" borderRadius="$3" bg="$bgStrong">
+            <SizableText size="$bodyMd">{note}</SizableText>
+          </YStack>
+        ) : null}
+      </YStack>
+    </XStack>
+  );
+}
+
+// An unfinished check's details, shown in place of the request: each check as it stands — one still running spins, and
+// its result lands here when it finishes — and, under the first, what the request gives away. Nothing was found, so
+// nothing is amber.
+export function SignGuardIncompleteDetails({
+  model,
+  origin,
+  allowance,
+}: {
+  model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
+  origin?: string;
+  allowance?: ISignGuardAllowance;
+}) {
+  const openPrime = useOpenPrimeTransactionSecurity();
+  const copy = SIGN_GUARD_PENDING_COPY;
+  const stateOf = (source: 'site' | 'parser' | 'requestScan') =>
+    model.coverage.find((item) => item.source === source)?.state;
+  const spinner = <Spinner size="small" color="$iconSubdued" />;
+  const host = hostOf(origin);
+  const rows: Parameters<typeof CheckRow>[0][] = [];
+
+  const site = stateOf('site');
+  if (site === 'pending') {
+    rows.push({ mark: spinner, title: copy.stillChecking(host), isLead: true });
+  } else if (site === 'unknown') {
+    rows.push({
+      mark: <Icon name="QuestionmarkSolid" size="$5" color="$iconSubdued" />,
+      title: copy.siteNotVerified(host),
+    });
+  } else if (site === 'completed') {
+    rows.push({
+      mark: <Icon name="CheckRadioSolid" size="$5" color="$iconSuccess" />,
+      title: copy.noRiskOnSite(host),
+    });
+  }
+
+  const scan = stateOf('requestScan');
+  const parser = stateOf('parser');
+  if (scan === 'pending') {
+    rows.push({ mark: spinner, title: copy.stillCheckingPrime });
+  } else if (parser === 'completed') {
+    rows.push({
+      mark: <Icon name="CheckRadioSolid" size="$5" color="$iconSuccess" />,
+      title:
+        model.kind === 'message'
+          ? copy.noRiskInSignature
+          : copy.noRiskInTransaction,
+    });
+  } else if (parser === 'unknown') {
+    rows.push({
+      mark: <Icon name="QuestionmarkSolid" size="$5" color="$iconSubdued" />,
+      title: copy.cannotReadTransaction,
+    });
+  }
+  if (scan === 'locked') {
+    rows.push({
+      mark: (
+        <Icon
+          name="CirclePlaceholderOnOutline"
+          size="$5"
+          color="$iconSubdued"
+        />
+      ),
+      title: copy.primeAvailable,
+      onPress: openPrime,
+    });
+  }
+
+  if (allowance && rows.length) {
+    rows[0] = { ...rows[0], note: allowanceSentence(allowance, model.kind) };
+  }
+
+  return (
+    <YStack>
+      {rows.map((row) => (
+        <CheckRow key={row.title} {...row} />
+      ))}
     </YStack>
   );
 }

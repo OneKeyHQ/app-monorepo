@@ -152,7 +152,7 @@ function isMutedCoverageState(state: ISecurityCheckCoverageState) {
   );
 }
 
-function useOpenPrimeTransactionSecurity() {
+export function useOpenPrimeTransactionSecurity() {
   const navigation = useAppNavigation();
   return useCallback(() => {
     defaultLogger.prime.subscription.primeEntryClick({

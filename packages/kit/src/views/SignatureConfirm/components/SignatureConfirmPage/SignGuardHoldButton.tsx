@@ -25,7 +25,7 @@ import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
 import type { LayoutChangeEvent } from 'react-native';
 
-type ITone = 'caution' | 'critical';
+type ITone = 'caution' | 'critical' | 'neutral';
 
 const LOOK: Record<
   ITone,
@@ -47,6 +47,17 @@ const LOOK: Record<
     color: '$text',
     icon: 'ShieldExclamationSolid',
     iconColor: '$iconCaution',
+    fill: '$bgPrimary',
+    fillColor: '$textInverse',
+    fillIconColor: '$iconInverse',
+  },
+  // Nothing was found, the check just isn't done: grey, with the shield's question.
+  neutral: {
+    bg: '$bgStrong',
+    borderColor: '$transparent',
+    color: '$text',
+    icon: 'ShieldQuestionOutline',
+    iconColor: '$iconSubdued',
     fill: '$bgPrimary',
     fillColor: '$textInverse',
     fillIconColor: '$iconInverse',
@@ -220,32 +231,35 @@ export function SignGuardHoldButton({
           onLayout={handleLayout}
         >
           <Words tone={tone} text={text} />
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              {
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: 0,
-                right: 0,
-                overflow: 'hidden',
-              },
-              fillStyle,
-            ]}
-          >
-            <YStack
-              position="absolute"
-              top={0}
-              bottom={0}
-              left={0}
-              right={0}
-              bg={look.fill}
-            />
-            <Animated.View style={fillWordsStyle}>
-              <Words tone={tone} text={text} onFill />
+          {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
+          {size.width > 0 ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  overflow: 'hidden',
+                },
+                fillStyle,
+              ]}
+            >
+              <YStack
+                position="absolute"
+                top={0}
+                bottom={0}
+                left={0}
+                right={0}
+                bg={look.fill}
+              />
+              <Animated.View style={fillWordsStyle}>
+                <Words tone={tone} text={text} onFill />
+              </Animated.View>
             </Animated.View>
-          </Animated.View>
+          ) : null}
         </YStack>
       </Animated.View>
     </GestureDetector>

@@ -21,25 +21,54 @@ import {
 import type { ISignGuardFinding } from './signGuardFinding';
 import type { ISignGuardSurface } from './SignGuardWords';
 
+// The surface each kind of finding puts on the button.
+export const SIGN_GUARD_FINDING_SURFACE: Record<
+  ISignGuardFinding['kind'],
+  ISignGuardSurface
+> = {
+  incomplete: 'waiting',
+  warning: 'caution',
+  critical: 'action',
+};
+
 const WARNING_HOLD_MS = 1000;
 const CRITICAL_HOLD_MS = 3000;
 
 type IOnReject = ComponentProps<typeof Page.ConfirmButton>['onConfirm'];
 
+const LOOK_BUTTON = {
+  caution: {
+    surface: 'caution',
+    borderColor: '$caution4',
+    icon: 'ShieldExclamationSolid',
+    iconColor: '$iconCaution',
+  },
+  // An unfinished check found nothing: grey, the shield asks.
+  neutral: {
+    surface: 'waiting',
+    borderColor: '$transparent',
+    icon: 'ShieldQuestionOutline',
+    iconColor: '$iconSubdued',
+  },
+} as const;
+
 // Before a look, a warning's button names the finding and opens it; it never confirms. It takes the confirm button's
 // slot: its surface eases from that button's and the finding rolls in with its shield.
 function LookButton({
   title,
+  look = 'caution',
   enteredFrom,
   isGuarded,
   onPress,
 }: {
   title: string;
+  look?: keyof typeof LOOK_BUTTON;
   enteredFrom: ISignGuardSurface;
   isGuarded: boolean;
   onPress: () => void;
 }) {
-  const surfaceStyle = useSignGuardSurfaceStyle('caution', enteredFrom);
+  const style = LOOK_BUTTON[look];
+  const surfaceStyle = useSignGuardSurfaceStyle(style.surface, enteredFrom);
   return (
     <YStack>
       <Animated.View
@@ -56,7 +85,7 @@ function LookButton({
         borderRadius="$full"
         borderCurve="continuous"
         borderWidth="$px"
-        borderColor="$caution4"
+        borderColor={style.borderColor}
         pressStyle={{ opacity: 0.8 }}
         cursor="pointer"
         onPress={isGuarded ? undefined : onPress}
@@ -66,8 +95,8 @@ function LookButton({
           words={{
             text: title,
             color: '$text',
-            icon: 'ShieldExclamationSolid',
-            iconColor: '$iconCaution',
+            icon: style.icon,
+            iconColor: style.iconColor,
             isIconArriving: true,
             trailingIcon: 'ChevronRightSmallOutline',
           }}
@@ -199,7 +228,25 @@ export function SignGuardFindingFooter({
   }, []);
 
   let content;
-  if (finding.kind === 'warning') {
+  if (finding.kind === 'incomplete') {
+    content =
+      isDetailsOpen || hasLooked ? (
+        <SignGuardHoldButton
+          tone="neutral"
+          holdMs={WARNING_HOLD_MS}
+          disabled={isBlocked}
+          onHeld={onConfirm}
+        />
+      ) : (
+        <LookButton
+          title={SIGN_GUARD_PENDING_COPY.checkIncomplete}
+          look="neutral"
+          enteredFrom={enteredFrom}
+          isGuarded={isGuarded}
+          onPress={onOpenDetails}
+        />
+      );
+  } else if (finding.kind === 'warning') {
     content =
       isDetailsOpen || hasLooked ? (
         <SignGuardHoldButton

@@ -1,8 +1,10 @@
 import {
+  getSignGuardAllowance,
   getSignGuardButtonTitle,
   getSignGuardFinding,
 } from './signGuardFinding';
 
+import type { ISignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import type { ISecurityCheckFinding } from '../SecurityCheckCard/securityCheckModel';
 
 const finding = (
@@ -103,5 +105,88 @@ describe('getSignGuardButtonTitle', () => {
     expect(long && getSignGuardButtonTitle(long, 'Review required')).toBe(
       'Review required',
     );
+  });
+});
+
+describe('getSignGuardAllowance', () => {
+  const page = (
+    hero: ISignatureConfirmPageModel['hero'],
+  ): ISignatureConfirmPageModel => ({
+    title: { source: 'client', key: 'approval' },
+    hero,
+    rows: [],
+    recipients: [],
+    more: [],
+  });
+  const approval = (
+    fields: Partial<{
+      isInfiniteAmount: boolean;
+      amountParsed: string;
+      balanceParsed: string;
+    }>,
+  ) =>
+    ({
+      kind: 'approval',
+      approval: {
+        token: { info: { symbol: 'USDC' } },
+        isInfiniteAmount: false,
+        amountParsed: '100',
+        ...fields,
+      },
+    }) as unknown as ISignatureConfirmPageModel['hero'][number];
+
+  it('counts any Permit, an unlimited or whole-balance approval, a whole collection and an unreadable call', () => {
+    expect(
+      getSignGuardAllowance({
+        kind: 'message',
+        pageModel: page([approval({ amountParsed: '1000' })]),
+      }),
+    ).toEqual({ kind: 'tokens', symbol: 'USDC', amount: '1000' });
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([approval({ isInfiniteAmount: true })]),
+      }),
+    ).toEqual({ kind: 'tokens', symbol: 'USDC' });
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([
+          approval({ amountParsed: '50', balanceParsed: '50' }),
+        ]),
+      }),
+    ).toEqual({ kind: 'tokens', symbol: 'USDC', amount: '50' });
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([{ kind: 'collection', name: 'Azuki', revoke: false }]),
+      }),
+    ).toEqual({ kind: 'collection', name: 'Azuki' });
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([{ kind: 'unreadable' }]),
+      }),
+    ).toEqual({ kind: 'unreadable' });
+  });
+
+  it('leaves a limited approval, a revoke and a send to confirm as usual', () => {
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([
+          approval({ amountParsed: '10', balanceParsed: '50' }),
+        ]),
+      }),
+    ).toBeUndefined();
+    expect(
+      getSignGuardAllowance({
+        kind: 'transaction',
+        pageModel: page([{ kind: 'collection', name: 'Azuki', revoke: true }]),
+      }),
+    ).toBeUndefined();
+    expect(
+      getSignGuardAllowance({ kind: 'transaction', pageModel: undefined }),
+    ).toBeUndefined();
   });
 });

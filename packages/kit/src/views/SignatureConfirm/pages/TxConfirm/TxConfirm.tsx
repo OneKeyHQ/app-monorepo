@@ -75,6 +75,7 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
@@ -509,13 +510,20 @@ function TxConfirm() {
       urlSecurityInfo,
     ],
   );
-  const signGuardDetails = useSignGuardDetails({
-    model: securityCheckModel,
-    isEnabled: Boolean(pageModel),
-  });
   const isSignGuardPastLimit = useSignGuardCheckLimit({
     isChecking: Boolean(pageModel) && securityCheckModel.isPending,
     requestKey: securityCheckRequestKey,
+  });
+  const signGuardAllowance = useMemo(
+    () => getSignGuardAllowance({ kind: 'transaction', pageModel }),
+    [pageModel],
+  );
+  const signGuardDetails = useSignGuardDetails({
+    model: securityCheckModel,
+    isEnabled: Boolean(pageModel),
+    isPastCheckLimit: isSignGuardPastLimit,
+    allowance: signGuardAllowance,
+    origin: sourceInfo?.origin,
   });
   // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
   const isSiteCheckIncomplete =

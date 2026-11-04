@@ -32,16 +32,21 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
-import { SignGuardFindingFooter } from '../SignatureConfirmPage/SignGuardFindingFooter';
+import {
+  SIGN_GUARD_FINDING_SURFACE,
+  SignGuardFindingFooter,
+} from '../SignatureConfirmPage/SignGuardFindingFooter';
 import {
   showSignGuardNotSent,
   useSignGuardWait,
 } from '../SignatureConfirmPage/signGuardTiming';
+import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 
 import type {
   ISecurityCheckConfirmation,
   ISecurityCheckStatus,
 } from '../SecurityCheckCard';
+import type { ISignGuardSurface } from '../SignatureConfirmPage/SignGuardWords';
 import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
 
 type IProps = {
@@ -347,14 +352,12 @@ function MessageConfirmActions(props: IProps) {
   });
   // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
   const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
-  const [wasStoppedBySignGuard, setWasStoppedBySignGuard] = useState(false);
   const handleGuardedSign = useCallback(async () => {
     setIsAwaitingSignGuard(true);
     try {
       // Confirmed while SignGuard's check still runs (past its limit): the signature waits for it, and a finding stops it.
       const { isStopped, findingKind } = await waitForSignGuard();
       if (isStopped) {
-        setWasStoppedBySignGuard(true);
         showSignGuardNotSent(findingKind);
         return;
       }
@@ -367,19 +370,37 @@ function MessageConfirmActions(props: IProps) {
     }
   }, [handleSignMessage, pop, waitForSignGuard]);
   const isGuardSending = isLoading || isAwaitingSignGuard;
+  // An unfinished check that ends with nothing found, its details still open, confirms as usual from there.
+  const isIncompleteDone =
+    signGuard?.finding.kind === 'incomplete' && !isSecurityCheckPending;
+  const isFindingShown = Boolean(
+    signGuard && !isGuardSending && !isIncompleteDone,
+  );
+  // A finding takes over whatever button was on screen, and eases from its surface.
+  let guardSurface: ISignGuardSurface = 'waiting';
+  if (isFindingShown && signGuard) {
+    guardSurface = SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
+  } else if (
+    isGuardSending ||
+    isSignGuardPastLimit ||
+    !isSecurityCheckPending
+  ) {
+    guardSurface = 'action';
+  }
+  const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
 
   const renderGuardButton = () => {
-    if (signGuard && !isGuardSending) {
+    if (isFindingShown && signGuard) {
       return (
         <SignGuardFindingFooter
+          // Each new risk is a new button: it eases in afresh and ignores taps for a moment.
+          key={securityCheckRiskKey}
           finding={signGuard.finding}
           isDetailsOpen={signGuard.isDetailsOpen}
           hasLooked={signGuard.hasLooked}
           isStatementTicked={signGuard.isStatementTicked}
           isBlocked={false}
-          enteredFrom={
-            isSignGuardPastLimit || wasStoppedBySignGuard ? 'action' : 'waiting'
-          }
+          enteredFrom={previousGuardSurface}
           onOpenDetails={signGuard.onOpenDetails}
           onConfirm={() => {
             // The hold is the acceptance.

@@ -165,7 +165,11 @@ jest.mock('../TxFee', () => ({ __esModule: true, default: () => null }));
 jest.mock('../SignatureConfirmPage/SignGuardButton', () => ({
   SignGuardConfirmButton: () => null,
 }));
+jest.mock('../SignatureConfirmPage/SignGuardWords', () => ({
+  useSignGuardPreviousSurface: (surface: string) => surface,
+}));
 jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
+  SIGN_GUARD_FINDING_SURFACE: {},
   SignGuardFindingFooter: () => null,
 }));
 

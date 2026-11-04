@@ -253,6 +253,15 @@ export type ISignGuardSurface =
   | 'caution'
   | 'critical';
 
+// The surface a button takes over is the one on screen just before it: the last one committed.
+export function useSignGuardPreviousSurface(surface: ISignGuardSurface) {
+  const [previous, setPrevious] = useState(surface);
+  useEffect(() => {
+    setPrevious(surface);
+  }, [surface]);
+  return previous;
+}
+
 // The capsule's surface eases when a result lands (220 ms ease-out); turning back from the action to waiting eases in-out.
 export function useSignGuardSurfaceStyle(
   surface: ISignGuardSurface,
