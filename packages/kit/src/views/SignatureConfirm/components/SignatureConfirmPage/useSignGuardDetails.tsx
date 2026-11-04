@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { useNavigation } from '@react-navigation/core';
 
 import {
@@ -9,6 +10,7 @@ import {
   NavCloseButton,
   glassBarItem,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import SignGuardIcon from '../SimilarAddressDialog/SignGuardIcon';
@@ -31,6 +33,7 @@ export type ISignGuardFooterState = {
   isDetailsOpen: boolean;
   hasLooked: boolean;
   isStatementTicked: boolean;
+  goAheadSlot: TamaguiElement | null;
   onOpenDetails: () => void;
 };
 
@@ -118,6 +121,42 @@ export function useSignGuardDetails({
   const closeDetails = useCallback(() => setIsOpen(false), []);
   const isDetailsOpen = Boolean(finding) && isOpen;
 
+  // With a keyboard, Esc on the details goes back to the request, as ‹ does; on the request it closes and rejects, as the
+  // modal already does. A dialog or menu over the details takes Esc first.
+  useEffect(() => {
+    if (
+      platformEnv.isNative ||
+      !isDetailsOpen ||
+      typeof document === 'undefined'
+    ) {
+      return undefined;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        overlayStore.resolveBack().kind !== 'pass'
+      ) {
+        return;
+      }
+      // Kept from the modal, whose own Esc would close the request.
+      event.stopPropagation();
+      if (event.type === 'keyup') {
+        closeDetails();
+      }
+    };
+    // On the document, ahead of the modal's own listener on the window: the window's listeners lose their capture flag
+    // to the app's resize wrapper, so a capture there would run after the modal's.
+    document.addEventListener('keydown', handleKey, true);
+    document.addEventListener('keyup', handleKey, true);
+    return () => {
+      document.removeEventListener('keydown', handleKey, true);
+      document.removeEventListener('keyup', handleKey, true);
+    };
+  }, [closeDetails, isDetailsOpen]);
+
+  // With a mouse and a keyboard, the details keep a malicious site's way ahead after the statement.
+  const [goAheadSlot, setGoAheadSlot] = useState<TamaguiElement | null>(null);
   const footer = useMemo<ISignGuardFooterState | undefined>(
     () =>
       finding
@@ -126,10 +165,18 @@ export function useSignGuardDetails({
             isDetailsOpen,
             hasLooked,
             isStatementTicked,
+            goAheadSlot: isDetailsOpen ? goAheadSlot : null,
             onOpenDetails: openDetails,
           }
         : undefined,
-    [finding, isDetailsOpen, hasLooked, isStatementTicked, openDetails],
+    [
+      finding,
+      isDetailsOpen,
+      hasLooked,
+      isStatementTicked,
+      goAheadSlot,
+      openDetails,
+    ],
   );
   const navigation = useNavigation();
   // Header options stay set once given, so once a request has had a finding it always states its title and left button:
@@ -195,6 +242,7 @@ export function useSignGuardDetails({
           finding={finding}
           isStatementTicked={isStatementTicked}
           onStatementChange={setIsStatementTicked}
+          goAheadSlotRef={platformEnv.isNative ? undefined : setGoAheadSlot}
         />
       );
   }

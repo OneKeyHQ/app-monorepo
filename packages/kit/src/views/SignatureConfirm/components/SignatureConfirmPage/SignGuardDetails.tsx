@@ -11,6 +11,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
@@ -82,10 +83,13 @@ export function SignGuardDetails({
   finding,
   isStatementTicked,
   onStatementChange,
+  goAheadSlotRef,
 }: {
   finding: ISignGuardFinding;
   isStatementTicked: boolean;
   onStatementChange: (ticked: boolean) => void;
+  // With a mouse and a keyboard, the way ahead follows the statement here instead of sitting over Reject.
+  goAheadSlotRef?: (slot: TamaguiElement | null) => void;
 }) {
   const intl = useIntl();
   return (
@@ -111,6 +115,9 @@ export function SignGuardDetails({
             })}
           />
         </YStack>
+      ) : null}
+      {finding.kind === 'critical' && goAheadSlotRef ? (
+        <YStack ref={goAheadSlotRef} mt="$3" />
       ) : null}
     </YStack>
   );

@@ -14,6 +14,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { SignGuardRing } from './SignGuardRing';
 import {
   SIGN_GUARD_EASE_OUT,
+  SIGN_GUARD_FOCUS_RING,
   SIGN_GUARD_SURFACE_STYLE,
   SignGuardWords,
   useSignGuardSurfaceStyle,
@@ -200,7 +201,12 @@ export function SignGuardConfirmButton(
 ) {
   const { buttonProps, words, surface, ringState, isTapKept, onPress } =
     useSignGuardButton(props);
-  const surfaceStyle = useSignGuardSurfaceStyle(surface);
+  const [isHovered, setIsHovered] = useState(false);
+  const surfaceStyle = useSignGuardSurfaceStyle(
+    surface,
+    undefined,
+    isHovered && !buttonProps.disabled,
+  );
   const [size, setSize] = useState({ width: 0, height: 0 });
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -239,6 +245,9 @@ export function SignGuardConfirmButton(
           onConfirm={onPress}
           onPressIn={() => press(true)}
           onPressOut={() => press(false)}
+          onMouseEnter={() => setIsHovered(true)}
+          onMouseLeave={() => setIsHovered(false)}
+          focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
           {...buttonProps}
         >
           <SignGuardWords words={words} />

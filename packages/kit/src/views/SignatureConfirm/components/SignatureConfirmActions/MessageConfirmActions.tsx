@@ -407,6 +407,7 @@ function MessageConfirmActions(props: IProps) {
           isDetailsOpen={signGuard.isDetailsOpen}
           hasLooked={signGuard.hasLooked}
           isStatementTicked={signGuard.isStatementTicked}
+          goAheadSlot={signGuard.goAheadSlot}
           isBlocked={false}
           enteredFrom={previousGuardSurface}
           onOpenDetails={signGuard.onOpenDetails}

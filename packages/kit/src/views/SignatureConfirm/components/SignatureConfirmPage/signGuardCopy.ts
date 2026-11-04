@@ -2,6 +2,8 @@
 export const SIGN_GUARD_PENDING_COPY = {
   holdToConfirmAnyway: 'Hold to confirm anyway',
   releaseToConfirm: 'Release to confirm',
+  confirmAnyway: 'Confirm anyway',
+  clickAgainToConfirm: 'Click again to confirm',
   reject: 'Reject',
   notSent: 'Not sent',
   checkIncomplete: 'Check incomplete',

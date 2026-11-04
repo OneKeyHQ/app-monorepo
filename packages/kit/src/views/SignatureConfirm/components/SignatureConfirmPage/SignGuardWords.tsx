@@ -22,6 +22,17 @@ import type { ViewStyle } from 'react-native';
 
 export const SIGN_GUARD_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_IN_OUT = Easing.bezier(0.645, 0.045, 0.355, 1);
+// With a mouse, the confirm button turns a step lighter under the pointer (150 ms, ease).
+const HOVER_MS = 150;
+const HOVER_EASE = Easing.bezier(0.25, 0.1, 0.25, 1);
+
+// Keyboard focus on a SignGuard capsule: a 2 px ring, 2 px out.
+export const SIGN_GUARD_FOCUS_RING = {
+  outlineWidth: 2,
+  outlineOffset: 2,
+  outlineStyle: 'solid',
+  outlineColor: '$focusRing',
+} as const;
 
 // Words leave 6 px up in 120 ms and the new ones rise from 6 px below in 220 ms, 80 ms later, so the two never cross. With
 // Reduce Motion they cross-fade in 150 ms. No blur: React Native draws one only behind a flag the app keeps off.
@@ -273,9 +284,11 @@ export function useSignGuardPreviousSurface(surface: ISignGuardSurface) {
 }
 
 // The capsule's surface eases when a result lands (220 ms ease-out); turning back from the action to waiting eases in-out.
+// Under a mouse pointer the action's surface turns a step lighter.
 export function useSignGuardSurfaceStyle(
   surface: ISignGuardSurface,
   from?: ISignGuardSurface,
+  isHovered = false,
 ) {
   const theme = useTheme();
   const colors: Record<ISignGuardSurface, string> = {
@@ -289,14 +302,23 @@ export function useSignGuardSurfaceStyle(
   const [start] = useState(() => from ?? surface);
   const previous = useRef(start);
   const color = useSharedValue(colors[start]);
-  const target = colors[surface];
+  const target =
+    isHovered && surface === 'action'
+      ? theme.bgPrimaryHover.val
+      : colors[surface];
   useEffect(() => {
+    const isHoverOnly = previous.current === surface;
     const isTurningBack = previous.current === 'action' && surface !== 'action';
     previous.current = surface;
-    color.value = withTiming(target, {
-      duration: reduceMotion ? REDUCED_MS : IN_MS,
-      easing: isTurningBack ? EASE_IN_OUT : SIGN_GUARD_EASE_OUT,
-    });
+    color.value = withTiming(
+      target,
+      isHoverOnly
+        ? { duration: HOVER_MS, easing: HOVER_EASE }
+        : {
+            duration: reduceMotion ? REDUCED_MS : IN_MS,
+            easing: isTurningBack ? EASE_IN_OUT : SIGN_GUARD_EASE_OUT,
+          },
+    );
   }, [color, reduceMotion, surface, target]);
   return useAnimatedStyle(() => ({ backgroundColor: color.value }));
 }

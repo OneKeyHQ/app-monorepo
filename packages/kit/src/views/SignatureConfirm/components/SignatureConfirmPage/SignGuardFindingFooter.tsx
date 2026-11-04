@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
-import type { ComponentProps } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import Animated from 'react-native-reanimated';
 
 import { Icon, Page, SizableText, XStack, YStack } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { SignGuardClickGate, getSignGuardKeyProps } from './SignGuardClickGate';
 import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
 import { getSignGuardButtonTitle } from './signGuardFinding';
+import { SignGuardGoAheadPortal } from './SignGuardGoAheadPortal';
 import { SignGuardHoldButton } from './SignGuardHoldButton';
 import { SIGN_GUARD_LATE_TAP_GUARD_MS } from './signGuardTiming';
 import {
+  SIGN_GUARD_FOCUS_RING,
   SIGN_GUARD_SURFACE_STYLE,
   SignGuardRiseIn,
   SignGuardWords,
@@ -52,6 +57,42 @@ const LOOK_BUTTON = {
   },
 } as const;
 
+// Going ahead past a finding: on a phone a hold; with a mouse and a keyboard click, wait, click (a malicious site's wait
+// starts once the statement is ticked).
+function GoAheadButton({
+  tone,
+  holdMs,
+  disabled,
+  startsOnItsOwn,
+  onHeld,
+}: {
+  tone: 'caution' | 'critical' | 'neutral';
+  holdMs: number;
+  disabled?: boolean;
+  startsOnItsOwn?: boolean;
+  onHeld: () => void;
+}) {
+  if (platformEnv.isNative) {
+    return (
+      <SignGuardHoldButton
+        tone={tone}
+        holdMs={holdMs}
+        disabled={disabled}
+        onHeld={onHeld}
+      />
+    );
+  }
+  return (
+    <SignGuardClickGate
+      tone={tone}
+      holdMs={holdMs}
+      disabled={disabled}
+      startsOnItsOwn={startsOnItsOwn}
+      onHeld={onHeld}
+    />
+  );
+}
+
 // Before a look, a warning's button names the finding and opens it; it never confirms. It takes the confirm button's
 // slot: its surface eases from that button's and the finding rolls in with its shield.
 function LookButton({
@@ -88,6 +129,10 @@ function LookButton({
         borderColor={style.borderColor}
         pressStyle={{ opacity: 0.8 }}
         cursor="pointer"
+        focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
+        {...(platformEnv.isNative
+          ? undefined
+          : getSignGuardKeyProps(isGuarded ? undefined : onPress))}
         onPress={isGuarded ? undefined : onPress}
       >
         <SignGuardWords
@@ -128,7 +173,12 @@ function ReasonLine({
       gap="$1.5"
       alignItems="center"
       justifyContent="center"
+      borderRadius="$2"
       cursor="pointer"
+      focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
+      {...(platformEnv.isNative
+        ? undefined
+        : getSignGuardKeyProps(isGuarded ? undefined : onPress))}
       onPress={isGuarded ? undefined : onPress}
     >
       <Icon name="ShieldFailureSolid" size="$5" color="$iconCritical" />
@@ -153,9 +203,23 @@ function RejectButton({
   isGuarded: boolean;
   onReject: IOnReject;
 }) {
-  const surfaceStyle = useSignGuardSurfaceStyle('action', enteredFrom);
+  const [isHovered, setIsHovered] = useState(false);
+  const surfaceStyle = useSignGuardSurfaceStyle(
+    'action',
+    enteredFrom,
+    isHovered,
+  );
+  // With a keyboard, a malicious request puts the focus on Reject first.
+  const wrapRef = useRef<TamaguiElement | null>(null);
+  useEffect(() => {
+    if (platformEnv.isNative) {
+      return;
+    }
+    const wrap = wrapRef.current as unknown as HTMLElement | null;
+    wrap?.querySelector<HTMLElement>('[role="button"], button')?.focus();
+  }, []);
   return (
-    <YStack>
+    <YStack ref={wrapRef}>
       <Animated.View
         pointerEvents="none"
         style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
@@ -171,6 +235,9 @@ function RejectButton({
         bg="$transparent"
         hoverStyle={{ bg: '$transparent' }}
         pressStyle={{ bg: '$transparent' }}
+        focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
         aria-label={SIGN_GUARD_PENDING_COPY.reject}
       >
         <SignGuardWords
@@ -194,6 +261,7 @@ export function SignGuardFindingFooter({
   isStatementTicked,
   isBlocked,
   enteredFrom = 'waiting',
+  goAheadSlot,
   onOpenDetails,
   onConfirm,
   onReject,
@@ -202,6 +270,8 @@ export function SignGuardFindingFooter({
   isDetailsOpen: boolean;
   hasLooked: boolean;
   isStatementTicked: boolean;
+  // With a mouse and a keyboard, where the details keep a malicious site's way ahead.
+  goAheadSlot?: TamaguiElement | null;
   // The request can't be sent for another reason (the fee, the balance).
   isBlocked: boolean;
   // The surface of the button the finding takes over: waiting while checking, the action once the button was live.
@@ -231,7 +301,7 @@ export function SignGuardFindingFooter({
   if (finding.kind === 'incomplete') {
     content =
       isDetailsOpen || hasLooked ? (
-        <SignGuardHoldButton
+        <GoAheadButton
           tone="neutral"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
@@ -249,7 +319,7 @@ export function SignGuardFindingFooter({
   } else if (finding.kind === 'warning') {
     content =
       isDetailsOpen || hasLooked ? (
-        <SignGuardHoldButton
+        <GoAheadButton
           tone="caution"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
@@ -264,16 +334,28 @@ export function SignGuardFindingFooter({
         />
       );
   } else if (isDetailsOpen) {
+    const goAhead = (
+      <SignGuardRiseIn key="hold">
+        <GoAheadButton
+          tone="critical"
+          holdMs={CRITICAL_HOLD_MS}
+          disabled={!isStatementTicked || isBlocked}
+          startsOnItsOwn
+          onHeld={onConfirm}
+        />
+      </SignGuardRiseIn>
+    );
+    let goAheadInPlace: ReactNode = goAhead;
+    if (!platformEnv.isNative) {
+      goAheadInPlace = goAheadSlot ? (
+        <SignGuardGoAheadPortal target={goAheadSlot as unknown as HTMLElement}>
+          {goAhead}
+        </SignGuardGoAheadPortal>
+      ) : null;
+    }
     content = (
       <YStack gap="$3">
-        <SignGuardRiseIn key="hold">
-          <SignGuardHoldButton
-            tone="critical"
-            holdMs={CRITICAL_HOLD_MS}
-            disabled={!isStatementTicked || isBlocked}
-            onHeld={onConfirm}
-          />
-        </SignGuardRiseIn>
+        {goAheadInPlace}
         <RejectButton
           key="reject"
           enteredFrom={enteredFrom}
