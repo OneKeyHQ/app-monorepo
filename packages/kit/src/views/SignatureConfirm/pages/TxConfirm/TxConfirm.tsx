@@ -75,6 +75,11 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import {
+  SignatureConfirmHeaderTitle,
+  getSignatureConfirmSiteHost,
+  getSignatureConfirmSiteState,
+} from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
@@ -518,17 +523,37 @@ function TxConfirm() {
     () => getSignGuardAllowance({ kind: 'transaction', pageModel }),
     [pageModel],
   );
+  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
+  const isSiteCheckIncomplete =
+    Boolean(pageModel) &&
+    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
+  const siteState = getSignatureConfirmSiteState({
+    urlSecurityInfo,
+    isCheckIncomplete: isSiteCheckIncomplete,
+  });
+  const siteHost = getSignatureConfirmSiteHost({
+    sourceInfo,
+    origin: sourceInfo?.origin,
+  });
+  const renderRequestTitle = useCallback(
+    (openDetails?: () => void) => (
+      <SignatureConfirmHeaderTitle
+        title={pageTitle ?? ''}
+        host={siteHost}
+        siteState={siteState}
+        onPressSite={openDetails}
+      />
+    ),
+    [pageTitle, siteHost, siteState],
+  );
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
     isPastCheckLimit: isSignGuardPastLimit,
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
+    renderRequestTitle,
   });
-  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
-  const isSiteCheckIncomplete =
-    Boolean(pageModel) &&
-    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
 
   const handleOnClose = (extra?: { flag?: string }) => {
     if (extra?.flag !== EDAppModalPageStatus.Confirmed) {
@@ -616,16 +641,13 @@ function TxConfirm() {
           transferPayload={transferPayload}
           gasAccountScenario={gasAccountScenario}
         />
-        {sourceInfo?.origin ? (
+        {/* The new page carries the site in its header. */}
+        {sourceInfo?.origin && !pageModel ? (
           <DAppSiteMark
             sourceInfo={sourceInfo}
             origin={sourceInfo.origin}
             urlSecurityInfo={urlSecurityInfo}
-            // The new page has no card: the site line keeps the site's finding.
-            hideRiskStyle={
-              pageModel ? false : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
-            }
-            isCheckIncomplete={isSiteCheckIncomplete}
+            hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
           />
         ) : null}
         {pageModel ? null : (
@@ -703,7 +725,6 @@ function TxConfirm() {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     signGuardDetails.details,
-    isSiteCheckIncomplete,
   ]);
 
   const renderTxQueueController = useCallback(() => {

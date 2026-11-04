@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 
@@ -39,9 +40,13 @@ export function useSignGuardDetails({
   isPastCheckLimit,
   allowance,
   origin,
+  renderRequestTitle,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
+  // The request's own title in the header; the details put SignGuard's mark there instead. It gets the way to open the
+  // details while there is a finding to open.
+  renderRequestTitle?: (openDetails?: () => void) => ReactNode;
   // The check ran past its limit; a request that gives away the power to spend then asks for a look and a hold.
   isPastCheckLimit: boolean;
   allowance?: ISignGuardAllowance;
@@ -133,8 +138,14 @@ export function useSignGuardDetails({
     setHasHadFinding(true);
   }
   const headerProps = useMemo(() => {
-    if (!finding && !hasHadFinding) {
+    if (!isEnabled) {
       return undefined;
+    }
+    const requestTitle = renderRequestTitle
+      ? () => renderRequestTitle(finding ? openDetails : undefined)
+      : undefined;
+    if (!finding && !hasHadFinding) {
+      return requestTitle ? { headerTitle: requestTitle } : undefined;
     }
     const button = isDetailsOpen ? (
       <NavBackButton onPress={closeDetails} />
@@ -144,13 +155,22 @@ export function useSignGuardDetails({
     return {
       headerTitle: isDetailsOpen
         ? () => <SignGuardIcon width={119} height={20} />
-        : undefined,
+        : requestTitle,
       // iOS 26 draws a modal's left button from its own items, not headerLeft.
       ...(platformEnv.isNativeIOS26Plus
         ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
         : { headerLeft: () => button }),
     };
-  }, [finding, hasHadFinding, isDetailsOpen, closeDetails, navigation]);
+  }, [
+    isEnabled,
+    renderRequestTitle,
+    finding,
+    hasHadFinding,
+    isDetailsOpen,
+    openDetails,
+    closeDetails,
+    navigation,
+  ]);
   let details = null;
   if (finding && isDetailsOpen) {
     details =

@@ -28,15 +28,12 @@ function DAppSiteMarkInner({
   urlSecurityInfo,
   favicon,
   hideRiskStyle,
-  isCheckIncomplete,
 }: {
   origin: string;
   sourceInfo?: IDappSourceInfo;
   urlSecurityInfo?: IHostSecurity;
   favicon?: string; // for WalletConnect
   hideRiskStyle?: boolean;
-  // The site check didn't finish in time: an outlined grey shield marks the site as not checked.
-  isCheckIncomplete?: boolean;
 }) {
   const intl = useIntl();
   const origin = sourceInfo?.isWalletConnectRequest
@@ -67,13 +64,6 @@ function DAppSiteMarkInner({
       iconName: null,
       iconColor: null,
     };
-    if (isCheckIncomplete) {
-      return {
-        textColor: '$textSubdued',
-        iconName: 'ShieldQuestionOutline',
-        iconColor: '$iconSubdued',
-      };
-    }
     if (hideRiskStyle || !urlSecurityInfo?.level) {
       return defaultStyle;
     }
@@ -104,7 +94,7 @@ function DAppSiteMarkInner({
         return defaultStyle;
       }
     }
-  }, [hideRiskStyle, isCheckIncomplete, origin, urlSecurityInfo?.level]);
+  }, [hideRiskStyle, origin, urlSecurityInfo?.level]);
 
   return (
     <XStack

@@ -31,6 +31,16 @@ const IN_DELAY_MS = 80;
 const SHIFT = 6;
 const REDUCED_MS = 150;
 
+// The words' timing, shared with the shield on the header's site line. A finding's shield arrives on a 0.3 s spring with no
+// bounce.
+export const SIGN_GUARD_MOTION = {
+  outMs: OUT_MS,
+  inMs: IN_MS,
+  inDelayMs: IN_DELAY_MS,
+  reducedMs: REDUCED_MS,
+  shieldSpring: { duration: 300, dampingRatio: 1 },
+} as const;
+
 export type ISignGuardWords = {
   text: string;
   color?: ISizableTextProps['color'];
@@ -82,7 +92,7 @@ function Line({
       easing: SIGN_GUARD_EASE_OUT,
     });
     if (!reduceMotion) {
-      iconScale.value = withSpring(1, { duration: 300, dampingRatio: 1 });
+      iconScale.value = withSpring(1, SIGN_GUARD_MOTION.shieldSpring);
     }
   }, [iconOpacity, iconScale, isArriving, reduceMotion]);
   const iconStyle = useAnimatedStyle(() => ({

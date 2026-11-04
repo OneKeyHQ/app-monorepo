@@ -53,6 +53,11 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import {
+  SignatureConfirmHeaderTitle,
+  getSignatureConfirmSiteHost,
+  getSignatureConfirmSiteState,
+} from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
@@ -368,17 +373,50 @@ function MessageConfirm() {
     () => getSignGuardAllowance({ kind: 'message', pageModel }),
     [pageModel],
   );
+  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
+  const isSiteCheckIncomplete =
+    Boolean(pageModel) &&
+    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
+  const pageTitle = pageModel
+    ? getSignatureConfirmPageTitle({
+        intl,
+        title: pageModel.title,
+        fallback:
+          parsedMessage?.title ||
+          intl.formatMessage({
+            id: ETranslations.sig_signature_request_label,
+          }),
+      })
+    : parsedMessage?.title ||
+      intl.formatMessage({
+        id: ETranslations.sig_signature_request_label,
+      });
+  const siteState = getSignatureConfirmSiteState({
+    urlSecurityInfo,
+    isCheckIncomplete: isSiteCheckIncomplete,
+  });
+  const siteHost = showDAppSiteMark
+    ? getSignatureConfirmSiteHost({ sourceInfo, origin: sourceInfo?.origin })
+    : '';
+  const renderRequestTitle = useCallback(
+    (openDetails?: () => void) => (
+      <SignatureConfirmHeaderTitle
+        title={pageTitle}
+        host={siteHost}
+        siteState={siteState}
+        onPressSite={openDetails}
+      />
+    ),
+    [pageTitle, siteHost, siteState],
+  );
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
     isPastCheckLimit: isSignGuardPastLimit,
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
+    renderRequestTitle,
   });
-  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
-  const isSiteCheckIncomplete =
-    Boolean(pageModel) &&
-    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
 
   const renderMessageConfirmContent = useCallback(() => {
     if (isMessageParserPending) {
@@ -397,18 +435,13 @@ function MessageConfirm() {
       <YStack gap="$5">
         {showMessageHeaderInfo ? (
           <>
-            {showDAppSiteMark ? (
+            {/* The new page carries the site in its header. */}
+            {showDAppSiteMark && !pageModel ? (
               <DAppSiteMark
                 sourceInfo={sourceInfo}
                 origin={sourceInfo?.origin ?? ''}
                 urlSecurityInfo={urlSecurityInfo}
-                // The new page has no card: the site line keeps the site's finding.
-                hideRiskStyle={
-                  pageModel
-                    ? false
-                    : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
-                }
-                isCheckIncomplete={isSiteCheckIncomplete}
+                hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
               />
             ) : null}
             {pageModel ? null : (
@@ -468,7 +501,6 @@ function MessageConfirm() {
     pageModel,
     messageContent,
     signGuardDetails.details,
-    isSiteCheckIncomplete,
   ]);
 
   const handleOnClose = useCallback(
@@ -519,25 +551,7 @@ function MessageConfirm() {
       safeAreaEnabled
       testID={SignatureConfirmTestIDs.MessageConfirmPage}
     >
-      <Page.Header
-        title={
-          pageModel
-            ? getSignatureConfirmPageTitle({
-                intl,
-                title: pageModel.title,
-                fallback:
-                  parsedMessage?.title ||
-                  intl.formatMessage({
-                    id: ETranslations.sig_signature_request_label,
-                  }),
-              })
-            : parsedMessage?.title ||
-              intl.formatMessage({
-                id: ETranslations.sig_signature_request_label,
-              })
-        }
-        {...signGuardDetails.headerProps}
-      />
+      <Page.Header title={pageTitle} {...signGuardDetails.headerProps} />
       <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
         {renderMessageConfirmContent()}
       </Page.Body>
