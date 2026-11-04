@@ -108,6 +108,7 @@ import {
 } from '../SignatureConfirmPage/SignGuardFindingFooter';
 import {
   showSignGuardNotSent,
+  useSignGuardHardwareCancel,
   useSignGuardWait,
 } from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
@@ -232,6 +233,16 @@ function TxConfirmActions(props: IProps) {
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendTxStatus] = useSendTxStatusAtom();
   const [feeCustomSave] = useFeeCustomSaveAtom();
+  // A hardware wallet's request that went on with the check still running is cancelled on the device by a finding (S3.2).
+  const takeSignGuardCancel = useSignGuardHardwareCancel({
+    isEnabled:
+      Boolean(isNewLayout) &&
+      (accountUtils.isHwAccount({ accountId }) ||
+        accountUtils.isQrAccount({ accountId })),
+    isSigning: Boolean(sendTxStatus.isSubmitting),
+    riskKey: securityCheckRiskKey ?? '',
+    findingKind: signGuard?.finding.kind,
+  });
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
   const [megafuelEligible] = useMegafuelEligibleAtom();
@@ -919,6 +930,17 @@ function TxConfirmActions(props: IProps) {
         navigation.pop();
       }
     } catch (e: any) {
+      // SignGuard found a risk while the device asked and cancelled the request there (S3.2): it is not sent, and the
+      // request stays, its button naming the finding as before a tap (S3.3).
+      const cancelledFor = takeSignGuardCancel();
+      if (cancelledFor && !transactionSubmitted) {
+        muteHandledErrorToast(e);
+        updateSendTxStatus({ isSubmitting: false });
+        isSubmitted.current = false;
+        gasAccountSubmitIdRef.current = null;
+        showSignGuardNotSent(cancelledFor);
+        return;
+      }
       // User aborted a 90212 retry via Cancel: modal is closing, dappApprove
       // was already rejected in handleOnCancel. Skip toast, skip re-estimate,
       // skip dappApprove propagation — just unwind submit state.
@@ -969,6 +991,7 @@ function TxConfirmActions(props: IProps) {
   }, [
     sourceInfo,
     updateSendTxStatus,
+    takeSignGuardCancel,
     accountId,
     networkId,
     unsignedTxs,

@@ -42,7 +42,10 @@ import {
   ConfirmModalSizeProvider,
   useConfirmModalSize,
 } from '../../components/ConfirmSheet/ConfirmModalSize';
-import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
+import {
+  useConfirmSheetHardwareCap,
+  useConfirmSheetScrollProps,
+} from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import {
   SecurityCheckCard,
   buildSecurityCheckModel,
@@ -594,6 +597,7 @@ function MessageConfirm() {
   }, [sourceInfo, accountId, skipBackupCheck]);
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  useConfirmSheetHardwareCap(accountId);
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
     { requestId: sourceInfo?.id },

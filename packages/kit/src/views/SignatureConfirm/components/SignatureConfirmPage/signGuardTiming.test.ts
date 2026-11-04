@@ -6,11 +6,28 @@ import {
   SIGN_GUARD_CHECK_LIMIT_MS,
   SIGN_GUARD_WAIT_AFTER_TAP_MS,
   useSignGuardCheckLimit,
+  useSignGuardHardwareCancel,
   useSignGuardWait,
 } from './signGuardTiming';
 
 jest.mock('@onekeyhq/components', () => ({
   Toast: { error: jest.fn(), warning: jest.fn() },
+}));
+
+let mockStageStep: string | undefined;
+const mockEmit = jest.fn();
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDeviceStageAtom: () => [
+    mockStageStep ? { step: mockStageStep } : undefined,
+  ],
+}));
+jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
+  EAppEventBusNames: { DeviceStageCancelRequest: 'DeviceStageCancelRequest' },
+  appEventBus: {
+    emit: (...args: unknown[]) => {
+      mockEmit(...args);
+    },
+  },
 }));
 
 type IWaitProps = Parameters<typeof useSignGuardWait>[0];
@@ -111,5 +128,83 @@ describe('useSignGuardCheckLimit', () => {
     // A new request waits afresh.
     rerender({ isChecking: true, requestKey: 'b' });
     expect(result.current).toBe(false);
+  });
+});
+
+describe('useSignGuardHardwareCancel', () => {
+  type ICancelProps = Parameters<typeof useSignGuardHardwareCancel>[0];
+  const SIGNING: ICancelProps = {
+    isEnabled: true,
+    isSigning: true,
+    riskKey: 'none',
+  };
+  const emit = mockEmit;
+
+  beforeEach(() => {
+    mockStageStep = 'confirmOnDevice';
+    emit.mockClear();
+  });
+
+  it('cancels on the device when a finding lands while it asks', () => {
+    const { result, rerender } = renderHook(
+      (props: ICancelProps) => useSignGuardHardwareCancel(props),
+      { initialProps: SIGNING },
+    );
+    rerender({ ...SIGNING, riskKey: 'phishing', findingKind: 'critical' });
+    expect(emit).toHaveBeenCalledWith('DeviceStageCancelRequest', undefined);
+    // The cancel names its finding once, for the failure it causes.
+    expect(result.current()).toBe('critical');
+    expect(result.current()).toBeUndefined();
+  });
+
+  it('leaves the device alone when the check ends with nothing found', () => {
+    const { result, rerender } = renderHook(
+      (props: ICancelProps) => useSignGuardHardwareCancel(props),
+      { initialProps: SIGNING },
+    );
+    rerender({ ...SIGNING, riskKey: 'checked' });
+    expect(emit).not.toHaveBeenCalled();
+    expect(result.current()).toBeUndefined();
+  });
+
+  it('keeps the risk the request went ahead with', () => {
+    const { rerender } = renderHook(
+      (props: ICancelProps) => useSignGuardHardwareCancel(props),
+      {
+        initialProps: {
+          ...SIGNING,
+          riskKey: 'accepted',
+          findingKind: 'warning',
+        } as ICancelProps,
+      },
+    );
+    rerender({ ...SIGNING, riskKey: 'accepted', findingKind: 'warning' });
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('waits for the device to ask, and never runs off it or on the old page', () => {
+    mockStageStep = undefined;
+    const { rerender } = renderHook(
+      (props: ICancelProps) => useSignGuardHardwareCancel(props),
+      { initialProps: SIGNING },
+    );
+    rerender({ ...SIGNING, riskKey: 'phishing', findingKind: 'warning' });
+    expect(emit).not.toHaveBeenCalled();
+    mockStageStep = 'confirmOnDevice';
+    rerender({ ...SIGNING, riskKey: 'phishing', findingKind: 'warning' });
+    expect(emit).toHaveBeenCalledTimes(1);
+
+    emit.mockClear();
+    const oldPage = renderHook(
+      (props: ICancelProps) => useSignGuardHardwareCancel(props),
+      { initialProps: { ...SIGNING, isEnabled: false } },
+    );
+    oldPage.rerender({
+      ...SIGNING,
+      isEnabled: false,
+      riskKey: 'phishing',
+      findingKind: 'critical',
+    });
+    expect(emit).not.toHaveBeenCalled();
   });
 });

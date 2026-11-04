@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Toast } from '@onekeyhq/components';
+import { useDeviceStageAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 
 import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
 
@@ -90,6 +95,52 @@ export function useSignGuardWait({
       ? { isStopped: false }
       : { isStopped: true, findingKind: latest.current.findingKind };
   }, [isEnabled]);
+}
+
+// On a hardware wallet a confirmed request goes on to the device once the wait is over, the check still running; a
+// finding that lands while the device asks cancels the request there, as the device stage's ✕ would (S3.2). The sign
+// then fails with that cancel: the returned function names the finding behind it once, and nothing otherwise, so the
+// failure reads as not sent rather than as an error.
+export function useSignGuardHardwareCancel({
+  isEnabled,
+  isSigning,
+  riskKey,
+  findingKind,
+}: {
+  isEnabled: boolean;
+  // The request is with the wallet: signing, and sending.
+  isSigning: boolean;
+  riskKey: string;
+  findingKind?: ISignGuardFinding['kind'];
+}) {
+  const [stage] = useDeviceStageAtom();
+  const isStageOn = (stage?.step ?? 'off') !== 'off';
+  const startRiskKeyRef = useRef<string | undefined>(undefined);
+  const cancelledRef = useRef<ISignGuardFinding['kind'] | undefined>(undefined);
+  useEffect(() => {
+    if (!isEnabled || !isSigning) {
+      startRiskKeyRef.current = undefined;
+      return;
+    }
+    if (startRiskKeyRef.current === undefined) {
+      // A new attempt starts from the risk it went ahead with.
+      startRiskKeyRef.current = riskKey;
+      cancelledRef.current = undefined;
+      return;
+    }
+    const isNewRisk =
+      riskKey !== startRiskKeyRef.current &&
+      (findingKind === 'warning' || findingKind === 'critical');
+    if (isNewRisk && isStageOn && !cancelledRef.current) {
+      cancelledRef.current = findingKind;
+      appEventBus.emit(EAppEventBusNames.DeviceStageCancelRequest, undefined);
+    }
+  }, [findingKind, isEnabled, isSigning, isStageOn, riskKey]);
+  return useCallback(() => {
+    const kind = cancelledRef.current;
+    cancelledRef.current = undefined;
+    return kind;
+  }, []);
 }
 
 // A request a late finding stopped says so at the top for 3 s; the button already names the finding.

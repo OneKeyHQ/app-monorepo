@@ -16,11 +16,14 @@ import {
 
 import { useTheme } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 
-// The sheet is as tall as its content up to 85 % of the screen; past that the content scrolls inside it.
+// The sheet is as tall as its content up to 85 % of the screen; past that the content scrolls inside it. On a hardware
+// wallet it stops at 81 %, so the device's prompt at the top never covers it (S6.4).
 const MAX_SCREEN_SHARE = 0.85;
+const HARDWARE_MAX_SCREEN_SHARE = 0.81;
 // Before the page has measured itself, the sheet opens at about the height of the confirmation's skeleton on a phone
 // (S1.1): its body, the sheet's header and the footer's button.
 const OPENING_HEIGHT = 340;
@@ -44,6 +47,7 @@ type IConfirmSheet = {
   chromeRef: { current: number | undefined };
   footerBottom: number;
   setContentHeight: (height: number) => void;
+  setIsHardware: (isHardware: boolean) => void;
 };
 
 const ConfirmSheetContext = createContext<IConfirmSheet | undefined>(undefined);
@@ -58,6 +62,7 @@ export function ConfirmSheetHeightProvider({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [contentHeight, setContentHeight] = useState<number>();
+  const [isHardware, setIsHardware] = useState(false);
   // While a field has the keyboard up, the sheet is as tall as the room above it at most, and the page scrolls inside
   // (T3.4).
   const [keyboardTop, setKeyboardTop] = useState<number>();
@@ -74,7 +79,11 @@ export function ConfirmSheetHeightProvider({
     ? (windowWidth - FLOAT_INSET * 2) / windowWidth
     : 1;
   let maxHeight =
-    Math.floor((windowHeight * MAX_SCREEN_SHARE) / drawnScale) - insets.bottom;
+    Math.floor(
+      (windowHeight *
+        (isHardware ? HARDWARE_MAX_SCREEN_SHARE : MAX_SCREEN_SHARE)) /
+        drawnScale,
+    ) - insets.bottom;
   if (keyboardTop !== undefined) {
     maxHeight = Math.min(
       maxHeight,
@@ -87,7 +96,13 @@ export function ConfirmSheetHeightProvider({
   heightRef.current = height;
   const chromeRef = useRef<number | undefined>(undefined);
   const value = useMemo(
-    () => ({ heightRef, chromeRef, footerBottom, setContentHeight }),
+    () => ({
+      heightRef,
+      chromeRef,
+      footerBottom,
+      setContentHeight,
+      setIsHardware,
+    }),
     [footerBottom],
   );
   const sheetInsets = useMemo(() => ({ ...insets, bottom: 0 }), [insets]);
@@ -104,6 +119,15 @@ export function ConfirmSheetHeightProvider({
       </SafeAreaInsetsContext.Provider>
     </ConfirmSheetContext.Provider>
   );
+}
+
+// A request a hardware wallet signs keeps the sheet at 81 % from the moment it opens, as the floating is set then (S6.4).
+export function useConfirmSheetHardwareCap(accountId: string) {
+  const setIsHardware = useContext(ConfirmSheetContext)?.setIsHardware;
+  const isHardware = accountUtils.isHwAccount({ accountId });
+  useEffect(() => {
+    setIsHardware?.(isHardware);
+  }, [isHardware, setIsHardware]);
 }
 
 // Whether the page is in the confirm sheet: iOS lifts the whole sheet above the keyboard there.

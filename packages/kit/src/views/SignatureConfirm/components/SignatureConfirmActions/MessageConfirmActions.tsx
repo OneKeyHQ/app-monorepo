@@ -17,6 +17,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAcknowledgement';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
@@ -40,6 +41,7 @@ import {
 } from '../SignatureConfirmPage/SignGuardFindingFooter';
 import {
   showSignGuardNotSent,
+  useSignGuardHardwareCancel,
   useSignGuardWait,
 } from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
@@ -366,6 +368,17 @@ function MessageConfirmActions(props: IProps) {
   });
   // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
   const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
+  // A hardware wallet's signature that went on with the check still running is cancelled on the device by a finding
+  // (S3.2).
+  const takeSignGuardCancel = useSignGuardHardwareCancel({
+    isEnabled:
+      Boolean(isNewLayout) &&
+      (accountUtils.isHwAccount({ accountId }) ||
+        accountUtils.isQrAccount({ accountId })),
+    isSigning: isLoading,
+    riskKey: securityCheckRiskKey ?? '',
+    findingKind: signGuard?.finding.kind,
+  });
   const handleGuardedSign = useCallback(async () => {
     setIsAwaitingSignGuard(true);
     try {
@@ -378,11 +391,21 @@ function MessageConfirmActions(props: IProps) {
       if (cancelCalledRef.current) {
         return;
       }
-      await handleSignMessage(pop);
+      try {
+        await handleSignMessage(pop);
+      } catch (error) {
+        // Cancelled on the device for a finding: not signed, and the request stays for it (S3.3).
+        const cancelledFor = takeSignGuardCancel();
+        if (!cancelledFor) {
+          throw error;
+        }
+        (error as IOneKeyError).autoToast = false;
+        showSignGuardNotSent(cancelledFor);
+      }
     } finally {
       setIsAwaitingSignGuard(false);
     }
-  }, [handleSignMessage, pop, waitForSignGuard]);
+  }, [handleSignMessage, pop, takeSignGuardCancel, waitForSignGuard]);
   const isGuardSending = isLoading || isAwaitingSignGuard;
   // An unfinished check that ends with nothing found, its details still open, confirms as usual from there.
   const isIncompleteDone =

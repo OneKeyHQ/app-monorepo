@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { UI_RESPONSE } from '@onekeyfe/hwk-adapter-core/ui-events';
 import { Keyboard } from 'react-native';
@@ -204,6 +204,26 @@ function DeviceStageContainerCmp() {
     [serviceHardwareUI],
   );
 
+  // The close itself, as the ✕ makes it: an outcome retires, a third-party
+  // request is declined, and whatever device call is left is cancelled.
+  const closeStage = useCallback(() => {
+    const current = stageRef.current;
+    if (current?.step === 'error') {
+      retireErrorOutcome(deviceStageOutcomeKey(current));
+      return;
+    }
+    if (current?.vendor) {
+      // Third-party cancel semantics: decline the open request when it
+      // takes a decline response, otherwise cancel the adapter call.
+      sendVendorUiResponse(false);
+    }
+    // Whether a device call is left to cancel is decided behind the
+    // close, from the step it closes (shouldCancelDeviceOnStageClose).
+    void serviceHardwareUI.deviceStageUserClose({
+      connectId: current?.connectId,
+    });
+  }, [retireErrorOutcome, sendVendorUiResponse, serviceHardwareUI]);
+
   const handleExit = useCallback(
     (via: IDeviceStageExitViaValue) => {
       Keyboard.dismiss();
@@ -220,30 +240,27 @@ function DeviceStageContainerCmp() {
         stalled,
         afterAnswer: onWait && clocks.afterAnswer,
       });
-      if (current?.step === 'error') {
-        retireErrorOutcome(deviceStageOutcomeKey(current));
+      closeStage();
+    },
+    [clocksRef, closeStage, connectionType, stalled],
+  );
+
+  // A page cancels what the device asks, as the ✕ would (SignGuard found a
+  // risk while it asked, S3.2). The person didn't leave, so it isn't logged
+  // as an exit, and it doesn't wait for the exit policy's grant.
+  useEffect(() => {
+    const cancel = () => {
+      if ((stageRef.current?.step ?? 'off') === 'off') {
         return;
       }
-      if (current?.vendor) {
-        // Third-party cancel semantics: decline the open request when it
-        // takes a decline response, otherwise cancel the adapter call.
-        sendVendorUiResponse(false);
-      }
-      // Whether a device call is left to cancel is decided behind the
-      // close, from the step it closes (shouldCancelDeviceOnStageClose).
-      void serviceHardwareUI.deviceStageUserClose({
-        connectId: current?.connectId,
-      });
-    },
-    [
-      clocksRef,
-      connectionType,
-      stalled,
-      retireErrorOutcome,
-      sendVendorUiResponse,
-      serviceHardwareUI,
-    ],
-  );
+      Keyboard.dismiss();
+      closeStage();
+    };
+    appEventBus.on(EAppEventBusNames.DeviceStageCancelRequest, cancel);
+    return () => {
+      appEventBus.off(EAppEventBusNames.DeviceStageCancelRequest, cancel);
+    };
+  }, [closeStage]);
   const handleClose = useCallback(() => handleExit('close'), [handleExit]);
 
   // Android back (and Escape) while the stage is up: the close once the

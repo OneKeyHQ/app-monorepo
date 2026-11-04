@@ -10,6 +10,7 @@ import {
 } from '../ConfirmSheet/ConfirmModalSize';
 import {
   useConfirmSheetFooterBottom,
+  useConfirmSheetHardwareCap,
   useConfirmSheetScrollProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
 
@@ -67,6 +68,7 @@ export function SignatureConfirmOpeningPage({
   testID?: string;
 }) {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  useConfirmSheetHardwareCap(accountId);
   const confirmModal = useConfirmModalSize(true, {
     requestId,
     isOpening: true,

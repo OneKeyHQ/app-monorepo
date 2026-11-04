@@ -350,6 +350,9 @@ export interface IAppEventBusPayload {
   // back to the flow that primed the card before its hardware call
   // (the account selector's Add-hidden-wallet, OK-59934).
   [EAppEventBusNames.DeviceStagePassphraseIntroContinue]: undefined;
+  // A page asks the DeviceStage to cancel what the device is asking, as its ✕ would: SignGuard found a risk while the
+  // device asked to sign (the new confirm page, S3.2).
+  [EAppEventBusNames.DeviceStageCancelRequest]: undefined;
   // The wallet-creation fork's answer, from the DeviceStage driver back to
   // the flow that put the selectWalletType card on stage (onboarding's
   // hardware wallet creation, OK-59934).

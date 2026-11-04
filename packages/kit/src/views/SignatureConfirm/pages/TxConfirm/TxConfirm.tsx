@@ -59,7 +59,10 @@ import {
   ConfirmModalSizeProvider,
   useConfirmModalSize,
 } from '../../components/ConfirmSheet/ConfirmModalSize';
-import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
+import {
+  useConfirmSheetHardwareCap,
+  useConfirmSheetScrollProps,
+} from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import DeFiActionInfo from '../../components/DeFiActionInfo';
 import {
   SecurityCheckCard,
@@ -886,6 +889,7 @@ function TxConfirm() {
   ]);
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  useConfirmSheetHardwareCap(accountId);
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
     { requestId: sourceInfo?.id },
