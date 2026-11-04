@@ -129,6 +129,8 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     fillUpTokenBalance?: string;
     isBaseOnEstimateMaxFee?: boolean;
     maxFeeNative?: string;
+    // Why a fee that was to be sponsored is paid after all (the new confirm page says it under the fee).
+    sponsorFallbackReason?: string;
   }>({
     isInsufficientNativeBalance: false,
     isInsufficientTokenBalance: false,

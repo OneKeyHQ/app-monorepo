@@ -171,4 +171,41 @@ describe('useSignGuardButton', () => {
     expect(result.current.buttonProps.loading).toBe(true);
     expect(result.current.buttonProps['aria-label']).toBe('Confirm');
   });
+
+  it('waits under the fee update, without the light, when only the fee is estimated again', () => {
+    const { result } = render({
+      ...READY,
+      isNothingFound: true,
+      isLoading: true,
+      refreshingLabel: 'Updating network fee',
+    });
+    expect(result.current.buttonProps['aria-label']).toBe(
+      'Updating network fee',
+    );
+    expect(result.current.surface).toBe('waiting');
+    expect(result.current.ringState).toBe('released');
+  });
+
+  it('keeps no tap while the fee updates, and says nothing when it is back', () => {
+    const onConfirm = jest.fn();
+    const { result, rerender } = render({
+      ...READY,
+      isNothingFound: true,
+      onConfirm,
+    });
+    rerender({
+      ...READY,
+      isNothingFound: true,
+      isLoading: true,
+      refreshingLabel: 'Updating network fee',
+      onConfirm,
+    });
+    act(() => {
+      result.current.onPress();
+    });
+    expect(result.current.isTapKept).toBe(false);
+    rerender({ ...READY, isNothingFound: true, onConfirm });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(result.current.buttonProps['aria-label']).toBe('Confirm');
+  });
 });

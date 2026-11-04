@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -40,10 +40,66 @@ interface IProps {
   networkId: string;
   transferPayload?: ITransferPayload;
   gasAccountScenario?: IGasAccountScenario;
+  // The new confirm page says a fee it can't estimate, and a balance short of it, under its network fee row.
+  isNewLayout?: boolean;
+}
+
+// Topping up the token that pays the network fee: the receive page for it, and a fresh balance when it closes. A fee paid
+// in a token other than the one sent has no top-up here.
+export function useFeeTokenTopUp({
+  accountId,
+  networkId,
+  transferPayload,
+}: {
+  accountId: string;
+  networkId: string;
+  transferPayload?: ITransferPayload;
+}) {
+  const navigation = useAppNavigation();
+  const [sendTxStatus] = useSendTxStatusAtom();
+  const [nativeTokenInfo] = useNativeTokenInfoAtom();
+  const [payWithTokenInfo] = usePayWithTokenInfoAtom();
+  const isTokenFee =
+    payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
+  let token: IToken | undefined = nativeTokenInfo.info;
+  if (isTokenFee) {
+    token =
+      transferPayload?.tokenInfo?.address === payWithTokenInfo.address
+        ? transferPayload.tokenInfo
+        : undefined;
+  }
+  return useMemo(
+    () =>
+      token
+        ? () =>
+            navigation.pushModal(EModalRoutes.ReceiveModal, {
+              screen: EModalReceiveRoutes.ReceiveSelector,
+              params: {
+                networkId,
+                accountId,
+                walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+                token,
+                onClose: () => {
+                  appEventBus.emit(
+                    EAppEventBusNames.RefreshNativeTokenInfo,
+                    undefined,
+                  );
+                },
+              },
+            })
+        : undefined,
+    [accountId, navigation, networkId, token],
+  );
 }
 
 function TxConfirmAlert(props: IProps) {
-  const { networkId, accountId, transferPayload, gasAccountScenario } = props;
+  const {
+    networkId,
+    accountId,
+    transferPayload,
+    gasAccountScenario,
+    isNewLayout,
+  } = props;
 
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -426,8 +482,8 @@ function TxConfirmAlert(props: IProps) {
   return (
     <>
       {renderCustomRpcUnavailableAlert()}
-      {renderTxFeeAlert()}
-      {renderInsufficientNativeBalanceAlert()}
+      {isNewLayout ? null : renderTxFeeAlert()}
+      {isNewLayout ? null : renderInsufficientNativeBalanceAlert()}
       {renderPreCheckTxAlert()}
       {renderChainSpecialAlert()}
     </>

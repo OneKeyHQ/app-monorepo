@@ -125,6 +125,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useMegafuelEligibleAtom: () => [{}],
   useUnsignedTxsAtom: () => [mockUnsignedTxs],
   useNativeTokenInfoAtom: () => [{ isLoading: false }],
+  usePayWithTokenInfoAtom: () => [{ enabled: false }],
   useNativeTokenTransferAmountToUpdateAtom: () => [{}],
   usePreCheckTxStatusAtom: () => [{}],
   useTxAdvancedSettingsAtom: () => [{}],

@@ -35,6 +35,7 @@ import {
   useMegafuelEligibleAtom,
   useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
+  usePayWithTokenInfoAtom,
   usePreCheckTxStatusAtom,
   useSendFeeStatusAtom,
   useSendSelectedFeeInfoAtom,
@@ -106,6 +107,7 @@ import {
 } from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 import TxFeeInfo from '../TxFee';
+import { TX_FEE_ROW_PENDING_COPY } from '../TxFee/txFeeRowCopy';
 
 import type {
   ISecurityCheckConfirmation,
@@ -220,6 +222,7 @@ function TxConfirmActions(props: IProps) {
   const { isAccepted: continueOperate, setAccepted: setSecurityCheckAccepted } =
     useScopedAcknowledgement(securityCheckAcknowledgementKey);
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
+  const [payWithTokenInfo] = usePayWithTokenInfoAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
   const [preCheckTxStatus] = usePreCheckTxStatusAtom();
@@ -386,7 +389,10 @@ function TxConfirmActions(props: IProps) {
           errMessage: '',
           discountPercent: 0,
         });
-        Toast.warning({ title: message });
+        // The new page refreshes the fee in place, and its button says so (T3.6).
+        if (!isNewLayout) {
+          Toast.warning({ title: message });
+        }
         appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
         return EGasAccountErrorStrategy.Refresh;
       }
@@ -412,7 +418,12 @@ function TxConfirmActions(props: IProps) {
           discountPercent: 0,
         });
         if (!entry.suppressToast) {
-          Toast.warning({ title: message });
+          // The new page says why under the fee it now shows (T3.7).
+          if (isNewLayout) {
+            updateSendTxStatus({ sponsorFallbackReason: message });
+          } else {
+            Toast.warning({ title: message });
+          }
         }
         appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
         return EGasAccountErrorStrategy.Fallback;
@@ -450,6 +461,8 @@ function TxConfirmActions(props: IProps) {
       updateSendFeeStatus,
       updateTxFeeInfoInit,
       intl,
+      isNewLayout,
+      updateSendTxStatus,
     ],
   );
 
@@ -1297,6 +1310,26 @@ function TxConfirmActions(props: IProps) {
     }
   });
 
+  // A fee that couldn't be estimated names the button until an estimate lands, through the retries in between (T3.8).
+  const [isFeeUnavailable, setIsFeeUnavailable] = useState(false);
+  useEffect(() => {
+    if (sendFeeStatus.status === ESendFeeStatus.Error) {
+      setIsFeeUnavailable(true);
+    } else if (
+      sendFeeStatus.status === ESendFeeStatus.Success ||
+      sendFeeStatus.status === ESendFeeStatus.Idle
+    ) {
+      setIsFeeUnavailable(false);
+    }
+  }, [sendFeeStatus.status]);
+  // Once the fee has been on screen, estimating it again is an update of the fee, not the page loading (T3.6).
+  const [hasHadFee, setHasHadFee] = useState(false);
+  if (txFeeInfoInit && !hasHadFee) {
+    setHasHadFee(true);
+  }
+  const isFeeRefreshing =
+    Boolean(isNewLayout) && hasHadFee && !txFeeInfoInit && decodedTxsInit;
+
   const confirmText = useMemo(() => {
     if (gasAccountRetryState && gasAccountRetryRemainingSec > 0) {
       return intl.formatMessage(
@@ -1311,6 +1344,27 @@ function TxConfirmActions(props: IProps) {
 
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
+    }
+
+    // The new page's button names what stands in the way; a sponsored or discounted fee still reads Confirm, the fee
+    // row says it is free (T3.1, T3.5, T3.8).
+    if (isNewLayout) {
+      if (sendTxStatus.isInsufficientNativeBalance) {
+        return intl.formatMessage(
+          { id: ETranslations.send_error_insufficient_balance },
+          { token: nativeTokenInfo.info?.symbol ?? '' },
+        );
+      }
+      if (sendTxStatus.isInsufficientTokenBalance) {
+        return intl.formatMessage(
+          { id: ETranslations.send_error_insufficient_balance },
+          { token: payWithTokenInfo.symbol ?? '' },
+        );
+      }
+      if (isFeeUnavailable) {
+        return TX_FEE_ROW_PENDING_COPY.unavailable;
+      }
+      return intl.formatMessage({ id: ETranslations.global_confirm });
     }
 
     if (isFeeSponsored) {
@@ -1335,6 +1389,12 @@ function TxConfirmActions(props: IProps) {
     isFeeSponsored,
     sendFeeStatus.discountPercent,
     signOnly,
+    isNewLayout,
+    sendTxStatus.isInsufficientNativeBalance,
+    sendTxStatus.isInsufficientTokenBalance,
+    nativeTokenInfo.info?.symbol,
+    payWithTokenInfo.symbol,
+    isFeeUnavailable,
   ]);
 
   // A risk to accept, a queue to step through and a review-only page keep today's buttons for now.
@@ -1399,6 +1459,11 @@ function TxConfirmActions(props: IProps) {
         isNothingFound={securityCheckStatus === 'success'}
         isSending={isGuardSending}
         isBlocked={isSubmitBlocked}
+        refreshingLabel={
+          isFeeRefreshing && !isSecurityCheckPending
+            ? TX_FEE_ROW_PENDING_COPY.updating
+            : undefined
+        }
         onConfirm={() => {
           void handleOnConfirm();
         }}

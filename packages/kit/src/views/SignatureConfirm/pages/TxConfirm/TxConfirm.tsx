@@ -653,6 +653,7 @@ function TxConfirm() {
             accountId={accountId}
             transferPayload={transferPayload}
             gasAccountScenario={gasAccountScenario}
+            isNewLayout={isNewLayoutPage}
           />
         ) : null}
         {/* The new page carries the site in its header. */}

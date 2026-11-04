@@ -64,6 +64,9 @@ type ISignGuardButtonStatus = {
   isNothingFound: boolean;
   isSending: boolean;
   isBlocked: boolean;
+  // Only the network fee is being estimated again, after SignGuard had spoken: the button waits under its own words, keeps
+  // no tap (the fee may change), and says nothing when the fee is back (T3.6).
+  refreshingLabel?: string;
 };
 
 function useSignGuardState({
@@ -73,6 +76,7 @@ function useSignGuardState({
   isNothingFound,
   isSending,
   isBlocked,
+  refreshingLabel,
   onNothingFoundWhileKept,
 }: ISignGuardButtonStatus & { onNothingFoundWhileKept: () => void }) {
   const isWaiting = isLoading || (isChecking && !isPastCheckLimit);
@@ -80,12 +84,19 @@ function useSignGuardState({
   const [isTapKept, setIsTapKept] = useState(false);
   const [shouldConfirm, setShouldConfirm] = useState(false);
   const [wasWaiting, setWasWaiting] = useState(isWaiting);
+  const [isWaitRefresh, setIsWaitRefresh] = useState(false);
+  if (refreshingLabel && isWaiting && !isWaitRefresh) {
+    setIsWaitRefresh(true);
+  }
   // Checked lands in the very render the wait ends, so the action never shows in between (the ring reads it to seal). A
   // check that ends past its limit lands on a button that already reads as the action, so it says nothing.
   if (wasWaiting !== isWaiting) {
     setWasWaiting(isWaiting);
     const hasEnded = wasWaiting && !isWaiting;
-    setIsShowingChecked(hasEnded && isNothingFound);
+    setIsShowingChecked(hasEnded && isNothingFound && !isWaitRefresh);
+    if (hasEnded) {
+      setIsWaitRefresh(false);
+    }
     if (hasEnded && isTapKept) {
       // A tap kept while checking goes ahead at once when nothing is found; the limit or a blocked request drops it.
       setIsTapKept(false);
@@ -141,8 +152,11 @@ export function useSignGuardButton({
     onNothingFoundWhileKept: onConfirm,
   });
 
+  const isRefreshing = state === 'checking' && Boolean(status.refreshingLabel);
   let words: ISignGuardWords = { text: label, color: '$textInverse' };
-  if (state === 'checking') {
+  if (isRefreshing) {
+    words = { text: status.refreshingLabel ?? '', color: '$textSubdued' };
+  } else if (state === 'checking') {
     words = {
       text: intl.formatMessage({ id: ETranslations.global_checking }),
       color: '$textSubdued',
@@ -166,11 +180,13 @@ export function useSignGuardButton({
 
   const onPress = useCallback(() => {
     if (state === 'checking') {
-      setIsTapKept(true);
+      if (!isRefreshing) {
+        setIsTapKept(true);
+      }
       return;
     }
     onConfirm();
-  }, [onConfirm, setIsTapKept, state]);
+  }, [isRefreshing, onConfirm, setIsTapKept, state]);
 
   return {
     buttonProps: {
@@ -190,7 +206,8 @@ export function useSignGuardButton({
     },
     words,
     surface: SURFACE[state],
-    ringState: RING[state],
+    // The light is SignGuard's check, not the fee's.
+    ringState: isRefreshing ? 'released' : RING[state],
     isTapKept,
     onPress,
   };

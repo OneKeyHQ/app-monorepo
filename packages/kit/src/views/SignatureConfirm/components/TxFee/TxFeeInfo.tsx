@@ -24,6 +24,7 @@ import {
   Stack,
   Toast,
   XStack,
+  YStack,
   useTheme,
   useThemeName,
 } from '@onekeyhq/components';
@@ -122,13 +123,16 @@ import {
   isGasAccountQuoteEligible,
   resolveSponsorPayerState,
 } from '../../utils/gasAccountPayerSelection';
+import { useFeeTokenTopUp } from '../SignatureConfirmAlert/TxConfirmAlert';
 import {
   SignatureConfirmRow,
+  SignatureConfirmRowNote,
   SignatureConfirmSkeletonRow,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
 import { TxFeeEditor } from './TxFeeEditor';
+import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
 
 type IProps = {
@@ -941,14 +945,18 @@ function TxFeeInfo(props: IProps) {
             discountPercent: 0,
           });
           if (!gasAccountEntry.suppressToast) {
-            Toast.warning({
-              title: intl.formatMessage({
-                id: getGasAccountErrorMessageKey(
-                  gasAccountEntry,
-                  EGasAccountRequestStage.Estimate,
-                ),
-              }),
+            const message = intl.formatMessage({
+              id: getGasAccountErrorMessageKey(
+                gasAccountEntry,
+                EGasAccountRequestStage.Estimate,
+              ),
             });
+            // The new page says why under the fee it now shows (T3.7).
+            if (layout === 'row') {
+              updateSendTxStatus({ sponsorFallbackReason: message });
+            } else {
+              Toast.warning({ title: message });
+            }
           }
           appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
           return staleResult;
@@ -968,7 +976,8 @@ function TxFeeInfo(props: IProps) {
             errMessage: '',
             discountPercent: 0,
           });
-          if (!gasAccountEntry.suppressToast) {
+          // The new page refreshes the fee in place, and its button says so (T3.6).
+          if (!gasAccountEntry.suppressToast && layout !== 'row') {
             Toast.warning({
               title: intl.formatMessage({
                 id: getGasAccountErrorMessageKey(
@@ -983,6 +992,10 @@ function TxFeeInfo(props: IProps) {
         }
 
         const apiError = e as IOneKeyError;
+        // The new page says a fee it can't estimate, and why, under its fee row (T3.8): no toast on top of it.
+        if (layout === 'row' && apiError) {
+          apiError.autoToast = false;
+        }
         // Server-driven stop: when the backend marks an error with
         // `stopPolling: true` (e.g. allowance shortage, expired swap quote),
         // retrying with the same input will keep failing. Pause future ticks
@@ -1061,6 +1074,8 @@ function TxFeeInfo(props: IProps) {
       vaultSettings?.nonceRequired,
       gasAccountScenario,
       intl,
+      layout,
+      updateSendTxStatus,
     ],
     {
       watchLoading: true,
@@ -2828,7 +2843,52 @@ function TxFeeInfo(props: IProps) {
     txFeeInfoInit,
   ]);
 
-  if (layout === 'row') {
+  // The new page's fee row says what stands in the fee's way under it, in place of today's alerts over the page.
+  const isRowLayout = layout === 'row';
+  const [stickyFeeError, setStickyFeeError] = useState('');
+  useEffect(() => {
+    if (!isRowLayout) {
+      return;
+    }
+    // A retry clears the message while it runs; the row keeps it until an estimate lands.
+    if (
+      sendFeeStatus.status === ESendFeeStatus.Error &&
+      sendFeeStatus.errMessage
+    ) {
+      setStickyFeeError(sendFeeStatus.errMessage);
+    } else if (
+      sendFeeStatus.status === ESendFeeStatus.Success ||
+      sendFeeStatus.status === ESendFeeStatus.Idle
+    ) {
+      setStickyFeeError('');
+    }
+  }, [isRowLayout, sendFeeStatus.errMessage, sendFeeStatus.status]);
+  // A sponsored fee that refreshes keeps its two lines while it does (T3.6).
+  const [wasSponsored, setWasSponsored] = useState(false);
+  useEffect(() => {
+    if (shouldShowFreeBadge) {
+      setWasSponsored(true);
+    } else if (txFeeInfoInit) {
+      setWasSponsored(false);
+    }
+  }, [shouldShowFreeBadge, txFeeInfoInit]);
+  // Sponsored again, the reason it was paid no longer stands.
+  useEffect(() => {
+    if (shouldShowFreeBadge && sendTxStatus.sponsorFallbackReason) {
+      updateSendTxStatus({ sponsorFallbackReason: '' });
+    }
+  }, [
+    sendTxStatus.sponsorFallbackReason,
+    shouldShowFreeBadge,
+    updateSendTxStatus,
+  ]);
+  const topUpFeeToken = useFeeTokenTopUp({
+    accountId,
+    networkId,
+    transferPayload,
+  });
+
+  if (isRowLayout) {
     if (isPageLoading) {
       return <SignatureConfirmSkeletonRow labelWidth={80} valueWidth={120} />;
     }
@@ -2841,40 +2901,151 @@ function TxFeeInfo(props: IProps) {
       txFeeInfoInit &&
       sendFeeStatus.status !== ESendFeeStatus.Error,
     );
+    const nativeSymbol =
+      txFeeCommon?.nativeSymbol ?? nativeTokenInfo.info?.symbol ?? '';
     let value;
-    if (shouldShowFreeBadge) {
-      value = renderSponsoredSummary();
+    let note = null;
+    if (stickyFeeError) {
+      // Couldn't be estimated: no number, and Retry under it (T3.8).
+      value = (
+        <SizableText size="$bodyMd" color="$textSubdued">
+          —
+        </SizableText>
+      );
+      note = (
+        <SignatureConfirmRowNote
+          icon="ErrorOutline"
+          title={TX_FEE_ROW_PENDING_COPY.couldNotEstimate}
+          description={stickyFeeError}
+          action={
+            <Button
+              testID={SignatureConfirmTestIDs.TxFeeRowRetry}
+              size="small"
+              variant="secondary"
+              alignSelf="center"
+              loading={sendFeeStatus.status === ESendFeeStatus.Loading}
+              onPress={() =>
+                appEventBus.emit(
+                  EAppEventBusNames.EstimateTxFeeRetry,
+                  undefined,
+                )
+              }
+            >
+              {intl.formatMessage({ id: ETranslations.global_retry })}
+            </Button>
+          }
+        />
+      );
+    } else if (shouldShowFreeBadge) {
+      // Sponsored: the fee it would have been, struck through, Free, and who pays (T3.5).
+      value = (
+        <YStack alignItems="flex-end" gap="$0.5">
+          <XStack alignItems="baseline" gap="$1.5">
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+              textDecorationColor="$textSubdued"
+            >
+              <NumberSizeableText
+                size="$bodyMd"
+                color="$textSubdued"
+                formatter="balance"
+                formatterOptions={{
+                  tokenSymbol: nativeSymbol,
+                  keepLeadingZero: true,
+                }}
+              >
+                {selectedFee?.originalTotalNative ??
+                  selectedFee?.totalNativeMinForDisplay ??
+                  '0'}
+              </NumberSizeableText>
+            </SizableText>
+            <SizableText size="$bodyMd">
+              {TX_FEE_ROW_PENDING_COPY.free}
+            </SizableText>
+          </XStack>
+          <SizableText size="$bodySm" color="$textSuccess">
+            {sponsoredCouponSubtitle}
+          </SizableText>
+        </YStack>
+      );
     } else if (txFeeInfoInit) {
       value = (
         <>
           {renderFeeSummary()}
           {renderOriginalFeeInfo()}
+          {/* Not sponsored after all: the fee to pay, and why (T3.7). */}
+          {sendTxStatus.sponsorFallbackReason ? (
+            <SizableText size="$bodySm" color="$textSubdued" textAlign="right">
+              {sendTxStatus.sponsorFallbackReason}
+            </SizableText>
+          ) : null}
         </>
+      );
+      // Not enough to pay it: how much more, and the top-up a tap away (T3.1).
+      if (
+        sendTxStatus.isInsufficientNativeBalance ||
+        sendTxStatus.isInsufficientTokenBalance
+      ) {
+        const isTokenFee =
+          payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
+        const formatAmount = (amountValue: string | undefined) =>
+          numberFormat(amountValue ?? '0', { formatter: 'balance' });
+        const amount = isTokenFee
+          ? `${formatAmount(sendTxStatus.fillUpTokenBalance)} ${payWithTokenInfo.symbol ?? ''}`
+          : `${formatAmount(sendTxStatus.fillUpNativeBalance)} ${nativeSymbol}`;
+        note = (
+          <SignatureConfirmRowNote
+            icon="ErrorOutline"
+            title={TX_FEE_ROW_PENDING_COPY.addAtLeast(amount)}
+            description={
+              !isTokenFee && sendTxStatus.isBaseOnEstimateMaxFee
+                ? TX_FEE_ROW_PENDING_COPY.coversUpTo(
+                    `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
+                  )
+                : undefined
+            }
+            onPress={topUpFeeToken}
+          />
+        );
+      }
+    } else if (wasSponsored) {
+      // A sponsored fee refreshing in place (T3.6).
+      value = (
+        <YStack alignItems="flex-end" gap="$2.5" pt="$1" pb="$0.5">
+          <Skeleton width={120} height="$3" radius={8} />
+          <Skeleton width={96} height={10} radius={8} />
+        </YStack>
       );
     } else {
       // The rest of the page is read; the fee fills in place (S1.2).
       value = <Skeleton width={120} height="$3" radius={8} />;
     }
     return (
-      <SignatureConfirmRow
-        label={intl.formatMessage({
-          id: ETranslations.swap_history_detail_network_fee,
-        })}
-        onPress={isRowEditable ? handlePress : undefined}
-      >
-        {value}
-        {showExternalSponsorPromoHint ? (
-          <SizableText
-            size="$bodySm"
-            color="$textInteractive"
-            textAlign="right"
-          >
-            {intl.formatMessage({
-              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-            })}
-          </SizableText>
-        ) : null}
-      </SignatureConfirmRow>
+      <YStack>
+        <SignatureConfirmRow
+          label={intl.formatMessage({
+            id: ETranslations.swap_history_detail_network_fee,
+          })}
+          onPress={isRowEditable ? handlePress : undefined}
+          trailingIcon="ChevronGrabberVerOutline"
+        >
+          {value}
+          {showExternalSponsorPromoHint ? (
+            <SizableText
+              size="$bodySm"
+              color="$textInteractive"
+              textAlign="right"
+            >
+              {intl.formatMessage({
+                id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
+              })}
+            </SizableText>
+          ) : null}
+        </SignatureConfirmRow>
+        {note ? <YStack pb="$3">{note}</YStack> : null}
+      </YStack>
     );
   }
 
