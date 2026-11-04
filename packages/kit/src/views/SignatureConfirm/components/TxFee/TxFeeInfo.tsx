@@ -122,6 +122,10 @@ import {
   isGasAccountQuoteEligible,
   resolveSponsorPayerState,
 } from '../../utils/gasAccountPayerSelection';
+import {
+  SignatureConfirmRow,
+  SignatureConfirmSkeletonRow,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
 import { TxFeeEditor } from './TxFeeEditor';
@@ -136,6 +140,10 @@ type IProps = {
   feeInfoWrapperProps?: React.ComponentProps<typeof Stack>;
   transferPayload?: ITransferPayload;
   gasAccountScenario?: IGasAccountScenario;
+  // The new confirm page shows the fee as one of its rows; a tap on it opens the choices.
+  layout?: 'row';
+  // The request itself is still being read: the row is a skeleton, like the rest of the page.
+  isPageLoading?: boolean;
 };
 
 const SPONSORED_COUPON_INFO_WIDTH = 56;
@@ -166,6 +174,8 @@ function TxFeeInfo(props: IProps) {
     feeInfoWrapperProps,
     transferPayload,
     gasAccountScenario,
+    layout,
+    isPageLoading,
   } = props;
   const gasAccountDisabledByScenario =
     isGasAccountDisabledScenario(gasAccountScenario);
@@ -2817,6 +2827,56 @@ function TxFeeInfo(props: IProps) {
     shouldShowFreeBadge,
     txFeeInfoInit,
   ]);
+
+  if (layout === 'row') {
+    if (isPageLoading) {
+      return <SignatureConfirmSkeletonRow labelWidth={80} valueWidth={120} />;
+    }
+    const isRowEditable = Boolean(
+      vaultSettings?.editFeeEnabled &&
+      feeInfoEditable &&
+      !isPayerManagedByService &&
+      !sendFeeStatus.errMessage &&
+      openFeeEditorEnabled &&
+      txFeeInfoInit &&
+      sendFeeStatus.status !== ESendFeeStatus.Error,
+    );
+    let value;
+    if (shouldShowFreeBadge) {
+      value = renderSponsoredSummary();
+    } else if (txFeeInfoInit) {
+      value = (
+        <>
+          {renderFeeSummary()}
+          {renderOriginalFeeInfo()}
+        </>
+      );
+    } else {
+      // The rest of the page is read; the fee fills in place (S1.2).
+      value = <Skeleton width={120} height="$3" radius={8} />;
+    }
+    return (
+      <SignatureConfirmRow
+        label={intl.formatMessage({
+          id: ETranslations.swap_history_detail_network_fee,
+        })}
+        onPress={isRowEditable ? handlePress : undefined}
+      >
+        {value}
+        {showExternalSponsorPromoHint ? (
+          <SizableText
+            size="$bodySm"
+            color="$textInteractive"
+            textAlign="right"
+          >
+            {intl.formatMessage({
+              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
+            })}
+          </SizableText>
+        ) : null}
+      </SignatureConfirmRow>
+    );
+  }
 
   return (
     <Stack {...feeInfoWrapperProps}>

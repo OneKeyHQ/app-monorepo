@@ -1459,36 +1459,42 @@ function TxConfirmActions(props: IProps) {
         })}
         {...confirmModalFooterProps}
       >
-        <Stack
-          gap="$2.5"
-          pb="$5"
-          $gtMd={{
-            pb: '$0',
-          }}
-        >
-          <TxFeeInfo
-            accountId={accountId}
-            networkId={networkId}
-            useFeeInTx={useFeeInTx}
-            feeInfoEditable={feeInfoEditable}
-            transferPayload={transferPayload}
-            gasAccountScenario={gasAccountScenario}
-          />
-          {/* The checkbox only gates the confirm action, which readOnly
+        {/* The new page shows its fee as one of its rows. */}
+        {isNewLayout &&
+        !(showTakeRiskAlert && !readOnly && !isGuardButton) ? null : (
+          <Stack
+            gap="$2.5"
+            pb="$5"
+            $gtMd={{
+              pb: '$0',
+            }}
+          >
+            {isNewLayout ? null : (
+              <TxFeeInfo
+                accountId={accountId}
+                networkId={networkId}
+                useFeeInTx={useFeeInTx}
+                feeInfoEditable={feeInfoEditable}
+                transferPayload={transferPayload}
+                gasAccountScenario={gasAccountScenario}
+              />
+            )}
+            {/* The checkbox only gates the confirm action, which readOnly
               removes entirely. */}
-          {showTakeRiskAlert && !readOnly && !isGuardButton ? (
-            <Checkbox
-              testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
-              label={intl.formatMessage({
-                id: ETranslations.dapp_connect_proceed_at_my_own_risk,
-              })}
-              value={continueOperate}
-              onChange={(checked) => {
-                setSecurityCheckAccepted(Boolean(checked));
-              }}
-            />
-          ) : null}
-        </Stack>
+            {showTakeRiskAlert && !readOnly && !isGuardButton ? (
+              <Checkbox
+                testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
+                label={intl.formatMessage({
+                  id: ETranslations.dapp_connect_proceed_at_my_own_risk,
+                })}
+                value={continueOperate}
+                onChange={(checked) => {
+                  setSecurityCheckAccepted(Boolean(checked));
+                }}
+              />
+            ) : null}
+          </Stack>
+        )}
       </Page.FooterActions>
     </Page.Footer>
   );

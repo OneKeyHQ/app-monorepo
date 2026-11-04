@@ -10,7 +10,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Icon,
+  SizableText,
+  Skeleton,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import {
@@ -22,6 +28,12 @@ import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
 import type { ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
+
+// While the request is read, the new page's title is a bar where the title will be (S1.1).
+export const SIGNATURE_CONFIRM_LOADING_HEADER = {
+  headerTitle: () => <Skeleton width={72} height={14} radius={8} />,
+  headerTitleAlign: 'center' as const,
+};
 
 export type ISignatureConfirmSiteState =
   | 'none'

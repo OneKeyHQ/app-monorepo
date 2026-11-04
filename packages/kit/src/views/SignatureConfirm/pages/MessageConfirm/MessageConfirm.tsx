@@ -59,6 +59,7 @@ import {
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
 import {
+  SIGNATURE_CONFIRM_LOADING_HEADER,
   SignatureConfirmHeaderTitle,
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
@@ -425,17 +426,20 @@ function MessageConfirm() {
   });
 
   const renderMessageConfirmContent = useCallback(() => {
-    if (isMessageParserPending) {
+    if (isMessageParserPending && !isNewConfirmLayout) {
       return <SignatureConfirmLoading />;
     }
 
-    if (!parsedMessage) {
+    if (!parsedMessage && !isNewConfirmLayout) {
       return null;
     }
+    // The new page is one tree from its skeleton to the message it reads.
+    const isRead =
+      Boolean(parsedMessage) && Boolean(pageModel || !isNewConfirmLayout);
 
     const content = (
       <YStack gap="$5">
-        {showMessageHeaderInfo ? (
+        {isRead && showMessageHeaderInfo ? (
           <>
             {/* The new page carries the site in its header. */}
             {showDAppSiteMark && !pageModel ? (
@@ -455,7 +459,7 @@ function MessageConfirm() {
           </>
         ) : null}
 
-        {pageModel ? (
+        {isNewConfirmLayout ? (
           <SignatureConfirmPageBody
             model={pageModel}
             kind="message"
@@ -473,27 +477,32 @@ function MessageConfirm() {
             <MessageConfirmDetails
               accountId={accountId}
               networkId={networkId}
-              displayComponents={parsedMessage.components}
+              displayComponents={parsedMessage?.components ?? []}
             />
             <MessageDataViewer unsignedMessage={unsignedMessage} />
           </>
         )}
-        <MessageConfirmExtraInfo
-          accountId={accountId}
-          networkId={networkId}
-          unsignedMessage={unsignedMessage}
-        />
-        {swapInfo ? <SwapInfo data={swapInfo} /> : null}
-        <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
+        {isRead ? (
+          <MessageConfirmExtraInfo
+            accountId={accountId}
+            networkId={networkId}
+            unsignedMessage={unsignedMessage}
+          />
+        ) : null}
+        {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
+        {isRead ? (
+          <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
+        ) : null}
       </YStack>
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.
-    return pageModel ? (
+    return isNewConfirmLayout ? (
       <SignGuardPush page={content} details={signGuardDetails.details} />
     ) : (
       content
     );
   }, [
+    isNewConfirmLayout,
     isMessageParserPending,
     parsedMessage,
     showMessageHeaderInfo,
@@ -555,6 +564,7 @@ function MessageConfirm() {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    { requestId: sourceInfo?.id },
   );
 
   return (
@@ -568,7 +578,9 @@ function MessageConfirm() {
       >
         <Page.Header
           title={pageTitle}
-          {...signGuardDetails.headerProps}
+          {...(isNewConfirmLayout && !pageModel
+            ? SIGNATURE_CONFIRM_LOADING_HEADER
+            : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
         <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
@@ -583,7 +595,8 @@ function MessageConfirm() {
             securityCheckModel.acknowledgementKey
           }
           securityCheckStatus={securityCheckModel.status}
-          isNewLayout={Boolean(pageModel)}
+          isNewLayout={isNewConfirmLayout}
+          isPageLoading={!pageModel}
           signGuard={signGuardDetails.footer}
           securityCheckRiskKey={securityCheckModel.riskKey}
           isSignGuardPastLimit={isSignGuardPastLimit}

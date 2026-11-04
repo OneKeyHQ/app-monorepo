@@ -81,6 +81,7 @@ import {
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
 import {
+  SIGNATURE_CONFIRM_LOADING_HEADER,
   SignatureConfirmHeaderTitle,
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
@@ -93,6 +94,7 @@ import { SignatureConfirmProviderMirror } from '../../components/SignatureConfir
 import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
 import TaskQueueController from '../../components/TaskQueueController/TaskQueueController';
+import TxFeeInfo from '../../components/TxFee';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
@@ -406,10 +408,15 @@ function TxConfirm() {
   const isNewConfirmLayout = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
-  // The new layout reads one request; several in a row keep today's list.
+  // The new layout reads one request; several in a row keep today's list. It is known from the request before it is
+  // read, so the page is new from its first frame.
+  const isNewLayoutPage =
+    isNewConfirmLayout &&
+    unsignedTxs?.length === 1 &&
+    (!decodedTxs || decodedTxs.length === 1);
   const pageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
-    if (!isNewConfirmLayout || decodedTxs?.length !== 1 || !decodedTx) {
+    if (!isNewLayoutPage || !decodedTx) {
       return undefined;
     }
     return buildSignatureConfirmPageModel({
@@ -422,7 +429,7 @@ function TxConfirm() {
       origin: sourceInfo?.origin,
       toAddress: decodedTx.to,
     });
-  }, [decodedTxs, isNewConfirmLayout, networkId, sourceInfo?.origin]);
+  }, [decodedTxs, isNewLayoutPage, networkId, sourceInfo?.origin]);
 
   const pageTitle = useMemo(() => {
     if (
@@ -629,22 +636,27 @@ function TxConfirm() {
 
   const renderTxConfirmContent = useCallback(() => {
     if (
+      !isNewLayoutPage &&
       (isBuildingDecodedTxs || !decodedTxs || decodedTxs.length === 0) &&
       !decodedTxsInit
     ) {
       return <SignatureConfirmLoading />;
     }
+    // The new page is one tree from its skeleton to the request it reads, so the fee's row is never set up twice.
+    const isRead = !isNewLayoutPage || Boolean(pageModel);
 
     const content = (
       <YStack gap="$5">
-        <TxConfirmAlert
-          networkId={networkId}
-          accountId={accountId}
-          transferPayload={transferPayload}
-          gasAccountScenario={gasAccountScenario}
-        />
+        {isRead ? (
+          <TxConfirmAlert
+            networkId={networkId}
+            accountId={accountId}
+            transferPayload={transferPayload}
+            gasAccountScenario={gasAccountScenario}
+          />
+        ) : null}
         {/* The new page carries the site in its header. */}
-        {sourceInfo?.origin && !pageModel ? (
+        {sourceInfo?.origin && !isNewLayoutPage ? (
           <DAppSiteMark
             sourceInfo={sourceInfo}
             origin={sourceInfo.origin}
@@ -652,13 +664,13 @@ function TxConfirm() {
             hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
           />
         ) : null}
-        {pageModel ? null : (
+        {isNewLayoutPage ? null : (
           <SecurityCheckCard
             model={securityCheckModel}
             onRetry={retryTransactionSecurityCheck}
           />
         )}
-        {pageModel ? (
+        {isNewLayoutPage ? (
           <SignatureConfirmPageBody
             model={pageModel}
             kind="transaction"
@@ -671,6 +683,18 @@ function TxConfirm() {
             }
             renderDetails={() => (
               <TxAdvancedSettings accountId={accountId} networkId={networkId} />
+            )}
+            renderFee={() => (
+              <TxFeeInfo
+                layout="row"
+                isPageLoading={!pageModel}
+                accountId={accountId}
+                networkId={networkId}
+                useFeeInTx={route.params.useFeeInTx}
+                feeInfoEditable={route.params.feeInfoEditable}
+                transferPayload={transferPayload}
+                gasAccountScenario={gasAccountScenario}
+              />
             )}
           />
         ) : (
@@ -688,30 +712,36 @@ function TxConfirm() {
             />
           </>
         )}
-        <TxConfirmExtraInfo
-          accountId={accountId}
-          networkId={networkId}
-          unsignedTxs={unsignedTxs}
-        />
-        <DeFiActionInfo unsignedTxs={unsignedTxs} />
-        {swapInfo ? <SwapInfo data={swapInfo} /> : null}
-        {stakingInfo ? <StakingInfo data={stakingInfo} /> : null}
+        {isRead ? (
+          <TxConfirmExtraInfo
+            accountId={accountId}
+            networkId={networkId}
+            unsignedTxs={unsignedTxs}
+          />
+        ) : null}
+        {isRead ? <DeFiActionInfo unsignedTxs={unsignedTxs} /> : null}
+        {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
+        {isRead && stakingInfo ? <StakingInfo data={stakingInfo} /> : null}
         {/* Without a Data row (the wallet's own sends) the nonce and data stay reachable here. */}
-        {!pageModel ||
-        ![...pageModel.rows, ...pageModel.more].some(
-          (row) => row.kind === 'data',
-        ) ? (
+        {isRead &&
+        (!pageModel ||
+          ![...pageModel.rows, ...pageModel.more].some(
+            (row) => row.kind === 'data',
+          )) ? (
           <TxAdvancedSettings accountId={accountId} networkId={networkId} />
         ) : null}
       </YStack>
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.
-    return pageModel ? (
+    return isNewLayoutPage ? (
       <SignGuardPush page={content} details={signGuardDetails.details} />
     ) : (
       content
     );
   }, [
+    isNewLayoutPage,
+    route.params.useFeeInTx,
+    route.params.feeInfoEditable,
     isBuildingDecodedTxs,
     decodedTxs,
     networkId,
@@ -779,6 +809,7 @@ function TxConfirm() {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    { requestId: sourceInfo?.id },
   );
 
   return (
@@ -794,7 +825,9 @@ function TxConfirm() {
           title={pageTitle}
           headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
           unstable_headerRightItems={undefined}
-          {...signGuardDetails.headerProps}
+          {...(isNewLayoutPage && !pageModel
+            ? SIGNATURE_CONFIRM_LOADING_HEADER
+            : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
         <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
@@ -810,7 +843,7 @@ function TxConfirm() {
             securityCheckModel.acknowledgementKey
           }
           securityCheckStatus={securityCheckModel.status}
-          isNewLayout={Boolean(pageModel)}
+          isNewLayout={isNewLayoutPage}
           signGuard={signGuardDetails.footer}
           securityCheckRiskKey={securityCheckModel.riskKey}
           isSignGuardPastLimit={isSignGuardPastLimit}

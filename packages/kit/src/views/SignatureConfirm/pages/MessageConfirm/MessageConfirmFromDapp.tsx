@@ -7,6 +7,7 @@ import { Page, Spinner, Stack } from '@onekeyhq/components';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -14,7 +15,7 @@ import {
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 
-import { useConfirmModalOpeningProps } from '../../components/ConfirmSheet/ConfirmModalSize';
+import { SignatureConfirmOpeningPage } from '../../components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type {
@@ -136,14 +137,26 @@ function MessageConfirmFromDapp() {
     _$t,
   ]);
 
-  const confirmModalOpeningProps = useConfirmModalOpeningProps();
+  const [devSettings] = useDevSettingsPersistAtom();
+  if (devSettings.enabled && devSettings.settings?.newConfirmLayout) {
+    return (
+      <SignatureConfirmOpeningPage
+        kind="message"
+        accountId={accountId}
+        networkId={networkId}
+        requestId={$sourceInfo?.id}
+        onClose={handlePageClose}
+        testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
+      />
+    );
+  }
 
   return (
     <Page
       onClose={handlePageClose}
       testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
     >
-      <Page.Header {...confirmModalOpeningProps} />
+      <Page.Header />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

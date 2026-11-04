@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { View, useWindowDimensions } from 'react-native';
@@ -14,8 +21,12 @@ import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 
 // The sheet is as tall as its content up to 85 % of the screen; past that the content scrolls inside it.
 const MAX_SCREEN_SHARE = 0.85;
-// Before the page has measured itself, the sheet opens at this height.
-const OPENING_HEIGHT = 440;
+// Before the page has measured itself, the sheet opens at about the height of the confirmation's skeleton on a phone
+// (S1.1): its body, the sheet's header and the footer's button.
+const OPENING_HEIGHT = 340;
+// The sheet's first page is laid out once before iOS adds its header; its first view waits this long at most for the
+// layout that follows.
+const FIRST_LAYOUT_HOLD_MS = 300;
 // iOS 26 floats a sheet 8 pt in from the screen's edges by drawing it smaller: the page keeps the screen's width and is
 // drawn at (width - 16) / width.
 const FLOAT_INSET = 8;
@@ -26,6 +37,8 @@ const FOOTER_MIN_BOTTOM = 27;
 // Stable for the sheet's life, so the page and its footer never re-render as the height changes.
 type IConfirmSheet = {
   heightRef: { current: number };
+  // The sheet's height less the page's scroll view: its header and footer, as the last page measured them.
+  chromeRef: { current: number | undefined };
   footerBottom: number;
   setContentHeight: (height: number) => void;
 };
@@ -51,8 +64,9 @@ export function ConfirmSheetHeightProvider({
   const footerBottom = Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const heightRef = useRef(height);
   heightRef.current = height;
+  const chromeRef = useRef<number | undefined>(undefined);
   const value = useMemo(
-    () => ({ heightRef, footerBottom, setContentHeight }),
+    () => ({ heightRef, chromeRef, footerBottom, setContentHeight }),
     [footerBottom],
   );
   const sheetInsets = useMemo(() => ({ ...insets, bottom: 0 }), [insets]);
@@ -84,6 +98,13 @@ export function useConfirmSheetScrollProps() {
   sheetRef.current = sheet;
   const viewportRef = useRef<number | undefined>(undefined);
   const contentRef = useRef<number | undefined>(undefined);
+  // 'first': nothing reported yet; 'holding': the sheet's first page waits for the layout after its first one.
+  const stageRef = useRef<'first' | 'holding' | 'settled'>('first');
+  const heldViewportRef = useRef<number | undefined>(undefined);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(holdTimerRef.current), []);
   const hasSheet = Boolean(sheet);
   return useMemo(() => {
     if (!hasSheet) {
@@ -99,9 +120,31 @@ export function useConfirmSheetScrollProps() {
         return;
       }
       const sheetHeight = current.heightRef.current;
-      const next = Math.ceil(
-        sheetHeight - viewportRef.current + contentRef.current,
-      );
+      // A page is first laid out before iOS adds its header, so its first view is too tall by the header.
+      let chrome = sheetHeight - viewportRef.current;
+      if (stageRef.current === 'first') {
+        if (current.chromeRef.current === undefined) {
+          // The sheet's first page: wait for the layout with the header in place (or the hold to run out).
+          stageRef.current = 'holding';
+          heldViewportRef.current = viewportRef.current;
+          holdTimerRef.current = setTimeout(() => {
+            stageRef.current = 'settled';
+            report();
+          }, FIRST_LAYOUT_HOLD_MS);
+          return;
+        }
+        // A page that takes over the sheet (the confirmation after the page that read the request) has the same
+        // header and footer as the page before it, so its first report keeps theirs and the sheet holds still.
+        chrome = Math.max(chrome, current.chromeRef.current);
+      } else if (stageRef.current === 'holding') {
+        if (viewportRef.current === heldViewportRef.current) {
+          return;
+        }
+        clearTimeout(holdTimerRef.current);
+      }
+      stageRef.current = 'settled';
+      current.chromeRef.current = chrome;
+      const next = Math.ceil(chrome + contentRef.current);
       // A fraction of a point either way is the layout settling, not the content.
       if (Math.abs(next - sheetHeight) >= 1) {
         current.setContentHeight(next);

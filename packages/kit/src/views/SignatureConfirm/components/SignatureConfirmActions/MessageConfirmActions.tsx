@@ -60,6 +60,8 @@ type IProps = {
   securityCheckStatus?: ISecurityCheckStatus;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
+  // The message is still being read: the button waits, so nothing is signed before it is on screen.
+  isPageLoading?: boolean;
   signGuard?: ISignGuardFooterState;
   // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
   securityCheckRiskKey?: string;
@@ -88,6 +90,7 @@ function MessageConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     securityCheckStatus,
     isNewLayout,
+    isPageLoading,
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
@@ -426,7 +429,7 @@ function MessageConfirmActions(props: IProps) {
           id: ETranslations.dapp_connect_confirm,
         })}
         isChecking={isSecurityCheckPending}
-        isLoading={false}
+        isLoading={Boolean(isPageLoading)}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
         isSending={isGuardSending}

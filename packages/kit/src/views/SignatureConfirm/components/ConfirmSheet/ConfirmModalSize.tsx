@@ -2,13 +2,13 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
 
 import { useMedia } from '@onekeyhq/components';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -17,8 +17,8 @@ import type { LayoutChangeEvent } from 'react-native';
 // stops at 90 % of the window, and the rows scroll under the fixed button).
 const MODAL_WIDTH = 440;
 const MODAL_MAX_HEIGHT = 640;
-// Until the page has measured itself (and on the page that reads the request first), the modal opens at this height.
-const OPENING_HEIGHT = 440;
+// Until the page has measured itself, the modal opens at about the height of the confirmation's skeleton (S1.1).
+const OPENING_HEIGHT = 340;
 // The modal's header (HeaderView) is 52 high on desktop and web.
 const HEADER_HEIGHT = 52;
 
@@ -38,6 +38,10 @@ type IConfirmModal = {
 
 const ConfirmModalContext = createContext<IConfirmModal | undefined>(undefined);
 
+// The page a site's request lands on shows the confirmation's skeleton and measures it; the confirmation that replaces it
+// in the same modal starts from that height, so the modal eases once, from the skeleton to the request.
+let openingHandoff: { requestId: string | number; height: number } | undefined;
+
 function keepIfSame(next: number) {
   return (current: number | undefined) =>
     current !== undefined && Math.abs(current - next) < 1 ? current : next;
@@ -46,19 +50,40 @@ function keepIfSame(next: number) {
 // The confirmation's modal size on desktop and web, with the new layout's dev setting on. Its height is the header, the
 // content and the footer, each measured on its own, so the modal easing to a new height never feeds back into what it
 // measures.
-export function useConfirmModalSize(isEnabled: boolean) {
+export function useConfirmModalSize(
+  isEnabled: boolean,
+  {
+    requestId,
+    isOpening,
+  }: {
+    // The site's request, shared by the page it lands on and the confirmation that replaces it.
+    requestId?: string | number;
+    isOpening?: boolean;
+  } = {},
+) {
   const { gtMd } = useMedia();
   const isMeasuring = !platformEnv.isNative && gtMd;
   const isActive = isEnabled && isMeasuring;
   const [contentHeight, setContentHeight] = useState<number>();
   const [footerHeight, setFooterHeight] = useState<number>();
+  const [startHeight] = useState(() =>
+    !isOpening && requestId && openingHandoff?.requestId === requestId
+      ? openingHandoff.height
+      : OPENING_HEIGHT,
+  );
+  const isMeasured = contentHeight !== undefined && footerHeight !== undefined;
   const height =
-    contentHeight === undefined || footerHeight === undefined
-      ? OPENING_HEIGHT
-      : Math.min(
+    contentHeight !== undefined && footerHeight !== undefined
+      ? Math.min(
           MODAL_MAX_HEIGHT,
           Math.ceil(HEADER_HEIGHT + contentHeight + footerHeight),
-        );
+        )
+      : startHeight;
+  useEffect(() => {
+    if (isOpening && isMeasured && requestId) {
+      openingHandoff = { requestId, height };
+    }
+  }, [height, isMeasured, isOpening, requestId]);
   const headerProps = useMemo(
     () => (isActive ? getModalHeaderProps(height) : undefined),
     [height, isActive],
@@ -81,20 +106,6 @@ export function useConfirmModalSize(isEnabled: boolean) {
     [isActive, isMeasuring, onFooterLayout],
   );
   return { headerProps, scrollProps, contextValue };
-}
-
-// The page that reads a site's request before the confirmation replaces it: the modal opens at the confirmation's width.
-export function useConfirmModalOpeningProps() {
-  const { gtMd } = useMedia();
-  const [devSettings] = useDevSettingsPersistAtom();
-  const isActive =
-    !platformEnv.isNative &&
-    gtMd &&
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout);
-  return useMemo(
-    () => (isActive ? getModalHeaderProps(OPENING_HEIGHT) : undefined),
-    [isActive],
-  );
 }
 
 export function ConfirmModalSizeProvider({

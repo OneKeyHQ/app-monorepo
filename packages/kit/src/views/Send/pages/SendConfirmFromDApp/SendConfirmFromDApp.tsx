@@ -8,6 +8,7 @@ import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   EAppEventBusNames,
@@ -17,7 +18,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 
-import { useConfirmModalOpeningProps } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+import { SignatureConfirmOpeningPage } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 
 import type {
   NavigationAction,
@@ -191,11 +192,22 @@ function SendConfirmFromDApp() {
     signatureConfirmRoute,
   ]);
 
-  const confirmModalOpeningProps = useConfirmModalOpeningProps();
+  const [devSettings] = useDevSettingsPersistAtom();
+  if (devSettings.enabled && devSettings.settings?.newConfirmLayout) {
+    return (
+      <SignatureConfirmOpeningPage
+        kind="transaction"
+        accountId={accountId}
+        networkId={networkId}
+        requestId={$sourceInfo?.id}
+        onClose={handlePageClose}
+      />
+    );
+  }
 
   return (
     <Page onClose={handlePageClose}>
-      <Page.Header {...confirmModalOpeningProps} />
+      <Page.Header />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

@@ -9,6 +9,7 @@ import {
   HeightTransition,
   Icon,
   SizableText,
+  Skeleton,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -27,6 +28,11 @@ import {
   HeroAmountFitContext,
   formatSignatureDateTime,
 } from '../SignatureConfirmComponents';
+
+import {
+  SignatureConfirmRow as Row,
+  SignatureConfirmSkeletonRow,
+} from './SignatureConfirmRow';
 
 import type {
   ISignatureConfirmMessageContent,
@@ -73,7 +79,8 @@ export function getSignatureConfirmPageTitle({
 }
 
 type IProps = {
-  model: ISignatureConfirmPageModel;
+  // Until the request is read there is no model: the page is its skeleton (S1.1).
+  model?: ISignatureConfirmPageModel;
   kind: ISignatureConfirmPageKind;
   accountId: string;
   networkId: string;
@@ -86,6 +93,8 @@ type IProps = {
   // The request's own viewers for now: the message, and the raw data or message under Show more.
   renderMessage?: () => ReactNode;
   renderDetails?: () => ReactNode;
+  // The network fee's own row. It sits in the same place from the skeleton on, so its estimate never starts over.
+  renderFee?: () => ReactNode;
 };
 
 const ADDRESS_LINE_MAX = 22;
@@ -162,32 +171,6 @@ function Tags({
           {tag.text}
         </Badge>
       ))}
-    </XStack>
-  );
-}
-
-function Row({
-  label,
-  alignTop,
-  children,
-}: {
-  label: string;
-  alignTop?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <XStack
-      py="$3"
-      gap="$4"
-      justifyContent="space-between"
-      alignItems={alignTop ? 'flex-start' : 'center'}
-    >
-      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-        {label}
-      </SizableText>
-      <YStack flexShrink={1} alignItems="flex-end" gap="$1">
-        {children}
-      </YStack>
     </XStack>
   );
 }
@@ -343,19 +326,25 @@ function SignatureConfirmPageBody(props: IProps) {
     nativeTokenTransferAmountToUpdate,
     renderMessage,
     renderDetails,
+    renderFee,
   } = props;
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const showsMessage = model.hero.some((line) => line.kind === 'message');
+  const showsMessage = Boolean(
+    model?.hero.some((line) => line.kind === 'message'),
+  );
   // A request nobody could read has nothing to lead with: the rows start under the title.
-  const heroLines = model.hero.filter((line) => line.kind !== 'unreadable');
+  const heroLines = useMemo(
+    () => model?.hero.filter((line) => line.kind !== 'unreadable') ?? [],
+    [model?.hero],
+  );
   const amountCount = heroLines.filter((line) =>
     HERO_AMOUNT_KINDS.has(line.kind),
   ).length;
   const [heroStep, setHeroStep] = useState(0);
   useEffect(() => {
     setHeroStep(0);
-  }, [model.hero]);
+  }, [model?.hero]);
   const heroFit = useMemo(
     () => ({
       step: heroStep,
@@ -584,6 +573,8 @@ function SignatureConfirmPageBody(props: IProps) {
             <SizableText size="$bodyMd">{row.value}</SizableText>
           </Row>
         );
+      case 'fee':
+        return <YStack key={index}>{renderFee?.()}</YStack>;
       case 'data':
         return <YStack key={index}>{renderDetails?.()}</YStack>;
       case 'message':
@@ -592,28 +583,102 @@ function SignatureConfirmPageBody(props: IProps) {
           <YStack key={index}>{renderDetails?.()}</YStack>
         );
       default:
-        // The fee stays under the button until its row lands.
         return null;
     }
   };
 
+  // The skeleton keeps the page's own places (S1.1): a token and its amount, then two rows, the second where the fee
+  // will be, so the fee's row is the same one before and after the request is read.
+  let hero: ReactNode = null;
+  if (!model) {
+    hero = (
+      <XStack gap="$3" alignItems="center" pb="$4">
+        <Skeleton width={40} height={40} radius="round" />
+        <Skeleton width={160} height={24} radius={8} />
+      </XStack>
+    );
+  } else if (heroLines.length) {
+    hero = (
+      <HeroAmountFitContext.Provider value={heroFit}>
+        <YStack gap="$3" pb="$4">
+          {heroLines.map(renderHero)}
+        </YStack>
+      </HeroAmountFitContext.Provider>
+    );
+  }
+  const rows = model
+    ? model.rows.map(renderRow)
+    : [
+        <SignatureConfirmSkeletonRow key={0} labelWidth={56} valueWidth={96} />,
+        kind === 'transaction' && renderFee ? (
+          <YStack key={1}>{renderFee()}</YStack>
+        ) : (
+          <SignatureConfirmSkeletonRow
+            key={1}
+            labelWidth={80}
+            valueWidth={120}
+          />
+        ),
+      ];
+  const moreToggle = (
+    <XStack
+      role="button"
+      aria-expanded={isMoreOpen}
+      alignItems="center"
+      gap="$3"
+      py="$3"
+      {...(model
+        ? {
+            cursor: 'pointer',
+            onPress: () => setIsMoreOpen((open) => !open),
+          }
+        : null)}
+    >
+      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+      <XStack alignItems="center" gap="$0.5">
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
+            id: isMoreOpen
+              ? ETranslations.global_show_less
+              : ETranslations.global_show_more,
+          })}
+        </SizableText>
+        <Icon
+          name={
+            isMoreOpen ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'
+          }
+          size="$5"
+          color="$iconSubdued"
+        />
+      </XStack>
+      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+    </XStack>
+  );
+  let more: ReactNode = null;
+  if (!model) {
+    more = moreToggle;
+  } else if (model.more.length) {
+    more = (
+      <YStack>
+        {moreToggle}
+        <HeightTransition hide={!isMoreOpen}>
+          <YStack>{model.more.map(renderRow)}</YStack>
+        </HeightTransition>
+      </YStack>
+    );
+  }
+
   return (
     <YStack>
-      {heroLines.length ? (
-        <HeroAmountFitContext.Provider value={heroFit}>
-          <YStack gap="$3" pb="$4">
-            {heroLines.map(renderHero)}
-          </YStack>
-        </HeroAmountFitContext.Provider>
-      ) : null}
+      {hero}
       <YStack
         borderTopWidth={StyleSheet.hairlineWidth}
         borderTopColor="$borderSubdued"
         pt="$1"
       >
-        {model.rows.map(renderRow)}
+        {rows}
       </YStack>
-      {model.recipients.length ? (
+      {model?.recipients.length ? (
         <YStack pt="$2">
           <SizableText size="$bodyMdMedium">
             {intl.formatMessage({ id: ETranslations.global_to })}
@@ -639,50 +704,7 @@ function SignatureConfirmPageBody(props: IProps) {
           ))}
         </YStack>
       ) : null}
-      {model.more.length ? (
-        <YStack>
-          <XStack
-            role="button"
-            alignItems="center"
-            gap="$3"
-            py="$3"
-            cursor="pointer"
-            onPress={() => setIsMoreOpen((open) => !open)}
-          >
-            <YStack
-              flex={1}
-              height={StyleSheet.hairlineWidth}
-              bg="$borderSubdued"
-            />
-            <XStack alignItems="center" gap="$0.5">
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: isMoreOpen
-                    ? ETranslations.global_show_less
-                    : ETranslations.global_show_more,
-                })}
-              </SizableText>
-              <Icon
-                name={
-                  isMoreOpen
-                    ? 'ChevronTopSmallOutline'
-                    : 'ChevronDownSmallOutline'
-                }
-                size="$5"
-                color="$iconSubdued"
-              />
-            </XStack>
-            <YStack
-              flex={1}
-              height={StyleSheet.hairlineWidth}
-              bg="$borderSubdued"
-            />
-          </XStack>
-          <HeightTransition hide={!isMoreOpen}>
-            <YStack>{model.more.map(renderRow)}</YStack>
-          </HeightTransition>
-        </YStack>
-      ) : null}
+      {more}
     </YStack>
   );
 }
