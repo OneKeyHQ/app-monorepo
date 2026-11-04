@@ -24,7 +24,6 @@ const HEADER_HEIGHT = 52;
 
 function getModalHeaderProps(height: number) {
   return {
-    headerTitleAlign: 'center' as const,
     modalContentMaxWidth: MODAL_WIDTH,
     modalContentMaxHeight: height,
     // A click outside does nothing: leaving is ✕ or Reject.

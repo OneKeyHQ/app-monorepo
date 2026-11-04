@@ -153,8 +153,10 @@ export function useSignGuardDetails({
           />
         )
       : undefined;
+    // The title sits centered over the site on every platform (web headers lean left by default).
+    const titleAlign = title ? { headerTitleAlign: 'center' as const } : {};
     if (!finding && !hasHadFinding) {
-      return title ? { headerTitle: title } : undefined;
+      return title ? { headerTitle: title, ...titleAlign } : undefined;
     }
     const button = isDetailsOpen ? (
       <NavBackButton onPress={closeDetails} />
@@ -162,6 +164,7 @@ export function useSignGuardDetails({
       <NavCloseButton onPress={() => navigation.goBack()} />
     );
     return {
+      ...titleAlign,
       headerTitle: title ?? (isDetailsOpen ? () => mark : undefined),
       // iOS 26 draws a modal's left button from its own items, not headerLeft.
       ...(platformEnv.isNativeIOS26Plus
