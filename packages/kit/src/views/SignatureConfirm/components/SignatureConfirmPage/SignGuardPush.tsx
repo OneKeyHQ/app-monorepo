@@ -138,7 +138,8 @@ export function SignGuardPush({
 type ITitleSlot = {
   id: number;
   node: ReactNode;
-  isDetails: boolean;
+  // 0 is the request; each page pushed over it is one deeper.
+  depth: number;
   role: 'shown' | 'entering' | 'leaving';
 };
 
@@ -216,23 +217,26 @@ function TitleSlot({
 // The header's title changes with the page, sideways like it: the old one leaves 8 pt the way the page goes and the new
 // one comes in from the other side 80 ms later, so the two never show at once.
 export function SignGuardPushTitle({
-  isDetailsOpen,
+  depth,
   request,
   details,
 }: {
-  isDetailsOpen: boolean;
+  // 0 shows the request's title; a page pushed over it, or over that one, shows the details' title.
+  depth: number;
   request: ReactNode;
   details: ReactNode;
 }) {
-  const node = isDetailsOpen ? details : request;
+  const node = depth > 0 ? details : request;
   const [slots, setSlots] = useState<ITitleSlot[]>(() => [
-    { id: 0, node, isDetails: isDetailsOpen, role: 'shown' },
+    { id: 0, node, depth, role: 'shown' },
   ]);
+  const [isPushing, setIsPushing] = useState(depth > 0);
   const head = slots[slots.length - 1];
-  if (head.isDetails !== isDetailsOpen) {
+  if (head.depth !== depth) {
+    setIsPushing(depth > head.depth);
     setSlots([
       ...slots.map((slot) => ({ ...slot, role: 'leaving' as const })),
-      { id: head.id + 1, node, isDetails: isDetailsOpen, role: 'entering' },
+      { id: head.id + 1, node, depth, role: 'entering' },
     ]);
   } else if (head.node !== node) {
     setSlots([...slots.slice(0, -1), { ...head, node }]);
@@ -247,7 +251,7 @@ export function SignGuardPushTitle({
         <TitleSlot
           key={slot.id}
           slot={slot}
-          isPushing={isDetailsOpen}
+          isPushing={isPushing}
           onGone={removeSlot}
         />
       ))}

@@ -8,7 +8,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { View, useWindowDimensions } from 'react-native';
+import { Keyboard, View, useWindowDimensions } from 'react-native';
 import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
@@ -33,6 +33,9 @@ const FLOAT_INSET = 8;
 // The least room under the footer's button: iOS keeps the screen's bottom inset of the sheet below the page, and the
 // footer adds what that leaves short.
 const FOOTER_MIN_BOTTOM = 27;
+// With the keyboard up, iOS docks the sheet on it, edge to edge, and lifts it at most to the status bar; under the page
+// it keeps this strip above the keyboard.
+const KEYBOARD_DOCK_BOTTOM = 14;
 
 // Stable for the sheet's life, so the page and its footer never re-render as the height changes.
 type IConfirmSheet = {
@@ -55,11 +58,29 @@ export function ConfirmSheetHeightProvider({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [contentHeight, setContentHeight] = useState<number>();
+  // While a field has the keyboard up, the sheet is as tall as the room above it at most, and the page scrolls inside
+  // (T3.4).
+  const [keyboardTop, setKeyboardTop] = useState<number>();
+  useEffect(() => {
+    const subscriptions = [
+      Keyboard.addListener('keyboardWillShow', (event) =>
+        setKeyboardTop(event.endCoordinates.screenY),
+      ),
+      Keyboard.addListener('keyboardWillHide', () => setKeyboardTop(undefined)),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, []);
   const drawnScale = platformEnv.isNativeIOS26Plus
     ? (windowWidth - FLOAT_INSET * 2) / windowWidth
     : 1;
-  const maxHeight =
+  let maxHeight =
     Math.floor((windowHeight * MAX_SCREEN_SHARE) / drawnScale) - insets.bottom;
+  if (keyboardTop !== undefined) {
+    maxHeight = Math.min(
+      maxHeight,
+      Math.floor(keyboardTop - insets.top - KEYBOARD_DOCK_BOTTOM),
+    );
+  }
   const height = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
   const footerBottom = Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const heightRef = useRef(height);

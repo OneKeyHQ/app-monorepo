@@ -32,7 +32,8 @@ export function PageContainer({
   testID,
   backgroundColor,
 }: IPageProps) {
-  const { scrollEnabled, scrollProps } = useContext(PageContext);
+  const { scrollEnabled, scrollProps, scrollFollowsKeyboard } =
+    useContext(PageContext);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const [isFooterLiftedByKeyboard, setIsFooterLiftedByKeyboard] =
     useState(false);
@@ -101,6 +102,7 @@ export function PageContainer({
             onScroll={handleScroll}
             style={scrollViewStyle}
             contentContainerStyle={contentContainerStyle}
+            enabled={scrollFollowsKeyboard !== false}
             bottomOffset={KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET}
             keyboardShouldPersistTaps={keyboardShouldPersistTaps}
             extraKeyboardSpace={extraKeyboardSpace}
@@ -126,6 +128,7 @@ export function PageContainer({
       contentContainerStyle,
       keyboardShouldPersistTaps,
       extraKeyboardSpace,
+      scrollFollowsKeyboard,
       contextValue,
       children,
     ],

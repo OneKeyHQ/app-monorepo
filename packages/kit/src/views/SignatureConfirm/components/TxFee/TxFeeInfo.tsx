@@ -137,6 +137,8 @@ import { TxFeeEditor } from './TxFeeEditor';
 import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
 
+import type { ITxFeeEditorProps } from './TxFeeEditor';
+
 type IProps = {
   accountId: string;
   networkId: string;
@@ -245,6 +247,7 @@ function TxFeeInfo(props: IProps) {
     updateSendFeeStatus,
     updateSendTxStatus,
     updateFeeChoices,
+    updateFeeCustomSave,
     updateCustomFee,
     updateSendSelectedFee,
     updateIsSinglePreset,
@@ -2438,55 +2441,33 @@ function TxFeeInfo(props: IProps) {
     ],
   );
 
-  // Today's fee editor; the new page's choices open it on Custom.
-  const openFeeEditor = useCallback(
-    (startsOnCustom: boolean) => {
-      Dialog.show({
-        title: intl.formatMessage({
-          id: ETranslations.swap_history_detail_network_fee,
-        }),
-        isAsync: true,
-        showFooter: false,
-        disableDrag: platformEnv.isNative,
-        dismissOnOverlayPress: !platformEnv.isNative,
-        renderContent: (
-          <TxFeeEditor
-            networkId={networkId}
-            minimumGasLimit={minimumGasLimit}
-            feeSelectorItems={
-              isEmpty(feeSelectorItems)
-                ? multiTxsFeeSelectorItems.map((item) => ({
-                    ...item,
-                    feeInfo: item.feeInfos[0],
-                  }))
-                : feeSelectorItems
-            }
-            selectedFee={selectedFee?.feeInfos?.[0]}
-            sendSelectedFee={
-              startsOnCustom
-                ? { ...sendSelectedFee, feeType: EFeeType.Custom }
-                : sendSelectedFee
-            }
-            unsignedTxs={unsignedTxs}
-            originalCustomFee={
-              minimumGasLimit && customFee
-                ? (feeSelectorItems.find(
-                    (item) => item.type === EFeeType.Custom,
-                  )?.feeInfo ?? customFee)
-                : customFee
-            }
-            onApplyFeeInfo={handleApplyFeeInfo}
-            estimateFeeParams={estimateFeeParams}
-          />
-        ),
-      });
-    },
+  // What the fee editor works on: today's dialog, and the new page's custom fields.
+  const feeEditorProps = useMemo<ITxFeeEditorProps>(
+    () => ({
+      networkId,
+      minimumGasLimit,
+      feeSelectorItems: isEmpty(feeSelectorItems)
+        ? multiTxsFeeSelectorItems.map((item) => ({
+            ...item,
+            feeInfo: item.feeInfos[0],
+          }))
+        : feeSelectorItems,
+      selectedFee: selectedFee?.feeInfos?.[0],
+      sendSelectedFee,
+      unsignedTxs,
+      originalCustomFee:
+        minimumGasLimit && customFee
+          ? (feeSelectorItems.find((item) => item.type === EFeeType.Custom)
+              ?.feeInfo ?? customFee)
+          : customFee,
+      onApplyFeeInfo: handleApplyFeeInfo,
+      estimateFeeParams,
+    }),
     [
       customFee,
       estimateFeeParams,
       feeSelectorItems,
       handleApplyFeeInfo,
-      intl,
       multiTxsFeeSelectorItems,
       minimumGasLimit,
       networkId,
@@ -2495,8 +2476,30 @@ function TxFeeInfo(props: IProps) {
       unsignedTxs,
     ],
   );
-  const handlePress = useCallback(() => openFeeEditor(false), [openFeeEditor]);
-  const openCustomFee = useCallback(() => openFeeEditor(true), [openFeeEditor]);
+  const handlePress = useCallback(() => {
+    Dialog.show({
+      title: intl.formatMessage({
+        id: ETranslations.swap_history_detail_network_fee,
+      }),
+      isAsync: true,
+      showFooter: false,
+      disableDrag: platformEnv.isNative,
+      dismissOnOverlayPress: !platformEnv.isNative,
+      renderContent: <TxFeeEditor {...feeEditorProps} />,
+    });
+  }, [feeEditorProps, intl]);
+  const renderCustomFee = useCallback(
+    (onSaved: () => void) => (
+      <TxFeeEditor
+        {...feeEditorProps}
+        sendSelectedFee={{ ...sendSelectedFee, feeType: EFeeType.Custom }}
+        layout="rows"
+        onSaveChange={updateFeeCustomSave}
+        onSaved={onSaved}
+      />
+    ),
+    [feeEditorProps, sendSelectedFee, updateFeeCustomSave],
+  );
 
   const renderFeeEditor = useCallback(() => {
     if (
@@ -2986,15 +2989,15 @@ function TxFeeInfo(props: IProps) {
             choices: feeChoices,
             nativeSymbol: txFeeCommon?.nativeSymbol ?? '',
             onPick: pickFeeChoice,
-            onCustom: openCustomFee,
+            renderCustom: renderCustomFee,
           }
         : undefined,
     );
   }, [
     feeChoices,
-    openCustomFee,
     isRowLayout,
     pickFeeChoice,
+    renderCustomFee,
     txFeeCommon?.nativeSymbol,
     updateFeeChoices,
   ]);

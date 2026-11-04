@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type {
   IFeeInfoUnit,
@@ -161,12 +163,22 @@ export type ITxFeeChoices = {
   choices: ITxFeeChoice[];
   nativeSymbol: string;
   onPick: (key: string) => void;
-  onCustom: () => void;
+  // The custom fields, pushed over the choices; onSaved runs once Save has applied them.
+  renderCustom: (onSaved: () => void) => ReactNode;
 };
 
 export const { atom: feeChoicesAtom, use: useFeeChoicesAtom } = contextAtom<
   ITxFeeChoices | undefined
 >(undefined);
+
+// The custom fee's Save, which the page's footer carries while the custom fields are open.
+export type ITxFeeCustomSave = {
+  isDisabled: boolean;
+  onSave: () => void;
+};
+
+export const { atom: feeCustomSaveAtom, use: useFeeCustomSaveAtom } =
+  contextAtom<ITxFeeCustomSave | undefined>(undefined);
 
 export const { atom: preCheckTxStatusAtom, use: usePreCheckTxStatusAtom } =
   contextAtom<{

@@ -37,6 +37,7 @@ function PageProvider({
   children,
   scrollEnabled = false,
   scrollProps = DEFAULT_SCROLL_PROPS,
+  scrollFollowsKeyboard,
   safeAreaEnabled = true,
   fullPage,
   testID,
@@ -60,12 +61,19 @@ function PageProvider({
     () => ({
       scrollEnabled,
       scrollProps,
+      scrollFollowsKeyboard,
       safeAreaEnabled,
       footerRef,
       closeExtraRef,
       pagePortalId,
     }),
-    [pagePortalId, safeAreaEnabled, scrollEnabled, scrollProps],
+    [
+      pagePortalId,
+      safeAreaEnabled,
+      scrollEnabled,
+      scrollFollowsKeyboard,
+      scrollProps,
+    ],
   );
 
   const isEnablePageLifeCycle =

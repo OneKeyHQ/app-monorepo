@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isEqual, isNaN, isNil, omit, pickBy } from 'lodash';
+import { useController } from 'react-hook-form';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
@@ -17,6 +18,7 @@ import {
   SegmentControl,
   SizableText,
   Stack,
+  Switch,
   XStack,
   YStack,
   useDialogInstance,
@@ -25,6 +27,7 @@ import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { REPLACE_TX_FEE_UP_RATIO } from '@onekeyhq/shared/src/consts/walletConsts';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -50,6 +53,16 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+
+import { TxFeeAmount } from './TxFeeChoices';
+import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
+
+import type {
+  Control,
+  FieldValues,
+  Path,
+  UseControllerProps,
+} from 'react-hook-form';
 
 type IFeeInfoItem = {
   label: string;
@@ -86,7 +99,14 @@ type IProps = {
   replaceTxMode?: boolean;
   replaceTxOriginalFeeInfo?: IFeeInfoUnit;
   minimumGasLimit?: string;
+  // The new confirm page: only the custom fields, each a row, pushed in place (T3.3). Save sits in the page's footer,
+  // which onSaveChange keeps up to date; onSaved runs once Save has applied the fee.
+  layout?: 'rows';
+  onSaveChange?: (save: ITxFeeCustomSave | undefined) => void;
+  onSaved?: () => void;
 };
+
+export type ITxFeeEditorProps = IProps;
 
 const DEFAULT_GAS_LIMIT_MIN = 21_000;
 const _DEFAULT_GAS_LIMIT_MAX = 15_000_000;
@@ -173,6 +193,130 @@ function FeeInfoItem({
   );
 }
 
+// A field of the custom fee on the new confirm page (T3.3): what it is at the left, its value in a small field at the
+// right. The field in use is ringed (T3.4); what stands in its way runs under the row.
+function CustomFeeFieldRow<T extends FieldValues>({
+  control,
+  name,
+  rules,
+  label,
+  description,
+  unit,
+  isInteger,
+  alert,
+  testID,
+}: {
+  control: Control<T>;
+  name: Path<T>;
+  rules: UseControllerProps<T>['rules'];
+  label: string;
+  description?: string;
+  unit?: string;
+  isInteger?: boolean;
+  alert?: string;
+  testID?: string;
+}) {
+  const { field, fieldState } = useController({ control, name, rules });
+  const [isFocused, setIsFocused] = useState(false);
+  const errorMessage = fieldState.error?.message;
+  let ringColor: IXStackProps['borderColor'] = '$transparent';
+  if (fieldState.error) {
+    ringColor = '$borderCritical';
+  } else if (isFocused) {
+    ringColor = '$borderActive';
+  }
+  return (
+    <YStack py="$3" gap="$1.5">
+      <XStack alignItems="center" justifyContent="space-between" gap="$4">
+        <YStack flexShrink={1} gap="$0.5">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {label}
+          </SizableText>
+          {description ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {description}
+            </SizableText>
+          ) : null}
+        </YStack>
+        <Input
+          ref={field.ref}
+          testID={testID}
+          aria-label={label}
+          value={String(field.value ?? '')}
+          onChangeText={field.onChange}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => {
+            setIsFocused(false);
+            field.onBlur();
+          }}
+          keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
+          size="small"
+          h={32}
+          pl="$2.5"
+          pr={unit ? '$1' : '$2.5'}
+          textAlign="right"
+          containerProps={{
+            // Room for a base fee to nine places with its unit; a long unit (micro-lamports) takes more.
+            width: (unit?.length ?? 0) > 6 ? 200 : 160,
+            bg: '$bgStrong',
+            borderWidth: 2,
+            borderColor: ringColor,
+          }}
+          addOns={
+            unit
+              ? [
+                  {
+                    renderContent: (
+                      <XStack h="100%" alignItems="center" pr="$2.5">
+                        <SizableText size="$bodyMd" color="$textSubdued">
+                          {unit}
+                        </SizableText>
+                      </XStack>
+                    ),
+                  },
+                ]
+              : undefined
+          }
+        />
+      </XStack>
+      {errorMessage || alert ? (
+        <SizableText
+          size="$bodySm"
+          color={errorMessage ? '$textCritical' : '$textCaution'}
+        >
+          {errorMessage || alert}
+        </SizableText>
+      ) : null}
+    </YStack>
+  );
+}
+
+// What the custom fee comes to, as a row under its fields: the fee (and its worth), or a rate.
+function CustomFeeValueRow({ feeInfo }: { feeInfo: IFeeInfoItem }) {
+  return (
+    <XStack py="$3" alignItems="center" justifyContent="space-between" gap="$4">
+      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+        {feeInfo.label}
+      </SizableText>
+      {isNil(feeInfo.nativeValue) ? (
+        <NumberSizeableText
+          size="$bodyMd"
+          formatter="balance"
+          formatterOptions={{ tokenSymbol: feeInfo.customSymbol }}
+        >
+          {feeInfo.customValue ?? '-'}
+        </NumberSizeableText>
+      ) : (
+        <TxFeeAmount
+          native={feeInfo.nativeValue}
+          nativeSymbol={feeInfo.nativeSymbol}
+          fiat={feeInfo.fiatValue}
+        />
+      )}
+    </XStack>
+  );
+}
+
 function TxFeeEditor(props: IProps) {
   const {
     networkId,
@@ -186,7 +330,11 @@ function TxFeeEditor(props: IProps) {
     replaceTxMode,
     replaceTxOriginalFeeInfo,
     minimumGasLimit,
+    layout,
+    onSaveChange,
+    onSaved,
   } = props;
+  const isRowsLayout = layout === 'rows';
   const intl = useIntl();
   const dialog = useDialogInstance();
   const [defaultCustomFeeInfoEnabled, setDefaultCustomFeeInfoEnabled] =
@@ -899,6 +1047,10 @@ function TxFeeEditor(props: IProps) {
       customFeeInfo,
       source,
     });
+    if (isRowsLayout) {
+      onSaved?.();
+      return;
+    }
     await dialog?.close();
   }, [
     currentFeeIndex,
@@ -907,11 +1059,34 @@ function TxFeeEditor(props: IProps) {
     defaultCustomFeeInfoEnabled,
     dialog,
     isDappSuggestedFeeInfo,
+    isRowsLayout,
     networkId,
     onApplyFeeInfo,
+    onSaved,
     originalCustomFee,
     sendSelectedFee.source,
   ]);
+
+  // On the new page, Save is the footer's button: it follows whether the fields can be saved, and saves what they hold.
+  const applyFeeInfoRef = useRef(handleApplyFeeInfo);
+  applyFeeInfoRef.current = handleApplyFeeInfo;
+  useEffect(() => {
+    if (!isRowsLayout) {
+      return;
+    }
+    onSaveChange?.({
+      isDisabled: isSaveFeeDisabled,
+      onSave: () => {
+        void applyFeeInfoRef.current();
+      },
+    });
+  }, [isRowsLayout, isSaveFeeDisabled, onSaveChange]);
+  useEffect(() => {
+    if (!isRowsLayout) {
+      return undefined;
+    }
+    return () => onSaveChange?.(undefined);
+  }, [isRowsLayout, onSaveChange]);
 
   const renderFeeTypeSelector = useCallback(() => {
     if (replaceTxMode) return null;
@@ -1052,6 +1227,217 @@ function TxFeeEditor(props: IProps) {
     },
     [feeDecimals, feeSymbol, intl],
   );
+
+  // The custom fields as the new page lists them, one row each (T3.3): the same fields and checks as the form below.
+  const customFeeFields = useMemo<
+    {
+      name: keyof typeof watchAllFields;
+      label: string;
+      description?: string;
+      unit?: string;
+      isInteger?: boolean;
+      // Kept from the form below, which asks some fields for at least 0 besides their own check.
+      min?: number;
+      validate: (value: string) => string | boolean;
+      alert?: string;
+      testID: string;
+    }[]
+  >(() => {
+    if (!isRowsLayout || !customFee) {
+      return [];
+    }
+    const feeLabel = intl.formatMessage({ id: ETranslations.fee_fee });
+    const priorityFeeLabel = intl.formatMessage({
+      id: ETranslations.form__priority_fee,
+    });
+    const gasPriceLabel = intl.formatMessage({
+      id: ETranslations.global_gas_price,
+    });
+    const gasLimitLabel = intl.formatMessage({
+      id: ETranslations.content__gas_limit,
+    });
+    const feeRateLabel = intl.formatMessage({ id: ETranslations.fee_fee_rate });
+    if (customFee.feeAlgo) {
+      return [
+        {
+          name: 'flatFee',
+          label: feeLabel,
+          unit: feeSymbol,
+          validate: handleValidateFlatFee,
+          testID: 'signature-confirm-render-fee-editor-form-input',
+        },
+      ];
+    }
+    if (customFee.feeDot) {
+      return [
+        {
+          name: 'dotExtraTip',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateDotExtraTip,
+          testID: SignatureConfirmTestIDs.FeeDotExtraTipInput,
+        },
+      ];
+    }
+    if (customFee.gasEIP1559) {
+      return [
+        {
+          name: 'maxBaseFee',
+          label: intl.formatMessage({
+            id: ETranslations.transaction_max_base_fee,
+          }),
+          description: replaceTxMode
+            ? undefined
+            : `${intl.formatMessage({ id: ETranslations.global_current })}: ${
+                customFee.gasEIP1559.baseFeePerGas
+              } ${feeSymbol}`,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateMaxBaseFee,
+          alert: feeAlert,
+          testID: SignatureConfirmTestIDs.FeeMaxBaseFeeInput,
+        },
+        {
+          name: 'priorityFee',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidatePriorityFee,
+          alert: priorityFeeAlert,
+          testID: SignatureConfirmTestIDs.FeePriorityFeeInput,
+        },
+        {
+          name: 'gasEIP1559Limit',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateGasLimit,
+          testID: SignatureConfirmTestIDs.FeeGasEIP1559LimitInput,
+        },
+      ];
+    }
+    if (customFee.feeBudget) {
+      return [
+        {
+          name: 'gasSuiPrice',
+          label: gasPriceLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateSuiGasPrice,
+          testID: SignatureConfirmTestIDs.FeeGasSuiPriceInput,
+        },
+        {
+          name: 'gasSuiBudget',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateSuiGasBudget,
+          testID: SignatureConfirmTestIDs.FeeGasSuiBudgetInput,
+        },
+      ];
+    }
+    if (customFee.gas) {
+      return [
+        {
+          name: 'gasPrice',
+          label: gasPriceLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateGasPrice,
+          testID: SignatureConfirmTestIDs.FeeGasPriceInput,
+        },
+        {
+          name: 'gasLimitLegacy',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateGasLimit,
+          testID: SignatureConfirmTestIDs.FeeGasLimitLegacyInput,
+        },
+      ];
+    }
+    if (customFee.feeUTXO) {
+      return [
+        {
+          name: 'feeRate',
+          label: feeRateLabel,
+          unit: 'sat/vB',
+          validate: handleValidateFeeRate,
+          testID: SignatureConfirmTestIDs.FeeRateUtxoInput,
+        },
+      ];
+    }
+    if (customFee.feeSol) {
+      return [
+        {
+          name: 'computeUnitPrice',
+          label: priorityFeeLabel,
+          unit: 'micro-lamports',
+          isInteger: true,
+          validate: handleValidateComputeUnitPrice,
+          testID: SignatureConfirmTestIDs.FeeComputeUnitPriceInput,
+        },
+      ];
+    }
+    if (customFee.feeCkb) {
+      return [
+        {
+          name: 'feeRateCkb',
+          label: feeRateLabel,
+          unit: 'shannons/kB',
+          isInteger: true,
+          validate: handleValidateFeeRateCkb,
+          testID: SignatureConfirmTestIDs.FeeRateCkbInput,
+        },
+      ];
+    }
+    if (customFee.feeNeoN3) {
+      return [
+        {
+          name: 'neoN3PriorityFee',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3PriorityFeeInput,
+        },
+        {
+          name: 'neoN3NetworkFee',
+          label: intl.formatMessage({
+            id: ETranslations.swap_history_detail_network_fee,
+          }),
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3NetworkFeeInput,
+        },
+        {
+          name: 'neoN3SystemFee',
+          label: intl.formatMessage({ id: ETranslations.global_system_fee }),
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3SystemFeeInput,
+        },
+      ];
+    }
+    return [];
+  }, [
+    customFee,
+    feeAlert,
+    feeSymbol,
+    handleValidateComputeUnitPrice,
+    handleValidateDotExtraTip,
+    handleValidateFeeRate,
+    handleValidateFeeRateCkb,
+    handleValidateFlatFee,
+    handleValidateGasLimit,
+    handleValidateGasPrice,
+    handleValidateMaxBaseFee,
+    handleValidateNeoN3Fees,
+    handleValidatePriorityFee,
+    handleValidateSuiGasBudget,
+    handleValidateSuiGasPrice,
+    intl,
+    isRowsLayout,
+    priorityFeeAlert,
+    replaceTxMode,
+  ]);
 
   const renderFeeEditorForm = useCallback(() => {
     if (!vaultSettings?.editFeeEnabled) return null;
@@ -1602,7 +1988,7 @@ function TxFeeEditor(props: IProps) {
     vaultSettings?.editFeeEnabled,
   ]);
 
-  const renderFeeOverview = useCallback(() => {
+  const feeOverviewItems = useMemo(() => {
     let feeInfoItems: IFeeInfoItem[] = [];
 
     const fee =
@@ -1990,19 +2376,7 @@ function TxFeeEditor(props: IProps) {
       ];
     }
 
-    return (
-      <>
-        {feeInfoItems.map((feeInfo, index) => (
-          <FeeInfoItem
-            feeInfo={feeInfo}
-            key={index}
-            {...(index !== 0 && {
-              pt: '$2',
-            })}
-          />
-        ))}
-      </>
-    );
+    return feeInfoItems;
   }, [
     currentFeeType,
     customFee,
@@ -2032,8 +2406,24 @@ function TxFeeEditor(props: IProps) {
     feeDecimals,
     unsignedTxs,
   ]);
+  const renderFeeOverview = useCallback(
+    () => (
+      <>
+        {feeOverviewItems.map((feeInfo, index) => (
+          <FeeInfoItem
+            feeInfo={feeInfo}
+            key={index}
+            {...(index !== 0 && {
+              pt: '$2',
+            })}
+          />
+        ))}
+      </>
+    ),
+    [feeOverviewItems],
+  );
 
-  const renderFeeDetails = useCallback(() => {
+  const feeDetailsItems = useMemo(() => {
     const feeInfoItems: IFeeInfoItem[] = [];
 
     const fee =
@@ -2079,9 +2469,19 @@ function TxFeeEditor(props: IProps) {
       });
     }
 
-    return (
+    return feeInfoItems;
+  }, [
+    currentFeeIndex,
+    currentFeeType,
+    customFee,
+    feeSelectorItems,
+    intl,
+    isMultiTxs,
+  ]);
+  const renderFeeDetails = useCallback(
+    () => (
       <>
-        {feeInfoItems.map((feeInfo, index) => (
+        {feeDetailsItems.map((feeInfo, index) => (
           <FeeInfoItem
             {...(index !== 0 && {
               pt: '$2',
@@ -2091,15 +2491,9 @@ function TxFeeEditor(props: IProps) {
           />
         ))}
       </>
-    );
-  }, [
-    currentFeeIndex,
-    currentFeeType,
-    customFee,
-    feeSelectorItems,
-    intl,
-    isMultiTxs,
-  ]);
+    ),
+    [feeDetailsItems],
+  );
 
   useEffect(() => {
     const callback = (
@@ -2115,6 +2509,72 @@ function TxFeeEditor(props: IProps) {
 
   if (!customFee?.common) {
     return null;
+  }
+
+  if (isRowsLayout) {
+    return (
+      <YStack>
+        <YStack>
+          {customFeeFields.map((customFeeField) => (
+            <CustomFeeFieldRow
+              key={customFeeField.name}
+              control={form.control}
+              name={customFeeField.name}
+              rules={{
+                required: true,
+                ...(isNil(customFeeField.min)
+                  ? {}
+                  : { min: customFeeField.min }),
+                validate: customFeeField.validate,
+                onChange: (e: { target: { name: string; value: string } }) =>
+                  handleFormValueOnChange({
+                    name: e.target.name,
+                    value: e.target.value,
+                    intRequired: customFeeField.isInteger,
+                  }),
+              }}
+              label={customFeeField.label}
+              description={customFeeField.description}
+              unit={customFeeField.unit}
+              isInteger={customFeeField.isInteger}
+              alert={customFeeField.alert}
+              testID={customFeeField.testID}
+            />
+          ))}
+        </YStack>
+        <YStack
+          mt="$4"
+          pt="$1"
+          borderTopWidth={StyleSheet.hairlineWidth}
+          borderTopColor="$borderSubdued"
+        >
+          {[...feeDetailsItems, ...(isMultiTxs ? [] : feeOverviewItems)].map(
+            (feeInfo, index) => (
+              <CustomFeeValueRow feeInfo={feeInfo} key={index} />
+            ),
+          )}
+          {isDappSuggestedFeeInfo ? null : (
+            <XStack
+              py="$3"
+              alignItems="center"
+              justifyContent="space-between"
+              gap="$4"
+            >
+              <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+                {TX_FEE_ROW_PENDING_COPY.setAsDefault(
+                  (network as { name?: string } | undefined)?.name ?? '',
+                )}
+              </SizableText>
+              <Switch
+                testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
+                value={defaultCustomFeeInfoEnabled}
+                onChange={setDefaultCustomFeeInfoEnabled}
+              />
+            </XStack>
+          )}
+        </YStack>
+      </YStack>
+    );
   }
 
   return (

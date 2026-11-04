@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -11,7 +11,6 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { useFeeChoicesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
-import type { ITxFeeChoice } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -19,12 +18,15 @@ import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfir
 
 import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
 
-function ChoiceValue({
-  choice,
+// A fee as the new page writes it: the amount, then what it is worth in parentheses.
+export function TxFeeAmount({
+  native,
   nativeSymbol,
+  fiat,
 }: {
-  choice: ITxFeeChoice;
-  nativeSymbol: string;
+  native?: string;
+  nativeSymbol?: string;
+  fiat?: string;
 }) {
   const [settings] = useSettingsPersistAtom();
   return (
@@ -34,7 +36,7 @@ function ChoiceValue({
         formatter="balance"
         formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
       >
-        {choice.totalNative ?? '-'}
+        {native ?? '-'}
       </NumberSizeableText>
       <SizableText size="$bodyMd" color="$textSubdued">
         (
@@ -44,7 +46,7 @@ function ChoiceValue({
           formatter="value"
           formatterOptions={{ currency: settings.currencyInfo.symbol }}
         >
-          {choice.totalFiat ?? '-'}
+          {fiat ?? '-'}
         </NumberSizeableText>
         )
       </SizableText>
@@ -52,14 +54,16 @@ function ChoiceValue({
   );
 }
 
-// The network fee's choices, pushed in place of the request (T3.2): a tap picks one and goes back, Custom opens its fields.
-// Reviewing an unusually high fee, the reason leads (T3.10).
+// The network fee's choices, pushed in place of the request (T3.2): a tap picks one and goes back, Custom pushes its
+// fields over them (T3.3). Reviewing an unusually high fee, the reason leads (T3.10).
 export function TxFeeChoices({
   isHighFeeReview,
   onClose,
+  onOpenCustom,
 }: {
   isHighFeeReview?: boolean;
   onClose: () => void;
+  onOpenCustom: () => void;
 }) {
   const intl = useIntl();
   const [feeChoices] = useFeeChoicesAtom();
@@ -103,8 +107,7 @@ export function TxFeeChoices({
               pressStyle={{ opacity: 0.6 }}
               onPress={() => {
                 if (choice.isCustom) {
-                  onClose();
-                  feeChoices.onCustom();
+                  onOpenCustom();
                   return;
                 }
                 feeChoices.onPick(choice.key);
@@ -131,9 +134,10 @@ export function TxFeeChoices({
                   mr="$-1.5"
                 />
               ) : (
-                <ChoiceValue
-                  choice={choice}
+                <TxFeeAmount
+                  native={choice.totalNative}
                   nativeSymbol={feeChoices.nativeSymbol}
+                  fiat={choice.totalFiat}
                 />
               )}
             </XStack>
@@ -142,4 +146,16 @@ export function TxFeeChoices({
       </YStack>
     </YStack>
   );
+}
+
+// The custom fields, pushed over the choices. They open on the fee as it was, as today's editor does: an estimate that
+// lands while they are open doesn't move them.
+export function TxFeeCustom({ onSaved }: { onSaved: () => void }) {
+  const [feeChoices] = useFeeChoicesAtom();
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  const [fields] = useState(() =>
+    feeChoices?.renderCustom(() => onSavedRef.current()),
+  );
+  return fields ?? null;
 }

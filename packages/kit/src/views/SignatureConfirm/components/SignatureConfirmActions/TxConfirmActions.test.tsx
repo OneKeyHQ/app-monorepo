@@ -126,6 +126,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useUnsignedTxsAtom: () => [mockUnsignedTxs],
   useNativeTokenInfoAtom: () => [{ isLoading: false }],
   usePayWithTokenInfoAtom: () => [{ enabled: false }],
+  useFeeCustomSaveAtom: () => [undefined],
   useNativeTokenTransferAmountToUpdateAtom: () => [{}],
   usePreCheckTxStatusAtom: () => [{}],
   useTxAdvancedSettingsAtom: () => [{}],

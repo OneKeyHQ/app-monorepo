@@ -95,7 +95,7 @@ import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
 import TaskQueueController from '../../components/TaskQueueController/TaskQueueController';
 import TxFeeInfo from '../../components/TxFee';
-import { TxFeeChoices } from '../../components/TxFee/TxFeeChoices';
+import { TxFeeChoices, TxFeeCustom } from '../../components/TxFee/TxFeeChoices';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
@@ -561,14 +561,29 @@ function TxConfirm() {
     [pageTitle, siteHost, siteState],
   );
   // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
-  // a hold to go ahead anyway (T3.10).
+  // a hold to go ahead anyway (T3.10). Custom pushes its fields over the choices (T3.3); Save goes back to the request.
   const [feeChoicesMode, setFeeChoicesMode] = useState<'pick' | 'highFee'>();
+  const [isFeeCustomOpen, setIsFeeCustomOpen] = useState(false);
   const openFeeChoices = useCallback(() => setFeeChoicesMode('pick'), []);
   const reviewHighFee = useCallback(() => setFeeChoicesMode('highFee'), []);
-  const closeFeeChoices = useCallback(() => setFeeChoicesMode(undefined), []);
+  const closeFeeChoices = useCallback(() => {
+    setFeeChoicesMode(undefined);
+    setIsFeeCustomOpen(false);
+  }, []);
+  const openFeeCustom = useCallback(() => setIsFeeCustomOpen(true), []);
+  const closeFeeCustom = useCallback(() => setIsFeeCustomOpen(false), []);
   const feeChoicesTitle = intl.formatMessage({
     id: ETranslations.swap_history_detail_network_fee,
   });
+  const feeCustomTitle = intl.formatMessage({
+    id: ETranslations.content__custom,
+  });
+  let feePushedPage;
+  if (feeChoicesMode) {
+    feePushedPage = isFeeCustomOpen
+      ? { title: feeCustomTitle, onBack: closeFeeCustom, depth: 2 }
+      : { title: feeChoicesTitle, onBack: closeFeeChoices };
+  }
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
@@ -576,20 +591,32 @@ function TxConfirm() {
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
     renderRequestTitle,
-    pushedPage: feeChoicesMode
-      ? { title: feeChoicesTitle, onBack: closeFeeChoices }
-      : undefined,
+    pushedPage: feePushedPage,
   });
   const inPlaceDetails = useMemo(
     () =>
       signGuardDetails.details ??
       (feeChoicesMode ? (
-        <TxFeeChoices
-          isHighFeeReview={feeChoicesMode === 'highFee'}
-          onClose={closeFeeChoices}
+        <SignGuardPush
+          page={
+            <TxFeeChoices
+              isHighFeeReview={feeChoicesMode === 'highFee'}
+              onClose={closeFeeChoices}
+              onOpenCustom={openFeeCustom}
+            />
+          }
+          details={
+            isFeeCustomOpen ? <TxFeeCustom onSaved={closeFeeChoices} /> : null
+          }
         />
       ) : null),
-    [closeFeeChoices, feeChoicesMode, signGuardDetails.details],
+    [
+      closeFeeChoices,
+      feeChoicesMode,
+      isFeeCustomOpen,
+      openFeeCustom,
+      signGuardDetails.details,
+    ],
   );
 
   const handleOnClose = (extra?: { flag?: string }) => {
@@ -844,6 +871,8 @@ function TxConfirm() {
       <Page
         scrollEnabled
         scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
+        scrollFollowsKeyboard={!confirmSheetScrollProps}
         onClose={handleOnClose}
         safeAreaEnabled
         testID={SignatureConfirmTestIDs.TxConfirmPage}
@@ -874,6 +903,7 @@ function TxConfirm() {
           isFeeChoicesOpen={
             Boolean(feeChoicesMode) && !signGuardDetails.isDetailsOpen
           }
+          isFeeCustomOpen={isFeeCustomOpen}
           isHighFeeReview={feeChoicesMode === 'highFee'}
           onReviewHighFee={reviewHighFee}
           signGuard={signGuardDetails.footer}

@@ -50,8 +50,9 @@ export function useSignGuardDetails({
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
-  // Another page pushed in place of the request the same way (the network fee's choices), under its own title.
-  pushedPage?: { title: string; onBack: () => void };
+  // Another page pushed in place of the request the same way (the network fee's choices), under its own title; depth 2
+  // is a page pushed over that one (its custom fields).
+  pushedPage?: { title: string; onBack: () => void; depth?: number };
   // The request's own title in the header; the details put SignGuard's mark there instead. It gets the way to open the
   // details while there is a finding to open.
   renderRequestTitle?: (openDetails?: () => void) => ReactNode;
@@ -198,6 +199,12 @@ export function useSignGuardDetails({
     setHasHadFinding(true);
   }
   const pushedTitle = pushedPage?.title;
+  let titleDepth = 0;
+  if (isDetailsOpen) {
+    titleDepth = 1;
+  } else if (isPagePushed) {
+    titleDepth = pushedPage?.depth ?? 1;
+  }
   const headerProps = useMemo(() => {
     if (!isEnabled) {
       return undefined;
@@ -213,7 +220,7 @@ export function useSignGuardDetails({
     const title = renderRequestTitle
       ? () => (
           <SignGuardPushTitle
-            isDetailsOpen={isInPlace}
+            depth={titleDepth}
             request={renderRequestTitle(finding ? openDetails : undefined)}
             details={inPlaceTitle}
           />
@@ -245,6 +252,7 @@ export function useSignGuardDetails({
     isInPlace,
     isPagePushed,
     pushedTitle,
+    titleDepth,
     openDetails,
     goBackInPlace,
     navigation,

@@ -11,4 +11,5 @@ export const TX_FEE_ROW_PENDING_COPY = {
   highFeeDescription: 'Pick a lower fee, or try again later.',
   addAtLeast: (amount: string) => `Add at least ${amount}`,
   coversUpTo: (amount: string) => `Covers a network fee of up to ${amount}`,
+  setAsDefault: (network: string) => `Set as default on ${network}`,
 };

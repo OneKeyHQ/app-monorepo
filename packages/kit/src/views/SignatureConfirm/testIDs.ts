@@ -35,6 +35,8 @@ export const SignatureConfirmTestIDs = {
   TxFeeInfo: 'sig-confirm-fee-info',
   TxFeeSelectorTrigger: 'sig-confirm-fee-selector-trigger',
   TxFeeRowRetry: 'sig-confirm-fee-row-retry',
+  TxFeeCustomSave: 'sig-confirm-fee-custom-save',
+  TxFeeCustomDefault: 'sig-confirm-fee-custom-default',
 
   // -- Advanced settings --
   TxAdvancedSettings: 'sig-confirm-tx-advanced',

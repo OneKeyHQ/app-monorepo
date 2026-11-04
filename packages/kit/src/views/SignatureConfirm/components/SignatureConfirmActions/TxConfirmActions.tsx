@@ -6,6 +6,7 @@ import { isNil, isUndefined } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   Checkbox,
   Page,
   Stack,
@@ -31,6 +32,7 @@ import {
   useDecodedTxsAtom,
   useDecodedTxsInitAtom,
   useEffectiveFeePayerAtom,
+  useFeeCustomSaveAtom,
   useGasAccountUiStateAtom,
   useIsGasAccountSubmitResultUnknown,
   useMegafuelEligibleAtom,
@@ -165,6 +167,8 @@ type IProps = {
   // They were opened for an unusually high fee: a hold goes ahead with it (T3.10).
   isHighFeeReview?: boolean;
   onReviewHighFee?: () => void;
+  // The custom fee's fields are open over the choices: the button is their Save (T3.3).
+  isFeeCustomOpen?: boolean;
   signGuard?: ISignGuardFooterState;
   // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
   securityCheckRiskKey?: string;
@@ -213,6 +217,7 @@ function TxConfirmActions(props: IProps) {
     isFeeChoicesOpen,
     isHighFeeReview,
     onReviewHighFee,
+    isFeeCustomOpen,
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
@@ -228,6 +233,7 @@ function TxConfirmActions(props: IProps) {
   const [sendSelectedFeeInfo] = useSendSelectedFeeInfoAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendTxStatus] = useSendTxStatusAtom();
+  const [feeCustomSave] = useFeeCustomSaveAtom();
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
   const [megafuelEligible] = useMegafuelEligibleAtom();
@@ -1459,6 +1465,23 @@ function TxConfirmActions(props: IProps) {
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = () => {
+    if (isFeeChoicesOpen && isFeeCustomOpen) {
+      return feeCustomSave ? (
+        <YStack flexGrow={1} flexBasis={0}>
+          <Button
+            testID={SignatureConfirmTestIDs.TxFeeCustomSave}
+            variant="primary"
+            size="large"
+            h="$14"
+            py="$0"
+            disabled={feeCustomSave.isDisabled}
+            onPress={feeCustomSave.onSave}
+          >
+            {intl.formatMessage({ id: ETranslations.action_save })}
+          </Button>
+        </YStack>
+      ) : undefined;
+    }
     if (isFeeChoicesOpen) {
       // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.
       if (!isHighFeeReview || !isHighFee) {
