@@ -7,6 +7,7 @@ import {
   Page,
   Stack,
   Toast,
+  usePageNavigation,
   usePageUnMounted,
 } from '@onekeyhq/components';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
@@ -31,11 +32,13 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
+import { SignGuardFindingFooter } from '../SignatureConfirmPage/SignGuardFindingFooter';
 
 import type {
   ISecurityCheckConfirmation,
   ISecurityCheckStatus,
 } from '../SecurityCheckCard';
+import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
 
 type IProps = {
   accountId: string;
@@ -46,6 +49,7 @@ type IProps = {
   securityCheckStatus?: ISecurityCheckStatus;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
+  signGuard?: ISignGuardFooterState;
   sourceInfo?: IDappSourceInfo;
   walletInternalSign?: boolean;
   skipBackupCheck?: boolean;
@@ -63,6 +67,7 @@ function MessageConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     securityCheckStatus,
     isNewLayout,
+    signGuard,
     sourceInfo,
     walletInternalSign,
     skipBackupCheck,
@@ -319,8 +324,43 @@ function MessageConfirmActions(props: IProps) {
     }
   });
 
-  // A risk to accept keeps today's buttons for now.
-  const isGuardButton = Boolean(isNewLayout) && !showTakeRiskAlert;
+  // A risk to accept goes through SignGuard's own footer; without its finding the page keeps today's buttons.
+  const isGuardButton =
+    Boolean(isNewLayout) && (!showTakeRiskAlert || Boolean(signGuard));
+  const { pop } = usePageNavigation();
+
+  const renderGuardButton = () => {
+    if (signGuard && showTakeRiskAlert && !isLoading) {
+      return (
+        <SignGuardFindingFooter
+          finding={signGuard.finding}
+          isDetailsOpen={signGuard.isDetailsOpen}
+          hasLooked={signGuard.hasLooked}
+          isStatementTicked={signGuard.isStatementTicked}
+          isBlocked={false}
+          onOpenDetails={signGuard.onOpenDetails}
+          onConfirm={() => {
+            // The hold is the acceptance.
+            setSecurityCheckAccepted(true);
+            void handleSignMessage(pop);
+          }}
+          onReject={handleOnCancel}
+        />
+      );
+    }
+    return (
+      <SignGuardConfirmButton
+        label={intl.formatMessage({
+          id: ETranslations.dapp_connect_confirm,
+        })}
+        isChecking={isSecurityCheckPending}
+        isNothingFound={securityCheckStatus === 'success'}
+        isSending={isLoading}
+        isBlocked={false}
+        onConfirm={(close) => handleSignMessage(close)}
+      />
+    );
+  };
 
   return (
     <Page.Footer
@@ -337,20 +377,7 @@ function MessageConfirmActions(props: IProps) {
         }
         // ✕ in the header rejects when the button stands alone.
         onCancel={isGuardButton ? undefined : handleOnCancel}
-        confirmButton={
-          isGuardButton ? (
-            <SignGuardConfirmButton
-              label={intl.formatMessage({
-                id: ETranslations.dapp_connect_confirm,
-              })}
-              isChecking={isSecurityCheckPending}
-              isNothingFound={securityCheckStatus === 'success'}
-              isSending={isLoading}
-              isBlocked={false}
-              onConfirm={(close) => handleSignMessage(close)}
-            />
-          ) : undefined
-        }
+        confirmButton={isGuardButton ? renderGuardButton() : undefined}
         confirmButtonProps={
           isGuardButton
             ? undefined
@@ -364,7 +391,7 @@ function MessageConfirmActions(props: IProps) {
         }
       >
         <Stack gap="$3" flexShrink={1}>
-          {showTakeRiskAlert ? (
+          {showTakeRiskAlert && !isGuardButton ? (
             <Checkbox
               testID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
               label={intl.formatMessage({

@@ -53,6 +53,7 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
@@ -352,6 +353,10 @@ function MessageConfirm() {
       urlSecurityInfo,
     ],
   );
+  const signGuardDetails = useSignGuardDetails({
+    model: securityCheckModel,
+    isEnabled: Boolean(pageModel),
+  });
 
   const renderMessageConfirmContent = useCallback(() => {
     if (isMessageParserPending) {
@@ -360,6 +365,10 @@ function MessageConfirm() {
 
     if (!parsedMessage) {
       return null;
+    }
+
+    if (signGuardDetails.details) {
+      return signGuardDetails.details;
     }
 
     return (
@@ -371,13 +380,20 @@ function MessageConfirm() {
                 sourceInfo={sourceInfo}
                 origin={sourceInfo?.origin ?? ''}
                 urlSecurityInfo={urlSecurityInfo}
-                hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
+                // The new page has no card: the site line keeps the site's finding.
+                hideRiskStyle={
+                  pageModel
+                    ? false
+                    : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
+                }
               />
             ) : null}
-            <SecurityCheckCard
-              model={securityCheckModel}
-              onRetry={retryTransactionSecurityCheck}
-            />
+            {pageModel ? null : (
+              <SecurityCheckCard
+                model={securityCheckModel}
+                onRetry={retryTransactionSecurityCheck}
+              />
+            )}
           </>
         ) : null}
 
@@ -428,6 +444,7 @@ function MessageConfirm() {
     retryTransactionSecurityCheck,
     pageModel,
     messageContent,
+    signGuardDetails.details,
   ]);
 
   const handleOnClose = useCallback(
@@ -495,6 +512,7 @@ function MessageConfirm() {
                 id: ETranslations.sig_signature_request_label,
               })
         }
+        {...signGuardDetails.headerProps}
       />
       <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
         {renderMessageConfirmContent()}
@@ -507,6 +525,7 @@ function MessageConfirm() {
         securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
         securityCheckStatus={securityCheckModel.status}
         isNewLayout={Boolean(pageModel)}
+        signGuard={signGuardDetails.footer}
         sourceInfo={sourceInfo}
         walletInternalSign={walletInternalSign}
         skipBackupCheck={skipBackupCheck}

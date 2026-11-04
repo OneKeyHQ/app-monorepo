@@ -162,6 +162,9 @@ jest.mock('../CustomHexDataAlert', () => ({
   showCustomHexDataAlert: jest.fn(),
 }));
 jest.mock('../TxFee', () => ({ __esModule: true, default: () => null }));
+jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
+  SignGuardFindingFooter: () => null,
+}));
 
 const beforeBroadcastAction: IPrimeInfiniBeforeBroadcastAction = {
   type: 'primeInfiniPayment',

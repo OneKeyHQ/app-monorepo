@@ -94,12 +94,14 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
+import { SignGuardFindingFooter } from '../SignatureConfirmPage/SignGuardFindingFooter';
 import TxFeeInfo from '../TxFee';
 
 import type {
   ISecurityCheckConfirmation,
   ISecurityCheckStatus,
 } from '../SecurityCheckCard';
+import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
@@ -139,6 +141,7 @@ type IProps = {
   securityCheckStatus?: ISecurityCheckStatus;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
+  signGuard?: ISignGuardFooterState;
 };
 
 type IGasAccountActionDetails = Omit<
@@ -173,6 +176,7 @@ function TxConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     securityCheckStatus,
     isNewLayout,
+    signGuard,
   } = props;
   const intl = useIntl();
   const isSubmitted = useRef(false);
@@ -1174,12 +1178,9 @@ function TxConfirmActions(props: IProps) {
     [txFeeInfoInit, decodedTxsInit, isBuildingDecodedTxs],
   );
 
-  const isSubmitDisabled = useMemo(() => {
+  // Reasons the request can't be sent other than the check itself and a risk to accept.
+  const isSubmitBlocked = useMemo(() => {
     if (!txFeeInfoInit || !decodedTxsInit) return true;
-
-    if (isSecurityCheckPending) return true;
-
-    if (showTakeRiskAlert && !continueOperate) return true;
 
     if (sendTxStatus.isSubmitting) return true;
     // A result-unknown Gas Account send may already be on chain: never allow
@@ -1207,9 +1208,6 @@ function TxConfirmActions(props: IProps) {
   }, [
     txFeeInfoInit,
     decodedTxsInit,
-    isSecurityCheckPending,
-    showTakeRiskAlert,
-    continueOperate,
     sendTxStatus.isSubmitting,
     gasAccountSubmitResultUnknown,
     sendTxStatus.isInsufficientNativeBalance,
@@ -1224,6 +1222,10 @@ function TxConfirmActions(props: IProps) {
     customRpcStatus?.isCustomRpcUnavailable,
     customRpcStatus?.useDefaultRpcOnce,
   ]);
+  const isSubmitDisabled =
+    isSubmitBlocked ||
+    isSecurityCheckPending ||
+    (showTakeRiskAlert && !continueOperate);
 
   const unsignedTxsRef = useRef(unsignedTxs);
   unsignedTxsRef.current = unsignedTxs;
@@ -1288,8 +1290,44 @@ function TxConfirmActions(props: IProps) {
   ]);
 
   // A risk to accept, a queue to step through and a review-only page keep today's buttons for now.
+  // A risk to accept goes through SignGuard's own footer; without its finding, or for a queue or a review-only page, the
+  // page keeps today's buttons.
   const isGuardButton =
-    Boolean(isNewLayout) && !showTakeRiskAlert && !isQueueMode && !readOnly;
+    Boolean(isNewLayout) &&
+    !isQueueMode &&
+    !readOnly &&
+    (!showTakeRiskAlert || Boolean(signGuard));
+
+  const renderGuardButton = () => {
+    if (signGuard && showTakeRiskAlert && !sendTxStatus.isSubmitting) {
+      return (
+        <SignGuardFindingFooter
+          finding={signGuard.finding}
+          isDetailsOpen={signGuard.isDetailsOpen}
+          hasLooked={signGuard.hasLooked}
+          isStatementTicked={signGuard.isStatementTicked}
+          isBlocked={isSubmitBlocked}
+          onOpenDetails={signGuard.onOpenDetails}
+          onConfirm={() => {
+            // The hold is the acceptance.
+            setSecurityCheckAccepted(true);
+            void handleOnConfirm();
+          }}
+          onReject={handleOnCancel}
+        />
+      );
+    }
+    return (
+      <SignGuardConfirmButton
+        label={confirmText}
+        isChecking={isSecurityCheckPending || isConfirmInitializing}
+        isNothingFound={securityCheckStatus === 'success'}
+        isSending={Boolean(sendTxStatus.isSubmitting)}
+        isBlocked={isSubmitBlocked}
+        onConfirm={handleOnConfirm}
+      />
+    );
+  };
 
   return (
     <Page.Footer
@@ -1302,18 +1340,7 @@ function TxConfirmActions(props: IProps) {
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
         // signing again).
-        confirmButton={
-          isGuardButton ? (
-            <SignGuardConfirmButton
-              label={confirmText}
-              isChecking={isSecurityCheckPending || isConfirmInitializing}
-              isNothingFound={securityCheckStatus === 'success'}
-              isSending={Boolean(sendTxStatus.isSubmitting)}
-              isBlocked={isSubmitDisabled}
-              onConfirm={handleOnConfirm}
-            />
-          ) : undefined
-        }
+        confirmButton={isGuardButton ? renderGuardButton() : undefined}
         confirmButtonProps={
           readOnly || isGuardButton
             ? undefined
@@ -1370,7 +1397,7 @@ function TxConfirmActions(props: IProps) {
           />
           {/* The checkbox only gates the confirm action, which readOnly
               removes entirely. */}
-          {showTakeRiskAlert && !readOnly ? (
+          {showTakeRiskAlert && !readOnly && !isGuardButton ? (
             <Checkbox
               testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
               label={intl.formatMessage({

@@ -18,6 +18,7 @@ export const SignatureConfirmTestIDs = {
   MessageConfirmFooter: 'sig-confirm-msg-footer',
   MessageConfirmActions: 'sig-confirm-msg-actions',
   MessageConfirmRiskCheckbox: 'sig-confirm-msg-risk-checkbox',
+  SignGuardStatementCheckbox: 'sig-confirm-signguard-statement-checkbox',
   MessageConfirmReferralCheckbox: 'sig-confirm-msg-referral-checkbox',
 
   // -- BatchTxConfirm page --

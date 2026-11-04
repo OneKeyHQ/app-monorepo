@@ -13,6 +13,7 @@ import {
   FooterActions,
   FooterCancelButton,
   FooterConfirmButton,
+  usePageNavigation,
 } from './PageFooterActions';
 import { PageHeader } from './PageHeader';
 import { PageLifeCycle } from './PageLifeCycle';
@@ -117,5 +118,6 @@ export const Page = withStaticProperties(PageProvider, {
 });
 
 export * from './hooks';
+export { usePageNavigation };
 
 export * from './iPadModalPageContext';

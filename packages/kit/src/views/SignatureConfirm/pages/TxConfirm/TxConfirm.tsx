@@ -75,6 +75,7 @@ import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../components/SignatureConfirmPage';
+import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
@@ -506,6 +507,10 @@ function TxConfirm() {
       urlSecurityInfo,
     ],
   );
+  const signGuardDetails = useSignGuardDetails({
+    model: securityCheckModel,
+    isEnabled: Boolean(pageModel),
+  });
 
   const handleOnClose = (extra?: { flag?: string }) => {
     if (extra?.flag !== EDAppModalPageStatus.Confirmed) {
@@ -581,6 +586,10 @@ function TxConfirm() {
       return <SignatureConfirmLoading />;
     }
 
+    if (signGuardDetails.details) {
+      return signGuardDetails.details;
+    }
+
     return (
       <YStack gap="$5">
         <TxConfirmAlert
@@ -594,13 +603,18 @@ function TxConfirm() {
             sourceInfo={sourceInfo}
             origin={sourceInfo.origin}
             urlSecurityInfo={urlSecurityInfo}
-            hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
+            // The new page has no card: the site line keeps the site's finding.
+            hideRiskStyle={
+              pageModel ? false : shouldHideDAppSiteRiskStyle(urlSecurityInfo)
+            }
           />
         ) : null}
-        <SecurityCheckCard
-          model={securityCheckModel}
-          onRetry={retryTransactionSecurityCheck}
-        />
+        {pageModel ? null : (
+          <SecurityCheckCard
+            model={securityCheckModel}
+            onRetry={retryTransactionSecurityCheck}
+          />
+        )}
         {pageModel ? (
           <SignatureConfirmPageBody
             model={pageModel}
@@ -669,6 +683,7 @@ function TxConfirm() {
     pageModel,
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
+    signGuardDetails.details,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -723,6 +738,7 @@ function TxConfirm() {
         title={pageTitle}
         headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
         unstable_headerRightItems={undefined}
+        {...signGuardDetails.headerProps}
       />
       <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
         {renderTxQueueController()}
@@ -736,6 +752,7 @@ function TxConfirm() {
         securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
         securityCheckStatus={securityCheckModel.status}
         isNewLayout={Boolean(pageModel)}
+        signGuard={signGuardDetails.footer}
       />
     </Page>
   );
