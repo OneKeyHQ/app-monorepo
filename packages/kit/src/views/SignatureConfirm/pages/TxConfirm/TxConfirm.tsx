@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
@@ -95,6 +95,7 @@ import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
 import TaskQueueController from '../../components/TaskQueueController/TaskQueueController';
 import TxFeeInfo from '../../components/TxFee';
+import { TxFeeChoices } from '../../components/TxFee/TxFeeChoices';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
@@ -559,6 +560,15 @@ function TxConfirm() {
     ),
     [pageTitle, siteHost, siteState],
   );
+  // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
+  // a hold to go ahead anyway (T3.10).
+  const [feeChoicesMode, setFeeChoicesMode] = useState<'pick' | 'highFee'>();
+  const openFeeChoices = useCallback(() => setFeeChoicesMode('pick'), []);
+  const reviewHighFee = useCallback(() => setFeeChoicesMode('highFee'), []);
+  const closeFeeChoices = useCallback(() => setFeeChoicesMode(undefined), []);
+  const feeChoicesTitle = intl.formatMessage({
+    id: ETranslations.swap_history_detail_network_fee,
+  });
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
     isEnabled: Boolean(pageModel),
@@ -566,7 +576,21 @@ function TxConfirm() {
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
     renderRequestTitle,
+    pushedPage: feeChoicesMode
+      ? { title: feeChoicesTitle, onBack: closeFeeChoices }
+      : undefined,
   });
+  const inPlaceDetails = useMemo(
+    () =>
+      signGuardDetails.details ??
+      (feeChoicesMode ? (
+        <TxFeeChoices
+          isHighFeeReview={feeChoicesMode === 'highFee'}
+          onClose={closeFeeChoices}
+        />
+      ) : null),
+    [closeFeeChoices, feeChoicesMode, signGuardDetails.details],
+  );
 
   const handleOnClose = (extra?: { flag?: string }) => {
     if (extra?.flag !== EDAppModalPageStatus.Confirmed) {
@@ -695,6 +719,7 @@ function TxConfirm() {
                 feeInfoEditable={route.params.feeInfoEditable}
                 transferPayload={transferPayload}
                 gasAccountScenario={gasAccountScenario}
+                onOpenChoices={openFeeChoices}
               />
             )}
           />
@@ -735,7 +760,7 @@ function TxConfirm() {
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.
     return isNewLayoutPage ? (
-      <SignGuardPush page={content} details={signGuardDetails.details} />
+      <SignGuardPush page={content} details={inPlaceDetails} />
     ) : (
       content
     );
@@ -763,7 +788,8 @@ function TxConfirm() {
     pageModel,
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
-    signGuardDetails.details,
+    inPlaceDetails,
+    openFeeChoices,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -845,6 +871,11 @@ function TxConfirm() {
           }
           securityCheckStatus={securityCheckModel.status}
           isNewLayout={isNewLayoutPage}
+          isFeeChoicesOpen={
+            Boolean(feeChoicesMode) && !signGuardDetails.isDetailsOpen
+          }
+          isHighFeeReview={feeChoicesMode === 'highFee'}
+          onReviewHighFee={reviewHighFee}
           signGuard={signGuardDetails.footer}
           securityCheckRiskKey={securityCheckModel.riskKey}
           isSignGuardPastLimit={isSignGuardPastLimit}

@@ -5,6 +5,10 @@ export const TX_FEE_ROW_PENDING_COPY = {
   couldNotEstimate: 'Couldn’t estimate the fee',
   unavailable: 'Network fee unavailable',
   updating: 'Updating network fee',
+  unusuallyHigh: 'Unusually high',
+  highFee: 'High network fee',
+  highFeeTitle: 'Unusually high network fee',
+  highFeeDescription: 'Pick a lower fee, or try again later.',
   addAtLeast: (amount: string) => `Add at least ${amount}`,
   coversUpTo: (amount: string) => `Covers a network fee of up to ${amount}`,
 };

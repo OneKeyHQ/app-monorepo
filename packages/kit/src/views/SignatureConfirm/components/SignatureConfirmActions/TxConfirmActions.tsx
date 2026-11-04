@@ -10,6 +10,7 @@ import {
   Page,
   Stack,
   Toast,
+  YStack,
   rootNavigationRef,
   usePageUnMounted,
   useSafeAreaInsets,
@@ -98,6 +99,8 @@ import { useConfirmSheetFooterBottom } from '../ConfirmSheet/ConfirmSheetHeight'
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
+  GoAheadButton,
+  LookButton,
   SIGN_GUARD_FINDING_SURFACE,
   SignGuardFindingFooter,
 } from '../SignatureConfirmPage/SignGuardFindingFooter';
@@ -122,6 +125,9 @@ function muteHandledErrorToast(error: unknown) {
     e.autoToast = false;
   }
 }
+
+// Going ahead with an unusually high fee takes a hold, as a warning does (T3.10).
+const HIGH_FEE_HOLD_MS = 1000;
 
 type IProps = {
   accountId: string;
@@ -154,6 +160,11 @@ type IProps = {
   securityCheckStatus?: ISecurityCheckStatus;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
+  // The network fee's choices are open in place: the page has no button until a pick brings the request back (T3.2).
+  isFeeChoicesOpen?: boolean;
+  // They were opened for an unusually high fee: a hold goes ahead with it (T3.10).
+  isHighFeeReview?: boolean;
+  onReviewHighFee?: () => void;
   signGuard?: ISignGuardFooterState;
   // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
   securityCheckRiskKey?: string;
@@ -199,12 +210,17 @@ function TxConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     securityCheckStatus,
     isNewLayout,
+    isFeeChoicesOpen,
+    isHighFeeReview,
+    onReviewHighFee,
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
   } = props;
   const intl = useIntl();
   const isSubmitted = useRef(false);
+  // The unusually high fee held past on the new page: the check at the tap doesn't ask again about that same fee.
+  const feeOverflowAcceptedRef = useRef<string | undefined>(undefined);
   const isExitHandledRef = useRef(false);
 
   const navigation =
@@ -632,18 +648,24 @@ function TxConfirmActions(props: IProps) {
     if (gasAccountSubmitIdRef.current !== submitId) return;
     try {
       // fee info pre-check
+      const acceptedFeeOverflowKey = feeOverflowAcceptedRef.current;
+      feeOverflowAcceptedRef.current = undefined;
       if (
         sendSelectedFeeInfo &&
         gasAccountUiState.selectedPayer !== 'gasAccount'
       ) {
-        const isFeeInfoOverflow = await checkFeeInfoIsOverflow({
-          accountId,
-          networkId,
-          feeAmount: sendSelectedFeeInfo.feeInfos?.[0]?.totalNative,
-          feeSymbol:
-            sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol,
-          encodedTx: newUnsignedTxs[0].encodedTx,
-        });
+        const feeAmount = sendSelectedFeeInfo.feeInfos?.[0]?.totalNative;
+        const feeSymbol =
+          sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol;
+        const isFeeInfoOverflow =
+          acceptedFeeOverflowKey !== `${feeAmount} ${feeSymbol}` &&
+          (await checkFeeInfoIsOverflow({
+            accountId,
+            networkId,
+            feeAmount,
+            feeSymbol,
+            encodedTx: newUnsignedTxs[0].encodedTx,
+          }));
 
         if (isFeeInfoOverflow) {
           const isConfirmed = await showFeeInfoOverflowConfirm();
@@ -1415,10 +1437,19 @@ function TxConfirmActions(props: IProps) {
   const isFindingShown = Boolean(
     signGuard && !isGuardSending && !isIncompleteDone,
   );
+  // An unusually high fee, once SignGuard has spoken, takes the button the way a warning does (T3.9).
+  const isHighFee =
+    Boolean(isNewLayout && sendTxStatus.isFeeOverflow) &&
+    !isFindingShown &&
+    !isSubmitBlocked &&
+    !isGuardSending &&
+    (!isSecurityCheckPending || Boolean(isSignGuardPastLimit));
   // A finding takes over whatever button was on screen, and eases from its surface.
   let guardSurface: ISignGuardSurface = 'waiting';
   if (isFindingShown && signGuard) {
     guardSurface = SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
+  } else if (isHighFee) {
+    guardSurface = 'caution';
   } else if (
     isGuardSending ||
     isSignGuardPastLimit ||
@@ -1428,6 +1459,25 @@ function TxConfirmActions(props: IProps) {
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = () => {
+    if (isFeeChoicesOpen) {
+      // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.
+      if (!isHighFeeReview || !isHighFee) {
+        return undefined;
+      }
+      return (
+        <YStack flexGrow={1} flexBasis={0}>
+          <GoAheadButton
+            tone="caution"
+            icon="GasSolid"
+            holdMs={HIGH_FEE_HOLD_MS}
+            onHeld={() => {
+              feeOverflowAcceptedRef.current = sendTxStatus.feeOverflowKey;
+              void handleOnConfirm();
+            }}
+          />
+        </YStack>
+      );
+    }
     if (isFindingShown && signGuard) {
       return (
         <SignGuardFindingFooter
@@ -1448,6 +1498,19 @@ function TxConfirmActions(props: IProps) {
           }}
           onReject={handleOnCancel}
         />
+      );
+    }
+    if (isHighFee) {
+      return (
+        <YStack flexGrow={1} flexBasis={0}>
+          <LookButton
+            title={TX_FEE_ROW_PENDING_COPY.highFee}
+            icon="GasSolid"
+            enteredFrom={previousGuardSurface}
+            isGuarded={false}
+            onPress={() => onReviewHighFee?.()}
+          />
+        </YStack>
       );
     }
     return (

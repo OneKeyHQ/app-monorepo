@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import Animated from 'react-native-reanimated';
 
 import { Icon, Page, SizableText, XStack, YStack } from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -59,14 +60,16 @@ const LOOK_BUTTON = {
 
 // Going ahead past a finding: on a phone a hold; with a mouse and a keyboard click, wait, click (a malicious site's wait
 // starts once the statement is ticked).
-function GoAheadButton({
+export function GoAheadButton({
   tone,
+  icon,
   holdMs,
   disabled,
   startsOnItsOwn,
   onHeld,
 }: {
   tone: 'caution' | 'critical' | 'neutral';
+  icon?: IKeyOfIcons;
   holdMs: number;
   disabled?: boolean;
   startsOnItsOwn?: boolean;
@@ -76,6 +79,7 @@ function GoAheadButton({
     return (
       <SignGuardHoldButton
         tone={tone}
+        icon={icon}
         holdMs={holdMs}
         disabled={disabled}
         onHeld={onHeld}
@@ -85,6 +89,7 @@ function GoAheadButton({
   return (
     <SignGuardClickGate
       tone={tone}
+      icon={icon}
       holdMs={holdMs}
       disabled={disabled}
       startsOnItsOwn={startsOnItsOwn}
@@ -95,15 +100,18 @@ function GoAheadButton({
 
 // Before a look, a warning's button names the finding and opens it; it never confirms. It takes the confirm button's
 // slot: its surface eases from that button's and the finding rolls in with its shield.
-function LookButton({
+export function LookButton({
   title,
   look = 'caution',
+  icon,
   enteredFrom,
   isGuarded,
   onPress,
 }: {
   title: string;
   look?: keyof typeof LOOK_BUTTON;
+  // In place of the look's shield, when what is looked at is not SignGuard's (an unusually high fee).
+  icon?: IKeyOfIcons;
   enteredFrom: ISignGuardSurface;
   isGuarded: boolean;
   onPress: () => void;
@@ -140,7 +148,7 @@ function LookButton({
           words={{
             text: title,
             color: '$text',
-            icon: style.icon,
+            icon: icon ?? style.icon,
             iconColor: style.iconColor,
             isIconArriving: true,
             trailingIcon: 'ChevronRightSmallOutline',

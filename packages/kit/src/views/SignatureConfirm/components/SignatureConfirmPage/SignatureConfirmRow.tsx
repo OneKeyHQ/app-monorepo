@@ -7,7 +7,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
 
 // A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
 // in ⇕ when it opens choices (the network fee).
@@ -84,12 +84,14 @@ export function SignatureConfirmSkeletonRow({
 // The whole card opens what fixes it (›), or it carries its own action.
 export function SignatureConfirmRowNote({
   icon,
+  iconColor = '$iconCritical',
   title,
   description,
   action,
   onPress,
 }: {
   icon: IKeyOfIcons;
+  iconColor?: IIconProps['color'];
   title: string;
   description?: string;
   action?: ReactNode;
@@ -115,7 +117,7 @@ export function SignatureConfirmRowNote({
           }
         : null)}
     >
-      <Icon name={icon} size="$5" color="$iconCritical" />
+      <Icon name={icon} size="$5" color={iconColor} />
       <YStack flex={1} minWidth={0} gap="$1">
         <SizableText size="$bodyMdMedium">{title}</SizableText>
         {description ? (

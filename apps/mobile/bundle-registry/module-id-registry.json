@@ -26553,6 +26553,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SwapInfo/SwapInfo.tsx": 8818,
     "packages/kit/src/views/SignatureConfirm/components/SwapInfo/index.tsx": 20,
     "packages/kit/src/views/SignatureConfirm/components/TaskQueueController/TaskQueueController.tsx": 10401,
+    "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeChoices.tsx": 3027,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeEditor.tsx": 7568,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeInfo.tsx": 9062,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeSelectorTrigger.tsx": 13616,

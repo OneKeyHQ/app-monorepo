@@ -84,10 +84,12 @@ const TICKS = [0.25, 0.5, 0.75];
 function Words({
   tone,
   text,
+  icon,
   onFill,
 }: {
   tone: ITone;
   text: string;
+  icon?: IKeyOfIcons;
   onFill?: boolean;
 }) {
   const look = LOOK[tone];
@@ -98,7 +100,7 @@ function Words({
         words={{
           text,
           color: onFill ? look.fillColor : look.color,
-          icon: look.icon,
+          icon: icon ?? look.icon,
           iconColor: onFill ? look.fillIconColor : look.iconColor,
         }}
       />
@@ -110,11 +112,14 @@ function Words({
 // slide off the button lets go.
 export function SignGuardHoldButton({
   tone,
+  icon,
   holdMs,
   disabled,
   onHeld,
 }: {
   tone: ITone;
+  // In place of the tone's shield, when what is held past is not SignGuard's (an unusually high fee).
+  icon?: IKeyOfIcons;
   holdMs: number;
   disabled?: boolean;
   onHeld: () => void;
@@ -230,7 +235,7 @@ export function SignGuardHoldButton({
           opacity={disabled ? 0.5 : 1}
           onLayout={handleLayout}
         >
-          <Words tone={tone} text={text} />
+          <Words tone={tone} text={text} icon={icon} />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (
             <Animated.View
@@ -256,7 +261,7 @@ export function SignGuardHoldButton({
                 bg={look.fill}
               />
               <Animated.View style={fillWordsStyle}>
-                <Words tone={tone} text={text} onFill />
+                <Words tone={tone} text={text} icon={icon} onFill />
               </Animated.View>
             </Animated.View>
           ) : null}

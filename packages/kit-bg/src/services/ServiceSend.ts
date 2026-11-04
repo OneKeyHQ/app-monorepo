@@ -118,6 +118,7 @@ import type {
   IBuildUnsignedTxParams,
   INativeAmountInfo,
   IPreCheckFeeInfoParams,
+  IPreCheckFeeInfoVerdict,
   ISignTransactionParamsBase,
   ISignTransactionPrefetchedCredentials,
   ITokenApproveInfo,
@@ -758,11 +759,19 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   public async preCheckIsFeeInfoOverflow(params: IPreCheckFeeInfoParams) {
+    // A check that didn't finish shows the fee alert by default.
+    return (await this.preCheckFeeInfoVerdict(params)) !== 'normal';
+  }
+
+  @backgroundMethod()
+  public async preCheckFeeInfoVerdict(
+    params: IPreCheckFeeInfoParams,
+  ): Promise<IPreCheckFeeInfoVerdict> {
     const devSettings =
       await this.backgroundApi.serviceDevSetting.getDevSetting();
 
     if (devSettings.enabled && devSettings.settings?.enableMockHighTxFee) {
-      return true;
+      return 'overflow';
     }
 
     if (
@@ -781,12 +790,12 @@ class ServiceSend extends ServiceBase {
         });
         // Checked locally until the backend pre-send check supports privacy chains; a mismatched fee or one at least
         // as large as the payment needs review, unless the protocol sets it.
-        return (
-          !fee.shiftedBy(-tx.decimals).eq(params.feeAmount) ||
+        return !fee.shiftedBy(-tx.decimals).eq(params.feeAmount) ||
           (!localWallet?.feeSetByProtocol && fee.gte(tx.amount))
-        );
+          ? 'overflow'
+          : 'normal';
       } catch {
-        return true;
+        return 'unknown';
       }
     }
 
@@ -797,13 +806,13 @@ class ServiceSend extends ServiceBase {
         });
       // custom network will skip pre-check
       if (isCustomNetwork) {
-        return false;
+        return 'normal';
       }
       const isLightningNetwork = networkUtils.isLightningNetworkByNetworkId(
         params.networkId,
       );
       if (isLightningNetwork) {
-        return false;
+        return 'normal';
       }
       const client = await this.getClient(EServiceEndpointEnum.Wallet);
       const resp = await client.post<{
@@ -815,10 +824,9 @@ class ServiceSend extends ServiceBase {
         headers: await this.getOneKeyIdAuthHeaders(),
       });
 
-      return !resp.data.data.success;
+      return resp.data.data.success ? 'normal' : 'overflow';
     } catch {
-      // pre-check failed, return true to show fee info alert by default
-      return true;
+      return 'unknown';
     }
   }
 

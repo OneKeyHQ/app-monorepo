@@ -105,12 +105,15 @@ const FILL_STYLE: ViewStyle = {
 // malicious site's fill starts by itself once the statement is ticked (`startsOnItsOwn`), and then one click confirms.
 export function SignGuardClickGate({
   tone,
+  icon,
   holdMs,
   disabled,
   startsOnItsOwn,
   onHeld,
 }: {
   tone: ITone;
+  // In place of the tone's shield, when what is gone past is not SignGuard's (an unusually high fee).
+  icon?: IKeyOfIcons;
   holdMs: number;
   // Not available yet, yet still reached with Tab.
   disabled?: boolean;
@@ -219,7 +222,7 @@ export function SignGuardClickGate({
           words={{
             text,
             color: look.color,
-            icon: look.icon,
+            icon: icon ?? look.icon,
             iconColor: look.iconColor,
           }}
         />

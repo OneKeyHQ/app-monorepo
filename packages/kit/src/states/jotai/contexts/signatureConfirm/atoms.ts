@@ -131,6 +131,9 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     maxFeeNative?: string;
     // Why a fee that was to be sponsored is paid after all (the new confirm page says it under the fee).
     sponsorFallbackReason?: string;
+    // The new confirm page checks the fee before the tap: whether it is unusually high, and for which fee it said so.
+    isFeeOverflow?: boolean;
+    feeOverflowKey?: string;
   }>({
     isInsufficientNativeBalance: false,
     isInsufficientTokenBalance: false,
@@ -141,6 +144,29 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isSendNativeTokenOnly: false,
     fillUpNativeBalance: '0',
   });
+
+// The network fee's choices on the new confirm page, published by the fee row (which estimates them) for the page that
+// lists them in place.
+export type ITxFeeChoice = {
+  key: string;
+  label: string;
+  isSelected: boolean;
+  // Opens the custom fields rather than picking.
+  isCustom?: boolean;
+  totalNative?: string;
+  totalFiat?: string;
+};
+
+export type ITxFeeChoices = {
+  choices: ITxFeeChoice[];
+  nativeSymbol: string;
+  onPick: (key: string) => void;
+  onCustom: () => void;
+};
+
+export const { atom: feeChoicesAtom, use: useFeeChoicesAtom } = contextAtom<
+  ITxFeeChoices | undefined
+>(undefined);
 
 export const { atom: preCheckTxStatusAtom, use: usePreCheckTxStatusAtom } =
   contextAtom<{

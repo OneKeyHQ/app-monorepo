@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { overlayStore } from '@onekeyfe/react-native-native-overlay';
@@ -8,6 +8,7 @@ import {
   Haptics,
   NavBackButton,
   NavCloseButton,
+  SizableText,
   glassBarItem,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
@@ -45,9 +46,12 @@ export function useSignGuardDetails({
   allowance,
   origin,
   renderRequestTitle,
+  pushedPage,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
+  // Another page pushed in place of the request the same way (the network fee's choices), under its own title.
+  pushedPage?: { title: string; onBack: () => void };
   // The request's own title in the header; the details put SignGuard's mark there instead. It gets the way to open the
   // details while there is a finding to open.
   renderRequestTitle?: (openDetails?: () => void) => ReactNode;
@@ -120,15 +124,23 @@ export function useSignGuardDetails({
   }, []);
   const closeDetails = useCallback(() => setIsOpen(false), []);
   const isDetailsOpen = Boolean(finding) && isOpen;
+  // SignGuard's details come first; a pushed page shows when they are closed.
+  const isPagePushed = Boolean(pushedPage) && !isDetailsOpen;
+  const isInPlace = isDetailsOpen || isPagePushed;
+  const pushedBackRef = useRef(pushedPage?.onBack);
+  pushedBackRef.current = pushedPage?.onBack;
+  const goBackInPlace = useCallback(() => {
+    if (isDetailsOpen) {
+      closeDetails();
+    } else {
+      pushedBackRef.current?.();
+    }
+  }, [closeDetails, isDetailsOpen]);
 
   // With a keyboard, Esc on the details goes back to the request, as ‹ does; on the request it closes and rejects, as the
   // modal already does. A dialog or menu over the details takes Esc first.
   useEffect(() => {
-    if (
-      platformEnv.isNative ||
-      !isDetailsOpen ||
-      typeof document === 'undefined'
-    ) {
+    if (platformEnv.isNative || !isInPlace || typeof document === 'undefined') {
       return undefined;
     }
     const handleKey = (event: KeyboardEvent) => {
@@ -142,7 +154,7 @@ export function useSignGuardDetails({
       // Kept from the modal, whose own Esc would close the request.
       event.stopPropagation();
       if (event.type === 'keyup') {
-        closeDetails();
+        goBackInPlace();
       }
     };
     // On the document, ahead of the modal's own listener on the window: the window's listeners lose their capture flag
@@ -153,7 +165,7 @@ export function useSignGuardDetails({
       document.removeEventListener('keydown', handleKey, true);
       document.removeEventListener('keyup', handleKey, true);
     };
-  }, [closeDetails, isDetailsOpen]);
+  }, [goBackInPlace, isInPlace]);
 
   // With a mouse and a keyboard, the details keep a malicious site's way ahead after the statement.
   const [goAheadSlot, setGoAheadSlot] = useState<TamaguiElement | null>(null);
@@ -182,21 +194,28 @@ export function useSignGuardDetails({
   // Header options stay set once given, so once a request has had a finding it always states its title and left button:
   // the close button comes back explicitly when the details close, or when the finding goes away (a check run again).
   const [hasHadFinding, setHasHadFinding] = useState(false);
-  if (finding && !hasHadFinding) {
+  if ((finding || pushedPage) && !hasHadFinding) {
     setHasHadFinding(true);
   }
+  const pushedTitle = pushedPage?.title;
   const headerProps = useMemo(() => {
     if (!isEnabled) {
       return undefined;
     }
     const mark = <SignGuardIcon width={119} height={20} />;
+    const inPlaceTitle =
+      isPagePushed && pushedTitle ? (
+        <SizableText size="$headingLg">{pushedTitle}</SizableText>
+      ) : (
+        mark
+      );
     // The title is always the same switch, so the site's shield and the change to SignGuard's mark both animate.
     const title = renderRequestTitle
       ? () => (
           <SignGuardPushTitle
-            isDetailsOpen={isDetailsOpen}
+            isDetailsOpen={isInPlace}
             request={renderRequestTitle(finding ? openDetails : undefined)}
-            details={mark}
+            details={inPlaceTitle}
           />
         )
       : undefined;
@@ -205,14 +224,14 @@ export function useSignGuardDetails({
     if (!finding && !hasHadFinding) {
       return title ? { headerTitle: title, ...titleAlign } : undefined;
     }
-    const button = isDetailsOpen ? (
-      <NavBackButton onPress={closeDetails} />
+    const button = isInPlace ? (
+      <NavBackButton onPress={goBackInPlace} />
     ) : (
       <NavCloseButton onPress={() => navigation.goBack()} />
     );
     return {
       ...titleAlign,
-      headerTitle: title ?? (isDetailsOpen ? () => mark : undefined),
+      headerTitle: title ?? (isInPlace ? () => inPlaceTitle : undefined),
       // iOS 26 draws a modal's left button from its own items, not headerLeft.
       ...(platformEnv.isNativeIOS26Plus
         ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
@@ -223,9 +242,11 @@ export function useSignGuardDetails({
     renderRequestTitle,
     finding,
     hasHadFinding,
-    isDetailsOpen,
+    isInPlace,
+    isPagePushed,
+    pushedTitle,
     openDetails,
-    closeDetails,
+    goBackInPlace,
     navigation,
   ]);
   let details = null;

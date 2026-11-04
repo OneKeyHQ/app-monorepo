@@ -21,6 +21,7 @@ import { ContextJotaiActionsBase } from '../../utils/ContextJotaiActionsBase';
 
 import {
   type ICustomRpcStatusAtomValue,
+  type ITxFeeChoices,
   contextAtomMethod,
   customFeeAtom,
   customRpcStatusAtom,
@@ -35,6 +36,7 @@ import {
   defaultTronResourceRentalInfo,
   effectiveFeePayerAtom,
   extraFeeInfoAtom,
+  feeChoicesAtom,
   gasAccountSubmitResultUnknownAtom,
   gasAccountTemporarilyDisabledAtom,
   gasAccountUiStateAtom,
@@ -198,12 +200,20 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         maxFeeNative?: string;
         isBaseOnEstimateMaxFee?: boolean;
         sponsorFallbackReason?: string;
+        isFeeOverflow?: boolean;
+        feeOverflowKey?: string;
       },
     ) => {
       set(sendTxStatusAtom(), {
         ...get(sendTxStatusAtom()),
         ...status,
       });
+    },
+  );
+
+  updateFeeChoices = contextAtomMethod(
+    (_, set, feeChoices: ITxFeeChoices | undefined) => {
+      set(feeChoicesAtom(), feeChoices);
     },
   );
 
@@ -451,6 +461,7 @@ export function useSignatureConfirmActions() {
   const updateNativeTokenInfo = actions.updateNativeTokenInfo.use();
   const updateIsSinglePreset = actions.updateIsSinglePreset.use();
   const updatePreCheckTxStatus = actions.updatePreCheckTxStatus.use();
+  const updateFeeChoices = actions.updateFeeChoices.use();
   const updateTokenApproveInfo = actions.updateTokenApproveInfo.use();
   const updateTxAdvancedSettings = actions.updateTxAdvancedSettings.use();
   const updateDecodedTxs = actions.updateDecodedTxs.use();
@@ -493,6 +504,7 @@ export function useSignatureConfirmActions() {
     updateNativeTokenInfo,
     updateIsSinglePreset,
     updatePreCheckTxStatus,
+    updateFeeChoices,
     updateTokenApproveInfo,
     updateTxAdvancedSettings,
     updateDecodedTxs,

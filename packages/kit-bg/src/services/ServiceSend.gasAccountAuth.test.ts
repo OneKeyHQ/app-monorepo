@@ -176,3 +176,44 @@ describe('ServiceSend gas account request auth headers', () => {
     expect(config.headers).toEqual({ 'X-Onekey-Request-Token': 'token-a' });
   });
 });
+
+describe('ServiceSend fee pre-check verdict', () => {
+  const params = {
+    encodedTx: {},
+    feeAmount: '0.001',
+    feeTokenSymbol: 'ETH',
+    networkId,
+    accountAddress,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('tells a fee the server flags from one it could not check', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValueOnce({
+      data: { data: { result: '', success: false } },
+      status: 200,
+    });
+    await expect(service.preCheckFeeInfoVerdict(params)).resolves.toBe(
+      'overflow',
+    );
+    await expect(service.preCheckFeeInfoVerdict(params)).resolves.toBe(
+      'normal',
+    );
+    post.mockRejectedValueOnce(new Error('network down'));
+    await expect(service.preCheckFeeInfoVerdict(params)).resolves.toBe(
+      'unknown',
+    );
+  });
+
+  it('still alerts when the check could not finish', async () => {
+    const { service, post } = createService();
+    post.mockRejectedValueOnce(new Error('network down'));
+    await expect(service.preCheckIsFeeInfoOverflow(params)).resolves.toBe(true);
+    await expect(service.preCheckIsFeeInfoOverflow(params)).resolves.toBe(
+      false,
+    );
+  });
+});

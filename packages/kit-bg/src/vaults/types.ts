@@ -858,6 +858,9 @@ export interface IPreCheckFeeInfoParams {
   accountAddress: string;
 }
 
+// What the pre-send check says of a fee: unusually high, normal, or nothing (the check didn't finish).
+export type IPreCheckFeeInfoVerdict = 'overflow' | 'normal' | 'unknown';
+
 export interface ISignTransactionParamsBase {
   unsignedTx: IUnsignedTxPro;
   // TODO rename externalSignOnly
