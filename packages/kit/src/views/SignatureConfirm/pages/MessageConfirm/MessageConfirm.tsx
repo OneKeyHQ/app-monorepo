@@ -38,6 +38,7 @@ import {
   shouldHideDAppSiteRiskStyle,
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
+import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import {
   SecurityCheckCard,
   buildSecurityCheckModel,
@@ -59,6 +60,7 @@ import {
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
+import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
@@ -427,11 +429,7 @@ function MessageConfirm() {
       return null;
     }
 
-    if (signGuardDetails.details) {
-      return signGuardDetails.details;
-    }
-
-    return (
+    const content = (
       <YStack gap="$5">
         {showMessageHeaderInfo ? (
           <>
@@ -484,6 +482,12 @@ function MessageConfirm() {
         {swapInfo ? <SwapInfo data={swapInfo} /> : null}
         <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
       </YStack>
+    );
+    // The new page: SignGuard's details push in over the request, in the same sheet.
+    return pageModel ? (
+      <SignGuardPush page={content} details={signGuardDetails.details} />
+    ) : (
+      content
     );
   }, [
     isMessageParserPending,
@@ -544,9 +548,12 @@ function MessageConfirm() {
     }
   }, [sourceInfo, accountId, skipBackupCheck]);
 
+  const confirmSheetScrollProps = useConfirmSheetScrollProps();
+
   return (
     <Page
       scrollEnabled
+      scrollProps={confirmSheetScrollProps}
       onClose={handleOnClose}
       safeAreaEnabled
       testID={SignatureConfirmTestIDs.MessageConfirmPage}

@@ -55,6 +55,7 @@ import {
   shouldHideDAppSiteRiskStyle,
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
+import { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import DeFiActionInfo from '../../components/DeFiActionInfo';
 import {
   SecurityCheckCard,
@@ -81,6 +82,7 @@ import {
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
+import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
@@ -629,11 +631,7 @@ function TxConfirm() {
       return <SignatureConfirmLoading />;
     }
 
-    if (signGuardDetails.details) {
-      return signGuardDetails.details;
-    }
-
-    return (
+    const content = (
       <YStack gap="$5">
         <TxConfirmAlert
           networkId={networkId}
@@ -703,6 +701,12 @@ function TxConfirm() {
         ) : null}
       </YStack>
     );
+    // The new page: SignGuard's details push in over the request, in the same sheet.
+    return pageModel ? (
+      <SignGuardPush page={content} details={signGuardDetails.details} />
+    ) : (
+      content
+    );
   }, [
     isBuildingDecodedTxs,
     decodedTxs,
@@ -768,9 +772,12 @@ function TxConfirm() {
     shouldRenderHeaderRight,
   ]);
 
+  const confirmSheetScrollProps = useConfirmSheetScrollProps();
+
   return (
     <Page
       scrollEnabled
+      scrollProps={confirmSheetScrollProps}
       onClose={handleOnClose}
       safeAreaEnabled
       testID={SignatureConfirmTestIDs.TxConfirmPage}

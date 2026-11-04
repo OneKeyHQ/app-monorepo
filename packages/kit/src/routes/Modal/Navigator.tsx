@@ -30,6 +30,7 @@ import {
   openTravelModeSettingsWithAdmission,
   shouldRedirectOnboardingToTravelMode,
 } from '../../utils/onboardingEntryGate';
+import { ConfirmSheetHeightProvider } from '../../views/SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
 
 import {
   fullScreenPushRouterConfig,
@@ -66,6 +67,15 @@ export function ModalNavigator({ pageType }: { pageType?: EPageType }) {
 
 export function IOSFullScreenNavigator() {
   return <ModalNavigator pageType={EPageType.fullScreen} />;
+}
+
+// iPhone: a site's confirmation floats in its own sheet; the page inside sets how tall it is.
+export function ConfirmSheetNavigator() {
+  return (
+    <ConfirmSheetHeightProvider>
+      <ModalNavigator pageType={EPageType.modal} />
+    </ConfirmSheetHeightProvider>
+  );
 }
 
 export function FullScreenPushNavigator() {

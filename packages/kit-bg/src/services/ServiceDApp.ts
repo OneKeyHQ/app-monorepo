@@ -75,7 +75,10 @@ import {
   runAccountSelectorPersistenceExclusive,
 } from '../dbs/simple/entity/accountSelectorPersistenceGuard';
 import { providerApiLoaders } from '../providers/backgroundProviders';
-import { settingsPersistAtom } from '../states/jotai/atoms';
+import {
+  devSettingsPersistAtom,
+  settingsPersistAtom,
+} from '../states/jotai/atoms';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceBase from './ServiceBase';
@@ -202,11 +205,14 @@ class ServiceDApp extends ServiceBase {
     screens = [],
     params = {},
     fullScreen,
+    inConfirmSheet,
   }: {
     request: IJsBridgeMessagePayload;
     screens: any[];
     params?: any;
     fullScreen?: boolean;
+    // iPhone: the confirmation's own floating sheet instead of the modal.
+    inConfirmSheet?: boolean;
   }) {
     defaultLogger.discovery.dapp.dappOpenModal({
       request,
@@ -230,10 +236,13 @@ class ServiceDApp extends ServiceBase {
             reject,
           });
           const modalScreens = screens;
-          const routeNames = [
-            fullScreen ? ERootRoutes.iOSFullScreen : ERootRoutes.Modal,
-            ...modalScreens,
-          ];
+          let rootRoute = fullScreen
+            ? ERootRoutes.iOSFullScreen
+            : ERootRoutes.Modal;
+          if (inConfirmSheet) {
+            rootRoute = ERootRoutes.ConfirmSheet;
+          }
+          const routeNames = [rootRoute, ...modalScreens];
           // WalletConnectRequestProxy stuffs the SDK's verifyContext into
           // request.data so that no extra plumbing through each chain
           // provider is needed; hoist it back out so the modal sees it as a
@@ -657,8 +666,19 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
+  // The new confirm page floats in its own sheet on iPhone, behind the dev setting for now.
+  async shouldOpenInConfirmSheet() {
+    if (!platformEnv.isNativeIOS || platformEnv.isNativeIOSPad) {
+      return false;
+    }
+    const devSettings = await devSettingsPersistAtom.get();
+    return Boolean(
+      devSettings.enabled && devSettings.settings?.newConfirmLayout,
+    );
+  }
+
   @backgroundMethod()
-  openSignMessageModal({
+  async openSignMessageModal({
     request,
     unsignedMessage,
     accountId,
@@ -692,6 +712,7 @@ class ServiceDApp extends ServiceBase {
         skipBackupCheck,
       },
       fullScreen: !platformEnv.isNativeIOS,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     });
   }
 
@@ -725,6 +746,7 @@ class ServiceDApp extends ServiceBase {
         signOnly,
       },
       fullScreen: true,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<ISignedTxPro>;
   }
 

@@ -31,6 +31,7 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { useConfirmSheetFooterBottom } from '../ConfirmSheet/ConfirmSheetHeight';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   SIGN_GUARD_FINDING_SURFACE,
@@ -72,6 +73,8 @@ type IProps = {
 };
 
 function MessageConfirmActions(props: IProps) {
+  // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
+  const confirmSheetFooterBottom = useConfirmSheetFooterBottom();
   const {
     accountId,
     networkId,
@@ -436,6 +439,7 @@ function MessageConfirmActions(props: IProps) {
     >
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.MessageConfirmActions}
+        pb={confirmSheetFooterBottom}
         onConfirmText={intl.formatMessage({
           id: ETranslations.dapp_connect_confirm,
         })}

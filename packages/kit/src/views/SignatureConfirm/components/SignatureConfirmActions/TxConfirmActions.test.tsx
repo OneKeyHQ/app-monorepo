@@ -172,6 +172,9 @@ jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
   SIGN_GUARD_FINDING_SURFACE: {},
   SignGuardFindingFooter: () => null,
 }));
+jest.mock('../ConfirmSheet/ConfirmSheetHeight', () => ({
+  useConfirmSheetFooterBottom: () => undefined,
+}));
 
 const beforeBroadcastAction: IPrimeInfiniBeforeBroadcastAction = {
   type: 'primeInfiniPayment',

@@ -13,6 +13,12 @@ export const IOSFullScreenNavigator = LazyLoad(async () => {
   return { default: Component };
 });
 
+export const ConfirmSheetNavigator = LazyLoad(async () => {
+  const { ConfirmSheetNavigator: Component } =
+    await import('./Modal/Navigator');
+  return { default: Component };
+});
+
 export const FullScreenPushNavigator = LazyLoad(async () => {
   const { FullScreenPushNavigator: Component } =
     await import('./Modal/Navigator');

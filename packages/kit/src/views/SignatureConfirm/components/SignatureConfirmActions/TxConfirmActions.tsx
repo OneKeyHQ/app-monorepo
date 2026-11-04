@@ -92,6 +92,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { useConfirmSheetFooterBottom } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
@@ -163,6 +164,8 @@ type IGasAccountActionDetails = Omit<
 >;
 
 function TxConfirmActions(props: IProps) {
+  // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
+  const confirmSheetFooterBottom = useConfirmSheetFooterBottom();
   const {
     accountId,
     networkId,
@@ -1405,6 +1408,7 @@ function TxConfirmActions(props: IProps) {
     >
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.TxConfirmActions}
+        pb={confirmSheetFooterBottom}
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
         // signing again).

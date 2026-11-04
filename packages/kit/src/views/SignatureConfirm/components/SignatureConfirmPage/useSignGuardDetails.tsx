@@ -18,6 +18,7 @@ import {
   SignGuardIncompleteDetails,
 } from './SignGuardDetails';
 import { getSignGuardFinding } from './signGuardFinding';
+import { SignGuardPushTitle } from './SignGuardPush';
 
 import type {
   ISignGuardAllowance,
@@ -141,11 +142,19 @@ export function useSignGuardDetails({
     if (!isEnabled) {
       return undefined;
     }
-    const requestTitle = renderRequestTitle
-      ? () => renderRequestTitle(finding ? openDetails : undefined)
+    const mark = <SignGuardIcon width={119} height={20} />;
+    // The title is always the same switch, so the site's shield and the change to SignGuard's mark both animate.
+    const title = renderRequestTitle
+      ? () => (
+          <SignGuardPushTitle
+            isDetailsOpen={isDetailsOpen}
+            request={renderRequestTitle(finding ? openDetails : undefined)}
+            details={mark}
+          />
+        )
       : undefined;
     if (!finding && !hasHadFinding) {
-      return requestTitle ? { headerTitle: requestTitle } : undefined;
+      return title ? { headerTitle: title } : undefined;
     }
     const button = isDetailsOpen ? (
       <NavBackButton onPress={closeDetails} />
@@ -153,9 +162,7 @@ export function useSignGuardDetails({
       <NavCloseButton onPress={() => navigation.goBack()} />
     );
     return {
-      headerTitle: isDetailsOpen
-        ? () => <SignGuardIcon width={119} height={20} />
-        : requestTitle,
+      headerTitle: title ?? (isDetailsOpen ? () => mark : undefined),
       // iOS 26 draws a modal's left button from its own items, not headerLeft.
       ...(platformEnv.isNativeIOS26Plus
         ? { unstable_headerLeftItems: () => [glassBarItem(button)] }

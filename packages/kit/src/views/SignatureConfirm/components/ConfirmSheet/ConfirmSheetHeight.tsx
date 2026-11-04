@@ -1,0 +1,121 @@
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { View, useWindowDimensions } from 'react-native';
+import {
+  SafeAreaInsetsContext,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
+
+import { useTheme } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import type { LayoutChangeEvent, ViewStyle } from 'react-native';
+
+// The sheet is as tall as its content up to 85 % of the screen; past that the content scrolls inside it.
+const MAX_SCREEN_SHARE = 0.85;
+// Before the page has measured itself, the sheet opens at this height.
+const OPENING_HEIGHT = 440;
+// iOS 26 floats a sheet 8 pt in from the screen's edges by drawing it smaller: the page keeps the screen's width and is
+// drawn at (width - 16) / width.
+const FLOAT_INSET = 8;
+// The least room under the footer's button: iOS keeps the screen's bottom inset of the sheet below the page, and the
+// footer adds what that leaves short.
+const FOOTER_MIN_BOTTOM = 27;
+
+// Stable for the sheet's life, so the page and its footer never re-render as the height changes.
+type IConfirmSheet = {
+  heightRef: { current: number };
+  footerBottom: number;
+  setContentHeight: (height: number) => void;
+};
+
+const ConfirmSheetContext = createContext<IConfirmSheet | undefined>(undefined);
+
+// The confirm sheet's height, set by the page inside it. The sheet fits the page; iOS keeps the screen's bottom inset
+// below it, so nothing inside keeps that inset itself.
+export function ConfirmSheetHeightProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [contentHeight, setContentHeight] = useState<number>();
+  const drawnScale = platformEnv.isNativeIOS26Plus
+    ? (windowWidth - FLOAT_INSET * 2) / windowWidth
+    : 1;
+  const maxHeight =
+    Math.floor((windowHeight * MAX_SCREEN_SHARE) / drawnScale) - insets.bottom;
+  const height = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
+  const footerBottom = Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
+  const heightRef = useRef(height);
+  heightRef.current = height;
+  const value = useMemo(
+    () => ({ heightRef, footerBottom, setContentHeight }),
+    [footerBottom],
+  );
+  const sheetInsets = useMemo(() => ({ ...insets, bottom: 0 }), [insets]);
+  const theme = useTheme();
+  const backgroundColor = theme.bgApp.val;
+  const style = useMemo<ViewStyle>(
+    () => ({ height, backgroundColor }),
+    [backgroundColor, height],
+  );
+  return (
+    <ConfirmSheetContext.Provider value={value}>
+      <SafeAreaInsetsContext.Provider value={sheetInsets}>
+        <View style={style}>{children}</View>
+      </SafeAreaInsetsContext.Provider>
+    </ConfirmSheetContext.Provider>
+  );
+}
+
+// The bottom padding of a confirm page's footer in the sheet; undefined outside it.
+export function useConfirmSheetFooterBottom() {
+  return useContext(ConfirmSheetContext)?.footerBottom;
+}
+
+// For a page in the confirm sheet: the scroll props that tell the sheet how tall the page would be uncapped, which is the
+// sheet's height less the part of the body in view, plus the body's whole content.
+export function useConfirmSheetScrollProps() {
+  const sheet = useContext(ConfirmSheetContext);
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
+  const viewportRef = useRef<number | undefined>(undefined);
+  const contentRef = useRef<number | undefined>(undefined);
+  const hasSheet = Boolean(sheet);
+  return useMemo(() => {
+    if (!hasSheet) {
+      return undefined;
+    }
+    const report = () => {
+      const current = sheetRef.current;
+      if (
+        !current ||
+        viewportRef.current === undefined ||
+        contentRef.current === undefined
+      ) {
+        return;
+      }
+      const sheetHeight = current.heightRef.current;
+      const next = Math.ceil(
+        sheetHeight - viewportRef.current + contentRef.current,
+      );
+      // A fraction of a point either way is the layout settling, not the content.
+      if (Math.abs(next - sheetHeight) >= 1) {
+        current.setContentHeight(next);
+      }
+    };
+    return {
+      onLayout: (event: LayoutChangeEvent) => {
+        viewportRef.current = event.nativeEvent.layout.height;
+        report();
+      },
+      onContentSizeChange: (_width: number, height: number) => {
+        contentRef.current = height;
+        report();
+      },
+    };
+  }, [hasSheet]);
+}
