@@ -33,7 +33,10 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useConfirmModalFooterProps } from '../ConfirmSheet/ConfirmModalSize';
-import { useConfirmSheetFooterBottom } from '../ConfirmSheet/ConfirmSheetHeight';
+import {
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
+} from '../ConfirmSheet/ConfirmSheetHeight';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   SIGN_GUARD_FINDING_SURFACE,
@@ -81,7 +84,7 @@ type IProps = {
 
 function MessageConfirmActions(props: IProps) {
   // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
-  const confirmSheetFooterBottom = useConfirmSheetFooterBottom();
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
   // In the desktop modal the footer reports its height and its button runs across.
   const confirmModalFooterProps = useConfirmModalFooterProps(
     Boolean(props.isNewLayout),
@@ -477,7 +480,7 @@ function MessageConfirmActions(props: IProps) {
     >
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.MessageConfirmActions}
-        pb={confirmSheetFooterBottom}
+        {...confirmSheetFooterProps}
         {...confirmModalFooterProps}
         onConfirmText={intl.formatMessage({
           id: ETranslations.dapp_connect_confirm,
@@ -500,6 +503,7 @@ function MessageConfirmActions(props: IProps) {
               }
         }
       >
+        <ConfirmSheetFooterCurtain />
         <Stack gap="$3" flexShrink={1}>
           {showTakeRiskAlert && !isGuardButton ? (
             <Checkbox

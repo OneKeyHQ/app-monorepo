@@ -9,7 +9,8 @@ import {
   useConfirmModalSize,
 } from '../ConfirmSheet/ConfirmModalSize';
 import {
-  useConfirmSheetFooterBottom,
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
   useConfirmSheetHardwareCap,
   useConfirmSheetScrollProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
@@ -48,12 +49,12 @@ function OpeningFeeRow() {
 
 function OpeningFooter() {
   const intl = useIntl();
-  const confirmSheetFooterBottom = useConfirmSheetFooterBottom();
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
   return (
     <Page.Footer disableKeyboardAnimation safeAreaBottomMode="content">
       <Page.FooterActions
-        pb={confirmSheetFooterBottom}
+        {...confirmSheetFooterProps}
         confirmButton={
           <SignGuardConfirmButton
             label={intl.formatMessage({ id: ETranslations.global_confirm })}
@@ -68,7 +69,9 @@ function OpeningFooter() {
         }
         $gtMd={{ flexDirection: 'row', alignItems: 'flex-end' }}
         {...confirmModalFooterProps}
-      />
+      >
+        <ConfirmSheetFooterCurtain />
+      </Page.FooterActions>
     </Page.Footer>
   );
 }

@@ -135,9 +135,44 @@ export function useIsInConfirmSheet() {
   return Boolean(useContext(ConfirmSheetContext));
 }
 
-// The bottom padding of a confirm page's footer in the sheet; undefined outside it.
-export function useConfirmSheetFooterBottom() {
-  return useContext(ConfirmSheetContext)?.footerBottom;
+// The page lays a new height out at once while iOS eases the sheet to it, so the footer at its bottom would drop below
+// the screen as the sheet grows, then rise with it. Our react-native-screens patch keeps a view with this nativeID on the
+// sheet's bottom edge through that animation.
+const SHEET_BOTTOM_PINNED_NATIVE_ID = 'rnscreens-sheet-bottom-pinned';
+
+// Kept on the sheet's bottom edge while the sheet grows, the footer stands above what the page has already laid out
+// further down, in the sheet's bottom inset; this curtain under it keeps that out of view. Outside the sheet, nothing.
+export function ConfirmSheetFooterCurtain() {
+  const isInSheet = Boolean(useContext(ConfirmSheetContext));
+  const { height } = useWindowDimensions();
+  const theme = useTheme();
+  const backgroundColor = theme.bgApp.val;
+  const style = useMemo<ViewStyle>(
+    () => ({
+      position: 'absolute',
+      top: '100%',
+      left: 0,
+      right: 0,
+      height,
+      backgroundColor,
+      pointerEvents: 'none',
+    }),
+    [backgroundColor, height],
+  );
+  return isInSheet ? <View style={style} /> : null;
+}
+
+// A confirm page's footer in the sheet: its bottom padding, and the mark that keeps it on the sheet's bottom edge as the
+// sheet's height changes; undefined outside the sheet.
+export function useConfirmSheetFooterProps() {
+  const footerBottom = useContext(ConfirmSheetContext)?.footerBottom;
+  return useMemo(
+    () =>
+      footerBottom === undefined
+        ? undefined
+        : { pb: footerBottom, nativeID: SHEET_BOTTOM_PINNED_NATIVE_ID },
+    [footerBottom],
+  );
 }
 
 // For a page in the confirm sheet: the scroll props that tell the sheet how tall the page would be uncapped, which is the

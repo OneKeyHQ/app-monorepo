@@ -198,7 +198,8 @@ jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
   SignGuardFindingFooter: () => null,
 }));
 jest.mock('../ConfirmSheet/ConfirmSheetHeight', () => ({
-  useConfirmSheetFooterBottom: () => undefined,
+  ConfirmSheetFooterCurtain: () => null,
+  useConfirmSheetFooterProps: () => undefined,
 }));
 
 const beforeBroadcastAction: IPrimeInfiniBeforeBroadcastAction = {
