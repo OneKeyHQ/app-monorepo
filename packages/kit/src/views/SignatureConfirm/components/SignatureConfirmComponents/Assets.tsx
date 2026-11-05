@@ -256,10 +256,13 @@ function SignatureAssetDetailItem({
       <SizableText
         maxWidth={editable && !heroStep ? '80%' : '100%'}
         alignItems="center"
-        style={{
-          wordBreak: 'break-all',
-          overflowWrap: 'break-word',
-        }}
+        // On the web the new page's amount breaks only where a space allows, so its symbol moves to the next line whole;
+        // a number too long for a line still breaks inside. Today's page is left as it was.
+        style={
+          heroStep
+            ? { overflowWrap: 'break-word' }
+            : { wordBreak: 'break-all', overflowWrap: 'break-word' }
+        }
       >
         {isSigned && transferDirection === ETransferDirection.Out ? (
           <SizableText size={amountTextProps.size}>
