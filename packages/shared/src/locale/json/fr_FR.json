@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Frais de réseau anormalement élevés",
   "tx_confirm_fee_unusually_high_tag__title": "Anormalement élevés",
   "tx_confirm_fee_updating__title": "Mise à jour des frais de réseau",
+  "tx_confirm_order_buy_at_least__title": "Acheter au moins",
+  "tx_confirm_order_get_at_least__title": "Recevoir au moins",
   "tx_confirm_order_valid_until__title": "Valable jusqu'au",
   "tx_confirm_signature_valid_until__title": "Signature valable jusqu'au",
   "tx_confirm_slow__desc": "Cela prend plus de temps que d'habitude — vous pouvez accélérer le processus",

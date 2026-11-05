@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Необычно высокая сетевая комиссия",
   "tx_confirm_fee_unusually_high_tag__title": "Необычно высокая",
   "tx_confirm_fee_updating__title": "Обновление сетевой комиссии",
+  "tx_confirm_order_buy_at_least__title": "Купить не менее",
+  "tx_confirm_order_get_at_least__title": "Получить не менее",
   "tx_confirm_order_valid_until__title": "Действует до",
   "tx_confirm_signature_valid_until__title": "Подпись действует до",
   "tx_confirm_slow__desc": "Занимает больше времени, чем обычно — вы можете ускорить процесс",

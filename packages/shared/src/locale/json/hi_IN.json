@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "असामान्य रूप से अधिक नेटवर्क शुल्क",
   "tx_confirm_fee_unusually_high_tag__title": "असामान्य रूप से अधिक",
   "tx_confirm_fee_updating__title": "नेटवर्क शुल्क अपडेट हो रहा है",
+  "tx_confirm_order_buy_at_least__title": "कम से कम खरीदें",
+  "tx_confirm_order_get_at_least__title": "कम से कम प्राप्त करें",
   "tx_confirm_order_valid_until__title": "वैधता समाप्ति",
   "tx_confirm_signature_valid_until__title": "हस्ताक्षर की वैधता समाप्ति",
   "tx_confirm_slow__desc": "सामान्य से अधिक समय लग रहा है — आप इसे तेज़ कर सकते हैं",

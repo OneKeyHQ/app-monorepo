@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "ネットワーク手数料が異常に高額です",
   "tx_confirm_fee_unusually_high_tag__title": "異常に高い",
   "tx_confirm_fee_updating__title": "ネットワーク手数料を更新中",
+  "tx_confirm_order_buy_at_least__title": "最低購入量",
+  "tx_confirm_order_get_at_least__title": "最低受取額",
   "tx_confirm_order_valid_until__title": "有効期限",
   "tx_confirm_signature_valid_until__title": "署名の有効期限",
   "tx_confirm_slow__desc": "通常より時間がかかっています — スピードアップできます",

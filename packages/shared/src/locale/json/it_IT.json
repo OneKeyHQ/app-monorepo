@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Commissione di rete insolitamente alta",
   "tx_confirm_fee_unusually_high_tag__title": "Insolitamente alta",
   "tx_confirm_fee_updating__title": "Aggiornamento della commissione di rete",
+  "tx_confirm_order_buy_at_least__title": "Acquista almeno",
+  "tx_confirm_order_get_at_least__title": "Ricevi almeno",
   "tx_confirm_order_valid_until__title": "Valido fino al",
   "tx_confirm_signature_valid_until__title": "Firma valida fino al",
   "tx_confirm_slow__desc": "Ci sta mettendo più del solito — puoi velocizzarlo",

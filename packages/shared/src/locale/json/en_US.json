@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Unusually high network fee",
   "tx_confirm_fee_unusually_high_tag__title": "Unusually high",
   "tx_confirm_fee_updating__title": "Updating network fee",
+  "tx_confirm_order_buy_at_least__title": "Buy at least",
+  "tx_confirm_order_get_at_least__title": "Get at least",
   "tx_confirm_order_valid_until__title": "Valid until",
   "tx_confirm_signature_valid_until__title": "Signature valid until",
   "tx_confirm_slow__desc": "Taking longer than usual — you can speed it up",

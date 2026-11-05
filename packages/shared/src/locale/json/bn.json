@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "অস্বাভাবিক বেশি নেটওয়ার্ক ফি",
   "tx_confirm_fee_unusually_high_tag__title": "অস্বাভাবিক বেশি",
   "tx_confirm_fee_updating__title": "নেটওয়ার্ক ফি আপডেট হচ্ছে",
+  "tx_confirm_order_buy_at_least__title": "কমপক্ষে কিনুন",
+  "tx_confirm_order_get_at_least__title": "কমপক্ষে পাবেন",
   "tx_confirm_order_valid_until__title": "মেয়াদ শেষ",
   "tx_confirm_signature_valid_until__title": "স্বাক্ষরের মেয়াদ শেষ",
   "tx_confirm_slow__desc": "স্বাভাবিকের চেয়ে বেশি সময় লাগছে — আপনি এটি দ্রুত করতে পারেন",

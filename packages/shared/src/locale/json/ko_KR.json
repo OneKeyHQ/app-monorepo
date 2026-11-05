@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "비정상적으로 높은 네트워크 수수료",
   "tx_confirm_fee_unusually_high_tag__title": "비정상적으로 높음",
   "tx_confirm_fee_updating__title": "네트워크 수수료 업데이트 중",
+  "tx_confirm_order_buy_at_least__title": "최소 구매",
+  "tx_confirm_order_get_at_least__title": "최소 수령",
   "tx_confirm_order_valid_until__title": "유효 기한",
   "tx_confirm_signature_valid_until__title": "서명 유효 기한",
   "tx_confirm_slow__desc": "평소보다 더 오래 걸립니다 — 지금 속도를 높일 수 있어요",

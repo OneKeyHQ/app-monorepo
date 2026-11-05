@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Phí mạng cao bất thường",
   "tx_confirm_fee_unusually_high_tag__title": "Cao bất thường",
   "tx_confirm_fee_updating__title": "Đang cập nhật phí mạng",
+  "tx_confirm_order_buy_at_least__title": "Mua tối thiểu",
+  "tx_confirm_order_get_at_least__title": "Nhận tối thiểu",
   "tx_confirm_order_valid_until__title": "Có hiệu lực đến",
   "tx_confirm_signature_valid_until__title": "Chữ ký có hiệu lực đến",
   "tx_confirm_slow__desc": "Mất lâu hơn bình thường — bạn có thể tăng tốc giao dịch",

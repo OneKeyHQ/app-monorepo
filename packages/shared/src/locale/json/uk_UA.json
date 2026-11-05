@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Незвично висока комісія мережі",
   "tx_confirm_fee_unusually_high_tag__title": "Незвично висока",
   "tx_confirm_fee_updating__title": "Оновлення комісії мережі",
+  "tx_confirm_order_buy_at_least__title": "Купити щонайменше",
+  "tx_confirm_order_get_at_least__title": "Отримати щонайменше",
   "tx_confirm_order_valid_until__title": "Дійсно до",
   "tx_confirm_signature_valid_until__title": "Підпис дійсний до",
   "tx_confirm_slow__desc": "Займає більше часу, ніж зазвичай — ви можете прискорити процес",

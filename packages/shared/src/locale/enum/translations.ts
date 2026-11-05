@@ -6178,6 +6178,8 @@ export enum ETranslations {
   tx_confirm_fee_unusually_high__title = 'tx_confirm_fee_unusually_high__title',
   tx_confirm_fee_unusually_high_tag__title = 'tx_confirm_fee_unusually_high_tag__title',
   tx_confirm_fee_updating__title = 'tx_confirm_fee_updating__title',
+  tx_confirm_order_buy_at_least__title = 'tx_confirm_order_buy_at_least__title',
+  tx_confirm_order_get_at_least__title = 'tx_confirm_order_get_at_least__title',
   tx_confirm_order_valid_until__title = 'tx_confirm_order_valid_until__title',
   tx_confirm_signature_valid_until__title = 'tx_confirm_signature_valid_until__title',
   tx_confirm_slow__desc = 'tx_confirm_slow__desc',

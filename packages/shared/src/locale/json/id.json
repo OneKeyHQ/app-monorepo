@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "Biaya jaringan tinggi tidak wajar",
   "tx_confirm_fee_unusually_high_tag__title": "Tinggi tidak wajar",
   "tx_confirm_fee_updating__title": "Memperbarui biaya jaringan",
+  "tx_confirm_order_buy_at_least__title": "Beli minimal",
+  "tx_confirm_order_get_at_least__title": "Terima minimal",
   "tx_confirm_order_valid_until__title": "Berlaku hingga",
   "tx_confirm_signature_valid_until__title": "Tanda tangan berlaku hingga",
   "tx_confirm_slow__desc": "Memakan waktu lebih lama dari biasanya — Anda dapat mempercepatnya",

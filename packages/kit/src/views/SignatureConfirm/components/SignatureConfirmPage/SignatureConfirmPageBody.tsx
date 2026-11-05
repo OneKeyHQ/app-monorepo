@@ -366,6 +366,13 @@ function SignatureConfirmPageBody(props: IProps) {
   const amountCount = heroLines.filter((line) =>
     HERO_AMOUNT_KINDS.has(line.kind),
   ).length;
+  // An order that sells an NFT is paid for; one of tokens buys the other side (T5.9, T1.11).
+  const isNftSale = heroLines.some(
+    (line) =>
+      line.kind === 'orderSide' &&
+      line.side === 'sell' &&
+      line.asset.type === EParseTxComponentType.NFT,
+  );
   const [heroStep, setHeroStep] = useState(0);
   // A new lead is fitted from the largest size again within the same render, so the reset itself is never shown.
   const [fittedHero, setFittedHero] = useState(model?.hero);
@@ -431,18 +438,23 @@ function SignatureConfirmPageBody(props: IProps) {
     switch (line.kind) {
       case 'asset':
         return renderAsset(line.asset, index);
-      case 'orderSide':
-        // Signing an order moves nothing yet, so its amounts carry no sign.
+      case 'orderSide': {
+        // Signing an order moves nothing yet, so its amounts carry no sign: each side says what it is instead.
+        let sideLabelId = ETranslations.global_sell;
+        if (line.side === 'buyAtLeast') {
+          sideLabelId = isNftSale
+            ? ETranslations.tx_confirm_order_get_at_least__title
+            : ETranslations.tx_confirm_order_buy_at_least__title;
+        }
         return (
           <YStack key={index} gap="$2">
-            {line.side === 'sell' ? (
-              <SizableText size="$bodyMdMedium">
-                {intl.formatMessage({ id: ETranslations.global_sell })}
-              </SizableText>
-            ) : null}
+            <SizableText size="$bodyMdMedium">
+              {intl.formatMessage({ id: sideLabelId })}
+            </SizableText>
             {renderAsset({ ...line.asset, transferDirection: undefined }, 0)}
           </YStack>
         );
+      }
       case 'approval':
         return (
           <Assets.TokenApproval

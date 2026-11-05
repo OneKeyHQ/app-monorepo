@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "网络费异常偏高",
   "tx_confirm_fee_unusually_high_tag__title": "异常偏高",
   "tx_confirm_fee_updating__title": "正在更新网络费",
+  "tx_confirm_order_buy_at_least__title": "至少买入",
+  "tx_confirm_order_get_at_least__title": "至少获得",
   "tx_confirm_order_valid_until__title": "有效期至",
   "tx_confirm_signature_valid_until__title": "签名有效期至",
   "tx_confirm_slow__desc": "确认较慢，可尝试加速",

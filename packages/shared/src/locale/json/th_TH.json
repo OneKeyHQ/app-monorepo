@@ -6173,6 +6173,8 @@
   "tx_confirm_fee_unusually_high__title": "ค่าธรรมเนียมเครือข่ายสูงผิดปกติ",
   "tx_confirm_fee_unusually_high_tag__title": "สูงผิดปกติ",
   "tx_confirm_fee_updating__title": "กำลังอัปเดตค่าธรรมเนียมเครือข่าย",
+  "tx_confirm_order_buy_at_least__title": "ซื้ออย่างน้อย",
+  "tx_confirm_order_get_at_least__title": "รับอย่างน้อย",
   "tx_confirm_order_valid_until__title": "ใช้ได้ถึง",
   "tx_confirm_signature_valid_until__title": "ลายเซ็นใช้ได้ถึง",
   "tx_confirm_slow__desc": "ใช้เวลานานกว่าปกติ — คุณสามารถเร่งความเร็วได้",
