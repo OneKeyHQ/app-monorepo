@@ -153,13 +153,10 @@ export function useTxDataGroups({ accountId, networkId }: IProps) {
   );
 }
 
-// The transaction's nonce: whether it can be changed here (the custom nonce setting is on), its current value, the
-// check on a new one, and the form that holds it.
-function useTxNonce({ accountId, networkId }: IProps) {
-  const intl = useIntl();
+// Whether the transaction's nonce can be changed here: the custom nonce setting is on, and the network lets it change.
+function useTxNonceEditable({ networkId }: { networkId: string }) {
   const [unsignedTxs] = useUnsignedTxsAtom();
   const [settings] = useSettingsPersistAtom();
-  const { updateTxAdvancedSettings } = useSignatureConfirmActions().current;
   const vaultSettings = usePromiseResult(
     async () =>
       backgroundApiProxy.serviceNetwork.getVaultSettings({ networkId }),
@@ -193,6 +190,16 @@ function useTxNonce({ accountId, networkId }: IProps) {
       vaultSettings?.canEditNonce,
     ],
   );
+  return { vaultSettings, canEditNonce: Boolean(canEditNonce) };
+}
+
+// The transaction's nonce: whether it can be changed here, its current value, the check on a new one, and the form
+// that holds it.
+function useTxNonce({ accountId, networkId }: IProps) {
+  const intl = useIntl();
+  const [unsignedTxs] = useUnsignedTxsAtom();
+  const { updateTxAdvancedSettings } = useSignatureConfirmActions().current;
+  const { vaultSettings, canEditNonce } = useTxNonceEditable({ networkId });
 
   const currentNonce = new BigNumber(unsignedTxs[0]?.nonce ?? 0).toFixed();
 
@@ -273,7 +280,7 @@ function useTxNonce({ accountId, networkId }: IProps) {
 
   return {
     vaultSettings,
-    canEditNonce: Boolean(canEditNonce),
+    canEditNonce,
     currentNonce,
     form,
     nonceRules,
@@ -344,18 +351,13 @@ function TxAdvancedSettings(props: IProps) {
   );
 }
 
-// The new confirm page's technical rows under Show more (S7.1): the nonce, when the custom nonce setting is on, then
-// Data ›, which opens the raw data in place (S7.2).
-function TxMoreRows({
-  accountId,
-  networkId,
-  onOpenData,
-}: IProps & {
-  onOpenData: () => void;
-}) {
+// The new confirm page's nonce under Show more, when the custom nonce setting is on (S7.1).
+function TxNonceRow({ accountId, networkId }: IProps) {
   const intl = useIntl();
-  const { vaultSettings, canEditNonce, currentNonce, form, nonceRules } =
-    useTxNonce({ accountId, networkId });
+  const { canEditNonce, currentNonce, form, nonceRules } = useTxNonce({
+    accountId,
+    networkId,
+  });
   const { scrollViewRef } = useScrollView() ?? {};
   const isInConfirmSheet = useIsInConfirmSheet();
   // In the confirm sheet iOS lifts the sheet above the keyboard and the page doesn't scroll for it; the nonce sits at the
@@ -376,40 +378,57 @@ function TxMoreRows({
     });
     setTimeout(() => subscription.remove(), 1000);
   }, [isInConfirmSheet, scrollViewRef]);
+  if (!canEditNonce) {
+    return null;
+  }
+  return (
+    <SignatureConfirmFieldRow
+      control={form.control}
+      name="nonce"
+      rules={nonceRules}
+      label={intl.formatMessage({ id: ETranslations.global_nonce })}
+      labelAddon={
+        <YStack
+          role="button"
+          aria-label={intl.formatMessage({
+            id: ETranslations.global_nonce_faq,
+          })}
+          p="$3"
+          m="$-3"
+          cursor="pointer"
+          pressStyle={{ opacity: 0.6 }}
+          onPress={() => showNonceFaq(intl)}
+        >
+          <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+        </YStack>
+      }
+      description={intl.formatMessage(
+        { id: ETranslations.global_nonce_desc },
+        { amount: currentNonce },
+      )}
+      isInteger
+      fieldWidth={96}
+      placeholder={currentNonce}
+      testID={SignatureConfirmTestIDs.NonceInput}
+      onFocus={revealNonce}
+    />
+  );
+}
+
+// The new confirm page's technical rows under Show more (S7.1): the nonce, then Data ›, which opens the raw data in
+// place (S7.2).
+function TxMoreRows({
+  accountId,
+  networkId,
+  onOpenData,
+}: IProps & {
+  onOpenData: () => void;
+}) {
+  const intl = useIntl();
+  const { vaultSettings } = useTxNonceEditable({ networkId });
   return (
     <>
-      {canEditNonce ? (
-        <SignatureConfirmFieldRow
-          control={form.control}
-          name="nonce"
-          rules={nonceRules}
-          label={intl.formatMessage({ id: ETranslations.global_nonce })}
-          labelAddon={
-            <YStack
-              role="button"
-              aria-label={intl.formatMessage({
-                id: ETranslations.global_nonce_faq,
-              })}
-              p="$3"
-              m="$-3"
-              cursor="pointer"
-              pressStyle={{ opacity: 0.6 }}
-              onPress={() => showNonceFaq(intl)}
-            >
-              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-            </YStack>
-          }
-          description={intl.formatMessage(
-            { id: ETranslations.global_nonce_desc },
-            { amount: currentNonce },
-          )}
-          isInteger
-          fieldWidth={96}
-          placeholder={currentNonce}
-          testID={SignatureConfirmTestIDs.NonceInput}
-          onFocus={revealNonce}
-        />
-      ) : null}
+      <TxNonceRow accountId={accountId} networkId={networkId} />
       {vaultSettings?.canEditData ? (
         <SignatureConfirmRow
           label={intl.formatMessage({ id: ETranslations.transaction_data })}
@@ -428,4 +447,10 @@ function TxDataPage(props: IProps) {
   return <DataViewerPage dataGroup={dataGroup} />;
 }
 
-export { TxAdvancedSettings, TxDataPage, TxMoreRows };
+export {
+  TxAdvancedSettings,
+  TxDataPage,
+  TxMoreRows,
+  TxNonceRow,
+  useTxNonceEditable,
+};

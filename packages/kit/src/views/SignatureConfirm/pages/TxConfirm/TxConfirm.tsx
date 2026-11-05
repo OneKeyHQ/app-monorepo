@@ -74,6 +74,8 @@ import {
   TxAdvancedSettings,
   TxDataPage,
   TxMoreRows,
+  TxNonceRow,
+  useTxNonceEditable,
 } from '../../components/SignatureConfirmAdvanced';
 import { TxConfirmAlert } from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
@@ -422,6 +424,7 @@ function TxConfirm() {
     isNewConfirmLayout &&
     unsignedTxs?.length === 1 &&
     (!decodedTxs || decodedTxs.length === 1);
+  const { canEditNonce: isNonceEditable } = useTxNonceEditable({ networkId });
   const pageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
@@ -436,8 +439,15 @@ function TxConfirm() {
       accountAddress: decodedTx.signer,
       origin: sourceInfo?.origin,
       toAddress: decodedTx.to,
+      isNonceEditable,
     });
-  }, [decodedTxs, isNewLayoutPage, networkId, sourceInfo?.origin]);
+  }, [
+    decodedTxs,
+    isNewLayoutPage,
+    isNonceEditable,
+    networkId,
+    sourceInfo?.origin,
+  ]);
 
   const pageTitle = useMemo(() => {
     if (
@@ -763,6 +773,9 @@ function TxConfirm() {
                 onOpenData={openData}
               />
             )}
+            renderNonce={() => (
+              <TxNonceRow accountId={accountId} networkId={networkId} />
+            )}
             renderFee={() => (
               <TxFeeInfo
                 layout="row"
@@ -802,14 +815,10 @@ function TxConfirm() {
         {isRead ? <DeFiActionInfo unsignedTxs={unsignedTxs} /> : null}
         {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
         {isRead && stakingInfo ? <StakingInfo data={stakingInfo} /> : null}
-        {/* Without a Data row (the wallet's own sends) the nonce and data stay reachable here. */}
-        {isRead &&
-        (!pageModel ||
-          ![...pageModel.rows, ...pageModel.more].some(
-            (row) => row.kind === 'data',
-          )) ? (
+        {/* The new page keeps the nonce and data under Show more. */}
+        {isNewLayoutPage ? null : (
           <TxAdvancedSettings accountId={accountId} networkId={networkId} />
-        ) : null}
+        )}
       </YStack>
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.

@@ -3,7 +3,11 @@
 import { act, renderHook } from '@testing-library/react';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  EModalSignatureConfirmRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
 
 import { useSignatureConfirm } from './useSignatureConfirm';
 
@@ -12,6 +16,10 @@ const mockPushModal = jest.fn();
 const mockPreActionsBeforeConfirm = jest.fn(
   async (_params: unknown): Promise<Record<string, never>> => ({}),
 );
+const mockDevSettings = {
+  enabled: false,
+  settings: { newConfirmLayout: false },
+};
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -26,6 +34,25 @@ jest.mock('./useAppNavigation', () => ({
     pushModal: mockPushModal,
   }),
 }));
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDevSettingsPersistAtom: () => [mockDevSettings],
+}));
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    ...jest.requireActual<{ default: Record<string, unknown> }>(
+      '@onekeyhq/shared/src/platformEnv',
+    ).default,
+    isNativeIOS: false,
+    isNativeIOSPad: false,
+  },
+}));
+
+const mockPlatformEnv = jest.requireMock<{
+  default: { isNativeIOS: boolean; isNativeIOSPad: boolean };
+}>('@onekeyhq/shared/src/platformEnv').default;
 
 jest.mock('../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -132,4 +159,64 @@ describe('useSignatureConfirm', () => {
       expect(mockPushModal).not.toHaveBeenCalled();
     },
   );
+
+  describe('the wallet send on iPhone with the new confirm page', () => {
+    beforeEach(() => {
+      mockPlatformEnv.isNativeIOS = true;
+      mockPlatformEnv.isNativeIOSPad = false;
+      mockDevSettings.enabled = true;
+      mockDevSettings.settings.newConfirmLayout = true;
+    });
+    afterEach(() => {
+      mockPlatformEnv.isNativeIOS = false;
+      mockDevSettings.enabled = false;
+      mockDevSettings.settings.newConfirmLayout = false;
+    });
+
+    const sendFromForm = async (
+      unsignedTxs: IUnsignedTxPro[] = [unsignedTx],
+    ) => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        await result.current.normalizeTxConfirm({
+          unsignedTxs,
+          sameModal: true,
+          isInternalTransfer: true,
+        });
+      });
+    };
+
+    it('floats the confirmation in its sheet over the form', async () => {
+      await sendFromForm();
+
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      expect(mockPush).toHaveBeenCalledWith(ERootRoutes.ConfirmSheet, {
+        screen: EModalRoutes.SignatureConfirmModal,
+        params: {
+          screen: EModalSignatureConfirmRoutes.TxConfirm,
+          params: expect.objectContaining({
+            unsignedTxs: [unsignedTx],
+            isOverSendForm: true,
+          }),
+        },
+      });
+    });
+
+    it('keeps several requests, and the iPad, on the form’s own stack', async () => {
+      await sendFromForm([unsignedTx, unsignedTx]);
+      mockPlatformEnv.isNativeIOSPad = true;
+      await sendFromForm();
+
+      expect(mockPush).toHaveBeenCalledTimes(2);
+      for (const [routeName, params] of mockPush.mock.calls) {
+        expect(routeName).toBe(EModalSignatureConfirmRoutes.TxConfirm);
+        expect(params).not.toHaveProperty('isOverSendForm');
+      }
+    });
+  });
 });

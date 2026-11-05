@@ -766,6 +766,23 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toEqual(['network', 'fee', 'from', 'recipient 0xf39F…']);
   });
 
+  it('keeps only the nonce under the wallet’s own send, and only when it can change', () => {
+    const walletSend = (isNonceEditable: boolean) =>
+      page([addressComponent(OTHER)], {
+        parseType: 'send',
+        origin: undefined,
+        toAddress: OTHER,
+        isNonceEditable,
+      }).more;
+    expect(walletSend(false)).toEqual([]);
+    expect(walletSend(true)).toEqual(['nonce']);
+    // A site's request keeps its data row, which holds the nonce.
+    expect(page([], { isNonceEditable: true }).more).toEqual([
+      'contract 0x3C44…',
+      'data',
+    ]);
+  });
+
   it('keeps the title of a display the app built itself', () => {
     expect(page([], { isLocalParsed: true }).title).toBe(
       'server: Server title',

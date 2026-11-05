@@ -132,6 +132,9 @@ export type IModalSignatureConfirmParamList = {
     // Free-trial usage of a bulk tool confirmed tx by tx (Tron bulk send);
     // ServiceSend marks it consumed at the broadcast point.
     freeTrialUsage?: IPrimeFreeTrialBroadcastUsage;
+    // iPhone: the wallet's own send floats in the confirm sheet over the form
+    // it was filled in; once it is sent, the sheet and the form close together.
+    isOverSendForm?: boolean;
   };
   [EModalSignatureConfirmRoutes.BatchTxConfirm]: {
     batchId: string;

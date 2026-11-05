@@ -104,6 +104,8 @@ export type ISignatureConfirmPageRow =
   | { kind: 'tokenId'; value: string }
   | { kind: 'operation'; label: string; value: string }
   | { kind: 'data' }
+  // The nonce alone, for a request whose data isn't worth a look.
+  | { kind: 'nonce' }
   | { kind: 'message' };
 
 export type ISignatureConfirmPageRecipient = {
@@ -143,6 +145,8 @@ export type ISignatureConfirmPageInput = {
   messageFormat?: 'text' | 'hex' | 'typedData';
   // A wallet send that opens the recipient's token account: the rent the wallet worked out, in the network's coin.
   accountRent?: string;
+  // Transaction only: the custom nonce setting is on and this request's nonce can change.
+  isNonceEditable?: boolean;
 };
 
 const TRANSACTION_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
@@ -597,6 +601,10 @@ export function buildSignatureConfirmPageModel(
       parseType === 'send' && singleNft
         ? more.filter((row) => row.kind === 'address' || row.kind === 'tokenId')
         : [];
+    // With the custom nonce setting on, the nonce is still there to change (S7.1).
+    if (input.isNonceEditable) {
+      more.push({ kind: 'nonce' });
+    }
   }
 
   const rows: ISignatureConfirmPageRow[] = [

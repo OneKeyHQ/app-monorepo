@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import TxConfirmActions from './TxConfirmActions';
@@ -18,6 +19,13 @@ type IFooterActions = {
 const mockFooterActions = jest.fn<null, [IFooterActions]>(() => null);
 const mockBatchSend = jest.fn<Promise<unknown>, [unknown]>();
 const mockCurrentRoute = jest.fn(() => ({ name: 'Confirm' }));
+type IMockRootState = {
+  key: string;
+  index: number;
+  routes: { name: string }[];
+};
+const mockRootState = jest.fn<IMockRootState | undefined, []>(() => undefined);
+const mockRootReset = jest.fn();
 const mockNavigation = { pop: jest.fn(), popStack: jest.fn() };
 const mockDappApprove = { resolve: jest.fn(), reject: jest.fn() };
 const mockUnsignedTxs = [
@@ -46,7 +54,15 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  rootNavigationRef: { current: { getCurrentRoute: () => mockCurrentRoute() } },
+  rootNavigationRef: {
+    current: {
+      getCurrentRoute: () => mockCurrentRoute(),
+      getRootState: () => mockRootState(),
+      reset: (state: unknown) => {
+        mockRootReset(state);
+      },
+    },
+  },
   Page: {
     Footer: ({ children }: { children: ReactNode }) => children,
     FooterActions: (props: IFooterActions) => mockFooterActions(props),
@@ -73,6 +89,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceAccount: {
       getAccountAddressForApi: jest.fn(async () => '0xpayer'),
+      getWallet: jest.fn(async () => undefined),
+      getAccountDeviceSafe: jest.fn(async () => undefined),
     },
     serviceSignatureConfirm: {
       preActionsBeforeSending: jest.fn(async () => undefined),
@@ -151,7 +169,11 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     transaction: {
-      send: { gasAccountAction: jest.fn(), gasAccountDecision: jest.fn() },
+      send: {
+        gasAccountAction: jest.fn(),
+        gasAccountDecision: jest.fn(),
+        sendConfirm: jest.fn(),
+      },
     },
   },
 }));
@@ -597,6 +619,72 @@ describe('TxConfirmActions result-unknown latch', () => {
     renderScreen();
 
     expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
+  });
+});
+
+describe('TxConfirmActions over the send form', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockBatchSend.mockResolvedValue([
+      { signedTx: { txid: '0xsent' }, decodedTx: { actions: [] } },
+    ]);
+  });
+  afterEach(() => {
+    cleanup();
+    mockRootState.mockReset();
+  });
+
+  const sendFromSheet = async () => {
+    const onSuccess = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        isOverSendForm
+        onSuccess={onSuccess}
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    return onSuccess;
+  };
+
+  it('closes the sheet and the form under it together once sent', async () => {
+    mockRootState.mockReturnValue({
+      key: 'root',
+      index: 2,
+      routes: [
+        { name: ERootRoutes.Main },
+        { name: ERootRoutes.Modal },
+        { name: ERootRoutes.ConfirmSheet },
+      ],
+    });
+
+    const onSuccess = await sendFromSheet();
+
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockRootReset).toHaveBeenCalledWith({
+      key: 'root',
+      index: 0,
+      routes: [{ name: ERootRoutes.Main }],
+    });
+    expect(mockNavigation.popStack).not.toHaveBeenCalled();
+  });
+
+  it('closes as before when the form is no longer under the sheet', async () => {
+    mockRootState.mockReturnValue({
+      key: 'root',
+      index: 1,
+      routes: [{ name: ERootRoutes.Main }, { name: ERootRoutes.ConfirmSheet }],
+    });
+
+    await sendFromSheet();
+
+    expect(mockRootReset).not.toHaveBeenCalled();
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -93,6 +93,8 @@ type IProps = {
   // The request's own viewers for now: the message, and the raw data or message under Show more.
   renderMessage?: () => ReactNode;
   renderDetails?: () => ReactNode;
+  // The nonce on its own, for a request that has no data worth a look.
+  renderNonce?: () => ReactNode;
   // The network fee's own row. It sits in the same place from the skeleton on, so its estimate never starts over.
   renderFee?: () => ReactNode;
 };
@@ -326,6 +328,7 @@ function SignatureConfirmPageBody(props: IProps) {
     nativeTokenTransferAmountToUpdate,
     renderMessage,
     renderDetails,
+    renderNonce,
     renderFee,
   } = props;
   const intl = useIntl();
@@ -577,6 +580,8 @@ function SignatureConfirmPageBody(props: IProps) {
         return <YStack key={index}>{renderFee?.()}</YStack>;
       case 'data':
         return <YStack key={index}>{renderDetails?.()}</YStack>;
+      case 'nonce':
+        return <YStack key={index}>{renderNonce?.()}</YStack>;
       case 'message':
         // A message already on show doesn't repeat under it.
         return showsMessage ? null : (

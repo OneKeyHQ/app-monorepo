@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
-import { isNil, isUndefined } from 'lodash';
+import { findLastIndex, isNil, isUndefined } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
@@ -68,7 +68,10 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
-import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
+import {
+  ERootRoutes,
+  EScanQrCodeModalPages,
+} from '@onekeyhq/shared/src/routes';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsEmptyData } from '@onekeyhq/shared/src/utils/evmUtils';
@@ -128,6 +131,34 @@ function muteHandledErrorToast(error: unknown) {
   }
 }
 
+// The wallet's own send floats in the confirm sheet over its form (T1.3). Once it is sent, the sheet and the form under
+// it leave in one change, so iOS dismisses them together. False when they aren't both there.
+function closeConfirmSheetWithSendForm() {
+  const state = rootNavigationRef.current?.getRootState();
+  if (!state) {
+    return false;
+  }
+  const sheetIndex = findLastIndex(
+    state.routes,
+    (route) => route.name === ERootRoutes.ConfirmSheet,
+  );
+  if (
+    sheetIndex < 1 ||
+    state.routes[sheetIndex - 1].name !== ERootRoutes.Modal
+  ) {
+    return false;
+  }
+  const routes = state.routes.filter(
+    (_route, index) => index !== sheetIndex && index !== sheetIndex - 1,
+  );
+  rootNavigationRef.current?.reset({
+    ...state,
+    routes,
+    index: routes.length - 1,
+  });
+  return true;
+}
+
 // Going ahead with an unusually high fee takes a hold, as a warning does (T3.10).
 const HIGH_FEE_HOLD_MS = 1000;
 
@@ -173,6 +204,8 @@ type IProps = {
   securityCheckRiskKey?: string;
   // The check ran past its limit: the button confirms as usual while it carries on.
   isSignGuardPastLimit?: boolean;
+  // iPhone: the wallet's own send floats over its form, and both close once it is sent (T1.3).
+  isOverSendForm?: boolean;
 };
 
 type IGasAccountActionDetails = Omit<
@@ -219,6 +252,7 @@ function TxConfirmActions(props: IProps) {
     signGuard,
     securityCheckRiskKey,
     isSignGuardPastLimit,
+    isOverSendForm,
   } = props;
   const intl = useIntl();
   const isSubmitted = useRef(false);
@@ -923,6 +957,9 @@ function TxConfirmActions(props: IProps) {
         return;
       }
 
+      if (isOverSendForm && closeConfirmSheetWithSendForm()) {
+        return;
+      }
       if (popStack) {
         navigation.popStack();
       } else {
@@ -1025,6 +1062,7 @@ function TxConfirmActions(props: IProps) {
     intl,
     onSuccess,
     isQueueMode,
+    isOverSendForm,
     unsignedTxQueue,
     popStack,
     updateUnsignedTxs,

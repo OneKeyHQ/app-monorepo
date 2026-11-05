@@ -9,6 +9,7 @@ import type {
   IUnsignedMessage,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IApproveInfo,
   ITransferInfo,
@@ -16,10 +17,13 @@ import type {
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { dismissKeyboardWithDelay } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
+  ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -127,6 +131,11 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
 
   const navigation = useAppNavigation();
   const intl = useIntl();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // iPhone floats the new confirm page in its own sheet, behind the dev setting for now.
+  const isConfirmSheetEnabled =
+    Boolean(platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) &&
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout);
 
   const normalizeTxConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
@@ -256,43 +265,46 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           return;
         }
         const gasAccountScenario = resolveGasAccountScenario(params);
+        const confirmParams = {
+          accountId,
+          networkId,
+          unsignedTxs,
+          onSuccess,
+          onFail,
+          onCancel,
+          onBeforeSend,
+          broadcastDeadline,
+          beforeBroadcastAction,
+          transferPayload,
+          signOnly,
+          useFeeInTx,
+          feeInfoEditable,
+          gasAccountScenario,
+        };
 
-        if (sameModal) {
-          navigation.push(target, {
-            accountId,
-            networkId,
-            unsignedTxs,
-            onSuccess,
-            onFail,
-            onCancel,
-            onBeforeSend,
-            broadcastDeadline,
-            beforeBroadcastAction,
-            transferPayload,
-            signOnly,
-            useFeeInTx,
-            feeInfoEditable,
-            gasAccountScenario,
+        // The new confirm page reads one request: the wallet's own send of one floats over its form instead of taking
+        // its place (T1.3).
+        if (
+          sameModal &&
+          isConfirmSheetEnabled &&
+          params.isInternalTransfer &&
+          unsignedTxs.length === 1
+        ) {
+          // The form stays on screen under the sheet, and so would its keyboard.
+          await dismissKeyboardWithDelay();
+          navigation.push(ERootRoutes.ConfirmSheet, {
+            screen: EModalRoutes.SignatureConfirmModal,
+            params: {
+              screen: target,
+              params: { ...confirmParams, isOverSendForm: true },
+            },
           });
+        } else if (sameModal) {
+          navigation.push(target, confirmParams);
         } else {
           navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
             screen: target,
-            params: {
-              accountId,
-              networkId,
-              unsignedTxs,
-              onSuccess,
-              onFail,
-              onCancel,
-              onBeforeSend,
-              broadcastDeadline,
-              beforeBroadcastAction,
-              transferPayload,
-              signOnly,
-              useFeeInTx,
-              feeInfoEditable,
-              gasAccountScenario,
-            },
+            params: confirmParams,
           });
         }
       } catch (e: any) {
@@ -303,7 +315,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         }
       }
     },
-    [accountId, navigation, networkId],
+    [accountId, isConfirmSheetEnabled, navigation, networkId],
   );
 
   const lightningSignatureConfirm: INavigationToTxConfirm = useCallback(
