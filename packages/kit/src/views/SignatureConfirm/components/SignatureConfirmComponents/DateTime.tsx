@@ -47,6 +47,26 @@ export function formatSignatureDateTime({
   return formatDate(new Date(timestampInMs.toNumber()));
 }
 
+// The new page says when a request runs out as a date and time to the minute, past or not; one that never runs out says
+// so in the row's own word.
+export function formatSignatureTimeAsDate({
+  value,
+  intl,
+  neverId,
+}: {
+  value: number;
+  intl: IntlShape;
+  neverId: ETranslations;
+}) {
+  const timestamp = new BigNumber(value ?? 0);
+  if (timestamp.gte(MAX_UINT48_STRING)) {
+    return intl.formatMessage({ id: neverId });
+  }
+  const timestampInMs =
+    timestamp.toFixed().length <= 10 ? timestamp.times(1000) : timestamp;
+  return formatDate(new Date(timestampInMs.toNumber()), { hideSeconds: true });
+}
+
 interface IProps {
   component: IDisplayComponentDateTime;
 }

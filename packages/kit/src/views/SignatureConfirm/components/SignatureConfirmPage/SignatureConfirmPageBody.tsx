@@ -27,6 +27,7 @@ import {
   HERO_AMOUNT_LAST_STEP,
   HeroAmountFitContext,
   formatSignatureDateTime,
+  formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
 
 import {
@@ -45,10 +46,31 @@ import type {
   ISignatureConfirmPageModel,
   ISignatureConfirmPageRow,
   ISignatureConfirmPageTag,
+  ISignatureConfirmPageTimeRole,
   ISignatureConfirmPageTitle,
   ISignatureConfirmPageTitleKey,
 } from '../../pageModel/signatureConfirmPageModel';
 import type { IntlShape } from 'react-intl';
+
+// The times a request runs out by are named for what runs out and read as dates (S7.3, T5.1, T1.11); a time the app
+// can't place keeps the server's label and wording.
+const TIME_ROWS: Record<
+  Exclude<ISignatureConfirmPageTimeRole, 'other'>,
+  { labelId: ETranslations; neverId: ETranslations }
+> = {
+  signatureDeadline: {
+    labelId: ETranslations.tx_confirm_signature_valid_until__title,
+    neverId: ETranslations.global_forever,
+  },
+  approvalExpiry: {
+    labelId: ETranslations.tx_confirm_approval_expires__title,
+    neverId: ETranslations.global_never,
+  },
+  orderExpiry: {
+    labelId: ETranslations.tx_confirm_order_valid_until__title,
+    neverId: ETranslations.global_forever,
+  },
+};
 
 const TITLE_IDS: Partial<Record<ISignatureConfirmPageTitleKey, ETranslations>> =
   {
@@ -556,14 +578,25 @@ function SignatureConfirmPageBody(props: IProps) {
             <Tags tags={row.tags} />
           </Row>
         );
-      case 'time':
+      case 'time': {
+        const time = row.role === 'other' ? undefined : TIME_ROWS[row.role];
         return (
-          <Row key={index} label={row.label}>
+          <Row
+            key={index}
+            label={time ? intl.formatMessage({ id: time.labelId }) : row.label}
+          >
             <SizableText size="$bodyMd">
-              {formatSignatureDateTime({ component: row, intl })}
+              {time
+                ? formatSignatureTimeAsDate({
+                    value: row.value,
+                    intl,
+                    neverId: time.neverId,
+                  })
+                : formatSignatureDateTime({ component: row, intl })}
             </SizableText>
           </Row>
         );
+      }
       case 'tokenId':
         return (
           <Row
