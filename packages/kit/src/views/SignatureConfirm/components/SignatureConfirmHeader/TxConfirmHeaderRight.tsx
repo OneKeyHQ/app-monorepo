@@ -6,9 +6,11 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   HeaderButtonGroup,
+  Icon,
   Image,
   Popover,
   SizableText,
+  XStack,
   YStack,
   useMedia,
   useThemeName,
@@ -20,6 +22,8 @@ import type { IGasPayer } from '@onekeyhq/shared/types/fee';
 import { privateSendProvider } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
+
+import { SignatureConfirmRow } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 const mevProtectionProviders = getNetworksSupportMevProtection();
 
@@ -117,13 +121,17 @@ export function getTxConfirmMevProtectionProvider({
   return null;
 }
 
-function TxConfirmHeaderRight(props: ITxConfirmHeaderRightProps) {
-  const { decodedTxs, unsignedTxs, effectiveFeePayer, txFeeInfoInit } = props;
-  const intl = useIntl();
-  const { gtMd } = useMedia();
-  const theme = useThemeName();
+type IMevProtectionProvider = NonNullable<
+  ReturnType<typeof getTxConfirmMevProtectionProvider>
+>;
 
-  const mevProtectionProvider = useMemo(
+function useMevProtectionProvider({
+  decodedTxs,
+  unsignedTxs,
+  effectiveFeePayer,
+  txFeeInfoInit,
+}: ITxConfirmHeaderRightProps) {
+  return useMemo(
     () =>
       getTxConfirmMevProtectionProvider({
         decodedTxs,
@@ -133,15 +141,113 @@ function TxConfirmHeaderRight(props: ITxConfirmHeaderRightProps) {
       }),
     [decodedTxs, unsignedTxs, effectiveFeePayer, txFeeInfoInit],
   );
+}
 
-  const imageUri = useMemo(() => {
-    if (!mevProtectionProvider) {
-      return '';
-    }
-    return theme === 'dark'
-      ? mevProtectionProvider?.logoURIDark || mevProtectionProvider?.logoURI
-      : mevProtectionProvider?.logoURI;
-  }, [mevProtectionProvider, theme]);
+// What MEV protection does and who runs it: the header's badge and the new page's row open the same words.
+function MevProtectionInfo({ provider }: { provider: IMevProtectionProvider }) {
+  const intl = useIntl();
+  const { gtMd } = useMedia();
+  const theme = useThemeName();
+  const imageUri =
+    theme === 'dark'
+      ? provider.logoURIDark || provider.logoURI
+      : provider.logoURI;
+  return (
+    <YStack p="$5" pt={gtMd ? '$5' : '$0'} gap="$2">
+      {gtMd ? (
+        <SizableText size="$headingMd">
+          {intl.formatMessage({ id: ETranslations.mev_protection_label })}
+        </SizableText>
+      ) : null}
+      <YStack gap="$5">
+        <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
+          {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
+        </SizableText>
+        <YStack gap="$2">
+          <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
+            {intl.formatMessage({ id: ETranslations.global_power_by })}
+          </SizableText>
+          {/* The logo box is fixed, so the first open never shows the
+              logo squeezed into a square while its intrinsic size is
+              still unknown; `contain` centers it in the box on every
+              platform (OK-62097). */}
+          <Image
+            width="100%"
+            height={DEFAULT_IMAGE_HEIGHT}
+            resizeMode="contain"
+            resizeWidth={PROVIDER_LOGO_RESIZE_WIDTH}
+            recyclingKey={imageUri}
+            source={{
+              uri: imageUri,
+            }}
+          />
+        </YStack>
+        <SizableText
+          size="$bodyMd"
+          fontStyle="italic"
+          color="$textSubdued"
+          style={{
+            fontStyle: 'italic',
+          }}
+        >
+          {`*${intl.formatMessage({
+            id: ETranslations.mev_protection_note,
+          })}`}
+        </SizableText>
+      </YStack>
+    </YStack>
+  );
+}
+
+// The new page's row (T2.5): MEV protection, on, its ⓘ opening the same words as the header's badge. The header's shield is
+// SignGuard's now.
+export function TxMevProtectionRow(props: ITxConfirmHeaderRightProps) {
+  const intl = useIntl();
+  const provider = useMevProtectionProvider(props);
+  if (!provider) {
+    return null;
+  }
+  const label = intl.formatMessage({ id: ETranslations.mev_protection_label });
+  return (
+    <SignatureConfirmRow
+      label={
+        <Popover
+          title={label}
+          placement="bottom-start"
+          renderTrigger={
+            // eslint-disable-next-line props-checker/validator -- Popover injects the trigger handlers.
+            <XStack
+              role="button"
+              aria-label={label}
+              flexShrink={0}
+              alignItems="center"
+              gap="$1"
+              // As tall as the row, so the ⓘ is easy to tap.
+              my="$-3"
+              py="$3"
+              cursor="pointer"
+              pressStyle={{ opacity: 0.6 }}
+            >
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {label}
+              </SizableText>
+              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+            </XStack>
+          }
+          renderContent={<MevProtectionInfo provider={provider} />}
+        />
+      }
+    >
+      <SizableText size="$bodyMd">
+        {intl.formatMessage({ id: ETranslations.global_enabled })}
+      </SizableText>
+    </SignatureConfirmRow>
+  );
+}
+
+function TxConfirmHeaderRight(props: ITxConfirmHeaderRightProps) {
+  const intl = useIntl();
+  const mevProtectionProvider = useMevProtectionProvider(props);
 
   if (!mevProtectionProvider) {
     return null;
@@ -162,51 +268,7 @@ function TxConfirmHeaderRight(props: ITxConfirmHeaderRightProps) {
             MEV
           </Button>
         }
-        renderContent={
-          <YStack p="$5" pt={gtMd ? '$5' : '$0'} gap="$2">
-            {gtMd ? (
-              <SizableText size="$headingMd">
-                {intl.formatMessage({ id: ETranslations.mev_protection_label })}
-              </SizableText>
-            ) : null}
-            <YStack gap="$5">
-              <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
-                {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
-              </SizableText>
-              <YStack gap="$2">
-                <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
-                  {intl.formatMessage({ id: ETranslations.global_power_by })}
-                </SizableText>
-                {/* The logo box is fixed, so the first open never shows the
-                    logo squeezed into a square while its intrinsic size is
-                    still unknown; `contain` centers it in the box on every
-                    platform (OK-62097). */}
-                <Image
-                  width="100%"
-                  height={DEFAULT_IMAGE_HEIGHT}
-                  resizeMode="contain"
-                  resizeWidth={PROVIDER_LOGO_RESIZE_WIDTH}
-                  recyclingKey={imageUri}
-                  source={{
-                    uri: imageUri,
-                  }}
-                />
-              </YStack>
-              <SizableText
-                size="$bodyMd"
-                fontStyle="italic"
-                color="$textSubdued"
-                style={{
-                  fontStyle: 'italic',
-                }}
-              >
-                {`*${intl.formatMessage({
-                  id: ETranslations.mev_protection_note,
-                })}`}
-              </SizableText>
-            </YStack>
-          </YStack>
-        }
+        renderContent={<MevProtectionInfo provider={mevProtectionProvider} />}
       />
     </HeaderButtonGroup>
   );

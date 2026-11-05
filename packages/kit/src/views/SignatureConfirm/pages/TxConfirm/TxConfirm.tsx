@@ -89,6 +89,7 @@ import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import {
   TxConfirmHeaderRight,
+  TxMevProtectionRow,
   getTxConfirmMevProtectionProvider,
 } from '../../components/SignatureConfirmHeader';
 import { SignatureConfirmLoading } from '../../components/SignatureConfirmLoading';
@@ -892,17 +893,26 @@ function TxConfirm() {
               <TxNonceRow accountId={accountId} networkId={networkId} />
             )}
             renderFee={() => (
-              <TxFeeInfo
-                layout="row"
-                isPageLoading={!shownModel}
-                accountId={accountId}
-                networkId={networkId}
-                useFeeInTx={route.params.useFeeInTx}
-                feeInfoEditable={route.params.feeInfoEditable}
-                transferPayload={transferPayload}
-                gasAccountScenario={gasAccountScenario}
-                onOpenChoices={openFeeChoices}
-              />
+              <>
+                <TxFeeInfo
+                  layout="row"
+                  isPageLoading={!shownModel}
+                  accountId={accountId}
+                  networkId={networkId}
+                  useFeeInTx={route.params.useFeeInTx}
+                  feeInfoEditable={route.params.feeInfoEditable}
+                  transferPayload={transferPayload}
+                  gasAccountScenario={gasAccountScenario}
+                  onOpenChoices={openFeeChoices}
+                />
+                {/* MEV protection is how the fee's transaction is sent, so it sits under the fee (T2.5). */}
+                <TxMevProtectionRow
+                  decodedTxs={decodedTxs}
+                  unsignedTxs={unsignedTxs}
+                  effectiveFeePayer={effectiveFeePayer}
+                  txFeeInfoInit={txFeeInfoInit}
+                />
+              </>
             )}
           />
         ) : (
@@ -971,6 +981,8 @@ function TxConfirm() {
     openApprovalChoices,
     openData,
     openFeeChoices,
+    effectiveFeePayer,
+    txFeeInfoInit,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -1034,7 +1046,12 @@ function TxConfirm() {
       >
         <Page.Header
           title={pageTitle}
-          headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
+          // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5).
+          headerRight={
+            shouldRenderHeaderRight && !isNewLayoutPage
+              ? renderHeaderRight
+              : undefined
+          }
           unstable_headerRightItems={undefined}
           {...(isNewLayoutPage && !shownModel
             ? SIGNATURE_CONFIRM_LOADING_HEADER
