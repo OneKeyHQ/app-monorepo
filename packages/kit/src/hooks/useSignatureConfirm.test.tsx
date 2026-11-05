@@ -54,6 +54,9 @@ const mockPlatformEnv = jest.requireMock<{
   default: { isNativeIOS: boolean; isNativeIOSPad: boolean };
 }>('@onekeyhq/shared/src/platformEnv').default;
 
+const mockPrepareUnsignedTx = jest.fn<Promise<unknown>, [unknown]>();
+const mockReleaseUnsignedTxs = jest.fn(async (_params: unknown) => undefined);
+
 jest.mock('../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -61,6 +64,11 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
       preActionsBeforeConfirm: async (
         params: unknown,
       ): Promise<Record<string, never>> => mockPreActionsBeforeConfirm(params),
+    },
+    serviceSend: {
+      prepareSendConfirmUnsignedTx: (params: unknown) =>
+        mockPrepareUnsignedTx(params),
+      releaseUnsignedTxs: (params: unknown) => mockReleaseUnsignedTxs(params),
     },
   },
 }));
@@ -217,6 +225,137 @@ describe('useSignatureConfirm', () => {
         expect(routeName).toBe(EModalSignatureConfirmRoutes.TxConfirm);
         expect(params).not.toHaveProperty('isOverSendForm');
       }
+    });
+
+    describe('a token send that opens at once on what its form knew', () => {
+      const built = { uuid: 'built' } as IUnsignedTxPro;
+      const transferPayload = {
+        amountToSend: '0.0001',
+        isMaxSend: false,
+        isNFT: false,
+        originalRecipient: '0xrecipient',
+        tokenInfo: {
+          address: '',
+          decimals: 18,
+          isNative: true,
+          logoURI: '',
+          name: 'Ethereum',
+          symbol: 'ETH',
+        },
+      };
+      let finishBuild: (unsignedTx: IUnsignedTxPro) => void = () => {};
+      let failBuild: (error: Error) => void = () => {};
+      beforeEach(() => {
+        mockPrepareUnsignedTx.mockImplementation(
+          () =>
+            new Promise((resolve, reject) => {
+              finishBuild = resolve;
+              failBuild = reject;
+            }),
+        );
+      });
+
+      const startSend = async (callbacks: {
+        onCancel?: () => void;
+        onFail?: (error: Error) => void;
+      }) => {
+        const { result } = renderHook(() =>
+          useSignatureConfirm({
+            accountId: 'account-id',
+            networkId: 'network-id',
+          }),
+        );
+        let sending: Promise<void> = Promise.resolve();
+        await act(async () => {
+          sending = result.current.normalizeTxConfirm({
+            transfersInfo: [
+              { from: '0xme', to: '0xrecipient', amount: '0.0001' },
+            ],
+            transferPayload,
+            sameModal: true,
+            isInternalTransfer: true,
+            ...callbacks,
+          });
+        });
+        const pushed = mockPush.mock.calls[0]?.[1] as
+          | {
+              params: {
+                params: {
+                  unsignedTxs: IUnsignedTxPro[];
+                  opening?: {
+                    preview: unknown;
+                    request: Promise<unknown>;
+                    onLeave: () => void;
+                  };
+                };
+              };
+            }
+          | undefined;
+        return { sending, opening: pushed?.params.params.opening };
+      };
+
+      it('opens the sheet before the request is built, then hands the built request over', async () => {
+        const { sending, opening } = await startSend({});
+
+        expect(mockPush).toHaveBeenCalledWith(
+          ERootRoutes.ConfirmSheet,
+          expect.objectContaining({
+            params: expect.objectContaining({
+              screen: EModalSignatureConfirmRoutes.TxConfirm,
+            }),
+          }),
+        );
+        expect(opening?.preview).toEqual({
+          tokenInfo: transferPayload.tokenInfo,
+          amount: '0.0001',
+          toAddress: '0xrecipient',
+        });
+        await act(async () => {
+          finishBuild(built);
+          await sending;
+        });
+        await expect(opening?.request).resolves.toEqual(
+          expect.objectContaining({
+            unsignedTxs: [built],
+            isOverSendForm: true,
+          }),
+        );
+        expect(mockPush).toHaveBeenCalledTimes(1);
+      });
+
+      it('releases a request built after its sheet was left, and counts as a cancel', async () => {
+        const onCancel = jest.fn();
+        const { sending, opening } = await startSend({ onCancel });
+
+        opening?.onLeave();
+        await act(async () => {
+          finishBuild(built);
+          await sending;
+        });
+
+        await expect(opening?.request).resolves.toBeUndefined();
+        expect(mockReleaseUnsignedTxs).toHaveBeenCalledWith({
+          networkId: 'network-id',
+          accountId: 'account-id',
+          unsignedTxs: [built],
+        });
+        expect(onCancel).toHaveBeenCalledTimes(1);
+      });
+
+      it('closes the sheet when the request can’t be built, the error going to the form', async () => {
+        const onFail = jest.fn();
+        const { sending, opening } = await startSend({ onFail });
+        const error = new Error('no nonce');
+
+        await act(async () => {
+          failBuild(error);
+          await sending;
+        });
+
+        await expect(opening?.request).resolves.toBeUndefined();
+        expect(onFail).toHaveBeenCalledWith(error);
+        expect(mockReleaseUnsignedTxs).not.toHaveBeenCalled();
+      });
     });
   });
 });

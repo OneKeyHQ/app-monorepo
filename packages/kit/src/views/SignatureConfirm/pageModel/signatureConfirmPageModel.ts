@@ -1,5 +1,9 @@
 import BigNumber from 'bignumber.js';
 
+import type {
+  ITransferInfo,
+  ITransferPayload,
+} from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   EParseTxComponentRole,
   EParseTxComponentType,
@@ -633,6 +637,23 @@ export function buildSignatureConfirmPageModel(
     recipients,
     more,
   };
+}
+
+// What the wallet send's form knew of a token it sends: none for an NFT, or a send that doesn't name its token.
+export function getWalletSendPreview({
+  transferPayload,
+  transferInfo,
+}: {
+  transferPayload?: ITransferPayload;
+  transferInfo?: ITransferInfo;
+}) {
+  const tokenInfo = transferPayload?.tokenInfo ?? transferInfo?.tokenInfo;
+  const toAddress = transferPayload?.originalRecipient ?? transferInfo?.to;
+  const amount = transferPayload?.amountToSend;
+  if (transferPayload?.isNFT || !tokenInfo || !toAddress || !amount) {
+    return undefined;
+  }
+  return { tokenInfo, amount, toAddress };
 }
 
 // The wallet's own send while its request is still being read: what the form knew — the amount, the network, the

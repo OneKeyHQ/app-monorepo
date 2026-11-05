@@ -25,6 +25,10 @@ import {
   EModalSignatureConfirmRoutes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalSignatureConfirmParamList,
+  ISignatureConfirmOpening,
+} from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -37,6 +41,7 @@ import type { ISwapTxInfo } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { getWalletSendPreview } from '../views/SignatureConfirm/pageModel/signatureConfirmPageModel';
 
 import useAppNavigation from './useAppNavigation';
 
@@ -77,6 +82,48 @@ type IBuildUnsignedTxParams = {
   // Callers with scenarios not derivable from those flags (perps, dapp) must set it explicitly.
   gasAccountScenario?: IGasAccountScenario;
 };
+
+type ITxConfirmParams =
+  IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm];
+
+// The sheet the wallet's own send opens on at once (S1.3): its page waits for the built request, which settles it once.
+function createConfirmOpening({
+  preview,
+  onLeftBuilt,
+}: {
+  preview: ISignatureConfirmOpening['preview'];
+  // The page was left with its request built but not yet taken over: nothing is sent.
+  onLeftBuilt: (built: ITxConfirmParams) => void;
+}) {
+  let resolveRequest: (built: ITxConfirmParams | undefined) => void = noop;
+  const request = new Promise<ITxConfirmParams | undefined>((resolve) => {
+    resolveRequest = resolve;
+  });
+  let hasLeft = false;
+  let builtParams: ITxConfirmParams | undefined;
+  const opening: ISignatureConfirmOpening = {
+    preview,
+    request,
+    onLeave: () => {
+      hasLeft = true;
+      if (builtParams) {
+        onLeftBuilt(builtParams);
+      }
+    },
+  };
+  const settle = (built: ITxConfirmParams | undefined) => {
+    if (hasLeft) {
+      if (built) {
+        onLeftBuilt(built);
+      }
+      resolveRequest(undefined);
+      return;
+    }
+    builtParams = built;
+    resolveRequest(built);
+  };
+  return { opening, settle };
+}
 
 function resolveGasAccountScenario(
   params: IBuildUnsignedTxParams,
@@ -164,6 +211,49 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       let transferPayload = transferPayloadBase;
       if (isNavigationCurrent && !isNavigationCurrent()) {
         return;
+      }
+      const floatsOverForm = Boolean(
+        sameModal && isConfirmSheetEnabled && params.isInternalTransfer,
+      );
+      // The wallet's own send of a token opens its sheet at once, on what its form knew, while the request is built
+      // (S1.3).
+      const preview =
+        floatsOverForm &&
+        !params.isInternalSwap &&
+        !approvesInfo?.length &&
+        (unsignedTxsFromParams?.length ?? 1) === 1
+          ? getWalletSendPreview({
+              transferPayload: transferPayloadBase,
+              transferInfo: transfersInfo?.[0],
+            })
+          : undefined;
+      let settleOpening:
+        | ((confirmParams: ITxConfirmParams | undefined) => void)
+        | undefined;
+      if (preview) {
+        // The form stays on screen under the sheet, and so would its keyboard.
+        await dismissKeyboardWithDelay();
+        const { opening, settle } = createConfirmOpening({
+          preview,
+          onLeftBuilt: (built) => {
+            void backgroundApiProxy.serviceSend
+              .releaseUnsignedTxs({
+                networkId,
+                accountId,
+                unsignedTxs: built.unsignedTxs,
+              })
+              .catch(noop);
+            onCancel?.();
+          },
+        });
+        settleOpening = settle;
+        navigation.push(ERootRoutes.ConfirmSheet, {
+          screen: EModalRoutes.SignatureConfirmModal,
+          params: {
+            screen: EModalSignatureConfirmRoutes.TxConfirm,
+            params: { accountId, networkId, unsignedTxs: [], opening },
+          },
+        });
       }
       try {
         let unsignedTxs: IUnsignedTxPro[] = [];
@@ -262,6 +352,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         }
 
         if (isNavigationCurrent && !isNavigationCurrent()) {
+          settleOpening?.(undefined);
           return;
         }
         const gasAccountScenario = resolveGasAccountScenario(params);
@@ -284,12 +375,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
 
         // The new confirm page reads one request: the wallet's own send of one floats over its form instead of taking
         // its place (T1.3).
-        if (
-          sameModal &&
-          isConfirmSheetEnabled &&
-          params.isInternalTransfer &&
-          unsignedTxs.length === 1
-        ) {
+        if (settleOpening) {
+          settleOpening({ ...confirmParams, isOverSendForm: true });
+        } else if (floatsOverForm && unsignedTxs.length === 1) {
           // The form stays on screen under the sheet, and so would its keyboard.
           await dismissKeyboardWithDelay();
           navigation.push(ERootRoutes.ConfirmSheet, {
@@ -308,6 +396,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           });
         }
       } catch (e: any) {
+        // The sheet the request opened on closes; the error shows on the form as before.
+        settleOpening?.(undefined);
         if (onFail) {
           onFail(e);
         } else {

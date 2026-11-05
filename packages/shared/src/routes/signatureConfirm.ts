@@ -57,6 +57,19 @@ export enum EModalSignatureConfirmRoutes {
   WeblnSendPayment = 'WeblnSendPayment',
 }
 
+// iPhone: the wallet's own send opens its confirmation at once on what the form knew, while the request is built; the
+// built request then takes over the page in place.
+export type ISignatureConfirmOpening = {
+  preview: { tokenInfo: IToken; amount: string; toAddress: string };
+  // The built request's params, or undefined when it couldn't be built or no longer applies.
+  request: Promise<
+    | IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm]
+    | undefined
+  >;
+  // The page was left before the built request took it over.
+  onLeave: () => void;
+};
+
 export type IModalSignatureConfirmParamList = {
   [EModalSignatureConfirmRoutes.TxSelectToken]: ITokenSelectorParamList;
   [EModalSignatureConfirmRoutes.TxSelectAggregateToken]: IAggregateTokenSelectorParams;
@@ -135,6 +148,8 @@ export type IModalSignatureConfirmParamList = {
     // iPhone: the wallet's own send floats in the confirm sheet over the form
     // it was filled in; once it is sent, the sheet and the form close together.
     isOverSendForm?: boolean;
+    // Set while the request is still being built (S1.3).
+    opening?: ISignatureConfirmOpening;
   };
   [EModalSignatureConfirmRoutes.BatchTxConfirm]: {
     batchId: string;

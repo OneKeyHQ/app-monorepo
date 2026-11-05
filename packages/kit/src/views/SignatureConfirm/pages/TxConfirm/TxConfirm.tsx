@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 
 import { Page, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -33,6 +34,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalSignatureConfirmRoutes,
   IModalSignatureConfirmParamList,
+  ISignatureConfirmOpening,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateTxExtraFee } from '@onekeyhq/shared/src/utils/feeUtils';
@@ -95,6 +97,7 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { SignatureConfirmOpeningPage } from '../../components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
@@ -110,6 +113,7 @@ import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityC
 import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
+  getWalletSendPreview,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
@@ -453,26 +457,14 @@ function TxConfirm() {
   ]);
   // The wallet's own send of a token shows what its form knew while the request is read (S1.3).
   const walletSendPreview = useMemo(() => {
-    const transferInfo = unsignedTxs?.[0]?.transfersInfo?.[0];
-    const tokenInfo = transferPayload?.tokenInfo ?? transferInfo?.tokenInfo;
-    const toAddress = transferPayload?.originalRecipient ?? transferInfo?.to;
-    if (
-      !isNewLayoutPage ||
-      pageModel ||
-      sourceInfo ||
-      transferPayload?.isNFT ||
-      !transferPayload?.amountToSend ||
-      !tokenInfo ||
-      !toAddress
-    ) {
+    const preview = getWalletSendPreview({
+      transferPayload,
+      transferInfo: unsignedTxs?.[0]?.transfersInfo?.[0],
+    });
+    if (!isNewLayoutPage || pageModel || sourceInfo || !preview) {
       return undefined;
     }
-    return buildWalletSendPreviewModel({
-      networkId,
-      tokenInfo,
-      amount: transferPayload.amountToSend,
-      toAddress,
-    });
+    return buildWalletSendPreviewModel({ networkId, ...preview });
   }, [
     isNewLayoutPage,
     networkId,
@@ -993,9 +985,89 @@ function TxConfirm() {
   );
 }
 
+const noop = () => {};
+
+// The wallet's own send while its request is built (S1.3): the sheet opened at once on what its form knew. The built
+// request takes the page over in place; one that couldn't be built closes the sheet, its error shown on the form.
+function TxConfirmOpening({
+  opening,
+  accountId,
+  networkId,
+}: {
+  opening: ISignatureConfirmOpening;
+  accountId: string;
+  networkId: string;
+}) {
+  const intl = useIntl();
+  const navigation = useAppNavigation();
+  const openingRef = useRef(opening);
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  useEffect(() => {
+    const current = openingRef.current;
+    let isMounted = true;
+    let isSettled = false;
+    void current.request.then((built) => {
+      if (!isMounted) {
+        return;
+      }
+      isSettled = true;
+      if (built) {
+        navigationRef.current.setParams({ ...built, opening: undefined });
+      } else {
+        navigationRef.current.pop();
+      }
+    });
+    return () => {
+      isMounted = false;
+      if (!isSettled) {
+        current.onLeave();
+      }
+    };
+  }, []);
+  const model = useMemo(
+    () => buildWalletSendPreviewModel({ networkId, ...opening.preview }),
+    [networkId, opening.preview],
+  );
+  return (
+    <SignatureConfirmOpeningPage
+      kind="transaction"
+      accountId={accountId}
+      networkId={networkId}
+      model={model}
+      title={getSignatureConfirmPageTitle({
+        intl,
+        title: model.title,
+        fallback: '',
+      })}
+      onClose={noop}
+    />
+  );
+}
+
+function TxConfirmRoute() {
+  const route =
+    useRoute<
+      RouteProp<
+        IModalSignatureConfirmParamList,
+        EModalSignatureConfirmRoutes.TxConfirm
+      >
+    >();
+  const { opening, accountId, networkId } = route.params;
+  return opening ? (
+    <TxConfirmOpening
+      opening={opening}
+      accountId={accountId}
+      networkId={networkId}
+    />
+  ) : (
+    <TxConfirm />
+  );
+}
+
 const TxConfirmWithProvider = memo(() => (
   <SignatureConfirmProviderMirror>
-    <TxConfirm />
+    <TxConfirmRoute />
   </SignatureConfirmProviderMirror>
 ));
 TxConfirmWithProvider.displayName = 'TxConfirmWithProvider';
