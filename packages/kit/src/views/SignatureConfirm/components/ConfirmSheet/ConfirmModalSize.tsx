@@ -105,7 +105,20 @@ export function useConfirmModalSize(
     () => (isMeasuring ? { isActive, onFooterLayout } : undefined),
     [isActive, isMeasuring, onFooterLayout],
   );
-  return { headerProps, scrollProps, contextValue };
+  // The page keeps the modal's width while the modal eases to it from the one it was pushed over (a send's form), so its
+  // lines are laid out once instead of again as the modal narrows.
+  const bodyProps = useMemo(
+    () =>
+      isActive
+        ? ({
+            width: '100%',
+            maxWidth: MODAL_WIDTH,
+            alignSelf: 'center',
+          } as const)
+        : undefined,
+    [isActive],
+  );
+  return { headerProps, scrollProps, contextValue, bodyProps };
 }
 
 export function ConfirmModalSizeProvider({

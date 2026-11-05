@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -345,9 +345,12 @@ function SignatureConfirmPageBody(props: IProps) {
     HERO_AMOUNT_KINDS.has(line.kind),
   ).length;
   const [heroStep, setHeroStep] = useState(0);
-  useEffect(() => {
+  // A new lead is fitted from the largest size again within the same render, so the reset itself is never shown.
+  const [fittedHero, setFittedHero] = useState(model?.hero);
+  if (fittedHero !== model?.hero) {
+    setFittedHero(model?.hero);
     setHeroStep(0);
-  }, [model?.hero]);
+  }
   const heroFit = useMemo(
     () => ({
       step: heroStep,

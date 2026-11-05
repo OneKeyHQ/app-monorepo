@@ -619,7 +619,11 @@ function MessageConfirm() {
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
-        <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
+        <Page.Body
+          testID={SignatureConfirmTestIDs.MessageConfirmBody}
+          px="$5"
+          {...confirmModal.bodyProps}
+        >
           {renderMessageConfirmContent()}
         </Page.Body>
         <MessageConfirmActions

@@ -959,7 +959,11 @@ function TxConfirm() {
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
-        <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+        <Page.Body
+          testID={SignatureConfirmTestIDs.TxConfirmBody}
+          px="$5"
+          {...confirmModal.bodyProps}
+        >
           {renderTxQueueController()}
           {renderTxConfirmContent()}
         </Page.Body>

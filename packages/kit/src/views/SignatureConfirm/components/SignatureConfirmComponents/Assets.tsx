@@ -3,7 +3,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -19,6 +21,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
 import type { ITokenProps } from '@onekeyhq/kit/src/components/Token';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -31,6 +34,7 @@ import {
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
@@ -121,6 +125,22 @@ const HERO_AMOUNT_STEPS: Record<
 };
 export const HERO_AMOUNT_LAST_STEP = 2;
 
+// Reads the amount's height inside a layout effect, so it is fitted before its first frame is shown: the web reads the
+// element, and the new architecture's measure answers at once.
+function readHeroAmountHeight(
+  node: TamaguiElement | null,
+  onHeight: (height: number) => void,
+) {
+  if (!node) {
+    return;
+  }
+  if (platformEnv.isNative) {
+    node.measure((_x, _y, _width, height) => onHeight(height));
+    return;
+  }
+  onHeight((node as HTMLElement).offsetHeight);
+}
+
 export const HeroAmountFitContext = createContext<
   | {
       step: number;
@@ -187,6 +207,11 @@ function SignatureAssetDetailItem({
     : undefined;
   const isLastHeroStep = (heroFit?.step ?? 0) >= HERO_AMOUNT_LAST_STEP;
   const [isSymbolBelow, setIsSymbolBelow] = useState(false);
+  // A fit that starts again from a larger size starts with the symbol on the line.
+  if (isSymbolBelow && !isLastHeroStep) {
+    setIsSymbolBelow(false);
+  }
+  const amountBlockRef = useRef<TamaguiElement>(null);
 
   const shownAmount =
     isSendNativeTokenOnly &&
@@ -198,13 +223,9 @@ function SignatureAssetDetailItem({
   // A zero amount moves nothing, so the new page gives it no sign.
   const isSigned = !isHero || !new BigNumber(shownAmount).isZero();
 
-  const handleAmountLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      if (
-        !heroFit ||
-        !heroStep ||
-        event.nativeEvent.layout.height <= fs(heroStep.lineHeight) * 1.5
-      ) {
+  const fitToHeight = useCallback(
+    (height: number) => {
+      if (!heroFit || !heroStep || height <= fs(heroStep.lineHeight) * 1.5) {
         return;
       }
       if (heroFit.step < HERO_AMOUNT_LAST_STEP) {
@@ -214,6 +235,15 @@ function SignatureAssetDetailItem({
       }
     },
     [heroFit, heroStep],
+  );
+  // Each step, and new text, is measured before it is shown, so only the size that fits is ever seen.
+  useLayoutEffect(() => {
+    readHeroAmountHeight(amountBlockRef.current, fitToHeight);
+  }, [fitToHeight, isLoading, isSymbolBelow, shownAmount, symbol, name]);
+  // A later change of width (a window resized) comes as a layout.
+  const handleAmountLayout = useCallback(
+    (event: LayoutChangeEvent) => fitToHeight(event.nativeEvent.layout.height),
+    [fitToHeight],
   );
 
   const renderDetails = useCallback(() => {
@@ -311,6 +341,7 @@ function SignatureAssetDetailItem({
       // Text doesn't report its size, so the line sits in a view that does.
       amountBlock = (
         <YStack
+          ref={amountBlockRef}
           maxWidth={editable ? '80%' : '100%'}
           onLayout={handleAmountLayout}
         >
