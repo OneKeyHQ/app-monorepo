@@ -78,6 +78,8 @@ type IAssetsApproveProps = IAssetsCommonProps & {
   accountId: string;
   component: IDisplayComponentApprove;
   approveInfo?: IApproveInfo;
+  // The new page opens the amount's choices in place (T4.1) instead of today's dialog.
+  onEdit?: () => void;
 };
 
 type IAssetsNFTProps = IAssetsCommonProps & {
@@ -470,6 +472,7 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
     approveInfo,
     showNetwork,
     editable,
+    onEdit,
     ...rest
   } = props;
   const { token } = component;
@@ -580,6 +583,11 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
           throw new OneKeyLocalError('token decimals is required.');
         }
         if (isBuildingDecodedTxs) return;
+        // A delta (increaseAllowance) keeps today's dialog: the choices are drawn for an amount.
+        if (onEdit && !isIncrease) {
+          onEdit();
+          return;
+        }
         showApproveEditor({
           accountId,
           networkId,

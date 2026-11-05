@@ -20,6 +20,7 @@ import {
   useTxFeeInfoInitAtom,
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import {
   useDevSettingsPersistAtom,
   useInscriptionProtectionStateAtom,
@@ -57,6 +58,10 @@ import {
   shouldHideDAppSiteRiskStyle,
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
+import {
+  ApprovalAmountChoices,
+  ApprovalAmountCustom,
+} from '../../components/ApproveEditor';
 import {
   ConfirmModalSizeProvider,
   useConfirmModalSize,
@@ -628,16 +633,60 @@ function TxConfirm() {
   const feeCustomTitle = intl.formatMessage({
     id: ETranslations.content__custom,
   });
+  // A site's approval: a tap on its amount opens the choices in place of the request (T4.1); Custom pushes its field
+  // over them (T4.2) and Save goes back to the request. The wallet's own approvals keep today's dialog.
+  const approvalLine = pageModel?.hero.find((line) => line.kind === 'approval');
+  const editedApproval =
+    approvalLine?.kind === 'approval' ? approvalLine.approval : undefined;
+  const [isApprovalChoicesOpen, setIsApprovalChoicesOpen] = useState(false);
+  const [isApprovalCustomOpen, setIsApprovalCustomOpen] = useState(false);
+  const [approvalCustomSave, setApprovalCustomSave] =
+    useState<ITxFeeCustomSave>();
+  const openApprovalChoices = useCallback(
+    () => setIsApprovalChoicesOpen(true),
+    [],
+  );
+  const closeApprovalChoices = useCallback(() => {
+    setIsApprovalChoicesOpen(false);
+    setIsApprovalCustomOpen(false);
+  }, []);
+  const openApprovalCustom = useCallback(
+    () => setIsApprovalCustomOpen(true),
+    [],
+  );
+  const closeApprovalCustom = useCallback(
+    () => setIsApprovalCustomOpen(false),
+    [],
+  );
+  const isApprovalAmountShown = Boolean(
+    isApprovalChoicesOpen && editedApproval,
+  );
   // Show more's Data › opens the raw data in place (S7.2).
   const [isDataOpen, setIsDataOpen] = useState(false);
   const openData = useCallback(() => setIsDataOpen(true), []);
   const closeData = useCallback(() => setIsDataOpen(false), []);
   const dataTitle = intl.formatMessage({ id: ETranslations.transaction_data });
   let pushedPage;
-  let inPlacePage: 'feeChoices' | 'feeCustom' | 'data' | undefined;
+  let inPlacePage:
+    | 'feeChoices'
+    | 'feeCustom'
+    | 'approvalChoices'
+    | 'approvalCustom'
+    | 'data'
+    | undefined;
   if (isDataOpen) {
     pushedPage = { title: dataTitle, onBack: closeData };
     inPlacePage = 'data';
+  } else if (isApprovalAmountShown) {
+    pushedPage = isApprovalCustomOpen
+      ? { title: feeCustomTitle, onBack: closeApprovalCustom, depth: 2 }
+      : {
+          title: intl.formatMessage({
+            id: ETranslations.tx_confirm_approval_amount__title,
+          }),
+          onBack: closeApprovalChoices,
+        };
+    inPlacePage = isApprovalCustomOpen ? 'approvalCustom' : 'approvalChoices';
   } else if (feeChoicesMode) {
     pushedPage = isFeeCustomOpen
       ? { title: feeCustomTitle, onBack: closeFeeCustom, depth: 2 }
@@ -661,6 +710,32 @@ function TxConfirm() {
     if (isDataOpen) {
       return <TxDataPage accountId={accountId} networkId={networkId} />;
     }
+    if (isApprovalAmountShown && editedApproval) {
+      return (
+        <SignGuardPush
+          page={
+            <ApprovalAmountChoices
+              accountId={accountId}
+              networkId={networkId}
+              approval={editedApproval}
+              onClose={closeApprovalChoices}
+              onOpenCustom={openApprovalCustom}
+            />
+          }
+          details={
+            isApprovalCustomOpen ? (
+              <ApprovalAmountCustom
+                accountId={accountId}
+                networkId={networkId}
+                approval={editedApproval}
+                onSaved={closeApprovalChoices}
+                onSaveChange={setApprovalCustomSave}
+              />
+            ) : null
+          }
+        />
+      );
+    }
     return feeChoicesMode ? (
       <SignGuardPush
         page={
@@ -677,11 +752,16 @@ function TxConfirm() {
     ) : null;
   }, [
     accountId,
+    closeApprovalChoices,
     closeFeeChoices,
+    editedApproval,
     feeChoicesMode,
+    isApprovalAmountShown,
+    isApprovalCustomOpen,
     isDataOpen,
     isFeeCustomOpen,
     networkId,
+    openApprovalCustom,
     openFeeCustom,
     signGuardDetails.details,
   ]);
@@ -800,6 +880,7 @@ function TxConfirm() {
             nativeTokenTransferAmountToUpdate={
               nativeTokenTransferAmountToUpdate
             }
+            onEditApproval={sourceInfo ? openApprovalChoices : undefined}
             renderDetails={() => (
               <TxMoreRows
                 accountId={accountId}
@@ -887,6 +968,7 @@ function TxConfirm() {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     inPlaceDetails,
+    openApprovalChoices,
     openData,
     openFeeChoices,
   ]);
@@ -978,6 +1060,7 @@ function TxConfirm() {
           securityCheckStatus={securityCheckModel.status}
           isNewLayout={isNewLayoutPage}
           inPlacePage={signGuardDetails.isDetailsOpen ? undefined : inPlacePage}
+          approvalCustomSave={approvalCustomSave}
           isHighFeeReview={feeChoicesMode === 'highFee'}
           onReviewHighFee={reviewHighFee}
           signGuard={signGuardDetails.footer}

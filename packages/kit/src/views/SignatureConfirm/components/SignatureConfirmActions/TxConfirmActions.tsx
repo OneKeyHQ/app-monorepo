@@ -49,6 +49,7 @@ import {
   useTxFeeInfoInitAtom,
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useGasAccountAnalyticsContext } from '@onekeyhq/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
@@ -198,7 +199,14 @@ type IProps = {
   isNewLayout?: boolean;
   // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
   // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2).
-  inPlacePage?: 'feeChoices' | 'feeCustom' | 'data';
+  inPlacePage?:
+    | 'feeChoices'
+    | 'feeCustom'
+    | 'approvalChoices'
+    | 'approvalCustom'
+    | 'data';
+  // The approval amount's Custom: its Save, while its field is open (T4.2).
+  approvalCustomSave?: ITxFeeCustomSave;
   // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
   isHighFeeReview?: boolean;
   onReviewHighFee?: () => void;
@@ -250,6 +258,7 @@ function TxConfirmActions(props: IProps) {
     securityCheckStatus,
     isNewLayout,
     inPlacePage,
+    approvalCustomSave,
     isHighFeeReview,
     onReviewHighFee,
     signGuard,
@@ -1532,22 +1541,32 @@ function TxConfirmActions(props: IProps) {
     if (inPlacePage === 'data') {
       return undefined;
     }
-    if (inPlacePage === 'feeCustom') {
-      return feeCustomSave ? (
+    if (inPlacePage === 'feeCustom' || inPlacePage === 'approvalCustom') {
+      const customSave =
+        inPlacePage === 'feeCustom' ? feeCustomSave : approvalCustomSave;
+      return customSave ? (
         <YStack flexGrow={1} flexBasis={0}>
           <Button
-            testID={SignatureConfirmTestIDs.TxFeeCustomSave}
+            testID={
+              inPlacePage === 'feeCustom'
+                ? SignatureConfirmTestIDs.TxFeeCustomSave
+                : SignatureConfirmTestIDs.ApprovalAmountCustomSave
+            }
             variant="primary"
             size="large"
             h="$14"
             py="$0"
-            disabled={feeCustomSave.isDisabled}
-            onPress={feeCustomSave.onSave}
+            disabled={customSave.isDisabled}
+            onPress={customSave.onSave}
           >
             {intl.formatMessage({ id: ETranslations.action_save })}
           </Button>
         </YStack>
       ) : undefined;
+    }
+    // The approval's choices have no button: a tap picks one and goes back.
+    if (inPlacePage === 'approvalChoices') {
+      return undefined;
     }
     if (inPlacePage === 'feeChoices') {
       // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.

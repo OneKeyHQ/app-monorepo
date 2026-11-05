@@ -26459,6 +26459,7 @@
     "packages/kit/src/views/SignAndVerifyMessage/pages/SignAndVerifyMessage/index.tsx": 22769,
     "packages/kit/src/views/SignAndVerifyMessage/router/index.tsx": 3281,
     "packages/kit/src/views/SignAndVerifyMessage/testIDs.ts": 2855,
+    "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/ApprovalAmountPages.tsx": 18937,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/ApproveEditor.tsx": 5799,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/index.tsx": 14945,
     "packages/kit/src/views/SignatureConfirm/components/ConfirmSheet/AndroidConfirmSheet.tsx": 24186,

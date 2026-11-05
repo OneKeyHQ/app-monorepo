@@ -119,6 +119,8 @@ type IProps = {
   renderNonce?: () => ReactNode;
   // The network fee's own row. It sits in the same place from the skeleton on, so its estimate never starts over.
   renderFee?: () => ReactNode;
+  // A tap on an approval's amount opens its choices in place (T4.1).
+  onEditApproval?: () => void;
 };
 
 const ADDRESS_LINE_MAX = 22;
@@ -352,6 +354,7 @@ function SignatureConfirmPageBody(props: IProps) {
     renderDetails,
     renderNonce,
     renderFee,
+    onEditApproval,
   } = props;
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -466,6 +469,7 @@ function SignatureConfirmPageBody(props: IProps) {
             editable
             hideLabel
             isHero
+            onEdit={onEditApproval}
           />
         );
       case 'approvalNft':
