@@ -15,6 +15,7 @@ import type {
   IDisplayComponentToken,
   ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
+import type { IToken } from '@onekeyhq/shared/types/token';
 
 export type ISignatureConfirmPageKind = 'transaction' | 'message';
 
@@ -631,5 +632,60 @@ export function buildSignatureConfirmPageModel(
     rows,
     recipients,
     more,
+  };
+}
+
+// The wallet's own send while its request is still being read: what the form knew — the amount, the network, the
+// account and the recipient — shows at once, and the fee fills in place (S1.3). The read page takes over in place, its
+// tags joining the recipient.
+export function buildWalletSendPreviewModel({
+  networkId,
+  tokenInfo,
+  amount,
+  toAddress,
+}: {
+  networkId: string;
+  tokenInfo: IToken;
+  amount: string;
+  toAddress: string;
+}): ISignatureConfirmPageModel {
+  return {
+    title: { source: 'client', key: 'send' },
+    hero: [
+      {
+        kind: 'asset',
+        asset: {
+          type: EParseTxComponentType.Token,
+          label: '',
+          // The hero shows no fiat value.
+          token: {
+            info: tokenInfo,
+            balance: '0',
+            balanceParsed: '0',
+            fiatValue: '0',
+            price: 0,
+          },
+          amount,
+          amountParsed: amount,
+          networkId,
+          showNetwork: false,
+          transferDirection: ETransferDirection.Out,
+        },
+      },
+    ],
+    rows: [
+      { kind: 'network', networkId },
+      { kind: 'fee' },
+      { kind: 'from' },
+      {
+        kind: 'address',
+        role: 'recipient',
+        label: '',
+        address: toAddress,
+        tags: [],
+      },
+    ],
+    recipients: [],
+    more: [],
   };
 }

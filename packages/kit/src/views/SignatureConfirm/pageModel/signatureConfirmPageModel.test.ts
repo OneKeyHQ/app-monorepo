@@ -8,7 +8,10 @@ import type {
   ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
 
-import { buildSignatureConfirmPageModel } from './signatureConfirmPageModel';
+import {
+  buildSignatureConfirmPageModel,
+  buildWalletSendPreviewModel,
+} from './signatureConfirmPageModel';
 
 import type {
   ISignatureConfirmPageAsset,
@@ -781,6 +784,32 @@ describe('buildSignatureConfirmPageModel', () => {
       'contract 0x3C44…',
       'data',
     ]);
+  });
+
+  it('previews the wallet send from its form as the read page lays it out', () => {
+    expect(
+      summarize(
+        buildWalletSendPreviewModel({
+          networkId: 'evm--1',
+          tokenInfo: {
+            address: '',
+            decimals: 18,
+            isNative: true,
+            logoURI: '',
+            name: 'Ethereum',
+            symbol: 'ETH',
+          },
+          amount: '0.0001',
+          toAddress: OTHER,
+        }),
+      ),
+    ).toEqual({
+      title: 'send',
+      hero: ['−0.0001 ETH'],
+      // The read page adds the recipient's tags, as for a token send.
+      rows: ['network', 'fee', 'from', 'recipient 0x7099…'],
+      more: [],
+    });
   });
 
   it('keeps the title of a display the app built itself', () => {

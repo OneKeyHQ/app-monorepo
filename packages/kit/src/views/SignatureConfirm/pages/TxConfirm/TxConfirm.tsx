@@ -107,7 +107,10 @@ import TxFeeInfo from '../../components/TxFee';
 import { TxFeeChoices, TxFeeCustom } from '../../components/TxFee/TxFeeChoices';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
-import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
+import {
+  buildSignatureConfirmPageModel,
+  buildWalletSendPreviewModel,
+} from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -448,8 +451,46 @@ function TxConfirm() {
     networkId,
     sourceInfo?.origin,
   ]);
+  // The wallet's own send of a token shows what its form knew while the request is read (S1.3).
+  const walletSendPreview = useMemo(() => {
+    const transferInfo = unsignedTxs?.[0]?.transfersInfo?.[0];
+    const tokenInfo = transferPayload?.tokenInfo ?? transferInfo?.tokenInfo;
+    const toAddress = transferPayload?.originalRecipient ?? transferInfo?.to;
+    if (
+      !isNewLayoutPage ||
+      pageModel ||
+      sourceInfo ||
+      transferPayload?.isNFT ||
+      !transferPayload?.amountToSend ||
+      !tokenInfo ||
+      !toAddress
+    ) {
+      return undefined;
+    }
+    return buildWalletSendPreviewModel({
+      networkId,
+      tokenInfo,
+      amount: transferPayload.amountToSend,
+      toAddress,
+    });
+  }, [
+    isNewLayoutPage,
+    networkId,
+    pageModel,
+    sourceInfo,
+    transferPayload,
+    unsignedTxs,
+  ]);
+  const shownModel = pageModel ?? walletSendPreview;
 
   const pageTitle = useMemo(() => {
+    if (walletSendPreview) {
+      return getSignatureConfirmPageTitle({
+        intl,
+        title: walletSendPreview.title,
+        fallback: txConfirmTitle ?? '',
+      });
+    }
     if (
       !pageModel ||
       !txConfirmTitle ||
@@ -462,7 +503,7 @@ function TxConfirm() {
       title: pageModel.title,
       fallback: txConfirmTitle,
     });
-  }, [intl, pageModel, stakingInfo, txConfirmTitle]);
+  }, [intl, pageModel, stakingInfo, txConfirmTitle, walletSendPreview]);
 
   const swapInfo = useMemo(() => {
     const swapTx = find(unsignedTxs, 'swapInfo');
@@ -613,7 +654,8 @@ function TxConfirm() {
   }
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
-    isEnabled: Boolean(pageModel),
+    // From the wallet send's preview on, so the header is the same one before and after the request is read.
+    isEnabled: Boolean(shownModel),
     isPastCheckLimit: isSignGuardPastLimit,
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
@@ -757,7 +799,7 @@ function TxConfirm() {
         )}
         {isNewLayoutPage ? (
           <SignatureConfirmPageBody
-            model={pageModel}
+            model={shownModel}
             kind="transaction"
             accountId={accountId}
             networkId={networkId}
@@ -779,7 +821,7 @@ function TxConfirm() {
             renderFee={() => (
               <TxFeeInfo
                 layout="row"
-                isPageLoading={!pageModel}
+                isPageLoading={!shownModel}
                 accountId={accountId}
                 networkId={networkId}
                 useFeeInTx={route.params.useFeeInTx}
@@ -849,6 +891,7 @@ function TxConfirm() {
     stakingInfo,
     decodedTxsInit,
     pageModel,
+    shownModel,
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     inPlaceDetails,
@@ -919,7 +962,7 @@ function TxConfirm() {
           title={pageTitle}
           headerRight={shouldRenderHeaderRight ? renderHeaderRight : undefined}
           unstable_headerRightItems={undefined}
-          {...(isNewLayoutPage && !pageModel
+          {...(isNewLayoutPage && !shownModel
             ? SIGNATURE_CONFIRM_LOADING_HEADER
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
