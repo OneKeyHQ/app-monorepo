@@ -666,9 +666,12 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
-  // The new confirm page floats in its own sheet on iPhone, behind the dev setting for now.
+  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now.
   async shouldOpenInConfirmSheet() {
-    if (!platformEnv.isNativeIOS || platformEnv.isNativeIOSPad) {
+    const hasConfirmSheet =
+      (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
+      platformEnv.isNativeAndroid;
+    if (!hasConfirmSheet) {
       return false;
     }
     const devSettings = await devSettingsPersistAtom.get();

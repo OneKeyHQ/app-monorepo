@@ -10,6 +10,7 @@ import {
   NavCloseButton,
   SizableText,
   glassBarItem,
+  useBackHandler,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -167,6 +168,14 @@ export function useSignGuardDetails({
       document.removeEventListener('keyup', handleKey, true);
     };
   }, [goBackInPlace, isInPlace]);
+
+  // Android's back, the gesture or the key, does what ‹ does here; on the request it closes and rejects, as the modal
+  // already does (A2.1).
+  const handleBackInPlace = useCallback(() => {
+    goBackInPlace();
+    return true;
+  }, [goBackInPlace]);
+  useBackHandler(handleBackInPlace, platformEnv.isNativeAndroid && isInPlace);
 
   // With a mouse and a keyboard, the details keep a malicious site's way ahead after the statement.
   const [goAheadSlot, setGoAheadSlot] = useState<TamaguiElement | null>(null);

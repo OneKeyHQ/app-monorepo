@@ -39,6 +39,10 @@ const FOOTER_MIN_BOTTOM = 27;
 // With the keyboard up, iOS docks the sheet on it, edge to edge, and lifts it at most to the status bar; under the page
 // it keeps this strip above the keyboard.
 const KEYBOARD_DOCK_BOTTOM = 14;
+// Android draws the sheet itself, attached to the bottom and running under the navigation bar (A1.1): the drag handle's
+// strip tops it, and the footer keeps its button this far above the bar.
+export const ANDROID_SHEET_HANDLE_HEIGHT = 28;
+const ANDROID_FOOTER_GAP = 16;
 
 // Stable for the sheet's life, so the page and its footer never re-render as the height changes.
 type IConfirmSheet = {
@@ -67,31 +71,61 @@ export function ConfirmSheetHeightProvider({
   // (T3.4).
   const [keyboardTop, setKeyboardTop] = useState<number>();
   useEffect(() => {
+    // Android tells only once the keyboard is up or down.
+    const showEvent = platformEnv.isNativeAndroid
+      ? 'keyboardDidShow'
+      : 'keyboardWillShow';
+    const hideEvent = platformEnv.isNativeAndroid
+      ? 'keyboardDidHide'
+      : 'keyboardWillHide';
     const subscriptions = [
-      Keyboard.addListener('keyboardWillShow', (event) =>
+      Keyboard.addListener(showEvent, (event) =>
         setKeyboardTop(event.endCoordinates.screenY),
       ),
-      Keyboard.addListener('keyboardWillHide', () => setKeyboardTop(undefined)),
+      Keyboard.addListener(hideEvent, () => setKeyboardTop(undefined)),
     ];
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, []);
   const drawnScale = platformEnv.isNativeIOS26Plus
     ? (windowWidth - FLOAT_INSET * 2) / windowWidth
     : 1;
-  let maxHeight =
-    Math.floor(
-      (windowHeight *
-        (isHardware ? HARDWARE_MAX_SCREEN_SHARE : MAX_SCREEN_SHARE)) /
-        drawnScale,
-    ) - insets.bottom;
-  if (keyboardTop !== undefined) {
-    maxHeight = Math.min(
-      maxHeight,
-      Math.floor(keyboardTop - insets.top - KEYBOARD_DOCK_BOTTOM),
-    );
+  let maxHeight: number;
+  if (platformEnv.isNativeAndroid) {
+    // The whole sheet, its handle included, stops at 85 %; that already clears a hardware wallet's prompt (A1.3).
+    maxHeight =
+      Math.floor(windowHeight * MAX_SCREEN_SHARE) - ANDROID_SHEET_HANDLE_HEIGHT;
+    if (keyboardTop !== undefined) {
+      // The sheet rides on the keyboard with its strip under the navigation bar behind it.
+      maxHeight = Math.min(
+        maxHeight,
+        Math.floor(
+          keyboardTop -
+            insets.top -
+            KEYBOARD_DOCK_BOTTOM -
+            ANDROID_SHEET_HANDLE_HEIGHT +
+            insets.bottom,
+        ),
+      );
+    }
+  } else {
+    maxHeight =
+      Math.floor(
+        (windowHeight *
+          (isHardware ? HARDWARE_MAX_SCREEN_SHARE : MAX_SCREEN_SHARE)) /
+          drawnScale,
+      ) - insets.bottom;
+    if (keyboardTop !== undefined) {
+      maxHeight = Math.min(
+        maxHeight,
+        Math.floor(keyboardTop - insets.top - KEYBOARD_DOCK_BOTTOM),
+      );
+    }
   }
   const height = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
-  const footerBottom = Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
+  // On Android the sheet reaches under the navigation bar, so the footer keeps its button above the bar itself.
+  const footerBottom = platformEnv.isNativeAndroid
+    ? insets.bottom + ANDROID_FOOTER_GAP
+    : Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const heightRef = useRef(height);
   heightRef.current = height;
   const chromeRef = useRef<number | undefined>(undefined);
@@ -105,7 +139,14 @@ export function ConfirmSheetHeightProvider({
     }),
     [footerBottom],
   );
-  const sheetInsets = useMemo(() => ({ ...insets, bottom: 0 }), [insets]);
+  // Android's sheet never reaches the status bar either, so its header adds no room for it.
+  const sheetInsets = useMemo(
+    () =>
+      platformEnv.isNativeAndroid
+        ? { ...insets, top: 0, bottom: 0 }
+        : { ...insets, bottom: 0 },
+    [insets],
+  );
   const theme = useTheme();
   const backgroundColor = theme.bgApp.val;
   const style = useMemo<ViewStyle>(
@@ -208,7 +249,11 @@ export function useConfirmSheetScrollProps() {
       // A page is first laid out before iOS adds its header, so its first view is too tall by the header.
       let chrome = sheetHeight - viewportRef.current;
       if (stageRef.current === 'first') {
-        if (current.chromeRef.current === undefined) {
+        // Android's header is the page's own, laid out with it, so there is nothing to wait for.
+        if (
+          current.chromeRef.current === undefined &&
+          !platformEnv.isNativeAndroid
+        ) {
           // The sheet's first page: wait for the layout with the header in place (or the hold to run out).
           stageRef.current = 'holding';
           heldViewportRef.current = viewportRef.current;
@@ -220,7 +265,9 @@ export function useConfirmSheetScrollProps() {
         }
         // A page that takes over the sheet (the confirmation after the page that read the request) has the same
         // header and footer as the page before it, so its first report keeps theirs and the sheet holds still.
-        chrome = Math.max(chrome, current.chromeRef.current);
+        if (current.chromeRef.current !== undefined) {
+          chrome = Math.max(chrome, current.chromeRef.current);
+        }
       } else if (stageRef.current === 'holding') {
         if (viewportRef.current === heldViewportRef.current) {
           return;

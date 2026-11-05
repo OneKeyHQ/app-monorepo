@@ -47,11 +47,16 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     ).default,
     isNativeIOS: false,
     isNativeIOSPad: false,
+    isNativeAndroid: false,
   },
 }));
 
 const mockPlatformEnv = jest.requireMock<{
-  default: { isNativeIOS: boolean; isNativeIOSPad: boolean };
+  default: {
+    isNativeIOS: boolean;
+    isNativeIOSPad: boolean;
+    isNativeAndroid: boolean;
+  };
 }>('@onekeyhq/shared/src/platformEnv').default;
 
 const mockPrepareUnsignedTx = jest.fn<Promise<unknown>, [unknown]>();
@@ -211,6 +216,24 @@ describe('useSignatureConfirm', () => {
             unsignedTxs: [unsignedTx],
             isOverSendForm: true,
           }),
+        },
+      });
+    });
+
+    it('attaches the sheet to the bottom on Android the same way', async () => {
+      mockPlatformEnv.isNativeIOS = false;
+      mockPlatformEnv.isNativeAndroid = true;
+      try {
+        await sendFromForm();
+      } finally {
+        mockPlatformEnv.isNativeAndroid = false;
+      }
+
+      expect(mockPush).toHaveBeenCalledWith(ERootRoutes.ConfirmSheet, {
+        screen: EModalRoutes.SignatureConfirmModal,
+        params: {
+          screen: EModalSignatureConfirmRoutes.TxConfirm,
+          params: expect.objectContaining({ isOverSendForm: true }),
         },
       });
     });

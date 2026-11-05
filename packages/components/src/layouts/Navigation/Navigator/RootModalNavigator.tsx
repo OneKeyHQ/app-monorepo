@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ThemeProvider } from '@react-navigation/native';
+import { createStackNavigator as createJsStackNavigator } from '@react-navigation/stack';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,7 +18,7 @@ import {
   TransparentDarkModalTheme,
   TransparentModalTheme,
 } from './CommonConfig';
-import ModalFlowNavigator from './ModalFlowNavigator';
+import ModalFlowNavigator, { toJsStackOptions } from './ModalFlowNavigator';
 
 import type { IModalFlowNavigatorConfig } from './ModalFlowNavigator';
 import type { ViewInstance } from 'react-native';
@@ -34,9 +35,14 @@ export interface IModalRootNavigatorConfig<RouteName extends string> {
 
 interface IModalNavigatorProps<RouteName extends string> {
   config: IModalRootNavigatorConfig<RouteName>[];
+  // For a modal inside a sheet the app draws itself (Android's confirmation sheet): the native stack learns a page's
+  // size from the platform a frame after the sheet changes height, so the page's button would jump; the JS stack lays
+  // its pages out with the sheet.
+  isJsStack?: boolean;
 }
 
 const ModalStack = createStackNavigator();
+const ModalJsStack = createJsStackNavigator();
 
 // iPhone Duo places the status bar and camera in a side strip and reports it
 // as a horizontal window safe area inset. Modal pages only handle top/bottom
@@ -97,6 +103,7 @@ function HorizontalSafeAreaModalContent({ children }: { children: ReactNode }) {
 export function RootModalNavigator<RouteName extends string>({
   config,
   pageType,
+  isJsStack = false,
 }: IModalNavigatorProps<RouteName> & { pageType?: EPageType }) {
   const theme = useTheme();
   const bgColor = theme.bgApp.val;
@@ -108,6 +115,10 @@ export function RootModalNavigator<RouteName extends string>({
   const screenOptions = useMemo(
     () => makeRootModalStackOptions({ bgColor }),
     [bgColor],
+  );
+  const jsScreenOptions = useMemo(
+    () => toJsStackOptions(screenOptions),
+    [screenOptions],
   );
 
   const modalComponents = useMemo(
@@ -124,6 +135,7 @@ export function RootModalNavigator<RouteName extends string>({
                 name={name}
                 onMounted={onMounted}
                 onUnmounted={onUnmounted}
+                isJsStack={isJsStack}
               />
             );
             const content = shouldApplyHorizontalSafeArea ? (
@@ -140,18 +152,31 @@ export function RootModalNavigator<RouteName extends string>({
           },
         }),
       ),
-    [config, pageType],
+    [config, pageType, isJsStack],
   );
 
   return (
     <ThemeProvider value={navigationTheme}>
-      <ModalStack.Navigator screenOptions={screenOptions}>
-        {modalComponents.map(({ name, children }) => (
-          <ModalStack.Screen key={`ROOT-Modal-${name}`} name={name}>
-            {children}
-          </ModalStack.Screen>
-        ))}
-      </ModalStack.Navigator>
+      {isJsStack ? (
+        <ModalJsStack.Navigator
+          screenOptions={jsScreenOptions}
+          detachInactiveScreens={false}
+        >
+          {modalComponents.map(({ name, children }) => (
+            <ModalJsStack.Screen key={`ROOT-Modal-${name}`} name={name}>
+              {children}
+            </ModalJsStack.Screen>
+          ))}
+        </ModalJsStack.Navigator>
+      ) : (
+        <ModalStack.Navigator screenOptions={screenOptions}>
+          {modalComponents.map(({ name, children }) => (
+            <ModalStack.Screen key={`ROOT-Modal-${name}`} name={name}>
+              {children}
+            </ModalStack.Screen>
+          ))}
+        </ModalStack.Navigator>
+      )}
     </ThemeProvider>
   );
 }

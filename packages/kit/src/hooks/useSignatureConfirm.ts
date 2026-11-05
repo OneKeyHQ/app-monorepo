@@ -179,10 +179,13 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
   const navigation = useAppNavigation();
   const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
-  // iPhone floats the new confirm page in its own sheet, behind the dev setting for now.
+  // iPhone floats the new confirm page in its own sheet and Android attaches one to the bottom, behind the dev setting
+  // for now.
   const isConfirmSheetEnabled =
-    Boolean(platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) &&
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout);
+    Boolean(
+      (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
+      platformEnv.isNativeAndroid,
+    ) && Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout);
 
   const normalizeTxConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
