@@ -36,7 +36,9 @@ export type ISignatureConfirmPageTitleKey =
   | 'transferOwnership'
   | 'contractInteraction'
   | 'signMessage'
-  | 'signatureRequest';
+  | 'signatureRequest'
+  | 'speedUp'
+  | 'cancelTransaction';
 
 export type ISignatureConfirmPageTitle =
   | { source: 'client'; key: ISignatureConfirmPageTitleKey }
@@ -63,6 +65,8 @@ export type ISignatureConfirmPageHero =
   | { kind: 'approvalNft'; asset: IDisplayComponentNFT }
   | { kind: 'collection'; name: string; revoke: boolean }
   | { kind: 'revoked'; asset: ISignatureConfirmPageAsset }
+  // The pending send a cancel stops (T5.10).
+  | { kind: 'cancelled'; asset: ISignatureConfirmPageAsset; to: string }
   | {
       kind: 'account';
       role: 'multisig' | 'newOwner';
@@ -656,6 +660,34 @@ export function getWalletSendPreview({
   return { tokenInfo, amount, toAddress };
 }
 
+// A send the wallet already knows (its own form, a pending send in its history), as the hero shows it: no fiat value.
+function knownSendAsset({
+  networkId,
+  tokenInfo,
+  amount,
+}: {
+  networkId: string;
+  tokenInfo: IToken;
+  amount: string;
+}): IDisplayComponentToken {
+  return {
+    type: EParseTxComponentType.Token,
+    label: '',
+    token: {
+      info: tokenInfo,
+      balance: '0',
+      balanceParsed: '0',
+      fiatValue: '0',
+      price: 0,
+    },
+    amount,
+    amountParsed: amount,
+    networkId,
+    showNetwork: false,
+    transferDirection: ETransferDirection.Out,
+  };
+}
+
 // The wallet's own send while its request is still being read: what the form knew — the amount, the network, the
 // account and the recipient — shows at once, and the fee fills in place (S1.3). The read page takes over in place, its
 // tags joining the recipient.
@@ -675,23 +707,7 @@ export function buildWalletSendPreviewModel({
     hero: [
       {
         kind: 'asset',
-        asset: {
-          type: EParseTxComponentType.Token,
-          label: '',
-          // The hero shows no fiat value.
-          token: {
-            info: tokenInfo,
-            balance: '0',
-            balanceParsed: '0',
-            fiatValue: '0',
-            price: 0,
-          },
-          amount,
-          amountParsed: amount,
-          networkId,
-          showNetwork: false,
-          transferDirection: ETransferDirection.Out,
-        },
+        asset: knownSendAsset({ networkId, tokenInfo, amount }),
       },
     ],
     rows: [
@@ -706,6 +722,63 @@ export function buildWalletSendPreviewModel({
         tags: [],
       },
     ],
+    recipients: [],
+    more: [],
+  };
+}
+
+// A pending send's speed-up or cancel (T2.9, T5.10): what the pending send moves, its network fee new and old, its nonce.
+// A speed-up says where the send goes; a cancel shows the send it stops, struck through, and who pays.
+export function buildReplaceTxPageModel({
+  networkId,
+  isCancel,
+  send,
+}: {
+  networkId: string;
+  isCancel: boolean;
+  send?: { tokenInfo: IToken; amount: string; toAddress: string };
+}): ISignatureConfirmPageModel {
+  let hero: ISignatureConfirmPageHero[] = [];
+  if (send) {
+    const asset = knownSendAsset({
+      networkId,
+      tokenInfo: send.tokenInfo,
+      amount: send.amount,
+    });
+    hero = isCancel
+      ? [{ kind: 'cancelled', asset, to: send.toAddress }]
+      : [{ kind: 'asset', asset }];
+  }
+  const rows: ISignatureConfirmPageRow[] = isCancel
+    ? [
+        { kind: 'network', networkId },
+        { kind: 'fee' },
+        { kind: 'nonce' },
+        { kind: 'from' },
+      ]
+    : [
+        { kind: 'network', networkId },
+        { kind: 'fee' },
+        ...(send
+          ? [
+              {
+                kind: 'address' as const,
+                role: 'recipient' as const,
+                label: '',
+                address: send.toAddress,
+                tags: [],
+              },
+            ]
+          : []),
+        { kind: 'nonce' },
+      ];
+  return {
+    title: {
+      source: 'client',
+      key: isCancel ? 'cancelTransaction' : 'speedUp',
+    },
+    hero,
+    rows,
     recipients: [],
     more: [],
   };

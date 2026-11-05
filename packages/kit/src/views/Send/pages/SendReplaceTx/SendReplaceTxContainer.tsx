@@ -8,16 +8,19 @@ import { StyleSheet } from 'react-native';
 
 import {
   Alert,
+  Button,
   Dialog,
   Icon,
   IconButton,
   NumberSizeableText,
   Page,
   SizableText,
+  Skeleton,
   Spinner,
   Stack,
   Toast,
   XStack,
+  YStack,
 } from '@onekeyhq/components';
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
@@ -26,6 +29,7 @@ import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
+  useDevSettingsPersistAtom,
   useInscriptionProtectionStateAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -38,6 +42,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { calculateNativeAmountInActions } from '@onekeyhq/shared/src/utils/txActionUtils';
 import type {
   IFeeInfoUnit,
@@ -46,11 +51,66 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
+import {
+  ConfirmModalSizeProvider,
+  useConfirmModalFooterProps,
+  useConfirmModalSize,
+} from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+import {
+  SignatureConfirmPageBody,
+  getSignatureConfirmPageTitle,
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody';
+import {
+  SignatureConfirmRow,
+  SignatureConfirmRowNote,
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
+import { TxFeeAmount } from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
+import { buildReplaceTxPageModel } from '../../../SignatureConfirm/pageModel/signatureConfirmPageModel';
 import { FeeEditor } from '../../components/SendFee';
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SendTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
+
+// The new page's footer: Confirm alone, across the modal on desktop and web, where the modal measures it with the page
+// (as the confirmation's own footer).
+function ReplaceTxConfirmFooter({
+  isDisabled,
+  isSubmitting,
+  onConfirm,
+}: {
+  isDisabled: boolean;
+  isSubmitting: boolean;
+  onConfirm: () => void;
+}) {
+  const intl = useIntl();
+  const confirmModalFooterProps = useConfirmModalFooterProps(true);
+  return (
+    <Page.Footer disableKeyboardAnimation safeAreaBottomMode="content">
+      <Page.FooterActions
+        confirmButton={
+          <YStack flexGrow={1} flexBasis={0}>
+            <Button
+              // The old page's footer id, so QA scripts find Confirm on both.
+              testID="page-footer-confirm"
+              variant="primary"
+              size="large"
+              h="$14"
+              py="$0"
+              disabled={isDisabled}
+              loading={isSubmitting}
+              onPress={onConfirm}
+            >
+              {intl.formatMessage({ id: ETranslations.global_confirm })}
+            </Button>
+          </YStack>
+        }
+        $gtMd={{ flexDirection: 'row', alignItems: 'flex-end' }}
+        {...confirmModalFooterProps}
+      />
+    </Page.Footer>
+  );
+}
 
 function SendReplaceTxContainer() {
   const route =
@@ -70,6 +130,39 @@ function SendReplaceTxContainer() {
 
   const intl = useIntl();
   const { network, account } = useAccountData({ accountId, networkId });
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  const isCancel = replaceType === EReplaceTxType.Cancel;
+  // The new layout leads with what the pending send moves (T2.9, T5.10).
+  const replaceModel = useMemo(() => {
+    if (!isNewLayout) {
+      return undefined;
+    }
+    const transfer = historyTx.decodedTx.actions
+      ?.flatMap((action) => action.assetTransfer?.sends ?? [])
+      .find((item) => !item.isNFT);
+    return buildReplaceTxPageModel({
+      networkId,
+      isCancel,
+      send: transfer
+        ? {
+            tokenInfo: {
+              decimals: 0,
+              name: transfer.name,
+              symbol: transfer.symbol,
+              address: transfer.tokenIdOnNetwork,
+              logoURI: transfer.icon,
+              isNative: transfer.isNative,
+              networkId,
+            },
+            amount: transfer.amount,
+            toAddress: transfer.to,
+          }
+        : undefined,
+    });
+  }, [historyTx.decodedTx.actions, isCancel, isNewLayout, networkId]);
 
   const originalEncodedTx = historyTx.decodedTx.encodedTx as IEncodedTxEvm;
   const gasLimit = originalEncodedTx.gasLimit || originalEncodedTx.gas;
@@ -820,6 +913,133 @@ function SendReplaceTxContainer() {
   const handleOnCancel = useCallback((close: () => void) => {
     close();
   }, []);
+
+  // The new layout's fee row (T2.9): a speed-up puts the fee it replaces under the new one, struck through; a cancel
+  // already strikes the send it stops, so its row is the new fee alone (T5.10). A tap edits the new fee.
+  const renderReplaceFee = useCallback(
+    () => (
+      <YStack>
+        <SignatureConfirmRow
+          label={intl.formatMessage({
+            id: ETranslations.swap_history_detail_network_fee,
+          })}
+          onPress={
+            isLoadingFeeInfo || !newFeeInfo
+              ? undefined
+              : handleEditReplaceTxFeeInfo
+          }
+          trailingIcon="ChevronGrabberVerOutline"
+        >
+          {isLoadingFeeInfo || !newFeeInfo ? (
+            <Skeleton width={120} height="$3" radius={8} />
+          ) : (
+            <TxFeeAmount
+              native={newFeeInfo.totalNative}
+              nativeSymbol={network?.symbol}
+              fiat={newFeeInfo.totalFiat}
+            />
+          )}
+          {isCancel ? null : (
+            <NumberSizeableText
+              size="$bodySm"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+              formatter="balance"
+              formatterOptions={{ tokenSymbol: network?.symbol }}
+            >
+              {historyTx.decodedTx.totalFeeInNative}
+            </NumberSizeableText>
+          )}
+        </SignatureConfirmRow>
+        {isInsufficientNativeBalance ? (
+          <YStack pb="$3">
+            <SignatureConfirmRowNote
+              icon="ErrorOutline"
+              title={intl.formatMessage(
+                { id: ETranslations.tx_confirm_fee_add_at_least__title },
+                {
+                  amount: `${numberFormat(fillUpNativeBalance, {
+                    formatter: 'balance',
+                  })} ${network?.symbol ?? ''}`,
+                },
+              )}
+            />
+          </YStack>
+        ) : null}
+      </YStack>
+    ),
+    [
+      fillUpNativeBalance,
+      handleEditReplaceTxFeeInfo,
+      historyTx.decodedTx.totalFeeInNative,
+      intl,
+      isCancel,
+      isInsufficientNativeBalance,
+      isLoadingFeeInfo,
+      network?.symbol,
+      newFeeInfo,
+    ],
+  );
+  const renderReplaceNonce = useCallback(
+    () => (
+      <SignatureConfirmRow
+        label={intl.formatMessage({ id: ETranslations.global_nonce })}
+      >
+        <SizableText size="$bodyMd">{historyTx.decodedTx.nonce}</SizableText>
+      </SignatureConfirmRow>
+    ),
+    [historyTx.decodedTx.nonce, intl],
+  );
+
+  // Desktop and web: the new page's modal is the confirmation's, 440 wide and as tall as its content.
+  const confirmModal = useConfirmModalSize(isNewLayout);
+
+  if (replaceModel) {
+    return (
+      <ConfirmModalSizeProvider value={confirmModal.contextValue}>
+        <Page scrollEnabled scrollProps={confirmModal.scrollProps}>
+          <Page.Header
+            title={getSignatureConfirmPageTitle({
+              intl,
+              title: replaceModel.title,
+              fallback: intl.formatMessage({
+                id: isCancel
+                  ? ETranslations.global_cancel
+                  : ETranslations.global_speed_up,
+              }),
+            })}
+            {...confirmModal.headerProps}
+          />
+          <Page.Body
+            testID={SendTestIDs.replaceTxPage}
+            px="$5"
+            {...confirmModal.bodyProps}
+          >
+            <SignatureConfirmPageBody
+              model={replaceModel}
+              kind="transaction"
+              accountId={accountId}
+              networkId={networkId}
+              renderFee={renderReplaceFee}
+              renderNonce={renderReplaceNonce}
+            />
+          </Page.Body>
+          <ReplaceTxConfirmFooter
+            isDisabled={
+              isLoadingFeeInfo ||
+              isLoadingTokenDetails ||
+              isSubmitting ||
+              isInsufficientNativeBalance
+            }
+            isSubmitting={isSubmitting}
+            onConfirm={() => {
+              void handleOnConfirm();
+            }}
+          />
+        </Page>
+      </ConfirmModalSizeProvider>
+    );
+  }
 
   return (
     <Page>

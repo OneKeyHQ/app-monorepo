@@ -6163,6 +6163,8 @@
   "tx_confirm_approval_amount__title": "Montant de l'approbation",
   "tx_confirm_approval_expires__title": "Expiration de l'approbation",
   "tx_confirm_approval_site_request__title": "Demande du site",
+  "tx_confirm_cancel_pending_send__desc": "Envoi en attente vers {address}",
+  "tx_confirm_cancel_transaction__title": "Annuler la transaction",
   "tx_confirm_eta_blocks__desc": "{count} bloc(s) supplémentaire(s) pour confirmer",
   "tx_confirm_eta_minutes__desc": "Environ ~{minutes} min pour confirmer",
   "tx_confirm_fee_add_at_least__title": "Ajoutez au moins {amount}",

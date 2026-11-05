@@ -6168,6 +6168,8 @@ export enum ETranslations {
   tx_confirm_approval_amount__title = 'tx_confirm_approval_amount__title',
   tx_confirm_approval_expires__title = 'tx_confirm_approval_expires__title',
   tx_confirm_approval_site_request__title = 'tx_confirm_approval_site_request__title',
+  tx_confirm_cancel_pending_send__desc = 'tx_confirm_cancel_pending_send__desc',
+  tx_confirm_cancel_transaction__title = 'tx_confirm_cancel_transaction__title',
   tx_confirm_eta_blocks__desc = 'tx_confirm_eta_blocks__desc',
   tx_confirm_eta_minutes__desc = 'tx_confirm_eta_minutes__desc',
   tx_confirm_fee_add_at_least__title = 'tx_confirm_fee_add_at_least__title',

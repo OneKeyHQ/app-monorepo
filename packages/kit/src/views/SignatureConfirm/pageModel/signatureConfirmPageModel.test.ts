@@ -9,6 +9,7 @@ import type {
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import {
+  buildReplaceTxPageModel,
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
 } from './signatureConfirmPageModel';
@@ -134,6 +135,8 @@ function heroText(line: ISignatureConfirmPageHero) {
           ? line.asset.token.info.symbol
           : assetText(line.asset)
       }`;
+    case 'cancelled':
+      return `cancel ${assetText(line.asset)} to ${short(line.to)}`;
     case 'account':
       return `${line.role} ${short(line.address)}${tagsText(line.tags)}`;
     case 'text':
@@ -808,6 +811,51 @@ describe('buildSignatureConfirmPageModel', () => {
       hero: ['−0.0001 ETH'],
       // The read page adds the recipient's tags, as for a token send.
       rows: ['network', 'fee', 'from', 'recipient 0x7099…'],
+      more: [],
+    });
+  });
+
+  it('leads a speed-up with the pending send, and a cancel with the send it stops', () => {
+    const replace = (isCancel: boolean, withSend = true) =>
+      summarize(
+        buildReplaceTxPageModel({
+          networkId: 'evm--1',
+          isCancel,
+          send: withSend
+            ? {
+                tokenInfo: {
+                  address: '',
+                  decimals: 0,
+                  isNative: true,
+                  logoURI: '',
+                  name: 'Ethereum',
+                  symbol: 'ETH',
+                },
+                amount: '0.25',
+                toAddress: OTHER,
+              }
+            : undefined,
+        }),
+      );
+    // T2.9 SpeedUp
+    expect(replace(false)).toEqual({
+      title: 'speedUp',
+      hero: ['−0.25 ETH'],
+      rows: ['network', 'fee', 'recipient 0x7099…', 'nonce'],
+      more: [],
+    });
+    // T5.10 CancelTx
+    expect(replace(true)).toEqual({
+      title: 'cancelTransaction',
+      hero: ['cancel 0.25 ETH to 0x7099…'],
+      rows: ['network', 'fee', 'nonce', 'from'],
+      more: [],
+    });
+    // A pending send that moves nothing the app can show (a contract call) keeps only its rows.
+    expect(replace(false, false)).toEqual({
+      title: 'speedUp',
+      hero: [],
+      rows: ['network', 'fee', 'nonce'],
       more: [],
     });
   });

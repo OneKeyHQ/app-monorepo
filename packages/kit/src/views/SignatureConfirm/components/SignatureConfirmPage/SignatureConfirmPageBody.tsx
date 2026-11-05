@@ -81,6 +81,8 @@ const TITLE_IDS: Partial<Record<ISignatureConfirmPageTitleKey, ETranslations>> =
     contractInteraction: ETranslations.transaction__contract_interaction,
     signatureRequest: ETranslations.sig_signature_request_label,
     signMessage: ETranslations.message_signing_sign_action,
+    speedUp: ETranslations.global_speed_up,
+    cancelTransaction: ETranslations.tx_confirm_cancel_transaction__title,
   };
 
 // A title the app has no words for yet keeps the server's.
@@ -505,6 +507,40 @@ function SignatureConfirmPageBody(props: IProps) {
                 : assetAmountText(line.asset)}
             </SizableText>
           </XStack>
+        );
+      case 'cancelled':
+        // The pending send a cancel stops: its amount struck through, and where it was going.
+        return (
+          <YStack key={index} gap="$1">
+            <XStack gap="$3" alignItems="center">
+              {line.asset.type === EParseTxComponentType.Token ? (
+                <Token
+                  size="lg"
+                  tokenImageUri={line.asset.token.info.logoURI}
+                  networkId={networkId}
+                />
+              ) : null}
+              <SizableText
+                flexShrink={1}
+                size="$heading3xl"
+                color="$textSubdued"
+                textDecorationLine="line-through"
+              >
+                {`−${assetAmountText(line.asset)}`}
+              </SizableText>
+            </XStack>
+            <SizableText size="$bodyMd" color="$textSubdued" pl="$13">
+              {intl.formatMessage(
+                { id: ETranslations.tx_confirm_cancel_pending_send__desc },
+                {
+                  address:
+                    line.to.length > 12
+                      ? `${line.to.slice(0, 6)}…${line.to.slice(-4)}`
+                      : line.to,
+                },
+              )}
+            </SizableText>
+          </YStack>
         );
       case 'account':
         return (
