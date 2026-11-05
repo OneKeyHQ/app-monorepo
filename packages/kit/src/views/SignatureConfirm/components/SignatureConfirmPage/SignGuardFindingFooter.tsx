@@ -11,7 +11,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SignGuardClickGate, getSignGuardKeyProps } from './SignGuardClickGate';
-import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
 import { getSignGuardButtonTitle } from './signGuardFinding';
 import { SignGuardGoAheadPortal } from './SignGuardGoAheadPortal';
 import { SignGuardHoldButton } from './SignGuardHoldButton';
@@ -211,6 +210,10 @@ function RejectButton({
   isGuarded: boolean;
   onReject: IOnReject;
 }) {
+  const intl = useIntl();
+  const rejectText = intl.formatMessage({
+    id: ETranslations.sign_guard_reject__action,
+  });
   const [isHovered, setIsHovered] = useState(false);
   const surfaceStyle = useSignGuardSurfaceStyle(
     'action',
@@ -246,12 +249,12 @@ function RejectButton({
         focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        aria-label={SIGN_GUARD_PENDING_COPY.reject}
+        aria-label={rejectText}
       >
         <SignGuardWords
           isEntering
           words={{
-            text: SIGN_GUARD_PENDING_COPY.reject,
+            text: rejectText,
             color: '$textInverse',
           }}
         />
@@ -317,7 +320,9 @@ export function SignGuardFindingFooter({
         />
       ) : (
         <LookButton
-          title={SIGN_GUARD_PENDING_COPY.checkIncomplete}
+          title={intl.formatMessage({
+            id: ETranslations.sign_guard_check_incomplete__title,
+          })}
           look="neutral"
           enteredFrom={enteredFrom}
           isGuarded={isGuarded}

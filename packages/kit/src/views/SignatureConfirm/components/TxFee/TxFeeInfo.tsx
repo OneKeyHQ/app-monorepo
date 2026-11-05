@@ -134,7 +134,6 @@ import {
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
 import { TxFeeEditor } from './TxFeeEditor';
-import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
 
 import type { ITxFeeEditorProps } from './TxFeeEditor';
@@ -3142,7 +3141,9 @@ function TxFeeInfo(props: IProps) {
       note = (
         <SignatureConfirmRowNote
           icon="ErrorOutline"
-          title={TX_FEE_ROW_PENDING_COPY.couldNotEstimate}
+          title={intl.formatMessage({
+            id: ETranslations.tx_confirm_fee_could_not_estimate__title,
+          })}
           description={stickyFeeError}
           action={
             <Button
@@ -3189,7 +3190,9 @@ function TxFeeInfo(props: IProps) {
               </NumberSizeableText>
             </SizableText>
             <SizableText size="$bodyMd">
-              {TX_FEE_ROW_PENDING_COPY.free}
+              {intl.formatMessage({
+                id: ETranslations.tx_confirm_fee_free__title,
+              })}
             </SizableText>
           </XStack>
           <SizableText size="$bodySm" color="$textSuccess">
@@ -3214,7 +3217,9 @@ function TxFeeInfo(props: IProps) {
             >
               <Icon name="GasSolid" size="$4" color="$iconSubdued" />
               <SizableText size="$bodySmMedium" color="$textSubdued">
-                {TX_FEE_ROW_PENDING_COPY.unusuallyHigh}
+                {intl.formatMessage({
+                  id: ETranslations.tx_confirm_fee_unusually_high_tag__title,
+                })}
               </SizableText>
             </XStack>
           ) : null}
@@ -3241,11 +3246,17 @@ function TxFeeInfo(props: IProps) {
         note = (
           <SignatureConfirmRowNote
             icon="ErrorOutline"
-            title={TX_FEE_ROW_PENDING_COPY.addAtLeast(amount)}
+            title={intl.formatMessage(
+              { id: ETranslations.tx_confirm_fee_add_at_least__title },
+              { amount },
+            )}
             description={
               !isTokenFee && sendTxStatus.isBaseOnEstimateMaxFee
-                ? TX_FEE_ROW_PENDING_COPY.coversUpTo(
-                    `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
+                ? intl.formatMessage(
+                    { id: ETranslations.tx_confirm_fee_covers_up_to__desc },
+                    {
+                      amount: `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
+                    },
                   )
                 : undefined
             }

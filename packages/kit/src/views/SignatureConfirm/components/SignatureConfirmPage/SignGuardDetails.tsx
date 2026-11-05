@@ -20,8 +20,6 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCheckCard';
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
-import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
-
 import type {
   ISignGuardAllowance,
   ISignGuardFinding,
@@ -30,6 +28,7 @@ import type {
   ISecurityCheckFinding,
   ISecurityCheckViewModel,
 } from '../SecurityCheckCard/securityCheckModel';
+import type { IntlShape } from 'react-intl';
 
 const DOT: Record<
   ISecurityCheckFinding['status'],
@@ -135,25 +134,49 @@ function hostOf(origin: string | undefined) {
 }
 
 function allowanceSentence(
+  intl: IntlShape,
   allowance: ISignGuardAllowance,
   kind: ISecurityCheckViewModel['kind'],
 ) {
-  const copy = SIGN_GUARD_PENDING_COPY;
-  const subject =
-    kind === 'message' ? copy.thisSignature : copy.thisTransaction;
+  const isSignature = kind === 'message';
   switch (allowance.kind) {
     case 'tokens':
       return allowance.amount
-        ? copy.allowsTokens(
-            subject,
-            String(numberFormat(allowance.amount, { formatter: 'balance' })),
-            allowance.symbol,
+        ? intl.formatMessage(
+            {
+              id: isSignature
+                ? ETranslations.sign_guard_signature_allows_tokens__desc
+                : ETranslations.sign_guard_transaction_allows_tokens__desc,
+            },
+            {
+              amount: String(
+                numberFormat(allowance.amount, { formatter: 'balance' }),
+              ),
+              symbol: allowance.symbol,
+            },
           )
-        : copy.allowsAllTokens(subject, allowance.symbol);
+        : intl.formatMessage(
+            {
+              id: isSignature
+                ? ETranslations.sign_guard_signature_allows_any_amount__desc
+                : ETranslations.sign_guard_transaction_allows_any_amount__desc,
+            },
+            { symbol: allowance.symbol },
+          );
     case 'collection':
-      return copy.allowsCollection(subject, allowance.name);
+      return intl.formatMessage(
+        {
+          id: isSignature
+            ? ETranslations.sign_guard_signature_allows_collection__desc
+            : ETranslations.sign_guard_transaction_allows_collection__desc,
+        },
+        { name: allowance.name },
+      );
     default:
-      return copy.allowsUnknown;
+      // Only a transaction can be unreadable, so this sentence has no signature form.
+      return intl.formatMessage({
+        id: ETranslations.sign_guard_cannot_read_what_transaction_does__desc,
+      });
   }
 }
 
@@ -229,45 +252,69 @@ export function SignGuardIncompleteDetails({
   origin?: string;
   allowance?: ISignGuardAllowance;
 }) {
+  const intl = useIntl();
   const openPrime = useOpenPrimeTransactionSecurity();
-  const copy = SIGN_GUARD_PENDING_COPY;
   const stateOf = (source: 'site' | 'parser' | 'requestScan') =>
     model.coverage.find((item) => item.source === source)?.state;
   const spinner = <Spinner size="small" color="$iconSubdued" />;
   const host = hostOf(origin);
+  const isSignature = model.kind === 'message';
   const rows: Parameters<typeof CheckRow>[0][] = [];
 
   const site = stateOf('site');
   if (site === 'pending') {
-    rows.push({ mark: spinner, title: copy.stillChecking(host), isLead: true });
+    rows.push({
+      mark: spinner,
+      title: intl.formatMessage(
+        { id: ETranslations.sign_guard_still_checking_site__title },
+        { host },
+      ),
+      isLead: true,
+    });
   } else if (site === 'unknown') {
     rows.push({
       mark: <Icon name="QuestionmarkSolid" size="$5" color="$iconSubdued" />,
-      title: copy.siteNotVerified(host),
+      title: intl.formatMessage(
+        { id: ETranslations.sign_guard_site_not_verified__title },
+        { host },
+      ),
     });
   } else if (site === 'completed') {
     rows.push({
       mark: <Icon name="CheckRadioSolid" size="$5" color="$iconSuccess" />,
-      title: copy.noRiskOnSite(host),
+      title: intl.formatMessage(
+        { id: ETranslations.sign_guard_no_risk_on_site__title },
+        { host },
+      ),
     });
   }
 
   const scan = stateOf('requestScan');
   const parser = stateOf('parser');
   if (scan === 'pending') {
-    rows.push({ mark: spinner, title: copy.stillCheckingPrime });
+    rows.push({
+      mark: spinner,
+      title: intl.formatMessage({
+        id: ETranslations.sign_guard_still_running_prime_check__title,
+      }),
+    });
   } else if (parser === 'completed') {
     rows.push({
       mark: <Icon name="CheckRadioSolid" size="$5" color="$iconSuccess" />,
-      title:
-        model.kind === 'message'
-          ? copy.noRiskInSignature
-          : copy.noRiskInTransaction,
+      title: intl.formatMessage({
+        id: isSignature
+          ? ETranslations.sign_guard_no_risk_in_signature__title
+          : ETranslations.sign_guard_no_risk_in_transaction__title,
+      }),
     });
   } else if (parser === 'unknown') {
     rows.push({
       mark: <Icon name="QuestionmarkSolid" size="$5" color="$iconSubdued" />,
-      title: copy.cannotReadTransaction,
+      title: intl.formatMessage({
+        id: isSignature
+          ? ETranslations.sign_guard_cannot_read_signature__title
+          : ETranslations.sign_guard_cannot_read_transaction__title,
+      }),
     });
   }
   if (scan === 'locked') {
@@ -279,13 +326,18 @@ export function SignGuardIncompleteDetails({
           color="$iconSubdued"
         />
       ),
-      title: copy.primeAvailable,
+      title: intl.formatMessage({
+        id: ETranslations.sign_guard_extra_check_with_prime__title,
+      }),
       onPress: openPrime,
     });
   }
 
   if (allowance && rows.length) {
-    rows[0] = { ...rows[0], note: allowanceSentence(allowance, model.kind) };
+    rows[0] = {
+      ...rows[0],
+      note: allowanceSentence(intl, allowance, model.kind),
+    };
   }
 
   return (

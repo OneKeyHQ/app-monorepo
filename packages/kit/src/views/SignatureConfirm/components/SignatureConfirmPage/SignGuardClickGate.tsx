@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
+import { useIntl } from 'react-intl';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -15,8 +16,8 @@ import type {
   IKeyOfIcons,
   ISizableTextProps,
 } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
 import { SIGN_GUARD_FOCUS_RING, SignGuardWords } from './SignGuardWords';
 
 import type { ViewStyle } from 'react-native';
@@ -120,6 +121,7 @@ export function SignGuardClickGate({
   startsOnItsOwn?: boolean;
   onHeld: () => void;
 }) {
+  const intl = useIntl();
   const look = LOOK[tone];
   const [stage, setStage] = useState<IStage>('rest');
   const [width, setWidth] = useState(0);
@@ -175,10 +177,12 @@ export function SignGuardClickGate({
   const fillStyle = useAnimatedStyle(() => ({
     width: progress.value * width,
   }));
-  const text =
-    stage === 'ready' && !startsOnItsOwn
-      ? SIGN_GUARD_PENDING_COPY.clickAgainToConfirm
-      : SIGN_GUARD_PENDING_COPY.confirmAnyway;
+  const text = intl.formatMessage({
+    id:
+      stage === 'ready' && !startsOnItsOwn
+        ? ETranslations.sign_guard_click_again_to_confirm__action
+        : ETranslations.sign_guard_confirm_anyway__action,
+  });
 
   return (
     <YStack

@@ -55,7 +55,6 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { SignatureConfirmFieldRow } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { TxFeeAmount } from './TxFeeChoices';
-import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
 
 type IFeeInfoItem = {
   label: string;
@@ -2456,8 +2455,12 @@ function TxFeeEditor(props: IProps) {
               gap="$4"
             >
               <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-                {TX_FEE_ROW_PENDING_COPY.setAsDefault(
-                  (network as { name?: string } | undefined)?.name ?? '',
+                {intl.formatMessage(
+                  { id: ETranslations.tx_confirm_fee_set_as_default__title },
+                  {
+                    network:
+                      (network as { name?: string } | undefined)?.name ?? '',
+                  },
                 )}
               </SizableText>
               <Switch

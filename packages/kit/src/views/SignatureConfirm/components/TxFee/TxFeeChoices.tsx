@@ -16,8 +16,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
 
-import { TX_FEE_ROW_PENDING_COPY } from './txFeeRowCopy';
-
 // A fee as the new page writes it: the amount, then what it is worth in parentheses.
 export function TxFeeAmount({
   native,
@@ -76,8 +74,12 @@ export function TxFeeChoices({
         <SignatureConfirmRowNote
           icon="GasSolid"
           iconColor="$iconCaution"
-          title={TX_FEE_ROW_PENDING_COPY.highFeeTitle}
-          description={TX_FEE_ROW_PENDING_COPY.highFeeDescription}
+          title={intl.formatMessage({
+            id: ETranslations.tx_confirm_fee_unusually_high__title,
+          })}
+          description={intl.formatMessage({
+            id: ETranslations.tx_confirm_fee_unusually_high__desc,
+          })}
         />
       ) : null}
       <YStack

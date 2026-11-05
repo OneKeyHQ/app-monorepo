@@ -6,10 +6,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-
-import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { ISignGuardFinding } from './signGuardFinding';
+import type { IntlShape } from 'react-intl';
 
 // The button waits this long for SignGuard; past it, it confirms as usual and the check carries on.
 export const SIGN_GUARD_CHECK_LIMIT_MS = 1500;
@@ -145,8 +145,12 @@ export function useSignGuardHardwareCancel({
 
 // A request a late finding stopped says so at the top for 3 s; the button already names the finding.
 export function showSignGuardNotSent(
+  intl: IntlShape,
   findingKind: ISignGuardFinding['kind'] | undefined,
 ) {
   const show = findingKind === 'critical' ? Toast.error : Toast.warning;
-  show({ title: SIGN_GUARD_PENDING_COPY.notSent, duration: 3000 });
+  show({
+    title: intl.formatMessage({ id: ETranslations.sign_guard_not_sent__msg }),
+    duration: 3000,
+  });
 }

@@ -385,7 +385,7 @@ function MessageConfirmActions(props: IProps) {
       // Confirmed while SignGuard's check still runs (past its limit): the signature waits for it, and a finding stops it.
       const { isStopped, findingKind } = await waitForSignGuard();
       if (isStopped) {
-        showSignGuardNotSent(findingKind);
+        showSignGuardNotSent(intl, findingKind);
         return;
       }
       if (cancelCalledRef.current) {
@@ -400,12 +400,12 @@ function MessageConfirmActions(props: IProps) {
           throw error;
         }
         (error as IOneKeyError).autoToast = false;
-        showSignGuardNotSent(cancelledFor);
+        showSignGuardNotSent(intl, cancelledFor);
       }
     } finally {
       setIsAwaitingSignGuard(false);
     }
-  }, [handleSignMessage, pop, takeSignGuardCancel, waitForSignGuard]);
+  }, [handleSignMessage, intl, pop, takeSignGuardCancel, waitForSignGuard]);
   const isGuardSending = isLoading || isAwaitingSignGuard;
   // An unfinished check that ends with nothing found, its details still open, confirms as usual from there.
   const isIncompleteDone =

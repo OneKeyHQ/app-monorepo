@@ -113,7 +113,6 @@ import {
 } from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 import TxFeeInfo from '../TxFee';
-import { TX_FEE_ROW_PENDING_COPY } from '../TxFee/txFeeRowCopy';
 
 import type {
   ISecurityCheckConfirmation,
@@ -938,7 +937,7 @@ function TxConfirmActions(props: IProps) {
         updateSendTxStatus({ isSubmitting: false });
         isSubmitted.current = false;
         gasAccountSubmitIdRef.current = null;
-        showSignGuardNotSent(cancelledFor);
+        showSignGuardNotSent(intl, cancelledFor);
         return;
       }
       // User aborted a 90212 retry via Cancel: modal is closing, dappApprove
@@ -1052,7 +1051,7 @@ function TxConfirmActions(props: IProps) {
       // Confirmed while SignGuard's check still runs (past its limit): the request waits for it, and a finding stops it.
       const { isStopped, findingKind } = await waitForSignGuard();
       if (isStopped) {
-        showSignGuardNotSent(findingKind);
+        showSignGuardNotSent(intl, findingKind);
         return;
       }
       if (isExitHandledRef.current) {
@@ -1075,6 +1074,7 @@ function TxConfirmActions(props: IProps) {
     }
   }, [
     decodedTxs,
+    intl,
     logGasAccountAction,
     submitTxs,
     transferPayload?.originalRecipient,
@@ -1411,7 +1411,9 @@ function TxConfirmActions(props: IProps) {
         );
       }
       if (isFeeUnavailable) {
-        return TX_FEE_ROW_PENDING_COPY.unavailable;
+        return intl.formatMessage({
+          id: ETranslations.tx_confirm_fee_unavailable__title,
+        });
       }
       return intl.formatMessage({ id: ETranslations.global_confirm });
     }
@@ -1551,7 +1553,9 @@ function TxConfirmActions(props: IProps) {
       return (
         <YStack flexGrow={1} flexBasis={0}>
           <LookButton
-            title={TX_FEE_ROW_PENDING_COPY.highFee}
+            title={intl.formatMessage({
+              id: ETranslations.tx_confirm_fee_high__title,
+            })}
             icon="GasSolid"
             enteredFrom={previousGuardSurface}
             isGuarded={false}
@@ -1571,7 +1575,9 @@ function TxConfirmActions(props: IProps) {
         isBlocked={isSubmitBlocked}
         refreshingLabel={
           isFeeRefreshing && !isSecurityCheckPending
-            ? TX_FEE_ROW_PENDING_COPY.updating
+            ? intl.formatMessage({
+                id: ETranslations.tx_confirm_fee_updating__title,
+              })
             : undefined
         }
         onConfirm={() => {

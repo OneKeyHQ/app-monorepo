@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useIntl } from 'react-intl';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -19,8 +20,8 @@ import type {
   IKeyOfIcons,
   ISizableTextProps,
 } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SIGN_GUARD_PENDING_COPY } from './signGuardCopy';
 import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -124,6 +125,7 @@ export function SignGuardHoldButton({
   disabled?: boolean;
   onHeld: () => void;
 }) {
+  const intl = useIntl();
   const look = LOOK[tone];
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isFull, setIsFull] = useState(false);
@@ -206,9 +208,11 @@ export function SignGuardHoldButton({
       letGo();
     });
 
-  const text = isFull
-    ? SIGN_GUARD_PENDING_COPY.releaseToConfirm
-    : SIGN_GUARD_PENDING_COPY.holdToConfirmAnyway;
+  const text = intl.formatMessage({
+    id: isFull
+      ? ETranslations.sign_guard_release_to_confirm__action
+      : ETranslations.sign_guard_hold_to_confirm_anyway__action,
+  });
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setSize((current) =>
