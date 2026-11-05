@@ -86,7 +86,8 @@ function ReplaceTxConfirmFooter({
   const intl = useIntl();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
   return (
-    <Page.Footer disableKeyboardAnimation safeAreaBottomMode="content">
+    // The footer keeps the bottom inset itself, as the message confirmation's does.
+    <Page.Footer disableKeyboardAnimation>
       <Page.FooterActions
         confirmButton={
           <YStack flexGrow={1} flexBasis={0}>
@@ -1025,7 +1026,9 @@ function SendReplaceTxContainer() {
             />
           </Page.Body>
           <ReplaceTxConfirmFooter
+            // Off until the new fee is in: before its estimate starts there is nothing to confirm yet.
             isDisabled={
+              !newFeeInfo ||
               isLoadingFeeInfo ||
               isLoadingTokenDetails ||
               isSubmitting ||

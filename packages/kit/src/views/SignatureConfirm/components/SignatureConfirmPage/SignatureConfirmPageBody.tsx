@@ -533,10 +533,19 @@ function SignatureConfirmPageBody(props: IProps) {
               {intl.formatMessage(
                 { id: ETranslations.tx_confirm_cancel_pending_send__desc },
                 {
-                  address:
-                    line.to.length > 12
-                      ? `${line.to.slice(0, 6)}…${line.to.slice(-4)}`
-                      : line.to,
+                  // In the address face, as the page's other addresses: the text face draws 0x as 0× on iOS.
+                  address: (
+                    <SizableText
+                      key="address"
+                      size="$bodyMd"
+                      color="$textSubdued"
+                      fontFamily="$monoRegular"
+                    >
+                      {line.to.length > 12
+                        ? `${line.to.slice(0, 6)}…${line.to.slice(-4)}`
+                        : line.to}
+                    </SizableText>
+                  ),
                 },
               )}
             </SizableText>
