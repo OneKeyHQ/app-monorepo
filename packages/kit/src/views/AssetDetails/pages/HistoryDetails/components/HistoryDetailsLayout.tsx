@@ -8,8 +8,10 @@ import {
   ActionList,
   Badge,
   HeightTransition,
+  Icon,
   SizableText,
   Spinner,
+  Stack,
   XStack,
   YStack,
   useClipboard,
@@ -43,7 +45,9 @@ import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
 // The hash shows its first 10 and last 8 characters; the menu copies it whole.
 const HASH_SHOWN_MAX = 20;
 
-export type IHistoryDetailsHero =
+// One line of what moved: an amount (an NFT's name in place of a symbol) with its fiat value under it, an approval in
+// words, or the "+N assets" that stand for the rest.
+export type IHistoryDetailsHeroRow =
   | {
       kind: 'transfer';
       icon: string;
@@ -53,7 +57,10 @@ export type IHistoryDetailsHero =
       direction?: EDecodedTxDirection;
       fiatValue?: string;
     }
-  | { kind: 'approval'; icon: string; text: string };
+  | { kind: 'approval'; icon: string; text: string }
+  | { kind: 'overflow'; text: string; isNFT?: boolean };
+
+export type IHistoryDetailsHero = { rows: IHistoryDetailsHeroRow[] };
 
 export type IHistoryDetailsStatus = {
   label: string;
@@ -177,6 +184,131 @@ function EndpointRow({
   );
 }
 
+function HistoryHeroRow({
+  row,
+  isSingle,
+  step,
+  onWrap,
+  networkId,
+  networkIcon,
+  isAllNetworks,
+  currencySymbol,
+}: {
+  row: IHistoryDetailsHeroRow;
+  isSingle: boolean;
+  step: number;
+  onWrap: (step: number) => void;
+  networkId: string;
+  networkIcon?: string;
+  isAllNetworks?: boolean;
+  currencySymbol: string;
+}) {
+  const heroStep = HERO_AMOUNT_STEPS[isSingle ? 'single' : 'several'][step];
+  // A lone approval reads as words a size down, so it usually fits one line on a phone; it isn't stepped.
+  const isFitted =
+    row.kind !== 'overflow' && !(isSingle && row.kind === 'approval');
+  const amountRef = useRef<TamaguiElement>(null);
+  const fitToHeight = useCallback(
+    (height: number) => {
+      if (
+        isFitted &&
+        step < HERO_AMOUNT_LAST_STEP &&
+        height > fs(heroStep.lineHeight) * 1.5
+      ) {
+        onWrap(step);
+      }
+    },
+    [heroStep.lineHeight, isFitted, onWrap, step],
+  );
+  const rowText =
+    row.kind === 'transfer' ? `${row.amount} ${row.symbol}` : row.text;
+  useLayoutEffect(() => {
+    readHeroAmountHeight(amountRef.current, fitToHeight);
+  }, [fitToHeight, rowText]);
+
+  if (row.kind === 'overflow') {
+    // The chip takes the corner of what it stands for: NFT images are rounded squares, tokens circles.
+    return (
+      <XStack gap="$3" alignItems="center">
+        <Stack
+          w="$10"
+          h="$10"
+          borderRadius={row.isNFT ? '$2' : '$full'}
+          bg="$bgStrong"
+          justifyContent="center"
+          alignItems="center"
+        >
+          <Icon name="DotHorOutline" size="$6" color="$iconSubdued" />
+        </Stack>
+        <SizableText size="$bodyLgMedium" color="$textSubdued">
+          {row.text}
+        </SizableText>
+      </XStack>
+    );
+  }
+  const isIn =
+    row.kind === 'transfer' && row.direction === EDecodedTxDirection.IN;
+  let tokenSize = heroStep.tokenSize;
+  if (isSingle && row.kind === 'approval') {
+    tokenSize = 'xl';
+  }
+  return (
+    <XStack gap="$3" alignItems="center">
+      <Token
+        size={tokenSize}
+        isNFT={row.kind === 'transfer' ? row.isNFT : undefined}
+        tokenImageUri={row.icon}
+        networkImageUri={isAllNetworks ? networkIcon : undefined}
+        showNetworkIcon={isAllNetworks}
+        networkId={networkId}
+      />
+      <YStack flexShrink={1} minWidth={0}>
+        {/* Text doesn't report its size, so the line sits in a view that does. */}
+        <YStack
+          ref={amountRef}
+          onLayout={(event) => fitToHeight(event.nativeEvent.layout.height)}
+        >
+          {row.kind === 'approval' ? (
+            <SizableText size={isSingle ? '$heading2xl' : heroStep.size}>
+              {row.text}
+            </SizableText>
+          ) : (
+            // The sign is the confirm page's hero sign: a true minus, not a hyphen.
+            <SizableText
+              size={heroStep.size}
+              color={isIn ? '$textSuccess' : '$text'}
+            >
+              {isIn ? '+' : '−'}
+              <NumberSizeableTextWrapper
+                hideValue
+                size={heroStep.size}
+                color={isIn ? '$textSuccess' : '$text'}
+                formatter="balance"
+                formatterOptions={{ tokenSymbol: row.symbol }}
+              >
+                {row.amount}
+              </NumberSizeableTextWrapper>
+            </SizableText>
+          )}
+        </YStack>
+        {row.kind === 'transfer' && row.fiatValue ? (
+          <NumberSizeableTextWrapper
+            hideValue
+            size="$bodyMd"
+            color="$textSubdued"
+            formatter="value"
+            formatterOptions={{ currency: currencySymbol }}
+          >
+            {row.fiatValue}
+          </NumberSizeableTextWrapper>
+        ) : null}
+      </YStack>
+    </XStack>
+  );
+}
+
+// What moved, as the confirm page's result: all the amounts step down together until each fits one line (one amount
+// 40, 32, 28; several 28, 24, 20; a Bitcoin amount often needs it), and history adds each one's fiat value under it.
 function HistoryHero({
   hero,
   networkId,
@@ -190,81 +322,31 @@ function HistoryHero({
   isAllNetworks?: boolean;
   currencySymbol: string;
 }) {
-  const isIn =
-    hero.kind === 'transfer' && hero.direction === EDecodedTxDirection.IN;
-  // The amount steps down as the confirm page's does until it fits one line (a Bitcoin amount often needs it).
   const [step, setStep] = useState(0);
-  const amountRef = useRef<TamaguiElement>(null);
-  const heroStep = HERO_AMOUNT_STEPS.single[step];
-  const fitToHeight = useCallback(
-    (height: number) => {
-      if (
-        step < HERO_AMOUNT_LAST_STEP &&
-        height > fs(heroStep.lineHeight) * 1.5
-      ) {
-        setStep(step + 1);
-      }
-    },
-    [heroStep.lineHeight, step],
-  );
-  const amountText =
-    hero.kind === 'transfer' ? `${hero.amount} ${hero.symbol}` : '';
-  useLayoutEffect(() => {
-    readHeroAmountHeight(amountRef.current, fitToHeight);
-  }, [amountText, fitToHeight]);
+  const onWrap = useCallback((wrappedAt: number) => {
+    setStep((current) =>
+      current === wrappedAt
+        ? Math.min(current + 1, HERO_AMOUNT_LAST_STEP)
+        : current,
+    );
+  }, []);
+  const isSingle = hero.rows.length === 1;
   return (
-    <XStack gap="$3" alignItems="center" pb="$4">
-      <Token
-        size={hero.kind === 'transfer' ? heroStep.tokenSize : 'xl'}
-        isNFT={hero.kind === 'transfer' ? hero.isNFT : undefined}
-        tokenImageUri={hero.icon}
-        networkImageUri={isAllNetworks ? networkIcon : undefined}
-        showNetworkIcon={isAllNetworks}
-        networkId={networkId}
-      />
-      <YStack flexShrink={1} minWidth={0}>
-        {hero.kind === 'approval' ? (
-          // An approval reads as words, a size down so it usually fits one line on a phone.
-          <SizableText size="$heading2xl">{hero.text}</SizableText>
-        ) : (
-          // The sign is the confirm page's hero sign: a true minus, not a hyphen. Text doesn't report its size, so the
-          // line sits in a view that does.
-          <YStack
-            ref={amountRef}
-            onLayout={(event) => fitToHeight(event.nativeEvent.layout.height)}
-          >
-            <SizableText
-              size={heroStep.size}
-              color={isIn ? '$textSuccess' : '$text'}
-            >
-              {isIn ? '+' : '−'}
-              <NumberSizeableTextWrapper
-                hideValue
-                size={heroStep.size}
-                color={isIn ? '$textSuccess' : '$text'}
-                formatter="balance"
-                formatterOptions={{
-                  tokenSymbol: hero.isNFT ? '' : hero.symbol,
-                }}
-              >
-                {hero.amount}
-              </NumberSizeableTextWrapper>
-            </SizableText>
-          </YStack>
-        )}
-        {hero.kind === 'transfer' && hero.fiatValue ? (
-          <NumberSizeableTextWrapper
-            hideValue
-            size="$bodyMd"
-            color="$textSubdued"
-            formatter="value"
-            formatterOptions={{ currency: currencySymbol }}
-          >
-            {hero.fiatValue}
-          </NumberSizeableTextWrapper>
-        ) : null}
-      </YStack>
-    </XStack>
+    <YStack gap="$3" pb="$4">
+      {hero.rows.map((row, index) => (
+        <HistoryHeroRow
+          key={index}
+          row={row}
+          isSingle={isSingle}
+          step={step}
+          onWrap={onWrap}
+          networkId={networkId}
+          networkIcon={networkIcon}
+          isAllNetworks={isAllNetworks}
+          currencySymbol={currencySymbol}
+        />
+      ))}
+    </YStack>
   );
 }
 

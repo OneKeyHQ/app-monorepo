@@ -114,6 +114,7 @@ import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 import type {
   IHistoryDetailsEndpoint,
   IHistoryDetailsHero,
+  IHistoryDetailsHeroRow,
 } from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
@@ -1693,15 +1694,46 @@ function HistoryDetails() {
   // today's page for now.
   const [devSettings] = useDevSettingsPersistAtom();
   const newLayoutHero = useMemo((): IHistoryDetailsHero | undefined => {
-    if (!cappedAssetChange || cappedAssetChange.overflowCount > 0) {
+    if (!cappedAssetChange) {
       return undefined;
     }
-    const { visibleRows, approves } = cappedAssetChange;
-    if (visibleRows.length + approves.length !== 1) {
+    const { visibleRows, approves, overflowCount, overflowIsNFT } =
+      cappedAssetChange;
+    // A row without an amount yet keeps today's page, which writes it as dashes.
+    if (visibleRows.some(({ transfer }) => !transfer.amount)) {
       return undefined;
     }
-    const approve = approves[0];
-    if (approve) {
+    const rows: IHistoryDetailsHeroRow[] = visibleRows.map(
+      ({ transfer, direction }) => {
+        const amount = new BigNumber(transfer.amount).abs();
+        return {
+          kind: 'transfer',
+          icon: transfer.icon,
+          isNFT: transfer.isNFT,
+          // An NFT is named by its name, as today's page and the confirm page name it.
+          symbol: transfer.isNFT ? transfer.name : transfer.symbol,
+          amount: amount.toFixed(),
+          direction,
+          fiatValue: isNil(transfer.price)
+            ? undefined
+            : amount.times(transfer.price).toFixed(),
+        };
+      },
+    );
+    if (overflowCount > 0) {
+      // Past 6 rows the rest fold into one; NFTs take the same words as other assets (5d).
+      rows.push({
+        kind: 'overflow',
+        isNFT: overflowIsNFT,
+        text: formatTransferOverflowLabel({
+          count: overflowCount,
+          isNFT: false,
+          intl,
+        }),
+      });
+    }
+    // Approvals come after the folded rest, as on today's page.
+    approves.forEach((approve) => {
       const allowance = new BigNumber(approve.amount).abs();
       let text = intl.formatMessage(
         { id: ETranslations.form__approve_str },
@@ -1717,24 +1749,9 @@ function HistoryDetails() {
           id: ETranslations.swap_page_provider_approve_amount_un_limit,
         })} ${approve.symbol}`;
       }
-      return { kind: 'approval', icon: approve.icon ?? '', text };
-    }
-    const { transfer, direction } = visibleRows[0];
-    if (!transfer.amount) {
-      return undefined;
-    }
-    const amount = new BigNumber(transfer.amount).abs();
-    return {
-      kind: 'transfer',
-      icon: transfer.icon,
-      isNFT: transfer.isNFT,
-      symbol: transfer.symbol,
-      amount: amount.toFixed(),
-      direction,
-      fiatValue: isNil(transfer.price)
-        ? undefined
-        : amount.times(transfer.price).toFixed(),
-    };
+      rows.push({ kind: 'approval', icon: approve.icon ?? '', text });
+    });
+    return rows.length ? { rows } : undefined;
   }, [cappedAssetChange, intl]);
   const isNewLayoutSetting = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
@@ -1754,9 +1771,13 @@ function HistoryDetails() {
       isEmpty(getHistoryTxMeta({ impl: network.impl }))) &&
     !historyTx.decodedTx.actions[0]?.assetTransfer?.isInternalSwap,
   );
+  // Received when everything that moved came in.
+  const heroDirections = (newLayoutHero?.rows ?? []).flatMap((row) =>
+    row.kind === 'transfer' ? [row.direction] : [],
+  );
   const isReceived =
-    newLayoutHero?.kind === 'transfer' &&
-    newLayoutHero.direction === EDecodedTxDirection.IN;
+    heroDirections.length > 0 &&
+    heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
   const newLayoutCounterparty = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
       <AddressInfo
@@ -1797,7 +1818,10 @@ function HistoryDetails() {
     }
     if (txAddresses?.to) {
       return {
-        label: intl.formatMessage({ id: ETranslations.interact_with_contract }),
+        // Named as on the confirm page: today's "Interact with (To)" became the contract it interacted with.
+        label: intl.formatMessage({
+          id: ETranslations.sig_interact_contract_label,
+        }),
         address: txAddresses.to,
         description: describe(txAddresses.to),
       };
