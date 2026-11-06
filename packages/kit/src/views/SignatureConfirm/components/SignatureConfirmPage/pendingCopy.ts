@@ -7,4 +7,7 @@ export const SIGNATURE_CONFIRM_PENDING_COPY = {
   backupNoteTitle: 'Back up your recovery phrase',
   backupNoteDesc: 'Needed before signing for sites.',
   walletNotBackedUp: 'Wallet not backed up',
+  // Result card 4 (B): a request, or a history entry, with no asset change to show leads with these words. "To show",
+  // as a contract call just sent may not be read yet.
+  noAssetChange: 'No asset changes to show',
 } as const;

@@ -1781,7 +1781,8 @@ function HistoryDetails() {
       }
       rows.push({ kind: 'approval', icon: approve.icon ?? '', text });
     });
-    return rows.length ? { rows } : undefined;
+    // Nothing moved that could be read: the hero says so (result card 4, history 3.6).
+    return { rows };
   }, [cappedAssetChange, intl]);
   const isNewLayoutSetting = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,

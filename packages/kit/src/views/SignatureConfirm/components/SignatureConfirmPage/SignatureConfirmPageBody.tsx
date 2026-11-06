@@ -25,6 +25,7 @@ import {
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
 
+import { SIGNATURE_CONFIRM_PENDING_COPY } from './pendingCopy';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmMoreToggle,
@@ -628,6 +629,15 @@ function SignatureConfirmPageBody(props: IProps) {
           {heroLines.map(renderHero)}
         </YStack>
       </HeroAmountFitContext.Provider>
+    );
+  } else if (model.hero.some((line) => line.kind === 'unreadable')) {
+    // Nothing the request moves could be read: the page says so where the result goes (result card 4).
+    hero = (
+      <YStack pb="$4">
+        <SizableText size="$heading2xl">
+          {SIGNATURE_CONFIRM_PENDING_COPY.noAssetChange}
+        </SizableText>
+      </YStack>
     );
   }
   const rows = model

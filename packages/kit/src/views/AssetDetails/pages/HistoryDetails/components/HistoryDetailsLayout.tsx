@@ -30,6 +30,7 @@ import {
   HERO_AMOUNT_STEPS,
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
+import { SIGNATURE_CONFIRM_PENDING_COPY } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/pendingCopy';
 import {
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
@@ -352,6 +353,16 @@ function HistoryHero({
     );
   }, []);
   const isSingle = hero.rows.length === 1;
+  if (!hero.rows.length) {
+    // Nothing it moved could be read, as on the confirm page (result card 4).
+    return (
+      <YStack pb="$4">
+        <SizableText size="$heading2xl">
+          {SIGNATURE_CONFIRM_PENDING_COPY.noAssetChange}
+        </SizableText>
+      </YStack>
+    );
+  }
   return (
     <YStack gap="$3" pb="$4">
       {hero.rows.map((row, index) => (
