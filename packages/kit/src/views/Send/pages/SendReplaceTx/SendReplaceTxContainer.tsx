@@ -57,6 +57,11 @@ import {
   useConfirmModalSize,
 } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
 import {
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
+  useConfirmSheetScrollProps,
+} from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
+import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody';
@@ -84,6 +89,9 @@ function ReplaceTxConfirmFooter({
   onConfirm: () => void;
 }) {
   const intl = useIntl();
+  // In the confirm sheet on a phone, iOS keeps the bottom inset under the page; the footer only adds what that leaves
+  // short. In the desktop modal the footer reports its height and its button runs across.
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
   return (
     // The footer keeps the bottom inset itself, as the message confirmation's does.
@@ -107,8 +115,11 @@ function ReplaceTxConfirmFooter({
           </YStack>
         }
         $gtMd={{ flexDirection: 'row', alignItems: 'flex-end' }}
+        {...confirmSheetFooterProps}
         {...confirmModalFooterProps}
-      />
+      >
+        <ConfirmSheetFooterCurtain />
+      </Page.FooterActions>
     </Page.Footer>
   );
 }
@@ -992,13 +1003,18 @@ function SendReplaceTxContainer() {
     [historyTx.decodedTx.nonce, intl],
   );
 
-  // Desktop and web: the new page's modal is the confirmation's, 440 wide and as tall as its content.
+  // Desktop and web: the new page's modal is the confirmation's, 440 wide and as tall as its content. On a phone the page
+  // sits in the confirmation's sheet, which takes its height.
   const confirmModal = useConfirmModalSize(isNewLayout);
+  const confirmSheetScrollProps = useConfirmSheetScrollProps();
 
   if (replaceModel) {
     return (
       <ConfirmModalSizeProvider value={confirmModal.contextValue}>
-        <Page scrollEnabled scrollProps={confirmModal.scrollProps}>
+        <Page
+          scrollEnabled
+          scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        >
           <Page.Header
             title={getSignatureConfirmPageTitle({
               intl,

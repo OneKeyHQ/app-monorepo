@@ -5,7 +5,11 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EModalRoutes, EModalSendRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  EModalSendRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
@@ -17,6 +21,7 @@ import { showBtcSpeedUpTxDialog } from '../components/TxHistoryListView/showBtcS
 
 import useAppNavigation from './useAppNavigation';
 import { usePromiseResult } from './usePromiseResult';
+import { useIsConfirmSheetEnabled } from './useSignatureConfirm';
 
 function useReplaceTx({
   historyTx,
@@ -30,6 +35,7 @@ function useReplaceTx({
   const navigation = useAppNavigation();
   const intl = useIntl();
   const { handleOpenWebSite } = useBrowserAction().current;
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
 
   const canReplaceTx = usePromiseResult(async () => {
     if (!historyTx) return false;
@@ -173,20 +179,37 @@ function useReplaceTx({
           },
         });
       } else {
-        navigation.pushModal(EModalRoutes.SendModal, {
-          screen: EModalSendRoutes.SendReplaceTx,
-          params: {
-            accountId,
-            networkId,
-            replaceType,
-            replaceEncodedTx,
-            historyTx,
-            onSuccess,
-          },
-        });
+        const params = {
+          accountId,
+          networkId,
+          replaceType,
+          replaceEncodedTx,
+          historyTx,
+          onSuccess,
+        };
+        if (isConfirmSheetEnabled) {
+          // With the new layout on a phone, speeding up or cancelling opens in the confirmation's sheet (T2.9).
+          navigation.push(ERootRoutes.ConfirmSheet, {
+            screen: EModalRoutes.SendModal,
+            params: { screen: EModalSendRoutes.SendReplaceTx, params },
+          });
+        } else {
+          navigation.pushModal(EModalRoutes.SendModal, {
+            screen: EModalSendRoutes.SendReplaceTx,
+            params,
+          });
+        }
       }
     },
-    [historyTx, canReplaceTx, intl, handleOpenWebSite, navigation, onSuccess],
+    [
+      historyTx,
+      canReplaceTx,
+      intl,
+      handleOpenWebSite,
+      isConfirmSheetEnabled,
+      navigation,
+      onSuccess,
+    ],
   );
 
   const handleCheckSpeedUpState = useCallback(async () => {
