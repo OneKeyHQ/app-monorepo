@@ -5,11 +5,8 @@ import { useIntl } from 'react-intl';
 
 import type { IAlertType } from '@onekeyhq/components';
 import { Alert, YStack } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showWalletBackupDialog } from '@onekeyhq/kit/src/components/WalletBackup/WalletBackupDialog';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useCustomRpcStatusAtom,
   useNativeTokenInfoAtom,
@@ -23,7 +20,6 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { showCustomRpcFallbackDialog } from '@onekeyhq/kit/src/views/Send/components/CustomRpcFallbackDialog';
 import { useGasAccountAnalyticsContext } from '@onekeyhq/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext';
-import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
@@ -39,7 +35,6 @@ import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
 import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 interface IProps {
@@ -96,54 +91,6 @@ export function useFeeTokenTopUp({
             })
         : undefined,
     [accountId, navigation, networkId, token],
-  );
-}
-
-// A site's request from a wallet whose recovery phrase isn't backed up waits for the backup (S5.2). The page knows it
-// when it opens, so the button says it before the tap (today a dialog after it); a backup made meanwhile clears it.
-export function useSiteRequestBackupBlock({
-  accountId,
-  isSiteRequest,
-}: {
-  accountId: string;
-  isSiteRequest: boolean;
-}) {
-  const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
-  const isHdWallet = accountUtils.isHdWallet({ walletId });
-  const { result: wallet, run } = usePromiseResult(async () => {
-    if (!isSiteRequest || !isHdWallet) {
-      return undefined;
-    }
-    return backgroundApiProxy.serviceAccount.getWallet({ walletId });
-  }, [isHdWallet, isSiteRequest, walletId]);
-  useEffect(() => {
-    const refresh = () => {
-      void run();
-    };
-    appEventBus.on(EAppEventBusNames.WalletUpdate, refresh);
-    return () => {
-      appEventBus.off(EAppEventBusNames.WalletUpdate, refresh);
-    };
-  }, [run]);
-  return { isNotBackedUp: Boolean(wallet && !wallet.backuped), wallet };
-}
-
-// Under the From row: what the backup is for, and a tap that starts it.
-export function WalletBackupNote({
-  wallet,
-}: {
-  wallet: IDBWallet | undefined;
-}) {
-  const intl = useIntl();
-  return (
-    <YStack pb="$3">
-      <SignatureConfirmRowNote
-        icon="ErrorOutline"
-        title={SIGNATURE_CONFIRM_PENDING_COPY.backupNoteTitle}
-        description={SIGNATURE_CONFIRM_PENDING_COPY.backupNoteDesc}
-        onPress={() => showWalletBackupDialog({ wallet, intl })}
-      />
-    </YStack>
   );
 }
 

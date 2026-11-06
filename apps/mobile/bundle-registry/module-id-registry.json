@@ -26487,6 +26487,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAdvanced/TxAdvancedSettings.tsx": 6190,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAdvanced/index.tsx": 20032,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAlert/TxConfirmAlert.tsx": 23666,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAlert/WalletBackupBlock.tsx": 22574,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAlert/index.tsx": 10129,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/Address.tsx": 7255,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/Assets.tsx": 21571,
