@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -10,6 +16,7 @@ import {
   HeightTransition,
   Icon,
   SizableText,
+  Skeleton,
   Spinner,
   Stack,
   XStack,
@@ -31,6 +38,7 @@ import {
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
 import {
+  SIGNATURE_CONFIRM_TRIGGER_KEYS,
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
@@ -40,6 +48,7 @@ import {
   NetworkValue,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
 
 // The hash shows its first 10 and last 8 characters; the menu copies it whole.
@@ -107,7 +116,8 @@ type IRowMenu = {
   onOpenExplorer?: () => void;
 };
 
-// A row whose value is an address or a hash: a tap opens a menu to copy it or see it in the explorer (S8.1).
+// A row whose value is an address, a hash or a chain's detail (a tag, a preimage): a tap opens a menu to copy it, or see it
+// in the explorer (S8.1). Its label and value name it for a screen reader; Tab reaches it, Enter or Space opens it.
 function MenuRow({
   menu,
   alignTop,
@@ -143,7 +153,6 @@ function MenuRow({
         // eslint-disable-next-line props-checker/validator -- ActionList injects the trigger handlers.
         <YStack
           role="button"
-          aria-label={menu.label}
           mx="$-3"
           px="$3"
           borderRadius="$2"
@@ -151,6 +160,13 @@ function MenuRow({
           cursor="pointer"
           hoverStyle={{ bg: '$bgHover' }}
           pressStyle={{ bg: '$bgActive' }}
+          focusVisibleStyle={{
+            outlineWidth: 2,
+            outlineOffset: -2,
+            outlineStyle: 'solid',
+            outlineColor: '$focusRing',
+          }}
+          {...SIGNATURE_CONFIRM_TRIGGER_KEYS}
         >
           <SignatureConfirmRow label={menu.label} alignTop={alignTop}>
             {children}
@@ -455,7 +471,8 @@ export function HistoryDetailsLayout({
   status: IHistoryDetailsStatus;
   time: string;
   // Rows that go with the fee, between the network and it: Tron's resources (7a).
-  feeRows?: { label: string; value: string }[];
+  // A row with no value yet is still being read.
+  feeRows?: { label: string; value?: string }[];
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
   counterparty?: { label: string; address: string; description?: ReactNode };
@@ -480,7 +497,19 @@ export function HistoryDetailsLayout({
 }) {
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const moreRef = useRef<TamaguiElement | null>(null);
   const hasMore = !endpoints || endpoints.own.length > 0 || moreRows.length > 0;
+  useEffect(() => {
+    const element = moreRef.current as unknown as HTMLElement | null;
+    if (platformEnv.isNative || !element) {
+      return;
+    }
+    if (isMoreOpen) {
+      element.removeAttribute('inert');
+    } else {
+      element.setAttribute('inert', '');
+    }
+  }, [hasMore, isMoreOpen]);
   return (
     <YStack px="$5" pb="$5">
       <HistoryHero
@@ -528,7 +557,11 @@ export function HistoryDetailsLayout({
         </SignatureConfirmRow>
         {feeRows?.map((row) => (
           <SignatureConfirmRow key={row.label} label={row.label}>
-            <SizableText size="$bodyMd">{row.value}</SizableText>
+            {row.value === undefined ? (
+              <Skeleton width={120} height="$3" radius={8} />
+            ) : (
+              <SizableText size="$bodyMd">{row.value}</SizableText>
+            )}
           </SignatureConfirmRow>
         ))}
         <SignatureConfirmRow
@@ -571,7 +604,16 @@ export function HistoryDetailsLayout({
           />
         ) : null}
         {detailRows?.map((row) => (
-          <SignatureConfirmRow key={row.label} label={row.label} alignTop>
+          // Copied whole, as a hash is: a preimage cut into lines still copies in one piece.
+          <MenuRow
+            key={row.label}
+            alignTop
+            menu={{
+              label: row.label,
+              copyText: row.value,
+              copyLabel: intl.formatMessage({ id: ETranslations.global_copy }),
+            }}
+          >
             {row.isLong ? (
               <LongValueText value={row.value} />
             ) : (
@@ -579,7 +621,7 @@ export function HistoryDetailsLayout({
                 {row.value}
               </SizableText>
             )}
-          </SignatureConfirmRow>
+          </MenuRow>
         ))}
         <MenuRow
           menu={{
@@ -607,7 +649,12 @@ export function HistoryDetailsLayout({
             onPress={() => setIsMoreOpen((open) => !open)}
           />
           <HeightTransition hide={!isMoreOpen}>
-            <YStack testID="history-details-more">
+            {/* Folded away, its rows are neither read out nor reached with Tab. */}
+            <YStack
+              ref={moreRef}
+              testID="history-details-more"
+              aria-hidden={!isMoreOpen}
+            >
               {endpoints ? (
                 endpoints.own.map((endpoint, index) => (
                   <EndpointRow

@@ -42,6 +42,7 @@ import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
 } from '../../../utils/privacyChainEndpointLabel';
+import { SIGNATURE_CONFIRM_TRIGGER_KEYS } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -85,11 +86,20 @@ function UtxoAddressMenu({
           px="$3"
           my="$-1"
           py="$1"
+          // The 28 pt line in a 44 pt target.
+          hitSlop={{ top: 8, bottom: 8 }}
           borderRadius="$2"
           borderCurve="continuous"
           cursor="pointer"
           hoverStyle={{ bg: '$bgHover' }}
           pressStyle={{ bg: '$bgActive' }}
+          {...SIGNATURE_CONFIRM_TRIGGER_KEYS}
+          focusVisibleStyle={{
+            outlineColor: '$focusRing',
+            outlineWidth: 2,
+            outlineStyle: 'solid',
+            outlineOffset: -2,
+          }}
         >
           {children}
         </YStack>

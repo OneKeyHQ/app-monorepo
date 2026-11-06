@@ -1873,7 +1873,12 @@ function HistoryDetails() {
     const approve = historyTx?.decodedTx.actions[0]?.tokenApprove;
     if (approve?.spender) {
       return {
-        label: intl.formatMessage({ id: ETranslations.sig_approve_to_label }),
+        // A zero allowance is a revoke: its spender is the one revoked from, as on the confirm page and its own hero.
+        label: intl.formatMessage({
+          id: new BigNumber(approve.amount).isZero()
+            ? ETranslations.sig_revoke_from_label
+            : ETranslations.sig_approve_to_label,
+        }),
         address: approve.spender,
         description: describe(approve.spender),
       };
@@ -2247,9 +2252,24 @@ function HistoryDetails() {
     txDetails?.preimage,
   ]);
   // Tron: the energy and bandwidth it used, between the network and the fee as on the confirm page (7a).
+  const historyTxStatus = historyTx?.decodedTx.status;
   const newLayoutFeeRows = useMemo(() => {
     if (network?.impl !== IMPL_TRON) {
       return undefined;
+    }
+    // A confirmed transaction's use comes with its details, read after the page shows: the row waits in place, so the
+    // fee and the rest under it don't move down when it lands.
+    if (
+      !txDetails &&
+      isLoading !== false &&
+      historyTxStatus === EDecodedTxStatus.Confirmed
+    ) {
+      return [
+        {
+          label: intl.formatMessage({ id: ETranslations.global_resources }),
+          value: undefined,
+        },
+      ];
     }
     const usage = getTronResourceUsage(txDetails?.receipt);
     if (!usage) {
@@ -2264,7 +2284,7 @@ function HistoryDetails() {
         ),
       },
     ];
-  }, [intl, network?.impl, txDetails?.receipt]);
+  }, [historyTxStatus, intl, isLoading, network?.impl, txDetails]);
   const newLayoutMoreRows = useMemo(() => {
     const rows: { label: string; value?: string; onPress?: () => void }[] = [];
     if (vaultSettings?.nonceRequired && !isNil(txInfo?.nonce)) {
@@ -2417,7 +2437,10 @@ function HistoryDetails() {
               handleReplaceTx({ replaceType: EReplaceTxType.Cancel })
             }
           >
-            {intl.formatMessage({ id: ETranslations.global_cancel })}
+            {/* Not the page's close: it sends a transaction of its own, named as the page it opens. */}
+            {intl.formatMessage({
+              id: ETranslations.tx_confirm_cancel_transaction__title,
+            })}
           </Button>,
         );
       }
