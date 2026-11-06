@@ -54,6 +54,8 @@ export const SIGN_GUARD_MOTION = {
 
 export type ISignGuardWords = {
   text: string;
+  // Words that only count on (a countdown) keep one key, so they change in place instead of rolling every tick.
+  rollKey?: string;
   color?: ISizableTextProps['color'];
   icon?: IKeyOfIcons;
   iconColor?: IIconProps['color'];
@@ -73,11 +75,14 @@ type ISlot = {
 };
 
 function wordsKey(words: ISignGuardWords) {
-  return `${words.icon ?? ''}|${words.text}|${words.trailingIcon ?? ''}`;
+  return `${words.icon ?? ''}|${words.rollKey ?? words.text}|${
+    words.trailingIcon ?? ''
+  }`;
 }
 
 function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
   return (
+    a.text === b.text &&
     a.color === b.color &&
     a.iconColor === b.iconColor &&
     a.iconOpacity === b.iconOpacity
@@ -283,8 +288,27 @@ export function useSignGuardPreviousSurface(surface: ISignGuardSurface) {
   return previous;
 }
 
+// Pressed, a capsule sinks to 0.97 in 150 ms and comes back in 200 ms, its surface with it.
+const PRESSED_SCALE = 0.97;
+const PRESS_IN_MS = 150;
+const PRESS_OUT_MS = 200;
+
+export function useSignGuardPressScale() {
+  const scale = useSharedValue(1);
+  const [press] = useState(() => (isDown: boolean) => {
+    scale.value = withTiming(isDown ? PRESSED_SCALE : 1, {
+      duration: isDown ? PRESS_IN_MS : PRESS_OUT_MS,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
+  });
+  const scaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+  return { scaleStyle, press };
+}
+
 // The capsule's surface eases when a result lands (220 ms ease-out); turning back from the action to waiting eases in-out.
-// Under a mouse pointer the action's surface turns a step lighter.
+// Under a mouse pointer the surface turns a step lighter, as the click gate's does.
 export function useSignGuardSurfaceStyle(
   surface: ISignGuardSurface,
   from?: ISignGuardSurface,
@@ -298,14 +322,18 @@ export function useSignGuardSurfaceStyle(
     caution: theme.bgCautionSubdued.val,
     critical: theme.bgCritical.val,
   };
+  const hoverColors: Partial<Record<ISignGuardSurface, string>> = {
+    waiting: theme.neutral2.val,
+    action: theme.bgPrimaryHover.val,
+    caution: theme.caution1.val,
+    critical: theme.critical2.val,
+  };
   const reduceMotion = useReducedMotion();
   const [start] = useState(() => from ?? surface);
   const previous = useRef(start);
   const color = useSharedValue(colors[start]);
   const target =
-    isHovered && surface === 'action'
-      ? theme.bgPrimaryHover.val
-      : colors[surface];
+    (isHovered ? hoverColors[surface] : undefined) ?? colors[surface];
   useEffect(() => {
     const isHoverOnly = previous.current === surface;
     const isTurningBack = previous.current === 'action' && surface !== 'action';

@@ -3,6 +3,8 @@ import type { ReactElement, ReactNode } from 'react';
 
 import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { useNavigation } from '@react-navigation/core';
+import { useIntl } from 'react-intl';
+import { AccessibilityInfo } from 'react-native';
 
 import {
   AndroidHaptics,
@@ -14,6 +16,7 @@ import {
   useBackHandler,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import SignGuardIcon from '../SimilarAddressDialog/SignGuardIcon';
@@ -22,7 +25,10 @@ import {
   SignGuardDetails,
   SignGuardIncompleteDetails,
 } from './SignGuardDetails';
-import { getSignGuardFinding } from './signGuardFinding';
+import {
+  getSignGuardButtonTitle,
+  getSignGuardFinding,
+} from './signGuardFinding';
 import { SignGuardPushTitle } from './SignGuardPush';
 
 import type {
@@ -91,6 +97,45 @@ export function useInPlaceBack({
     return true;
   }, [goBack]);
   useBackHandler(handleBack, platformEnv.isNativeAndroid && isInPlace);
+}
+
+const ANNOUNCER_ID = 'sign-guard-announcer';
+
+// A screen reader hears a finding land. iOS has no live regions and React Native Web's announce does nothing, so on the
+// web the words go to a polite live region of the page's own, kept out of sight.
+function announce(text: string) {
+  if (platformEnv.isNative) {
+    AccessibilityInfo.announceForAccessibility(text);
+    return;
+  }
+  if (typeof document === 'undefined') {
+    return;
+  }
+  let region = document.getElementById(ANNOUNCER_ID);
+  if (!region) {
+    region = document.createElement('div');
+    region.id = ANNOUNCER_ID;
+    region.setAttribute('role', 'status');
+    region.setAttribute('aria-live', 'polite');
+    Object.assign(region.style, {
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      margin: '-1px',
+      padding: '0',
+      border: '0',
+      overflow: 'hidden',
+      clipPath: 'inset(50%)',
+      whiteSpace: 'nowrap',
+    });
+    document.body.appendChild(region);
+  }
+  // The same words twice in a row are read again only after the region is emptied.
+  region.textContent = '';
+  const target = region;
+  setTimeout(() => {
+    target.textContent = text;
+  }, 100);
 }
 
 export function useSignGuardDetails({
@@ -164,12 +209,14 @@ export function useSignGuardDetails({
     setIsStatementTicked(false);
   }
 
-  // A finding lands with its haptic, once for each new risk.
+  // A finding lands with its haptic, and a screen reader reads what the button now says, once for each new risk.
+  const intl = useIntl();
   const [feltRiskKey, setFeltRiskKey] = useState<string>();
   const landedKind = finding?.kind;
   useEffect(() => {
     // An unfinished check found nothing: it lands without a haptic.
     if (
+      !finding ||
       !landedKind ||
       landedKind === 'incomplete' ||
       feltRiskKey === model.riskKey
@@ -177,6 +224,14 @@ export function useSignGuardDetails({
       return;
     }
     setFeltRiskKey(model.riskKey);
+    announce(
+      getSignGuardButtonTitle(
+        finding,
+        intl.formatMessage({
+          id: ETranslations.dapp_connect_security_checks_risk_review_required__title,
+        }),
+      ),
+    );
     if (platformEnv.isNativeAndroid) {
       // Android's own constant for a finding (A2.1); an older phone the nearest older one.
       Haptics.android(AndroidHaptics.Reject, AndroidHaptics.Long_Press);
@@ -185,7 +240,7 @@ export function useSignGuardDetails({
     } else {
       Haptics.warning();
     }
-  }, [feltRiskKey, landedKind, model.riskKey]);
+  }, [feltRiskKey, finding, intl, landedKind, model.riskKey]);
 
   const openDetails = useCallback(() => {
     setIsOpen(true);
@@ -249,7 +304,16 @@ export function useSignGuardDetails({
     if (!isEnabled) {
       return undefined;
     }
-    const mark = <SignGuardIcon width={119} height={20} />;
+    // The product's name, the same in every language.
+    const mark = (
+      <SignGuardIcon
+        width={119}
+        height={20}
+        accessible
+        accessibilityLabel="SignGuard"
+        aria-label="SignGuard"
+      />
+    );
     const inPlaceTitle =
       isPagePushed && pushedTitle ? (
         <SizableText size="$headingLg">{pushedTitle}</SizableText>
@@ -272,9 +336,15 @@ export function useSignGuardDetails({
       return title ? { headerTitle: title, ...titleAlign } : undefined;
     }
     const button = isInPlace ? (
-      <NavBackButton onPress={goBackInPlace} />
+      <NavBackButton
+        aria-label={intl.formatMessage({ id: ETranslations.global_back })}
+        onPress={goBackInPlace}
+      />
     ) : (
-      <NavCloseButton onPress={() => navigation.goBack()} />
+      <NavCloseButton
+        aria-label={intl.formatMessage({ id: ETranslations.global_close })}
+        onPress={() => navigation.goBack()}
+      />
     );
     return {
       ...titleAlign,
@@ -293,6 +363,7 @@ export function useSignGuardDetails({
     openDetails,
     goBackInPlace,
     navigation,
+    intl,
   ]);
   let details = null;
   if (finding && isDetailsOpen) {

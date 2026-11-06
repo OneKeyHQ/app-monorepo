@@ -69,6 +69,8 @@ type ISignGuardButtonStatus = {
   refreshingLabel?: string;
   // What asks after the tap, before the action's words (S4.1).
   glyph?: IKeyOfIcons;
+  // Set while the label only counts on (a retry's countdown): it changes in place rather than rolling each second.
+  labelRollKey?: string;
 };
 
 function useSignGuardState({
@@ -158,11 +160,12 @@ export function useSignGuardButton({
   let words: ISignGuardWords = status.glyph
     ? {
         text: label,
+        rollKey: status.labelRollKey,
         color: '$textInverse',
         icon: status.glyph,
         iconColor: '$iconInverse',
       }
-    : { text: label, color: '$textInverse' };
+    : { text: label, rollKey: status.labelRollKey, color: '$textInverse' };
   if (isRefreshing) {
     words = { text: status.refreshingLabel ?? '', color: '$textSubdued' };
   } else if (state === 'checking') {
@@ -184,7 +187,11 @@ export function useSignGuardButton({
       iconOpacity: 0.64,
     };
   } else if (state === 'blocked') {
-    words = { text: label, color: '$textSubdued' };
+    words = {
+      text: label,
+      rollKey: status.labelRollKey,
+      color: '$textSubdued',
+    };
   }
 
   const onPress = useCallback(() => {

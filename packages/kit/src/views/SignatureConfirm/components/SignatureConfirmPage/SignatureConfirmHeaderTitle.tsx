@@ -18,13 +18,19 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import {
   EHostSecurityLevel,
   type IHostSecurity,
 } from '@onekeyhq/shared/types/discovery';
 
-import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
+import { getSignGuardKeyProps } from './SignatureConfirmRow';
+import {
+  SIGN_GUARD_EASE_OUT,
+  SIGN_GUARD_FOCUS_RING,
+  SIGN_GUARD_MOTION,
+} from './SignGuardWords';
 
 import type { ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -57,7 +63,8 @@ const MARK_SIZE = 14;
 const MARK_GAP = 4;
 const MARK_SHIFT = (MARK_SIZE + MARK_GAP) / 2;
 
-const SITE_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
+// The site line is 16 pt; this makes it a 44 pt target.
+const SITE_HIT_SLOP = { top: 14, bottom: 14, left: 8, right: 8 };
 const SITE_ROW: ViewStyle = {
   flexDirection: 'row',
   alignItems: 'center',
@@ -308,11 +315,22 @@ export function SignatureConfirmHeaderTitle({
         <XStack
           alignItems="center"
           minWidth={0}
-          role={canOpen ? 'button' : undefined}
-          aria-label={canOpen ? host : undefined}
-          hitSlop={canOpen ? SITE_HIT_SLOP : undefined}
-          cursor={canOpen ? 'pointer' : undefined}
-          onPress={canOpen ? onPressSite : undefined}
+          {...(canOpen
+            ? {
+                role: 'button' as const,
+                'aria-label': host,
+                hitSlop: SITE_HIT_SLOP,
+                cursor: 'pointer',
+                borderRadius: '$1',
+                hoverStyle: { opacity: 0.8 },
+                pressStyle: { opacity: 0.6 },
+                focusVisibleStyle: SIGN_GUARD_FOCUS_RING,
+                ...(platformEnv.isNative
+                  ? undefined
+                  : getSignGuardKeyProps(onPressSite)),
+                onPress: onPressSite,
+              }
+            : null)}
         >
           <SiteRow key={row.key} from={row.from}>
             {hasMark ? (

@@ -18,6 +18,7 @@ import {
   DashText,
   Dialog,
   Icon,
+  NATIVE_HIT_SLOP,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -3151,6 +3152,8 @@ function TxFeeInfo(props: IProps) {
               size="small"
               variant="secondary"
               alignSelf="center"
+              // A 28 pt button in a 44 pt target.
+              hitSlop={NATIVE_HIT_SLOP}
               loading={sendFeeStatus.status === ESendFeeStatus.Loading}
               onPress={() =>
                 appEventBus.emit(

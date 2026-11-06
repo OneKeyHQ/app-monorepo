@@ -34,8 +34,6 @@ const SHEET_RADIUS = 28;
 const HANDLE_WIDTH = 32;
 const HANDLE_HEIGHT = 4;
 const HANDLE_TOP = 12;
-const SCRIM_COLOR = '#000000';
-const SCRIM_OPACITY = 0.32;
 // On a wide screen the sheet keeps to Material's width, centered.
 const SHEET_MAX_WIDTH = 640;
 const SHEET_CURVE = Easing.bezier(0.32, 0.72, 0, 1);
@@ -60,7 +58,7 @@ const CLOSE_VELOCITY = 1000;
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: SCRIM_COLOR },
+  scrim: { ...StyleSheet.absoluteFill },
   sheet: {
     width: '100%',
     maxWidth: SHEET_MAX_WIDTH,
@@ -155,7 +153,7 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
         ? interpolate(
             offset.value,
             [0, sheetHeight.value],
-            [SCRIM_OPACITY, 0],
+            [1, 0],
             Extrapolation.CLAMP,
           )
         : 0,
@@ -174,6 +172,11 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
     () => ({ backgroundColor: theme.bgApp.val }),
     [theme.bgApp.val],
   );
+  // The scrim is the app's backdrop, as its dialogs and sheets use.
+  const scrimColorStyle = useMemo(
+    () => ({ backgroundColor: theme.bgBackdrop.val }),
+    [theme.bgBackdrop.val],
+  );
   const handleColorStyle = useMemo(
     () => ({ backgroundColor: theme.neutral8.val }),
     [theme.neutral8.val],
@@ -181,7 +184,7 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
 
   return (
     <View style={styles.root}>
-      <Animated.View style={[styles.scrim, scrimStyle]}>
+      <Animated.View style={[styles.scrim, scrimColorStyle, scrimStyle]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={close}

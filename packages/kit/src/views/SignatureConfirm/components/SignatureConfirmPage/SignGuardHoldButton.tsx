@@ -103,32 +103,43 @@ const FEEL = platformEnv.isNativeAndroid
       off: () => {},
     };
 
-// A screen reader can't hold (a double-tap and hold at best): the button also offers Confirm anyway, which asks again in
-// the system's own dialog.
+// A screen reader can't hold (a double-tap and hold at best): its double-tap, and the button's Confirm anyway action, ask
+// again in the system's own dialog, which names the risk. iOS sends the double-tap as a tap of its own; Android as the
+// activate action.
 const CONFIRM_ANYWAY_ACTION = 'confirmAnyway';
+// Not available yet (the statement isn't ticked, the request is blocked): the disabled surface, as the confirm button's.
+const DISABLED_LOOK = {
+  bg: '$bgDisabled',
+  borderColor: '$transparent',
+  color: '$textDisabled',
+  iconColor: '$iconDisabled',
+} as const;
 
 function Words({
   tone,
   text,
   icon,
   onFill,
+  disabled,
 }: {
   tone: ITone;
   text: string;
   icon?: IKeyOfIcons;
   onFill?: boolean;
+  disabled?: boolean;
 }) {
   const look = LOOK[tone];
+  let color = onFill ? look.fillColor : look.color;
+  let iconColor = onFill ? look.fillIconColor : look.iconColor;
+  if (disabled) {
+    color = DISABLED_LOOK.color;
+    iconColor = DISABLED_LOOK.iconColor;
+  }
   return (
     <XStack h="$14" px="$4" alignItems="center" justifyContent="center">
       <SignGuardWords
         isEntering
-        words={{
-          text,
-          color: onFill ? look.fillColor : look.color,
-          icon: icon ?? look.icon,
-          iconColor: onFill ? look.fillIconColor : look.iconColor,
-        }}
+        words={{ text, color, icon: icon ?? look.icon, iconColor }}
       />
     </XStack>
   );
@@ -141,6 +152,7 @@ export function SignGuardHoldButton({
   icon,
   holdMs,
   disabled,
+  reason,
   onHeld,
 }: {
   tone: ITone;
@@ -148,6 +160,8 @@ export function SignGuardHoldButton({
   icon?: IKeyOfIcons;
   holdMs: number;
   disabled?: boolean;
+  // What is gone past, for the dialog a screen reader goes ahead through.
+  reason?: string;
   onHeld: () => void;
 }) {
   const intl = useIntl();
@@ -249,7 +263,7 @@ export function SignGuardHoldButton({
     if (disabled) {
       return;
     }
-    Alert.alert(confirmAnywayText, undefined, [
+    Alert.alert(confirmAnywayText, reason, [
       {
         text: intl.formatMessage({ id: ETranslations.global_cancel }),
         style: 'cancel',
@@ -259,11 +273,15 @@ export function SignGuardHoldButton({
   };
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
     const { actionName } = event.nativeEvent;
-    // The screen reader's double-tap lands here too: a tap can't hold.
+    // TalkBack's double-tap lands here too: a tap can't hold.
     if (actionName === CONFIRM_ANYWAY_ACTION || actionName === 'activate') {
       askConfirmAnyway();
     }
   };
+  const accessibilityActions = [
+    ...(platformEnv.isNativeAndroid ? [{ name: 'activate' }] : []),
+    { name: CONFIRM_ANYWAY_ACTION, label: confirmAnywayText },
+  ];
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setSize((current) =>
@@ -277,29 +295,29 @@ export function SignGuardHoldButton({
     <GestureDetector gesture={gesture}>
       <Animated.View style={scaleStyle}>
         <YStack
+          // One element for the screen reader: Tamagui marks a view accessible only with this.
+          tabIndex={0}
           role="button"
           aria-label={text}
           aria-disabled={disabled}
-          accessibilityActions={[
-            { name: 'activate' },
-            { name: CONFIRM_ANYWAY_ACTION, label: confirmAnywayText },
-          ]}
+          accessibilityActions={accessibilityActions}
           onAccessibilityAction={handleAccessibilityAction}
+          onAccessibilityTap={askConfirmAnyway}
           h="$14"
           borderRadius="$full"
           borderCurve="continuous"
           borderWidth="$px"
-          borderColor={look.borderColor}
-          bg={look.bg}
+          borderColor={disabled ? DISABLED_LOOK.borderColor : look.borderColor}
+          bg={disabled ? DISABLED_LOOK.bg : look.bg}
           overflow="hidden"
-          opacity={disabled ? 0.5 : 1}
           onLayout={handleLayout}
         >
-          <Words tone={tone} text={text} icon={icon} />
+          <Words tone={tone} text={text} icon={icon} disabled={disabled} />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (
             <Animated.View
               pointerEvents="none"
+              aria-hidden
               style={[
                 {
                   position: 'absolute',

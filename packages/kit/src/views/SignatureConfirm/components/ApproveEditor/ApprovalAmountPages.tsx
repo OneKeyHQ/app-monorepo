@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -25,10 +25,12 @@ import {
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { getSignatureConfirmPressProps } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 // From here on an amount is taken as unlimited, as today's editor takes it.
 const ALLOWANCE_MAX = 10_000_000_000_000;
@@ -300,14 +302,18 @@ export function ApprovalAmountChoices({
             />
           ) : null}
           <XStack
-            role={row.key === 'custom' ? 'button' : 'radio'}
-            aria-checked={row.key === 'custom' ? undefined : row.isSelected}
+            {...getSignatureConfirmPressProps(row.onPress)}
+            // Custom is one of the choices too: checked while a custom amount is in use, even though it opens its field.
+            role="radio"
+            aria-checked={row.isSelected}
+            tabIndex={0}
             alignItems="center"
             gap="$3"
             py="$3.5"
-            cursor="pointer"
-            pressStyle={{ opacity: 0.6 }}
-            onPress={row.onPress}
+            mx="$-2"
+            px="$2"
+            borderRadius="$2"
+            borderCurve="continuous"
           >
             <YStack width="$5">
               {row.isSelected ? (
@@ -355,6 +361,19 @@ export function ApprovalAmountCustom({
     tokenAddress: token.info.address,
     spender: approval.spender,
   });
+  // A rebasing token's allowance comes on its raw basis; it is shown, and added to, on the display basis, as the
+  // approval row does.
+  const currentAllowance = useMemo(
+    () =>
+      tokenRebaseUtils.applyBalanceMultiplier({
+        amount: allowanceParsed ?? undefined,
+        balanceMultiplier: tokenRebaseUtils.pickBalanceMultiplier(token),
+      }),
+    [allowanceParsed, token],
+  );
+  const isAllowanceLoading = isLoading !== false;
+  // A lookup that failed leaves the allowance unknown, never 0.
+  const isAllowanceUnknown = !isAllowanceLoading && !currentAllowance;
 
   const onChangeText = useCallback(
     (text: string) => {
@@ -405,9 +424,12 @@ export function ApprovalAmountCustom({
   }, [isValid, onSaveChange]);
   useEffect(() => () => onSaveChange(undefined), [onSaveChange]);
 
-  const finalAllowance = new BigNumber(allowanceParsed ?? '0')
-    .plus(new BigNumber(value).isFinite() ? value : 0)
-    .toFixed();
+  const finalAllowance = currentAllowance
+    ? new BigNumber(currentAllowance)
+        .plus(new BigNumber(value).isFinite() ? value : 0)
+        .toFixed()
+    : undefined;
+  const unknownText = intl.formatMessage({ id: ETranslations.global_unknown });
   const minimumText = minimum
     ? intl.formatMessage(
         { id: ETranslations.tx_confirm_approval_swap_minimum__desc },
@@ -427,9 +449,10 @@ export function ApprovalAmountCustom({
       aria-label={intl.formatMessage({
         id: isIncrease
           ? ETranslations.approve_edit_increase_amount
-          : ETranslations.content__custom,
+          : ETranslations.tx_confirm_approval_amount__title,
       })}
       autoFocus
+      aria-invalid={isTooLow}
       value={value}
       onChangeText={onChangeText}
       onFocus={() => setIsFocused(true)}
@@ -480,12 +503,24 @@ export function ApprovalAmountCustom({
       {minimumText ? (
         <YStack gap="$2">
           {field}
-          <SizableText
-            size="$bodySm"
-            color={isTooLow ? '$textCritical' : '$textSubdued'}
-          >
-            {minimumText}
-          </SizableText>
+          {/* What is allowed; short of it, the same words turn red behind a mark, so it isn't told by color alone. */}
+          <XStack gap="$1" alignItems="flex-start">
+            {isTooLow ? (
+              <Icon
+                name="ErrorOutline"
+                size="$4"
+                color="$iconCritical"
+                mt="$0.5"
+              />
+            ) : null}
+            <SizableText
+              flexShrink={1}
+              size="$bodySm"
+              color={isTooLow ? '$textCritical' : '$textSubdued'}
+            >
+              {minimumText}
+            </SizableText>
+          </XStack>
         </YStack>
       ) : (
         field
@@ -506,14 +541,16 @@ export function ApprovalAmountCustom({
               id: ETranslations.approve_edit_current_allowance,
             })}
           </SizableText>
-          {isLoading ? (
-            <Skeleton.BodyMd />
-          ) : (
+          {isAllowanceLoading ? <Skeleton.BodyMd /> : null}
+          {isAllowanceUnknown ? (
+            <SizableText size="$bodyMd">{unknownText}</SizableText>
+          ) : null}
+          {currentAllowance && !isAllowanceLoading ? (
             <AllowanceText
-              amount={allowanceParsed ?? '0'}
+              amount={currentAllowance}
               symbol={token.info.symbol}
             />
-          )}
+          ) : null}
         </XStack>
         {isIncrease ? (
           <XStack
@@ -527,14 +564,16 @@ export function ApprovalAmountCustom({
                 id: ETranslations.approve_edit_final_allowance,
               })}
             </SizableText>
-            {isLoading ? (
-              <Skeleton.BodyMd />
-            ) : (
+            {isAllowanceLoading ? <Skeleton.BodyMd /> : null}
+            {isAllowanceUnknown ? (
+              <SizableText size="$bodyMd">{unknownText}</SizableText>
+            ) : null}
+            {finalAllowance && !isAllowanceLoading ? (
               <AllowanceText
                 amount={finalAllowance}
                 symbol={token.info.symbol}
               />
-            )}
+            ) : null}
           </XStack>
         ) : null}
       </YStack>

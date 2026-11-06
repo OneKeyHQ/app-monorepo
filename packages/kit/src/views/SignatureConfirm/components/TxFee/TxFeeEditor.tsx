@@ -52,7 +52,10 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { SignatureConfirmFieldRow } from '../SignatureConfirmPage/SignatureConfirmRow';
+import {
+  SignatureConfirmFieldRow,
+  getSignatureConfirmPressProps,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { TxFeeAmount } from './TxFeeChoices';
 
@@ -846,27 +849,43 @@ function TxFeeEditor(props: IProps) {
     [intl],
   );
 
-  const handleValidateComputeUnitPrice = useCallback((value: string) => {
-    const feeRate = new BigNumber(value || 0);
-    if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
-      return false;
-    }
-    return true;
-  }, []);
+  // A value the field can't take says what it can, never just a red ring.
+  const handleValidateComputeUnitPrice = useCallback(
+    (value: string) => {
+      const feeRate = new BigNumber(value || 0);
+      if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
+      }
+      return true;
+    },
+    [intl],
+  );
 
-  const handleValidateFeeRateCkb = useCallback((value: string) => {
-    const feeRate = new BigNumber(value || 0);
-    if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
-      return false;
-    }
-    return true;
-  }, []);
+  const handleValidateFeeRateCkb = useCallback(
+    (value: string) => {
+      const feeRate = new BigNumber(value || 0);
+      if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
+      }
+      return true;
+    },
+    [intl],
+  );
 
   const handleValidateFlatFee = useCallback(
     (value: string) => {
       const flatFee = new BigNumber(value || 0);
       if (flatFee.isNaN() || flatFee.isLessThanOrEqualTo(0)) {
-        return false;
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
       }
 
       if (flatFee.isLessThan(algoMinFee)) {
@@ -1104,7 +1123,10 @@ function TxFeeEditor(props: IProps) {
     (value: string) => {
       const extraTip = new BigNumber(value || 0);
       if (extraTip.isNaN() || extraTip.isLessThanOrEqualTo(0)) {
-        return false;
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
       }
 
       const minExtraTip = new BigNumber(1).shiftedBy(-feeDecimals);
@@ -2408,6 +2430,10 @@ function TxFeeEditor(props: IProps) {
   }
 
   if (isRowsLayout) {
+    const setAsDefaultText = intl.formatMessage(
+      { id: ETranslations.tx_confirm_fee_set_as_default__title },
+      { network: (network as { name?: string } | undefined)?.name ?? '' },
+    );
     return (
       <YStack>
         <YStack>
@@ -2450,26 +2476,33 @@ function TxFeeEditor(props: IProps) {
             ),
           )}
           {isDappSuggestedFeeInfo || replaceTxMode ? null : (
+            // The whole line is the switch: its words name it for a screen reader, and a tap on them toggles it.
             <XStack
+              {...getSignatureConfirmPressProps(() =>
+                setDefaultCustomFeeInfoEnabled(!defaultCustomFeeInfoEnabled),
+              )}
+              role="switch"
+              aria-checked={defaultCustomFeeInfoEnabled}
+              aria-label={setAsDefaultText}
+              tabIndex={0}
               py="$3"
+              mx="$-2"
+              px="$2"
+              borderRadius="$2"
               alignItems="center"
               justifyContent="space-between"
               gap="$4"
             >
               <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-                {intl.formatMessage(
-                  { id: ETranslations.tx_confirm_fee_set_as_default__title },
-                  {
-                    network:
-                      (network as { name?: string } | undefined)?.name ?? '',
-                  },
-                )}
+                {setAsDefaultText}
               </SizableText>
-              <Switch
-                testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
-                value={defaultCustomFeeInfoEnabled}
-                onChange={setDefaultCustomFeeInfoEnabled}
-              />
+              <YStack pointerEvents="none" aria-hidden>
+                <Switch
+                  testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
+                  value={defaultCustomFeeInfoEnabled}
+                  onChange={setDefaultCustomFeeInfoEnabled}
+                />
+              </YStack>
             </XStack>
           )}
         </YStack>

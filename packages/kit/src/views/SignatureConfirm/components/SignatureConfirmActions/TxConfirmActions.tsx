@@ -1621,6 +1621,9 @@ function TxConfirmActions(props: IProps) {
             tone="caution"
             icon="GasSolid"
             holdMs={HIGH_FEE_HOLD_MS}
+            reason={intl.formatMessage({
+              id: ETranslations.tx_confirm_fee_high__title,
+            })}
             onHeld={() => {
               feeOverflowAcceptedRef.current = sendTxStatus.feeOverflowKey;
               void handleOnConfirm();
@@ -1681,6 +1684,11 @@ function TxConfirmActions(props: IProps) {
             ? intl.formatMessage({
                 id: ETranslations.tx_confirm_fee_updating__title,
               })
+            : undefined
+        }
+        labelRollKey={
+          gasAccountRetryState && gasAccountRetryRemainingSec > 0
+            ? 'gasSponsorRetry'
             : undefined
         }
         onConfirm={() => {

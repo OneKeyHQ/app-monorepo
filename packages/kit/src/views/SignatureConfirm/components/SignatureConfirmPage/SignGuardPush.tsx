@@ -11,7 +11,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { LinearGradient, YStack } from '@onekeyhq/components';
+import { LinearGradient, YStack, useTheme } from '@onekeyhq/components';
 
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
@@ -36,7 +36,6 @@ const EDGE: ViewStyle = {
   left: -16,
   width: 16,
 };
-const EDGE_COLORS = ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.08)'];
 
 // SignGuard's details push in over the request, in the same sheet: the request slides a third of the way left and fades
 // while the details come in from the right edge with a soft shadow at their edge. The request stays mounted under them,
@@ -49,6 +48,9 @@ export function SignGuardPush({
   details: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
+  const theme = useTheme();
+  // The edge darkens toward the details on a light sheet and lightens on a dark one, where a shadow wouldn't show.
+  const edgeColors = ['transparent', theme.borderSubdued.val];
   const isOpen = Boolean(details);
   const [width, setWidth] = useState(0);
   // The details that went back stay drawn while they slide out.
@@ -122,7 +124,7 @@ export function SignGuardPush({
           <YStack mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
             <Animated.View pointerEvents="none" style={[EDGE, edgeStyle]}>
               <LinearGradient
-                colors={EDGE_COLORS}
+                colors={edgeColors}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
                 flex={1}

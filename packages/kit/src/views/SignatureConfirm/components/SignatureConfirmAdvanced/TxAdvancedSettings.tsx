@@ -31,6 +31,7 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useIsInConfirmSheet } from '../ConfirmSheet/ConfirmSheetHeight';
 import { DataViewerPage, DataViewerTab } from '../SignatureConfirmDataViewer';
 import {
+  SIGNATURE_CONFIRM_TRIGGER_PROPS,
   SignatureConfirmFieldRow,
   SignatureConfirmRow,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
@@ -82,39 +83,45 @@ export function useTxDataGroups({ accountId, networkId }: IProps) {
   const [{ decodedTxs }] = useDecodedTxsAtom();
   const [selectedFee] = useSendSelectedFeeInfoAtom();
 
-  const { result: txContent } = usePromiseResult(async () => {
-    if (!unsignedTxs || unsignedTxs.length === 0) {
-      return '';
-    }
-
-    let txString = '';
-
-    for (let i = 0; i < unsignedTxs.length; i += 1) {
-      const unsignedTx = unsignedTxs[i];
-      const unsignedTxWithFeeInfo =
-        await backgroundApiProxy.serviceSend.updateUnsignedTx({
-          unsignedTx,
-          feeInfo: selectedFee?.feeInfos[i]?.feeInfo,
-          networkId,
-          accountId,
-        });
-
-      const encodedTx = unsignedTxWithFeeInfo.encodedTx as IEncodedTxEvm;
-
-      if (!isNil(encodedTx.nonce)) {
-        encodedTx.nonce = `0x${Number(encodedTx.nonce).toString(16)}`;
+  const { result: txContent, isLoading: isTxContentLoading } = usePromiseResult(
+    async () => {
+      if (!unsignedTxs || unsignedTxs.length === 0) {
+        return '';
       }
 
-      try {
-        const tx = JSON.stringify(encodedTx, null, 2);
-        txString = txString ? `${txString}\n\n${tx}` : tx;
-      } catch (_error) {
-        // ignore
-      }
-    }
+      let txString = '';
 
-    return txString;
-  }, [unsignedTxs, selectedFee?.feeInfos, accountId, networkId]);
+      for (let i = 0; i < unsignedTxs.length; i += 1) {
+        const unsignedTx = unsignedTxs[i];
+        const unsignedTxWithFeeInfo =
+          await backgroundApiProxy.serviceSend.updateUnsignedTx({
+            unsignedTx,
+            feeInfo: selectedFee?.feeInfos[i]?.feeInfo,
+            networkId,
+            accountId,
+          });
+
+        const encodedTx = unsignedTxWithFeeInfo.encodedTx as IEncodedTxEvm;
+
+        if (!isNil(encodedTx.nonce)) {
+          encodedTx.nonce = `0x${Number(encodedTx.nonce).toString(16)}`;
+        }
+
+        try {
+          const tx = JSON.stringify(encodedTx, null, 2);
+          txString = txString ? `${txString}\n\n${tx}` : tx;
+        } catch (_error) {
+          // ignore
+        }
+      }
+
+      return txString;
+    },
+    [unsignedTxs, selectedFee?.feeInfos, accountId, networkId],
+    {
+      watchLoading: true,
+    },
+  );
 
   const abiContent = useMemo(() => {
     if (!decodedTxs || decodedTxs.length === 0) {
@@ -145,11 +152,16 @@ export function useTxDataGroups({ accountId, networkId }: IProps) {
 
   return useMemo(
     () => [
-      { title: 'DATA', data: txContent ?? '' },
+      {
+        title: 'DATA',
+        data: txContent ?? '',
+        // Read when the page opens; one that fails shows nothing, as before.
+        isLoading: txContent === undefined && isTxContentLoading !== false,
+      },
       { title: 'ABI', data: abiContent },
       { title: 'HEX', data: hexContent },
     ],
-    [abiContent, hexContent, txContent],
+    [abiContent, hexContent, isTxContentLoading, txContent],
   );
 }
 
@@ -389,14 +401,13 @@ function TxNonceRow({ accountId, networkId }: IProps) {
       label={intl.formatMessage({ id: ETranslations.global_nonce })}
       labelAddon={
         <YStack
-          role="button"
+          {...SIGNATURE_CONFIRM_TRIGGER_PROPS}
           aria-label={intl.formatMessage({
             id: ETranslations.global_nonce_faq,
           })}
-          p="$3"
-          m="$-3"
-          cursor="pointer"
-          pressStyle={{ opacity: 0.6 }}
+          // A 16 pt ⓘ in a 44 pt target.
+          p="$3.5"
+          m="$-3.5"
           onPress={() => showNonceFaq(intl)}
         >
           <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />

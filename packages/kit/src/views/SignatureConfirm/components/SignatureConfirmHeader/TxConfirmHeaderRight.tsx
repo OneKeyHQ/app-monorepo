@@ -23,7 +23,10 @@ import { privateSendProvider } from '@onekeyhq/shared/types/swap/SwapProvider.co
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
-import { SignatureConfirmRow } from '../SignatureConfirmPage/SignatureConfirmRow';
+import {
+  SIGNATURE_CONFIRM_TRIGGER_PROPS,
+  SignatureConfirmRow,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 const mevProtectionProviders = getNetworksSupportMevProtection();
 
@@ -241,7 +244,7 @@ export function TxMevProtectionRow({
     </>
   );
   const triggerProps = {
-    role: 'button' as const,
+    ...SIGNATURE_CONFIRM_TRIGGER_PROPS,
     'aria-label': label,
     flexShrink: 0,
     alignItems: 'center' as const,
@@ -249,8 +252,6 @@ export function TxMevProtectionRow({
     // As tall as the row, so the ⓘ is easy to tap.
     my: '$-3' as const,
     py: '$3' as const,
-    cursor: 'pointer',
-    pressStyle: { opacity: 0.6 },
   };
   const value = (
     <SizableText size="$bodyMd">

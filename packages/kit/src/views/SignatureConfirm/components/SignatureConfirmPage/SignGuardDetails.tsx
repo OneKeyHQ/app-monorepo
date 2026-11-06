@@ -20,6 +20,8 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCheckCard';
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
+import { getSignatureConfirmPressProps } from './SignatureConfirmRow';
+
 import type {
   ISignGuardAllowance,
   ISignGuardFinding,
@@ -198,10 +200,14 @@ function CheckRow({
       gap="$3"
       py="$4"
       alignItems="flex-start"
-      role={onPress ? 'button' : undefined}
-      cursor={onPress ? 'pointer' : undefined}
-      pressStyle={onPress ? { opacity: 0.6 } : undefined}
-      onPress={onPress}
+      {...(onPress
+        ? {
+            ...getSignatureConfirmPressProps(onPress),
+            mx: '$-2',
+            px: '$2',
+            borderRadius: '$2',
+          }
+        : null)}
     >
       <YStack
         pt="$0.5"

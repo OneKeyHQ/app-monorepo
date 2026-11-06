@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
 import { useController } from 'react-hook-form';
 import { useIntl } from 'react-intl';
@@ -19,6 +19,7 @@ import type {
   IXStackProps,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type {
   Control,
@@ -26,6 +27,93 @@ import type {
   Path,
   UseControllerProps,
 } from 'react-hook-form';
+
+// With a keyboard, a focused button acts as a real one does: Enter when it goes down, Space when it comes up. A key held
+// down never repeats the press, so holding Enter can't wait out a fill and confirm.
+export function getSignGuardKeyProps(onPress: (() => void) | undefined) {
+  return {
+    tabIndex: 0,
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === 'Enter' && !event.repeat) {
+        onPress?.();
+      }
+    },
+    onKeyUp: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== ' ') {
+        return;
+      }
+      event.preventDefault();
+      onPress?.();
+    },
+  };
+}
+
+// Keyboard focus on a row: a 2 px ring just inside it, as the app's list items.
+const ROW_FOCUS_RING = {
+  outlineWidth: 2,
+  outlineOffset: -2,
+  outlineStyle: 'solid',
+  outlineColor: '$focusRing',
+} as const;
+
+// With a keyboard, a trigger is reached with Tab, and Enter or Space clicks it, so one whose press its owner wires (a
+// popover's, a menu's) opens the same way.
+export const SIGNATURE_CONFIRM_TRIGGER_KEYS = platformEnv.isNative
+  ? undefined
+  : {
+      tabIndex: 0 as const,
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+          return;
+        }
+        event.preventDefault();
+        if (event.key === 'Enter' && !event.repeat) {
+          event.currentTarget.click();
+        }
+      },
+      onKeyUp: (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key !== ' ') {
+          return;
+        }
+        event.preventDefault();
+        event.currentTarget.click();
+      },
+    };
+
+// A small trigger (an ⓘ) pressed in place: dims when pressed, a step lighter under a mouse pointer, ringed with keyboard
+// focus.
+export const SIGNATURE_CONFIRM_TRIGGER_PROPS = {
+  role: 'button' as const,
+  cursor: 'pointer',
+  borderRadius: '$1',
+  pressStyle: { opacity: 0.6 },
+  hoverStyle: { opacity: 0.8 },
+  focusVisibleStyle: {
+    outlineWidth: 2,
+    outlineOffset: 2,
+    outlineStyle: 'solid',
+    outlineColor: '$focusRing',
+  } as const,
+  ...SIGNATURE_CONFIRM_TRIGGER_KEYS,
+};
+
+// What makes a line of the page open something: pressed it dims; with a mouse it lights up under the pointer; with a
+// keyboard Tab reaches it, Enter or Space opens it, and it is ringed while focused.
+export function getSignatureConfirmPressProps(onPress: () => void) {
+  return {
+    role: 'button' as const,
+    cursor: 'pointer',
+    pressStyle: { opacity: 0.6 },
+    hoverStyle: { bg: '$bgHover' },
+    focusVisibleStyle: ROW_FOCUS_RING,
+    ...(platformEnv.isNative ? undefined : getSignGuardKeyProps(onPress)),
+    onPress,
+  };
+}
 
 // A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
 // in ⇕ when it opens choices (the network fee).
@@ -55,10 +143,17 @@ export function SignatureConfirmRow({
       alignItems={alignTop ? 'flex-start' : 'center'}
       {...(onPress
         ? {
-            role: 'button' as const,
-            cursor: 'pointer',
-            pressStyle: { opacity: 0.6 },
-            onPress,
+            ...getSignatureConfirmPressProps(onPress),
+            // Its hover reaches a little past the words.
+            mx: '$-2',
+            px: '$2',
+            borderRadius: '$2',
+            borderCurve: 'continuous' as const,
+            // One element for a screen reader, its label and value read together; a label with controls of its own
+            // keeps them reachable.
+            ...(platformEnv.isNative && typeof label === 'string'
+              ? { tabIndex: 0 as const }
+              : undefined),
           }
         : null)}
     >
@@ -93,12 +188,17 @@ export function SignatureConfirmMoreToggle({
   const intl = useIntl();
   return (
     <XStack
-      role="button"
       aria-expanded={isOpen}
       alignItems="center"
       gap="$3"
       py="$3"
-      {...(onPress ? { cursor: 'pointer', onPress } : null)}
+      {...(onPress
+        ? {
+            ...getSignatureConfirmPressProps(onPress),
+            hoverStyle: { opacity: 0.8 },
+            borderRadius: '$2',
+          }
+        : null)}
     >
       <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
       <XStack alignItems="center" gap="$0.5">
@@ -164,14 +264,7 @@ export function SignatureConfirmRowNote({
       borderColor="$borderSubdued"
       bg="$bgSubdued"
       alignItems={description ? 'flex-start' : 'center'}
-      {...(onPress
-        ? {
-            role: 'button' as const,
-            cursor: 'pointer',
-            pressStyle: { opacity: 0.6 },
-            onPress,
-          }
-        : null)}
+      {...(onPress ? getSignatureConfirmPressProps(onPress) : null)}
     >
       <Icon name={icon} size="$5" color={iconColor} />
       <YStack flex={1} minWidth={0} gap="$1">
@@ -302,12 +395,24 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
         />
       </XStack>
       {errorMessage || alert ? (
-        <SizableText
-          size="$bodySm"
-          color={errorMessage ? '$textCritical' : '$textCaution'}
-        >
-          {errorMessage || alert}
-        </SizableText>
+        // An error says what the field can take behind a mark, so it isn't told by color alone.
+        <XStack gap="$1" alignItems="flex-start">
+          {errorMessage ? (
+            <Icon
+              name="ErrorOutline"
+              size="$4"
+              color="$iconCritical"
+              mt="$0.5"
+            />
+          ) : null}
+          <SizableText
+            flexShrink={1}
+            size="$bodySm"
+            color={errorMessage ? '$textCritical' : '$textCaution'}
+          >
+            {errorMessage || alert}
+          </SizableText>
+        </XStack>
       ) : null}
     </YStack>
   );

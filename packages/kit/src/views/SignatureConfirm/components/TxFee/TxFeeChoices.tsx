@@ -14,7 +14,10 @@ import { useFeeChoicesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signa
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
+import {
+  SignatureConfirmRowNote,
+  getSignatureConfirmPressProps,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 // A fee as the new page writes it: the amount, then what it is worth in parentheses.
 export function TxFeeAmount({
@@ -100,21 +103,25 @@ export function TxFeeChoices({
               />
             ) : null}
             <XStack
-              role={choice.isCustom ? 'button' : 'radio'}
-              aria-checked={choice.isCustom ? undefined : choice.isSelected}
-              alignItems="center"
-              gap="$3"
-              py="$3.5"
-              cursor="pointer"
-              pressStyle={{ opacity: 0.6 }}
-              onPress={() => {
+              {...getSignatureConfirmPressProps(() => {
                 if (choice.isCustom) {
                   onOpenCustom();
                   return;
                 }
                 feeChoices.onPick(choice.key);
                 onClose();
-              }}
+              })}
+              // Custom is one of the choices too: checked while a custom fee is in use, even though it opens its fields.
+              role="radio"
+              aria-checked={choice.isSelected}
+              tabIndex={0}
+              alignItems="center"
+              gap="$3"
+              py="$3.5"
+              mx="$-2"
+              px="$2"
+              borderRadius="$2"
+              borderCurve="continuous"
             >
               <YStack width="$5">
                 {choice.isSelected ? (

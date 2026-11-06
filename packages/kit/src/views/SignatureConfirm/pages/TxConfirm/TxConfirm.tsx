@@ -1147,6 +1147,8 @@ function TxConfirm() {
         testID={SignatureConfirmTestIDs.TaskQueueSkipButton}
         variant="tertiary"
         size="medium"
+        // About 34 pt tall: a 44 pt target.
+        hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
         // The request on screen is read before it can be kept, and stays while it is sent.
         disabled={isSubmitting || isNextRequestReading}
         onPress={skipQueueRequest}

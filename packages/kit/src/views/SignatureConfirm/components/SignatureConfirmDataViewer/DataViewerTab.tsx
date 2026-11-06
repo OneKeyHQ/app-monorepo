@@ -5,13 +5,16 @@ import { useIntl } from 'react-intl';
 import {
   IconButton,
   SizableText,
+  Skeleton,
   XStack,
   YStack,
   useClipboard,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { getSignGuardKeyProps } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { DataViewer } from './DataViewer';
 
@@ -19,6 +22,8 @@ type IProps = {
   dataGroup: {
     title: string;
     data: string;
+    // Still being read: its tab is in place, and its card waits.
+    isLoading?: boolean;
   }[];
   showEmptyData?: boolean;
   showCopy?: boolean;
@@ -99,31 +104,50 @@ function DataViewerTab(props: IProps) {
 function DataViewerPage({ dataGroup }: { dataGroup: IProps['dataGroup'] }) {
   const intl = useIntl();
   const { copyText } = useClipboard();
-  const items = dataGroup.filter((item) => item.data);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const active = items[activeIndex] ?? items[0];
+  const items = dataGroup.filter((item) => item.data || item.isLoading);
+  // Kept by name, so a tab that turns up late never moves the one picked.
+  const [activeTitle, setActiveTitle] = useState<string>();
+  const active = items.find((item) => item.title === activeTitle) ?? items[0];
   return (
     <YStack pt="$4" gap="$3" testID={SignatureConfirmTestIDs.DataViewerTab}>
       <XStack alignItems="center" justifyContent="space-between">
         {items.length > 1 ? (
           <XStack role="tablist" gap="$4">
-            {items.map((item, index) => {
+            {items.map((item) => {
               const isActive = item === active;
+              const pick = () => setActiveTitle(item.title);
               return (
-                <SizableText
+                <YStack
                   key={item.title}
                   role="tab"
                   aria-selected={isActive}
-                  size={isActive ? '$bodyMdMedium' : '$bodyMd'}
-                  color={isActive ? '$text' : '$textSubdued'}
-                  userSelect="none"
-                  cursor="pointer"
                   py="$3"
                   my="$-3"
-                  onPress={() => setActiveIndex(index)}
+                  px="$1"
+                  mx="$-1"
+                  borderRadius="$1"
+                  cursor="pointer"
+                  userSelect="none"
+                  hoverStyle={{ bg: '$bgHover' }}
+                  pressStyle={{ bg: '$bgActive' }}
+                  focusVisibleStyle={{
+                    outlineColor: '$focusRing',
+                    outlineWidth: 2,
+                    outlineStyle: 'solid',
+                    outlineOffset: 0,
+                  }}
+                  {...(platformEnv.isNative
+                    ? undefined
+                    : getSignGuardKeyProps(pick))}
+                  onPress={pick}
                 >
-                  {item.title}
-                </SizableText>
+                  <SizableText
+                    size={isActive ? '$bodyMdMedium' : '$bodyMd'}
+                    color={isActive ? '$text' : '$textSubdued'}
+                  >
+                    {item.title}
+                  </SizableText>
+                </YStack>
               );
             })}
           </XStack>
@@ -137,9 +161,9 @@ function DataViewerPage({ dataGroup }: { dataGroup: IProps['dataGroup'] }) {
           icon="Copy3Outline"
           my="$-2"
           mr="$-2"
-          disabled={!active}
+          disabled={!active?.data}
           onPress={() => {
-            if (active) {
+            if (active?.data) {
               copyText(active.data);
             }
           }}
@@ -153,14 +177,21 @@ function DataViewerPage({ dataGroup }: { dataGroup: IProps['dataGroup'] }) {
           px="$3.5"
           py="$3"
         >
-          <SizableText
-            size="$bodySm"
-            fontFamily="$monoMedium"
-            selectable
-            style={{ wordBreak: 'break-all' }}
-          >
-            {active.data}
-          </SizableText>
+          {active.data ? (
+            <SizableText
+              size="$bodySm"
+              fontFamily="$monoMedium"
+              selectable
+              style={{ wordBreak: 'break-all' }}
+            >
+              {active.data}
+            </SizableText>
+          ) : (
+            <YStack gap="$2" py="$1">
+              <Skeleton width="100%" height="$3" radius={8} />
+              <Skeleton width="60%" height="$3" radius={8} />
+            </YStack>
+          )}
         </YStack>
       ) : null}
     </YStack>

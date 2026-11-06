@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
 
 import { useIntl } from 'react-intl';
 import Animated, {
@@ -10,7 +9,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { XStack, YStack } from '@onekeyhq/components';
+import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type {
   IIconProps,
   IKeyOfIcons,
@@ -18,7 +17,12 @@ import type {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SIGN_GUARD_FOCUS_RING, SignGuardWords } from './SignGuardWords';
+import { getSignGuardKeyProps } from './SignatureConfirmRow';
+import {
+  SIGN_GUARD_EASE_OUT,
+  SIGN_GUARD_FOCUS_RING,
+  SignGuardWords,
+} from './SignGuardWords';
 
 import type { ViewStyle } from 'react-native';
 
@@ -68,38 +72,24 @@ const LOOK: Record<
   },
 };
 
-// With a keyboard, a focused button acts as a real one does: Enter when it goes down, Space when it comes up. A key held
-// down never repeats the press, so holding Enter can't wait out a fill and confirm.
-export function getSignGuardKeyProps(onPress: (() => void) | undefined) {
-  return {
-    tabIndex: 0,
-    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== 'Enter' && event.key !== ' ') {
-        return;
-      }
-      event.preventDefault();
-      if (event.key === 'Enter' && !event.repeat) {
-        onPress?.();
-      }
-    },
-    onKeyUp: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== ' ') {
-        return;
-      }
-      event.preventDefault();
-      onPress?.();
-    },
-  };
-}
-
 // A click that comes this soon after the button changes is taken for part of the last one.
 const GUARD_MS = 500;
+// The fill is the button's width and slides in from its left edge.
 const FILL_STYLE: ViewStyle = {
   position: 'absolute',
   top: 0,
   bottom: 0,
   left: 0,
+  right: 0,
 };
+// Read out, never seen: a click counts from here on.
+const LIVE_STYLE = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  opacity: 0,
+} as const;
 
 // With a mouse and a keyboard there is no hold. A warning is click, wait, click: the first click starts the fill, clicks
 // during it don't count, and once it is full the words ask for the click that confirms; focus leaving starts it over. A
@@ -132,7 +122,10 @@ export function SignGuardClickGate({
   const stop = useCallback(() => {
     clearTimeout(timer.current);
     cancelAnimation(progress);
-    progress.value = withTiming(0, { duration: 150 });
+    progress.value = withTiming(0, {
+      duration: 150,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
     setStage('rest');
   }, [progress]);
   const start = useCallback(() => {
@@ -175,7 +168,7 @@ export function SignGuardClickGate({
   };
 
   const fillStyle = useAnimatedStyle(() => ({
-    width: progress.value * width,
+    transform: [{ translateX: (progress.value - 1) * width }],
   }));
   const text = intl.formatMessage({
     id:
@@ -184,17 +177,19 @@ export function SignGuardClickGate({
         : ETranslations.sign_guard_confirm_anyway__action,
   });
 
+  // While it fills, a click doesn't count yet.
+  const isUnavailable = Boolean(disabled) || stage === 'filling';
   return (
     <YStack
       role="button"
       aria-label={text}
-      aria-disabled={disabled}
+      aria-disabled={isUnavailable}
       {...getSignGuardKeyProps(handlePress)}
       h="$14"
       borderRadius="$full"
       borderWidth="$px"
-      borderColor={look.borderColor}
-      bg={look.bg}
+      borderColor={disabled ? '$transparent' : look.borderColor}
+      bg={disabled ? '$bgDisabled' : look.bg}
       overflow="hidden"
       cursor={disabled ? 'not-allowed' : 'pointer'}
       transition="quick"
@@ -205,32 +200,36 @@ export function SignGuardClickGate({
       onPress={handlePress}
       onBlur={handleBlur}
     >
-      <Animated.View
-        pointerEvents="none"
-        style={[FILL_STYLE, fillStyle]}
-        aria-hidden
-      >
-        <YStack flex={1} bg={look.fill} />
-      </Animated.View>
-      {/* Read out once when it is ready. */}
+      {width > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[FILL_STYLE, fillStyle]}
+          aria-hidden
+        >
+          <YStack flex={1} bg={look.fill} />
+        </Animated.View>
+      ) : null}
       <XStack
         h="$14"
         px="$4"
         alignItems="center"
         justifyContent="center"
-        opacity={disabled ? 0.5 : 1}
-        aria-live="polite"
+        aria-hidden
       >
         <SignGuardWords
           isEntering
           words={{
             text,
-            color: look.color,
+            color: disabled ? '$textDisabled' : look.color,
             icon: icon ?? look.icon,
-            iconColor: look.iconColor,
+            iconColor: disabled ? '$iconDisabled' : look.iconColor,
           }}
         />
       </XStack>
+      {/* Read out once, when a click counts. */}
+      <SizableText aria-live="polite" style={LIVE_STYLE}>
+        {stage === 'ready' ? text : ''}
+      </SizableText>
     </YStack>
   );
 }

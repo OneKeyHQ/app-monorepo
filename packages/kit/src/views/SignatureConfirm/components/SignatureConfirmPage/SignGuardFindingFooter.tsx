@@ -10,7 +10,8 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { SignGuardClickGate, getSignGuardKeyProps } from './SignGuardClickGate';
+import { getSignGuardKeyProps } from './SignatureConfirmRow';
+import { SignGuardClickGate } from './SignGuardClickGate';
 import { getSignGuardButtonTitle } from './signGuardFinding';
 import { SignGuardGoAheadPortal } from './SignGuardGoAheadPortal';
 import { SignGuardHoldButton } from './SignGuardHoldButton';
@@ -20,6 +21,7 @@ import {
   SIGN_GUARD_SURFACE_STYLE,
   SignGuardRiseIn,
   SignGuardWords,
+  useSignGuardPressScale,
   useSignGuardSurfaceStyle,
 } from './SignGuardWords';
 
@@ -65,6 +67,7 @@ export function GoAheadButton({
   holdMs,
   disabled,
   startsOnItsOwn,
+  reason,
   onHeld,
 }: {
   tone: 'caution' | 'critical' | 'neutral';
@@ -72,6 +75,8 @@ export function GoAheadButton({
   holdMs: number;
   disabled?: boolean;
   startsOnItsOwn?: boolean;
+  // What is gone past, named in the dialog a screen reader goes ahead through.
+  reason?: string;
   onHeld: () => void;
 }) {
   if (platformEnv.isNative) {
@@ -81,6 +86,7 @@ export function GoAheadButton({
         icon={icon}
         holdMs={holdMs}
         disabled={disabled}
+        reason={reason}
         onHeld={onHeld}
       />
     );
@@ -116,9 +122,15 @@ export function LookButton({
   onPress: () => void;
 }) {
   const style = LOOK_BUTTON[look];
-  const surfaceStyle = useSignGuardSurfaceStyle(style.surface, enteredFrom);
+  const [isHovered, setIsHovered] = useState(false);
+  const surfaceStyle = useSignGuardSurfaceStyle(
+    style.surface,
+    enteredFrom,
+    isHovered,
+  );
+  const { scaleStyle, press } = useSignGuardPressScale();
   return (
-    <YStack>
+    <Animated.View style={scaleStyle}>
       <Animated.View
         pointerEvents="none"
         style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
@@ -134,12 +146,15 @@ export function LookButton({
         borderCurve="continuous"
         borderWidth="$px"
         borderColor={style.borderColor}
-        pressStyle={{ opacity: 0.8 }}
         cursor="pointer"
         focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
         {...(platformEnv.isNative
           ? undefined
           : getSignGuardKeyProps(isGuarded ? undefined : onPress))}
+        onPressIn={() => press(true)}
+        onPressOut={() => press(false)}
+        onHoverIn={() => setIsHovered(true)}
+        onHoverOut={() => setIsHovered(false)}
         onPress={isGuarded ? undefined : onPress}
       >
         <SignGuardWords
@@ -154,7 +169,7 @@ export function LookButton({
           }}
         />
       </XStack>
-    </YStack>
+    </Animated.View>
   );
 }
 
@@ -182,6 +197,8 @@ function ReasonLine({
       justifyContent="center"
       borderRadius="$2"
       cursor="pointer"
+      hoverStyle={{ bg: '$bgHover' }}
+      pressStyle={{ opacity: 0.6 }}
       focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
       {...(platformEnv.isNative
         ? undefined
@@ -220,6 +237,7 @@ function RejectButton({
     enteredFrom,
     isHovered,
   );
+  const { scaleStyle, press } = useSignGuardPressScale();
   // With a keyboard, a malicious request puts the focus on Reject first.
   const wrapRef = useRef<TamaguiElement | null>(null);
   useEffect(() => {
@@ -231,34 +249,39 @@ function RejectButton({
   }, []);
   return (
     <YStack ref={wrapRef}>
-      <Animated.View
-        pointerEvents="none"
-        style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
-      />
-      <Page.ConfirmButton
-        onConfirm={isGuarded ? () => {} : onReject}
-        stacked
-        variant="primary"
-        size="large"
-        h="$14"
-        py="$0"
-        childrenAsText={false}
-        bg="$transparent"
-        hoverStyle={{ bg: '$transparent' }}
-        pressStyle={{ bg: '$transparent' }}
-        focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        aria-label={rejectText}
-      >
-        <SignGuardWords
-          isEntering
-          words={{
-            text: rejectText,
-            color: '$textInverse',
-          }}
+      {/* The surface is drawn behind the button so it can ease; pressed, both sink together. */}
+      <Animated.View style={scaleStyle}>
+        <Animated.View
+          pointerEvents="none"
+          style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
         />
-      </Page.ConfirmButton>
+        <Page.ConfirmButton
+          onConfirm={isGuarded ? () => {} : onReject}
+          stacked
+          variant="primary"
+          size="large"
+          h="$14"
+          py="$0"
+          childrenAsText={false}
+          bg="$transparent"
+          hoverStyle={{ bg: '$transparent' }}
+          pressStyle={{ bg: '$transparent' }}
+          focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
+          onPressIn={() => press(true)}
+          onPressOut={() => press(false)}
+          onMouseEnter={() => setIsHovered(true)}
+          onMouseLeave={() => setIsHovered(false)}
+          aria-label={rejectText}
+        >
+          <SignGuardWords
+            isEntering
+            words={{
+              text: rejectText,
+              color: '$textInverse',
+            }}
+          />
+        </Page.ConfirmButton>
+      </Animated.View>
     </YStack>
   );
 }
@@ -308,6 +331,10 @@ export function SignGuardFindingFooter({
     return () => clearTimeout(timer);
   }, []);
 
+  const incompleteTitle = intl.formatMessage({
+    id: ETranslations.sign_guard_check_incomplete__title,
+  });
+
   let content;
   if (finding.kind === 'incomplete') {
     content =
@@ -316,13 +343,12 @@ export function SignGuardFindingFooter({
           tone="neutral"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
+          reason={incompleteTitle}
           onHeld={onConfirm}
         />
       ) : (
         <LookButton
-          title={intl.formatMessage({
-            id: ETranslations.sign_guard_check_incomplete__title,
-          })}
+          title={incompleteTitle}
           look="neutral"
           enteredFrom={enteredFrom}
           isGuarded={isGuarded}
@@ -336,6 +362,7 @@ export function SignGuardFindingFooter({
           tone="caution"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
+          reason={title}
           onHeld={onConfirm}
         />
       ) : (
@@ -354,6 +381,7 @@ export function SignGuardFindingFooter({
           holdMs={CRITICAL_HOLD_MS}
           disabled={!isStatementTicked || isBlocked}
           startsOnItsOwn
+          reason={title}
           onHeld={onConfirm}
         />
       </SignGuardRiseIn>
