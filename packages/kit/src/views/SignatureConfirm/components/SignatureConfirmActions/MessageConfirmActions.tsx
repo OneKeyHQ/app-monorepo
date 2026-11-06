@@ -50,6 +50,8 @@ import {
 } from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 
+import { useConfirmGlyph } from './useConfirmGlyph';
+
 import type {
   ISecurityCheckConfirmation,
   ISecurityCheckStatus,
@@ -115,6 +117,10 @@ function MessageConfirmActions(props: IProps) {
 
   const intl = useIntl();
   const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
+  const confirmGlyph = useConfirmGlyph({
+    accountId,
+    isEnabled: Boolean(props.isNewLayout),
+  });
   // What stands in the way names the button: a watch-only account (S5.3), a wallet that isn't backed up (S5.2).
   let confirmLabel = intl.formatMessage({
     id: ETranslations.dapp_connect_confirm,
@@ -472,6 +478,7 @@ function MessageConfirmActions(props: IProps) {
       <SignGuardConfirmButton
         // A watch-only account can't sign; the button says so before the tap (S5.3).
         label={confirmLabel}
+        glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
         isLoading={Boolean(isPageLoading)}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}

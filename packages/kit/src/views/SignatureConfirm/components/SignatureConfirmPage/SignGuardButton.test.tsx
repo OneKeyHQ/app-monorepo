@@ -48,6 +48,25 @@ describe('useSignGuardButton', () => {
     jest.useRealTimers();
   });
 
+  it('puts what asks after the tap before the action, and only on the action (S4.1)', () => {
+    const { result, rerender } = render({
+      ...READY,
+      glyph: 'FaceIdOutline',
+      isChecking: true,
+    });
+    expect(result.current.words.icon).toBe('ShieldOutline');
+    rerender({ ...READY, glyph: 'FaceIdOutline' });
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(result.current.words).toMatchObject({
+      text: 'Confirm',
+      icon: 'FaceIdOutline',
+    });
+    rerender({ ...READY, glyph: 'FaceIdOutline', isBlocked: true });
+    expect(result.current.words.icon).toBeUndefined();
+  });
+
   it('waits while the check runs', () => {
     const { result } = render({ ...READY, isChecking: true });
     expect(result.current.surface).toBe('waiting');

@@ -8,7 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { Page, YStack } from '@onekeyhq/components';
-import type { IButtonProps } from '@onekeyhq/components';
+import type { IButtonProps, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { SignGuardRing } from './SignGuardRing';
@@ -67,6 +67,8 @@ type ISignGuardButtonStatus = {
   // Only the network fee is being estimated again, after SignGuard had spoken: the button waits under its own words, keeps
   // no tap (the fee may change), and says nothing when the fee is back (T3.6).
   refreshingLabel?: string;
+  // What asks after the tap, before the action's words (S4.1).
+  glyph?: IKeyOfIcons;
 };
 
 function useSignGuardState({
@@ -153,7 +155,14 @@ export function useSignGuardButton({
   });
 
   const isRefreshing = state === 'checking' && Boolean(status.refreshingLabel);
-  let words: ISignGuardWords = { text: label, color: '$textInverse' };
+  let words: ISignGuardWords = status.glyph
+    ? {
+        text: label,
+        color: '$textInverse',
+        icon: status.glyph,
+        iconColor: '$iconInverse',
+      }
+    : { text: label, color: '$textInverse' };
   if (isRefreshing) {
     words = { text: status.refreshingLabel ?? '', color: '$textSubdued' };
   } else if (state === 'checking') {

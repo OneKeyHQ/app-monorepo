@@ -26482,6 +26482,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmActions/MessageConfirmActions.tsx": 13364,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmActions/TxConfirmActions.tsx": 21526,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmActions/index.tsx": 20992,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmActions/useConfirmGlyph.ts": 10482,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAdvanced/AdvancedSettings.tsx": 17659,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAdvanced/MessageAdvancedSettings.tsx": 12146,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmAdvanced/TxAdvancedSettings.tsx": 6190,

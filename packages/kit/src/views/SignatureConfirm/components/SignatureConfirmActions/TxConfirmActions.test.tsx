@@ -115,6 +115,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useInterval', () => ({
   useInterval: jest.fn(),
 }));
+// What asks after the tap (S4.1) reads the device's biometrics, which the test has none of.
+jest.mock('./useConfirmGlyph', () => ({
+  useConfirmGlyph: () => undefined,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({
     result: { nonceRequired: false, replaceTxEnabled: false },

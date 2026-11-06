@@ -122,6 +122,8 @@ import {
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 import TxFeeInfo from '../TxFee';
 
+import { useConfirmGlyph } from './useConfirmGlyph';
+
 import type {
   ISecurityCheckConfirmation,
   ISecurityCheckStatus,
@@ -332,6 +334,10 @@ function TxConfirmActions(props: IProps) {
   const [decodedTxsInit] = useDecodedTxsInitAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
   const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
+  const confirmGlyph = useConfirmGlyph({
+    accountId,
+    isEnabled: Boolean(props.isNewLayout),
+  });
   const [settings] = useSettingsPersistAtom();
   const [gasAccountNow, setGasAccountNow] = useState(Date.now());
   const [gasAccountRetryState, setGasAccountRetryState] = useState<{
@@ -1660,6 +1666,7 @@ function TxConfirmActions(props: IProps) {
     return (
       <SignGuardConfirmButton
         label={confirmText}
+        glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
         isLoading={isConfirmInitializing}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
