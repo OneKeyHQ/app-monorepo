@@ -1612,7 +1612,14 @@ function HistoryDetails() {
 
   // Today's page shows the fee subdued; the new one as a row's value (S8.1).
   const renderFeeInfo = useCallback(
-    (valueColor: '$text' | '$textSubdued' = '$textSubdued') => {
+    ({
+      valueColor = '$textSubdued',
+      keepLeadingZero,
+    }: {
+      valueColor?: '$text' | '$textSubdued';
+      // The new layout writes a small fee in full, as the confirm page does, rather than as 0.0₅5 (5d).
+      keepLeadingZero?: boolean;
+    } = {}) => {
       const gasFeeDisplayValues = getHistoryFeeDisplayValues({
         gasFee: txInfo?.gasFee,
         gasFeeFiatValue: txInfo?.gasFeeFiatValue,
@@ -1634,6 +1641,7 @@ function HistoryDetails() {
             color={gasFeeTextColor}
             formatterOptions={{
               tokenSymbol: nativeToken?.symbol,
+              keepLeadingZero,
             }}
           >
             {gasFeeDisplayValues.gasFee}
@@ -1888,7 +1896,7 @@ function HistoryDetails() {
           badge: badgeId ? intl.formatMessage({ id: badgeId }) : undefined,
         }}
         time={txInfo?.date ?? '-'}
-        fee={renderFeeInfo('$text')}
+        fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
