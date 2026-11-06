@@ -7,19 +7,14 @@ import { StyleSheet } from 'react-native';
 import {
   Badge,
   HeightTransition,
-  Icon,
   SizableText,
   Skeleton,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
-import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import {
@@ -32,8 +27,10 @@ import {
 
 import {
   SignatureConfirmRow as Row,
+  SignatureConfirmMoreToggle,
   SignatureConfirmSkeletonRow,
 } from './SignatureConfirmRow';
+import { AddressText, FromValue, NetworkValue } from './SignatureConfirmValues';
 
 import type {
   ISignatureConfirmMessageContent,
@@ -125,60 +122,6 @@ type IProps = {
   onEditApproval?: () => void;
 };
 
-const ADDRESS_LINE_MAX = 22;
-const ADDRESS_TAIL = 6;
-
-// Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
-// "verified". Long addresses break into even lines of at most 22 characters.
-function AddressText({
-  address,
-  size = '$bodyMd',
-  align = 'right',
-}: {
-  address: string;
-  size?: ISizableTextProps['size'];
-  align?: 'left' | 'right';
-}) {
-  const head = address.startsWith('0x') ? 8 : 6;
-  const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
-  const lineSize = Math.ceil(
-    address.length / Math.ceil(address.length / ADDRESS_LINE_MAX),
-  );
-  const lines: string[][] = [];
-  for (let start = 0; start < address.length; start += lineSize) {
-    const end = Math.min(start + lineSize, address.length);
-    lines.push([
-      address.slice(start, Math.min(end, head)),
-      address.slice(Math.max(start, head), Math.min(end, tailStart)),
-      address.slice(Math.max(start, tailStart), end),
-    ]);
-  }
-  return (
-    <YStack alignItems={align === 'right' ? 'flex-end' : 'flex-start'}>
-      {lines.map(([lead, middle, trail], index) => (
-        <SizableText
-          key={index}
-          size={size}
-          fontFamily="$monoRegular"
-          color="$text"
-        >
-          {lead}
-          {middle ? (
-            <SizableText
-              size={size}
-              fontFamily="$monoRegular"
-              color="$textSubdued"
-            >
-              {middle}
-            </SizableText>
-          ) : null}
-          {trail}
-        </SizableText>
-      ))}
-    </YStack>
-  );
-}
-
 function Tags({
   tags,
   align = 'flex-end',
@@ -200,35 +143,6 @@ function Tags({
         </Badge>
       ))}
     </XStack>
-  );
-}
-
-function NetworkValue({ networkId }: { networkId: string }) {
-  const { network } = useAccountData({ networkId });
-  return (
-    <XStack gap="$2" alignItems="center">
-      <NetworkAvatar size="$5" networkId={networkId} />
-      <SizableText size="$bodyMd">{network?.name}</SizableText>
-    </XStack>
-  );
-}
-
-function FromValue({
-  accountId,
-  networkId,
-}: {
-  accountId: string;
-  networkId: string;
-}) {
-  const { account, wallet } = useAccountData({
-    accountId,
-    networkId,
-    walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
-  });
-  return (
-    <SizableText size="$bodyMd" textAlign="right">
-      {[wallet?.name, account?.name].filter(Boolean).join(' / ')}
-    </SizableText>
   );
 }
 
@@ -723,38 +637,10 @@ function SignatureConfirmPageBody(props: IProps) {
         ),
       ];
   const moreToggle = (
-    <XStack
-      role="button"
-      aria-expanded={isMoreOpen}
-      alignItems="center"
-      gap="$3"
-      py="$3"
-      {...(model
-        ? {
-            cursor: 'pointer',
-            onPress: () => setIsMoreOpen((open) => !open),
-          }
-        : null)}
-    >
-      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
-      <XStack alignItems="center" gap="$0.5">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({
-            id: isMoreOpen
-              ? ETranslations.global_show_less
-              : ETranslations.global_show_more,
-          })}
-        </SizableText>
-        <Icon
-          name={
-            isMoreOpen ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'
-          }
-          size="$5"
-          color="$iconSubdued"
-        />
-      </XStack>
-      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
-    </XStack>
+    <SignatureConfirmMoreToggle
+      isOpen={isMoreOpen}
+      onPress={model ? () => setIsMoreOpen((open) => !open) : undefined}
+    />
   );
   let more: ReactNode = null;
   if (!model) {

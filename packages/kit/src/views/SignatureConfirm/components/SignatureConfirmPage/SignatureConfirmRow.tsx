@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useController } from 'react-hook-form';
+import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
 
 import {
   Icon,
@@ -16,6 +18,7 @@ import type {
   IKeyOfIcons,
   IXStackProps,
 } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type {
   Control,
@@ -75,6 +78,44 @@ export function SignatureConfirmRow({
       ) : (
         value
       )}
+    </XStack>
+  );
+}
+
+// Show more: the word between two lines that folds the rows under it away, on the confirm page and in history (S8.1).
+export function SignatureConfirmMoreToggle({
+  isOpen,
+  onPress,
+}: {
+  isOpen: boolean;
+  onPress?: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <XStack
+      role="button"
+      aria-expanded={isOpen}
+      alignItems="center"
+      gap="$3"
+      py="$3"
+      {...(onPress ? { cursor: 'pointer', onPress } : null)}
+    >
+      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+      <XStack alignItems="center" gap="$0.5">
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
+            id: isOpen
+              ? ETranslations.global_show_less
+              : ETranslations.global_show_more,
+          })}
+        </SizableText>
+        <Icon
+          name={isOpen ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'}
+          size="$5"
+          color="$iconSubdued"
+        />
+      </XStack>
+      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
     </XStack>
   );
 }

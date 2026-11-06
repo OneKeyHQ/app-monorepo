@@ -1,0 +1,379 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
+
+import {
+  ActionList,
+  Badge,
+  HeightTransition,
+  SizableText,
+  Spinner,
+  XStack,
+  YStack,
+  useClipboard,
+} from '@onekeyhq/components';
+import type {
+  IActionListItemProps,
+  ISizableTextProps,
+} from '@onekeyhq/components';
+import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
+import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import {
+  SignatureConfirmMoreToggle,
+  SignatureConfirmRow,
+} from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
+import {
+  AddressText,
+  FromValue,
+  NetworkValue,
+} from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
+
+// The hash shows its first 10 and last 8 characters; the menu copies it whole.
+const HASH_SHOWN_MAX = 20;
+
+export type IHistoryDetailsHero =
+  | {
+      kind: 'transfer';
+      icon: string;
+      isNFT?: boolean;
+      symbol: string;
+      amount: string;
+      direction?: EDecodedTxDirection;
+      fiatValue?: string;
+    }
+  | { kind: 'approval'; icon: string; text: string };
+
+export type IHistoryDetailsStatus = {
+  label: string;
+  color: ISizableTextProps['color'];
+  isConfirming: boolean;
+  subtitle?: string;
+  badge?: string;
+};
+
+// What a row's menu copies and where its explorer link goes.
+type IRowMenu = {
+  label: string;
+  copyText: string;
+  copyLabel: string;
+  onOpenExplorer?: () => void;
+};
+
+// A row whose value is an address or a hash: a tap opens a menu to copy it or see it in the explorer (S8.1).
+function MenuRow({
+  menu,
+  alignTop,
+  children,
+}: {
+  menu: IRowMenu;
+  alignTop?: boolean;
+  children: ReactNode;
+}) {
+  const intl = useIntl();
+  const { copyText } = useClipboard();
+  const items: IActionListItemProps[] = [
+    {
+      label: menu.copyLabel,
+      icon: 'Copy3Outline',
+      onPress: () => copyText(menu.copyText),
+    },
+  ];
+  if (menu.onOpenExplorer) {
+    items.push({
+      label: intl.formatMessage({
+        id: ETranslations.global_view_in_blockchain_explorer,
+      }),
+      icon: 'OpenOutline',
+      onPress: menu.onOpenExplorer,
+    });
+  }
+  return (
+    <ActionList
+      title={menu.label}
+      items={items}
+      renderTrigger={
+        // eslint-disable-next-line props-checker/validator -- ActionList injects the trigger handlers.
+        <YStack
+          role="button"
+          aria-label={menu.label}
+          mx="$-3"
+          px="$3"
+          borderRadius="$2"
+          borderCurve="continuous"
+          cursor="pointer"
+          hoverStyle={{ bg: '$bgHover' }}
+          pressStyle={{ bg: '$bgActive' }}
+        >
+          <SignatureConfirmRow label={menu.label} alignTop={alignTop}>
+            {children}
+          </SignatureConfirmRow>
+        </YStack>
+      }
+    />
+  );
+}
+
+function HistoryHero({
+  hero,
+  networkId,
+  networkIcon,
+  isAllNetworks,
+  currencySymbol,
+}: {
+  hero: IHistoryDetailsHero;
+  networkId: string;
+  networkIcon?: string;
+  isAllNetworks?: boolean;
+  currencySymbol: string;
+}) {
+  const isIn =
+    hero.kind === 'transfer' && hero.direction === EDecodedTxDirection.IN;
+  return (
+    <XStack gap="$3" alignItems="center" pb="$4">
+      <Token
+        size="xl"
+        isNFT={hero.kind === 'transfer' ? hero.isNFT : undefined}
+        tokenImageUri={hero.icon}
+        networkImageUri={isAllNetworks ? networkIcon : undefined}
+        showNetworkIcon={isAllNetworks}
+        networkId={networkId}
+      />
+      <YStack flexShrink={1} minWidth={0}>
+        {hero.kind === 'approval' ? (
+          // An approval reads as words, a size down so it usually fits one line on a phone.
+          <SizableText size="$heading2xl">{hero.text}</SizableText>
+        ) : (
+          // The sign is the confirm page's hero sign: a true minus, not a hyphen.
+          <SizableText
+            size="$heading5xl"
+            color={isIn ? '$textSuccess' : '$text'}
+          >
+            {isIn ? '+' : '−'}
+            <NumberSizeableTextWrapper
+              hideValue
+              size="$heading5xl"
+              color={isIn ? '$textSuccess' : '$text'}
+              formatter="balance"
+              formatterOptions={{ tokenSymbol: hero.isNFT ? '' : hero.symbol }}
+            >
+              {hero.amount}
+            </NumberSizeableTextWrapper>
+          </SizableText>
+        )}
+        {hero.kind === 'transfer' && hero.fiatValue ? (
+          <NumberSizeableTextWrapper
+            hideValue
+            size="$bodyMd"
+            color="$textSubdued"
+            formatter="value"
+            formatterOptions={{ currency: currencySymbol }}
+          >
+            {hero.fiatValue}
+          </NumberSizeableTextWrapper>
+        ) : null}
+      </YStack>
+    </XStack>
+  );
+}
+
+// Opened from a notification: the account it was sent to.
+function NotificationReceiverRow({
+  accountId,
+  networkId,
+  onOpenExplorer,
+}: {
+  accountId: string;
+  networkId: string;
+  onOpenExplorer?: (address: string) => void;
+}) {
+  const intl = useIntl();
+  const { account } = useAccountData({ networkId, accountId });
+  const address =
+    account?.addressDetail?.normalizedAddress || account?.address || '';
+  if (!address) {
+    return null;
+  }
+  return (
+    <MenuRow
+      alignTop
+      menu={{
+        label: intl.formatMessage({
+          id: ETranslations.history_notification_receiver_label,
+        }),
+        copyText: address,
+        copyLabel: intl.formatMessage({
+          id: ETranslations.global_copy_address,
+        }),
+        onOpenExplorer: onOpenExplorer
+          ? () => onOpenExplorer(address)
+          : undefined,
+      }}
+    >
+      <AddressText address={address} />
+    </MenuRow>
+  );
+}
+
+// The new history detail (S8.1): what moved, then its status, time, network, fee, the other side and the hash; the
+// wallet's own account and the chain's numbers fold under Show more. Speed up and cancel are the page's footer.
+export function HistoryDetailsLayout({
+  accountId,
+  networkId,
+  networkIcon,
+  isAllNetworks,
+  currencySymbol,
+  hero,
+  status,
+  time,
+  fee,
+  counterparty,
+  ownLabel,
+  txid,
+  notificationAccountId,
+  onOpenAddressExplorer,
+  onOpenTxExplorer,
+  extra,
+  moreRows,
+}: {
+  accountId: string;
+  networkId: string;
+  networkIcon?: string;
+  isAllNetworks?: boolean;
+  currencySymbol: string;
+  hero: IHistoryDetailsHero;
+  status: IHistoryDetailsStatus;
+  time: string;
+  fee: ReactNode;
+  // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
+  counterparty?: { label: string; address: string; description?: ReactNode };
+  // The wallet's own side, under Show more: From for what it sent, To for what it received.
+  ownLabel: string;
+  txid: string;
+  notificationAccountId?: string;
+  onOpenAddressExplorer?: (address: string) => void;
+  onOpenTxExplorer?: () => void;
+  // Blocks that follow the rows, such as the source of funds check.
+  extra?: ReactNode;
+  moreRows: { label: string; value: string }[];
+}) {
+  const intl = useIntl();
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  return (
+    <YStack px="$5" pb="$5">
+      <HistoryHero
+        hero={hero}
+        networkId={networkId}
+        networkIcon={networkIcon}
+        isAllNetworks={isAllNetworks}
+        currencySymbol={currencySymbol}
+      />
+      <YStack
+        borderTopWidth={StyleSheet.hairlineWidth}
+        borderTopColor="$borderSubdued"
+        pt="$1"
+      >
+        <SignatureConfirmRow
+          label={intl.formatMessage({ id: ETranslations.global_status })}
+          alignTop
+        >
+          <XStack alignItems="center" gap="$1.5">
+            {status.isConfirming ? <Spinner size="small" /> : null}
+            <SizableText size="$bodyMdMedium" color={status.color}>
+              {status.label}
+            </SizableText>
+            {status.badge ? (
+              <Badge badgeSize="sm" badgeType="info">
+                {status.badge}
+              </Badge>
+            ) : null}
+          </XStack>
+          {status.subtitle ? (
+            <SizableText size="$bodySm" color="$textSubdued" textAlign="right">
+              {status.subtitle}
+            </SizableText>
+          ) : null}
+        </SignatureConfirmRow>
+        <SignatureConfirmRow
+          label={intl.formatMessage({ id: ETranslations.global_time })}
+        >
+          <SizableText size="$bodyMd">{time}</SizableText>
+        </SignatureConfirmRow>
+        <SignatureConfirmRow
+          label={intl.formatMessage({ id: ETranslations.global_network })}
+        >
+          <NetworkValue networkId={networkId} />
+        </SignatureConfirmRow>
+        <SignatureConfirmRow
+          label={intl.formatMessage({
+            id: ETranslations.swap_history_detail_network_fee,
+          })}
+        >
+          {fee}
+        </SignatureConfirmRow>
+        {counterparty ? (
+          <MenuRow
+            alignTop
+            menu={{
+              label: counterparty.label,
+              copyText: counterparty.address,
+              copyLabel: intl.formatMessage({
+                id: ETranslations.global_copy_address,
+              }),
+              onOpenExplorer: onOpenAddressExplorer
+                ? () => onOpenAddressExplorer(counterparty.address)
+                : undefined,
+            }}
+          >
+            <AddressText address={counterparty.address} />
+            {counterparty.description}
+          </MenuRow>
+        ) : null}
+        {notificationAccountId ? (
+          <NotificationReceiverRow
+            accountId={notificationAccountId}
+            networkId={networkId}
+            onOpenExplorer={onOpenAddressExplorer}
+          />
+        ) : null}
+        <MenuRow
+          menu={{
+            label: intl.formatMessage({
+              id: ETranslations.global_transaction_id,
+            }),
+            copyText: txid,
+            copyLabel: intl.formatMessage({ id: ETranslations.global_copy }),
+            onOpenExplorer: onOpenTxExplorer,
+          }}
+        >
+          <SizableText size="$bodyMd" fontFamily="$monoRegular">
+            {txid.length > HASH_SHOWN_MAX
+              ? `${txid.slice(0, 10)}…${txid.slice(-8)}`
+              : txid}
+          </SizableText>
+        </MenuRow>
+      </YStack>
+      {extra}
+      <SignatureConfirmMoreToggle
+        isOpen={isMoreOpen}
+        onPress={() => setIsMoreOpen((open) => !open)}
+      />
+      <HeightTransition hide={!isMoreOpen}>
+        <YStack>
+          <SignatureConfirmRow label={ownLabel}>
+            <FromValue accountId={accountId} networkId={networkId} />
+          </SignatureConfirmRow>
+          {moreRows.map((row) => (
+            <SignatureConfirmRow key={row.label} label={row.label}>
+              <SizableText size="$bodyMd">{row.value}</SizableText>
+            </SignatureConfirmRow>
+          ))}
+        </YStack>
+      </HeightTransition>
+    </YStack>
+  );
+}

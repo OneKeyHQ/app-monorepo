@@ -18,6 +18,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -33,7 +34,10 @@ import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useReplaceTx } from '@onekeyhq/kit/src/hooks/useReplaceTx';
-import { openTransactionDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
+import {
+  openExplorerAddressUrl,
+  openTransactionDetailsUrl,
+} from '@onekeyhq/kit/src/utils/explorerUtils';
 import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
@@ -43,7 +47,10 @@ import {
   isPrivateSendHistoryTx,
   maybeOpenPrivateSendHistoryDetail,
 } from '@onekeyhq/kit/src/views/Swap/utils/privateSendHistory';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDevSettingsPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   POLLING_DEBOUNCE_INTERVAL,
   POLLING_INTERVAL_FOR_HISTORY,
@@ -94,10 +101,12 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
+import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 
+import type { IHistoryDetailsHero } from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
 
@@ -1102,7 +1111,8 @@ function HistoryDetails() {
     intl,
   ]);
 
-  const renderTxStatus = useCallback(() => {
+  // The tx's status as both layouts show it; read at render time, so the confirming subtitle follows the clock.
+  const resolveTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
     if (
       isLocalWalletHistory &&
@@ -1128,7 +1138,32 @@ function HistoryDetails() {
           canSpeedUp: canReplaceTx,
         })
       : null;
+    let badgeId: ETranslations | undefined;
+    if (
+      historyTx?.replacedType &&
+      txDetails?.status === EOnChainHistoryTxStatus.Pending
+    ) {
+      badgeId =
+        historyTx.replacedType === EReplaceTxType.SpeedUp
+          ? ETranslations.global_sped_up
+          : ETranslations.global_cancelling;
+    }
+    return { key, color, isConfirming, subtitle, badgeId };
+  }, [
+    isLocalWalletHistory,
+    historyTx?.decodedTx.status,
+    historyTx?.decodedTx.updatedAt,
+    historyTx?.decodedTx.createdAt,
+    txDetails?.status,
+    txDetails?.timestamp,
+    txDetails?.confirmationETASeconds,
+    txDetails?.confirmationETABlocks,
+    historyTx?.replacedType,
+    canReplaceTx,
+  ]);
 
+  const renderTxStatus = useCallback(() => {
+    const { key, color, isConfirming, subtitle, badgeId } = resolveTxStatus();
     return (
       <YStack gap="$1">
         <XStack minHeight="$5" alignItems="center">
@@ -1136,15 +1171,9 @@ function HistoryDetails() {
           <SizableText size="$bodyMdMedium" color={color}>
             {intl.formatMessage({ id: key })}
           </SizableText>
-          {historyTx?.replacedType &&
-          txDetails?.status === EOnChainHistoryTxStatus.Pending ? (
+          {badgeId ? (
             <Badge badgeSize="sm" badgeType="info" ml="$2">
-              {intl.formatMessage({
-                id:
-                  historyTx?.replacedType === EReplaceTxType.SpeedUp
-                    ? ETranslations.global_sped_up
-                    : ETranslations.global_cancelling,
-              })}
+              {intl.formatMessage({ id: badgeId })}
             </Badge>
           ) : null}
           {renderReplaceTxActions()}
@@ -1156,20 +1185,7 @@ function HistoryDetails() {
         ) : null}
       </YStack>
     );
-  }, [
-    isLocalWalletHistory,
-    historyTx?.decodedTx.status,
-    historyTx?.decodedTx.updatedAt,
-    historyTx?.decodedTx.createdAt,
-    intl,
-    renderReplaceTxActions,
-    txDetails?.status,
-    txDetails?.timestamp,
-    txDetails?.confirmationETASeconds,
-    txDetails?.confirmationETABlocks,
-    historyTx?.replacedType,
-    canReplaceTx,
-  ]);
+  }, [intl, renderReplaceTxActions, resolveTxStatus]);
 
   const localWalletHistoryFlow = useMemo(
     () =>
@@ -1594,63 +1610,352 @@ function HistoryDetails() {
     historyTx,
   });
 
-  const renderFeeInfo = useCallback(() => {
-    const gasFeeDisplayValues = getHistoryFeeDisplayValues({
-      gasFee: txInfo?.gasFee,
-      gasFeeFiatValue: txInfo?.gasFeeFiatValue,
-    });
-    const gasFeeTextColor = gasFeeDisplayValues.isRefunded
-      ? '$textSuccess'
-      : '$textSubdued';
+  // Today's page shows the fee subdued; the new one as a row's value (S8.1).
+  const renderFeeInfo = useCallback(
+    (valueColor: '$text' | '$textSubdued' = '$textSubdued') => {
+      const gasFeeDisplayValues = getHistoryFeeDisplayValues({
+        gasFee: txInfo?.gasFee,
+        gasFeeFiatValue: txInfo?.gasFeeFiatValue,
+      });
+      const gasFeeTextColor = gasFeeDisplayValues.isRefunded
+        ? '$textSuccess'
+        : valueColor;
 
-    return (
-      <XStack alignItems="center">
-        {gasFeeDisplayValues.isRefunded ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor}>
-            +
-          </SizableText>
-        ) : null}
-        <NumberSizeableTextWrapper
-          formatter="balance"
-          size="$bodyMd"
-          color={gasFeeTextColor}
-          formatterOptions={{
-            tokenSymbol: nativeToken?.symbol,
-          }}
-        >
-          {gasFeeDisplayValues.gasFee}
-        </NumberSizeableTextWrapper>
-        {!isNil(gasFeeDisplayValues.gasFeeFiatValue) ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
-            (
-            <NumberSizeableTextWrapper
-              formatter="value"
-              formatterOptions={{ currency: settings.currencyInfo.symbol }}
-              size="$bodyMd"
-              color={gasFeeTextColor}
-            >
-              {gasFeeDisplayValues.gasFeeFiatValue ?? '0'}
-            </NumberSizeableTextWrapper>
-            )
-          </SizableText>
-        ) : null}
-        {gasFeeDisplayValues.isRefunded ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
-            ·{' '}
-            {intl.formatMessage({
-              id: ETranslations.sui_rebate_refunded,
-            })}
-          </SizableText>
-        ) : null}
-      </XStack>
+      return (
+        <XStack alignItems="center">
+          {gasFeeDisplayValues.isRefunded ? (
+            <SizableText size="$bodyMd" color={gasFeeTextColor}>
+              +
+            </SizableText>
+          ) : null}
+          <NumberSizeableTextWrapper
+            formatter="balance"
+            size="$bodyMd"
+            color={gasFeeTextColor}
+            formatterOptions={{
+              tokenSymbol: nativeToken?.symbol,
+            }}
+          >
+            {gasFeeDisplayValues.gasFee}
+          </NumberSizeableTextWrapper>
+          {!isNil(gasFeeDisplayValues.gasFeeFiatValue) ? (
+            <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
+              (
+              <NumberSizeableTextWrapper
+                formatter="value"
+                formatterOptions={{ currency: settings.currencyInfo.symbol }}
+                size="$bodyMd"
+                color={gasFeeTextColor}
+              >
+                {gasFeeDisplayValues.gasFeeFiatValue ?? '0'}
+              </NumberSizeableTextWrapper>
+              )
+            </SizableText>
+          ) : null}
+          {gasFeeDisplayValues.isRefunded ? (
+            <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
+              ·{' '}
+              {intl.formatMessage({
+                id: ETranslations.sui_rebate_refunded,
+              })}
+            </SizableText>
+          ) : null}
+        </XStack>
+      );
+    },
+    [
+      intl,
+      nativeToken?.symbol,
+      settings.currencyInfo.symbol,
+      txInfo?.gasFee,
+      txInfo?.gasFeeFiatValue,
+    ],
+  );
+
+  // The new history detail (S8.1), behind the new confirm page's dev setting: one asset sent, received or approved, on a
+  // chain without detail rows of its own. Bitcoin's inputs and outputs, privacy chains, swaps and several assets keep
+  // today's page for now.
+  const [devSettings] = useDevSettingsPersistAtom();
+  const newLayoutHero = useMemo((): IHistoryDetailsHero | undefined => {
+    if (!cappedAssetChange || cappedAssetChange.overflowCount > 0) {
+      return undefined;
+    }
+    const { visibleRows, approves } = cappedAssetChange;
+    if (visibleRows.length + approves.length !== 1) {
+      return undefined;
+    }
+    const approve = approves[0];
+    if (approve) {
+      const allowance = new BigNumber(approve.amount).abs();
+      let text = intl.formatMessage(
+        { id: ETranslations.form__approve_str },
+        { amount: allowance.toFixed(), symbol: approve.symbol },
+      );
+      if (allowance.isZero()) {
+        text = intl.formatMessage(
+          { id: ETranslations.global_revoke_approve },
+          { symbol: approve.symbol },
+        );
+      } else if (approve.isInfiniteAmount) {
+        text = `${intl.formatMessage({
+          id: ETranslations.swap_page_provider_approve_amount_un_limit,
+        })} ${approve.symbol}`;
+      }
+      return { kind: 'approval', icon: approve.icon ?? '', text };
+    }
+    const { transfer, direction } = visibleRows[0];
+    if (!transfer.amount) {
+      return undefined;
+    }
+    const amount = new BigNumber(transfer.amount).abs();
+    return {
+      kind: 'transfer',
+      icon: transfer.icon,
+      isNFT: transfer.isNFT,
+      symbol: transfer.symbol,
+      amount: amount.toFixed(),
+      direction,
+      fiatValue: isNil(transfer.price)
+        ? undefined
+        : amount.times(transfer.price).toFixed(),
+    };
+  }, [cappedAssetChange, intl]);
+  const isNewLayoutSetting = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  // With the new layout on, the page waits for its network and the chain's settings before it picks one, so a slow
+  // phone never shows today's page first and then swaps it for the new one.
+  const isLayoutUndecided =
+    isNewLayoutSetting && Boolean(historyTx) && (!network || !vaultSettings);
+  const isNewLayout = Boolean(
+    isNewLayoutSetting &&
+    historyTx &&
+    newLayoutHero &&
+    network &&
+    vaultSettings &&
+    !isLocalWalletHistory &&
+    !vaultSettings.isUtxo &&
+    isEmpty(getHistoryTxMeta({ impl: network.impl })) &&
+    !historyTx.decodedTx.actions[0]?.assetTransfer?.isInternalSwap,
+  );
+  const isReceived =
+    newLayoutHero?.kind === 'transfer' &&
+    newLayoutHero.direction === EDecodedTxDirection.IN;
+  const newLayoutCounterparty = useMemo(() => {
+    const describe = (address: string, addressNetworkId = networkId) => (
+      <AddressInfo
+        address={address}
+        networkId={addressNetworkId}
+        accountId={accountId}
+        allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+        addressMap={addressMap}
+      />
     );
+    const approve = historyTx?.decodedTx.actions[0]?.tokenApprove;
+    if (approve?.spender) {
+      return {
+        label: intl.formatMessage({ id: ETranslations.sig_approve_to_label }),
+        address: approve.spender,
+        description: describe(approve.spender),
+      };
+    }
+    if (
+      txAddresses?.from &&
+      txAddresses?.to &&
+      (txAddresses.isSingleTransfer ||
+        (txAddresses.isSingleFrom && txAddresses.isSingleTo))
+    ) {
+      const address = isReceived ? txAddresses.from : txAddresses.to;
+      return {
+        label: intl.formatMessage({
+          id: isReceived ? ETranslations.global_from : ETranslations.global_to,
+        }),
+        address,
+        description: describe(address),
+      };
+    }
+    if (txAddresses?.to) {
+      return {
+        label: intl.formatMessage({ id: ETranslations.interact_with_contract }),
+        address: txAddresses.to,
+        description: describe(txAddresses.to),
+      };
+    }
+    return undefined;
   }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    historyTx?.decodedTx.actions,
     intl,
-    nativeToken?.symbol,
-    settings.currencyInfo.symbol,
-    txInfo?.gasFee,
-    txInfo?.gasFeeFiatValue,
+    isReceived,
+    networkId,
+    txAddresses,
   ]);
+  const newLayoutMoreRows = useMemo(() => {
+    const rows: { label: string; value: string }[] = [];
+    if (vaultSettings?.nonceRequired && !isNil(txInfo?.nonce)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_nonce }),
+        value: String(txInfo?.nonce),
+      });
+    }
+    const encodedTx = historyTx?.decodedTx.encodedTx as
+      | IEncodedTxEvm
+      | undefined;
+    const gasLimit = encodedTx?.gasLimit ?? encodedTx?.gas;
+    if (gasLimit && new BigNumber(gasLimit).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.content__gas_limit }),
+        value: new BigNumber(gasLimit).toFormat(),
+      });
+    }
+    if (new BigNumber(txInfo?.blockHeight ?? 0).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_block_height }),
+        value: String(txInfo?.blockHeight),
+      });
+    }
+    if (new BigNumber(txInfo?.confirmations ?? 0).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_confirmations }),
+        value: String(txInfo?.confirmations),
+      });
+    }
+    return rows;
+  }, [
+    historyTx?.decodedTx.encodedTx,
+    intl,
+    txInfo?.blockHeight,
+    txInfo?.confirmations,
+    txInfo?.nonce,
+    vaultSettings?.nonceRequired,
+  ]);
+  const openAddressExplorer = useCallback(
+    (address: string) => {
+      void openExplorerAddressUrl({ networkId, address });
+    },
+    [networkId],
+  );
+  const openTxExplorer = useCallback(() => {
+    void openTransactionDetailsUrl({ networkId: network?.id, txid });
+  }, [network?.id, txid]);
+
+  const renderNewHistoryDetails = () => {
+    if (!newLayoutHero) {
+      return null;
+    }
+    const { key, color, isConfirming, subtitle, badgeId } = resolveTxStatus();
+    return (
+      <HistoryDetailsLayout
+        accountId={accountId}
+        networkId={networkId}
+        networkIcon={network?.logoURI}
+        isAllNetworks={isAllNetworks}
+        currencySymbol={settings.currencyInfo.symbol}
+        hero={newLayoutHero}
+        status={{
+          label: intl.formatMessage({ id: key }),
+          // Confirming reads as plain text by its spinner; the outcome takes its color.
+          color: isConfirming ? '$text' : color,
+          isConfirming,
+          subtitle: subtitle
+            ? intl.formatMessage({ id: subtitle.id }, subtitle.values)
+            : undefined,
+          badge: badgeId ? intl.formatMessage({ id: badgeId }) : undefined,
+        }}
+        time={txInfo?.date ?? '-'}
+        fee={renderFeeInfo('$text')}
+        counterparty={newLayoutCounterparty}
+        ownLabel={intl.formatMessage({
+          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
+        })}
+        txid={txid}
+        notificationAccountId={notificationAccountId}
+        onOpenAddressExplorer={
+          vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
+        }
+        onOpenTxExplorer={
+          vaultSettings?.hideBlockExplorer ? undefined : openTxExplorer
+        }
+        extra={
+          accountId && accountUtils.isWatchingAccount({ accountId }) ? null : (
+            <TxKYTRiskCheck
+              kyt={kytResult}
+              transfers={kytReceives}
+              networkName={network?.name}
+            />
+          )
+        }
+        moreRows={newLayoutMoreRows}
+      />
+    );
+  };
+
+  // While it is confirming, speeding it up and cancelling it are the page's footer (S8.1).
+  const renderNewHistoryFooter = () => {
+    if (!canReplaceTx) {
+      return null;
+    }
+    const buttons: ReactNode[] = [];
+    if (canCancelTx) {
+      if (cancelTxEnabled) {
+        buttons.push(
+          <Button
+            key="cancel"
+            testID="history-details-cancel-tx"
+            size="large"
+            variant="secondary"
+            $md={{ flexGrow: 1, flexBasis: 0 }}
+            onPress={() =>
+              handleReplaceTx({ replaceType: EReplaceTxType.Cancel })
+            }
+          >
+            {intl.formatMessage({ id: ETranslations.global_cancel })}
+          </Button>,
+        );
+      }
+      buttons.push(
+        <Button
+          key="speedUp"
+          testID="history-details-speed-up-tx"
+          size="large"
+          variant="secondary"
+          $md={{ flexGrow: 1, flexBasis: 0 }}
+          onPress={() =>
+            handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
+          }
+        >
+          {intl.formatMessage({ id: ETranslations.global_speed_up })}
+        </Button>,
+      );
+    } else if (speedUpCancelEnabled) {
+      buttons.push(
+        <Button
+          key="speedUpCancel"
+          testID="history-details-speed-up-cancel-tx"
+          size="large"
+          variant="secondary"
+          $md={{ flexGrow: 1, flexBasis: 0 }}
+          onPress={() =>
+            handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
+          }
+        >
+          {intl.formatMessage({ id: ETranslations.speed_up_cancellation })}
+        </Button>,
+      );
+    }
+    if (!buttons.length) {
+      return null;
+    }
+    return (
+      <Page.Footer>
+        <XStack gap="$3" p="$5" $gtMd={{ justifyContent: 'flex-end' }}>
+          {buttons}
+        </XStack>
+      </Page.Footer>
+    );
+  };
 
   const renderHistoryDetails = useCallback(() => {
     // On the notification path no `historyTx` is passed in, so the detail is
@@ -1893,12 +2198,22 @@ function HistoryDetails() {
     accountId,
   ]);
 
+  const renderBody = () => {
+    if (isLayoutUndecided) {
+      return (
+        <Stack pt={240} justifyContent="center" alignItems="center">
+          <Spinner size="large" />
+        </Stack>
+      );
+    }
+    return isNewLayout ? renderNewHistoryDetails() : renderHistoryDetails();
+  };
+
   return (
     <Page scrollEnabled>
       <Page.Header headerTitle={historyDetailsTitle} />
-      <Page.Body testID="history-details-body">
-        {renderHistoryDetails()}
-      </Page.Body>
+      <Page.Body testID="history-details-body">{renderBody()}</Page.Body>
+      {isNewLayout ? renderNewHistoryFooter() : null}
     </Page>
   );
 }
