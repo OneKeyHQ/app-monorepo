@@ -549,8 +549,7 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
           throw new OneKeyLocalError('token decimals is required.');
         }
         if (isBuildingDecodedTxs) return;
-        // A delta (increaseAllowance) keeps today's dialog: the choices are drawn for an amount.
-        if (onEdit && !isIncrease) {
+        if (onEdit) {
           onEdit();
           return;
         }

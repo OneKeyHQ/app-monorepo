@@ -680,8 +680,21 @@ function TxConfirm() {
     id: ETranslations.content__custom,
   });
   // A site's approval: a tap on its amount opens the choices in place of the request (T4.1); Custom pushes its field
-  // over them (T4.2) and Save goes back to the request. The wallet's own approvals keep today's dialog.
+  // over them (T4.2) and Save goes back to the request. The wallet's own approval before a swap does the same with the
+  // swap's amount (18.1); its other approvals keep today's dialog.
   const approvalLine = pageModel?.hero.find((line) => line.kind === 'approval');
+  const ownApproveInfo = unsignedTxs?.[0]?.approveInfo;
+  const swapApprovalNeedNow =
+    ownApproveInfo &&
+    (ownApproveInfo.swapApproveRes || unsignedTxs?.[0]?.isInternalSwap) &&
+    new BigNumber(ownApproveInfo.amount).isGreaterThan(0)
+      ? ownApproveInfo.amount
+      : undefined;
+  // Kept as first asked: an edited amount is written back into the approval's info.
+  const [swapApprovalNeed, setSwapApprovalNeed] = useState<string>();
+  if (swapApprovalNeed === undefined && swapApprovalNeedNow) {
+    setSwapApprovalNeed(swapApprovalNeedNow);
+  }
   const editedApproval =
     approvalLine?.kind === 'approval' ? approvalLine.approval : undefined;
   const [isApprovalChoicesOpen, setIsApprovalChoicesOpen] = useState(false);
@@ -804,6 +817,7 @@ function TxConfirm() {
               accountId={accountId}
               networkId={networkId}
               approval={editedApproval}
+              swapNeed={swapApprovalNeed}
               onClose={closeApprovalChoices}
               onOpenCustom={openApprovalCustom}
             />
@@ -814,6 +828,7 @@ function TxConfirm() {
                 accountId={accountId}
                 networkId={networkId}
                 approval={editedApproval}
+                swapNeed={swapApprovalNeed}
                 onSaved={closeApprovalChoices}
                 onSaveChange={setApprovalCustomSave}
               />
@@ -852,6 +867,7 @@ function TxConfirm() {
     openApprovalCustom,
     openFeeCustom,
     signGuardDetails.details,
+    swapApprovalNeed,
   ]);
 
   const handleOnClose = (extra?: { flag?: string }) => {
@@ -969,7 +985,9 @@ function TxConfirm() {
             nativeTokenTransferAmountToUpdate={
               nativeTokenTransferAmountToUpdate
             }
-            onEditApproval={sourceInfo ? openApprovalChoices : undefined}
+            onEditApproval={
+              sourceInfo || swapApprovalNeed ? openApprovalChoices : undefined
+            }
             renderNetworkNote={() => <TxCustomRpcNote />}
             renderFromNote={
               backupBlock.isNotBackedUp
@@ -1094,6 +1112,7 @@ function TxConfirm() {
     openFeeChoices,
     mevProtectionProvider,
     openMevInfo,
+    swapApprovalNeed,
   ]);
 
   const renderTxQueueController = useCallback(() => {

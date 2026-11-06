@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -23,9 +24,12 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
+import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 
 // From here on an amount is taken as unlimited, as today's editor takes it.
 const ALLOWANCE_MAX = 10_000_000_000_000;
@@ -34,7 +38,24 @@ type IApprovalAmountProps = {
   accountId: string;
   networkId: string;
   approval: IDisplayComponentApprove;
+  // The wallet's own approval before a swap: the amount the swap uses. The choices are then Unlimited, this swap only,
+  // or Custom no lower than it (18.1, 18.1b).
+  swapNeed?: string;
 };
+
+function isIncreaseApproval(approval: IDisplayComponentApprove) {
+  return (
+    approval.approveType === EApproveType.IncreaseAllowance ||
+    approval.approveType === EApproveType.IncreaseApproval
+  );
+}
+
+function formatTokenAmount(amount: string, symbol: string) {
+  return numberFormat(amount, {
+    formatter: 'balance',
+    formatterOptions: { tokenSymbol: symbol },
+  });
+}
 
 function isUnlimitedAllowance(amount: string, isUnlimited?: boolean) {
   const amountBN = new BigNumber(amount);
@@ -48,13 +69,30 @@ function isUnlimitedAllowance(amount: string, isUnlimited?: boolean) {
 function AllowanceText({
   amount,
   isUnlimited,
+  isIncrease,
   symbol,
 }: {
   amount: string;
   isUnlimited?: boolean;
+  // An increase (increaseAllowance) is written as what it adds, as the request's amount is.
+  isIncrease?: boolean;
   symbol: string;
 }) {
   const intl = useIntl();
+  if (isIncrease) {
+    const unlimitedText = `${intl.formatMessage({
+      id: ETranslations.swap_page_provider_approve_amount_un_limit,
+    })} ${symbol}`;
+    return (
+      <SizableText size="$bodyMd">
+        {`+${
+          new BigNumber(amount).isFinite()
+            ? formatTokenAmount(amount, symbol)
+            : unlimitedText
+        }`}
+      </SizableText>
+    );
+  }
   if (isUnlimitedAllowance(amount, isUnlimited)) {
     return (
       <SizableText size="$bodyMd">
@@ -113,76 +151,135 @@ function useUpdateApprovalAmount({
   );
 }
 
+function ChoiceChevron() {
+  return (
+    <Icon
+      name="ChevronRightSmallOutline"
+      size="$5"
+      color="$iconSubdued"
+      mr="$-1.5"
+    />
+  );
+}
+
 // The approval's amount, pushed in place of the request (T4.1): what the site asked or Custom; a tap on the site's request
-// picks it and goes back, Custom pushes its field over them (T4.2).
+// picks it and goes back, Custom pushes its field over them (T4.2). A swap's own approval offers Unlimited, the swap's
+// amount, or Custom (18.1); an increase reads as what it adds.
 export function ApprovalAmountChoices({
   onClose,
   onOpenCustom,
   ...props
 }: IApprovalAmountProps & { onClose: () => void; onOpenCustom: () => void }) {
   const intl = useIntl();
-  const { approval } = props;
+  const { approval, swapNeed } = props;
   const [{ originalAllowance, originalIsUnlimited }] =
     useTokenApproveInfoAtom();
   const updateAmount = useUpdateApprovalAmount(props);
   const symbol = approval.token.info.symbol;
+  const isIncrease = isIncreaseApproval(approval);
   const isCurrentUnlimited = isUnlimitedAllowance(
     approval.amountParsed,
     approval.isInfiniteAmount,
   );
-  const isSiteRequest =
-    originalAllowance === '' ||
-    (isCurrentUnlimited
-      ? isUnlimitedAllowance(originalAllowance, originalIsUnlimited)
-      : new BigNumber(approval.amountParsed).isEqualTo(originalAllowance));
-  const rows = [
-    {
-      key: 'site',
-      isSelected: isSiteRequest,
-      label: intl.formatMessage({
-        id: ETranslations.tx_confirm_approval_site_request__title,
-      }),
-      value: (
+  const customValue = (isSelected: boolean) => (
+    <XStack alignItems="center" gap="$3">
+      {isSelected ? (
         <AllowanceText
-          amount={originalAllowance || approval.amountParsed}
-          isUnlimited={originalIsUnlimited}
+          amount={approval.amountParsed}
+          isUnlimited={approval.isInfiniteAmount}
+          isIncrease={isIncrease}
           symbol={symbol}
         />
-      ),
-      onPress: () => {
-        if (!isSiteRequest) {
-          void updateAmount({
-            allowance: originalAllowance,
-            isUnlimited: originalIsUnlimited,
-          });
-        }
-        onClose();
+      ) : null}
+      <ChoiceChevron />
+    </XStack>
+  );
+  const unlimitedLabel = intl.formatMessage({
+    id: ETranslations.swap_page_provider_approve_amount_un_limit,
+  });
+  let rows: {
+    key: string;
+    isSelected: boolean;
+    label: string;
+    value?: ReactNode;
+    onPress: () => void;
+  }[];
+  if (swapNeed && !isIncrease) {
+    const isSwapOnly =
+      !isCurrentUnlimited &&
+      new BigNumber(approval.amountParsed).isEqualTo(swapNeed);
+    const pick = (isUnlimited: boolean, isSelected: boolean) => () => {
+      if (!isSelected) {
+        void updateAmount({ allowance: swapNeed, isUnlimited });
+      }
+      onClose();
+    };
+    rows = [
+      {
+        key: 'unlimited',
+        isSelected: isCurrentUnlimited,
+        label: unlimitedLabel,
+        onPress: pick(true, isCurrentUnlimited),
       },
-    },
-    {
-      key: 'custom',
-      isSelected: !isSiteRequest,
-      label: intl.formatMessage({ id: ETranslations.content__custom }),
-      value: (
-        <XStack alignItems="center" gap="$3">
-          {isSiteRequest ? null : (
-            <AllowanceText
-              amount={approval.amountParsed}
-              isUnlimited={approval.isInfiniteAmount}
-              symbol={symbol}
-            />
-          )}
-          <Icon
-            name="ChevronRightSmallOutline"
-            size="$5"
-            color="$iconSubdued"
-            mr="$-1.5"
+      {
+        key: 'swap',
+        isSelected: isSwapOnly,
+        label: SIGNATURE_CONFIRM_PENDING_COPY.approvalThisSwapOnly,
+        value: (
+          <SizableText size="$bodyMd">
+            {formatTokenAmount(swapNeed, symbol)}
+          </SizableText>
+        ),
+        onPress: pick(false, isSwapOnly),
+      },
+      {
+        key: 'custom',
+        isSelected: !isCurrentUnlimited && !isSwapOnly,
+        label: intl.formatMessage({ id: ETranslations.content__custom }),
+        value: customValue(!isCurrentUnlimited && !isSwapOnly),
+        onPress: onOpenCustom,
+      },
+    ];
+  } else {
+    const isSiteRequest =
+      originalAllowance === '' ||
+      (isCurrentUnlimited
+        ? isUnlimitedAllowance(originalAllowance, originalIsUnlimited)
+        : new BigNumber(approval.amountParsed).isEqualTo(originalAllowance));
+    rows = [
+      {
+        key: 'site',
+        isSelected: isSiteRequest,
+        label: intl.formatMessage({
+          id: ETranslations.tx_confirm_approval_site_request__title,
+        }),
+        value: (
+          <AllowanceText
+            amount={originalAllowance || approval.amountParsed}
+            isUnlimited={originalIsUnlimited}
+            isIncrease={isIncrease}
+            symbol={symbol}
           />
-        </XStack>
-      ),
-      onPress: onOpenCustom,
-    },
-  ];
+        ),
+        onPress: () => {
+          if (!isSiteRequest) {
+            void updateAmount({
+              allowance: originalAllowance,
+              isUnlimited: originalIsUnlimited,
+            });
+          }
+          onClose();
+        },
+      },
+      {
+        key: 'custom',
+        isSelected: !isSiteRequest,
+        label: intl.formatMessage({ id: ETranslations.content__custom }),
+        value: customValue(!isSiteRequest),
+        onPress: onOpenCustom,
+      },
+    ];
+  }
   return (
     <YStack
       role="radiogroup"
@@ -231,8 +328,9 @@ export function ApprovalAmountChoices({
   );
 }
 
-// Custom, pushed over the choices (T4.2): any amount, no least, the number pad up at once; the page's footer carries Save,
-// on once there is a number.
+// Custom, pushed over the choices (T4.2): any amount, the number pad up at once; the page's footer carries Save, on once
+// there is a number. A swap's own approval can't go below what the swap uses, and the line under the field says so
+// (18.1b); an increase adds to the current allowance and shows where it ends up.
 export function ApprovalAmountCustom({
   onSaved,
   onSaveChange,
@@ -242,9 +340,11 @@ export function ApprovalAmountCustom({
   onSaveChange: (save: ITxFeeCustomSave | undefined) => void;
 }) {
   const intl = useIntl();
-  const { accountId, networkId, approval } = props;
+  const { accountId, networkId, approval, swapNeed } = props;
   const updateAmount = useUpdateApprovalAmount(props);
   const { token } = approval;
+  const isIncrease = isIncreaseApproval(approval);
+  const minimum = isIncrease ? undefined : swapNeed;
   const [value, setValue] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const { allowanceParsed, isLoading } = useTokenApproveAllowance({
@@ -271,18 +371,27 @@ export function ApprovalAmountCustom({
     [token.info.decimals],
   );
 
-  const isValid = value !== '' && new BigNumber(value).isFinite();
+  const isTooLow = Boolean(
+    minimum && value !== '' && new BigNumber(value).isLessThan(minimum),
+  );
+  const isValid = value !== '' && new BigNumber(value).isFinite() && !isTooLow;
   const save = useCallback(async () => {
     const amountBN = new BigNumber(value);
-    if (value === '' || !amountBN.isFinite()) {
+    if (
+      value === '' ||
+      !amountBN.isFinite() ||
+      (minimum && amountBN.isLessThan(minimum))
+    ) {
       return;
     }
     await updateAmount({
       allowance: amountBN.toFixed(),
-      isUnlimited: amountBN.isGreaterThanOrEqualTo(ALLOWANCE_MAX),
+      // An increase adds what is typed; only an approval's own amount turns unlimited.
+      isUnlimited:
+        !isIncrease && amountBN.isGreaterThanOrEqualTo(ALLOWANCE_MAX),
     });
     onSaved();
-  }, [onSaved, updateAmount, value]);
+  }, [isIncrease, minimum, onSaved, updateAmount, value]);
   const saveRef = useRef(save);
   saveRef.current = save;
   useEffect(() => {
@@ -295,55 +404,91 @@ export function ApprovalAmountCustom({
   }, [isValid, onSaveChange]);
   useEffect(() => () => onSaveChange(undefined), [onSaveChange]);
 
-  return (
-    <YStack gap="$4">
-      <Input
-        testID={SignatureConfirmTestIDs.ApprovalAmountInput}
-        aria-label={intl.formatMessage({ id: ETranslations.content__custom })}
-        autoFocus
-        value={value}
-        onChangeText={onChangeText}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        keyboardType="decimal-pad"
-        placeholder="0"
-        size="large"
-        h={60}
-        py="$0"
-        pl="$0"
-        pr="$0"
-        fontSize={28}
-        fontWeight="600"
-        containerProps={{
-          h: 64,
-          borderRadius: '$4',
-          bg: '$bgStrong',
-          borderWidth: 2,
-          borderColor: isFocused ? '$borderActive' : '$transparent',
-        }}
-        leftAddOnProps={{
+  const finalAllowance = new BigNumber(allowanceParsed ?? '0')
+    .plus(new BigNumber(value).isFinite() ? value : 0)
+    .toFixed();
+  const minimumText = minimum
+    ? (isTooLow
+        ? SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedError
+        : SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedHint
+      ).replace('{amount}', formatTokenAmount(minimum, token.info.symbol))
+    : undefined;
+  let borderColor = '$transparent';
+  if (isTooLow) {
+    borderColor = '$borderCritical';
+  } else if (isFocused) {
+    borderColor = '$borderActive';
+  }
+
+  const field = (
+    <Input
+      testID={SignatureConfirmTestIDs.ApprovalAmountInput}
+      aria-label={intl.formatMessage({
+        id: isIncrease
+          ? ETranslations.approve_edit_increase_amount
+          : ETranslations.content__custom,
+      })}
+      autoFocus
+      value={value}
+      onChangeText={onChangeText}
+      onFocus={() => setIsFocused(true)}
+      onBlur={() => setIsFocused(false)}
+      keyboardType="decimal-pad"
+      placeholder="0"
+      size="large"
+      h={60}
+      py="$0"
+      pl="$0"
+      pr="$0"
+      fontSize={28}
+      fontWeight="600"
+      containerProps={{
+        h: 64,
+        borderRadius: '$4',
+        bg: '$bgStrong',
+        borderWidth: 2,
+        borderColor,
+      }}
+      leftAddOnProps={{
+        renderContent: (
+          <XStack h="100%" alignItems="center" pl="$4" pr="$3">
+            <Token
+              size="md"
+              tokenImageUri={token.info.logoURI}
+              networkId={approval.networkId ?? token.info.networkId}
+            />
+          </XStack>
+        ),
+      }}
+      addOns={[
+        {
           renderContent: (
-            <XStack h="100%" alignItems="center" pl="$4" pr="$3">
-              <Token
-                size="md"
-                tokenImageUri={token.info.logoURI}
-                networkId={approval.networkId ?? token.info.networkId}
-              />
+            <XStack h="100%" alignItems="center" pl="$3" pr="$4">
+              <SizableText size="$bodyLgMedium" color="$textSubdued">
+                {token.info.symbol}
+              </SizableText>
             </XStack>
           ),
-        }}
-        addOns={[
-          {
-            renderContent: (
-              <XStack h="100%" alignItems="center" pl="$3" pr="$4">
-                <SizableText size="$bodyLgMedium" color="$textSubdued">
-                  {token.info.symbol}
-                </SizableText>
-              </XStack>
-            ),
-          },
-        ]}
-      />
+        },
+      ]}
+    />
+  );
+
+  return (
+    <YStack gap="$4">
+      {minimumText ? (
+        <YStack gap="$2">
+          {field}
+          <SizableText
+            size="$bodySm"
+            color={isTooLow ? '$textCritical' : '$textSubdued'}
+          >
+            {minimumText}
+          </SizableText>
+        </YStack>
+      ) : (
+        field
+      )}
       <YStack
         pt="$1"
         borderTopWidth={StyleSheet.hairlineWidth}
@@ -369,6 +514,28 @@ export function ApprovalAmountCustom({
             />
           )}
         </XStack>
+        {isIncrease ? (
+          <XStack
+            alignItems="center"
+            justifyContent="space-between"
+            gap="$4"
+            py="$3"
+          >
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.approve_edit_final_allowance,
+              })}
+            </SizableText>
+            {isLoading ? (
+              <Skeleton.BodyMd />
+            ) : (
+              <AllowanceText
+                amount={finalAllowance}
+                symbol={token.info.symbol}
+              />
+            )}
+          </XStack>
+        ) : null}
       </YStack>
     </YStack>
   );
