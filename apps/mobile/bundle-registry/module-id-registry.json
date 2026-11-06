@@ -26498,6 +26498,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/Network.tsx": 15282,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/ShimmerSignGuard.tsx": 20295,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/Simulation.tsx": 21033,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit.ts": 21798,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/index.tsx": 15214,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmDataViewer/DataViewer.tsx": 2572,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmDataViewer/DataViewerTab.tsx": 20944,

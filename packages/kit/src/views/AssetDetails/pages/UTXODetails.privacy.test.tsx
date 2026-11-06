@@ -86,6 +86,9 @@ jest.mock('@onekeyhq/components', () => {
     YStack: container,
   };
 });
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
+}));
 jest.mock('@onekeyhq/kit/src/components/ZcashMemo', () => ({
   ZcashMemo: () => null,
 }));

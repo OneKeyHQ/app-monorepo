@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -18,9 +18,16 @@ import type {
   IActionListItemProps,
   ISizableTextProps,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import { fs } from '@onekeyhq/components/src/utils/scale';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import {
+  HERO_AMOUNT_LAST_STEP,
+  HERO_AMOUNT_STEPS,
+  readHeroAmountHeight,
+} from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
 import {
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
@@ -133,10 +140,30 @@ function HistoryHero({
 }) {
   const isIn =
     hero.kind === 'transfer' && hero.direction === EDecodedTxDirection.IN;
+  // The amount steps down as the confirm page's does until it fits one line (a Bitcoin amount often needs it).
+  const [step, setStep] = useState(0);
+  const amountRef = useRef<TamaguiElement>(null);
+  const heroStep = HERO_AMOUNT_STEPS.single[step];
+  const fitToHeight = useCallback(
+    (height: number) => {
+      if (
+        step < HERO_AMOUNT_LAST_STEP &&
+        height > fs(heroStep.lineHeight) * 1.5
+      ) {
+        setStep(step + 1);
+      }
+    },
+    [heroStep.lineHeight, step],
+  );
+  const amountText =
+    hero.kind === 'transfer' ? `${hero.amount} ${hero.symbol}` : '';
+  useLayoutEffect(() => {
+    readHeroAmountHeight(amountRef.current, fitToHeight);
+  }, [amountText, fitToHeight]);
   return (
     <XStack gap="$3" alignItems="center" pb="$4">
       <Token
-        size="xl"
+        size={hero.kind === 'transfer' ? heroStep.tokenSize : 'xl'}
         isNFT={hero.kind === 'transfer' ? hero.isNFT : undefined}
         tokenImageUri={hero.icon}
         networkImageUri={isAllNetworks ? networkIcon : undefined}
@@ -148,22 +175,30 @@ function HistoryHero({
           // An approval reads as words, a size down so it usually fits one line on a phone.
           <SizableText size="$heading2xl">{hero.text}</SizableText>
         ) : (
-          // The sign is the confirm page's hero sign: a true minus, not a hyphen.
-          <SizableText
-            size="$heading5xl"
-            color={isIn ? '$textSuccess' : '$text'}
+          // The sign is the confirm page's hero sign: a true minus, not a hyphen. Text doesn't report its size, so the
+          // line sits in a view that does.
+          <YStack
+            ref={amountRef}
+            onLayout={(event) => fitToHeight(event.nativeEvent.layout.height)}
           >
-            {isIn ? '+' : '−'}
-            <NumberSizeableTextWrapper
-              hideValue
-              size="$heading5xl"
+            <SizableText
+              size={heroStep.size}
               color={isIn ? '$textSuccess' : '$text'}
-              formatter="balance"
-              formatterOptions={{ tokenSymbol: hero.isNFT ? '' : hero.symbol }}
             >
-              {hero.amount}
-            </NumberSizeableTextWrapper>
-          </SizableText>
+              {isIn ? '+' : '−'}
+              <NumberSizeableTextWrapper
+                hideValue
+                size={heroStep.size}
+                color={isIn ? '$textSuccess' : '$text'}
+                formatter="balance"
+                formatterOptions={{
+                  tokenSymbol: hero.isNFT ? '' : hero.symbol,
+                }}
+              >
+                {hero.amount}
+              </NumberSizeableTextWrapper>
+            </SizableText>
+          </YStack>
         )}
         {hero.kind === 'transfer' && hero.fiatValue ? (
           <NumberSizeableTextWrapper
@@ -259,7 +294,8 @@ export function HistoryDetailsLayout({
   onOpenTxExplorer?: () => void;
   // Blocks that follow the rows, such as the source of funds check.
   extra?: ReactNode;
-  moreRows: { label: string; value: string }[];
+  // A row that opens a page (Bitcoin's inputs and outputs) has no value and ends in ›.
+  moreRows: { label: string; value?: string; onPress?: () => void }[];
 }) {
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -368,8 +404,14 @@ export function HistoryDetailsLayout({
             <FromValue accountId={accountId} networkId={networkId} />
           </SignatureConfirmRow>
           {moreRows.map((row) => (
-            <SignatureConfirmRow key={row.label} label={row.label}>
-              <SizableText size="$bodyMd">{row.value}</SizableText>
+            <SignatureConfirmRow
+              key={row.label}
+              label={row.label}
+              onPress={row.onPress}
+            >
+              {row.value ? (
+                <SizableText size="$bodyMd">{row.value}</SizableText>
+              ) : null}
             </SignatureConfirmRow>
           ))}
         </YStack>

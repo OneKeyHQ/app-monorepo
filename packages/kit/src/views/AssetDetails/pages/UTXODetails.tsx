@@ -1,9 +1,11 @@
 import { useCallback, useMemo } from 'react';
+import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
+  ActionList,
   Badge,
   Heading,
   Icon,
@@ -13,9 +15,11 @@ import {
   Stack,
   XStack,
   YStack,
+  useClipboard,
 } from '@onekeyhq/components';
 import { ZcashMemo } from '@onekeyhq/kit/src/components/ZcashMemo';
 import type { IDBUtxoAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalAssetDetailRoutes,
@@ -51,6 +55,49 @@ type IUtxoListItem = {
   poolId?: number;
 };
 
+// With the new layout on, a tap on an address offers to copy it, as the history detail's rows do (5b).
+function UtxoAddressMenu({
+  address,
+  children,
+}: {
+  address: string;
+  children: ReactNode;
+}) {
+  const intl = useIntl();
+  const { copyText } = useClipboard();
+  const label = intl.formatMessage({ id: ETranslations.global_address });
+  return (
+    <ActionList
+      title={label}
+      items={[
+        {
+          label: intl.formatMessage({ id: ETranslations.global_copy_address }),
+          icon: 'Copy3Outline',
+          onPress: () => copyText(address),
+        },
+      ]}
+      renderTrigger={
+        // eslint-disable-next-line props-checker/validator -- ActionList injects the trigger handlers.
+        <YStack
+          role="button"
+          aria-label={label}
+          mx="$-3"
+          px="$3"
+          my="$-1"
+          py="$1"
+          borderRadius="$2"
+          borderCurve="continuous"
+          cursor="pointer"
+          hoverStyle={{ bg: '$bgHover' }}
+          pressStyle={{ bg: '$bgActive' }}
+        >
+          {children}
+        </YStack>
+      }
+    />
+  );
+}
+
 function buildHistoryUtxoListItem({
   transfer,
   endpoint,
@@ -78,6 +125,10 @@ function UTXODetails() {
       >
     >();
   const intl = useIntl();
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
 
   const { inputs, outputs, networkId, accountId, txId, privacyChainPoolId } =
     route.params;
@@ -165,7 +216,7 @@ function UTXODetails() {
         });
         content = display.address ?? display.poolLabel;
       }
-      return (
+      const text = (
         <SizableText
           size="$bodyMd"
           $gtMd={{
@@ -175,8 +226,19 @@ function UTXODetails() {
           {content}
         </SizableText>
       );
+      // A pool's name stands in for an address it does not show; there is nothing to copy then.
+      if (!isNewLayout || !utxo.address || content !== utxo.address) {
+        return text;
+      }
+      return <UtxoAddressMenu address={utxo.address}>{text}</UtxoAddressMenu>;
     },
-    [intl, isLocalWalletHistory, localWalletDisplay, showUtxoEndpoint],
+    [
+      intl,
+      isLocalWalletHistory,
+      isNewLayout,
+      localWalletDisplay,
+      showUtxoEndpoint,
+    ],
   );
 
   const { result, isLoading } = usePromiseResult(

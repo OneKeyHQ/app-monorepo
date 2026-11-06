@@ -1734,7 +1734,6 @@ function HistoryDetails() {
     network &&
     vaultSettings &&
     !isLocalWalletHistory &&
-    !vaultSettings.isUtxo &&
     isEmpty(getHistoryTxMeta({ impl: network.impl })) &&
     !historyTx.decodedTx.actions[0]?.assetTransfer?.isInternalSwap,
   );
@@ -1758,6 +1757,11 @@ function HistoryDetails() {
         address: approve.spender,
         description: describe(approve.spender),
       };
+    }
+    // Bitcoin and the like show the other side only when it is one address; a payment that sends change back has
+    // more than one, and then there is no From or To (5b).
+    if (vaultSettings?.isUtxo && !txAddresses?.isSingleTransfer) {
+      return undefined;
     }
     if (
       txAddresses?.from &&
@@ -1791,9 +1795,18 @@ function HistoryDetails() {
     isReceived,
     networkId,
     txAddresses,
+    vaultSettings?.isUtxo,
   ]);
+  // Bitcoin and the like: the page of its inputs and outputs, as today's button opens it (hidden while confirming on
+  // chains that leave it out until then).
+  const hasInputsOutputs = Boolean(
+    showUTXOs &&
+    vaultSettings?.isUtxo &&
+    (historyTx?.decodedTx.status !== EDecodedTxStatus.Pending ||
+      !vaultSettings.hideTxUtxoListWhenPending),
+  );
   const newLayoutMoreRows = useMemo(() => {
-    const rows: { label: string; value: string }[] = [];
+    const rows: { label: string; value?: string; onPress?: () => void }[] = [];
     if (vaultSettings?.nonceRequired && !isNil(txInfo?.nonce)) {
       rows.push({
         label: intl.formatMessage({ id: ETranslations.global_nonce }),
@@ -1822,8 +1835,18 @@ function HistoryDetails() {
         value: String(txInfo?.confirmations),
       });
     }
+    if (hasInputsOutputs) {
+      rows.push({
+        label: `${intl.formatMessage({
+          id: ETranslations.global_inputs,
+        })} & ${intl.formatMessage({ id: ETranslations.global_outputs })}`,
+        onPress: handleViewUTXOsOnPress,
+      });
+    }
     return rows;
   }, [
+    handleViewUTXOsOnPress,
+    hasInputsOutputs,
     historyTx?.decodedTx.encodedTx,
     intl,
     txInfo?.blockHeight,
@@ -1892,13 +1915,11 @@ function HistoryDetails() {
     );
   };
 
-  // While it is confirming, speeding it up and cancelling it are the page's footer (S8.1).
+  // While it is confirming, speeding it up and cancelling it are the page's footer (S8.1). Bitcoin has no cancel,
+  // and once F2Pool speeds it up the footer looks its order up instead (5b).
   const renderNewHistoryFooter = () => {
-    if (!canReplaceTx) {
-      return null;
-    }
     const buttons: ReactNode[] = [];
-    if (canCancelTx) {
+    if (canReplaceTx && canCancelTx) {
       if (cancelTxEnabled) {
         buttons.push(
           <Button
@@ -1916,20 +1937,22 @@ function HistoryDetails() {
         );
       }
       buttons.push(
-        <Button
-          key="speedUp"
-          testID="history-details-speed-up-tx"
-          size="large"
-          variant="secondary"
-          $md={{ flexGrow: 1, flexBasis: 0 }}
-          onPress={() =>
-            handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
-          }
-        >
-          {intl.formatMessage({ id: ETranslations.global_speed_up })}
-        </Button>,
+        // Bitcoin's speed up lists its accelerators first; the menu wraps its button, so the button fills this instead.
+        <Stack key="speedUp" $md={{ flexGrow: 1, flexBasis: 0 }}>
+          <SpeedUpAction
+            networkId={networkId}
+            onSpeedUp={() =>
+              handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
+            }
+            buttonProps={{
+              testID: 'history-details-speed-up-tx',
+              size: 'large',
+              variant: 'secondary',
+            }}
+          />
+        </Stack>,
       );
-    } else if (speedUpCancelEnabled) {
+    } else if (canReplaceTx && speedUpCancelEnabled) {
       buttons.push(
         <Button
           key="speedUpCancel"
@@ -1942,6 +1965,23 @@ function HistoryDetails() {
           }
         >
           {intl.formatMessage({ id: ETranslations.speed_up_cancellation })}
+        </Button>,
+      );
+    }
+    // Only while it is still confirming: a sped-up transaction that has landed needs no lookup.
+    if (checkSpeedUpStateEnabled && resolveTxStatus().isConfirming) {
+      buttons.push(
+        <Button
+          key="checkSpeedUpState"
+          testID="history-details-check-speed-up-state"
+          size="large"
+          variant="secondary"
+          $md={{ flexGrow: 1, flexBasis: 0 }}
+          onPress={() => handleCheckSpeedUpState()}
+        >
+          {intl.formatMessage({
+            id: ETranslations.tx_accelerate_order_inquiry_label,
+          })}
         </Button>,
       );
     }
