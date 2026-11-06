@@ -30,7 +30,6 @@ import {
   HERO_AMOUNT_STEPS,
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/pendingCopy';
 import {
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
@@ -344,6 +343,7 @@ function HistoryHero({
   isAllNetworks?: boolean;
   currencySymbol: string;
 }) {
+  const intl = useIntl();
   const [step, setStep] = useState(0);
   const onWrap = useCallback((wrappedAt: number) => {
     setStep((current) =>
@@ -358,7 +358,9 @@ function HistoryHero({
     return (
       <YStack pb="$4">
         <SizableText size="$heading2xl">
-          {SIGNATURE_CONFIRM_PENDING_COPY.noAssetChange}
+          {intl.formatMessage({
+            id: ETranslations.tx_confirm_no_asset_changes__title,
+          })}
         </SizableText>
       </YStack>
     );

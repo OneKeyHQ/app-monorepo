@@ -106,7 +106,6 @@ import {
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   GoAheadButton,
@@ -1471,10 +1470,14 @@ function TxConfirmActions(props: IProps) {
     if (isNewLayout) {
       // A watch-only account can't sign at all; the button says so before the tap (S5.3, today an error after it).
       if (isWatchOnly) {
-        return SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign;
+        return intl.formatMessage({
+          id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+        });
       }
       if (props.isWalletNotBackedUp) {
-        return SIGNATURE_CONFIRM_PENDING_COPY.walletNotBackedUp;
+        return intl.formatMessage({
+          id: ETranslations.tx_confirm_wallet_not_backed_up__title,
+        });
       }
       if (
         customRpcStatus?.isCustomRpcUnavailable &&

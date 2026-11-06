@@ -37,7 +37,6 @@ import {
   ConfirmSheetFooterCurtain,
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   SIGN_GUARD_FINDING_SURFACE,
@@ -126,9 +125,13 @@ function MessageConfirmActions(props: IProps) {
     id: ETranslations.dapp_connect_confirm,
   });
   if (isWatchOnly) {
-    confirmLabel = SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign;
+    confirmLabel = intl.formatMessage({
+      id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+    });
   } else if (props.isWalletNotBackedUp) {
-    confirmLabel = SIGNATURE_CONFIRM_PENDING_COPY.walletNotBackedUp;
+    confirmLabel = intl.formatMessage({
+      id: ETranslations.tx_confirm_wallet_not_backed_up__title,
+    });
   }
 
   const { network } = useAccountData({

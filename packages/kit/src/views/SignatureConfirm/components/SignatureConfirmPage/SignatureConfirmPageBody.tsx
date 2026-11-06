@@ -25,7 +25,6 @@ import {
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
 
-import { SIGNATURE_CONFIRM_PENDING_COPY } from './pendingCopy';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmMoreToggle,
@@ -635,7 +634,9 @@ function SignatureConfirmPageBody(props: IProps) {
     hero = (
       <YStack pb="$4">
         <SizableText size="$heading2xl">
-          {SIGNATURE_CONFIRM_PENDING_COPY.noAssetChange}
+          {intl.formatMessage({
+            id: ETranslations.tx_confirm_no_asset_changes__title,
+          })}
         </SizableText>
       </YStack>
     );

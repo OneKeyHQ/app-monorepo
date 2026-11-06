@@ -11,9 +11,9 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 // A site's request from a wallet whose recovery phrase isn't backed up waits for the backup (S5.2). The page knows it
@@ -56,8 +56,12 @@ export function WalletBackupNote({
     <YStack pb="$3">
       <SignatureConfirmRowNote
         icon="ErrorOutline"
-        title={SIGNATURE_CONFIRM_PENDING_COPY.backupNoteTitle}
-        description={SIGNATURE_CONFIRM_PENDING_COPY.backupNoteDesc}
+        title={intl.formatMessage({
+          id: ETranslations.tx_confirm_backup_note__title,
+        })}
+        description={intl.formatMessage({
+          id: ETranslations.tx_confirm_backup_note__desc,
+        })}
         onPress={() => showWalletBackupDialog({ wallet, intl })}
       />
     </YStack>

@@ -29,7 +29,6 @@ import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureC
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 
 // From here on an amount is taken as unlimited, as today's editor takes it.
 const ALLOWANCE_MAX = 10_000_000_000_000;
@@ -224,7 +223,9 @@ export function ApprovalAmountChoices({
       {
         key: 'swap',
         isSelected: isSwapOnly,
-        label: SIGNATURE_CONFIRM_PENDING_COPY.approvalThisSwapOnly,
+        label: intl.formatMessage({
+          id: ETranslations.tx_confirm_approval_this_swap_only__title,
+        }),
         value: (
           <SizableText size="$bodyMd">
             {formatTokenAmount(swapNeed, symbol)}
@@ -408,9 +409,9 @@ export function ApprovalAmountCustom({
     .plus(new BigNumber(value).isFinite() ? value : 0)
     .toFixed();
   const minimumText = minimum
-    ? SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedHint.replace(
-        '{amount}',
-        formatTokenAmount(minimum, token.info.symbol),
+    ? intl.formatMessage(
+        { id: ETranslations.tx_confirm_approval_swap_minimum__desc },
+        { amount: formatTokenAmount(minimum, token.info.symbol) },
       )
     : undefined;
   let borderColor = '$transparent';
