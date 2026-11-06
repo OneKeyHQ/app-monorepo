@@ -84,7 +84,10 @@ import {
   TxNonceRow,
   useTxNonceEditable,
 } from '../../components/SignatureConfirmAdvanced';
-import { TxConfirmAlert } from '../../components/SignatureConfirmAlert';
+import {
+  TxConfirmAlert,
+  TxCustomRpcNote,
+} from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import {
@@ -959,6 +962,7 @@ function TxConfirm() {
               nativeTokenTransferAmountToUpdate
             }
             onEditApproval={sourceInfo ? openApprovalChoices : undefined}
+            renderNetworkNote={() => <TxCustomRpcNote />}
             renderDetails={() => (
               <TxMoreRows
                 accountId={accountId}

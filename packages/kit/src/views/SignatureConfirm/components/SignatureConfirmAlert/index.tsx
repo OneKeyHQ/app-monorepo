@@ -6,4 +6,4 @@
  * - Transaction status alerts
  */
 
-export { default as TxConfirmAlert } from './TxConfirmAlert';
+export { default as TxConfirmAlert, TxCustomRpcNote } from './TxConfirmAlert';

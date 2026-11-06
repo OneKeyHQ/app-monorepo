@@ -1455,6 +1455,14 @@ function TxConfirmActions(props: IProps) {
     // The new page's button names what stands in the way; a sponsored or discounted fee still reads Confirm, the fee
     // row says it is free (T3.1, T3.5, T3.8).
     if (isNewLayout) {
+      if (
+        customRpcStatus?.isCustomRpcUnavailable &&
+        !customRpcStatus.useDefaultRpcOnce
+      ) {
+        return intl.formatMessage({
+          id: ETranslations.transfer_custom_rpc_fail_title,
+        });
+      }
       if (sendTxStatus.isInsufficientNativeBalance) {
         return intl.formatMessage(
           { id: ETranslations.send_error_insufficient_balance },
@@ -1503,6 +1511,8 @@ function TxConfirmActions(props: IProps) {
     nativeTokenInfo.info?.symbol,
     payWithTokenInfo.symbol,
     isFeeUnavailable,
+    customRpcStatus?.isCustomRpcUnavailable,
+    customRpcStatus?.useDefaultRpcOnce,
   ]);
 
   // A risk to accept goes through SignGuard's own footer; without its finding, or for a review-only page, the page keeps

@@ -4,7 +4,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import type { IAlertType } from '@onekeyhq/components';
-import { Alert } from '@onekeyhq/components';
+import { Alert, YStack } from '@onekeyhq/components';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
@@ -34,6 +34,8 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
 import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
 import type { IToken } from '@onekeyhq/shared/types/token';
+
+import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 interface IProps {
   accountId: string;
@@ -89,6 +91,40 @@ export function useFeeTokenTopUp({
             })
         : undefined,
     [accountId, navigation, networkId, token],
+  );
+}
+
+// The new page's custom RPC that isn't responding (S5.1): a note under the network row, whose tap sends this one through
+// OneKey RPC (today a dialog asks once or always; always stays in Settings). Until then the button says why it waits.
+export function TxCustomRpcNote() {
+  const intl = useIntl();
+  const [customRpcStatus] = useCustomRpcStatusAtom();
+  const { updateCustomRpcStatus } = useSignatureConfirmActions().current;
+  if (
+    !customRpcStatus?.isCustomRpcUnavailable ||
+    customRpcStatus.useDefaultRpcOnce
+  ) {
+    return null;
+  }
+  return (
+    <YStack pb="$3">
+      <SignatureConfirmRowNote
+        icon="ErrorOutline"
+        title={intl.formatMessage({
+          id: ETranslations.transfer_send_onekey_rpc_title,
+        })}
+        description={intl.formatMessage({
+          id: ETranslations.transfer_custom_rpc_fail_desc,
+        })}
+        onPress={() =>
+          updateCustomRpcStatus({
+            ...customRpcStatus,
+            isCustomRpcUnavailable: false,
+            useDefaultRpcOnce: true,
+          })
+        }
+      />
+    </YStack>
   );
 }
 
@@ -481,7 +517,7 @@ function TxConfirmAlert(props: IProps) {
 
   return (
     <>
-      {renderCustomRpcUnavailableAlert()}
+      {isNewLayout ? null : renderCustomRpcUnavailableAlert()}
       {isNewLayout ? null : renderTxFeeAlert()}
       {isNewLayout ? null : renderInsufficientNativeBalanceAlert()}
       {renderPreCheckTxAlert()}
