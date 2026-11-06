@@ -2330,11 +2330,14 @@ function HistoryDetails() {
             ) : null}
             {accountId &&
             accountUtils.isWatchingAccount({ accountId }) ? null : (
-              <TxKYTRiskCheck
-                kyt={kytResult}
-                transfers={kytReceives}
-                networkName={network?.name}
-              />
+              // Today's block carries its own page inset; the rows already have one, so it steps back out to line up.
+              <YStack mx="$-5">
+                <TxKYTRiskCheck
+                  kyt={kytResult}
+                  transfers={kytReceives}
+                  networkName={network?.name}
+                />
+              </YStack>
             )}
           </>
         }
