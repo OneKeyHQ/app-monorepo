@@ -204,7 +204,8 @@ type IProps = {
     | 'feeCustom'
     | 'approvalChoices'
     | 'approvalCustom'
-    | 'data';
+    | 'data'
+    | 'mevInfo';
   // The approval amount's Custom: its Save, while its field is open (T4.2).
   approvalCustomSave?: ITxFeeCustomSave;
   // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
@@ -1538,7 +1539,8 @@ function TxConfirmActions(props: IProps) {
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = () => {
-    if (inPlacePage === 'data') {
+    // Words to read, not a choice: no button until back on the request.
+    if (inPlacePage === 'data' || inPlacePage === 'mevInfo') {
       return undefined;
     }
     if (inPlacePage === 'feeCustom' || inPlacePage === 'approvalCustom') {

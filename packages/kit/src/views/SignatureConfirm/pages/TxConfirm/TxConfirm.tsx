@@ -88,6 +88,7 @@ import { TxConfirmAlert } from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import {
+  MevProtectionInfo,
   TxConfirmHeaderRight,
   TxMevProtectionRow,
   getTxConfirmMevProtectionProvider,
@@ -662,6 +663,21 @@ function TxConfirm() {
   const isApprovalAmountShown = Boolean(
     isApprovalChoicesOpen && editedApproval,
   );
+  // MEV protection's ⓘ opens what it is in place on a phone (T2.5); a wider screen floats it by the row.
+  const mevProtectionProvider = useMemo(
+    () =>
+      getTxConfirmMevProtectionProvider({
+        decodedTxs,
+        unsignedTxs,
+        effectiveFeePayer,
+        txFeeInfoInit,
+      }),
+    [decodedTxs, unsignedTxs, effectiveFeePayer, txFeeInfoInit],
+  );
+  const [isMevInfoOpen, setIsMevInfoOpen] = useState(false);
+  const openMevInfo = useCallback(() => setIsMevInfoOpen(true), []);
+  const closeMevInfo = useCallback(() => setIsMevInfoOpen(false), []);
+  const isMevInfoShown = Boolean(isMevInfoOpen && mevProtectionProvider);
   // Show more's Data › opens the raw data in place (S7.2).
   const [isDataOpen, setIsDataOpen] = useState(false);
   const openData = useCallback(() => setIsDataOpen(true), []);
@@ -674,10 +690,17 @@ function TxConfirm() {
     | 'approvalChoices'
     | 'approvalCustom'
     | 'data'
+    | 'mevInfo'
     | undefined;
   if (isDataOpen) {
     pushedPage = { title: dataTitle, onBack: closeData };
     inPlacePage = 'data';
+  } else if (isMevInfoShown) {
+    pushedPage = {
+      title: intl.formatMessage({ id: ETranslations.mev_protection_label }),
+      onBack: closeMevInfo,
+    };
+    inPlacePage = 'mevInfo';
   } else if (isApprovalAmountShown) {
     pushedPage = isApprovalCustomOpen
       ? { title: feeCustomTitle, onBack: closeApprovalCustom, depth: 2 }
@@ -710,6 +733,9 @@ function TxConfirm() {
     }
     if (isDataOpen) {
       return <TxDataPage accountId={accountId} networkId={networkId} />;
+    }
+    if (isMevInfoShown && mevProtectionProvider) {
+      return <MevProtectionInfo provider={mevProtectionProvider} isInPlace />;
     }
     if (isApprovalAmountShown && editedApproval) {
       return (
@@ -761,6 +787,8 @@ function TxConfirm() {
     isApprovalCustomOpen,
     isDataOpen,
     isFeeCustomOpen,
+    isMevInfoShown,
+    mevProtectionProvider,
     networkId,
     openApprovalCustom,
     openFeeCustom,
@@ -907,10 +935,8 @@ function TxConfirm() {
                 />
                 {/* MEV protection is how the fee's transaction is sent, so it sits under the fee (T2.5). */}
                 <TxMevProtectionRow
-                  decodedTxs={decodedTxs}
-                  unsignedTxs={unsignedTxs}
-                  effectiveFeePayer={effectiveFeePayer}
-                  txFeeInfoInit={txFeeInfoInit}
+                  provider={mevProtectionProvider}
+                  onOpenInfo={openMevInfo}
                 />
               </>
             )}
@@ -981,8 +1007,8 @@ function TxConfirm() {
     openApprovalChoices,
     openData,
     openFeeChoices,
-    effectiveFeePayer,
-    txFeeInfoInit,
+    mevProtectionProvider,
+    openMevInfo,
   ]);
 
   const renderTxQueueController = useCallback(() => {
@@ -992,18 +1018,7 @@ function TxConfirm() {
     return <TaskQueueController taskQueue={unsignedTxQueue} />;
   }, [isQueueMode, unsignedTxQueue]);
 
-  const shouldRenderHeaderRight = useMemo(
-    () =>
-      Boolean(
-        getTxConfirmMevProtectionProvider({
-          decodedTxs,
-          unsignedTxs,
-          effectiveFeePayer,
-          txFeeInfoInit,
-        }),
-      ),
-    [decodedTxs, unsignedTxs, effectiveFeePayer, txFeeInfoInit],
-  );
+  const shouldRenderHeaderRight = Boolean(mevProtectionProvider);
 
   const renderHeaderRight = useCallback(() => {
     if (!shouldRenderHeaderRight) {

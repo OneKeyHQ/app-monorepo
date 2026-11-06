@@ -143,8 +143,15 @@ function useMevProtectionProvider({
   );
 }
 
-// What MEV protection does and who runs it: the header's badge and the new page's row open the same words.
-function MevProtectionInfo({ provider }: { provider: IMevProtectionProvider }) {
+// What MEV protection does and who runs it: the header's badge and the new page's row open the same words, floating by
+// what opened them; on a phone the row opens them in place of the request, under its own title.
+export function MevProtectionInfo({
+  provider,
+  isInPlace,
+}: {
+  provider: IMevProtectionProvider;
+  isInPlace?: boolean;
+}) {
   const intl = useIntl();
   const { gtMd } = useMedia();
   const theme = useThemeName();
@@ -152,6 +159,52 @@ function MevProtectionInfo({ provider }: { provider: IMevProtectionProvider }) {
     theme === 'dark'
       ? provider.logoURIDark || provider.logoURI
       : provider.logoURI;
+  const isFloating = gtMd && !isInPlace;
+  const body = (
+    <YStack gap="$5">
+      <SizableText size={isFloating ? '$bodyMd' : '$bodyLg'}>
+        {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
+      </SizableText>
+      <YStack gap="$2">
+        <SizableText size={isFloating ? '$bodyMd' : '$bodyLg'}>
+          {intl.formatMessage({ id: ETranslations.global_power_by })}
+        </SizableText>
+        {/* The logo box is fixed, so the first open never shows the
+            logo squeezed into a square while its intrinsic size is
+            still unknown; `contain` centers it in the box on every
+            platform (OK-62097). */}
+        <Image
+          width="100%"
+          height={DEFAULT_IMAGE_HEIGHT}
+          resizeMode="contain"
+          resizeWidth={PROVIDER_LOGO_RESIZE_WIDTH}
+          recyclingKey={imageUri}
+          source={{
+            uri: imageUri,
+          }}
+        />
+      </YStack>
+      <SizableText
+        size="$bodyMd"
+        fontStyle="italic"
+        color="$textSubdued"
+        style={{
+          fontStyle: 'italic',
+        }}
+      >
+        {`*${intl.formatMessage({
+          id: ETranslations.mev_protection_note,
+        })}`}
+      </SizableText>
+    </YStack>
+  );
+  if (isInPlace) {
+    return (
+      <YStack pt="$2" pb="$5">
+        {body}
+      </YStack>
+    );
+  }
   return (
     <YStack p="$5" pt={gtMd ? '$5' : '$0'} gap="$2">
       {gtMd ? (
@@ -159,55 +212,64 @@ function MevProtectionInfo({ provider }: { provider: IMevProtectionProvider }) {
           {intl.formatMessage({ id: ETranslations.mev_protection_label })}
         </SizableText>
       ) : null}
-      <YStack gap="$5">
-        <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
-          {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
-        </SizableText>
-        <YStack gap="$2">
-          <SizableText size={gtMd ? '$bodyMd' : '$bodyLg'}>
-            {intl.formatMessage({ id: ETranslations.global_power_by })}
-          </SizableText>
-          {/* The logo box is fixed, so the first open never shows the
-              logo squeezed into a square while its intrinsic size is
-              still unknown; `contain` centers it in the box on every
-              platform (OK-62097). */}
-          <Image
-            width="100%"
-            height={DEFAULT_IMAGE_HEIGHT}
-            resizeMode="contain"
-            resizeWidth={PROVIDER_LOGO_RESIZE_WIDTH}
-            recyclingKey={imageUri}
-            source={{
-              uri: imageUri,
-            }}
-          />
-        </YStack>
-        <SizableText
-          size="$bodyMd"
-          fontStyle="italic"
-          color="$textSubdued"
-          style={{
-            fontStyle: 'italic',
-          }}
-        >
-          {`*${intl.formatMessage({
-            id: ETranslations.mev_protection_note,
-          })}`}
-        </SizableText>
-      </YStack>
+      {body}
     </YStack>
   );
 }
 
-// The new page's row (T2.5): MEV protection, on, its ⓘ opening the same words as the header's badge. The header's shield is
-// SignGuard's now.
-export function TxMevProtectionRow(props: ITxConfirmHeaderRightProps) {
+// The new page's row (T2.5): MEV protection, on, its ⓘ opening what it is. The header's shield is SignGuard's now.
+export function TxMevProtectionRow({
+  provider,
+  onOpenInfo,
+}: {
+  provider: ReturnType<typeof getTxConfirmMevProtectionProvider>;
+  // Opens the words in place of the request, on a narrow screen (a phone's sheet); a wider one floats them by the row.
+  onOpenInfo?: () => void;
+}) {
   const intl = useIntl();
-  const provider = useMevProtectionProvider(props);
+  const { gtMd } = useMedia();
   if (!provider) {
     return null;
   }
   const label = intl.formatMessage({ id: ETranslations.mev_protection_label });
+  const triggerContent = (
+    <>
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {label}
+      </SizableText>
+      <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+    </>
+  );
+  const triggerProps = {
+    role: 'button' as const,
+    'aria-label': label,
+    flexShrink: 0,
+    alignItems: 'center' as const,
+    gap: '$1' as const,
+    // As tall as the row, so the ⓘ is easy to tap.
+    my: '$-3' as const,
+    py: '$3' as const,
+    cursor: 'pointer',
+    pressStyle: { opacity: 0.6 },
+  };
+  const value = (
+    <SizableText size="$bodyMd">
+      {intl.formatMessage({ id: ETranslations.global_enabled })}
+    </SizableText>
+  );
+  if (onOpenInfo && !gtMd) {
+    return (
+      <SignatureConfirmRow
+        label={
+          <XStack {...triggerProps} onPress={onOpenInfo}>
+            {triggerContent}
+          </XStack>
+        }
+      >
+        {value}
+      </SignatureConfirmRow>
+    );
+  }
   return (
     <SignatureConfirmRow
       label={
@@ -216,31 +278,13 @@ export function TxMevProtectionRow(props: ITxConfirmHeaderRightProps) {
           placement="bottom-start"
           renderTrigger={
             // eslint-disable-next-line props-checker/validator -- Popover injects the trigger handlers.
-            <XStack
-              role="button"
-              aria-label={label}
-              flexShrink={0}
-              alignItems="center"
-              gap="$1"
-              // As tall as the row, so the ⓘ is easy to tap.
-              my="$-3"
-              py="$3"
-              cursor="pointer"
-              pressStyle={{ opacity: 0.6 }}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {label}
-              </SizableText>
-              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-            </XStack>
+            <XStack {...triggerProps}>{triggerContent}</XStack>
           }
           renderContent={<MevProtectionInfo provider={provider} />}
         />
       }
     >
-      <SizableText size="$bodyMd">
-        {intl.formatMessage({ id: ETranslations.global_enabled })}
-      </SizableText>
+      {value}
     </SignatureConfirmRow>
   );
 }
