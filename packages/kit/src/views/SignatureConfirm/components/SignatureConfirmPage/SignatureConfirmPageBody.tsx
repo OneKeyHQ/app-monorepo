@@ -120,6 +120,8 @@ type IProps = {
   renderFee?: () => ReactNode;
   // What stands in the way of the network itself, under its row: a custom RPC that isn't responding (S5.1).
   renderNetworkNote?: () => ReactNode;
+  // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
+  renderFromNote?: () => ReactNode;
   // A tap on an approval's amount opens its choices in place (T4.1).
   onEditApproval?: () => void;
 };
@@ -273,6 +275,7 @@ function SignatureConfirmPageBody(props: IProps) {
     renderNonce,
     renderFee,
     renderNetworkNote,
+    renderFromNote,
     onEditApproval,
   } = props;
   const intl = useIntl();
@@ -531,12 +534,12 @@ function SignatureConfirmPageBody(props: IProps) {
         );
       case 'from':
         return (
-          <Row
-            key={index}
-            label={intl.formatMessage({ id: ETranslations.global_from })}
-          >
-            <FromValue accountId={accountId} networkId={networkId} />
-          </Row>
+          <YStack key={index}>
+            <Row label={intl.formatMessage({ id: ETranslations.global_from })}>
+              <FromValue accountId={accountId} networkId={networkId} />
+            </Row>
+            {renderFromNote?.()}
+          </YStack>
         );
       case 'rent':
         return (

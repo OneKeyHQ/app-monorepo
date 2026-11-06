@@ -6,4 +6,9 @@
  * - Transaction status alerts
  */
 
-export { default as TxConfirmAlert, TxCustomRpcNote } from './TxConfirmAlert';
+export {
+  default as TxConfirmAlert,
+  TxCustomRpcNote,
+  WalletBackupNote,
+  useSiteRequestBackupBlock,
+} from './TxConfirmAlert';

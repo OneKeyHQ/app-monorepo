@@ -61,6 +61,8 @@ type IProps = {
   accountId: string;
   networkId: string;
   unsignedMessage: IUnsignedMessage;
+  // A site's message from a wallet that isn't backed up waits for the backup (S5.2).
+  isWalletNotBackedUp?: boolean;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
   securityCheckStatus?: ISecurityCheckStatus;
@@ -113,6 +115,15 @@ function MessageConfirmActions(props: IProps) {
 
   const intl = useIntl();
   const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
+  // What stands in the way names the button: a watch-only account (S5.3), a wallet that isn't backed up (S5.2).
+  let confirmLabel = intl.formatMessage({
+    id: ETranslations.dapp_connect_confirm,
+  });
+  if (isWatchOnly) {
+    confirmLabel = SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign;
+  } else if (props.isWalletNotBackedUp) {
+    confirmLabel = SIGNATURE_CONFIRM_PENDING_COPY.walletNotBackedUp;
+  }
 
   const { network } = useAccountData({
     networkId,
@@ -460,19 +471,13 @@ function MessageConfirmActions(props: IProps) {
     return (
       <SignGuardConfirmButton
         // A watch-only account can't sign; the button says so before the tap (S5.3).
-        label={
-          isWatchOnly
-            ? SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign
-            : intl.formatMessage({
-                id: ETranslations.dapp_connect_confirm,
-              })
-        }
+        label={confirmLabel}
         isChecking={isSecurityCheckPending}
         isLoading={Boolean(isPageLoading)}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
         isSending={isGuardSending}
-        isBlocked={isWatchOnly}
+        isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
         onConfirm={() => {
           void handleGuardedSign();
         }}

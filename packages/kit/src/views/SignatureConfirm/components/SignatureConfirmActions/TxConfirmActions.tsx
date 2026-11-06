@@ -170,6 +170,8 @@ const HIGH_FEE_HOLD_MS = 1000;
 type IProps = {
   accountId: string;
   networkId: string;
+  // A site's request from a wallet that isn't backed up waits for the backup (S5.2).
+  isWalletNotBackedUp?: boolean;
   onSuccess?: (data: ISendTxOnSuccessData[]) => void;
   onFail?: (error: Error) => void;
   onCancel?: () => void;
@@ -1349,7 +1351,7 @@ function TxConfirmActions(props: IProps) {
 
   // Reasons the request can't be sent other than the check itself and a risk to accept.
   const isSubmitBlocked = useMemo(() => {
-    if (isNewLayout && isWatchOnly) return true;
+    if (isNewLayout && (isWatchOnly || props.isWalletNotBackedUp)) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
     if (sendTxStatus.isSubmitting) return true;
@@ -1378,6 +1380,7 @@ function TxConfirmActions(props: IProps) {
   }, [
     isNewLayout,
     isWatchOnly,
+    props.isWalletNotBackedUp,
     txFeeInfoInit,
     decodedTxsInit,
     sendTxStatus.isSubmitting,
@@ -1464,6 +1467,9 @@ function TxConfirmActions(props: IProps) {
       if (isWatchOnly) {
         return SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign;
       }
+      if (props.isWalletNotBackedUp) {
+        return SIGNATURE_CONFIRM_PENDING_COPY.walletNotBackedUp;
+      }
       if (
         customRpcStatus?.isCustomRpcUnavailable &&
         !customRpcStatus.useDefaultRpcOnce
@@ -1523,6 +1529,7 @@ function TxConfirmActions(props: IProps) {
     customRpcStatus?.isCustomRpcUnavailable,
     customRpcStatus?.useDefaultRpcOnce,
     isWatchOnly,
+    props.isWalletNotBackedUp,
   ]);
 
   // A risk to accept goes through SignGuard's own footer; without its finding, or for a review-only page, the page keeps

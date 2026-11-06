@@ -87,6 +87,8 @@ import {
 import {
   TxConfirmAlert,
   TxCustomRpcNote,
+  WalletBackupNote,
+  useSiteRequestBackupBlock,
 } from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
@@ -444,6 +446,11 @@ function TxConfirm() {
     isNewConfirmLayout &&
     unsignedTxs?.length === 1 &&
     (!decodedTxs || decodedTxs.length === 1);
+  // A site's request waits for the wallet's backup (S5.2).
+  const backupBlock = useSiteRequestBackupBlock({
+    accountId,
+    isSiteRequest: isNewLayoutPage && Boolean(sourceInfo),
+  });
   // One by one (T1.7): where the request on screen stands among those chosen, counted from the first. The next one shows
   // as the page's skeleton, under the same header, until it is read, so the one before never shows under its count.
   const currentTxUuid =
@@ -890,8 +897,9 @@ function TxConfirm() {
     updateUnsignedTxs(unsignedTxs);
   }, [unsignedTxs, updateUnsignedTxs]);
 
+  // Today's page asks for the backup in a dialog as it opens; the new one says it on the page instead (S5.2).
   useEffect(() => {
-    if (sourceInfo) {
+    if (sourceInfo && !isNewLayoutPage) {
       const walletId = accountUtils.getWalletIdFromAccountId({
         accountId,
       });
@@ -899,7 +907,7 @@ function TxConfirm() {
         walletId,
       });
     }
-  }, [sourceInfo, accountId]);
+  }, [sourceInfo, accountId, isNewLayoutPage]);
 
   // Pre-warm the device while the user reviews, so Sign can skip Initialize.
   // Fire-and-forget; the service no-ops for non-hardware wallets.
@@ -963,6 +971,11 @@ function TxConfirm() {
             }
             onEditApproval={sourceInfo ? openApprovalChoices : undefined}
             renderNetworkNote={() => <TxCustomRpcNote />}
+            renderFromNote={
+              backupBlock.isNotBackedUp
+                ? () => <WalletBackupNote wallet={backupBlock.wallet} />
+                : undefined
+            }
             renderDetails={() => (
               <TxMoreRows
                 accountId={accountId}
@@ -1046,6 +1059,8 @@ function TxConfirm() {
       content
     );
   }, [
+    backupBlock.isNotBackedUp,
+    backupBlock.wallet,
     isQueueMode,
     queueIndex,
     isNextRequestReading,
@@ -1193,6 +1208,7 @@ function TxConfirm() {
           {...route.params}
           accountId={accountId}
           networkId={networkId}
+          isWalletNotBackedUp={backupBlock.isNotBackedUp}
           securityCheckConfirmation={securityCheckModel.confirmation}
           securityCheckAcknowledgementKey={
             securityCheckModel.acknowledgementKey

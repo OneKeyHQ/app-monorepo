@@ -53,6 +53,10 @@ import {
 import { MessageConfirmActions } from '../../components/SignatureConfirmActions';
 import { MessageAdvancedSettings } from '../../components/SignatureConfirmAdvanced';
 import {
+  WalletBackupNote,
+  useSiteRequestBackupBlock,
+} from '../../components/SignatureConfirmAlert';
+import {
   DataViewerPage,
   MessageDataViewer,
 } from '../../components/SignatureConfirmDataViewer';
@@ -262,6 +266,15 @@ function MessageConfirm() {
   const isNewConfirmLayout = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
+  // A site's message waits for the wallet's backup, as its transaction does (S5.2).
+  const backupBlock = useSiteRequestBackupBlock({
+    accountId,
+    isSiteRequest:
+      isNewConfirmLayout &&
+      Boolean(sourceInfo?.origin) &&
+      !walletInternalSign &&
+      !skipBackupCheck,
+  });
   const messageContent = useMemo(
     () => getSignatureConfirmMessageContent(unsignedMessage),
     [unsignedMessage],
@@ -495,6 +508,11 @@ function MessageConfirm() {
             kind="message"
             accountId={accountId}
             networkId={networkId}
+            renderFromNote={
+              backupBlock.isNotBackedUp
+                ? () => <WalletBackupNote wallet={backupBlock.wallet} />
+                : undefined
+            }
             renderMessage={() => (
               <SignatureConfirmMessage content={messageContent} />
             )}
@@ -535,6 +553,8 @@ function MessageConfirm() {
       content
     );
   }, [
+    backupBlock.isNotBackedUp,
+    backupBlock.wallet,
     isNewConfirmLayout,
     isMessageParserPending,
     parsedMessage,
@@ -583,8 +603,9 @@ function MessageConfirm() {
     });
   }, [accountId]);
 
+  // Today's page asks for the backup in a dialog as it opens; the new one says it on the page instead (S5.2).
   useEffect(() => {
-    if (sourceInfo) {
+    if (sourceInfo && !isNewConfirmLayout) {
       const walletId = accountUtils.getWalletIdFromAccountId({
         accountId,
       });
@@ -594,7 +615,7 @@ function MessageConfirm() {
         });
       }
     }
-  }, [sourceInfo, accountId, skipBackupCheck]);
+  }, [sourceInfo, accountId, skipBackupCheck, isNewConfirmLayout]);
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
@@ -636,6 +657,7 @@ function MessageConfirm() {
           }
           securityCheckStatus={securityCheckModel.status}
           isNewLayout={isNewConfirmLayout}
+          isWalletNotBackedUp={backupBlock.isNotBackedUp}
           isPageLoading={!pageModel}
           signGuard={signGuardDetails.footer}
           isInPlacePageOpen={isMessageOpen && !signGuardDetails.isDetailsOpen}
