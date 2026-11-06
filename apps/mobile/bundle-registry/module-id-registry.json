@@ -26544,6 +26544,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow.tsx": 17189,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues.tsx": 9477,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/index.tsx": 2177,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/pendingCopy.ts": 20124,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/signGuardFinding.ts": 18469,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/signGuardTiming.ts": 15846,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/useSignGuardDetails.tsx": 20699,

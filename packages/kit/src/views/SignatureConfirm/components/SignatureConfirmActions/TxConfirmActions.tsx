@@ -106,6 +106,7 @@ import {
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
+import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   GoAheadButton,
@@ -328,6 +329,7 @@ function TxConfirmActions(props: IProps) {
   const [txFeeInfoInit] = useTxFeeInfoInitAtom();
   const [decodedTxsInit] = useDecodedTxsInitAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
+  const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
   const [settings] = useSettingsPersistAtom();
   const [gasAccountNow, setGasAccountNow] = useState(Date.now());
   const [gasAccountRetryState, setGasAccountRetryState] = useState<{
@@ -1347,6 +1349,7 @@ function TxConfirmActions(props: IProps) {
 
   // Reasons the request can't be sent other than the check itself and a risk to accept.
   const isSubmitBlocked = useMemo(() => {
+    if (isNewLayout && isWatchOnly) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
     if (sendTxStatus.isSubmitting) return true;
@@ -1373,6 +1376,8 @@ function TxConfirmActions(props: IProps) {
       return true;
     return false;
   }, [
+    isNewLayout,
+    isWatchOnly,
     txFeeInfoInit,
     decodedTxsInit,
     sendTxStatus.isSubmitting,
@@ -1455,6 +1460,10 @@ function TxConfirmActions(props: IProps) {
     // The new page's button names what stands in the way; a sponsored or discounted fee still reads Confirm, the fee
     // row says it is free (T3.1, T3.5, T3.8).
     if (isNewLayout) {
+      // A watch-only account can't sign at all; the button says so before the tap (S5.3, today an error after it).
+      if (isWatchOnly) {
+        return SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign;
+      }
       if (
         customRpcStatus?.isCustomRpcUnavailable &&
         !customRpcStatus.useDefaultRpcOnce
@@ -1513,6 +1522,7 @@ function TxConfirmActions(props: IProps) {
     isFeeUnavailable,
     customRpcStatus?.isCustomRpcUnavailable,
     customRpcStatus?.useDefaultRpcOnce,
+    isWatchOnly,
   ]);
 
   // A risk to accept goes through SignGuard's own footer; without its finding, or for a review-only page, the page keeps

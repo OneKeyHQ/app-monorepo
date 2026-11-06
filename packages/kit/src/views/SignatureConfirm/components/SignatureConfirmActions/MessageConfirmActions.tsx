@@ -37,6 +37,7 @@ import {
   ConfirmSheetFooterCurtain,
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
+import { SIGNATURE_CONFIRM_PENDING_COPY } from '../SignatureConfirmPage/pendingCopy';
 import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
   SIGN_GUARD_FINDING_SURFACE,
@@ -111,6 +112,7 @@ function MessageConfirmActions(props: IProps) {
   } = props;
 
   const intl = useIntl();
+  const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
 
   const { network } = useAccountData({
     networkId,
@@ -457,15 +459,20 @@ function MessageConfirmActions(props: IProps) {
     }
     return (
       <SignGuardConfirmButton
-        label={intl.formatMessage({
-          id: ETranslations.dapp_connect_confirm,
-        })}
+        // A watch-only account can't sign; the button says so before the tap (S5.3).
+        label={
+          isWatchOnly
+            ? SIGNATURE_CONFIRM_PENDING_COPY.watchOnlyCantSign
+            : intl.formatMessage({
+                id: ETranslations.dapp_connect_confirm,
+              })
+        }
         isChecking={isSecurityCheckPending}
         isLoading={Boolean(isPageLoading)}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
         isSending={isGuardSending}
-        isBlocked={false}
+        isBlocked={isWatchOnly}
         onConfirm={() => {
           void handleGuardedSign();
         }}
