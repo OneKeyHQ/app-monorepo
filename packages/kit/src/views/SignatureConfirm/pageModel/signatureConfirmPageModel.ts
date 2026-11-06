@@ -253,6 +253,23 @@ function toTags(
     }));
 }
 
+// The tags a reading gives one address ("Sent before", a name), for a page that shows the address without the rest of
+// the reading (D4).
+export function findAddressTags({
+  components,
+  address,
+}: {
+  components: IDisplayComponent[] | undefined;
+  address: string;
+}): ISignatureConfirmPageTag[] {
+  const component = components?.find(
+    (item): item is IDisplayComponentAddress =>
+      item.type === EParseTxComponentType.Address &&
+      isSameAddress(item.address, address),
+  );
+  return component ? toTags(component) : [];
+}
+
 function getTitle(
   input: ISignatureConfirmPageInput,
 ): ISignatureConfirmPageTitle {
@@ -736,7 +753,12 @@ export function buildReplaceTxPageModel({
 }: {
   networkId: string;
   isCancel: boolean;
-  send?: { tokenInfo: IToken; amount: string; toAddress: string };
+  send?: {
+    tokenInfo: IToken;
+    amount: string;
+    toAddress: string;
+    toTags?: ISignatureConfirmPageTag[];
+  };
 }): ISignatureConfirmPageModel {
   let hero: ISignatureConfirmPageHero[] = [];
   if (send) {
@@ -766,7 +788,7 @@ export function buildReplaceTxPageModel({
                 role: 'recipient' as const,
                 label: '',
                 address: send.toAddress,
-                tags: [],
+                tags: send.toTags ?? [],
               },
             ]
           : []),

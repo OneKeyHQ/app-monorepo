@@ -12,6 +12,7 @@ import {
   buildReplaceTxPageModel,
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
+  findAddressTags,
 } from './signatureConfirmPageModel';
 
 import type {
@@ -858,6 +859,43 @@ describe('buildSignatureConfirmPageModel', () => {
       rows: ['network', 'fee', 'nonce'],
       more: [],
     });
+  });
+
+  it("names a speed-up's recipient with the tags its send's reading gave it", () => {
+    const toTags = findAddressTags({
+      components: [
+        addressComponent(OWN),
+        addressComponent(OTHER.toLowerCase(), {
+          tags: [{ value: 'Transferred', displayType: 'default' }],
+        }),
+      ],
+      address: OTHER,
+    });
+    expect(toTags).toEqual([{ text: 'Transferred', tone: 'neutral' }]);
+    expect(findAddressTags({ components: undefined, address: OTHER })).toEqual(
+      [],
+    );
+    expect(
+      summarize(
+        buildReplaceTxPageModel({
+          networkId: 'evm--1',
+          isCancel: false,
+          send: {
+            tokenInfo: {
+              address: '',
+              decimals: 0,
+              isNative: true,
+              logoURI: '',
+              name: 'Ethereum',
+              symbol: 'ETH',
+            },
+            amount: '0.25',
+            toAddress: OTHER,
+            toTags,
+          },
+        }),
+      ).rows,
+    ).toEqual(['network', 'fee', 'recipient 0x7099… [Transferred]', 'nonce']);
   });
 
   it('keeps the title of a display the app built itself', () => {

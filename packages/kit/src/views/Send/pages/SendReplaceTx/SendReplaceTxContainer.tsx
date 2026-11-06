@@ -70,7 +70,10 @@ import {
   SignatureConfirmRowNote,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 import { TxFeeAmount } from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
-import { buildReplaceTxPageModel } from '../../../SignatureConfirm/pageModel/signatureConfirmPageModel';
+import {
+  buildReplaceTxPageModel,
+  findAddressTags,
+} from '../../../SignatureConfirm/pageModel/signatureConfirmPageModel';
 import { FeeEditor } from '../../components/SendFee';
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SendTestIDs } from '../../testIDs';
@@ -147,14 +150,52 @@ function SendReplaceTxContainer() {
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
   const isCancel = replaceType === EReplaceTxType.Cancel;
+  const replaceTransfer = useMemo(
+    () =>
+      historyTx.decodedTx.actions
+        ?.flatMap((action) => action.assetTransfer?.sends ?? [])
+        .find((item) => !item.isNFT),
+    [historyTx.decodedTx.actions],
+  );
+  // A speed-up names its recipient as the send's confirmation did ("Sent before"): the pending send is read again for
+  // the tags, which land a moment after the page (D4).
+  const { result: recipientTags } = usePromiseResult(
+    async () => {
+      const { encodedTx } = historyTx.decodedTx;
+      if (!isNewLayout || isCancel || !replaceTransfer?.to || !encodedTx) {
+        return [];
+      }
+      try {
+        const parsed =
+          await backgroundApiProxy.serviceSignatureConfirm.parseTransaction({
+            accountId,
+            networkId,
+            encodedTx,
+          });
+        return findAddressTags({
+          components: parsed.display?.components,
+          address: replaceTransfer.to,
+        });
+      } catch {
+        return [];
+      }
+    },
+    [
+      accountId,
+      historyTx.decodedTx.encodedTx,
+      isCancel,
+      isNewLayout,
+      networkId,
+      replaceTransfer?.to,
+    ],
+    { initResult: [] },
+  );
   // The new layout leads with what the pending send moves (T2.9, T5.10).
   const replaceModel = useMemo(() => {
     if (!isNewLayout) {
       return undefined;
     }
-    const transfer = historyTx.decodedTx.actions
-      ?.flatMap((action) => action.assetTransfer?.sends ?? [])
-      .find((item) => !item.isNFT);
+    const transfer = replaceTransfer;
     return buildReplaceTxPageModel({
       networkId,
       isCancel,
@@ -171,10 +212,11 @@ function SendReplaceTxContainer() {
             },
             amount: transfer.amount,
             toAddress: transfer.to,
+            toTags: recipientTags,
           }
         : undefined,
     });
-  }, [historyTx.decodedTx.actions, isCancel, isNewLayout, networkId]);
+  }, [isCancel, isNewLayout, networkId, recipientTags, replaceTransfer]);
 
   const originalEncodedTx = historyTx.decodedTx.encodedTx as IEncodedTxEvm;
   const gasLimit = originalEncodedTx.gasLimit || originalEncodedTx.gas;
