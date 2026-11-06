@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "कम से कम खरीदें",
   "tx_confirm_order_get_at_least__title": "कम से कम प्राप्त करें",
   "tx_confirm_order_valid_until__title": "वैधता समाप्ति",
+  "tx_confirm_queue_position__desc": "{total} में से {current}",
   "tx_confirm_signature_valid_until__title": "हस्ताक्षर की वैधता समाप्ति",
   "tx_confirm_slow__desc": "सामान्य से अधिक समय लग रहा है — आप इसे तेज़ कर सकते हैं",
   "tx_confirm_waiting__desc": "भेजा गया, नेटवर्क पुष्टि की प्रतीक्षा में",

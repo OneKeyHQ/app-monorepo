@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "至少買入",
   "tx_confirm_order_get_at_least__title": "至少獲得",
   "tx_confirm_order_valid_until__title": "有效期至",
+  "tx_confirm_queue_position__desc": "第 {current} 筆，共 {total} 筆",
   "tx_confirm_signature_valid_until__title": "簽名有效期至",
   "tx_confirm_slow__desc": "比平時花更長時間 — 你可以加快速度",
   "tx_confirm_waiting__desc": "已發送，等待網絡確認",

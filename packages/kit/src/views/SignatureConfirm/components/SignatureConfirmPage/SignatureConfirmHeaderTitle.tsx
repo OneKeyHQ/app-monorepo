@@ -221,11 +221,14 @@ function SiteHost({ host, red }: { host: string; red: SharedValue<number> }) {
 export function SignatureConfirmHeaderTitle({
   title,
   host,
+  caption,
   siteState,
   onPressSite,
 }: {
   title: string;
   host?: string;
+  // Under a request with no site: where it stands among those confirmed one by one (T1.7).
+  caption?: string;
   siteState: ISignatureConfirmSiteState;
   onPressSite?: () => void;
 }) {
@@ -322,6 +325,11 @@ export function SignatureConfirmHeaderTitle({
             <SiteHost host={host} red={red} />
           </SiteRow>
         </XStack>
+      ) : null}
+      {!host && caption ? (
+        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+          {caption}
+        </SizableText>
       ) : null}
     </YStack>
   );

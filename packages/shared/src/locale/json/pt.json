@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Comprar pelo menos",
   "tx_confirm_order_get_at_least__title": "Receber pelo menos",
   "tx_confirm_order_valid_until__title": "Válido até",
+  "tx_confirm_queue_position__desc": "{current} de {total}",
   "tx_confirm_signature_valid_until__title": "Assinatura válida até",
   "tx_confirm_slow__desc": "Está a demorar mais do que o habitual — pode acelerar",
   "tx_confirm_waiting__desc": "Enviado, a aguardar confirmação da rede",

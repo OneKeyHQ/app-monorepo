@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import Animated, {
@@ -7,6 +7,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 
@@ -132,6 +133,69 @@ export function SignGuardPush({
         </Animated.View>
       ) : null}
     </YStack>
+  );
+}
+
+// The next request in a row comes in 24 pt from the right as it fades in, on the sheet's curve; the one before is gone at
+// once. With Reduce Motion it only fades in.
+const NEXT_SHIFT = 24;
+const NEXT_MS = 300;
+
+// One by one (T1.7): each request after the first comes into the same sheet the way a page is pushed, from the right.
+export function SignGuardNextRequest({
+  position,
+  isReading,
+  children,
+}: {
+  // The request's place in the row; a later one comes in, the first is there from the start.
+  position: number;
+  // The next request isn't read yet: the sheet keeps the height of the one before, rather than shrinking to the skeleton
+  // and growing back.
+  isReading: boolean;
+  children: ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  const [readHeight, setReadHeight] = useState<number>();
+  const handleLayout = (event: LayoutChangeEvent) => {
+    if (isReading) {
+      return;
+    }
+    const next = event.nativeEvent.layout.height;
+    setReadHeight((current) => (current === next ? current : next));
+  };
+  const progress = useSharedValue(1);
+  const shownPositionRef = useRef(position);
+  // Before the frame is drawn, so the next request never shows in place first.
+  useLayoutEffect(() => {
+    const shown = shownPositionRef.current;
+    shownPositionRef.current = position;
+    if (shown < 0 || position <= shown) {
+      return;
+    }
+    progress.value = withSequence(
+      withTiming(0, { duration: 0 }),
+      withTiming(1, {
+        duration: reduceMotion ? SIGN_GUARD_MOTION.reducedMs : NEXT_MS,
+        easing: reduceMotion ? SIGN_GUARD_EASE_OUT : PUSH_EASE,
+      }),
+    );
+  }, [position, progress, reduceMotion]);
+  const style = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [
+      { translateX: reduceMotion ? 0 : (1 - progress.value) * NEXT_SHIFT },
+    ],
+  }));
+  return (
+    <Animated.View
+      onLayout={handleLayout}
+      style={[
+        style,
+        isReading && readHeight ? { minHeight: readHeight } : null,
+      ]}
+    >
+      {children}
+    </Animated.View>
   );
 }
 

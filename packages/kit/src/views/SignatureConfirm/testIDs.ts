@@ -87,6 +87,7 @@ export const SignatureConfirmTestIDs = {
   TaskQueuePrevButton: 'sig-confirm-task-queue-prev-btn',
   TaskQueueNextButton: 'sig-confirm-task-queue-next-btn',
   TaskQueueLabel: 'sig-confirm-task-queue-label',
+  TaskQueueSkipButton: 'sig-confirm-task-queue-skip-btn',
 
   // -- Sponsored fees dialog --
   TxFeeSponsoredGotItButton: 'sig-confirm-fee-sponsored-got-it-btn',

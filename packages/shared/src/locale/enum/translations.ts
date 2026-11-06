@@ -6186,6 +6186,7 @@ export enum ETranslations {
   tx_confirm_order_buy_at_least__title = 'tx_confirm_order_buy_at_least__title',
   tx_confirm_order_get_at_least__title = 'tx_confirm_order_get_at_least__title',
   tx_confirm_order_valid_until__title = 'tx_confirm_order_valid_until__title',
+  tx_confirm_queue_position__desc = 'tx_confirm_queue_position__desc',
   tx_confirm_signature_valid_until__title = 'tx_confirm_signature_valid_until__title',
   tx_confirm_slow__desc = 'tx_confirm_slow__desc',
   tx_confirm_waiting__desc = 'tx_confirm_waiting__desc',

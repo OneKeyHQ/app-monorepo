@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Mua tối thiểu",
   "tx_confirm_order_get_at_least__title": "Nhận tối thiểu",
   "tx_confirm_order_valid_until__title": "Có hiệu lực đến",
+  "tx_confirm_queue_position__desc": "{current}/{total}",
   "tx_confirm_signature_valid_until__title": "Chữ ký có hiệu lực đến",
   "tx_confirm_slow__desc": "Mất lâu hơn bình thường — bạn có thể tăng tốc giao dịch",
   "tx_confirm_waiting__desc": "Đã gửi, đang chờ mạng xác nhận",

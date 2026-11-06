@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "최소 구매",
   "tx_confirm_order_get_at_least__title": "최소 수령",
   "tx_confirm_order_valid_until__title": "유효 기한",
+  "tx_confirm_queue_position__desc": "{total}건 중 {current}번째",
   "tx_confirm_signature_valid_until__title": "서명 유효 기한",
   "tx_confirm_slow__desc": "평소보다 더 오래 걸립니다 — 지금 속도를 높일 수 있어요",
   "tx_confirm_waiting__desc": "전송됨, 네트워크 확인 대기 중",

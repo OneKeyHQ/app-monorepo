@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Купить не менее",
   "tx_confirm_order_get_at_least__title": "Получить не менее",
   "tx_confirm_order_valid_until__title": "Действует до",
+  "tx_confirm_queue_position__desc": "{current} из {total}",
   "tx_confirm_signature_valid_until__title": "Подпись действует до",
   "tx_confirm_slow__desc": "Занимает больше времени, чем обычно — вы можете ускорить процесс",
   "tx_confirm_waiting__desc": "Отправлено, ожидание подтверждения сети",

@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Acquista almeno",
   "tx_confirm_order_get_at_least__title": "Ricevi almeno",
   "tx_confirm_order_valid_until__title": "Valido fino al",
+  "tx_confirm_queue_position__desc": "{current} di {total}",
   "tx_confirm_signature_valid_until__title": "Firma valida fino al",
   "tx_confirm_slow__desc": "Ci sta mettendo più del solito — puoi velocizzarlo",
   "tx_confirm_waiting__desc": "Inviato, in attesa di conferma dalla rete",

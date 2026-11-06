@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "ซื้ออย่างน้อย",
   "tx_confirm_order_get_at_least__title": "รับอย่างน้อย",
   "tx_confirm_order_valid_until__title": "ใช้ได้ถึง",
+  "tx_confirm_queue_position__desc": "{current} จาก {total}",
   "tx_confirm_signature_valid_until__title": "ลายเซ็นใช้ได้ถึง",
   "tx_confirm_slow__desc": "ใช้เวลานานกว่าปกติ — คุณสามารถเร่งความเร็วได้",
   "tx_confirm_waiting__desc": "ส่งแล้ว กำลังรอยืนยันจากเครือข่าย",

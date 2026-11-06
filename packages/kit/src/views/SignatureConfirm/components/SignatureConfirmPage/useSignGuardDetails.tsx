@@ -48,9 +48,12 @@ export function useSignGuardDetails({
   origin,
   renderRequestTitle,
   pushedPage,
+  requestKey,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
+  // The request on screen; the next one in a row (T1.7) starts on itself, its details closed and not yet looked at.
+  requestKey?: string;
   // Another page pushed in place of the request the same way (the network fee's choices), under its own title; depth 2
   // is a page pushed over that one (its custom fields).
   pushedPage?: { title: string; onBack: () => void; depth?: number };
@@ -97,6 +100,14 @@ export function useSignGuardDetails({
   if (riskKey !== model.riskKey) {
     setRiskKey(model.riskKey);
     setHasLooked(isOpen);
+    setIsStatementTicked(false);
+  }
+  // After the risk's own reset, so the next request's closed details win.
+  const [shownRequestKey, setShownRequestKey] = useState(requestKey);
+  if (requestKey !== shownRequestKey) {
+    setShownRequestKey(requestKey);
+    setIsOpen(false);
+    setHasLooked(false);
     setIsStatementTicked(false);
   }
 

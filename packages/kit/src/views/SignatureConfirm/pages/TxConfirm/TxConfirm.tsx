@@ -5,7 +5,7 @@ import BigNumber from 'bignumber.js';
 import { find } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Page, YStack } from '@onekeyhq/components';
+import { Button, Page, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
@@ -106,7 +106,10 @@ import {
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { SignatureConfirmOpeningPage } from '../../components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
-import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
+import {
+  SignGuardNextRequest,
+  SignGuardPush,
+} from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
@@ -428,7 +431,7 @@ function TxConfirm() {
   const [devSettings] = useDevSettingsPersistAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
-  const [{ isSendNativeTokenOnly }] = useSendTxStatusAtom();
+  const [{ isSendNativeTokenOnly, isSubmitting }] = useSendTxStatusAtom();
   const isNewConfirmLayout = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
@@ -438,8 +441,29 @@ function TxConfirm() {
     isNewConfirmLayout &&
     unsignedTxs?.length === 1 &&
     (!decodedTxs || decodedTxs.length === 1);
+  // One by one (T1.7): where the request on screen stands among those chosen, counted from the first. The next one shows
+  // as the page's skeleton, under the same header, until it is read, so the one before never shows under its count.
+  const currentTxUuid =
+    reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
+  const [queueUuids] = useState(() =>
+    unsignedTxQueue?.toArray().map((tx) => tx.uuid),
+  );
+  const queueIndex =
+    isQueueMode && queueUuids && currentTxUuid
+      ? queueUuids.indexOf(currentTxUuid)
+      : -1;
+  const [queueItem, setQueueItem] = useState<{
+    uuid?: string;
+    readBefore?: IDecodedTx[];
+  }>({ uuid: currentTxUuid });
+  if (isQueueMode && currentTxUuid !== queueItem.uuid) {
+    setQueueItem({ uuid: currentTxUuid, readBefore: decodedTxs });
+  }
+  const isNextRequestReading = Boolean(
+    queueItem.readBefore && decodedTxs === queueItem.readBefore,
+  );
   const { canEditNonce: isNonceEditable } = useTxNonceEditable({ networkId });
-  const pageModel = useMemo(() => {
+  const parsedPageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
       return undefined;
@@ -462,6 +486,7 @@ function TxConfirm() {
     networkId,
     sourceInfo?.origin,
   ]);
+  const pageModel = isNextRequestReading ? undefined : parsedPageModel;
   // The wallet's own send of a token shows what its form knew while the request is read (S1.3).
   const walletSendPreview = useMemo(() => {
     const preview = getWalletSendPreview({
@@ -490,8 +515,9 @@ function TxConfirm() {
         fallback: txConfirmTitle ?? '',
       });
     }
+    // The next request in a row keeps the title of the one before while it is read: the header stays, only the count moves.
     if (
-      !pageModel ||
+      !parsedPageModel ||
       !txConfirmTitle ||
       stakingInfo?.tags?.includes(EEarnLabels.Borrow)
     ) {
@@ -499,10 +525,10 @@ function TxConfirm() {
     }
     return getSignatureConfirmPageTitle({
       intl,
-      title: pageModel.title,
+      title: parsedPageModel.title,
       fallback: txConfirmTitle,
     });
-  }, [intl, pageModel, stakingInfo, txConfirmTitle, walletSendPreview]);
+  }, [intl, parsedPageModel, stakingInfo, txConfirmTitle, walletSendPreview]);
 
   const swapInfo = useMemo(() => {
     const swapTx = find(unsignedTxs, 'swapInfo');
@@ -606,16 +632,24 @@ function TxConfirm() {
     sourceInfo,
     origin: sourceInfo?.origin,
   });
+  const queueCaption =
+    queueUuids && queueIndex >= 0
+      ? intl.formatMessage(
+          { id: ETranslations.tx_confirm_queue_position__desc },
+          { current: queueIndex + 1, total: queueUuids.length },
+        )
+      : undefined;
   const renderRequestTitle = useCallback(
     (openDetails?: () => void) => (
       <SignatureConfirmHeaderTitle
         title={pageTitle ?? ''}
         host={siteHost}
+        caption={queueCaption}
         siteState={siteState}
         onPressSite={openDetails}
       />
     ),
-    [pageTitle, siteHost, siteState],
+    [pageTitle, queueCaption, siteHost, siteState],
   );
   // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
   // a hold to go ahead anyway (T3.10). Custom pushes its fields over the choices (T3.3); Save goes back to the request.
@@ -682,6 +716,19 @@ function TxConfirm() {
   const [isDataOpen, setIsDataOpen] = useState(false);
   const openData = useCallback(() => setIsDataOpen(true), []);
   const closeData = useCallback(() => setIsDataOpen(false), []);
+  // The next request in a row starts on itself, with nothing opened in its place.
+  const [inPlaceTxUuid, setInPlaceTxUuid] = useState(currentTxUuid);
+  if (currentTxUuid !== inPlaceTxUuid) {
+    setInPlaceTxUuid(currentTxUuid);
+    if (isQueueMode) {
+      setFeeChoicesMode(undefined);
+      setIsFeeCustomOpen(false);
+      setIsApprovalChoicesOpen(false);
+      setIsApprovalCustomOpen(false);
+      setIsMevInfoOpen(false);
+      setIsDataOpen(false);
+    }
+  }
   const dataTitle = intl.formatMessage({ id: ETranslations.transaction_data });
   let pushedPage;
   let inPlacePage:
@@ -719,13 +766,15 @@ function TxConfirm() {
   }
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
-    // From the wallet send's preview on, so the header is the same one before and after the request is read.
-    isEnabled: Boolean(shownModel),
+    // From the wallet send's preview on, so the header is the same one before and after the request is read; the next
+    // request in a row keeps it while it is read.
+    isEnabled: Boolean(shownModel) || isNextRequestReading,
     isPastCheckLimit: isSignGuardPastLimit,
     allowance: signGuardAllowance,
     origin: sourceInfo?.origin,
     renderRequestTitle,
     pushedPage,
+    requestKey: isQueueMode ? currentTxUuid : undefined,
   });
   const inPlaceDetails = useMemo(() => {
     if (signGuardDetails.details) {
@@ -974,11 +1023,28 @@ function TxConfirm() {
     );
     // The new page: SignGuard's details push in over the request, in the same sheet.
     return isNewLayoutPage ? (
-      <SignGuardPush page={content} details={inPlaceDetails} />
+      <SignGuardPush
+        page={
+          isQueueMode ? (
+            <SignGuardNextRequest
+              position={queueIndex}
+              isReading={isNextRequestReading}
+            >
+              {content}
+            </SignGuardNextRequest>
+          ) : (
+            content
+          )
+        }
+        details={inPlaceDetails}
+      />
     ) : (
       content
     );
   }, [
+    isQueueMode,
+    queueIndex,
+    isNextRequestReading,
     isNewLayoutPage,
     route.params.useFeeInTx,
     route.params.feeInfoEditable,
@@ -1012,11 +1078,46 @@ function TxConfirm() {
   ]);
 
   const renderTxQueueController = useCallback(() => {
-    if (!isQueueMode) {
+    // The new page goes one way only: its count sits under the title and Skip in the header (T1.7).
+    if (!isQueueMode || isNewLayoutPage) {
       return null;
     }
     return <TaskQueueController taskQueue={unsignedTxQueue} />;
-  }, [isQueueMode, unsignedTxQueue]);
+  }, [isNewLayoutPage, isQueueMode, unsignedTxQueue]);
+
+  // Skip keeps this request and brings the next, as today's Cancel does (T1.7); ✕ stops the rest, and the last one has
+  // no next to bring.
+  const skipQueueRequest = useCallback(() => {
+    if (!unsignedTxQueue || unsignedTxQueue.size <= 1) {
+      return;
+    }
+    unsignedTxQueue.removeCurrent();
+    if (unsignedTxQueue.current) {
+      // The next request is unread from the same render, so the button can't send it before it is read.
+      updateDecodedTxsInit(false);
+      updateUnsignedTxs([unsignedTxQueue.current]);
+    }
+  }, [unsignedTxQueue, updateDecodedTxsInit, updateUnsignedTxs]);
+  const isQueueSkipShown =
+    isNewLayoutPage &&
+    Boolean(isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) &&
+    !inPlacePage &&
+    !signGuardDetails.isDetailsOpen;
+  const renderQueueSkip = useCallback(
+    () => (
+      <Button
+        testID={SignatureConfirmTestIDs.TaskQueueSkipButton}
+        variant="tertiary"
+        size="medium"
+        // The request on screen is read before it can be kept, and stays while it is sent.
+        disabled={isSubmitting || isNextRequestReading}
+        onPress={skipQueueRequest}
+      >
+        {intl.formatMessage({ id: ETranslations.global_skip })}
+      </Button>
+    ),
+    [intl, isNextRequestReading, isSubmitting, skipQueueRequest],
+  );
 
   const shouldRenderHeaderRight = Boolean(mevProtectionProvider);
 
@@ -1041,6 +1142,14 @@ function TxConfirm() {
     shouldRenderHeaderRight,
   ]);
 
+  // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5), and one by one puts Skip there.
+  let headerRight: typeof renderHeaderRight | undefined;
+  if (isQueueSkipShown) {
+    headerRight = renderQueueSkip;
+  } else if (shouldRenderHeaderRight && !isNewLayoutPage) {
+    headerRight = renderHeaderRight;
+  }
+
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
   const confirmModal = useConfirmModalSize(
@@ -1061,14 +1170,9 @@ function TxConfirm() {
       >
         <Page.Header
           title={pageTitle}
-          // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5).
-          headerRight={
-            shouldRenderHeaderRight && !isNewLayoutPage
-              ? renderHeaderRight
-              : undefined
-          }
+          headerRight={headerRight}
           unstable_headerRightItems={undefined}
-          {...(isNewLayoutPage && !shownModel
+          {...(isNewLayoutPage && !shownModel && !isNextRequestReading
             ? SIGNATURE_CONFIRM_LOADING_HEADER
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}

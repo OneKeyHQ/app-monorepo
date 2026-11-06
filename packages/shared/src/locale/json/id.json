@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Beli minimal",
   "tx_confirm_order_get_at_least__title": "Terima minimal",
   "tx_confirm_order_valid_until__title": "Berlaku hingga",
+  "tx_confirm_queue_position__desc": "{current} dari {total}",
   "tx_confirm_signature_valid_until__title": "Tanda tangan berlaku hingga",
   "tx_confirm_slow__desc": "Memakan waktu lebih lama dari biasanya — Anda dapat mempercepatnya",
   "tx_confirm_waiting__desc": "Terkirim, menunggu konfirmasi jaringan",

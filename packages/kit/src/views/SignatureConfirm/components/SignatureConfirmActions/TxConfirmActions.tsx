@@ -316,6 +316,7 @@ function TxConfirmActions(props: IProps) {
     updateSendTxStatus,
     updateTxFeeInfoInit,
     updateUnsignedTxs,
+    updateDecodedTxsInit,
   } = useSignatureConfirmActions().current;
   const [sentTxsTrackingId] = useState(() => generateUUID());
   // Identifies the current submit attempt so the background retry loop can be
@@ -965,6 +966,8 @@ function TxConfirmActions(props: IProps) {
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
         unsignedTxQueue.removeCurrent();
         if (unsignedTxQueue.current) {
+          // The next request is unread from the same render, so the button can't send it before it is read.
+          updateDecodedTxsInit(false);
           updateUnsignedTxs([unsignedTxQueue.current]);
         }
         return;
@@ -1078,6 +1081,7 @@ function TxConfirmActions(props: IProps) {
     isOverSendForm,
     unsignedTxQueue,
     popStack,
+    updateDecodedTxsInit,
     updateUnsignedTxs,
     shouldRejectDappAction,
     customRpcStatus?.useDefaultRpcOnce,
@@ -1165,6 +1169,7 @@ function TxConfirmActions(props: IProps) {
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
         unsignedTxQueue.removeCurrent();
         if (unsignedTxQueue.current) {
+          updateDecodedTxsInit(false);
           updateUnsignedTxs([unsignedTxQueue.current]);
         }
         return;
@@ -1192,6 +1197,7 @@ function TxConfirmActions(props: IProps) {
       popStack,
       sourceInfo,
       unsignedTxQueue,
+      updateDecodedTxsInit,
       updateUnsignedTxs,
     ],
   );
@@ -1499,12 +1505,10 @@ function TxConfirmActions(props: IProps) {
     isFeeUnavailable,
   ]);
 
-  // A risk to accept, a queue to step through and a review-only page keep today's buttons for now.
-  // A risk to accept goes through SignGuard's own footer; without its finding, or for a queue or a review-only page, the
-  // page keeps today's buttons.
+  // A risk to accept goes through SignGuard's own footer; without its finding, or for a review-only page, the page keeps
+  // today's buttons. One by one has the same button: Skip is in the header (T1.7).
   const isGuardButton =
     Boolean(isNewLayout) &&
-    !isQueueMode &&
     !readOnly &&
     (!showTakeRiskAlert || Boolean(signGuard));
 

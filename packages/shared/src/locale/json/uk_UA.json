@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "Купити щонайменше",
   "tx_confirm_order_get_at_least__title": "Отримати щонайменше",
   "tx_confirm_order_valid_until__title": "Дійсно до",
+  "tx_confirm_queue_position__desc": "{current} з {total}",
   "tx_confirm_signature_valid_until__title": "Підпис дійсний до",
   "tx_confirm_slow__desc": "Займає більше часу, ніж зазвичай — ви можете прискорити процес",
   "tx_confirm_waiting__desc": "Надіслано, очікування підтвердження мережі",

@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "最低購入量",
   "tx_confirm_order_get_at_least__title": "最低受取額",
   "tx_confirm_order_valid_until__title": "有効期限",
+  "tx_confirm_queue_position__desc": "{total}件中{current}件目",
   "tx_confirm_signature_valid_until__title": "署名の有効期限",
   "tx_confirm_slow__desc": "通常より時間がかかっています — スピードアップできます",
   "tx_confirm_waiting__desc": "送信済み、ネットワークの承認を待っています",

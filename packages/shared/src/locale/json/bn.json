@@ -6181,6 +6181,7 @@
   "tx_confirm_order_buy_at_least__title": "কমপক্ষে কিনুন",
   "tx_confirm_order_get_at_least__title": "কমপক্ষে পাবেন",
   "tx_confirm_order_valid_until__title": "মেয়াদ শেষ",
+  "tx_confirm_queue_position__desc": "{total}টির মধ্যে {current}টি",
   "tx_confirm_signature_valid_until__title": "স্বাক্ষরের মেয়াদ শেষ",
   "tx_confirm_slow__desc": "স্বাভাবিকের চেয়ে বেশি সময় লাগছে — আপনি এটি দ্রুত করতে পারেন",
   "tx_confirm_waiting__desc": "পাঠানো হয়েছে, নেটওয়ার্ক নিশ্চিতকরণের অপেক্ষায়",
