@@ -12,6 +12,7 @@ import {
   Dialog,
   Icon,
   IconButton,
+  NATIVE_HIT_SLOP,
   NavBackButton,
   NavCloseButton,
   NumberSizeableText,
@@ -313,6 +314,9 @@ function SendReplaceTxContainer() {
   const [feeInfo, setFeeInfo] = useState<IFeeInfoUnit | undefined>(undefined);
   const [isInit, setIsInit] = useState(false);
   const [isLoadingFeeInfo, setIsLoadingFeeInfo] = useState(false);
+  // Why the new fee couldn't be estimated; Retry asks again.
+  const [feeEstimateError, setFeeEstimateError] = useState<string>();
+  const [feeEstimateAttempt, setFeeEstimateAttempt] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isEstimateFeeInit = useRef(false);
 
@@ -383,20 +387,32 @@ function SendReplaceTxContainer() {
       isEstimateFeeInit.current = true;
 
       setIsLoadingFeeInfo(true);
+      setFeeEstimateError(undefined);
 
-      const { encodedTx } =
-        await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-          networkId,
+      let f: Awaited<
+        ReturnType<typeof backgroundApiProxy.serviceGas.estimateFee>
+      >;
+      try {
+        const { encodedTx } =
+          await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
+            networkId,
+            accountId,
+            encodedTx: replaceEncodedTx,
+          });
+
+        f = await backgroundApiProxy.serviceGas.estimateFee({
           accountId,
-          encodedTx: replaceEncodedTx,
+          networkId,
+          accountAddress: account.address,
+          encodedTx,
         });
-
-      const f = await backgroundApiProxy.serviceGas.estimateFee({
-        accountId,
-        networkId,
-        accountAddress: account.address,
-        encodedTx,
-      });
+      } catch (e) {
+        // Not a fee forever loading: the row says it couldn't be estimated, and Retry asks again.
+        isEstimateFeeInit.current = false;
+        setIsLoadingFeeInfo(false);
+        setFeeEstimateError((e as Error | undefined)?.message || ' ');
+        return;
+      }
 
       // Check if the current estimated fee is higher than the default replacement transaction fee.
       // If so replace it with the normal level of the current  estimated fee.
@@ -484,6 +500,7 @@ function SendReplaceTxContainer() {
     replaceFeeInfo.gasPrice,
     replaceFeeInfo.maxFeePerGas,
     replaceFeeInfo.maxPriorityFeePerGas,
+    feeEstimateAttempt,
   ]);
 
   const newFeeInfo = useMemo(() => {
@@ -840,7 +857,8 @@ function SendReplaceTxContainer() {
   });
 
   const renderContent = useCallback(() => {
-    if (isLoadingFeeInfo || isLoadingTokenDetails)
+    // Today's page keeps waiting when the estimate fails, as it always has.
+    if (isLoadingFeeInfo || isLoadingTokenDetails || feeEstimateError)
       return (
         <Stack flex={1} justifyContent="center" alignContent="center">
           <Spinner size="large" />
@@ -922,6 +940,7 @@ function SendReplaceTxContainer() {
       </>
     );
   }, [
+    feeEstimateError,
     fillUpNativeBalance,
     handleEditReplaceTxFeeInfo,
     handleResetFeeInfo,
@@ -1053,27 +1072,70 @@ function SendReplaceTxContainer() {
           onPress={isLoadingFeeInfo || !newFeeInfo ? undefined : openFeeCustom}
           trailingIcon="ChevronGrabberVerOutline"
         >
-          {isLoadingFeeInfo || !newFeeInfo ? (
+          {feeEstimateError && !isLoadingFeeInfo ? (
+            // Couldn't be estimated: no number, and Retry under it, as the confirm page's fee (T3.8).
+            <SizableText size="$bodyMd" color="$textSubdued">
+              —
+            </SizableText>
+          ) : null}
+          {(isLoadingFeeInfo || !newFeeInfo) && !feeEstimateError ? (
             <Skeleton width={120} height="$3" radius={8} />
-          ) : (
+          ) : null}
+          {newFeeInfo && !isLoadingFeeInfo ? (
             <TxFeeAmount
               native={newFeeInfo.totalNative}
               nativeSymbol={network?.symbol}
               fiat={newFeeInfo.totalFiat}
             />
-          )}
+          ) : null}
           {isCancel ? null : (
+            // The fee it replaces, in full digits as the new one; a screen reader hears what it is, as the strike says.
             <NumberSizeableText
               size="$bodySm"
               color="$textSubdued"
               textDecorationLine="line-through"
               formatter="balance"
-              formatterOptions={{ tokenSymbol: network?.symbol }}
+              formatterOptions={{
+                tokenSymbol: network?.symbol,
+                keepLeadingZero: true,
+              }}
+              aria-label={`${intl.formatMessage({
+                id: ETranslations.fee_original_fee,
+              })} ${numberFormat(historyTx.decodedTx.totalFeeInNative ?? '', {
+                formatter: 'balance',
+                formatterOptions: {
+                  tokenSymbol: network?.symbol,
+                  keepLeadingZero: true,
+                },
+              })}`}
             >
               {historyTx.decodedTx.totalFeeInNative}
             </NumberSizeableText>
           )}
         </SignatureConfirmRow>
+        {feeEstimateError && !isLoadingFeeInfo ? (
+          <YStack pb="$3">
+            <SignatureConfirmRowNote
+              icon="ErrorOutline"
+              title={intl.formatMessage({
+                id: ETranslations.tx_confirm_fee_could_not_estimate__title,
+              })}
+              description={feeEstimateError.trim() || undefined}
+              action={
+                <Button
+                  testID="send-replace-tx-fee-retry"
+                  size="small"
+                  variant="secondary"
+                  alignSelf="center"
+                  hitSlop={NATIVE_HIT_SLOP}
+                  onPress={() => setFeeEstimateAttempt((n) => n + 1)}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_retry })}
+                </Button>
+              }
+            />
+          </YStack>
+        ) : null}
         {isInsufficientNativeBalance ? (
           <YStack pb="$3">
             <SignatureConfirmRowNote
@@ -1092,6 +1154,7 @@ function SendReplaceTxContainer() {
       </YStack>
     ),
     [
+      feeEstimateError,
       fillUpNativeBalance,
       openFeeCustom,
       historyTx.decodedTx.totalFeeInNative,
@@ -1160,9 +1223,19 @@ function SendReplaceTxContainer() {
             {...(hasOpenedFeeCustom
               ? getHeaderLeftProps(
                   isFeeCustomOpen ? (
-                    <NavBackButton onPress={closeFeeCustom} />
+                    <NavBackButton
+                      aria-label={intl.formatMessage({
+                        id: ETranslations.global_back,
+                      })}
+                      onPress={closeFeeCustom}
+                    />
                   ) : (
-                    <NavCloseButton onPress={() => navigation.pop()} />
+                    <NavCloseButton
+                      aria-label={intl.formatMessage({
+                        id: ETranslations.global_close,
+                      })}
+                      onPress={() => navigation.pop()}
+                    />
                   ),
                 )
               : {})}
@@ -1254,6 +1327,7 @@ function SendReplaceTxContainer() {
         confirmButtonProps={{
           disabled:
             isLoadingFeeInfo ||
+            Boolean(feeEstimateError) ||
             isLoadingTokenDetails ||
             isSubmitting ||
             isInsufficientNativeBalance,
