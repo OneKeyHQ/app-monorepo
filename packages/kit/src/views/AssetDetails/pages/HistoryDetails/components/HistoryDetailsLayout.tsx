@@ -70,13 +70,13 @@ export type IHistoryDetailsStatus = {
   badge?: string;
 };
 
-// A row naming one side of a privacy chain's transaction: an address, which a tap offers to copy (and to see in the
-// explorer when it is a public one), or the name of a pool, which has nothing to copy.
+// A row naming one side of a transaction when there are several: an address, which a tap offers to copy (and to see
+// in the explorer when this network's explorer knows it), or a name such as a privacy chain's pool, with nothing to copy.
 export type IHistoryDetailsEndpoint = {
   label: string;
   testID?: string;
   description?: ReactNode;
-} & ({ address: string; isPublic?: boolean } | { text: string });
+} & ({ address: string; hasExplorer?: boolean } | { text: string });
 
 // What a row's menu copies and where its explorer link goes.
 type IRowMenu = {
@@ -172,7 +172,7 @@ function EndpointRow({
             id: ETranslations.global_copy_address,
           }),
           onOpenExplorer:
-            endpoint.isPublic && onOpenAddressExplorer
+            endpoint.hasExplorer && onOpenAddressExplorer
               ? () => onOpenAddressExplorer(address)
               : undefined,
         }}
@@ -424,8 +424,8 @@ export function HistoryDetailsLayout({
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
   counterparty?: { label: string; address: string; description?: ReactNode };
-  // A privacy chain's sides in place of the counterparty and the own row: the other side among the rows, the
-  // wallet's own under Show more.
+  // Several sides in place of the counterparty and the own row (a privacy chain's, an in-app swap's): the other side
+  // among the rows, the wallet's own under Show more.
   endpoints?: {
     main: IHistoryDetailsEndpoint[];
     own: IHistoryDetailsEndpoint[];

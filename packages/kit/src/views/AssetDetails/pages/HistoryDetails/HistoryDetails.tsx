@@ -1768,8 +1768,7 @@ function HistoryDetails() {
     vaultSettings &&
     // Of the chains with rows of their own, the new layout carries Tron's (its resources); the rest keep today's page.
     (network.impl === IMPL_TRON ||
-      isEmpty(getHistoryTxMeta({ impl: network.impl }))) &&
-    !historyTx.decodedTx.actions[0]?.assetTransfer?.isInternalSwap,
+      isEmpty(getHistoryTxMeta({ impl: network.impl }))),
   );
   // Received when everything that moved came in.
   const heroDirections = (newLayoutHero?.rows ?? []).flatMap((row) =>
@@ -1923,7 +1922,7 @@ function HistoryDetails() {
           label,
           testID,
           address: endpoint.address,
-          isPublic: endpoint.isPublic,
+          hasExplorer: endpoint.isPublic,
           description,
         });
       });
@@ -1942,6 +1941,64 @@ function HistoryDetails() {
     isSentFromThisWallet,
     localWalletEndpoints,
     localWalletHistoryFlow,
+    networkId,
+  ]);
+  // An in-app swap keeps today's three rows (5d): the contract, the address that paid and the address that received,
+  // which may be on another network; a row offers its explorer only on this one's.
+  const newLayoutSwapEndpoints = useMemo(() => {
+    const transfer = historyTx?.decodedTx.actions[0]?.assetTransfer;
+    if (!transfer?.isInternalSwap) {
+      return undefined;
+    }
+    const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
+    const describe = (address: string, addressNetworkId: string) => (
+      <AddressInfo
+        address={address}
+        networkId={addressNetworkId}
+        accountId={accountId}
+        allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+        addressMap={addressMap}
+      />
+    );
+    const main: IHistoryDetailsEndpoint[] = [];
+    if (to) {
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.sig_interact_contract_label,
+        }),
+        address: to,
+        hasExplorer: true,
+        description: describe(to, networkId),
+      });
+    }
+    if (from) {
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.swap_history_detail_pay_address,
+        }),
+        address: from,
+        hasExplorer: true,
+        description: describe(from, networkId),
+      });
+    }
+    if (swapReceivedAddress) {
+      const receivedNetworkId = swapReceivedNetworkId || networkId;
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.swap_history_detail_received_address,
+        }),
+        address: swapReceivedAddress,
+        hasExplorer: receivedNetworkId === networkId,
+        description: describe(swapReceivedAddress, receivedNetworkId),
+      });
+    }
+    return { main, own: [] };
+  }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    historyTx?.decodedTx.actions,
+    intl,
     networkId,
   ]);
   // Bitcoin and the like: the page of its inputs and outputs, as today's button opens it (hidden while confirming on
@@ -2057,7 +2114,7 @@ function HistoryDetails() {
         feeRows={newLayoutFeeRows}
         fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
-        endpoints={newLayoutEndpoints}
+        endpoints={newLayoutEndpoints ?? newLayoutSwapEndpoints}
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
