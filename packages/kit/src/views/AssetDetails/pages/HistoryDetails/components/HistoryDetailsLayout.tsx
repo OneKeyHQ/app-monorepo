@@ -63,6 +63,14 @@ export type IHistoryDetailsStatus = {
   badge?: string;
 };
 
+// A row naming one side of a privacy chain's transaction: an address, which a tap offers to copy (and to see in the
+// explorer when it is a public one), or the name of a pool, which has nothing to copy.
+export type IHistoryDetailsEndpoint = {
+  label: string;
+  testID?: string;
+  description?: ReactNode;
+} & ({ address: string; isPublic?: boolean } | { text: string });
+
 // What a row's menu copies and where its explorer link goes.
 type IRowMenu = {
   label: string;
@@ -122,6 +130,50 @@ function MenuRow({
         </YStack>
       }
     />
+  );
+}
+
+function EndpointRow({
+  endpoint,
+  onOpenAddressExplorer,
+}: {
+  endpoint: IHistoryDetailsEndpoint;
+  onOpenAddressExplorer?: (address: string) => void;
+}) {
+  const intl = useIntl();
+  if ('text' in endpoint) {
+    return (
+      <YStack testID={endpoint.testID}>
+        <SignatureConfirmRow label={endpoint.label} alignTop>
+          <SizableText size="$bodyMd" textAlign="right">
+            {endpoint.text}
+          </SizableText>
+          {endpoint.description}
+        </SignatureConfirmRow>
+      </YStack>
+    );
+  }
+  const { address } = endpoint;
+  return (
+    <YStack testID={endpoint.testID}>
+      <MenuRow
+        alignTop
+        menu={{
+          label: endpoint.label,
+          copyText: address,
+          copyLabel: intl.formatMessage({
+            id: ETranslations.global_copy_address,
+          }),
+          onOpenExplorer:
+            endpoint.isPublic && onOpenAddressExplorer
+              ? () => onOpenAddressExplorer(address)
+              : undefined,
+        }}
+      >
+        <AddressText address={address} />
+        {endpoint.description}
+      </MenuRow>
+    </YStack>
   );
 }
 
@@ -268,6 +320,7 @@ export function HistoryDetailsLayout({
   feeRows,
   fee,
   counterparty,
+  endpoints,
   ownLabel,
   txid,
   notificationAccountId,
@@ -289,6 +342,12 @@ export function HistoryDetailsLayout({
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
   counterparty?: { label: string; address: string; description?: ReactNode };
+  // A privacy chain's sides in place of the counterparty and the own row: the other side among the rows, the
+  // wallet's own under Show more.
+  endpoints?: {
+    main: IHistoryDetailsEndpoint[];
+    own: IHistoryDetailsEndpoint[];
+  };
   // The wallet's own side, under Show more: From for what it sent, To for what it received.
   ownLabel: string;
   txid: string;
@@ -359,7 +418,14 @@ export function HistoryDetailsLayout({
         >
           {fee}
         </SignatureConfirmRow>
-        {counterparty ? (
+        {endpoints?.main.map((endpoint, index) => (
+          <EndpointRow
+            key={`${endpoint.label}-${index}`}
+            endpoint={endpoint}
+            onOpenAddressExplorer={onOpenAddressExplorer}
+          />
+        ))}
+        {!endpoints && counterparty ? (
           <MenuRow
             alignTop
             menu={{
@@ -407,10 +473,20 @@ export function HistoryDetailsLayout({
         onPress={() => setIsMoreOpen((open) => !open)}
       />
       <HeightTransition hide={!isMoreOpen}>
-        <YStack>
-          <SignatureConfirmRow label={ownLabel}>
-            <FromValue accountId={accountId} networkId={networkId} />
-          </SignatureConfirmRow>
+        <YStack testID="history-details-more">
+          {endpoints ? (
+            endpoints.own.map((endpoint, index) => (
+              <EndpointRow
+                key={`${endpoint.label}-${index}`}
+                endpoint={endpoint}
+                onOpenAddressExplorer={onOpenAddressExplorer}
+              />
+            ))
+          ) : (
+            <SignatureConfirmRow label={ownLabel}>
+              <FromValue accountId={accountId} networkId={networkId} />
+            </SignatureConfirmRow>
+          )}
           {moreRows.map((row) => (
             <SignatureConfirmRow
               key={row.label}

@@ -111,7 +111,10 @@ import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 
-import type { IHistoryDetailsHero } from './components/HistoryDetailsLayout';
+import type {
+  IHistoryDetailsEndpoint,
+  IHistoryDetailsHero,
+} from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
 
@@ -1746,7 +1749,6 @@ function HistoryDetails() {
     newLayoutHero &&
     network &&
     vaultSettings &&
-    !isLocalWalletHistory &&
     // Of the chains with rows of their own, the new layout carries Tron's (its resources); the rest keep today's page.
     (network.impl === IMPL_TRON ||
       isEmpty(getHistoryTxMeta({ impl: network.impl }))) &&
@@ -1811,6 +1813,112 @@ function HistoryDetails() {
     networkId,
     txAddresses,
     vaultSettings?.isUtxo,
+  ]);
+  // A privacy chain names each side as today's page does (an address it may show, or a pool), and splits them as every
+  // chain's are split (S8.1): the other side among the rows, the wallet's own under Show more.
+  const newLayoutEndpoints = useMemo(() => {
+    if (!localWalletHistoryFlow || !localWalletEndpoints) {
+      return undefined;
+    }
+    const senderUnknown = (
+      <SizableText color="$textSubdued" size="$bodySm" textAlign="right">
+        {intl.formatMessage({
+          id: ETranslations.privacy_history_sender_unknown__desc,
+        })}
+      </SizableText>
+    );
+    const toRows = (direction: 'from' | 'to') => {
+      const label = intl.formatMessage({
+        id:
+          direction === 'from'
+            ? ETranslations.global_from
+            : ETranslations.global_to,
+      });
+      const rows: IHistoryDetailsEndpoint[] = [];
+      if (
+        direction === 'from' &&
+        !isSentFromThisWallet &&
+        !localWalletHistoryFlow.from.length &&
+        !localWalletEndpoints.from.length
+      ) {
+        rows.push({
+          label,
+          text: intl.formatMessage({ id: ETranslations.global_unknown }),
+          description: senderUnknown,
+        });
+      }
+      localWalletEndpoints[direction].forEach((endpoint) => {
+        if (!endpoint.address) {
+          rows.push({
+            label,
+            testID: `history-details-${direction}-pool`,
+            text: endpoint.poolLabel ?? '',
+            description:
+              direction === 'from' && !endpoint.isOwn && !isSentFromThisWallet
+                ? senderUnknown
+                : undefined,
+          });
+          return;
+        }
+        let description: ReactNode;
+        if (endpoint.isPublic) {
+          description = (
+            <AddressInfo
+              address={endpoint.address}
+              networkId={networkId}
+              accountId={accountId}
+              allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+              addressMap={addressMap}
+            />
+          );
+        } else if (endpoint.isOwn) {
+          description = (
+            <SizableText color="$textSubdued" size="$bodySm">
+              {endpoint.poolLabel}
+            </SizableText>
+          );
+        } else {
+          description = (
+            <XStack gap="$1.5" alignItems="center">
+              <Icon name="ShieldOutline" size="$4" color="$iconSubdued" />
+              <SizableText color="$textSubdued" size="$bodySm" flexShrink={1}>
+                {intl.formatMessage({
+                  id: ETranslations.privacy_history_local_recipient__desc,
+                })}
+              </SizableText>
+            </XStack>
+          );
+        }
+        let testID: string | undefined;
+        if (endpoint.isOwn) {
+          testID = `history-details-${direction}-own`;
+        } else if (!endpoint.isPublic) {
+          testID = `history-details-${direction}-recipient`;
+        }
+        rows.push({
+          label,
+          testID,
+          address: endpoint.address,
+          isPublic: endpoint.isPublic,
+          description,
+        });
+      });
+      return rows;
+    };
+    const from = toRows('from');
+    const to = toRows('to');
+    return isSentFromThisWallet
+      ? { main: to, own: from }
+      : { main: from, own: to };
+  }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    intl,
+    isSentFromThisWallet,
+    localWalletEndpoints,
+    localWalletHistoryFlow,
+    networkId,
   ]);
   // Bitcoin and the like: the page of its inputs and outputs, as today's button opens it (hidden while confirming on
   // chains that leave it out until then).
@@ -1925,6 +2033,7 @@ function HistoryDetails() {
         feeRows={newLayoutFeeRows}
         fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
+        endpoints={newLayoutEndpoints}
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
@@ -1937,13 +2046,26 @@ function HistoryDetails() {
           vaultSettings?.hideBlockExplorer ? undefined : openTxExplorer
         }
         extra={
-          accountId && accountUtils.isWatchingAccount({ accountId }) ? null : (
-            <TxKYTRiskCheck
-              kyt={kytResult}
-              transfers={kytReceives}
-              networkName={network?.name}
-            />
-          )
+          <>
+            {/* A privacy chain's decrypted memo, as today's page shows it. */}
+            {isLocalWalletHistory &&
+            (txDetails?.memo || txDetails?.binaryMemos?.length) ? (
+              <YStack py="$3">
+                <ZcashMemo
+                  text={txDetails.memo}
+                  binaryMemos={txDetails.binaryMemos}
+                />
+              </YStack>
+            ) : null}
+            {accountId &&
+            accountUtils.isWatchingAccount({ accountId }) ? null : (
+              <TxKYTRiskCheck
+                kyt={kytResult}
+                transfers={kytReceives}
+                networkName={network?.name}
+              />
+            )}
+          </>
         }
         moreRows={newLayoutMoreRows}
       />
