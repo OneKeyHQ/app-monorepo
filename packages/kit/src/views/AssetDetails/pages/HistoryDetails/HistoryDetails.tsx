@@ -55,7 +55,11 @@ import {
   POLLING_DEBOUNCE_INTERVAL,
   POLLING_INTERVAL_FOR_HISTORY,
 } from '@onekeyhq/shared/src/consts/walletConsts';
-import { IMPL_DOT, IMPL_SOL } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_DOT,
+  IMPL_SOL,
+  IMPL_TRON,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -102,6 +106,7 @@ import {
 import { getHistoryTxMeta } from '../../utils';
 
 import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
@@ -1742,7 +1747,9 @@ function HistoryDetails() {
     network &&
     vaultSettings &&
     !isLocalWalletHistory &&
-    isEmpty(getHistoryTxMeta({ impl: network.impl })) &&
+    // Of the chains with rows of their own, the new layout carries Tron's (its resources); the rest keep today's page.
+    (network.impl === IMPL_TRON ||
+      isEmpty(getHistoryTxMeta({ impl: network.impl }))) &&
     !historyTx.decodedTx.actions[0]?.assetTransfer?.isInternalSwap,
   );
   const isReceived =
@@ -1813,6 +1820,25 @@ function HistoryDetails() {
     (historyTx?.decodedTx.status !== EDecodedTxStatus.Pending ||
       !vaultSettings.hideTxUtxoListWhenPending),
   );
+  // Tron: the energy and bandwidth it used, between the network and the fee as on the confirm page (7a).
+  const newLayoutFeeRows = useMemo(() => {
+    if (network?.impl !== IMPL_TRON) {
+      return undefined;
+    }
+    const usage = getTronResourceUsage(txDetails?.receipt);
+    if (!usage) {
+      return undefined;
+    }
+    return [
+      {
+        label: intl.formatMessage({ id: ETranslations.global_resources }),
+        value: intl.formatMessage(
+          { id: ETranslations.global_energy_bandwidth_num },
+          { num_1: usage.energy, num_2: usage.bandwidth },
+        ),
+      },
+    ];
+  }, [intl, network?.impl, txDetails?.receipt]);
   const newLayoutMoreRows = useMemo(() => {
     const rows: { label: string; value?: string; onPress?: () => void }[] = [];
     if (vaultSettings?.nonceRequired && !isNil(txInfo?.nonce)) {
@@ -1896,6 +1922,7 @@ function HistoryDetails() {
           badge: badgeId ? intl.formatMessage({ id: badgeId }) : undefined,
         }}
         time={txInfo?.date ?? '-'}
+        feeRows={newLayoutFeeRows}
         fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
         ownLabel={intl.formatMessage({
