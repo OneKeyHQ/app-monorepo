@@ -15,6 +15,10 @@ import createWebViewNavigator from '../Modal/createWebViewNavigator';
 import { createStackNavigator } from '../StackNavigator';
 
 import { hasStackNavigatorModal } from './CommonConfig';
+import {
+  renderModalHorizontalSafeAreaScreen,
+  shouldApplyHorizontalSafeArea,
+} from './ModalHorizontalSafeArea';
 
 import type { ICommonNavigatorConfig, IScreenOptionsInfo } from './types';
 import type { IModalNavigationOptions } from '../ScreenProps';
@@ -249,7 +253,14 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
           ))}
         </ModalJsStack.Navigator>
       ) : (
-        <ModalStackComponent.Navigator screenOptions={makeScreenOptions}>
+        <ModalStackComponent.Navigator
+          screenOptions={makeScreenOptions}
+          screenLayout={
+            shouldApplyHorizontalSafeArea
+              ? renderModalHorizontalSafeAreaScreen
+              : undefined
+          }
+        >
           {screens.map(({ key, name, component, options }) => (
             <ModalStack.Screen
               key={key}

@@ -25,7 +25,7 @@ import {
 import HistoryDetails from './HistoryDetails';
 
 // The new history detail on a privacy chain: the same sides as today's page names them, split the way every chain's
-// are, the other side among the rows and the wallet's own under Show more.
+// are, the other side among the rows and the wallet's own under Show more. A pool goes by its kind (Private, Public).
 
 let mockHistory: IAccountHistoryTx;
 let mockTxDetails: Partial<IOnChainHistoryTx> | undefined;
@@ -355,7 +355,9 @@ it('keeps the recipient among the rows and our sending pool under Show more', ()
     to.getByText(ETranslations.privacy_history_local_recipient__desc),
   ).toBeTruthy();
   const from = inMore('history-details-from-pool');
-  expect(from.getByText('Ironwood pool')).toBeTruthy();
+  expect(
+    from.getByText(ETranslations.private_send_private_option),
+  ).toBeTruthy();
   expect(from.queryByRole('button')).toBeNull();
   expect(result.container.textContent).not.toContain(OWN_UA);
 });
@@ -367,7 +369,7 @@ it('keeps a hidden sender among the rows and our receiving pool under Show more'
   const { inMain, inMore } = sides(result);
   const from = inMain('history-details-from-pool');
   expect(
-    from.getByText(ETranslations.privacy_history_shielded__title),
+    from.getByText(ETranslations.private_send_private_option),
   ).toBeTruthy();
   expect(
     from.getByText(ETranslations.privacy_history_sender_unknown__desc),
@@ -376,7 +378,9 @@ it('keeps a hidden sender among the rows and our receiving pool under Show more'
     result.getAllByText(ETranslations.privacy_history_sender_unknown__desc),
   ).toHaveLength(1);
   expect(
-    inMore('history-details-to-pool').getByText('Ironwood pool'),
+    inMore('history-details-to-pool').getByText(
+      ETranslations.private_send_private_option,
+    ),
   ).toBeTruthy();
 });
 
@@ -415,11 +419,13 @@ it('shows our displayed receiving address under Show more, with its pool and a m
   const result = render(<HistoryDetails />);
   const { inMain, inMore } = sides(result);
   expect(
-    inMain('history-details-from-pool').getByText('Ironwood pool'),
+    inMain('history-details-from-pool').getByText(
+      ETranslations.private_send_private_option,
+    ),
   ).toBeTruthy();
   const to = inMore('history-details-to-own');
   expect(to.getByRole('button').textContent).toContain(OWN_UA);
-  expect(to.getByText('Ironwood pool')).toBeTruthy();
+  expect(to.getByText(ETranslations.private_send_private_option)).toBeTruthy();
 });
 
 it('keeps a shielding move to our own pool among the rows, from our transparent address', () => {
@@ -430,7 +436,9 @@ it('keeps a shielding move to our own pool among the rows, from our transparent 
   const result = render(<HistoryDetails />);
   const { inMain, more } = sides(result);
   expect(
-    inMain('history-details-to-pool').getByText('Ironwood pool'),
+    inMain('history-details-to-pool').getByText(
+      ETranslations.private_send_private_option,
+    ),
   ).toBeTruthy();
   expect(more.textContent).toContain(OWN_T);
   expect(result.container.textContent?.split(OWN_T)).toHaveLength(2);
@@ -443,9 +451,12 @@ it('writes an unknown sender among the rows when nothing names it', () => {
   transfer.from = '';
   transfer.receives[0].from = '';
   const result = render(<HistoryDetails />);
-  const { more } = sides(result);
-  const unknown = result.getByText(ETranslations.global_unknown);
-  expect(more.contains(unknown)).toBe(false);
+  const { inMain } = sides(result);
+  expect(
+    inMain('history-details-from-unknown').getByText(
+      ETranslations.global_unknown,
+    ),
+  ).toBeTruthy();
   expect(
     result.getAllByText(ETranslations.privacy_history_sender_unknown__desc),
   ).toHaveLength(1);

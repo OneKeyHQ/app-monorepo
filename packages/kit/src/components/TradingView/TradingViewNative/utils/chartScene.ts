@@ -728,9 +728,11 @@ export function buildTradingViewNativeChartScene({
     chartSettings === undefined ||
     chartSettings.grid.style === 'both' ||
     chartSettings.grid.style === 'vertical';
+  // Ticks, the crosshair, and the latest price all use the axis display precision.
+  const axisLabelDecimalPlaces = priceAxisDecimalPlaces ?? priceDecimalPlaces;
   const resolvedCurrentPriceLabel =
     currentPriceLabel ??
-    getTradingViewNativeCurrentPriceLabel(points, priceDecimalPlaces);
+    getTradingViewNativeCurrentPriceLabel(points, axisLabelDecimalPlaces);
   let resolvedPriceAxisWidth = showYAxis ? Math.max(priceAxisWidth ?? 0, 0) : 0;
   if (showYAxis && !Number.isFinite(priceAxisWidth)) {
     const volumeAxisLabel = hasVolume
@@ -754,13 +756,13 @@ export function buildTradingViewNativeChartScene({
           ? ''
           : getTradingViewNativeCurrentPriceAxisLabel(
               resolvedCurrentPriceLabel,
-              priceDecimalPlaces,
+              axisLabelDecimalPlaces,
             ),
         'priceAxis',
       ),
       widestPriceLabelWidth: Math.max(
         measureTextWidth(
-          getTradingViewNativePriceAxisLabel(points, priceDecimalPlaces),
+          getTradingViewNativePriceAxisLabel(points, axisLabelDecimalPlaces),
           'priceAxis',
         ),
         measureTextWidth(chartComponentPriceAxisLabel, 'priceAxis'),
@@ -1487,6 +1489,26 @@ export function buildTradingViewNativeChartScene({
     }
   }
 
+  const tradeMarkTooltipCommands: ITradingViewNativeChartSceneCommand[] = [];
+  appendTradingViewNativeTradeMarkCommands({
+    candleIntervalSeconds,
+    candleTimeMode,
+    commands,
+    components: chartComponents,
+    crosshair,
+    customPaintStyles,
+    getPointX,
+    maxPrice,
+    measureTextWidth,
+    minPrice,
+    points,
+    priceAxisX,
+    priceChartHeight,
+    priceScaleMode: resolvedPriceScaleMode,
+    priceSource: primarySeries.priceSource,
+    tooltipCommands: tradeMarkTooltipCommands,
+  });
+
   commands.push(
     ...chartComponentCommandLayers.priceLabelCommands,
     ...currentPriceLabelCommands,
@@ -1518,7 +1540,7 @@ export function buildTradingViewNativeChartScene({
       crosshairValueText = formatTradingViewNativePriceTick(
         crosshairPrice,
         4,
-        priceDecimalPlaces,
+        axisLabelDecimalPlaces,
       );
     } else if (crosshairVolume !== null) {
       crosshairValueText = formatTradingViewNativeVolume(crosshairVolume);
@@ -1612,23 +1634,7 @@ export function buildTradingViewNativeChartScene({
       priceAxisX,
     });
 
-  appendTradingViewNativeTradeMarkCommands({
-    candleIntervalSeconds,
-    candleTimeMode,
-    commands,
-    components: chartComponents,
-    crosshair,
-    customPaintStyles,
-    getPointX,
-    maxPrice,
-    measureTextWidth,
-    minPrice,
-    points,
-    priceAxisX,
-    priceChartHeight,
-    priceScaleMode: resolvedPriceScaleMode,
-    priceSource: primarySeries.priceSource,
-  });
+  commands.push(...tradeMarkTooltipCommands);
 
   return {
     autoPriceRange: layout.autoPriceRange,

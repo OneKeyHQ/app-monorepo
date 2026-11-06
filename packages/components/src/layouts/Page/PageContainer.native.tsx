@@ -31,6 +31,7 @@ export function PageContainer({
   fullPage,
   testID,
   backgroundColor,
+  directFooter,
 }: IPageProps) {
   const { scrollEnabled, scrollProps, scrollFollowsKeyboard } =
     useContext(PageContext);
@@ -114,7 +115,10 @@ export function PageContainer({
         ) : (
           children
         )}
-        <BasicPageFooter onKeyboardLiftChange={setIsFooterLiftedByKeyboard} />
+        <BasicPageFooter
+          directProps={directFooter}
+          onKeyboardLiftChange={setIsFooterLiftedByKeyboard}
+        />
       </BasicPage>
     ),
     [
@@ -131,6 +135,7 @@ export function PageContainer({
       scrollFollowsKeyboard,
       contextValue,
       children,
+      directFooter,
     ],
   );
 }

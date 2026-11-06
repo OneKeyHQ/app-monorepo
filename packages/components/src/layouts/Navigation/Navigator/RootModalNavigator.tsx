@@ -6,8 +6,6 @@ import { createStackNavigator as createJsStackNavigator } from '@react-navigatio
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
 import { Theme } from '../../../content/Theme';
 import { EPageType } from '../../../hocs';
 import { useTheme, useThemeName } from '../../../hooks';
@@ -19,6 +17,10 @@ import {
   TransparentModalTheme,
 } from './CommonConfig';
 import ModalFlowNavigator, { toJsStackOptions } from './ModalFlowNavigator';
+import {
+  ModalHorizontalSafeAreaContext,
+  shouldApplyHorizontalSafeArea,
+} from './ModalHorizontalSafeArea';
 
 import type { IModalFlowNavigatorConfig } from './ModalFlowNavigator';
 import type { ViewInstance } from 'react-native';
@@ -46,13 +48,15 @@ const ModalJsStack = createJsStackNavigator();
 
 // iPhone Duo places the status bar and camera in a side strip and reports it
 // as a horizontal window safe area inset. Modal pages only handle top/bottom
-// insets, so keep their headers and content out of that strip, as the tab
-// scenes do. Pad only by how far the modal reaches into the window insets: a
-// centered sheet in landscape never touches the strip. The native
-// SafeAreaView is not used because UIKit reports a stale side inset inside a
-// sheet after rotating back to portrait.
-const shouldApplyHorizontalSafeArea =
-  platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad;
+// insets, so keep their content out of that strip, as the tab scenes do. Pad
+// only by how far the modal reaches into the window insets: a centered sheet
+// in landscape never touches the strip. The native SafeAreaView is not used
+// because UIKit reports a stale side inset inside a sheet after rotating back
+// to portrait.
+//
+// The padding is measured here but applied inside each screen: UIKit lays out
+// the vertical bar against the navigation controller's edge, so padding around
+// the navigator would drag the bar out of the strip and over the page.
 const styles = StyleSheet.create({
   horizontalSafeArea: { flex: 1 },
 });
@@ -80,23 +84,29 @@ function HorizontalSafeAreaModalContent({ children }: { children: ReactNode }) {
     measureFrame();
   }, [measureFrame, windowWidth, left, right]);
 
-  const style = useMemo(() => {
-    const paddingLeft = frame ? Math.max(0, left - frame.x) : 0;
-    const paddingRight = frame
-      ? Math.max(0, right - (windowWidth - frame.x - frame.width))
-      : 0;
-    // The padded strip shows this color: pages paint `bgApp`, so the
-    // background still reaches the screen edge while content stays inset.
-    return [
-      styles.horizontalSafeArea,
-      { paddingLeft, paddingRight, backgroundColor: theme.bgApp.val },
-    ];
-  }, [frame, left, right, windowWidth, theme.bgApp.val]);
+  const padding = useMemo(
+    () => ({
+      paddingLeft: frame ? Math.max(0, left - frame.x) : 0,
+      paddingRight: frame
+        ? Math.max(0, right - (windowWidth - frame.x - frame.width))
+        : 0,
+    }),
+    [frame, left, right, windowWidth],
+  );
+
+  // The padded strip shows this color: pages paint `bgApp`, so the background
+  // still reaches the screen edge while content stays inset.
+  const style = useMemo(
+    () => [styles.horizontalSafeArea, { backgroundColor: theme.bgApp.val }],
+    [theme.bgApp.val],
+  );
 
   return (
-    <View ref={viewRef} style={style} onLayout={measureFrame}>
-      {children}
-    </View>
+    <ModalHorizontalSafeAreaContext.Provider value={padding}>
+      <View ref={viewRef} style={style} onLayout={measureFrame}>
+        {children}
+      </View>
+    </ModalHorizontalSafeAreaContext.Provider>
   );
 }
 
