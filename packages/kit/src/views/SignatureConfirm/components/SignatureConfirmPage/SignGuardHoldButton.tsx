@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
+import { Alert } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -10,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import {
+  AndroidHaptics,
   Haptics,
   ImpactFeedbackStyle,
   XStack,
@@ -21,10 +23,11 @@ import type {
   ISizableTextProps,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
-import type { LayoutChangeEvent } from 'react-native';
+import type { AccessibilityActionEvent, LayoutChangeEvent } from 'react-native';
 
 type ITone = 'caution' | 'critical' | 'neutral';
 
@@ -81,6 +84,28 @@ const LET_GO_MS = 300;
 const PRESSED_SCALE = 0.97;
 const PRESS_IN_MS = 150;
 const TICKS = [0.25, 0.5, 0.75];
+
+// What the hold feels like. Android plays its own constants (A2.1): the ticks SEGMENT_TICK, full and the lift that confirms
+// the nearest it offers to GESTURE_THRESHOLD_ACTIVATE and CONFIRM, a slide off a light tick; an older phone the older ones.
+const FEEL = platformEnv.isNativeAndroid
+  ? {
+      tick: () =>
+        Haptics.android(AndroidHaptics.Segment_Tick, AndroidHaptics.Clock_Tick),
+      full: () => Haptics.android(AndroidHaptics.Long_Press),
+      confirm: () =>
+        Haptics.android(AndroidHaptics.Confirm, AndroidHaptics.Long_Press),
+      off: () => Haptics.android(AndroidHaptics.Clock_Tick),
+    }
+  : {
+      tick: () => Haptics.selection(),
+      full: () => Haptics.impact(ImpactFeedbackStyle.Light),
+      confirm: () => {},
+      off: () => {},
+    };
+
+// A screen reader can't hold (a double-tap and hold at best): the button also offers Confirm anyway, which asks again in
+// the system's own dialog.
+const CONFIRM_ANYWAY_ACTION = 'confirmAnyway';
 
 function Words({
   tone,
@@ -178,7 +203,7 @@ export function SignGuardHoldButton({
       });
       clearTicks();
       ticks.current = TICKS.map((share) =>
-        setTimeout(() => Haptics.selection(), holdMs * share),
+        setTimeout(() => FEEL.tick(), holdMs * share),
       );
     })
     .onTouchesMove((event, stateManager) => {
@@ -190,6 +215,9 @@ export function SignGuardHoldButton({
           touch.x > size.width ||
           touch.y > size.height)
       ) {
+        if (!isOff.current) {
+          FEEL.off();
+        }
         isOff.current = true;
         stateManager.fail();
       }
@@ -197,10 +225,11 @@ export function SignGuardHoldButton({
     .onStart(() => {
       clearTicks();
       setIsFull(true);
-      Haptics.impact(ImpactFeedbackStyle.Light);
+      FEEL.full();
     })
     .onEnd((_event, success) => {
       if (success && !isOff.current) {
+        FEEL.confirm();
         onHeld();
       }
     })
@@ -213,6 +242,28 @@ export function SignGuardHoldButton({
       ? ETranslations.sign_guard_release_to_confirm__action
       : ETranslations.sign_guard_hold_to_confirm_anyway__action,
   });
+  const confirmAnywayText = intl.formatMessage({
+    id: ETranslations.sign_guard_confirm_anyway__action,
+  });
+  const askConfirmAnyway = () => {
+    if (disabled) {
+      return;
+    }
+    Alert.alert(confirmAnywayText, undefined, [
+      {
+        text: intl.formatMessage({ id: ETranslations.global_cancel }),
+        style: 'cancel',
+      },
+      { text: confirmAnywayText, style: 'destructive', onPress: onHeld },
+    ]);
+  };
+  const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
+    const { actionName } = event.nativeEvent;
+    // The screen reader's double-tap lands here too: a tap can't hold.
+    if (actionName === CONFIRM_ANYWAY_ACTION || actionName === 'activate') {
+      askConfirmAnyway();
+    }
+  };
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setSize((current) =>
@@ -229,6 +280,11 @@ export function SignGuardHoldButton({
           role="button"
           aria-label={text}
           aria-disabled={disabled}
+          accessibilityActions={[
+            { name: 'activate' },
+            { name: CONFIRM_ANYWAY_ACTION, label: confirmAnywayText },
+          ]}
+          onAccessibilityAction={handleAccessibilityAction}
           h="$14"
           borderRadius="$full"
           borderCurve="continuous"

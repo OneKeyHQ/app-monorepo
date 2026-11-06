@@ -5,6 +5,7 @@ import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { useNavigation } from '@react-navigation/core';
 
 import {
+  AndroidHaptics,
   Haptics,
   NavBackButton,
   NavCloseButton,
@@ -176,7 +177,10 @@ export function useSignGuardDetails({
       return;
     }
     setFeltRiskKey(model.riskKey);
-    if (landedKind === 'critical') {
+    if (platformEnv.isNativeAndroid) {
+      // Android's own constant for a finding (A2.1); an older phone the nearest older one.
+      Haptics.android(AndroidHaptics.Reject, AndroidHaptics.Long_Press);
+    } else if (landedKind === 'critical') {
       Haptics.error();
     } else {
       Haptics.warning();
