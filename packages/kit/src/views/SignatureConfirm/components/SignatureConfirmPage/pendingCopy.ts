@@ -10,8 +10,8 @@ export const SIGNATURE_CONFIRM_PENDING_COPY = {
   // Result card 4 (B): a request, or a history entry, with no asset change to show leads with these words. "To show",
   // as a contract call just sent may not be read yet.
   noAssetChange: 'No asset changes to show',
-  // D3 (draft 18.1, 18.1b): the amount of the wallet's own approval before a swap. {amount} is the swap's, with its symbol.
+  // D3 (draft 18.1, 18.1b): the amount of the wallet's own approval before a swap. {amount} is the swap's, with its symbol;
+  // the same words turn red when the field holds less (what is allowed, not what isn't).
   approvalThisSwapOnly: 'This swap only',
   approvalSwapNeedHint: 'At least the {amount} this swap uses',
-  approvalSwapNeedError: "Can't be less than the {amount} this swap uses",
 } as const;

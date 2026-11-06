@@ -408,10 +408,10 @@ export function ApprovalAmountCustom({
     .plus(new BigNumber(value).isFinite() ? value : 0)
     .toFixed();
   const minimumText = minimum
-    ? (isTooLow
-        ? SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedError
-        : SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedHint
-      ).replace('{amount}', formatTokenAmount(minimum, token.info.symbol))
+    ? SIGNATURE_CONFIRM_PENDING_COPY.approvalSwapNeedHint.replace(
+        '{amount}',
+        formatTokenAmount(minimum, token.info.symbol),
+      )
     : undefined;
   let borderColor = '$transparent';
   if (isTooLow) {
