@@ -12,6 +12,8 @@ import {
   Dialog,
   Icon,
   IconButton,
+  NavBackButton,
+  NavCloseButton,
   NumberSizeableText,
   Page,
   SizableText,
@@ -28,6 +30,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import {
   useDevSettingsPersistAtom,
   useInscriptionProtectionStateAtom,
@@ -61,6 +64,7 @@ import {
   useConfirmSheetFooterProps,
   useConfirmSheetScrollProps,
 } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
+import { SignatureConfirmHeaderTitle } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
@@ -69,11 +73,21 @@ import {
   SignatureConfirmRow,
   SignatureConfirmRowNote,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
+import {
+  SignGuardPush,
+  SignGuardPushTitle,
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/SignGuardPush';
+import {
+  getHeaderLeftProps,
+  useInPlaceBack,
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/useSignGuardDetails';
 import { TxFeeAmount } from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
+import { TxFeeEditor } from '../../../SignatureConfirm/components/TxFee/TxFeeEditor';
 import {
   buildReplaceTxPageModel,
   findAddressTags,
 } from '../../../SignatureConfirm/pageModel/signatureConfirmPageModel';
+import { SignatureConfirmTestIDs } from '../../../SignatureConfirm/testIDs';
 import { FeeEditor } from '../../components/SendFee';
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SendTestIDs } from '../../testIDs';
@@ -86,10 +100,13 @@ function ReplaceTxConfirmFooter({
   isDisabled,
   isSubmitting,
   onConfirm,
+  feeCustom,
 }: {
   isDisabled: boolean;
   isSubmitting: boolean;
   onConfirm: () => void;
+  // The fee's custom fields are in place: Save, with Reset before it once a fee was set by hand (D5).
+  feeCustom?: { save?: ITxFeeCustomSave; onReset?: () => void };
 }) {
   const intl = useIntl();
   // In the confirm sheet on a phone, iOS keeps the bottom inset under the page; the footer only adds what that leaves
@@ -100,22 +117,54 @@ function ReplaceTxConfirmFooter({
     // The footer keeps the bottom inset itself, as the message confirmation's does.
     <Page.Footer disableKeyboardAnimation>
       <Page.FooterActions
+        cancelButton={
+          feeCustom?.onReset ? (
+            <YStack flexGrow={1} flexBasis={0}>
+              <Button
+                testID={SendTestIDs.replaceTxFeeReset}
+                variant="secondary"
+                size="large"
+                h="$14"
+                py="$0"
+                onPress={feeCustom.onReset}
+              >
+                {intl.formatMessage({ id: ETranslations.global_reset })}
+              </Button>
+            </YStack>
+          ) : undefined
+        }
         confirmButton={
-          <YStack flexGrow={1} flexBasis={0}>
-            <Button
-              // The old page's footer id, so QA scripts find Confirm on both.
-              testID="page-footer-confirm"
-              variant="primary"
-              size="large"
-              h="$14"
-              py="$0"
-              disabled={isDisabled}
-              loading={isSubmitting}
-              onPress={onConfirm}
-            >
-              {intl.formatMessage({ id: ETranslations.global_confirm })}
-            </Button>
-          </YStack>
+          feeCustom ? (
+            <YStack flexGrow={1} flexBasis={0}>
+              <Button
+                testID={SignatureConfirmTestIDs.TxFeeCustomSave}
+                variant="primary"
+                size="large"
+                h="$14"
+                py="$0"
+                disabled={!feeCustom.save || feeCustom.save.isDisabled}
+                onPress={feeCustom.save?.onSave}
+              >
+                {intl.formatMessage({ id: ETranslations.action_save })}
+              </Button>
+            </YStack>
+          ) : (
+            <YStack flexGrow={1} flexBasis={0}>
+              <Button
+                // The old page's footer id, so QA scripts find Confirm on both.
+                testID="page-footer-confirm"
+                variant="primary"
+                size="large"
+                h="$14"
+                py="$0"
+                disabled={isDisabled}
+                loading={isSubmitting}
+                onPress={onConfirm}
+              >
+                {intl.formatMessage({ id: ETranslations.global_confirm })}
+              </Button>
+            </YStack>
+          )
         }
         $gtMd={{ flexDirection: 'row', alignItems: 'flex-end' }}
         {...confirmSheetFooterProps}
@@ -667,13 +716,9 @@ function SendReplaceTxContainer() {
     [],
   );
 
-  const handleEditReplaceTxFeeInfo = useCallback(() => {
-    if (!feeInfo) return;
-    const sendSelectedFee = {
-      feeType: EFeeType.Custom,
-      presetIndex: 0,
-    };
-
+  // What the fee's custom fields start from: the fee being replaced (its floor) and the one set now.
+  const replaceFeeEditorInput = useMemo(() => {
+    if (!feeInfo) return undefined;
     const replaceTxOriginalFeeInfo: IFeeInfoUnit = {
       common: feeInfo?.common,
       gasEIP1559:
@@ -727,6 +772,27 @@ function SendReplaceTxContainer() {
         feeInfo: customFee,
       },
     ];
+    return { replaceTxOriginalFeeInfo, customFee, feeSelectorItems };
+  }, [
+    feeInfo,
+    gasLimit,
+    originalGasPrice,
+    originalMaxFeePerGas,
+    originalMaxPriorityFeePerGas,
+    replaceFeeInfo.gasLimit,
+    replaceFeeInfo.gasPrice,
+    replaceFeeInfo.maxFeePerGas,
+    replaceFeeInfo.maxPriorityFeePerGas,
+  ]);
+
+  const handleEditReplaceTxFeeInfo = useCallback(() => {
+    if (!replaceFeeEditorInput) return;
+    const { replaceTxOriginalFeeInfo, customFee, feeSelectorItems } =
+      replaceFeeEditorInput;
+    const sendSelectedFee = {
+      feeType: EFeeType.Custom,
+      presetIndex: 0,
+    };
 
     Dialog.show({
       title: intl.formatMessage({
@@ -747,24 +813,31 @@ function SendReplaceTxContainer() {
         />
       ),
     });
-  }, [
-    feeInfo,
-    gasLimit,
-    handleApplyFeeInfo,
-    intl,
-    networkId,
-    originalGasPrice,
-    originalMaxFeePerGas,
-    originalMaxPriorityFeePerGas,
-    replaceFeeInfo.gasLimit,
-    replaceFeeInfo.gasPrice,
-    replaceFeeInfo.maxFeePerGas,
-    replaceFeeInfo.maxPriorityFeePerGas,
-  ]);
+  }, [handleApplyFeeInfo, intl, networkId, replaceFeeEditorInput]);
 
   const handleResetFeeInfo = useCallback(() => {
     setReplaceFeeInfo(feeInfoUsedAsRestBase);
   }, [feeInfoUsedAsRestBase]);
+
+  // The new layout edits the fee in place (D5, as T3.3): its custom fields are pushed over the request, Save in the
+  // footer applies them and goes back, and Reset there, once a fee was set by hand, puts back the one first offered.
+  const [isFeeCustomOpen, setIsFeeCustomOpen] = useState(false);
+  // Once the fields were open, the header keeps its own left button: a header's options merge, so ‹ would stay.
+  const [hasOpenedFeeCustom, setHasOpenedFeeCustom] = useState(false);
+  const [feeCustomSave, setFeeCustomSave] = useState<ITxFeeCustomSave>();
+  const openFeeCustom = useCallback(() => {
+    setIsFeeCustomOpen(true);
+    setHasOpenedFeeCustom(true);
+  }, []);
+  const closeFeeCustom = useCallback(() => setIsFeeCustomOpen(false), []);
+  const resetFeeInPlace = useCallback(() => {
+    handleResetFeeInfo();
+    setIsFeeCustomOpen(false);
+  }, [handleResetFeeInfo]);
+  useInPlaceBack({
+    isInPlace: isNewLayout && isFeeCustomOpen,
+    goBack: closeFeeCustom,
+  });
 
   const renderContent = useCallback(() => {
     if (isLoadingFeeInfo || isLoadingTokenDetails)
@@ -977,11 +1050,7 @@ function SendReplaceTxContainer() {
           label={intl.formatMessage({
             id: ETranslations.swap_history_detail_network_fee,
           })}
-          onPress={
-            isLoadingFeeInfo || !newFeeInfo
-              ? undefined
-              : handleEditReplaceTxFeeInfo
-          }
+          onPress={isLoadingFeeInfo || !newFeeInfo ? undefined : openFeeCustom}
           trailingIcon="ChevronGrabberVerOutline"
         >
           {isLoadingFeeInfo || !newFeeInfo ? (
@@ -1024,7 +1093,7 @@ function SendReplaceTxContainer() {
     ),
     [
       fillUpNativeBalance,
-      handleEditReplaceTxFeeInfo,
+      openFeeCustom,
       historyTx.decodedTx.totalFeeInNative,
       intl,
       isCancel,
@@ -1051,22 +1120,52 @@ function SendReplaceTxContainer() {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
 
   if (replaceModel) {
+    const replaceTitle = getSignatureConfirmPageTitle({
+      intl,
+      title: replaceModel.title,
+      fallback: intl.formatMessage({
+        id: isCancel
+          ? ETranslations.global_cancel
+          : ETranslations.global_speed_up,
+      }),
+    });
     return (
       <ConfirmModalSizeProvider value={confirmModal.contextValue}>
         <Page
           scrollEnabled
           scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+          // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
+          scrollFollowsKeyboard={!confirmSheetScrollProps}
         >
           <Page.Header
-            title={getSignatureConfirmPageTitle({
-              intl,
-              title: replaceModel.title,
-              fallback: intl.formatMessage({
-                id: isCancel
-                  ? ETranslations.global_cancel
-                  : ETranslations.global_speed_up,
-              }),
-            })}
+            title={replaceTitle}
+            // One title that switches, so the custom fields' push animates it as the confirmation's does.
+            headerTitle={() => (
+              <SignGuardPushTitle
+                depth={isFeeCustomOpen ? 1 : 0}
+                request={
+                  <SignatureConfirmHeaderTitle
+                    title={replaceTitle}
+                    siteState="none"
+                  />
+                }
+                details={
+                  <SizableText size="$headingLg">
+                    {intl.formatMessage({ id: ETranslations.content__custom })}
+                  </SizableText>
+                }
+              />
+            )}
+            headerTitleAlign="center"
+            {...(hasOpenedFeeCustom
+              ? getHeaderLeftProps(
+                  isFeeCustomOpen ? (
+                    <NavBackButton onPress={closeFeeCustom} />
+                  ) : (
+                    <NavCloseButton onPress={() => navigation.pop()} />
+                  ),
+                )
+              : {})}
             {...confirmModal.headerProps}
           />
           <Page.Body
@@ -1074,13 +1173,40 @@ function SendReplaceTxContainer() {
             px="$5"
             {...confirmModal.bodyProps}
           >
-            <SignatureConfirmPageBody
-              model={replaceModel}
-              kind="transaction"
-              accountId={accountId}
-              networkId={networkId}
-              renderFee={renderReplaceFee}
-              renderNonce={renderReplaceNonce}
+            <SignGuardPush
+              page={
+                <SignatureConfirmPageBody
+                  model={replaceModel}
+                  kind="transaction"
+                  accountId={accountId}
+                  networkId={networkId}
+                  renderFee={renderReplaceFee}
+                  renderNonce={renderReplaceNonce}
+                />
+              }
+              details={
+                isFeeCustomOpen && replaceFeeEditorInput ? (
+                  <TxFeeEditor
+                    selectedFee={undefined}
+                    feeSelectorItems={replaceFeeEditorInput.feeSelectorItems}
+                    networkId={networkId}
+                    sendSelectedFee={{
+                      feeType: EFeeType.Custom,
+                      presetIndex: 0,
+                    }}
+                    unsignedTxs={[]}
+                    originalCustomFee={replaceFeeEditorInput.customFee}
+                    onApplyFeeInfo={handleApplyFeeInfo}
+                    replaceTxMode
+                    replaceTxOriginalFeeInfo={
+                      replaceFeeEditorInput.replaceTxOriginalFeeInfo
+                    }
+                    layout="rows"
+                    onSaveChange={setFeeCustomSave}
+                    onSaved={closeFeeCustom}
+                  />
+                ) : null
+              }
             />
           </Page.Body>
           <ReplaceTxConfirmFooter
@@ -1096,6 +1222,16 @@ function SendReplaceTxContainer() {
             onConfirm={() => {
               void handleOnConfirm();
             }}
+            feeCustom={
+              isFeeCustomOpen
+                ? {
+                    save: feeCustomSave,
+                    onReset: shouldShowResetButton
+                      ? resetFeeInPlace
+                      : undefined,
+                  }
+                : undefined
+            }
           />
         </Page>
       </ConfirmModalSizeProvider>

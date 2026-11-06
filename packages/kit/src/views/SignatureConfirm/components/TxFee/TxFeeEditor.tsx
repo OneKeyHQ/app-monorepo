@@ -900,7 +900,8 @@ function TxFeeEditor(props: IProps) {
   );
 
   const handleApplyFeeInfo = useCallback(async () => {
-    if (!isDappSuggestedFeeInfo) {
+    // A replacement's fee is for that one send: it never becomes, or clears, the network's default (as today's editor).
+    if (!isDappSuggestedFeeInfo && !replaceTxMode) {
       void backgroundApiProxy.serviceGas.updateCustomFeeInfo({
         networkId,
         enabled: defaultCustomFeeInfoEnabled,
@@ -958,6 +959,7 @@ function TxFeeEditor(props: IProps) {
     onApplyFeeInfo,
     onSaved,
     originalCustomFee,
+    replaceTxMode,
     sendSelectedFee.source,
   ]);
 
@@ -2447,7 +2449,7 @@ function TxFeeEditor(props: IProps) {
               <CustomFeeValueRow feeInfo={feeInfo} key={index} />
             ),
           )}
-          {isDappSuggestedFeeInfo ? null : (
+          {isDappSuggestedFeeInfo || replaceTxMode ? null : (
             <XStack
               py="$3"
               alignItems="center"
@@ -2491,6 +2493,7 @@ function TxFeeEditor(props: IProps) {
           ) : null}
           {renderFeeEditorForm()}
           {isDappSuggestedFeeInfo ||
+          replaceTxMode ||
           currentFeeType !== EFeeType.Custom ||
           !customFee ? null : (
             <Checkbox

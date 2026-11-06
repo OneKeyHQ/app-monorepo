@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { useNavigation } from '@react-navigation/core';
@@ -40,6 +40,58 @@ export type ISignGuardFooterState = {
 };
 
 // SignGuard's details open in place of the request, under its mark, with ‹ back to the request.
+// The header's left button as each platform draws it: iOS 26 takes a modal's left button from its own items, not
+// headerLeft.
+export function getHeaderLeftProps(button: ReactElement) {
+  return platformEnv.isNativeIOS26Plus
+    ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
+    : { headerLeft: () => button };
+}
+
+// A page pushed in place of the request goes back as its ‹ does. With a keyboard, Esc does; on the request it closes
+// and rejects, as the modal already does, and a dialog or menu over the page takes Esc first. Android's back, the
+// gesture or the key, does too (A2.1).
+export function useInPlaceBack({
+  isInPlace,
+  goBack,
+}: {
+  isInPlace: boolean;
+  goBack: () => void;
+}) {
+  useEffect(() => {
+    if (platformEnv.isNative || !isInPlace || typeof document === 'undefined') {
+      return undefined;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        overlayStore.resolveBack().kind !== 'pass'
+      ) {
+        return;
+      }
+      // Kept from the modal, whose own Esc would close the request.
+      event.stopPropagation();
+      if (event.type === 'keyup') {
+        goBack();
+      }
+    };
+    // On the document, ahead of the modal's own listener on the window: the window's listeners lose their capture flag
+    // to the app's resize wrapper, so a capture there would run after the modal's.
+    document.addEventListener('keydown', handleKey, true);
+    document.addEventListener('keyup', handleKey, true);
+    return () => {
+      document.removeEventListener('keydown', handleKey, true);
+      document.removeEventListener('keyup', handleKey, true);
+    };
+  }, [goBack, isInPlace]);
+  const handleBack = useCallback(() => {
+    goBack();
+    return true;
+  }, [goBack]);
+  useBackHandler(handleBack, platformEnv.isNativeAndroid && isInPlace);
+}
+
 export function useSignGuardDetails({
   model,
   isEnabled,
@@ -150,43 +202,7 @@ export function useSignGuardDetails({
     }
   }, [closeDetails, isDetailsOpen]);
 
-  // With a keyboard, Esc on the details goes back to the request, as ‹ does; on the request it closes and rejects, as the
-  // modal already does. A dialog or menu over the details takes Esc first.
-  useEffect(() => {
-    if (platformEnv.isNative || !isInPlace || typeof document === 'undefined') {
-      return undefined;
-    }
-    const handleKey = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Escape' ||
-        event.isComposing ||
-        overlayStore.resolveBack().kind !== 'pass'
-      ) {
-        return;
-      }
-      // Kept from the modal, whose own Esc would close the request.
-      event.stopPropagation();
-      if (event.type === 'keyup') {
-        goBackInPlace();
-      }
-    };
-    // On the document, ahead of the modal's own listener on the window: the window's listeners lose their capture flag
-    // to the app's resize wrapper, so a capture there would run after the modal's.
-    document.addEventListener('keydown', handleKey, true);
-    document.addEventListener('keyup', handleKey, true);
-    return () => {
-      document.removeEventListener('keydown', handleKey, true);
-      document.removeEventListener('keyup', handleKey, true);
-    };
-  }, [goBackInPlace, isInPlace]);
-
-  // Android's back, the gesture or the key, does what ‹ does here; on the request it closes and rejects, as the modal
-  // already does (A2.1).
-  const handleBackInPlace = useCallback(() => {
-    goBackInPlace();
-    return true;
-  }, [goBackInPlace]);
-  useBackHandler(handleBackInPlace, platformEnv.isNativeAndroid && isInPlace);
+  useInPlaceBack({ isInPlace, goBack: goBackInPlace });
 
   // With a mouse and a keyboard, the details keep a malicious site's way ahead after the statement.
   const [goAheadSlot, setGoAheadSlot] = useState<TamaguiElement | null>(null);
@@ -259,10 +275,7 @@ export function useSignGuardDetails({
     return {
       ...titleAlign,
       headerTitle: title ?? (isInPlace ? () => inPlaceTitle : undefined),
-      // iOS 26 draws a modal's left button from its own items, not headerLeft.
-      ...(platformEnv.isNativeIOS26Plus
-        ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
-        : { headerLeft: () => button }),
+      ...getHeaderLeftProps(button),
     };
   }, [
     isEnabled,
