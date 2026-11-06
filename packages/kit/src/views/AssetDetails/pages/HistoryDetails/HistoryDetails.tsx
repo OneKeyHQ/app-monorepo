@@ -18,7 +18,13 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IDecodedTxExtraAlgo } from '@onekeyhq/core/src/chains/algo/types';
+import type { IDecodedTxExtraCosmos } from '@onekeyhq/core/src/chains/cosmos/types';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IDecodedTxExtraLightning } from '@onekeyhq/core/src/chains/lightning/types';
+import type { IDecodedTxExtraStellar } from '@onekeyhq/core/src/chains/stellar/types';
+import type { IDecodedTxExtraTon } from '@onekeyhq/core/src/chains/ton/types';
+import type { IDecodedTxExtraXrp } from '@onekeyhq/core/src/chains/xrp/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -56,9 +62,18 @@ import {
   POLLING_INTERVAL_FOR_HISTORY,
 } from '@onekeyhq/shared/src/consts/walletConsts';
 import {
+  IMPL_ADA,
+  IMPL_ALGO,
+  IMPL_COSMOS,
+  IMPL_DNX,
   IMPL_DOT,
+  IMPL_LIGHTNING,
+  IMPL_LIGHTNING_TESTNET,
   IMPL_SOL,
+  IMPL_STELLAR,
+  IMPL_TON,
   IMPL_TRON,
+  IMPL_XRP,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   EAppEventBusNames,
@@ -98,6 +113,7 @@ import type {
   IDecodedTxTransferInfo,
 } from '@onekeyhq/shared/types/tx';
 import {
+  EDecodedTxActionType,
   EDecodedTxDirection,
   EDecodedTxStatus,
   EReplaceTxType,
@@ -118,6 +134,20 @@ import type {
 } from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
+
+// The chains with rows of their own (`getHistoryTxMeta`) whose rows the new history layout carries.
+const NEW_LAYOUT_CHAIN_ROW_IMPLS = new Set<string>([
+  IMPL_TRON,
+  IMPL_XRP,
+  IMPL_COSMOS,
+  IMPL_TON,
+  IMPL_STELLAR,
+  IMPL_ALGO,
+  IMPL_ADA,
+  IMPL_DNX,
+  IMPL_LIGHTNING,
+  IMPL_LIGHTNING_TESTNET,
+]);
 
 function getTxStatusTextProps(
   status: EDecodedTxStatus | EOnChainHistoryTxStatus | undefined,
@@ -1766,8 +1796,8 @@ function HistoryDetails() {
     newLayoutHero &&
     network &&
     vaultSettings &&
-    // Of the chains with rows of their own, the new layout carries Tron's (its resources); the rest keep today's page.
-    (network.impl === IMPL_TRON ||
+    // A chain with rows of its own goes to the new layout once the new layout carries them.
+    (NEW_LAYOUT_CHAIN_ROW_IMPLS.has(network.impl) ||
       isEmpty(getHistoryTxMeta({ impl: network.impl }))),
   );
   // Received when everything that moved came in.
@@ -1793,6 +1823,22 @@ function HistoryDetails() {
         label: intl.formatMessage({ id: ETranslations.sig_approve_to_label }),
         address: approve.spender,
         description: describe(approve.spender),
+      };
+    }
+    // Cardano and Dynex name the other side by the transaction's signer and recipient, as today's page does.
+    const { signer, to: recipient } = historyTx?.decodedTx ?? {};
+    if (
+      (network?.impl === IMPL_ADA || network?.impl === IMPL_DNX) &&
+      signer &&
+      recipient
+    ) {
+      const address = isReceived ? signer : recipient;
+      return {
+        label: intl.formatMessage({
+          id: isReceived ? ETranslations.global_from : ETranslations.global_to,
+        }),
+        address,
+        description: describe(address),
       };
     }
     // Bitcoin and the like show the other side only when it is one address; a payment that sends change back has
@@ -1830,9 +1876,10 @@ function HistoryDetails() {
     accountId,
     addressMap,
     allowClickAccountNameSwitch,
-    historyTx?.decodedTx.actions,
+    historyTx?.decodedTx,
     intl,
     isReceived,
+    network?.impl,
     networkId,
     txAddresses,
     vaultSettings?.isUtxo,
@@ -1943,6 +1990,47 @@ function HistoryDetails() {
     localWalletHistoryFlow,
     networkId,
   ]);
+  // A Lightning payment names only this wallet's side, by its account (5d, as today): From when it paid, To when it was
+  // paid; an invoice has no other address to show.
+  const newLayoutLightningEndpoints = useMemo(() => {
+    if (
+      network?.impl !== IMPL_LIGHTNING &&
+      network?.impl !== IMPL_LIGHTNING_TESTNET
+    ) {
+      return undefined;
+    }
+    const action = historyTx?.decodedTx.actions[0];
+    if (action?.type !== EDecodedTxActionType.ASSET_TRANSFER) {
+      return undefined;
+    }
+    const isPaidIn = !!action.assetTransfer?.receives.length;
+    return {
+      main: [
+        {
+          label: intl.formatMessage({
+            id: isPaidIn ? ETranslations.global_to : ETranslations.global_from,
+          }),
+          text: account?.name ?? '',
+          description: (
+            <AddressInfo
+              address={account?.addressDetail?.normalizedAddress ?? ''}
+              accountId={accountId}
+              networkId={networkId}
+            />
+          ),
+        },
+      ],
+      own: [],
+    };
+  }, [
+    account?.addressDetail?.normalizedAddress,
+    account?.name,
+    accountId,
+    historyTx?.decodedTx.actions,
+    intl,
+    network?.impl,
+    networkId,
+  ]);
   // An in-app swap keeps today's three rows (5d): the contract, the address that paid and the address that received,
   // which may be on another network; a row offers its explorer only on this one's.
   const newLayoutSwapEndpoints = useMemo(() => {
@@ -2009,6 +2097,101 @@ function HistoryDetails() {
     (historyTx?.decodedTx.status !== EDecodedTxStatus.Pending ||
       !vaultSettings.hideTxUtxoListWhenPending),
   );
+  // A chain's own rows (5d): XRP, Cosmos, TON and Stellar call the memo a tag as the send page does (Algorand keeps
+  // Note), XRP's ledger numbers fold under Show more, Dynex keeps its payment ID and a Lightning payment its
+  // description and preimage.
+  const newLayoutChainRows = useMemo(() => {
+    const rows: { label: string; value: string; isLong?: boolean }[] = [];
+    const more: { label: string; value: string }[] = [];
+    const extraInfo = historyTx?.decodedTx.extraInfo;
+    const tagLabel = intl.formatMessage({ id: ETranslations.send_tag });
+    switch (network?.impl) {
+      case IMPL_XRP: {
+        const xrp = extraInfo as IDecodedTxExtraXrp | null | undefined;
+        if (xrp?.destinationTag) {
+          rows.push({ label: tagLabel, value: `${xrp.destinationTag}` });
+        }
+        if (xrp?.ledgerIndex) {
+          more.push({
+            label: intl.formatMessage({
+              id: ETranslations.wallet_ledger_index,
+            }),
+            value: `${xrp.ledgerIndex}`,
+          });
+        }
+        if (xrp?.lastLedgerSequence) {
+          more.push({
+            label: intl.formatMessage({
+              id: ETranslations.wallet_last_ledger_sequence,
+            }),
+            value: `${xrp.lastLedgerSequence}`,
+          });
+        }
+        break;
+      }
+      case IMPL_COSMOS:
+      case IMPL_TON:
+      case IMPL_STELLAR: {
+        const memo = (
+          extraInfo as
+            | IDecodedTxExtraCosmos
+            | IDecodedTxExtraTon
+            | IDecodedTxExtraStellar
+            | null
+            | undefined
+        )?.memo;
+        if (memo) {
+          rows.push({ label: tagLabel, value: memo });
+        }
+        break;
+      }
+      case IMPL_ALGO: {
+        const note = (extraInfo as IDecodedTxExtraAlgo | null | undefined)
+          ?.note;
+        if (!isNil(note)) {
+          rows.push({
+            label: intl.formatMessage({ id: ETranslations.global_Note }),
+            value: `${note}(${Buffer.from(note).toString('base64')})`,
+          });
+        }
+        break;
+      }
+      case IMPL_DNX: {
+        const paymentId = (extraInfo as { paymentId?: string } | null)
+          ?.paymentId;
+        if (paymentId) {
+          rows.push({ label: 'Payment ID', value: paymentId, isLong: true });
+        }
+        break;
+      }
+      case IMPL_LIGHTNING:
+      case IMPL_LIGHTNING_TESTNET: {
+        const lightning = extraInfo as
+          | IDecodedTxExtraLightning
+          | null
+          | undefined;
+        if (lightning?.description) {
+          rows.push({
+            label: intl.formatMessage({ id: ETranslations.global_description }),
+            value: lightning.description,
+          });
+        }
+        const preimage = lightning?.preImage || txDetails?.preimage;
+        if (lightning && preimage) {
+          rows.push({ label: 'Preimage', value: preimage, isLong: true });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    return { rows, more };
+  }, [
+    historyTx?.decodedTx.extraInfo,
+    intl,
+    network?.impl,
+    txDetails?.preimage,
+  ]);
   // Tron: the energy and bandwidth it used, between the network and the fee as on the confirm page (7a).
   const newLayoutFeeRows = useMemo(() => {
     if (network?.impl !== IMPL_TRON) {
@@ -2058,6 +2241,7 @@ function HistoryDetails() {
         value: String(txInfo?.confirmations),
       });
     }
+    rows.push(...newLayoutChainRows.more);
     if (hasInputsOutputs) {
       rows.push({
         label: `${intl.formatMessage({
@@ -2070,6 +2254,7 @@ function HistoryDetails() {
   }, [
     handleViewUTXOsOnPress,
     hasInputsOutputs,
+    newLayoutChainRows.more,
     historyTx?.decodedTx.encodedTx,
     intl,
     txInfo?.blockHeight,
@@ -2112,9 +2297,14 @@ function HistoryDetails() {
         }}
         time={txInfo?.date ?? '-'}
         feeRows={newLayoutFeeRows}
+        detailRows={newLayoutChainRows.rows}
         fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
-        endpoints={newLayoutEndpoints ?? newLayoutSwapEndpoints}
+        endpoints={
+          newLayoutEndpoints ??
+          newLayoutSwapEndpoints ??
+          newLayoutLightningEndpoints
+        }
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}

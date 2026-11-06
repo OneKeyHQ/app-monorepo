@@ -44,6 +44,27 @@ import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
 
 // The hash shows its first 10 and last 8 characters; the menu copies it whole.
 const HASH_SHOWN_MAX = 20;
+// A long unbroken value (a Lightning preimage) is cut into even lines of up to 22 characters, as an address is.
+const LONG_LINE_MAX = 22;
+
+function LongValueText({ value }: { value: string }) {
+  const lineSize = Math.ceil(
+    value.length / Math.ceil(value.length / LONG_LINE_MAX),
+  );
+  const lines: string[] = [];
+  for (let start = 0; start < value.length; start += lineSize) {
+    lines.push(value.slice(start, start + lineSize));
+  }
+  return (
+    <YStack alignItems="flex-end">
+      {lines.map((line, index) => (
+        <SizableText key={index} size="$bodyMd" fontFamily="$monoRegular">
+          {line}
+        </SizableText>
+      ))}
+    </YStack>
+  );
+}
 
 // One line of what moved: an amount (an NFT's name in place of a symbol) with its fiat value under it, an approval in
 // words, or the "+N assets" that stand for the rest.
@@ -403,6 +424,7 @@ export function HistoryDetailsLayout({
   fee,
   counterparty,
   endpoints,
+  detailRows,
   ownLabel,
   txid,
   notificationAccountId,
@@ -424,6 +446,8 @@ export function HistoryDetailsLayout({
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
   counterparty?: { label: string; address: string; description?: ReactNode };
+  // A chain's own rows, before the hash: a memo or tag, a Lightning payment's description and preimage (5d).
+  detailRows?: { label: string; value: string; isLong?: boolean }[];
   // Several sides in place of the counterparty and the own row (a privacy chain's, an in-app swap's): the other side
   // among the rows, the wallet's own under Show more.
   endpoints?: {
@@ -443,6 +467,7 @@ export function HistoryDetailsLayout({
 }) {
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const hasMore = !endpoints || endpoints.own.length > 0 || moreRows.length > 0;
   return (
     <YStack px="$5" pb="$5">
       <HistoryHero
@@ -532,6 +557,17 @@ export function HistoryDetailsLayout({
             onOpenExplorer={onOpenAddressExplorer}
           />
         ) : null}
+        {detailRows?.map((row) => (
+          <SignatureConfirmRow key={row.label} label={row.label} alignTop>
+            {row.isLong ? (
+              <LongValueText value={row.value} />
+            ) : (
+              <SizableText size="$bodyMd" textAlign="right">
+                {row.value}
+              </SizableText>
+            )}
+          </SignatureConfirmRow>
+        ))}
         <MenuRow
           menu={{
             label: intl.formatMessage({
@@ -550,38 +586,43 @@ export function HistoryDetailsLayout({
         </MenuRow>
       </YStack>
       {extra}
-      <SignatureConfirmMoreToggle
-        isOpen={isMoreOpen}
-        onPress={() => setIsMoreOpen((open) => !open)}
-      />
-      <HeightTransition hide={!isMoreOpen}>
-        <YStack testID="history-details-more">
-          {endpoints ? (
-            endpoints.own.map((endpoint, index) => (
-              <EndpointRow
-                key={`${endpoint.label}-${index}`}
-                endpoint={endpoint}
-                onOpenAddressExplorer={onOpenAddressExplorer}
-              />
-            ))
-          ) : (
-            <SignatureConfirmRow label={ownLabel}>
-              <FromValue accountId={accountId} networkId={networkId} />
-            </SignatureConfirmRow>
-          )}
-          {moreRows.map((row) => (
-            <SignatureConfirmRow
-              key={row.label}
-              label={row.label}
-              onPress={row.onPress}
-            >
-              {row.value ? (
-                <SizableText size="$bodyMd">{row.value}</SizableText>
-              ) : null}
-            </SignatureConfirmRow>
-          ))}
-        </YStack>
-      </HeightTransition>
+      {/* Nothing to fold (a Lightning payment names only its own side, among the rows): no Show more. */}
+      {hasMore ? (
+        <>
+          <SignatureConfirmMoreToggle
+            isOpen={isMoreOpen}
+            onPress={() => setIsMoreOpen((open) => !open)}
+          />
+          <HeightTransition hide={!isMoreOpen}>
+            <YStack testID="history-details-more">
+              {endpoints ? (
+                endpoints.own.map((endpoint, index) => (
+                  <EndpointRow
+                    key={`${endpoint.label}-${index}`}
+                    endpoint={endpoint}
+                    onOpenAddressExplorer={onOpenAddressExplorer}
+                  />
+                ))
+              ) : (
+                <SignatureConfirmRow label={ownLabel}>
+                  <FromValue accountId={accountId} networkId={networkId} />
+                </SignatureConfirmRow>
+              )}
+              {moreRows.map((row) => (
+                <SignatureConfirmRow
+                  key={row.label}
+                  label={row.label}
+                  onPress={row.onPress}
+                >
+                  {row.value ? (
+                    <SizableText size="$bodyMd">{row.value}</SizableText>
+                  ) : null}
+                </SignatureConfirmRow>
+              ))}
+            </YStack>
+          </HeightTransition>
+        </>
+      ) : null}
     </YStack>
   );
 }
