@@ -55,6 +55,7 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import {
   SignatureConfirmFieldRow,
   getSignatureConfirmPressProps,
+  markInertOnWeb,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { TxFeeAmount } from './TxFeeChoices';
@@ -2505,7 +2506,9 @@ function TxFeeEditor(props: IProps) {
               <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
                 {setAsDefaultText}
               </SizableText>
-              <YStack pointerEvents="none" aria-hidden>
+              {/* Only the line's picture of the switch: the line is the one reached with Tab (the switch always takes a tab
+              stop of its own on the web, so it is made inert). */}
+              <YStack ref={markInertOnWeb} pointerEvents="none" aria-hidden>
                 <Switch
                   testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
                   value={defaultCustomFeeInfoEnabled}

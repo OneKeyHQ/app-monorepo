@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import Animated, {
@@ -13,6 +19,7 @@ import Animated, {
 
 import { LinearGradient, YStack, useTheme } from '@onekeyhq/components';
 
+import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
 import type { LayoutChangeEvent, ViewStyle } from 'react-native';
@@ -104,6 +111,16 @@ export function SignGuardPush({
     setWidth((current) => (current === next ? current : next));
   };
 
+  // The page that isn't in front is out of Tab's reach on the web too, not only out of the screen reader's.
+  const pageRef = useCallback(
+    (element: unknown) => setInertOnWeb(element, isOpen),
+    [isOpen],
+  );
+  const detailsRef = useCallback(
+    (element: unknown) => setInertOnWeb(element, !isOpen),
+    [isOpen],
+  );
+
   const hasDetails = Boolean(shownDetails);
   return (
     <YStack onLayout={handleLayout}>
@@ -114,14 +131,15 @@ export function SignGuardPush({
         aria-hidden={isOpen}
         importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
       >
-        {page}
+        <YStack ref={pageRef}>{page}</YStack>
       </Animated.View>
       {hasDetails ? (
         <Animated.View
           style={[isOpen ? null : LAYER, detailsStyle]}
           pointerEvents={isOpen ? 'auto' : 'none'}
+          aria-hidden={!isOpen}
         >
-          <YStack mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
+          <YStack ref={detailsRef} mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
             <Animated.View pointerEvents="none" style={[EDGE, edgeStyle]}>
               <LinearGradient
                 colors={edgeColors}

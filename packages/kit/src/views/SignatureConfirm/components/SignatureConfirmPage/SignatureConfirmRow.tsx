@@ -52,6 +52,23 @@ export function getSignGuardKeyProps(onPress: (() => void) | undefined) {
   };
 }
 
+// On the web, keeps what can't be used right now out of Tab and the screen reader: a page covered by the one pushed over
+// it, or what is only a picture of a control (the switch drawn in a line that is the switch). Native has no tab order.
+export function setInertOnWeb(element: unknown, isInert: boolean) {
+  if (platformEnv.isNative || !element) {
+    return;
+  }
+  if (isInert) {
+    (element as HTMLElement).setAttribute('inert', '');
+  } else {
+    (element as HTMLElement).removeAttribute('inert');
+  }
+}
+
+export function markInertOnWeb(element: unknown) {
+  setInertOnWeb(element, true);
+}
+
 // Keyboard focus on a row: a 2 px ring just inside it, as the app's list items.
 const ROW_FOCUS_RING = {
   outlineWidth: 2,
