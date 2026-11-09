@@ -9,7 +9,6 @@ import type { ReactNode } from 'react';
 
 import Animated, {
   Easing,
-  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -17,7 +16,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { LinearGradient, YStack, useTheme } from '@onekeyhq/components';
+import { YStack } from '@onekeyhq/components';
 
 import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
@@ -36,17 +35,10 @@ const TITLE_SHIFT = 8;
 const BODY_INSET = 20;
 
 const LAYER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 };
-const EDGE: ViewStyle = {
-  position: 'absolute',
-  top: 0,
-  bottom: 0,
-  left: -16,
-  width: 16,
-};
 
 // SignGuard's details push in over the request, in the same sheet: the request slides a third of the way left and fades
-// while the details come in from the right edge with a soft shadow at their edge. The request stays mounted under them,
-// so going back finds it as it was; whichever shows sets the sheet's height.
+// while the details come in from the right edge. The request stays mounted under them, so going back finds it as it
+// was; whichever shows sets the sheet's height.
 export function SignGuardPush({
   page,
   details,
@@ -55,11 +47,9 @@ export function SignGuardPush({
   details: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
-  const theme = useTheme();
-  // The edge darkens toward the details on a light sheet and lightens on a dark one, where a shadow wouldn't show.
-  const edgeColors = ['transparent', theme.borderSubdued.val];
   const isOpen = Boolean(details);
   const [width, setWidth] = useState(0);
+  const [pageHeight, setPageHeight] = useState(0);
   // The details that went back stay drawn while they slide out.
   const [shownDetails, setShownDetails] = useState(details);
   if (details && details !== shownDetails) {
@@ -101,14 +91,13 @@ export function SignGuardPush({
       },
     ],
   }));
-  const edgeStyle = useAnimatedStyle(() => ({
-    opacity: reduceMotion
-      ? 0
-      : interpolate(progress.value, [0, 0.05, 0.75, 1], [0, 1, 1, 0]),
-  }));
   const handleLayout = (event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout.width;
     setWidth((current) => (current === next ? current : next));
+  };
+  const handlePageLayout = (event: LayoutChangeEvent) => {
+    const next = event.nativeEvent.layout.height;
+    setPageHeight((current) => (current === next ? current : next));
   };
 
   // The page that isn't in front is out of Tab's reach on the web too, not only out of the screen reader's.
@@ -127,6 +116,7 @@ export function SignGuardPush({
       {/* Whichever page is in front sits in the flow, so the sheet fits it; the other lies over it. */}
       <Animated.View
         style={[isOpen ? LAYER : null, pageStyle]}
+        onLayout={handlePageLayout}
         pointerEvents={isOpen ? 'none' : 'auto'}
         aria-hidden={isOpen}
         importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
@@ -140,14 +130,16 @@ export function SignGuardPush({
           aria-hidden={!isOpen}
         >
           <YStack ref={detailsRef} mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
-            <Animated.View pointerEvents="none" style={[EDGE, edgeStyle]}>
-              <LinearGradient
-                colors={edgeColors}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                flex={1}
-              />
-            </Animated.View>
+            {/* Details shorter than the request still cover all of it as they move, so none of it shows below them. */}
+            <YStack
+              position="absolute"
+              top={0}
+              left={0}
+              right={0}
+              height={pageHeight}
+              bg="$bgApp"
+              pointerEvents="none"
+            />
             {shownDetails}
           </YStack>
         </Animated.View>
