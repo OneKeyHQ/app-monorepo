@@ -2219,7 +2219,13 @@ function HistoryDetails() {
         const paymentId = (extraInfo as { paymentId?: string } | null)
           ?.paymentId;
         if (paymentId) {
-          rows.push({ label: 'Payment ID', value: paymentId, isLong: true });
+          rows.push({
+            label: intl.formatMessage({
+              id: ETranslations.tx_history_payment_id__title,
+            }),
+            value: paymentId,
+            isLong: true,
+          });
         }
         break;
       }
@@ -2237,7 +2243,13 @@ function HistoryDetails() {
         }
         const preimage = lightning?.preImage || txDetails?.preimage;
         if (lightning && preimage) {
-          rows.push({ label: 'Preimage', value: preimage, isLong: true });
+          rows.push({
+            label: intl.formatMessage({
+              id: ETranslations.tx_history_preimage__title,
+            }),
+            value: preimage,
+            isLong: true,
+          });
         }
         break;
       }

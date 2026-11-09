@@ -324,7 +324,8 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   const [isFocused, setIsFocused] = useState(false);
   const errorMessage = fieldState.error?.message;
   let ringColor: IXStackProps['borderColor'] = '$transparent';
-  if (fieldState.error) {
+  // Red only with words saying what the field takes; a field left empty just keeps Save off.
+  if (errorMessage) {
     ringColor = '$borderCritical';
   } else if (isFocused) {
     ringColor = '$borderActive';

@@ -511,7 +511,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (maxBaseFee.isLessThan(minReplaceTxBaseFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: ETranslations.tx_confirm_fee_at_least__msg },
             {
               value: minReplaceTxBaseFeePerGas,
             },
@@ -582,7 +582,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (priorityFee.isLessThan(minReplaceTxMaxPriorityFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: ETranslations.tx_confirm_fee_at_least__msg },
             {
               value: minReplaceTxMaxPriorityFeePerGas,
             },
@@ -648,7 +648,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(DEFAULT_GAS_LIMIT_MIN)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: ETranslations.tx_confirm_fee_at_least__msg },
             {
               value: DEFAULT_GAS_LIMIT_MIN,
             },
@@ -665,7 +665,7 @@ function TxFeeEditor(props: IProps) {
 
       if (minimumGasLimit && gasLimit.isLessThan(minimumGasLimit)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: ETranslations.tx_confirm_fee_at_least__msg },
           { value: minimumGasLimit },
         );
       }
@@ -687,7 +687,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (gasPrice.isLessThan(minReplaceTxGasPrice)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: ETranslations.tx_confirm_fee_at_least__msg },
             {
               value: minReplaceTxGasPrice,
             },
@@ -811,7 +811,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(BENFEN_MIN_GAS_BUDGET)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: ETranslations.tx_confirm_fee_at_least__msg },
             {
               value: BENFEN_MIN_GAS_BUDGET,
             },
@@ -837,7 +837,7 @@ function TxFeeEditor(props: IProps) {
 
       if (gasPrice.isNaN() || gasPrice.isLessThan(BENFEN_MIN_GAS_PRICE)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: ETranslations.tx_confirm_fee_at_least__msg },
           {
             value: BENFEN_MIN_GAS_PRICE,
           },
@@ -890,7 +890,7 @@ function TxFeeEditor(props: IProps) {
 
       if (flatFee.isLessThan(algoMinFee)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: ETranslations.tx_confirm_fee_at_least__msg },
           {
             value: ALGO_TX_MIN_FEE,
           },
@@ -908,7 +908,7 @@ function TxFeeEditor(props: IProps) {
 
       if (fee.isNaN() || fee.isLessThan(0)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: ETranslations.tx_confirm_fee_at_least__msg },
           { value: 0 },
         );
       }
@@ -2443,10 +2443,19 @@ function TxFeeEditor(props: IProps) {
               control={form.control}
               name={customFeeField.name}
               rules={{
+                // Left empty, the field just keeps Save off; a value under the least it takes says so.
                 required: true,
                 ...(isNil(customFeeField.min)
                   ? {}
-                  : { min: customFeeField.min }),
+                  : {
+                      min: {
+                        value: customFeeField.min,
+                        message: intl.formatMessage(
+                          { id: ETranslations.tx_confirm_fee_at_least__msg },
+                          { value: customFeeField.min },
+                        ),
+                      },
+                    }),
                 validate: customFeeField.validate,
                 onChange: (e: { target: { name: string; value: string } }) =>
                   handleFormValueOnChange({
