@@ -7,6 +7,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
+import { View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -48,7 +49,10 @@ export function SignGuardPush({
 }) {
   const reduceMotion = useReducedMotion();
   const isOpen = Boolean(details);
-  const [width, setWidth] = useState(0);
+  // Not state: the details mount only as they open, and their first frame is drawn from the style as first set up, so
+  // a width kept in state would still be the 0 from before the first layout, and the details would show 40 pt from
+  // their place for a frame before jumping off to the right.
+  const width = useSharedValue(0);
   const [pageHeight, setPageHeight] = useState(0);
   // The details that went back stay drawn while they slide out.
   const [shownDetails, setShownDetails] = useState(details);
@@ -77,7 +81,9 @@ export function SignGuardPush({
     opacity: 1 - progress.value,
     transform: [
       {
-        translateX: reduceMotion ? 0 : -UNDER_SHIFT * width * progress.value,
+        translateX: reduceMotion
+          ? 0
+          : -UNDER_SHIFT * width.value * progress.value,
       },
     ],
   }));
@@ -87,13 +93,12 @@ export function SignGuardPush({
       {
         translateX: reduceMotion
           ? 0
-          : (1 - progress.value) * (width + BODY_INSET * 2),
+          : (1 - progress.value) * (width.value + BODY_INSET * 2),
       },
     ],
   }));
   const handleLayout = (event: LayoutChangeEvent) => {
-    const next = event.nativeEvent.layout.width;
-    setWidth((current) => (current === next ? current : next));
+    width.value = event.nativeEvent.layout.width;
   };
   const handlePageLayout = (event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout.height;
@@ -222,11 +227,16 @@ type ITitleSlot = {
 function TitleSlot({
   slot,
   isPushing,
+  isWide,
+  onMeasure,
   onGone,
 }: {
   slot: ITitleSlot;
   // The way the page moved: pushing in sends words left, going back sends them right.
   isPushing: boolean;
+  // Leaning left, as a title in a window already open: the leaving one stays where it stood.
+  isWide?: boolean;
+  onMeasure: (id: number, width: number) => void;
   onGone: (id: number) => void;
 }) {
   const reduceMotion = useReducedMotion();
@@ -273,12 +283,18 @@ function TitleSlot({
   }));
   return (
     <Animated.View
+      // Its own width, measured while it stands in the header: once it leaves, the title keeps that much room for it.
+      onLayout={
+        role === 'leaving'
+          ? undefined
+          : (event) => onMeasure(id, event.nativeEvent.layout.width)
+      }
       style={[
         role === 'leaving'
           ? {
               ...LAYER,
               bottom: 0,
-              alignItems: 'center',
+              alignItems: isWide ? 'flex-start' : 'center',
               justifyContent: 'center',
             }
           : null,
@@ -296,11 +312,14 @@ export function SignGuardPushTitle({
   depth,
   request,
   details,
+  isWide,
 }: {
   // 0 shows the request's title; a page pushed over it, or over that one, shows the details' title.
   depth: number;
   request: ReactNode;
   details: ReactNode;
+  // In a window already open the titles lean left.
+  isWide?: boolean;
 }) {
   const node = depth > 0 ? details : request;
   const [slots, setSlots] = useState<ITitleSlot[]>(() => [
@@ -317,20 +336,228 @@ export function SignGuardPushTitle({
   } else if (head.node !== node) {
     setSlots([...slots.slice(0, -1), { ...head, node }]);
   }
-  const [removeSlot] = useState(
-    () => (id: number) =>
-      setSlots((current) => current.filter((slot) => slot.id !== id)),
+  const [widths, setWidths] = useState<Record<number, number>>({});
+  const [measureSlot] = useState(
+    () => (id: number, width: number) =>
+      setWidths((current) =>
+        current[id] === width ? current : { ...current, [id]: width },
+      ),
+  );
+  const [removeSlot] = useState(() => (id: number) => {
+    setSlots((current) => current.filter((slot) => slot.id !== id));
+    setWidths((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  });
+  // The leaving title lies over the one coming in, so a shorter one coming in ("Send" after "Network fee") would cut it
+  // short: the title stays as wide as the leaving one until it is gone.
+  const leavingWidth = slots.reduce(
+    (widest, slot) =>
+      slot.role === 'leaving' ? Math.max(widest, widths[slot.id] ?? 0) : widest,
+    0,
   );
   return (
-    <YStack alignItems="center" justifyContent="center">
+    <YStack
+      alignItems={isWide ? 'flex-start' : 'center'}
+      justifyContent="center"
+      minWidth={leavingWidth || undefined}
+    >
       {slots.map((slot) => (
         <TitleSlot
           key={slot.id}
           slot={slot}
           isPushing={isPushing}
+          isWide={isWide}
+          onMeasure={measureSlot}
           onGone={removeSlot}
         />
       ))}
     </YStack>
   );
+}
+
+// A button that comes with a page waits about as long as iOS takes to ease the sheet to the height that fits it, so it
+// rises into a still footer rather than standing over the page as the sheet grows under it.
+const FOOTER_WAIT_MS = BACK_MS;
+// It rises this far as it comes in, as a part joining a button already in place does (SignGuardRiseIn).
+const FOOTER_RISE = 8;
+// Laid out as the footer's own row of buttons, so a button in it takes the room it would there.
+const FOOTER_ROW: ViewStyle = { flexDirection: 'row' };
+const FOOTER_ROW_GROW: ViewStyle = {
+  flexDirection: 'row',
+  flexGrow: 1,
+  flexBasis: 0,
+};
+
+type IPushFooterRole = 'shown' | 'waiting' | 'leaving';
+
+function PushFooterSlot({
+  id,
+  role,
+  isWide,
+  onGone,
+  children,
+}: {
+  id: number;
+  role: IPushFooterRole;
+  isWide: boolean;
+  onGone: (id: number) => void;
+  children: ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  const opacity = useSharedValue(role === 'shown' ? 1 : 0);
+  const shift = useSharedValue(
+    role === 'waiting' && !reduceMotion ? FOOTER_RISE : 0,
+  );
+  // Its width in the footer, kept once it leaves and no longer takes any room there.
+  const [width, setWidth] = useState<number>();
+  useEffect(() => {
+    if (role === 'leaving') {
+      const duration = reduceMotion
+        ? SIGN_GUARD_MOTION.reducedMs
+        : SIGN_GUARD_MOTION.outMs;
+      opacity.value = withTiming(0, { duration, easing: SIGN_GUARD_EASE_OUT });
+      const timer = setTimeout(() => onGone(id), duration);
+      return () => clearTimeout(timer);
+    }
+    if (role === 'shown') {
+      // Done waiting: it rises in. One shown from the start is already in place.
+      const config = {
+        duration: reduceMotion
+          ? SIGN_GUARD_MOTION.reducedMs
+          : SIGN_GUARD_MOTION.inMs,
+        easing: SIGN_GUARD_EASE_OUT,
+      };
+      opacity.value = withTiming(1, config);
+      shift.value = withTiming(0, config);
+    }
+    return undefined;
+  }, [id, onGone, opacity, reduceMotion, role, shift]);
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: shift.value }],
+  }));
+  const isLeaving = role === 'leaving';
+  let layout: ViewStyle = isWide ? FOOTER_ROW : FOOTER_ROW_GROW;
+  if (isLeaving) {
+    // It stays where it stood, on the footer's bottom edge, while the footer closes up under it.
+    layout = {
+      position: 'absolute',
+      bottom: 0,
+      right: 0,
+      ...(width === undefined ? { left: 0 } : { width }),
+    };
+  }
+  return (
+    <Animated.View
+      onLayout={
+        isLeaving
+          ? undefined
+          : (event) => {
+              const next = event.nativeEvent.layout.width;
+              setWidth((current) => (current === next ? current : next));
+            }
+      }
+      style={[layout, style]}
+      pointerEvents={role === 'shown' ? 'auto' : 'none'}
+      aria-hidden={role !== 'shown'}
+      importantForAccessibility={
+        role === 'shown' ? 'auto' : 'no-hide-descendants'
+      }
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+type IPushFooterState<TPage> = {
+  // The page in front, and its button's slot.
+  page: TPage;
+  id: number;
+  isWaiting: boolean;
+  leaving: { id: number; page: TPage }[];
+};
+
+// The footer's button changes with the page pushed in, as the header's title does: the old page's button gives up its
+// room at once and fades where it stood, and a button that comes with the new page holds its room unseen until the sheet
+// fits it, then rises in. Meanwhile the footer is clear (isClear), so the sheet growing under it shows the page rather
+// than covering it with a band.
+export function useSignGuardPushFooter<TPage>({
+  page,
+  isWide,
+  renderButton,
+}: {
+  page: TPage;
+  isWide: boolean;
+  renderButton: (page: TPage) => ReactNode;
+}) {
+  const [state, setState] = useState<IPushFooterState<TPage>>(() => ({
+    page,
+    id: 0,
+    isWaiting: false,
+    leaving: [],
+  }));
+  if (state.page !== page) {
+    setState({
+      page,
+      id: state.id + 1,
+      isWaiting: true,
+      leaving: [...state.leaving, { id: state.id, page: state.page }],
+    });
+  }
+  const { id, isWaiting } = state;
+  useEffect(() => {
+    if (!isWaiting) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () =>
+        setState((current) =>
+          current.id === id ? { ...current, isWaiting: false } : current,
+        ),
+      FOOTER_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [id, isWaiting]);
+  const [removeLeaving] = useState(
+    () => (leavingId: number) =>
+      setState((current) => ({
+        ...current,
+        leaving: current.leaving.filter((slot) => slot.id !== leavingId),
+      })),
+  );
+  const button = renderButton(page);
+  let role: IPushFooterRole = 'shown';
+  if (isWaiting) {
+    role = 'waiting';
+  }
+  // One list, so a button that leaves keeps its place in the tree and fades as it was rather than drawn anew.
+  const slots = [
+    ...state.leaving.map((slot) => ({
+      id: slot.id,
+      role: 'leaving' as const,
+      node: renderButton(slot.page),
+    })),
+    ...(button ? [{ id, role, node: button }] : []),
+  ];
+  return {
+    button: (
+      <View style={isWide ? FOOTER_ROW : FOOTER_ROW_GROW}>
+        {slots.map((slot) => (
+          <PushFooterSlot
+            key={slot.id}
+            id={slot.id}
+            role={slot.role}
+            isWide={isWide}
+            onGone={removeLeaving}
+          >
+            {slot.node}
+          </PushFooterSlot>
+        ))}
+      </View>
+    ),
+    isClear: Boolean(button) && isWaiting,
+  };
 }

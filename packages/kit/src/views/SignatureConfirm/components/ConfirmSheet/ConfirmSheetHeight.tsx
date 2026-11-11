@@ -28,8 +28,9 @@ const HARDWARE_MAX_SCREEN_SHARE = 0.81;
 // (S1.1): its body, the sheet's header and the footer's button.
 const OPENING_HEIGHT = 340;
 // The sheet's first page is laid out once before iOS adds its header; its first view waits this long at most for the
-// layout that follows.
-const FIRST_LAYOUT_HOLD_MS = 300;
+// layout that follows. The header comes some 70 ms later, but a page that takes the sheet over while it is still rising
+// (a site's request after the page it lands on) gets its header only once the sheet is up, about half a second later.
+const FIRST_LAYOUT_HOLD_MS = 800;
 // iOS 26 floats a sheet 8 pt in from the screen's edges by drawing it smaller: the page keeps the screen's width and is
 // drawn at (width - 16) / width.
 const FLOAT_INSET = 8;

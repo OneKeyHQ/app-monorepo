@@ -705,6 +705,56 @@ function knownSendAsset({
   };
 }
 
+// The wallet's own send keeps the image its form showed for the token it sends: the read request can carry another one
+// for the same token (a chain's own coin), and the hero would change it in place as the request is read.
+export function keepWalletSendTokenImage(
+  model: ISignatureConfirmPageModel,
+  tokenInfo: IToken,
+): ISignatureConfirmPageModel {
+  const logoURI = tokenInfo.logoURI;
+  if (!logoURI) {
+    return model;
+  }
+  const addressOf = (token: IToken) =>
+    token.isNative ? '' : token.address.toLowerCase();
+  let isChanged = false;
+  const hero = model.hero.map((line) => {
+    if (line.kind !== 'asset') {
+      return line;
+    }
+    const { asset } = line;
+    if (asset.type === EParseTxComponentType.Token) {
+      const { info } = asset.token;
+      if (
+        addressOf(info) !== addressOf(tokenInfo) ||
+        info.logoURI === logoURI
+      ) {
+        return line;
+      }
+      isChanged = true;
+      return {
+        ...line,
+        asset: {
+          ...asset,
+          token: { ...asset.token, info: { ...info, logoURI } },
+        },
+      };
+    }
+    // A chain's own coin is read as an internal asset, named by its symbol rather than an address.
+    if (
+      asset.type === EParseTxComponentType.InternalAssets &&
+      !asset.isNFT &&
+      asset.symbol.toLowerCase() === tokenInfo.symbol.toLowerCase() &&
+      asset.icon !== logoURI
+    ) {
+      isChanged = true;
+      return { ...line, asset: { ...asset, icon: logoURI } };
+    }
+    return line;
+  });
+  return isChanged ? { ...model, hero } : model;
+}
+
 // The wallet's own send while its request is still being read: what the form knew — the amount, the network, the
 // account and the recipient — shows at once, and the fee fills in place (S1.3). The read page takes over in place, its
 // tags joining the recipient.

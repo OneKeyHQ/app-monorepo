@@ -428,16 +428,22 @@ function MessageConfirm() {
   const siteHost = showDAppSiteMark
     ? getSignatureConfirmSiteHost({ sourceInfo, origin: sourceInfo?.origin })
     : '';
+  const confirmModal = useConfirmModalSize(
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    { requestId: sourceInfo?.id },
+  );
+  const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
     (openDetails?: () => void) => (
       <SignatureConfirmHeaderTitle
         title={pageTitle}
         host={siteHost}
         siteState={siteState}
+        isWide={isWide}
         onPressSite={openDetails}
       />
     ),
-    [pageTitle, siteHost, siteState],
+    [isWide, pageTitle, siteHost, siteState],
   );
   // Show more's Message › opens the message as it is signed, in place (S7.3).
   const [isMessageOpen, setIsMessageOpen] = useState(false);
@@ -456,6 +462,7 @@ function MessageConfirm() {
     pushedPage: isMessageOpen
       ? { title: messageTitle, onBack: closeMessage }
       : undefined,
+    isWide,
   });
   const messageDataGroup = useMemo(
     () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
@@ -619,10 +626,6 @@ function MessageConfirm() {
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
-  const confirmModal = useConfirmModalSize(
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
-    { requestId: sourceInfo?.id },
-  );
 
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>

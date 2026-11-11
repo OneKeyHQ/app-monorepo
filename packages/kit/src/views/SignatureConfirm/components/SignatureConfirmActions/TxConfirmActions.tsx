@@ -100,7 +100,11 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
-import { useConfirmModalFooterProps } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  CONFIRM_WIDE_BUTTON,
+  useConfirmModalFooterProps,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
 import {
   ConfirmSheetFooterCurtain,
   useConfirmSheetFooterProps,
@@ -113,6 +117,7 @@ import {
   SIGN_GUARD_FINDING_SURFACE,
   SignGuardFindingFooter,
 } from '../SignatureConfirmPage/SignGuardFindingFooter';
+import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
 import {
   showSignGuardNotSent,
   useSignGuardHardwareCancel,
@@ -123,10 +128,7 @@ import TxFeeInfo from '../TxFee';
 
 import { useConfirmGlyph } from './useConfirmGlyph';
 
-import type {
-  ISecurityCheckConfirmation,
-  ISecurityCheckStatus,
-} from '../SecurityCheckCard';
+import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
 import type { ISignGuardSurface } from '../SignatureConfirmPage/SignGuardWords';
 import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
 
@@ -198,7 +200,8 @@ type IProps = {
   gasAccountScenario?: IGasAccountScenario;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
-  securityCheckStatus?: ISecurityCheckStatus;
+  // SignGuard looked and found nothing: the button says "Checked" as the check ends.
+  isSecurityCheckNothingFound?: boolean;
   // The new confirm page: one button carries SignGuard's check.
   isNewLayout?: boolean;
   // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
@@ -224,6 +227,8 @@ type IProps = {
   isOverSendForm?: boolean;
 };
 
+const FOOTER_SLOT_GROW = { flexGrow: 1, flexBasis: 0 } as const;
+
 type IGasAccountActionDetails = Omit<
   IGasAccountActionParams,
   keyof IGasAccountAnalyticsContext
@@ -236,6 +241,9 @@ function TxConfirmActions(props: IProps) {
   const confirmModalFooterProps = useConfirmModalFooterProps(
     Boolean(props.isNewLayout),
   );
+  // In a window already open, a footer button keeps its own width at the right instead of running across.
+  const isWide = useIsConfirmWide();
+  const footerSlotProps = isWide ? undefined : FOOTER_SLOT_GROW;
   const {
     accountId,
     networkId,
@@ -260,7 +268,7 @@ function TxConfirmActions(props: IProps) {
     gasAccountScenario,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
-    securityCheckStatus,
+    isSecurityCheckNothingFound,
     isNewLayout,
     inPlacePage,
     approvalCustomSave,
@@ -1356,6 +1364,8 @@ function TxConfirmActions(props: IProps) {
 
   // Reasons the request can't be sent other than the check itself and a risk to accept.
   const isSubmitBlocked = useMemo(() => {
+    // A page that opened before its request was built has nothing to send yet.
+    if (unsignedTxs.length === 0) return true;
     if (isNewLayout && (isWatchOnly || props.isWalletNotBackedUp)) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
@@ -1383,6 +1393,7 @@ function TxConfirmActions(props: IProps) {
       return true;
     return false;
   }, [
+    unsignedTxs.length,
     isNewLayout,
     isWatchOnly,
     props.isWalletNotBackedUp,
@@ -1578,19 +1589,19 @@ function TxConfirmActions(props: IProps) {
     guardSurface = 'action';
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
-  const renderGuardButton = () => {
+  const renderGuardButton = (page: IProps['inPlacePage']) => {
     // Words to read, not a choice: no button until back on the request.
-    if (inPlacePage === 'data' || inPlacePage === 'mevInfo') {
+    if (page === 'data' || page === 'mevInfo') {
       return undefined;
     }
-    if (inPlacePage === 'feeCustom' || inPlacePage === 'approvalCustom') {
+    if (page === 'feeCustom' || page === 'approvalCustom') {
       const customSave =
-        inPlacePage === 'feeCustom' ? feeCustomSave : approvalCustomSave;
+        page === 'feeCustom' ? feeCustomSave : approvalCustomSave;
       return customSave ? (
-        <YStack flexGrow={1} flexBasis={0}>
+        <YStack {...footerSlotProps}>
           <Button
             testID={
-              inPlacePage === 'feeCustom'
+              page === 'feeCustom'
                 ? SignatureConfirmTestIDs.TxFeeCustomSave
                 : SignatureConfirmTestIDs.ApprovalAmountCustomSave
             }
@@ -1598,6 +1609,7 @@ function TxConfirmActions(props: IProps) {
             size="large"
             h="$14"
             py="$0"
+            {...(isWide ? CONFIRM_WIDE_BUTTON : null)}
             disabled={customSave.isDisabled}
             onPress={customSave.onSave}
           >
@@ -1607,16 +1619,16 @@ function TxConfirmActions(props: IProps) {
       ) : undefined;
     }
     // The approval's choices have no button: a tap picks one and goes back.
-    if (inPlacePage === 'approvalChoices') {
+    if (page === 'approvalChoices') {
       return undefined;
     }
-    if (inPlacePage === 'feeChoices') {
+    if (page === 'feeChoices') {
       // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.
       if (!isHighFeeReview || !isHighFee) {
         return undefined;
       }
       return (
-        <YStack flexGrow={1} flexBasis={0}>
+        <YStack {...footerSlotProps}>
           <GoAheadButton
             tone="caution"
             icon="GasSolid"
@@ -1656,7 +1668,7 @@ function TxConfirmActions(props: IProps) {
     }
     if (isHighFee) {
       return (
-        <YStack flexGrow={1} flexBasis={0}>
+        <YStack {...footerSlotProps}>
           <LookButton
             title={intl.formatMessage({
               id: ETranslations.tx_confirm_fee_high__title,
@@ -1676,7 +1688,7 @@ function TxConfirmActions(props: IProps) {
         isChecking={isSecurityCheckPending}
         isLoading={isConfirmInitializing}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
-        isNothingFound={securityCheckStatus === 'success'}
+        isNothingFound={Boolean(isSecurityCheckNothingFound)}
         isSending={isGuardSending}
         isBlocked={isSubmitBlocked}
         refreshingLabel={
@@ -1697,6 +1709,11 @@ function TxConfirmActions(props: IProps) {
       />
     );
   };
+  const guardFooter = useSignGuardPushFooter({
+    page: inPlacePage,
+    isWide,
+    renderButton: renderGuardButton,
+  });
 
   return (
     <Page.Footer
@@ -1707,10 +1724,14 @@ function TxConfirmActions(props: IProps) {
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.TxConfirmActions}
         {...confirmSheetFooterProps}
+        // While a page's button waits for the sheet to fit it, the footer lets the page show through.
+        {...(isGuardButton && guardFooter.isClear
+          ? { bg: 'transparent' }
+          : null)}
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
         // signing again).
-        confirmButton={isGuardButton ? renderGuardButton() : undefined}
+        confirmButton={isGuardButton ? guardFooter.button : undefined}
         confirmButtonProps={
           readOnly || isGuardButton
             ? undefined

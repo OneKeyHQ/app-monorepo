@@ -11,7 +11,11 @@ import { Page, YStack } from '@onekeyhq/components';
 import type { IButtonProps, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SignGuardRing } from './SignGuardRing';
+import {
+  CONFIRM_WIDE_BUTTON,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+
 import {
   SIGN_GUARD_EASE_OUT,
   SIGN_GUARD_FOCUS_RING,
@@ -20,9 +24,7 @@ import {
   useSignGuardSurfaceStyle,
 } from './SignGuardWords';
 
-import type { ISignGuardRingState } from './SignGuardRing';
 import type { ISignGuardSurface, ISignGuardWords } from './SignGuardWords';
-import type { LayoutChangeEvent } from 'react-native';
 
 // "Checked" stays this long after SignGuard finds nothing, then the button reads as the action.
 const CHECKED_MS = 400;
@@ -44,14 +46,6 @@ const SURFACE: Record<ISignGuardButtonState, ISignGuardSurface> = {
   ready: 'action',
   sending: 'action',
   blocked: 'blocked',
-};
-
-const RING: Record<ISignGuardButtonState, ISignGuardRingState> = {
-  checking: 'running',
-  checked: 'sealed',
-  ready: 'released',
-  sending: 'released',
-  blocked: 'released',
 };
 
 type ISignGuardButtonStatus = {
@@ -92,8 +86,8 @@ function useSignGuardState({
   if (refreshingLabel && isWaiting && !isWaitRefresh) {
     setIsWaitRefresh(true);
   }
-  // Checked lands in the very render the wait ends, so the action never shows in between (the ring reads it to seal). A
-  // check that ends past its limit lands on a button that already reads as the action, so it says nothing.
+  // Checked lands in the very render the wait ends, so the action never shows in between. A check that ends past its limit
+  // lands on a button that already reads as the action, so it says nothing.
   if (wasWaiting !== isWaiting) {
     setWasWaiting(isWaiting);
     const hasEnded = wasWaiting && !isWaiting;
@@ -146,7 +140,6 @@ export function useSignGuardButton({
   buttonProps: IButtonProps;
   words: ISignGuardWords;
   surface: ISignGuardSurface;
-  ringState: ISignGuardRingState;
   isTapKept: boolean;
   onPress: () => void;
 } {
@@ -174,6 +167,7 @@ export function useSignGuardButton({
       color: '$textSubdued',
       icon: 'ShieldOutline',
       iconColor: '$iconSubdued',
+      isIconTracing: true,
     };
   } else if (state === 'checked') {
     // The checked shield says SignGuard looked, never that the request is safe.
@@ -222,8 +216,6 @@ export function useSignGuardButton({
     },
     words,
     surface: SURFACE[state],
-    // The light is SignGuard's check, not the fee's.
-    ringState: isRefreshing ? 'released' : RING[state],
     isTapKept,
     onPress,
   };
@@ -232,23 +224,16 @@ export function useSignGuardButton({
 export function SignGuardConfirmButton(
   props: Parameters<typeof useSignGuardButton>[0],
 ) {
-  const { buttonProps, words, surface, ringState, isTapKept, onPress } =
+  const { buttonProps, words, surface, isTapKept, onPress } =
     useSignGuardButton(props);
+  // In a window already open, the button is the window's own pill at the bottom right.
+  const isWide = useIsConfirmWide();
   const [isHovered, setIsHovered] = useState(false);
   const surfaceStyle = useSignGuardSurfaceStyle(
     surface,
     undefined,
     isHovered && !buttonProps.disabled,
   );
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const handleLayout = (event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    setSize((current) =>
-      current.width === width && current.height === height
-        ? current
-        : { width, height },
-    );
-  };
   const scale = useSharedValue(1);
   const press = useCallback(
     (isDown: boolean) => {
@@ -266,9 +251,8 @@ export function SignGuardConfirmButton(
     transform: [{ scale: scale.value }],
   }));
   return (
-    <YStack flexGrow={1} flexBasis={0}>
-      {/* The ring is drawn just outside the button, so both sit in one box the size of the button, and sink together. */}
-      <Animated.View style={scaleStyle} onLayout={handleLayout}>
+    <YStack {...(isWide ? null : { flexGrow: 1, flexBasis: 0 })}>
+      <Animated.View style={scaleStyle}>
         <Animated.View
           pointerEvents="none"
           style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
@@ -282,14 +266,10 @@ export function SignGuardConfirmButton(
           onMouseLeave={() => setIsHovered(false)}
           focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
           {...buttonProps}
+          {...(isWide ? CONFIRM_WIDE_BUTTON : null)}
         >
           <SignGuardWords words={words} />
         </Page.ConfirmButton>
-        <SignGuardRing
-          width={size.width}
-          height={size.height}
-          state={ringState}
-        />
       </Animated.View>
     </YStack>
   );

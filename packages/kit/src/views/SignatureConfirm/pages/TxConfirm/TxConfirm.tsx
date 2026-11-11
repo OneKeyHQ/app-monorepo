@@ -109,7 +109,6 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
-import { SignatureConfirmOpeningPage } from '../../components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import {
   SignGuardNextRequest,
@@ -129,6 +128,7 @@ import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
   getWalletSendPreview,
+  keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
@@ -164,6 +164,7 @@ function TxConfirm() {
     isQueueMode,
     unsignedTxQueue,
     gasAccountScenario,
+    opening,
   } = route.params;
 
   const {
@@ -358,6 +359,8 @@ function TxConfirm() {
         logoURI: '',
         info: undefined,
       });
+      // A page that opened before its request was built checks it once it is.
+      if (!unsignedTxs?.length) return;
 
       try {
         await backgroundApiProxy.serviceSend.precheckUnsignedTxs({
@@ -441,11 +444,11 @@ function TxConfirm() {
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
   // The new layout reads one request; several in a row keep today's list. It is known from the request before it is
-  // read, so the page is new from its first frame.
+  // read, so the page is new from its first frame, and from before the request is built on a page that opens at once.
   const isNewLayoutPage =
     isNewConfirmLayout &&
-    unsignedTxs?.length === 1 &&
-    (!decodedTxs || decodedTxs.length === 1);
+    (Boolean(opening) || unsignedTxs?.length === 1) &&
+    (!decodedTxs?.length || decodedTxs.length === 1);
   // A site's request waits for the wallet's backup (S5.2).
   const backupBlock = useSiteRequestBackupBlock({
     accountId,
@@ -473,12 +476,26 @@ function TxConfirm() {
     queueItem.readBefore && decodedTxs === queueItem.readBefore,
   );
   const { canEditNonce: isNonceEditable } = useTxNonceEditable({ networkId });
+  // What the wallet's own send's form knew of its token, while the request is built and read, and after. A page that
+  // opened on it keeps the same one, so the request filling the page in doesn't draw the preview again.
+  const [openingPreview] = useState(opening?.preview);
+  const walletSendKnown = useMemo(
+    () =>
+      openingPreview ??
+      (sourceInfo
+        ? undefined
+        : getWalletSendPreview({
+            transferPayload,
+            transferInfo: unsignedTxs?.[0]?.transfersInfo?.[0],
+          })),
+    [openingPreview, sourceInfo, transferPayload, unsignedTxs],
+  );
   const parsedPageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
       return undefined;
     }
-    return buildSignatureConfirmPageModel({
+    const model = buildSignatureConfirmPageModel({
       kind: 'transaction',
       display: decodedTx.txDisplay,
       parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
@@ -489,32 +506,25 @@ function TxConfirm() {
       toAddress: decodedTx.to,
       isNonceEditable,
     });
+    return walletSendKnown
+      ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
+      : model;
   }, [
     decodedTxs,
     isNewLayoutPage,
     isNonceEditable,
     networkId,
     sourceInfo?.origin,
+    walletSendKnown,
   ]);
   const pageModel = isNextRequestReading ? undefined : parsedPageModel;
   // The wallet's own send of a token shows what its form knew while the request is read (S1.3).
   const walletSendPreview = useMemo(() => {
-    const preview = getWalletSendPreview({
-      transferPayload,
-      transferInfo: unsignedTxs?.[0]?.transfersInfo?.[0],
-    });
-    if (!isNewLayoutPage || pageModel || sourceInfo || !preview) {
+    if (!isNewLayoutPage || pageModel || !walletSendKnown) {
       return undefined;
     }
-    return buildWalletSendPreviewModel({ networkId, ...preview });
-  }, [
-    isNewLayoutPage,
-    networkId,
-    pageModel,
-    sourceInfo,
-    transferPayload,
-    unsignedTxs,
-  ]);
+    return buildWalletSendPreviewModel({ networkId, ...walletSendKnown });
+  }, [isNewLayoutPage, networkId, pageModel, walletSendKnown]);
   const shownModel = pageModel ?? walletSendPreview;
 
   const pageTitle = useMemo(() => {
@@ -649,6 +659,11 @@ function TxConfirm() {
           { current: queueIndex + 1, total: queueUuids.length },
         )
       : undefined;
+  const confirmModal = useConfirmModalSize(
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    { requestId: sourceInfo?.id },
+  );
+  const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
     (openDetails?: () => void) => (
       <SignatureConfirmHeaderTitle
@@ -656,10 +671,11 @@ function TxConfirm() {
         host={siteHost}
         caption={queueCaption}
         siteState={siteState}
+        isWide={isWide}
         onPressSite={openDetails}
       />
     ),
-    [pageTitle, queueCaption, siteHost, siteState],
+    [isWide, pageTitle, queueCaption, siteHost, siteState],
   );
   // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
   // a hold to go ahead anyway (T3.10). Custom pushes its fields over the choices (T3.3); Save goes back to the request.
@@ -798,6 +814,7 @@ function TxConfirm() {
     renderRequestTitle,
     pushedPage,
     requestKey: isQueueMode ? currentTxUuid : undefined,
+    isWide,
   });
   const inPlaceDetails = useMemo(() => {
     if (signGuardDetails.details) {
@@ -1192,10 +1209,6 @@ function TxConfirm() {
 
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
-  const confirmModal = useConfirmModalSize(
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
-    { requestId: sourceInfo?.id },
-  );
 
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
@@ -1234,7 +1247,7 @@ function TxConfirm() {
           securityCheckAcknowledgementKey={
             securityCheckModel.acknowledgementKey
           }
-          securityCheckStatus={securityCheckModel.status}
+          isSecurityCheckNothingFound={securityCheckModel.isNothingFound}
           isNewLayout={isNewLayoutPage}
           inPlacePage={signGuardDetails.isDetailsOpen ? undefined : inPlacePage}
           approvalCustomSave={approvalCustomSave}
@@ -1249,64 +1262,42 @@ function TxConfirm() {
   );
 }
 
-const noop = () => {};
-
-// The wallet's own send while its request is built (S1.3): the sheet opened at once on what its form knew. The built
-// request takes the page over in place; one that couldn't be built closes the sheet, its error shown on the form.
-function TxConfirmOpening({
-  opening,
-  accountId,
-  networkId,
-}: {
-  opening: ISignatureConfirmOpening;
-  accountId: string;
-  networkId: string;
-}) {
-  const intl = useIntl();
+// A page that opened before its request was built (S1.3, S1.1) waits for it here, and the built request fills the same
+// page in: nothing on it is set up again. One that couldn't be built closes the page; a page left first lets the request
+// know.
+function useConfirmOpening(opening: ISignatureConfirmOpening | undefined) {
   const navigation = useAppNavigation();
-  const openingRef = useRef(opening);
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
+  const [initialOpening] = useState(opening);
   useEffect(() => {
-    const current = openingRef.current;
+    if (!initialOpening) {
+      return undefined;
+    }
     let isMounted = true;
     let isSettled = false;
-    void current.request.then((built) => {
-      if (!isMounted) {
-        return;
-      }
-      isSettled = true;
-      if (built) {
-        navigationRef.current.setParams({ ...built, opening: undefined });
-      } else {
-        navigationRef.current.pop();
-      }
-    });
+    void initialOpening.request.then(
+      (built) => {
+        if (!isMounted) {
+          return;
+        }
+        isSettled = true;
+        if (built) {
+          navigationRef.current.setParams({ ...built, opening: undefined });
+        } else {
+          navigationRef.current.pop();
+        }
+      },
+      // A site's request that couldn't be prepared: the page stays until it is closed.
+      () => {},
+    );
     return () => {
       isMounted = false;
       if (!isSettled) {
-        current.onLeave();
+        initialOpening.onLeave();
       }
     };
-  }, []);
-  const model = useMemo(
-    () => buildWalletSendPreviewModel({ networkId, ...opening.preview }),
-    [networkId, opening.preview],
-  );
-  return (
-    <SignatureConfirmOpeningPage
-      kind="transaction"
-      accountId={accountId}
-      networkId={networkId}
-      model={model}
-      title={getSignatureConfirmPageTitle({
-        intl,
-        title: model.title,
-        fallback: '',
-      })}
-      onClose={noop}
-    />
-  );
+  }, [initialOpening]);
 }
 
 function TxConfirmRoute() {
@@ -1317,16 +1308,8 @@ function TxConfirmRoute() {
         EModalSignatureConfirmRoutes.TxConfirm
       >
     >();
-  const { opening, accountId, networkId } = route.params;
-  return opening ? (
-    <TxConfirmOpening
-      opening={opening}
-      accountId={accountId}
-      networkId={networkId}
-    />
-  ) : (
-    <TxConfirm />
-  );
+  useConfirmOpening(route.params.opening);
+  return <TxConfirm />;
 }
 
 const TxConfirmWithProvider = memo(() => (

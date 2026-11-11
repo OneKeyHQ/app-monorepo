@@ -197,6 +197,15 @@ jest.mock('../SignatureConfirmPage/SignGuardButton', () => ({
 jest.mock('../SignatureConfirmPage/SignGuardWords', () => ({
   useSignGuardPreviousSurface: (surface: string) => surface,
 }));
+jest.mock('../SignatureConfirmPage/SignGuardPush', () => ({
+  useSignGuardPushFooter: ({
+    page,
+    renderButton,
+  }: {
+    page: unknown;
+    renderButton: (page: unknown) => unknown;
+  }) => ({ button: renderButton(page), isClear: false }),
+}));
 jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
   SIGN_GUARD_FINDING_SURFACE: {},
   SignGuardFindingFooter: () => null,

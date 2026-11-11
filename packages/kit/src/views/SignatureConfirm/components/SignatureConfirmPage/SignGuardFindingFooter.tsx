@@ -10,6 +10,11 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import {
+  CONFIRM_WIDE_BUTTON,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+
 import { getSignGuardKeyProps } from './SignatureConfirmRow';
 import { SignGuardClickGate } from './SignGuardClickGate';
 import { getSignGuardButtonTitle } from './signGuardFinding';
@@ -122,6 +127,7 @@ export function LookButton({
   onPress: () => void;
 }) {
   const style = LOOK_BUTTON[look];
+  const isWide = useIsConfirmWide();
   const [isHovered, setIsHovered] = useState(false);
   const surfaceStyle = useSignGuardSurfaceStyle(
     style.surface,
@@ -138,8 +144,7 @@ export function LookButton({
       <XStack
         role="button"
         aria-label={title}
-        h="$14"
-        px="$4"
+        {...(isWide ? CONFIRM_WIDE_BUTTON : { h: '$14', px: '$4' })}
         alignItems="center"
         justifyContent="center"
         borderRadius="$full"
@@ -184,6 +189,9 @@ function ReasonLine({
   onPress: () => void;
 }) {
   const intl = useIntl();
+  // In a window already open, the reason sits at the footer's left, its words on the page's edge, as high as the button
+  // beside it so Reject stays where the confirm button was.
+  const isWide = useIsConfirmWide();
   const action = intl.formatMessage({
     id: ETranslations.global_continue_anyway,
   });
@@ -191,10 +199,11 @@ function ReasonLine({
     <XStack
       role="button"
       aria-label={`${title}. ${action}`}
-      minHeight="$11"
+      minHeight={isWide ? CONFIRM_WIDE_BUTTON.h : '$11'}
       gap="$1.5"
       alignItems="center"
-      justifyContent="center"
+      justifyContent={isWide ? 'flex-start' : 'center'}
+      {...(isWide ? { px: '$2', mx: '$-2' } : null)}
       borderRadius="$2"
       cursor="pointer"
       hoverStyle={{ bg: '$bgHover' }}
@@ -238,6 +247,7 @@ function RejectButton({
     isHovered,
   );
   const { scaleStyle, press } = useSignGuardPressScale();
+  const isWide = useIsConfirmWide();
   // With a keyboard, a malicious request puts the focus on Reject first.
   const wrapRef = useRef<TamaguiElement | null>(null);
   useEffect(() => {
@@ -262,6 +272,7 @@ function RejectButton({
           size="large"
           h="$14"
           py="$0"
+          {...(isWide ? CONFIRM_WIDE_BUTTON : null)}
           childrenAsText={false}
           bg="$transparent"
           hoverStyle={{ bg: '$transparent' }}
@@ -315,6 +326,7 @@ export function SignGuardFindingFooter({
   onReject: IOnReject;
 }) {
   const intl = useIntl();
+  const isWide = useIsConfirmWide();
   const title = getSignGuardButtonTitle(
     finding,
     intl.formatMessage({
@@ -334,6 +346,17 @@ export function SignGuardFindingFooter({
   const incompleteTitle = intl.formatMessage({
     id: ETranslations.sign_guard_check_incomplete__title,
   });
+  // A malicious finding: its reason (in its details, the way ahead) over Reject; in a window already open, at Reject's
+  // left. The request and its details share the one container, so Reject stays the same button as the details open.
+  const MaliciousStack = isWide ? XStack : YStack;
+  const maliciousStackProps = isWide
+    ? ({
+        flex: 1,
+        gap: '$4',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+      } as const)
+    : undefined;
 
   let content;
   if (finding.kind === 'incomplete') {
@@ -395,7 +418,7 @@ export function SignGuardFindingFooter({
       ) : null;
     }
     content = (
-      <YStack gap="$3">
+      <MaliciousStack gap="$3" {...maliciousStackProps}>
         {goAheadInPlace}
         <RejectButton
           key="reject"
@@ -403,28 +426,42 @@ export function SignGuardFindingFooter({
           isGuarded={false}
           onReject={onReject}
         />
-      </YStack>
+      </MaliciousStack>
     );
   } else {
+    const reason = (
+      <SignGuardRiseIn key="reason">
+        <ReasonLine
+          title={title}
+          isGuarded={isGuarded}
+          onPress={onOpenDetails}
+        />
+      </SignGuardRiseIn>
+    );
     content = (
-      <YStack gap="$1">
-        <SignGuardRiseIn key="reason">
-          <ReasonLine
-            title={title}
-            isGuarded={isGuarded}
-            onPress={onOpenDetails}
-          />
-        </SignGuardRiseIn>
+      <MaliciousStack gap="$1" {...maliciousStackProps}>
+        {isWide ? (
+          <YStack flex={1} minWidth={0}>
+            {reason}
+          </YStack>
+        ) : (
+          reason
+        )}
         <RejectButton
           key="reject"
           enteredFrom={enteredFrom}
           isGuarded={isGuarded}
           onReject={onReject}
         />
-      </YStack>
+      </MaliciousStack>
     );
   }
-  return (
+  // In a window already open, the button keeps its own width at the footer's right.
+  return isWide ? (
+    <XStack flex={1} justifyContent="flex-end" alignItems="center">
+      {content}
+    </XStack>
+  ) : (
     <YStack flexGrow={1} flexBasis={0}>
       {content}
     </YStack>

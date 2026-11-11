@@ -13,6 +13,7 @@ import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
   findAddressTags,
+  keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
 import type {
@@ -814,6 +815,80 @@ describe('buildSignatureConfirmPageModel', () => {
       rows: ['network', 'fee', 'from', 'recipient 0x7099…'],
       more: [],
     });
+  });
+
+  it("keeps the image the wallet send's form showed once its request is read", () => {
+    const formToken = {
+      address: '',
+      decimals: 18,
+      isNative: true,
+      logoURI: 'list-eth.png',
+      name: 'Ethereum',
+      symbol: 'ETH',
+    };
+    const preview = buildWalletSendPreviewModel({
+      networkId: 'evm--81457',
+      tokenInfo: { ...formToken, logoURI: 'chain.png' },
+      amount: '0.0001',
+      toAddress: OTHER,
+    });
+    const read = (
+      asset: ISignatureConfirmPageAsset,
+    ): ISignatureConfirmPageModel => ({
+      ...preview,
+      hero: [{ kind: 'asset', asset }],
+    });
+    const imageOf = (model: ISignatureConfirmPageModel) => {
+      const line = model.hero[0];
+      if (line.kind !== 'asset') return undefined;
+      if (line.asset.type === EParseTxComponentType.InternalAssets) {
+        return line.asset.icon;
+      }
+      if (line.asset.type === EParseTxComponentType.Token) {
+        return line.asset.token.info.logoURI;
+      }
+      return undefined;
+    };
+    const internal = (symbol: string): ISignatureConfirmPageAsset => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: '',
+      name: symbol,
+      icon: 'parsed-native.png',
+      symbol,
+      amount: '0.0001',
+      amountParsed: '0.0001',
+      networkId: 'evm--81457',
+    });
+    const token = (
+      address: string,
+      isNative?: boolean,
+    ): ISignatureConfirmPageAsset => ({
+      type: EParseTxComponentType.Token,
+      label: '',
+      token: {
+        info: { ...formToken, address, isNative, logoURI: 'parsed.png' },
+        balance: '0',
+        balanceParsed: '0',
+        fiatValue: '0',
+        price: 0,
+      },
+      amount: '0.0001',
+      amountParsed: '0.0001',
+      networkId: 'evm--81457',
+      showNetwork: false,
+    });
+    // A chain's own coin read as an internal asset, or as a token with no address: the form's image stays.
+    expect(
+      imageOf(keepWalletSendTokenImage(read(internal('ETH')), formToken)),
+    ).toBe('list-eth.png');
+    expect(imageOf(keepWalletSendTokenImage(read(token('')), formToken))).toBe(
+      'list-eth.png',
+    );
+    // Another asset keeps its own.
+    const other = read(internal('WETH'));
+    expect(keepWalletSendTokenImage(other, formToken)).toBe(other);
+    const contract = read(token('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'));
+    expect(keepWalletSendTokenImage(contract, formToken)).toBe(contract);
   });
 
   it('leads a speed-up with the pending send, and a cancel with the send it stops', () => {

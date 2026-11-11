@@ -56,9 +56,11 @@ import { EFeeType } from '@onekeyhq/shared/types/fee';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import {
+  CONFIRM_WIDE_BUTTON,
   ConfirmModalSizeProvider,
   useConfirmModalFooterProps,
   useConfirmModalSize,
+  useIsConfirmWide,
 } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
 import {
   ConfirmSheetFooterCurtain,
@@ -95,6 +97,8 @@ import { SendTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
 
+const FOOTER_SLOT_GROW = { flexGrow: 1, flexBasis: 0 } as const;
+
 // The new page's footer: Confirm alone, across the modal on desktop and web, where the modal measures it with the page
 // (as the confirmation's own footer).
 function ReplaceTxConfirmFooter({
@@ -114,19 +118,24 @@ function ReplaceTxConfirmFooter({
   // short. In the desktop modal the footer reports its height and its button runs across.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
+  // In a window already open, the buttons keep their own width at the footer's right.
+  const isWide = useIsConfirmWide();
+  const slotProps = isWide ? undefined : FOOTER_SLOT_GROW;
+  const wideButton = isWide ? CONFIRM_WIDE_BUTTON : undefined;
   return (
     // The footer keeps the bottom inset itself, as the message confirmation's does.
     <Page.Footer disableKeyboardAnimation>
       <Page.FooterActions
         cancelButton={
           feeCustom?.onReset ? (
-            <YStack flexGrow={1} flexBasis={0}>
+            <YStack {...slotProps}>
               <Button
                 testID={SendTestIDs.replaceTxFeeReset}
                 variant="secondary"
                 size="large"
                 h="$14"
                 py="$0"
+                {...wideButton}
                 onPress={feeCustom.onReset}
               >
                 {intl.formatMessage({ id: ETranslations.global_reset })}
@@ -136,13 +145,14 @@ function ReplaceTxConfirmFooter({
         }
         confirmButton={
           feeCustom ? (
-            <YStack flexGrow={1} flexBasis={0}>
+            <YStack {...slotProps}>
               <Button
                 testID={SignatureConfirmTestIDs.TxFeeCustomSave}
                 variant="primary"
                 size="large"
                 h="$14"
                 py="$0"
+                {...wideButton}
                 disabled={!feeCustom.save || feeCustom.save.isDisabled}
                 onPress={feeCustom.save?.onSave}
               >
@@ -150,7 +160,7 @@ function ReplaceTxConfirmFooter({
               </Button>
             </YStack>
           ) : (
-            <YStack flexGrow={1} flexBasis={0}>
+            <YStack {...slotProps}>
               <Button
                 // The old page's footer id, so QA scripts find Confirm on both.
                 testID="page-footer-confirm"
@@ -158,6 +168,7 @@ function ReplaceTxConfirmFooter({
                 size="large"
                 h="$14"
                 py="$0"
+                {...wideButton}
                 disabled={isDisabled}
                 loading={isSubmitting}
                 onPress={onConfirm}
@@ -1061,7 +1072,13 @@ function SendReplaceTxContainer() {
   }, []);
 
   // The new layout's fee row (T2.9): a speed-up puts the fee it replaces under the new one, struck through; a cancel
-  // already strikes the send it stops, so its row is the new fee alone (T5.10). A tap edits the new fee.
+  // already strikes the send it stops, so its row is the new fee alone (T5.10). A tap edits the new fee. Both are
+  // written money first, at today's price, so the two compare as they read; with no price, in the coin alone.
+  const nativePrice = feeInfo?.common.nativeTokenPrice;
+  const replacedFeeNative = historyTx.decodedTx.totalFeeInNative;
+  const replacedFeeFiat = nativePrice
+    ? new BigNumber(replacedFeeNative ?? 0).times(nativePrice).toFixed()
+    : undefined;
   const renderReplaceFee = useCallback(
     () => (
       <YStack>
@@ -1085,23 +1102,28 @@ function SendReplaceTxContainer() {
             <TxFeeAmount
               native={newFeeInfo.totalNative}
               nativeSymbol={network?.symbol}
-              fiat={newFeeInfo.totalFiat}
+              fiat={nativePrice ? newFeeInfo.totalFiat : undefined}
             />
           ) : null}
           {isCancel ? null : (
-            // The fee it replaces, in full digits as the new one; a screen reader hears what it is, as the strike says.
-            <NumberSizeableText
+            // The fee it replaces, struck through and written as the new one; a screen reader hears what it is, as the
+            // strike says.
+            <SizableText
               size="$bodySm"
               color="$textSubdued"
               textDecorationLine="line-through"
-              formatter="balance"
-              formatterOptions={{
-                tokenSymbol: network?.symbol,
-                keepLeadingZero: true,
-              }}
               aria-label={`${intl.formatMessage({
                 id: ETranslations.fee_original_fee,
-              })} ${numberFormat(historyTx.decodedTx.totalFeeInNative ?? '', {
+              })} ${
+                replacedFeeFiat === undefined
+                  ? ''
+                  : `${numberFormat(replacedFeeFiat, {
+                      formatter: 'value',
+                      formatterOptions: {
+                        currency: settings.currencyInfo.symbol,
+                      },
+                    })} `
+              }${numberFormat(replacedFeeNative ?? '', {
                 formatter: 'balance',
                 formatterOptions: {
                   tokenSymbol: network?.symbol,
@@ -1109,8 +1131,34 @@ function SendReplaceTxContainer() {
                 },
               })}`}
             >
-              {historyTx.decodedTx.totalFeeInNative}
-            </NumberSizeableText>
+              {replacedFeeFiat === undefined ? null : (
+                <>
+                  <NumberSizeableText
+                    size="$bodySm"
+                    color="$textSubdued"
+                    formatter="value"
+                    formatterOptions={{
+                      currency: settings.currencyInfo.symbol,
+                    }}
+                  >
+                    {replacedFeeFiat}
+                  </NumberSizeableText>{' '}
+                  (
+                </>
+              )}
+              <NumberSizeableText
+                size="$bodySm"
+                color="$textSubdued"
+                formatter="balance"
+                formatterOptions={{
+                  tokenSymbol: network?.symbol,
+                  keepLeadingZero: true,
+                }}
+              >
+                {replacedFeeNative}
+              </NumberSizeableText>
+              {replacedFeeFiat === undefined ? null : ')'}
+            </SizableText>
           )}
         </SignatureConfirmRow>
         {feeEstimateError && !isLoadingFeeInfo ? (
@@ -1157,13 +1205,16 @@ function SendReplaceTxContainer() {
       feeEstimateError,
       fillUpNativeBalance,
       openFeeCustom,
-      historyTx.decodedTx.totalFeeInNative,
       intl,
       isCancel,
       isInsufficientNativeBalance,
       isLoadingFeeInfo,
+      nativePrice,
       network?.symbol,
       newFeeInfo,
+      replacedFeeFiat,
+      replacedFeeNative,
+      settings.currencyInfo.symbol,
     ],
   );
   const renderReplaceNonce = useCallback(
@@ -1206,10 +1257,12 @@ function SendReplaceTxContainer() {
             headerTitle={() => (
               <SignGuardPushTitle
                 depth={isFeeCustomOpen ? 1 : 0}
+                isWide={confirmModal.isWide}
                 request={
                   <SignatureConfirmHeaderTitle
                     title={replaceTitle}
                     siteState="none"
+                    isWide={confirmModal.isWide}
                   />
                 }
                 details={

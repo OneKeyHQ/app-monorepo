@@ -1,10 +1,18 @@
+import { useEffect } from 'react';
+
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 
 const ADDRESS_LINE_MAX = 22;
+// In a window already open, the value column holds 48 characters: an address reads on one line, and only a longer one
+// (a taproot address) breaks, into even lines.
+const ADDRESS_LINE_MAX_WIDE = 48;
 const ADDRESS_TAIL = 6;
 
 // Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
@@ -18,10 +26,12 @@ export function AddressText({
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
 }) {
+  const isWide = useIsConfirmWide();
+  const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
   const head = address.startsWith('0x') ? 8 : 6;
   const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
   const lineSize = Math.ceil(
-    address.length / Math.ceil(address.length / ADDRESS_LINE_MAX),
+    address.length / Math.ceil(address.length / lineMax),
   );
   const lines: string[][] = [];
   for (let start = 0; start < address.length; start += lineSize) {
@@ -33,7 +43,9 @@ export function AddressText({
     ]);
   }
   return (
-    <YStack alignItems={align === 'right' ? 'flex-end' : 'flex-start'}>
+    <YStack
+      alignItems={align === 'right' && !isWide ? 'flex-end' : 'flex-start'}
+    >
       {lines.map(([lead, middle, trail], index) => (
         <SizableText
           key={index}
@@ -58,12 +70,29 @@ export function AddressText({
   );
 }
 
+// The names the page last showed. A page that takes over (the read request after its preview) shows them at once rather
+// than emptying its rows while it reads them again.
+const shownNames = new Map<string, string>();
+
+function useShownName(key: string, name: string | undefined) {
+  useEffect(() => {
+    if (name) {
+      shownNames.set(key, name);
+    }
+  }, [key, name]);
+  return name || shownNames.get(key);
+}
+
 export function NetworkValue({ networkId }: { networkId: string }) {
   const { network } = useAccountData({ networkId });
+  // A built-in network's name is known before the network is read.
+  const name =
+    useShownName(`network:${networkId}`, network?.name) ??
+    networkUtils.getLocalNetworkInfo(networkId)?.name;
   return (
     <XStack gap="$2" alignItems="center">
       <NetworkAvatar size="$5" networkId={networkId} />
-      <SizableText size="$bodyMd">{network?.name}</SizableText>
+      <SizableText size="$bodyMd">{name}</SizableText>
     </XStack>
   );
 }
@@ -75,14 +104,19 @@ export function FromValue({
   accountId: string;
   networkId: string;
 }) {
+  const isWide = useIsConfirmWide();
   const { account, wallet } = useAccountData({
     accountId,
     networkId,
     walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
   });
+  const name = useShownName(
+    `account:${accountId}`,
+    [wallet?.name, account?.name].filter(Boolean).join(' / '),
+  );
   return (
-    <SizableText size="$bodyMd" textAlign="right">
-      {[wallet?.name, account?.name].filter(Boolean).join(' / ')}
+    <SizableText size="$bodyMd" textAlign={isWide ? 'left' : 'right'}>
+      {name}
     </SizableText>
   );
 }

@@ -203,18 +203,26 @@ function SiteRow({ from, children }: { from: number; children: ReactNode }) {
 }
 
 // A malicious site turns the site red: the red copy fades in over the plain one.
-function SiteHost({ host, red }: { host: string; red: SharedValue<number> }) {
+function SiteHost({
+  host,
+  red,
+  size,
+}: {
+  host: string;
+  red: SharedValue<number>;
+  size: '$bodySm' | '$bodyMd';
+}) {
   const plainStyle = useAnimatedStyle(() => ({ opacity: 1 - red.value }));
   const redStyle = useAnimatedStyle(() => ({ opacity: red.value }));
   return (
     <YStack flexShrink={1} minWidth={0}>
       <Animated.View style={plainStyle}>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+        <SizableText size={size} color="$textSubdued" numberOfLines={1}>
           {host}
         </SizableText>
       </Animated.View>
       <Animated.View pointerEvents="none" aria-hidden style={[FILL, redStyle]}>
-        <SizableText size="$bodySm" color="$textCritical" numberOfLines={1}>
+        <SizableText size={size} color="$textCritical" numberOfLines={1}>
           {host}
         </SizableText>
       </Animated.View>
@@ -224,12 +232,14 @@ function SiteHost({ host, red }: { host: string; red: SharedValue<number> }) {
 
 // The request's header: its title centered, the site under it. Checking or nothing found, the site stands alone; a finding
 // about the site puts its shield before it (the site in red when malicious), and a check that didn't finish the outlined
-// one. A tap on a site with a finding opens why, as the button does.
+// one. A tap on a site with a finding opens why, as the button does. In a window already open, the title leans left as
+// the window's other titles, and the site follows it on the same line.
 export function SignatureConfirmHeaderTitle({
   title,
   host,
   caption,
   siteState,
+  isWide,
   onPressSite,
 }: {
   title: string;
@@ -237,6 +247,7 @@ export function SignatureConfirmHeaderTitle({
   // Under a request with no site: where it stands among those confirmed one by one (T1.7).
   caption?: string;
   siteState: ISignatureConfirmSiteState;
+  isWide?: boolean;
   onPressSite?: () => void;
 }) {
   const reduceMotion = useReducedMotion();
@@ -271,14 +282,15 @@ export function SignatureConfirmHeaderTitle({
     () => (id: number) =>
       setSlots((current) => current.filter((slot) => slot.id !== id)),
   );
-  // The shield's room comes and goes with the first shield and the last one gone.
+  // The shield's room comes and goes with the first shield and the last one gone; centered, the site moves half of it.
   const hasMark = slots.length > 0;
+  const markShift = isWide ? MARK_SIZE + MARK_GAP : MARK_SHIFT;
   const [row, setRow] = useState({ hasMark, key: 0, from: 0 });
   if (hasMark !== row.hasMark) {
     setRow({
       hasMark,
       key: row.key + 1,
-      from: hasMark ? -MARK_SHIFT : MARK_SHIFT,
+      from: hasMark ? -markShift : markShift,
     });
   }
 
@@ -306,15 +318,30 @@ export function SignatureConfirmHeaderTitle({
   const canOpen =
     Boolean(onPressSite) &&
     (siteState === 'warning' || siteState === 'critical');
+  const lineSize = isWide ? '$bodyMd' : '$bodySm';
+  const Line = isWide ? XStack : YStack;
+  // Centered on the title's 24-high line, the site's 20-high one would sit 1.5 above the title's baseline; 3 more above
+  // it puts both on one baseline.
+  const besideTitle = isWide ? { mt: 3 } : null;
   return (
-    <YStack alignItems="center" minWidth={0} maxWidth="100%">
-      <SizableText size="$headingLg" numberOfLines={1}>
+    <Line
+      alignItems="center"
+      minWidth={0}
+      maxWidth="100%"
+      {...(isWide ? { gap: '$2' } : null)}
+    >
+      <SizableText
+        size="$headingLg"
+        numberOfLines={1}
+        {...(isWide ? { flexShrink: 0 } : null)}
+      >
         {title}
       </SizableText>
       {host ? (
         <XStack
           alignItems="center"
           minWidth={0}
+          {...besideTitle}
           {...(canOpen
             ? {
                 role: 'button' as const,
@@ -340,15 +367,21 @@ export function SignatureConfirmHeaderTitle({
                 ))}
               </YStack>
             ) : null}
-            <SiteHost host={host} red={red} />
+            <SiteHost host={host} red={red} size={lineSize} />
           </SiteRow>
         </XStack>
       ) : null}
       {!host && caption ? (
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+        <SizableText
+          size={lineSize}
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={1}
+          {...besideTitle}
+        >
           {caption}
         </SizableText>
       ) : null}
-    </YStack>
+    </Line>
   );
 }

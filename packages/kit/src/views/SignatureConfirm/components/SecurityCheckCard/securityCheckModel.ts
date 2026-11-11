@@ -120,6 +120,8 @@ export type ISecurityCheckViewModel = {
   findings: ISecurityCheckFinding[];
   coverage: ISecurityCheckCoverageItem[];
   isPending: boolean;
+  // SignGuard looked and found nothing: its button says "Checked" as the check ends.
+  isNothingFound: boolean;
   showPrimeInvite: boolean;
 };
 
@@ -1100,6 +1102,18 @@ export function buildSecurityCheckModel(
     requestScanCoverage === 'locked' &&
     (status === 'success' || status === 'info'),
   );
+  // The wallet's own request has no site to check: once its request is read and nothing turned up, SignGuard has looked as
+  // far as it can. A site the check couldn't place stays unsaid.
+  const isNothingFound =
+    status === 'success' ||
+    (siteCoverage === 'notApplicable' &&
+      (!status || status === 'info') &&
+      shouldShowNoIssueSection({
+        hasCardFindings: findings.some((finding) => finding.status !== 'info'),
+        hasAddressRisk,
+        hasResolvedRequiredChecks: parserCoverage === 'completed',
+        isSecurityCheckPending,
+      }));
   const acknowledgementKey = stableStringify({
     requestKey: params.requestKey ?? '',
     kind,
@@ -1140,6 +1154,7 @@ export function buildSecurityCheckModel(
     findings,
     coverage,
     isPending: isSecurityCheckPending,
+    isNothingFound,
     showPrimeInvite,
   };
 }

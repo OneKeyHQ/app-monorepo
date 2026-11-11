@@ -57,11 +57,12 @@ export enum EModalSignatureConfirmRoutes {
   WeblnSendPayment = 'WeblnSendPayment',
 }
 
-// iPhone: the wallet's own send opens its confirmation at once on what the form knew, while the request is built; the
-// built request then takes over the page in place.
+// The confirmation opens at once while its request is built, and the built request fills the same page in: the wallet's
+// own send on a phone, on what its form knew (S1.3), and a site's request on its skeleton (S1.1).
 export type ISignatureConfirmOpening = {
-  preview: { tokenInfo: IToken; amount: string; toAddress: string };
-  // The built request's params, or undefined when it couldn't be built or no longer applies.
+  preview?: { tokenInfo: IToken; amount: string; toAddress: string };
+  // The built request's params, or undefined when it couldn't be built or no longer applies: the page closes. A site's
+  // request that couldn't be prepared rejects instead, and the page stays until it is closed, which declines the request.
   request: Promise<
     | IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm]
     | undefined

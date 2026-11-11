@@ -17,6 +17,11 @@ import type {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  CONFIRM_WIDE_BUTTON,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+
 import { getSignGuardKeyProps } from './SignatureConfirmRow';
 import {
   SIGN_GUARD_EASE_OUT,
@@ -170,12 +175,16 @@ export function SignGuardClickGate({
   const fillStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: (progress.value - 1) * width }],
   }));
-  const text = intl.formatMessage({
-    id:
-      stage === 'ready' && !startsOnItsOwn
-        ? ETranslations.sign_guard_click_again_to_confirm__action
-        : ETranslations.sign_guard_confirm_anyway__action,
+  const restText = intl.formatMessage({
+    id: ETranslations.sign_guard_confirm_anyway__action,
   });
+  const readyText = intl.formatMessage({
+    id: ETranslations.sign_guard_click_again_to_confirm__action,
+  });
+  const text = stage === 'ready' && !startsOnItsOwn ? readyText : restText;
+  // In a window already open, the gate is a pill as wide as its longer words, so it doesn't grow when they change.
+  const isWide = useIsConfirmWide();
+  const height = isWide ? CONFIRM_WIDE_BUTTON.h : '$14';
 
   // While it fills, a click doesn't count yet.
   const isUnavailable = Boolean(disabled) || stage === 'filling';
@@ -185,7 +194,10 @@ export function SignGuardClickGate({
       aria-label={text}
       aria-disabled={isUnavailable}
       {...getSignGuardKeyProps(handlePress)}
-      h="$14"
+      h={height}
+      {...(isWide
+        ? { minWidth: CONFIRM_WIDE_BUTTON.minWidth, alignSelf: 'flex-start' }
+        : null)}
       borderRadius="$full"
       borderWidth="$px"
       borderColor={disabled ? '$transparent' : look.borderColor}
@@ -209,23 +221,36 @@ export function SignGuardClickGate({
           <YStack flex={1} bg={look.fill} />
         </Animated.View>
       ) : null}
-      <XStack
-        h="$14"
-        px="$4"
-        alignItems="center"
+      <YStack
+        h={height}
+        px={isWide ? CONFIRM_WIDE_BUTTON.px : '$4'}
         justifyContent="center"
         aria-hidden
       >
-        <SignGuardWords
-          isEntering
-          words={{
-            text,
-            color: disabled ? '$textDisabled' : look.color,
-            icon: icon ?? look.icon,
-            iconColor: disabled ? '$iconDisabled' : look.iconColor,
-          }}
-        />
-      </XStack>
+        <XStack alignItems="center" justifyContent="center">
+          <SignGuardWords
+            isEntering
+            words={{
+              text,
+              color: disabled ? '$textDisabled' : look.color,
+              icon: icon ?? look.icon,
+              iconColor: disabled ? '$iconDisabled' : look.iconColor,
+            }}
+          />
+        </XStack>
+        {isWide && !startsOnItsOwn ? (
+          <YStack h={0} overflow="hidden" pointerEvents="none">
+            {[restText, readyText].map((words) => (
+              <XStack key={words} gap="$2">
+                <YStack w="$5" />
+                <SizableText size="$bodyLgMedium" numberOfLines={1}>
+                  {words}
+                </SizableText>
+              </XStack>
+            ))}
+          </YStack>
+        ) : null}
+      </YStack>
       {/* Read out once, when a click counts. */}
       <SizableText aria-live="polite" style={LIVE_STYLE}>
         {stage === 'ready' ? text : ''}

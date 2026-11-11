@@ -147,9 +147,12 @@ export function useSignGuardDetails({
   renderRequestTitle,
   pushedPage,
   requestKey,
+  isWide,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
+  // In a window already open, the title leans left as the window's other titles.
+  isWide?: boolean;
   // The request on screen; the next one in a row (T1.7) starts on itself, its details closed and not yet looked at.
   requestKey?: string;
   // Another page pushed in place of the request the same way (the network fee's choices), under its own title; depth 2
@@ -327,11 +330,15 @@ export function useSignGuardDetails({
             depth={titleDepth}
             request={renderRequestTitle(finding ? openDetails : undefined)}
             details={inPlaceTitle}
+            isWide={isWide}
           />
         )
       : undefined;
-    // The title sits centered over the site on every platform (web headers lean left by default).
-    const titleAlign = title ? { headerTitleAlign: 'center' as const } : {};
+    // The title sits centered over the site on every platform (web headers lean left by default), except in a window
+    // already open.
+    const titleAlign = title
+      ? { headerTitleAlign: isWide ? ('left' as const) : ('center' as const) }
+      : {};
     if (!finding && !hasHadFinding) {
       return title ? { headerTitle: title, ...titleAlign } : undefined;
     }
@@ -354,6 +361,7 @@ export function useSignGuardDetails({
   }, [
     isEnabled,
     renderRequestTitle,
+    isWide,
     finding,
     hasHadFinding,
     isInPlace,

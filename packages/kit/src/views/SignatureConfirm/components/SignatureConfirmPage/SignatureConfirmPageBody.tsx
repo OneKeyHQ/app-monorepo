@@ -17,6 +17,7 @@ import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
@@ -133,11 +134,16 @@ function Tags({
   tags: ISignatureConfirmPageTag[];
   align?: 'flex-start' | 'flex-end';
 }) {
+  const isWide = useIsConfirmWide();
   if (!tags.length) {
     return null;
   }
   return (
-    <XStack gap="$1" flexWrap="wrap" justifyContent={align}>
+    <XStack
+      gap="$1"
+      flexWrap="wrap"
+      justifyContent={isWide ? 'flex-start' : align}
+    >
       {tags.map((tag) => (
         <Badge
           key={tag.text}

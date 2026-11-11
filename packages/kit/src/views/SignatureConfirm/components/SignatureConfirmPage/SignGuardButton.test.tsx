@@ -145,15 +145,15 @@ describe('useSignGuardButton', () => {
     expect(result.current.buttonProps['aria-label']).toBe('Confirm');
   });
 
-  it('goes from Checking straight to Checked, so the ring seals instead of fading', () => {
-    // Only what is committed reaches the ring.
+  it('goes from Checking straight to Checked, never showing the action in between', () => {
+    // Only what is committed reaches the screen.
     const committed: string[] = [];
     const { rerender } = renderHook(
       (props: IStatus) => {
         const result = useSignGuardButton(props);
-        const entry = `${String(result.buttonProps['aria-label'])}|${
-          result.ringState
-        }`;
+        const entry = `${String(result.buttonProps['aria-label'])}|${String(
+          Boolean(result.words.isIconTracing),
+        )}`;
         useEffect(() => {
           committed.push(entry);
         }, [entry]);
@@ -163,8 +163,8 @@ describe('useSignGuardButton', () => {
     );
     rerender({ ...READY, isNothingFound: true });
     expect(committed).toEqual([
-      'global_checking|running',
-      'security_check_checked__title|sealed',
+      'global_checking|true',
+      'security_check_checked__title|false',
     ]);
   });
 
@@ -202,7 +202,7 @@ describe('useSignGuardButton', () => {
       'Updating network fee',
     );
     expect(result.current.surface).toBe('waiting');
-    expect(result.current.ringState).toBe('released');
+    expect(result.current.words.isIconTracing).toBeFalsy();
   });
 
   it('keeps no tap while the fee updates, and says nothing when it is back', () => {

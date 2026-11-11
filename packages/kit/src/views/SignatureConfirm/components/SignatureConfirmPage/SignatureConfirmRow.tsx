@@ -21,6 +21,8 @@ import type {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+
 import type {
   Control,
   FieldValues,
@@ -132,8 +134,12 @@ export function getSignatureConfirmPressProps(onPress: () => void) {
   };
 }
 
+// In a window already open, the labels are a column and every value starts on one line, 16 after it.
+export const SIGNATURE_CONFIRM_LABEL_COLUMN = 132;
+
 // A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
-// in ⇕ when it opens choices (the network fee).
+// in ⇕ when it opens choices (the network fee). In a window already open, the value follows the label's column, and the
+// › moves to the row's end; the ⇕ stays by its value.
 export function SignatureConfirmRow({
   label,
   alignTop,
@@ -147,16 +153,31 @@ export function SignatureConfirmRow({
   trailingIcon?: IKeyOfIcons;
   children: ReactNode;
 }) {
+  const isWide = useIsConfirmWide();
+  const isMarkAtEnd = isWide && trailingIcon === 'ChevronRightSmallOutline';
   const value = (
-    <YStack flexShrink={1} alignItems="flex-end" gap="$1">
+    <YStack
+      flexShrink={1}
+      alignItems={isWide ? 'flex-start' : 'flex-end'}
+      gap="$1"
+      {...(isMarkAtEnd ? { flex: 1, minWidth: 0 } : null)}
+    >
       {children}
     </YStack>
   );
+  const labelNode =
+    typeof label === 'string' ? (
+      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+        {label}
+      </SizableText>
+    ) : (
+      label
+    );
   return (
     <XStack
       py="$3"
       gap="$4"
-      justifyContent="space-between"
+      justifyContent={isWide ? 'flex-start' : 'space-between'}
       alignItems={alignTop ? 'flex-start' : 'center'}
       {...(onPress
         ? {
@@ -174,16 +195,21 @@ export function SignatureConfirmRow({
           }
         : null)}
     >
-      {typeof label === 'string' ? (
-        <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-          {label}
-        </SizableText>
+      {isWide ? (
+        <YStack width={SIGNATURE_CONFIRM_LABEL_COLUMN} flexShrink={0}>
+          {labelNode}
+        </YStack>
       ) : (
-        label
+        labelNode
       )}
       {onPress ? (
         // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack flexShrink={1} alignItems="flex-start" gap="$1">
+        <XStack
+          flexShrink={1}
+          alignItems="flex-start"
+          gap="$1"
+          {...(isMarkAtEnd ? { flex: 1 } : null)}
+        >
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>
@@ -245,9 +271,20 @@ export function SignatureConfirmSkeletonRow({
   labelWidth: number;
   valueWidth: number;
 }) {
+  const isWide = useIsConfirmWide();
+  const labelBar = <Skeleton width={labelWidth} height="$3" radius={8} />;
   return (
-    <XStack py="$4" gap="$4" justifyContent="space-between" alignItems="center">
-      <Skeleton width={labelWidth} height="$3" radius={8} />
+    <XStack
+      py="$4"
+      gap="$4"
+      justifyContent={isWide ? 'flex-start' : 'space-between'}
+      alignItems="center"
+    >
+      {isWide ? (
+        <YStack width={SIGNATURE_CONFIRM_LABEL_COLUMN}>{labelBar}</YStack>
+      ) : (
+        labelBar
+      )}
       <Skeleton width={valueWidth} height="$3" radius={8} />
     </XStack>
   );
@@ -338,6 +375,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   onFocus?: () => void;
 }) {
   const { field, fieldState } = useController({ control, name, rules });
+  const isWide = useIsConfirmWide();
   const [isFocused, setIsFocused] = useState(false);
   const errorMessage = fieldState.error?.message;
   let ringColor: IXStackProps['borderColor'] = '$transparent';
@@ -354,8 +392,18 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   }
   return (
     <YStack py="$3" gap="$1.5">
-      <XStack alignItems="center" justifyContent="space-between" gap="$4">
-        <YStack flexShrink={1} gap="$0.5">
+      <XStack
+        alignItems="center"
+        justifyContent={isWide ? 'flex-start' : 'space-between'}
+        gap="$4"
+      >
+        <YStack
+          flexShrink={1}
+          gap="$0.5"
+          {...(isWide
+            ? { width: SIGNATURE_CONFIRM_LABEL_COLUMN, flexShrink: 0 }
+            : null)}
+        >
           <XStack alignItems="center" gap="$1">
             <SizableText size="$bodyMd" color="$textSubdued">
               {label}

@@ -156,6 +156,8 @@ type IProps = {
   onOpenChoices?: () => void;
 };
 
+// The fee refreshes in place: its digits keep one width so the row doesn't jiggle.
+const ROW_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const SPONSORED_COUPON_INFO_WIDTH = 56;
 const SPONSORED_COUPON_SEPARATOR_STROKE = 2;
 const SPONSORED_COUPON_CUTOUT_SIZE = 18;
@@ -2701,6 +2703,33 @@ function TxFeeInfo(props: IProps) {
       totalFiat = transferPayload?.txOriginalFee.totalFiat;
     }
 
+    const nativeText = (
+      <NumberSizeableText
+        size="$bodyMd"
+        color={textColor}
+        formatter="balance"
+        formatterOptions={{
+          tokenSymbol: txFeeCommon?.nativeSymbol,
+          keepLeadingZero: true,
+        }}
+      >
+        {totalNative ?? '-'}
+      </NumberSizeableText>
+    );
+    const fiatText = (
+      <NumberSizeableText
+        size="$bodyMd"
+        color={textColor}
+        formatter="value"
+        formatterOptions={{
+          currency: settings.currencyInfo.symbol,
+        }}
+      >
+        {totalFiat ?? '-'}
+      </NumberSizeableText>
+    );
+    // The new page's row puts the money first, as it does for the fee itself.
+    const isMoneyFirst = layout === 'row';
     return (
       <XStack alignItems="center">
         <SizableText
@@ -2710,29 +2739,15 @@ function TxFeeInfo(props: IProps) {
           textDecorationColor={textColor}
           textDecorationStyle="solid"
         >
-          <NumberSizeableText
-            size="$bodyMd"
-            color={textColor}
-            formatter="balance"
-            formatterOptions={{
-              tokenSymbol: txFeeCommon?.nativeSymbol,
-              keepLeadingZero: true,
-            }}
-          >
-            {totalNative ?? '-'}
-          </NumberSizeableText>
-          (
-          <NumberSizeableText
-            size="$bodyMd"
-            color={textColor}
-            formatter="value"
-            formatterOptions={{
-              currency: settings.currencyInfo.symbol,
-            }}
-          >
-            {totalFiat ?? '-'}
-          </NumberSizeableText>
-          )
+          {isMoneyFirst ? (
+            <>
+              {fiatText} ({nativeText})
+            </>
+          ) : (
+            <>
+              {nativeText}({fiatText})
+            </>
+          )}
         </SizableText>
         {sendFeeStatus.discountPercent &&
         sendFeeStatus.discountPercent > 0 &&
@@ -2755,6 +2770,7 @@ function TxFeeInfo(props: IProps) {
       </XStack>
     );
   }, [
+    layout,
     isResourceRentalNeeded,
     isResourceRentalEnabled,
     transferPayload?.isTronResourceAutoClaimed,
@@ -2876,6 +2892,75 @@ function TxFeeInfo(props: IProps) {
     txFeeInfoInit,
   ]);
 
+  // The new page's fee row puts the money first, as its choices do, on one line: the coin follows it in brackets.
+  const renderRowFeeSummary = useCallback(() => {
+    if (shouldShowFreeBadge) {
+      return null;
+    }
+    if (isGasAccountSelected) {
+      return renderGasAccountSummary();
+    }
+    if (isPayerManagedByService) {
+      return null;
+    }
+    let native = selectedFee?.totalNativeMinForDisplay;
+    let symbol = txFeeCommon?.nativeSymbol;
+    let fiat = selectedFee?.totalFiatMinForDisplay;
+    if (isResourceRentalNeeded && isResourceRentalEnabled && payTokenInfo) {
+      native =
+        payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
+          ? payTokenInfo.payTxFeeAmount
+          : payTokenInfo.totalAmount;
+      symbol = payTokenInfo.symbol;
+      fiat = new BigNumber(native ?? 0)
+        .times(payTokenInfo.price ?? 0)
+        .toFixed();
+    }
+    const nativeText = (
+      <NumberSizeableText
+        size="$bodyMd"
+        color={isNil(fiat) ? '$text' : '$textSubdued'}
+        formatter="balance"
+        formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
+        fontVariant={ROW_TABULAR_NUMS}
+      >
+        {native ?? '-'}
+      </NumberSizeableText>
+    );
+    if (isNil(fiat)) {
+      return nativeText;
+    }
+    return (
+      <XStack alignItems="center" gap="$1">
+        <NumberSizeableText
+          size="$bodyMd"
+          formatter="value"
+          formatterOptions={{ currency: settings.currencyInfo.symbol }}
+          fontVariant={ROW_TABULAR_NUMS}
+        >
+          {fiat}
+        </NumberSizeableText>
+        <SizableText size="$bodyMd" color="$textSubdued">
+          ({nativeText})
+        </SizableText>
+      </XStack>
+    );
+  }, [
+    isGasAccountSelected,
+    isPayerManagedByService,
+    isResourceRentalEnabled,
+    isResourceRentalNeeded,
+    isSwapTrxEnabled,
+    payTokenInfo,
+    payType,
+    renderGasAccountSummary,
+    selectedFee?.totalFiatMinForDisplay,
+    selectedFee?.totalNativeMinForDisplay,
+    settings.currencyInfo.symbol,
+    shouldShowFreeBadge,
+    txFeeCommon?.nativeSymbol,
+  ]);
+
   // The new page's fee row says what stands in the fee's way under it, in place of today's alerts over the page.
   const isRowLayout = layout === 'row';
   // The site's own fee, kept from when it is the one picked, so the choices list it first even after another is picked.
@@ -2934,11 +3019,14 @@ function TxFeeInfo(props: IProps) {
       });
     });
     if (customSelectorItem) {
+      const isOwnCustomPicked = isCustomPicked && !isDappPicked;
       choices.push({
         key: 'custom',
         label: intl.formatMessage({ id: ETranslations.content__custom }),
-        isSelected: isCustomPicked && !isDappPicked,
+        isSelected: isOwnCustomPicked,
         isCustom: true,
+        // In use, Custom says what it costs like the others; otherwise it only opens its fields.
+        ...(isOwnCustomPicked ? totalsOf(customSelectorItem.feeInfo) : null),
       });
     }
     return choices;
@@ -3168,7 +3256,10 @@ function TxFeeInfo(props: IProps) {
         />
       );
     } else if (shouldShowFreeBadge) {
-      // Sponsored: the fee it would have been, struck through, Free, and who pays (T3.5).
+      // Sponsored: the fee it would have been (in money, as the row writes fees), struck through, Free, and who pays
+      // (T3.5).
+      const sponsoredFiat =
+        selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay;
       value = (
         <YStack alignItems="flex-end" gap="$0.5">
           <XStack alignItems="baseline" gap="$1.5">
@@ -3178,19 +3269,30 @@ function TxFeeInfo(props: IProps) {
               textDecorationLine="line-through"
               textDecorationColor="$textSubdued"
             >
-              <NumberSizeableText
-                size="$bodyMd"
-                color="$textSubdued"
-                formatter="balance"
-                formatterOptions={{
-                  tokenSymbol: nativeSymbol,
-                  keepLeadingZero: true,
-                }}
-              >
-                {selectedFee?.originalTotalNative ??
-                  selectedFee?.totalNativeMinForDisplay ??
-                  '0'}
-              </NumberSizeableText>
+              {isNil(sponsoredFiat) ? (
+                <NumberSizeableText
+                  size="$bodyMd"
+                  color="$textSubdued"
+                  formatter="balance"
+                  formatterOptions={{
+                    tokenSymbol: nativeSymbol,
+                    keepLeadingZero: true,
+                  }}
+                >
+                  {selectedFee?.originalTotalNative ??
+                    selectedFee?.totalNativeMinForDisplay ??
+                    '0'}
+                </NumberSizeableText>
+              ) : (
+                <NumberSizeableText
+                  size="$bodyMd"
+                  color="$textSubdued"
+                  formatter="value"
+                  formatterOptions={{ currency: settings.currencyInfo.symbol }}
+                >
+                  {sponsoredFiat}
+                </NumberSizeableText>
+              )}
             </SizableText>
             <SizableText size="$bodyMd">
               {intl.formatMessage({
@@ -3206,7 +3308,7 @@ function TxFeeInfo(props: IProps) {
     } else if (txFeeInfoInit) {
       value = (
         <>
-          {renderFeeSummary()}
+          {renderRowFeeSummary()}
           {renderOriginalFeeInfo()}
           {/* Unusually high: said on the fee before the tap (T3.9). */}
           {sendTxStatus.isFeeOverflow ? (
@@ -3287,6 +3389,8 @@ function TxFeeInfo(props: IProps) {
           })}
           onPress={isRowEditable ? (onOpenChoices ?? handlePress) : undefined}
           trailingIcon="ChevronGrabberVerOutline"
+          // The label reads with the money, the fee's first line, as To's does with its address.
+          alignTop
         >
           {value}
           {showExternalSponsorPromoHint ? (

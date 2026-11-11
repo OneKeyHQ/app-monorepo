@@ -126,6 +126,9 @@ export const rootRouter: IRootStackNavigatorConfig<ERootRoutes, any>[] = [
                   // A form sheet that fits its content: iOS 26 floats it, inset from the screen's edges; the page sets
                   // the height.
                   headerShown: false,
+                  // The root stack opens its routes without animation: the sheet rises and leaves as the system's, its
+                  // dimming with it, and grows to its content within that rise.
+                  animation: 'slide_from_bottom',
                   presentation: 'formSheet',
                   sheetAllowedDetents: 'fitToContents',
                   sheetGrabberVisible: true,

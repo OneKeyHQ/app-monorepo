@@ -574,6 +574,55 @@ describe('securityCheckModel', () => {
     },
   );
 
+  it("says the wallet's own request was checked once it is read and nothing turned up", () => {
+    const model = buildSecurityCheckModel({
+      kind: 'transaction',
+      decodedTxs: [buildDecodedTx()],
+      isPrimeUser: false,
+      isTransactionSecurityApplicable: false,
+      intl,
+    });
+    // The card keeps saying nothing; only SignGuard's button says Checked.
+    expect(model.status).toBeUndefined();
+    expect(model.isNothingFound).toBe(true);
+  });
+
+  it("keeps the wallet's own request unchecked while it is read, on a risky recipient, or after a local parse only", () => {
+    const build = (overrides: Partial<IDecodedTx>, isParserPending = false) =>
+      buildSecurityCheckModel({
+        kind: 'transaction',
+        decodedTxs: [buildDecodedTx(overrides)],
+        isParserPending,
+        isPrimeUser: false,
+        intl,
+      });
+    expect(build({}, true).isNothingFound).toBe(false);
+    expect(
+      build({
+        txDisplay: {
+          title: 'Send',
+          components: [buildAddressComponent({ displayType: 'critical' })],
+          alerts: [],
+        },
+      }).isNothingFound,
+    ).toBe(false);
+    expect(build({ isLocalParsed: true }).isNothingFound).toBe(false);
+  });
+
+  it('says a verified site was checked and leaves a site it could not place unsaid', () => {
+    const build = (level: EHostSecurityLevel) =>
+      buildSecurityCheckModel({
+        kind: 'transaction',
+        origin: 'https://app.example.com',
+        urlSecurityInfo: { level } as IHostSecurity,
+        decodedTxs: [buildDecodedTx()],
+        isPrimeUser: false,
+        intl,
+      });
+    expect(build(EHostSecurityLevel.Security).isNothingFound).toBe(true);
+    expect(build(EHostSecurityLevel.Unknown).isNothingFound).toBe(false);
+  });
+
   it('keeps an existing warning visible while Prime is still checking', () => {
     const model = buildSecurityCheckModel({
       kind: 'message',

@@ -26603,6 +26603,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardHoldButton.tsx": 23161,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardPush.tsx": 12882,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardRing.native.tsx": 12517,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardShieldTrace.native.tsx": 21791,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardWords.tsx": 10567,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle.tsx": 776,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage.tsx": 11072,

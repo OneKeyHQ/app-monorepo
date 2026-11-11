@@ -3,20 +3,32 @@ import type { ReactNode } from 'react';
 
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withDelay,
+  withRepeat,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
-import { Icon, SizableText, XStack, useTheme } from '@onekeyhq/components';
+import {
+  Icon,
+  SizableText,
+  XStack,
+  YStack,
+  useTheme,
+} from '@onekeyhq/components';
 import type {
   IIconProps,
   IKeyOfIcons,
   ISizableTextProps,
 } from '@onekeyhq/components';
+
+import { SignGuardShieldTrace } from './SignGuardShieldTrace';
+import { SIGN_GUARD_LIGHT_SHOW_AFTER_MS } from './signGuardTiming';
 
 import type { ViewStyle } from 'react-native';
 
@@ -62,6 +74,8 @@ export type ISignGuardWords = {
   iconOpacity?: number;
   // A finding's shield arrives on its own, from 0.9, rather than riding the words.
   isIconArriving?: boolean;
+  // SignGuard is checking: its light traces the shield.
+  isIconTracing?: boolean;
   trailingIcon?: IKeyOfIcons;
 };
 
@@ -85,16 +99,63 @@ function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
     a.text === b.text &&
     a.color === b.color &&
     a.iconColor === b.iconColor &&
-    a.iconOpacity === b.iconOpacity
+    a.iconOpacity === b.iconOpacity &&
+    a.isIconTracing === b.isIconTracing
+  );
+}
+
+// With Reduce Motion the shield doesn't trace; it fades down and back, a breath in 1.6 s, while the check runs.
+const BREATH_MS = 800;
+const BREATH_OPACITY = 0.4;
+
+// While SignGuard checks, its light runs the shield beside "Checking": the check at work, by the words rather than around
+// the button, so the eye stays on the request.
+function CheckingShield({
+  icon,
+  color,
+  isTracing,
+}: {
+  icon: IKeyOfIcons;
+  color: IIconProps['color'];
+  isTracing: boolean;
+}) {
+  const reduceMotion = useReducedMotion();
+  const opacity = useSharedValue(1);
+  useEffect(() => {
+    if (!reduceMotion || !isTracing) {
+      opacity.value = withTiming(1, { duration: REDUCED_MS });
+      return undefined;
+    }
+    const breath = { duration: BREATH_MS, easing: EASE_IN_OUT };
+    opacity.value = withDelay(
+      SIGN_GUARD_LIGHT_SHOW_AFTER_MS,
+      withRepeat(
+        withSequence(withTiming(BREATH_OPACITY, breath), withTiming(1, breath)),
+        -1,
+        false,
+      ),
+    );
+    return () => cancelAnimation(opacity);
+  }, [isTracing, opacity, reduceMotion]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <YStack width="$5" height="$5">
+      <Animated.View style={style}>
+        <Icon name={icon} size="$5" color={color} />
+      </Animated.View>
+      {reduceMotion ? null : <SignGuardShieldTrace isTracing={isTracing} />}
+    </YStack>
   );
 }
 
 function Line({
   words,
   isArriving,
+  isLeaving,
 }: {
   words: ISignGuardWords;
   isArriving: boolean;
+  isLeaving: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const iconScale = useSharedValue(isArriving && !reduceMotion ? 0.9 : 1);
@@ -117,7 +178,15 @@ function Line({
   }));
   return (
     <XStack gap="$2" alignItems="center" justifyContent="center">
-      {words.icon ? (
+      {words.icon && words.isIconTracing ? (
+        <CheckingShield
+          icon={words.icon}
+          color={words.iconColor}
+          // Words rolling out take their light with them, fading.
+          isTracing={!isLeaving}
+        />
+      ) : null}
+      {words.icon && !words.isIconTracing ? (
         <Animated.View style={iconStyle}>
           <Icon
             name={words.icon}
@@ -201,6 +270,7 @@ function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
       <Line
         words={slot.words}
         isArriving={Boolean(slot.words.isIconArriving)}
+        isLeaving={role === 'leaving'}
       />
     </Animated.View>
   );
