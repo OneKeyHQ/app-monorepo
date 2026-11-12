@@ -32,6 +32,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalSignatureConfirmRoutes,
   IModalSignatureConfirmParamList,
@@ -854,7 +855,11 @@ function TxConfirm() {
         />
       );
     }
-    return feeChoicesMode ? (
+    if (!feeChoicesMode) {
+      return null;
+    }
+    const feeCustom = <TxFeeCustom onSaved={closeFeeChoices} />;
+    return (
       <SignGuardPush
         page={
           <TxFeeChoices
@@ -863,11 +868,12 @@ function TxConfirm() {
             onOpenCustom={openFeeCustom}
           />
         }
-        details={
-          isFeeCustomOpen ? <TxFeeCustom onSaved={closeFeeChoices} /> : null
-        }
+        details={isFeeCustomOpen ? feeCustom : null}
+        // The custom fields are the heaviest page pushed here, so in the app they are kept ready behind the choices. On
+        // the web their first field takes the focus as it is built, so there they are built as they open.
+        standby={platformEnv.isNative ? feeCustom : undefined}
       />
-    ) : null;
+    );
   }, [
     accountId,
     closeApprovalChoices,

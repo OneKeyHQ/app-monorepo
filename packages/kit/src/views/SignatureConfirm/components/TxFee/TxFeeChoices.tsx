@@ -209,8 +209,12 @@ export function TxFeeCustom({ onSaved }: { onSaved: () => void }) {
   const [feeChoices] = useFeeChoicesAtom();
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
-  const [fields] = useState(() =>
+  const [fields, setFields] = useState(() =>
     feeChoices?.renderCustom(() => onSavedRef.current()),
   );
+  // Kept ready behind the choices, they can be asked for before there is a fee to open on: they open on the first one.
+  if (!fields && feeChoices) {
+    setFields(feeChoices.renderCustom(() => onSavedRef.current()));
+  }
   return fields ?? null;
 }

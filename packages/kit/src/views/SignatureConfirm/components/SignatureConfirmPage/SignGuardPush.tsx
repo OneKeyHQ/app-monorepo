@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -13,6 +14,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withDelay,
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
@@ -34,6 +36,8 @@ const UNDER_SHIFT = 0.3;
 const TITLE_SHIFT = 8;
 // The page body's side padding ($5): the details cover it too, so nothing under them shows at the sides.
 const BODY_INSET = 20;
+// Details kept ready are built once the push that brought their page in is over, so building them stalls neither push.
+const STANDBY_AFTER_MS = PUSH_MS + 100;
 
 const LAYER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 };
 
@@ -43,9 +47,13 @@ const LAYER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 };
 export function SignGuardPush({
   page,
   details,
+  standby,
 }: {
   page: ReactNode;
   details: ReactNode;
+  // The details, kept built out of view before they are asked for. Heavy details built as they push in stall the push
+  // where it moves fastest: the page shows a third of the way in, hangs, and jumps. Ready, they only have to move.
+  standby?: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
   const isOpen = Boolean(details);
@@ -59,6 +67,18 @@ export function SignGuardPush({
   if (details && details !== shownDetails) {
     setShownDetails(details);
   }
+  const hasStandby = Boolean(standby);
+  const [isStandbyDue, setIsStandbyDue] = useState(false);
+  useEffect(() => {
+    if (!hasStandby) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setIsStandbyDue(true), STANDBY_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [hasStandby]);
+  // Details that went back are built anew once out of view, so the next time they open as they first did rather than
+  // as they were left.
+  const [visit, setVisit] = useState(0);
   const progress = useSharedValue(isOpen ? 1 : 0);
   useEffect(() => {
     let duration = isOpen ? PUSH_MS : BACK_MS;
@@ -73,7 +93,10 @@ export function SignGuardPush({
       return undefined;
     }
     // Gone back: the details leave the tree once they are out of view.
-    const timer = setTimeout(() => setShownDetails(null), duration);
+    const timer = setTimeout(() => {
+      setShownDetails(null);
+      setVisit((current) => current + 1);
+    }, duration);
     return () => clearTimeout(timer);
   }, [isOpen, progress, reduceMotion]);
 
@@ -115,7 +138,8 @@ export function SignGuardPush({
     [isOpen],
   );
 
-  const hasDetails = Boolean(shownDetails);
+  const drawnDetails = shownDetails ?? (isStandbyDue ? standby : null);
+  const hasDetails = Boolean(drawnDetails);
   return (
     <YStack onLayout={handleLayout}>
       {/* Whichever page is in front sits in the flow, so the sheet fits it; the other lies over it. */}
@@ -145,7 +169,8 @@ export function SignGuardPush({
               bg="$bgApp"
               pointerEvents="none"
             />
-            {shownDetails}
+            {/* One place in the tree for the details ready and the details shown, so what was built is what pushes in. */}
+            <Fragment key={visit}>{drawnDetails}</Fragment>
           </YStack>
         </Animated.View>
       ) : null}
@@ -253,12 +278,12 @@ function TitleSlot({
           : SIGN_GUARD_MOTION.inMs,
         easing: SIGN_GUARD_EASE_OUT,
       };
+      // The wait is the animation's own, not a timer's: a timer runs late while the page coming in is being built, and
+      // the header stood empty meanwhile.
       const delay = reduceMotion ? 0 : SIGN_GUARD_MOTION.inDelayMs;
-      const timer = setTimeout(() => {
-        opacity.value = withTiming(1, config);
-        shift.value = withTiming(0, config);
-      }, delay);
-      return () => clearTimeout(timer);
+      opacity.value = withDelay(delay, withTiming(1, config));
+      shift.value = withDelay(delay, withTiming(0, config));
+      return undefined;
     }
     if (role === 'leaving') {
       const duration = reduceMotion
