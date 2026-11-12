@@ -17,6 +17,7 @@ import Animated, {
 import {
   Icon,
   SizableText,
+  Spinner,
   XStack,
   YStack,
   useTheme,
@@ -77,6 +78,9 @@ export type ISignGuardWords = {
   // SignGuard is checking: its light traces the shield.
   isIconTracing?: boolean;
   trailingIcon?: IKeyOfIcons;
+  // The action is under way: a spinner takes the words' place, in the middle, in the icon's color. The text is still
+  // what the button is called, for a screen reader.
+  isBusy?: boolean;
 };
 
 type ISlot = {
@@ -89,9 +93,9 @@ type ISlot = {
 };
 
 function wordsKey(words: ISignGuardWords) {
-  return `${words.icon ?? ''}|${words.rollKey ?? words.text}|${
-    words.trailingIcon ?? ''
-  }`;
+  return `${words.isBusy ? 'busy|' : ''}${words.icon ?? ''}|${
+    words.rollKey ?? words.text
+  }|${words.trailingIcon ?? ''}`;
 }
 
 function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
@@ -176,6 +180,13 @@ function Line({
     opacity: iconOpacity.value,
     transform: [{ scale: iconScale.value }],
   }));
+  if (words.isBusy) {
+    return (
+      <XStack alignItems="center" justifyContent="center">
+        <Spinner size="small" color={words.iconColor} />
+      </XStack>
+    );
+  }
   return (
     <XStack gap="$2" alignItems="center" justifyContent="center">
       {words.icon && words.isIconTracing ? (

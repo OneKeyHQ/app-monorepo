@@ -186,6 +186,15 @@ export function useSignGuardButton({
       rollKey: status.labelRollKey,
       color: '$textSubdued',
     };
+  } else if (state === 'sending') {
+    // The words roll out and a spinner rolls in where they stood, in the middle, as every other change of the button
+    // does. The library's own loading put its spinner at the button's left end and pushed the words off center.
+    words = {
+      text: label,
+      color: '$textInverse',
+      iconColor: '$iconInverse',
+      isBusy: true,
+    };
   }
 
   const onPress = useCallback(() => {
@@ -205,8 +214,8 @@ export function useSignGuardButton({
       h: '$14',
       py: '$0',
       childrenAsText: false,
-      loading: state === 'sending',
       disabled: state === 'sending' || state === 'blocked',
+      'aria-busy': state === 'sending',
       // The surface is drawn behind the button so it can ease; the button itself stays clear, never faded.
       bg: '$transparent',
       hoverStyle: { bg: '$transparent' },

@@ -185,9 +185,12 @@ describe('useSignGuardButton', () => {
     expect(result.current.surface).toBe('blocked');
   });
 
-  it('shows the action while it is sent', () => {
+  it('shows a spinner in the middle, in place of the words, while it is sent', () => {
     const { result } = render({ ...READY, isSending: true });
-    expect(result.current.buttonProps.loading).toBe(true);
+    expect(result.current.words.isBusy).toBe(true);
+    expect(result.current.buttonProps.loading).toBeUndefined();
+    expect(result.current.buttonProps.disabled).toBe(true);
+    expect(result.current.buttonProps['aria-busy']).toBe(true);
     expect(result.current.buttonProps['aria-label']).toBe('Confirm');
   });
 
