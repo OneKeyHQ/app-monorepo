@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { useController } from 'react-hook-form';
@@ -13,11 +13,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type {
-  IIconProps,
-  IKeyOfIcons,
-  IXStackProps,
-} from '@onekeyhq/components';
+import type { IIconProps, IInputRef, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -342,8 +338,15 @@ export function SignatureConfirmRowNote({
   );
 }
 
-// A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value in a small field at the
-// right. The field in use is ringed (T3.4); what stands in its way runs under the row.
+const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
+
+// The library's medium field.
+const FIELD_HEIGHT = 36;
+
+// A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value at the right in the
+// library's own field, so it reads, takes focus and shows an error as every field in the app does. The field in use is
+// ringed (T3.4). What stands in its way, or warns about what it holds, belongs to the field and not to the row: it sits
+// right under the field, in the field's own column, and the field's edge takes its color.
 export function SignatureConfirmFieldRow<T extends FieldValues>({
   control,
   name,
@@ -357,7 +360,9 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   placeholder,
   alert,
   testID,
+  autoFocus,
   onFocus,
+  onSubmit,
 }: {
   control: Control<T>;
   name: Path<T>;
@@ -372,52 +377,81 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   placeholder?: string;
   alert?: string;
   testID?: string;
+  autoFocus?: boolean;
   onFocus?: () => void;
+  // Enter in the field, on the web.
+  onSubmit?: () => void;
 }) {
   const { field, fieldState } = useController({ control, name, rules });
   const isWide = useIsConfirmWide();
   const [isFocused, setIsFocused] = useState(false);
+  const inputRef = useRef<IInputRef | null>(null);
   const errorMessage = fieldState.error?.message;
-  let ringColor: IXStackProps['borderColor'] = '$transparent';
   // Red only with words saying what the field takes; a field left empty just keeps Save off.
-  if (errorMessage) {
-    ringColor = '$borderCritical';
-  } else if (isFocused) {
-    ringColor = '$borderActive';
-  }
-  // Room for a base fee to nine places with its unit; a long unit (micro-lamports) takes more.
-  let width = (unit?.length ?? 0) > 6 ? 200 : 160;
+  const hasError = Boolean(errorMessage);
+  // Room at 16 pt for a value to nine places with its unit; a long unit (micro-lamports) takes more.
+  let width = (unit?.length ?? 0) > 6 ? 240 : 200;
   if (fieldWidth) {
     width = fieldWidth;
   }
+  // An error's red is the library's own; a warning's amber and the field in use are this row's.
+  let edgeColor: '$borderCaution' | '$borderActive' | undefined;
+  if (!hasError && alert) {
+    edgeColor = '$borderCaution';
+  } else if (!hasError && isFocused) {
+    edgeColor = '$borderActive';
+  }
   return (
-    <YStack py="$3" gap="$1.5">
-      <XStack
-        alignItems="center"
-        justifyContent={isWide ? 'flex-start' : 'space-between'}
-        gap="$4"
+    // A tap anywhere on the row reaches its field, the unit inside it and the words under it included. Not an element of
+    // its own for a screen reader: the field already says what it is.
+    <XStack
+      py="$3"
+      alignItems="flex-start"
+      justifyContent={isWide ? 'flex-start' : 'space-between'}
+      gap="$4"
+      onPress={() => inputRef.current?.focus()}
+      accessible={false}
+    >
+      {/* The label stays level with the field however far the words under the field run. */}
+      <YStack
+        flexShrink={1}
+        minHeight={FIELD_HEIGHT}
+        justifyContent="center"
+        gap="$0.5"
+        {...(isWide
+          ? { width: SIGNATURE_CONFIRM_LABEL_COLUMN, flexShrink: 0 }
+          : null)}
       >
-        <YStack
-          flexShrink={1}
-          gap="$0.5"
-          {...(isWide
-            ? { width: SIGNATURE_CONFIRM_LABEL_COLUMN, flexShrink: 0 }
-            : null)}
-        >
-          <XStack alignItems="center" gap="$1">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {label}
-            </SizableText>
-            {labelAddon}
-          </XStack>
-          {description ? (
-            <SizableText size="$bodySm" color="$textSubdued">
-              {description}
-            </SizableText>
-          ) : null}
-        </YStack>
+        <XStack alignItems="center" gap="$1">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {label}
+          </SizableText>
+          {labelAddon}
+        </XStack>
+        {description ? (
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            fontVariant={FIELD_TABULAR_NUMS}
+          >
+            {description}
+          </SizableText>
+        ) : null}
+      </YStack>
+      {/* On the wide page the words under the field may run on to its right, where nothing else is. */}
+      <YStack gap="$1.5" {...(isWide ? { flex: 1, minWidth: 0 } : { width })}>
         <Input
-          ref={field.ref}
+          ref={(element: IInputRef | null) => {
+            inputRef.current = element;
+            field.ref(element);
+          }}
+          // The library's medium field everywhere: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it). The
+          // whole row is what a finger has to hit.
+          size="medium"
+          error={hasError}
+          aria-invalid={hasError}
+          // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
+          fontVariant={FIELD_TABULAR_NUMS}
           testID={testID}
           aria-label={label}
           value={String(field.value ?? '')}
@@ -431,55 +465,43 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
             setIsFocused(false);
             field.onBlur();
           }}
+          // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
+          onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
+          autoFocus={autoFocus}
           keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
-          size="small"
-          h={32}
-          pl="$2.5"
-          pr={unit ? '$1' : '$2.5'}
+          // A number of the fee's own: nothing to fill in or correct.
+          autoComplete="off"
+          autoCorrect={false}
+          spellCheck={false}
           textAlign="right"
+          // The value sits by its unit rather than a field's padding away from it.
+          {...(unit ? { pr: '$1' } : null)}
           containerProps={{
             width,
-            bg: '$bgStrong',
-            borderWidth: 2,
-            borderColor: ringColor,
+            // The library's field has no look for focus, or for a warning, of its own.
+            ...(edgeColor ? { borderColor: edgeColor } : null),
           }}
-          addOns={
-            unit
-              ? [
-                  {
-                    renderContent: (
-                      <XStack h="100%" alignItems="center" pr="$2.5">
-                        <SizableText size="$bodyMd" color="$textSubdued">
-                          {unit}
-                        </SizableText>
-                      </XStack>
-                    ),
-                  },
-                ]
-              : undefined
-          }
+          addOns={unit ? [{ label: unit }] : undefined}
         />
-      </XStack>
-      {errorMessage || alert ? (
-        // An error says what the field can take behind a mark, so it isn't told by color alone.
-        <XStack gap="$1" alignItems="flex-start">
-          {errorMessage ? (
+        {errorMessage || alert ? (
+          // Behind a mark, so it isn't told by color alone.
+          <XStack gap="$1" alignItems="flex-start">
             <Icon
               name="ErrorOutline"
               size="$4"
-              color="$iconCritical"
+              color={errorMessage ? '$iconCritical' : '$iconCaution'}
               mt="$0.5"
             />
-          ) : null}
-          <SizableText
-            flexShrink={1}
-            size="$bodySm"
-            color={errorMessage ? '$textCritical' : '$textCaution'}
-          >
-            {errorMessage || alert}
-          </SizableText>
-        </XStack>
-      ) : null}
-    </YStack>
+            <SizableText
+              flexShrink={1}
+              size="$bodySm"
+              color={errorMessage ? '$textCritical' : '$textCaution'}
+            >
+              {errorMessage || alert}
+            </SizableText>
+          </XStack>
+        ) : null}
+      </YStack>
+    </XStack>
   );
 }

@@ -35,6 +35,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   calculateCkbTotalFee,
   calculateNeoN3TotalFee,
@@ -42,6 +43,7 @@ import {
   calculateSuiTotalFee,
   calculateTotalFeeNative,
 } from '@onekeyhq/shared/src/utils/feeUtils';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import type {
   IEstimateFeeParams,
@@ -59,6 +61,10 @@ import {
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { TxFeeAmount } from './TxFeeChoices';
+
+// A keyboard and pointer rather than a touch screen.
+const CAN_AUTO_FOCUS_FIELD =
+  !platformEnv.isNative && !platformEnv.isWebTouchable;
 
 type IFeeInfoItem = {
   label: string;
@@ -190,6 +196,8 @@ function FeeInfoItem({
 }
 
 // What the custom fee comes to, as a row under its fields: the fee (and its worth), or a rate.
+const CUSTOM_VALUE_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
+
 function CustomFeeValueRow({ feeInfo }: { feeInfo: IFeeInfoItem }) {
   return (
     <XStack py="$3" alignItems="center" justifyContent="space-between" gap="$4">
@@ -201,6 +209,7 @@ function CustomFeeValueRow({ feeInfo }: { feeInfo: IFeeInfoItem }) {
           size="$bodyMd"
           formatter="balance"
           formatterOptions={{ tokenSymbol: feeInfo.customSymbol }}
+          fontVariant={CUSTOM_VALUE_TABULAR_NUMS}
         >
           {feeInfo.customValue ?? '-'}
         </NumberSizeableText>
@@ -340,8 +349,10 @@ function TxFeeEditor(props: IProps) {
         .shiftedBy(-feeDecimals)
         .toFixed(),
     },
-    mode: 'onChange',
-    reValidateMode: 'onBlur',
+    // The new page's fields say what is wrong once one is left, not while a number is still being typed ("2" on the way
+    // to 25000); after that, every change, so a fix clears it at once. Save stays off meanwhile all the same.
+    mode: isRowsLayout ? 'onTouched' : 'onChange',
+    reValidateMode: isRowsLayout ? 'onChange' : 'onBlur',
   });
 
   const watchAllFields = form.watch();
@@ -1003,6 +1014,11 @@ function TxFeeEditor(props: IProps) {
     }
     return () => onSaveChange?.(undefined);
   }, [isRowsLayout, onSaveChange]);
+  // Enter in a field saves as Save does, once every field holds what it takes; else the first that doesn't says so and
+  // takes the focus.
+  const submitFields = useCallback(() => {
+    void form.handleSubmit(() => applyFeeInfoRef.current())();
+  }, [form]);
 
   const renderFeeTypeSelector = useCallback(() => {
     if (replaceTxMode) return null;
@@ -1092,20 +1108,29 @@ function TxFeeEditor(props: IProps) {
       intRequired?: boolean;
     }) => {
       const filedName = name as IWatchAllFieldsKeys;
+      // A value rewritten here ("01" to "1", a letter dropped) misses the form's own check of that change, so on the new
+      // page a field already saying what is wrong went on saying it, with Save off, over a value that had become fine. A
+      // field being checked (left once, or in error) is checked again on what it now holds.
+      const setCleanValue = (cleanValue: string) => {
+        const fieldState = form.getFieldState(filedName);
+        form.setValue(filedName, cleanValue, {
+          shouldValidate:
+            isRowsLayout &&
+            cleanValue !== value &&
+            (fieldState.isTouched || fieldState.invalid),
+        });
+      };
       const valueBN = new BigNumber(value ?? 0);
       if (valueBN.isNaN()) {
         const formattedValue = parseFloat(value ?? '');
-        form.setValue(
-          filedName,
-          isNaN(formattedValue) ? '' : String(formattedValue),
-        );
+        setCleanValue(isNaN(formattedValue) ? '' : String(formattedValue));
         return;
       }
 
       if (intRequired) {
-        form.setValue(filedName, valueBN.toFixed(0));
+        setCleanValue(valueBN.toFixed(0));
       } else if (!value?.includes('.')) {
-        form.setValue(filedName, valueBN.toFixed());
+        setCleanValue(valueBN.toFixed());
       } else if (value?.includes('.') && !skipFixFeeInfoDecimal) {
         const dp = valueBN.decimalPlaces();
         if (dp && dp > feeDecimals) {
@@ -1117,7 +1142,7 @@ function TxFeeEditor(props: IProps) {
         }
       }
     },
-    [feeDecimals, form, skipFixFeeInfoDecimal],
+    [feeDecimals, form, isRowsLayout, skipFixFeeInfoDecimal],
   );
 
   const handleValidateDotExtraTip = useCallback(
@@ -1206,11 +1231,16 @@ function TxFeeEditor(props: IProps) {
           label: intl.formatMessage({
             id: ETranslations.transaction_max_base_fee,
           }),
+          // The current base fee to read against, at a balance's precision rather than all nine places.
           description: replaceTxMode
             ? undefined
-            : `${intl.formatMessage({ id: ETranslations.global_current })}: ${
-                customFee.gasEIP1559.baseFeePerGas
-              } ${feeSymbol}`,
+            : `${intl.formatMessage({ id: ETranslations.global_current })}: ${numberFormat(
+                customFee.gasEIP1559.baseFeePerGas,
+                {
+                  formatter: 'balance',
+                  formatterOptions: { keepLeadingZero: true },
+                },
+              )} ${feeSymbol}`,
           unit: feeSymbol,
           min: 0,
           validate: handleValidateMaxBaseFee,
@@ -2438,9 +2468,13 @@ function TxFeeEditor(props: IProps) {
     return (
       <YStack>
         <YStack>
-          {customFeeFields.map((customFeeField) => (
+          {customFeeFields.map((customFeeField, index) => (
             <SignatureConfirmFieldRow
               key={customFeeField.name}
+              // With a keyboard at hand the first field is ready to type in; on a touch screen that would only throw up the
+              // keyboard over the fee.
+              autoFocus={index === 0 && CAN_AUTO_FOCUS_FIELD}
+              onSubmit={submitFields}
               control={form.control}
               name={customFeeField.name}
               rules={{
@@ -2474,12 +2508,18 @@ function TxFeeEditor(props: IProps) {
             />
           ))}
         </YStack>
-        <YStack
-          mt="$4"
-          pt="$1"
-          borderTopWidth={StyleSheet.hairlineWidth}
-          borderTopColor="$borderSubdued"
-        >
+        <YStack mt="$4" pt="$1">
+          {/* A line of its own rather than this block's top border: iOS drops a one-sided hairline border when what is
+              above ends on a part of a point, as the words under a field can. */}
+          <YStack
+            position="absolute"
+            top={0}
+            left={0}
+            right={0}
+            height={StyleSheet.hairlineWidth}
+            bg="$borderSubdued"
+            pointerEvents="none"
+          />
           {[...feeDetailsItems, ...(isMultiTxs ? [] : feeOverviewItems)].map(
             (feeInfo, index) => (
               <CustomFeeValueRow feeInfo={feeInfo} key={index} />

@@ -2916,10 +2916,14 @@ function TxFeeInfo(props: IProps) {
         .times(payTokenInfo.price ?? 0)
         .toFixed();
     }
+    // Worth nothing in money while it costs some coin: no price behind it, so the coin alone, never "$0.00".
+    const hasPrice =
+      !isNil(fiat) &&
+      !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
     const nativeText = (
       <NumberSizeableText
         size="$bodyMd"
-        color={isNil(fiat) ? '$text' : '$textSubdued'}
+        color={hasPrice ? '$textSubdued' : '$text'}
         formatter="balance"
         formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
         fontVariant={ROW_TABULAR_NUMS}
@@ -2927,7 +2931,7 @@ function TxFeeInfo(props: IProps) {
         {native ?? '-'}
       </NumberSizeableText>
     );
-    if (isNil(fiat)) {
+    if (!hasPrice) {
       return nativeText;
     }
     return (

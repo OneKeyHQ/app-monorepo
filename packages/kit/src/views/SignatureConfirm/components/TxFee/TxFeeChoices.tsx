@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -32,10 +33,14 @@ export function TxFeeAmount({
   fiat?: string;
 }) {
   const [settings] = useSettingsPersistAtom();
+  // A fee worth nothing in money while it costs some coin has no price behind it: the coin alone, never "$0.00".
+  const hasPrice =
+    fiat !== undefined &&
+    !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
   const nativeText = (
     <NumberSizeableText
       size="$bodyMd"
-      color={fiat === undefined ? '$text' : '$textSubdued'}
+      color={hasPrice ? '$textSubdued' : '$text'}
       formatter="balance"
       formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
       fontVariant={TABULAR_NUMS}
@@ -43,7 +48,7 @@ export function TxFeeAmount({
       {native ?? '-'}
     </NumberSizeableText>
   );
-  if (fiat === undefined) {
+  if (!hasPrice) {
     return nativeText;
   }
   return (
