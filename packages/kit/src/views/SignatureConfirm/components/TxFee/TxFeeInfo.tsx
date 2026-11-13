@@ -3323,8 +3323,17 @@ function TxFeeInfo(props: IProps) {
         transferPayload?.isTronResourceAutoClaimed &&
         transferPayload?.txOriginalFee,
       );
+      // The free energy lasts some ten minutes from the page's opening. Once it has run out, the fee polled again is back
+      // to what it was before: nothing is saved, so the row rolls to the fee the user pays, nothing struck through (T3.7).
+      const isClaimedEnergySpent =
+        isClaimedCut &&
+        !isRentalCut &&
+        !isPayerManagedByService &&
+        !new BigNumber(selectedFee?.totalNativeMinForDisplay ?? 0).lt(
+          transferPayload?.txOriginalFee?.totalNative ?? 0,
+        );
       let feeCut: JSX.Element | null = null;
-      if (isRentPaidInToken) {
+      if (isRentPaidInToken || isClaimedEnergySpent) {
         feeCut = renderRowFeeSummary();
       } else if ((isRentalCut || isClaimedCut) && !isPayerManagedByService) {
         const originalFiat = isClaimedCut
