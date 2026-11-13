@@ -7,36 +7,43 @@ import type {
   IStackProps,
   IYStackProps,
 } from '@onekeyhq/components';
-import { Icon, XStack } from '@onekeyhq/components';
+import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { showResourceDetailsDialog } from '@onekeyhq/kit/src/components/Resource';
-import { useSendSelectedFeeInfoAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import {
+  useSendSelectedFeeInfoAtom,
+  useTronResourceRentalInfoAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 
 import { SignatureConfirmItem } from '../../SignatureConfirmItem';
+import {
+  SIGNATURE_CONFIRM_TRIGGER_PROPS,
+  SignatureConfirmRow,
+} from '../../SignatureConfirmPage/SignatureConfirmRow';
 
 import ResourceRental from './ResourceRental';
 
-function ExtraInfoTron({
-  accountId,
-  networkId,
-  unsignedTxs,
-  style,
-}: {
+type ITronResourcesProps = {
   accountId: string;
   networkId: string;
   unsignedTxs: IUnsignedTxPro[];
-  style?: IStackProps;
-}) {
+};
+
+// The energy and bandwidth a single Tron transaction takes, and the dialog that says what they are. Nothing for other
+// chains, or for several transactions at once.
+function useTronResources({
+  accountId,
+  networkId,
+  unsignedTxs,
+}: ITronResourcesProps) {
   const intl = useIntl();
   const [selectedFeeInfo] = useSendSelectedFeeInfoAtom();
-
   const feeTron = selectedFeeInfo?.feeInfos?.[0]?.feeInfo?.feeTron;
 
   const resourceDialogInstance = useRef<IDialogInstance | null>(null);
-
-  const handleResourceDetailsOnPress = useCallback(() => {
+  const openDetails = useCallback(() => {
     if (resourceDialogInstance?.current) {
       return;
     }
@@ -49,9 +56,79 @@ function ExtraInfoTron({
     });
   }, [accountId, networkId]);
 
-  if (!feeTron) return null;
+  const resources =
+    feeTron && unsignedTxs.length <= 1
+      ? intl.formatMessage(
+          { id: ETranslations.global_energy_bandwidth_num },
+          {
+            num_1: feeTron.requiredEnergy ?? '0',
+            num_2: feeTron.requiredBandwidth ?? '0',
+          },
+        )
+      : undefined;
+  return { resources, openDetails };
+}
 
-  if (unsignedTxs.length > 1) {
+// The new page: a line like the others, right above the network fee, which is what pays for them. "Resources ⓘ" at the
+// left (the ⓘ says what they are), what the transaction takes at the right.
+export function TxTronResourcesRow(props: ITronResourcesProps) {
+  const intl = useIntl();
+  const { resources, openDetails } = useTronResources(props);
+  const [{ isResourceRentalNeeded }] = useTronResourceRentalInfoAtom();
+  if (!resources) {
+    return null;
+  }
+  // With energy rental on offer, its row stands in for this one: the energy is rented for this transaction rather than
+  // taken from the account, and the fee already says what that costs. Gone for the offer, not for the switch, so turning
+  // the rental off doesn't bring the line back above the switch and move it under the finger.
+  if (isResourceRentalNeeded) {
+    return <ResourceRental isRowLayout />;
+  }
+  const label = intl.formatMessage({ id: ETranslations.global_resources });
+  return (
+    <YStack>
+      <SignatureConfirmRow
+        label={
+          <XStack
+            {...SIGNATURE_CONFIRM_TRIGGER_PROPS}
+            aria-label={label}
+            flexShrink={0}
+            alignItems="center"
+            gap="$1"
+            // As tall as the row, so the ⓘ is easy to tap.
+            my="$-3"
+            py="$3"
+            onPress={openDetails}
+          >
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {label}
+            </SizableText>
+            <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+          </XStack>
+        }
+      >
+        <SizableText size="$bodyMd" textAlign="right">
+          {resources}
+        </SizableText>
+      </SignatureConfirmRow>
+      <ResourceRental isRowLayout />
+    </YStack>
+  );
+}
+
+function ExtraInfoTron({
+  style,
+  isRowLayout,
+  ...props
+}: ITronResourcesProps & {
+  style?: IStackProps;
+  // The new page draws them above its fee (TxTronResourcesRow).
+  isRowLayout?: boolean;
+}) {
+  const intl = useIntl();
+  const { resources, openDetails } = useTronResources(props);
+
+  if (!resources || isRowLayout) {
     return null;
   }
 
@@ -74,7 +151,7 @@ function ExtraInfoTron({
             outlineStyle: 'solid',
             outlineOffset: 0,
           }}
-          onPress={handleResourceDetailsOnPress}
+          onPress={openDetails}
         >
           <SignatureConfirmItem.Label>
             {intl.formatMessage({ id: ETranslations.global_resources })}
@@ -82,17 +159,7 @@ function ExtraInfoTron({
           <Icon name="InfoCircleOutline" size="$4.5" color="$iconSubdued" />
         </XStack>
       </XStack>
-      <SignatureConfirmItem.Value>
-        {intl.formatMessage(
-          {
-            id: ETranslations.global_energy_bandwidth_num,
-          },
-          {
-            num_1: feeTron.requiredEnergy ?? '0',
-            num_2: feeTron.requiredBandwidth ?? '0',
-          },
-        )}
-      </SignatureConfirmItem.Value>
+      <SignatureConfirmItem.Value>{resources}</SignatureConfirmItem.Value>
       <ResourceRental />
     </SignatureConfirmItem>
   );

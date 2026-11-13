@@ -3310,10 +3310,100 @@ function TxFeeInfo(props: IProps) {
         </YStack>
       );
     } else if (txFeeInfoInit) {
+      // A Tron fee that renting energy, or resources the account had, brought down: what it is, with how much less it is
+      // in a green badge before it, then what it would have been, struck, under it.
+      const isRentalCut = Boolean(
+        isResourceRentalNeeded && isResourceRentalEnabled && payTokenInfo,
+      );
+      // Rent paid in a token is offered only when the account lacks the coin, and costs more than the coin would: the
+      // coin fee is no price the user could pay, so it is neither struck nor called a saving. The fee alone, in the token.
+      const isRentPaidInToken =
+        isRentalCut && payType === ETronResourceRentalPayType.Token;
+      const isClaimedCut = Boolean(
+        transferPayload?.isTronResourceAutoClaimed &&
+        transferPayload?.txOriginalFee,
+      );
+      let feeCut: JSX.Element | null = null;
+      if (isRentPaidInToken) {
+        feeCut = renderRowFeeSummary();
+      } else if ((isRentalCut || isClaimedCut) && !isPayerManagedByService) {
+        const originalFiat = isClaimedCut
+          ? transferPayload?.txOriginalFee?.totalFiat
+          : selectedFee?.totalFiatMinForDisplay;
+        const originalNative = isClaimedCut
+          ? transferPayload?.txOriginalFee?.totalNative
+          : selectedFee?.totalNativeMinForDisplay;
+        const hasOriginalPrice =
+          !isNil(originalFiat) && !new BigNumber(originalFiat).isZero();
+        const discount = sendFeeStatus.discountPercent ?? 0;
+        const originalNativeText = (
+          <NumberSizeableText
+            size="$bodyMd"
+            color="$textSubdued"
+            formatter="balance"
+            formatterOptions={{
+              tokenSymbol: nativeSymbol,
+              keepLeadingZero: true,
+            }}
+          >
+            {originalNative ?? '0'}
+          </NumberSizeableText>
+        );
+        feeCut = (
+          <YStack alignItems="flex-end" gap="$0.5">
+            <XStack alignItems="center" gap="$1.5">
+              {discount > 0 ? (
+                // Solid green with white words, not the pale tint: the saving is the news on this line.
+                <Badge badgeSize="sm" badgeType="success" bg="$bgSuccessStrong">
+                  <Badge.Text color="$textOnColor">
+                    {discount === 100
+                      ? intl.formatMessage({
+                          id: ETranslations.prime_status_free,
+                        })
+                      : intl.formatMessage(
+                          { id: ETranslations.wallet_discount_number },
+                          { number: `${discount}%` },
+                        )}
+                  </Badge.Text>
+                </Badge>
+              ) : null}
+              {renderRowFeeSummary()}
+            </XStack>
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+              textDecorationColor="$textSubdued"
+            >
+              {hasOriginalPrice ? (
+                <>
+                  <NumberSizeableText
+                    size="$bodyMd"
+                    color="$textSubdued"
+                    formatter="value"
+                    formatterOptions={{
+                      currency: settings.currencyInfo.symbol,
+                    }}
+                  >
+                    {originalFiat}
+                  </NumberSizeableText>{' '}
+                  ({originalNativeText})
+                </>
+              ) : (
+                originalNativeText
+              )}
+            </SizableText>
+          </YStack>
+        );
+      }
       value = (
         <>
-          {renderRowFeeSummary()}
-          {renderOriginalFeeInfo()}
+          {feeCut ?? (
+            <>
+              {renderRowFeeSummary()}
+              {renderOriginalFeeInfo()}
+            </>
+          )}
           {/* Unusually high: said on the fee before the tap (T3.9). */}
           {sendTxStatus.isFeeOverflow ? (
             <XStack

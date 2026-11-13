@@ -93,6 +93,7 @@ import {
 } from '../../components/SignatureConfirmAlert';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
+import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
 import {
   MevProtectionInfo,
   TxConfirmHeaderRight,
@@ -1029,6 +1030,12 @@ function TxConfirm() {
             )}
             renderFee={() => (
               <>
+                {/* Tron: the energy and bandwidth the fee pays for, right above it. */}
+                <TxTronResourcesRow
+                  accountId={accountId}
+                  networkId={networkId}
+                  unsignedTxs={unsignedTxs}
+                />
                 <TxFeeInfo
                   layout="row"
                   isPageLoading={!shownModel}
@@ -1068,6 +1075,7 @@ function TxConfirm() {
             accountId={accountId}
             networkId={networkId}
             unsignedTxs={unsignedTxs}
+            isRowLayout={isNewLayoutPage}
           />
         ) : null}
         {isRead ? <DeFiActionInfo unsignedTxs={unsignedTxs} /> : null}

@@ -42,6 +42,10 @@ import {
 import { ETronResourceRentalPayType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmItem } from '../../SignatureConfirmItem';
+import {
+  SIGNATURE_CONFIRM_TRIGGER_PROPS,
+  SignatureConfirmRow,
+} from '../../SignatureConfirmPage/SignatureConfirmRow';
 
 const showResourceRentalDetailsDialog = ({
   title,
@@ -108,7 +112,7 @@ function ResourceRentalLearnMoreButton({
   );
 }
 
-function ResourceRental() {
+function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
   const intl = useIntl();
   const [resourceRentalInfo] = useTronResourceRentalInfoAtom();
   const { gtMd } = useMedia();
@@ -318,8 +322,68 @@ function ResourceRental() {
     handleSwapTrxToggle,
   ]);
 
+  const openRentalDetails = useCallback(
+    () =>
+      showResourceRentalDetailsDialog({
+        title: intl.formatMessage({
+          id: ETranslations.wallet_energy_rental_title,
+        }),
+        description: intl.formatMessage(
+          {
+            id: ETranslations.wallet_energy_rental_description,
+          },
+          {
+            price: resourcePrice.price,
+            min: resourcePrice.minutes,
+          },
+        ),
+        content: <ResourceRentalLearnMoreButton />,
+      }),
+    [intl, resourcePrice.minutes, resourcePrice.price],
+  );
+
   if (!isResourceRentalNeeded) {
     return null;
+  }
+
+  // The new page: one line like the others, its name and ⓘ (what renting is) at the left, its switch at the right. What it
+  // saves shows on the network fee under it.
+  if (isRowLayout) {
+    const label = intl.formatMessage({
+      id: ETranslations.wallet_energy_rental_title,
+    });
+    return (
+      <YStack>
+        <SignatureConfirmRow
+          label={
+            <XStack
+              {...SIGNATURE_CONFIRM_TRIGGER_PROPS}
+              aria-label={label}
+              flexShrink={0}
+              alignItems="center"
+              gap="$1"
+              // As tall as the row, so the ⓘ is easy to tap.
+              my="$-3"
+              py="$3"
+              onPress={openRentalDetails}
+            >
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {label}
+              </SizableText>
+              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+            </XStack>
+          }
+        >
+          <Switch
+            testID="signature-confirm-switch"
+            size={gtMd ? 'small' : 'large'}
+            value={isResourceRentalEnabled}
+            onChange={handleResourceRentalToggle}
+          />
+        </SignatureConfirmRow>
+        {renderSwapTrxBlock()}
+      </YStack>
+    );
   }
 
   return (
@@ -337,23 +401,7 @@ function ResourceRental() {
                 mx="$-1"
                 userSelect="none"
                 borderRadius="$1"
-                onPress={() =>
-                  showResourceRentalDetailsDialog({
-                    title: intl.formatMessage({
-                      id: ETranslations.wallet_energy_rental_title,
-                    }),
-                    description: intl.formatMessage(
-                      {
-                        id: ETranslations.wallet_energy_rental_description,
-                      },
-                      {
-                        price: resourcePrice.price,
-                        min: resourcePrice.minutes,
-                      },
-                    ),
-                    content: <ResourceRentalLearnMoreButton />,
-                  })
-                }
+                onPress={openRentalDetails}
               >
                 <SizableText size="$bodySm" color="$textSubdued">
                   {intl.formatMessage({
