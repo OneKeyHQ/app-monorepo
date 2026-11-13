@@ -21,8 +21,9 @@ import type { LayoutChangeEvent } from 'react-native';
 // stops at 90 % of the window, and the rows scroll under the fixed button).
 const MODAL_WIDTH = 440;
 const MODAL_MAX_HEIGHT = 640;
-// Until the page has measured itself, the modal opens at about the height of the confirmation's skeleton (S1.1).
-const OPENING_HEIGHT = 340;
+// Until the page has measured itself, the modal opens at about the height of the confirmation's skeleton (S1.1), which
+// has no Show more line (44 high).
+const OPENING_HEIGHT = 296;
 // The modal's header (HeaderView) is 52 high on desktop and web.
 const HEADER_HEIGHT = 52;
 // In a window already open, the footer's button is the window's own: a 38 pill (the medium button), at least 120 wide.

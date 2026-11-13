@@ -4,7 +4,7 @@ import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 
 // The confirm sheet fits its content. The first time it opens, before its navigator has loaded, this holds it at the
 // height it opens at (OPENING_HEIGHT in ConfirmSheetHeight) rather than the screen's, so it eases only once (S1.1).
-const CONFIRM_SHEET_OPENING_STYLE = { height: 340 };
+const CONFIRM_SHEET_OPENING_STYLE = { height: 296 };
 
 // Keep lazy component identities outside the route configuration module so
 // refreshing its non-component dependencies cannot remount active navigators.

@@ -25,8 +25,8 @@ import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 const MAX_SCREEN_SHARE = 0.85;
 const HARDWARE_MAX_SCREEN_SHARE = 0.81;
 // Before the page has measured itself, the sheet opens at about the height of the confirmation's skeleton on a phone
-// (S1.1): its body, the sheet's header and the footer's button.
-const OPENING_HEIGHT = 340;
+// (S1.1): its body, the sheet's header and the footer's button. The skeleton has no Show more line (44 high).
+const OPENING_HEIGHT = 296;
 // The sheet's first page is laid out once before iOS adds its header; its first view waits this long at most for the
 // layout that follows. The header comes some 70 ms later, but a page that takes the sheet over while it is still rising
 // (a site's request after the page it lands on) gets its header only once the sheet is up, about half a second later.

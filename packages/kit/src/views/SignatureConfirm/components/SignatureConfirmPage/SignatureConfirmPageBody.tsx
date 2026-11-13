@@ -661,19 +661,16 @@ function SignatureConfirmPageBody(props: IProps) {
           />
         ),
       ];
-  const moreToggle = (
-    <SignatureConfirmMoreToggle
-      isOpen={isMoreOpen}
-      onPress={model ? () => setIsMoreOpen((open) => !open) : undefined}
-    />
-  );
+  // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold (a revoke, a plain send)
+  // never shows one that then goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
-  if (!model) {
-    more = moreToggle;
-  } else if (model.more.length) {
+  if (model?.more.length) {
     more = (
       <YStack>
-        {moreToggle}
+        <SignatureConfirmMoreToggle
+          isOpen={isMoreOpen}
+          onPress={() => setIsMoreOpen((open) => !open)}
+        />
         <HeightTransition hide={!isMoreOpen}>
           <YStack>{model.more.map(renderRow)}</YStack>
         </HeightTransition>
