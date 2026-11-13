@@ -483,7 +483,9 @@ function TxConfirmAlert(props: IProps) {
         });
       }
 
-      if (transferPayload?.isTronResourceAutoClaimed) {
+      // The new page says it in the fee's row (Free or the discount, the original struck through), as it does any fee
+      // someone else pays; a banner on top would repeat it where warnings go.
+      if (transferPayload?.isTronResourceAutoClaimed && !isNewLayout) {
         alerts.push({
           title: intl.formatMessage({
             id: new BigNumber(sendSelectedFeeInfo?.totalNative ?? '0').isZero()
@@ -507,6 +509,7 @@ function TxConfirmAlert(props: IProps) {
   }, [
     accountId,
     intl,
+    isNewLayout,
     networkId,
     sendSelectedFeeInfo?.totalNative,
     transferPayload?.isTronResourceAutoClaimed,
