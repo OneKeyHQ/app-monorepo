@@ -92,6 +92,27 @@ type ISlot = {
   delay: number;
 };
 
+// The slots once the words change to `key`: what is there leaves and the new words roll in after it. Words that come back
+// while still leaving (a send that fails at once) return from where they are, so the button dips rather than blinks.
+export function rollSignGuardSlots(
+  slots: ISlot[],
+  key: string,
+  words: ISignGuardWords,
+): ISlot[] {
+  const back = slots.find(
+    (slot) => slot.key === key && slot.role === 'leaving',
+  );
+  const leaving = slots
+    .filter((slot) => slot !== back)
+    .map((slot) => ({ ...slot, role: 'leaving' as const }));
+  if (back) {
+    return [...leaving, { ...back, words, role: 'entering', delay: 0 }];
+  }
+  // Slots that came back keep their ids, so the next one counts on from the highest.
+  const id = Math.max(...slots.map((slot) => slot.id)) + 1;
+  return [...leaving, { id, key, words, role: 'entering', delay: IN_DELAY_MS }];
+}
+
 function wordsKey(words: ISignGuardWords) {
   return `${words.isBusy ? 'busy|' : ''}${words.icon ?? ''}|${
     words.rollKey ?? words.text
@@ -302,10 +323,7 @@ export function SignGuardWords({
   ]);
   const head = slots[slots.length - 1];
   if (head.key !== key) {
-    setSlots([
-      ...slots.map((slot) => ({ ...slot, role: 'leaving' as const })),
-      { id: head.id + 1, key, words, role: 'entering', delay: IN_DELAY_MS },
-    ]);
+    setSlots(rollSignGuardSlots(slots, key, words));
   } else if (!isSameLook(head.words, words)) {
     setSlots([...slots.slice(0, -1), { ...head, words }]);
   }

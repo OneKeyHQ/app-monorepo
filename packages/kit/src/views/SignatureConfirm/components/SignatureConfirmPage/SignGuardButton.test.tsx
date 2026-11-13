@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
@@ -88,6 +88,51 @@ describe('useSignGuardButton', () => {
     rerender({ ...READY, isNothingFound: true, onConfirm });
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(result.current.isTapKept).toBe(false);
+  });
+
+  it('turns a kept tap straight to the spinner, never through Checked or the action, and back to the action', () => {
+    const seen: string[] = [];
+    const { result, rerender } = renderHook(
+      (props: {
+        isChecking: boolean;
+        isNothingFound: boolean;
+        isDone: boolean;
+      }) => {
+        const [isSending, setIsSending] = useState(false);
+        const button = useSignGuardButton({
+          ...READY,
+          isChecking: props.isChecking,
+          isNothingFound: props.isNothingFound,
+          isSending: isSending && !props.isDone,
+          // As the pages do: the request says it sends in the same tick the tap goes ahead.
+          onConfirm: () => setIsSending(true),
+        });
+        // Only what is drawn: a render thrown away for an update made while rendering never reaches the screen.
+        const drawn = button.words.isBusy ? 'busy' : button.words.text;
+        useEffect(() => {
+          seen.push(drawn);
+        }, [drawn]);
+        return button;
+      },
+      {
+        initialProps: {
+          isChecking: true,
+          isNothingFound: false,
+          isDone: false,
+        },
+      },
+    );
+    act(() => {
+      result.current.onPress();
+    });
+    seen.length = 0;
+    rerender({ isChecking: false, isNothingFound: true, isDone: false });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((words) => words === 'busy')).toBe(true);
+    // A send that fails reads as the action again, not as Checked.
+    rerender({ isChecking: false, isNothingFound: true, isDone: true });
+    expect(result.current.words.text).toBe('Confirm');
+    expect(result.current.words.isBusy).toBeUndefined();
   });
 
   it('drops a kept tap when the check runs past its limit, and confirms as usual after it', () => {

@@ -91,14 +91,19 @@ function useSignGuardState({
   if (wasWaiting !== isWaiting) {
     setWasWaiting(isWaiting);
     const hasEnded = wasWaiting && !isWaiting;
-    setIsShowingChecked(hasEnded && isNothingFound && !isWaitRefresh);
+    // A tap kept while checking goes ahead at once when nothing is found; the limit or a blocked request drops it.
+    const isGoingAhead =
+      hasEnded && isTapKept && isNothingFound && !isBlocked && !isSending;
+    // Going ahead, the button turns straight to its spinner, never through Checked.
+    setIsShowingChecked(
+      hasEnded && isNothingFound && !isWaitRefresh && !isGoingAhead,
+    );
     if (hasEnded) {
       setIsWaitRefresh(false);
     }
     if (hasEnded && isTapKept) {
-      // A tap kept while checking goes ahead at once when nothing is found; the limit or a blocked request drops it.
       setIsTapKept(false);
-      setShouldConfirm(isNothingFound && !isBlocked && !isSending);
+      setShouldConfirm(isGoingAhead);
     }
   }
   useEffect(() => {
@@ -117,7 +122,8 @@ function useSignGuardState({
   }, [onNothingFoundWhileKept, shouldConfirm]);
 
   let state: ISignGuardButtonState = isShowingChecked ? 'checked' : 'ready';
-  if (isSending) {
+  // A kept tap going ahead reads as sending from the render the check ends in, before the page says it sends.
+  if (isSending || shouldConfirm) {
     state = 'sending';
   } else if (isWaiting) {
     state = 'checking';
