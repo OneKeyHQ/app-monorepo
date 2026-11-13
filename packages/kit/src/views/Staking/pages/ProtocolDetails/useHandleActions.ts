@@ -2,9 +2,9 @@ import { useCallback } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePushSignatureConfirmModal } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
-  EModalRoutes,
   EModalSignatureConfirmRoutes,
   EModalStakingRoutes,
 } from '@onekeyhq/shared/src/routes';
@@ -25,6 +25,7 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 export const useHandleWithdraw = () => {
   const appNavigation = useAppNavigation();
+  const pushSignatureConfirmModal = usePushSignatureConfirmModal();
   return useCallback(
     async ({
       withdrawType,
@@ -89,7 +90,7 @@ export const useHandleWithdraw = () => {
             encodedTx,
             stakingInfo,
           });
-        appNavigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+        pushSignatureConfirmModal({
           screen: EModalSignatureConfirmRoutes.TxConfirm,
           params: {
             accountId,
@@ -140,7 +141,7 @@ export const useHandleWithdraw = () => {
         onSuccess,
       });
     },
-    [appNavigation],
+    [appNavigation, pushSignatureConfirmModal],
   );
 };
 

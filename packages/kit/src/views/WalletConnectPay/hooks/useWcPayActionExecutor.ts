@@ -15,10 +15,7 @@ import {
 } from '@onekeyhq/kit-bg/src/services/ServiceWalletConnectPay/solPayUtils';
 import { isWcPayEmptyCalldata } from '@onekeyhq/kit-bg/src/services/ServiceWalletConnectPay/wcPayOrderConsistency';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import {
-  EModalRoutes,
-  EModalSignatureConfirmRoutes,
-} from '@onekeyhq/shared/src/routes';
+import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import { autoFixPersonalSignMessage } from '@onekeyhq/shared/src/utils/messageUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
@@ -41,6 +38,7 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { usePushSignatureConfirmModal } from '../../../hooks/useSignatureConfirm';
 
 import { wcPayInlineSendTx } from './wcPayInlineSendTx';
 import { wcPayInlineSignTypedData } from './wcPayInlineSignMessage';
@@ -229,6 +227,8 @@ async function resolveWcPayToken({
 
 export function useWcPayActionExecutor() {
   const navigation = useAppNavigation();
+  // In the confirm sheet on a phone, as every confirmation; the dialog is parked under it the same way.
+  const pushSignatureConfirmModal = usePushSignatureConfirmModal();
 
   const executeActions = useCallback(
     async ({
@@ -916,7 +916,7 @@ export function useWcPayActionExecutor() {
               await inlineController?.onBeforePushConfirmModal?.();
               try {
                 txid = await new Promise<string>((resolve, reject) => {
-                  navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+                  pushSignatureConfirmModal({
                     screen: EModalSignatureConfirmRoutes.TxConfirm,
                     params: {
                       networkId,
@@ -1151,7 +1151,7 @@ export function useWcPayActionExecutor() {
             let signature: string;
             try {
               signature = await new Promise<string>((resolve, reject) => {
-                navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+                pushSignatureConfirmModal({
                   screen: EModalSignatureConfirmRoutes.MessageConfirm,
                   params: {
                     networkId,
@@ -1272,7 +1272,7 @@ export function useWcPayActionExecutor() {
             let signature: string;
             try {
               signature = await new Promise<string>((resolve, reject) => {
-                navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+                pushSignatureConfirmModal({
                   screen: EModalSignatureConfirmRoutes.MessageConfirm,
                   params: {
                     networkId,
@@ -1435,7 +1435,7 @@ export function useWcPayActionExecutor() {
             let rawTx: string;
             try {
               rawTx = await new Promise<string>((resolve, reject) => {
-                navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+                pushSignatureConfirmModal({
                   screen: EModalSignatureConfirmRoutes.TxConfirm,
                   params: {
                     networkId,
@@ -1497,7 +1497,7 @@ export function useWcPayActionExecutor() {
 
       return results;
     },
-    [navigation],
+    [navigation, pushSignatureConfirmModal],
   );
 
   return { executeActions };

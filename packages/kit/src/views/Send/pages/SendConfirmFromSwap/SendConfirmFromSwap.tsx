@@ -21,6 +21,9 @@ import type {
 } from '@onekeyhq/shared/types/fee';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
+import { useIsInConfirmSheet } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
+import { SignatureConfirmOpeningPage } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage';
+
 import type { RouteProp } from '@react-navigation/core';
 import type { StackActionType } from '@react-navigation/native';
 
@@ -30,6 +33,7 @@ function SendConfirmFromSwap() {
   const appNavigation = useAppNavigation();
 
   const navigationToNext = useRef(false);
+  const isInConfirmSheet = useIsInConfirmSheet();
 
   const route =
     useRoute<
@@ -192,6 +196,19 @@ function SendConfirmFromSwap() {
   useEffect(() => {
     void navigationToSendConfirm();
   }, [navigation, navigationToSendConfirm, route.params, unsignedTxs]);
+
+  // In the confirm sheet the swap lands on the confirmation's own skeleton, so the sheet opens at its height and the
+  // confirmation takes over in place (S1.1), as a site's request does.
+  if (isInConfirmSheet) {
+    return (
+      <SignatureConfirmOpeningPage
+        kind="transaction"
+        accountId={accountId}
+        networkId={networkId}
+        onClose={handleOnClose}
+      />
+    );
+  }
 
   return (
     <Page onClose={handleOnClose}>

@@ -54,6 +54,12 @@ import {
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
 import {
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
+  useConfirmSheetHardwareCap,
+  useConfirmSheetScrollProps,
+} from '../../components/ConfirmSheet/ConfirmSheetHeight';
+import {
   SecurityCheckCard,
   buildSecurityCheckModel,
 } from '../../components/SecurityCheckCard';
@@ -760,9 +766,20 @@ function BatchTxConfirm() {
     </Stack>
   ) : null;
 
+  // On a phone the site's batch floats in the confirm sheet, as every confirmation: each page tells the sheet its height
+  // (the rows scroll past 85 %), and the footer stays on the sheet's bottom edge.
+  const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
+  useConfirmSheetHardwareCap(accountId);
+  const isInConfirmSheet = Boolean(confirmSheetScrollProps);
+
   if (loadError) {
     return (
-      <Page onClose={handlePageClose}>
+      <Page
+        scrollEnabled={isInConfirmSheet}
+        scrollProps={confirmSheetScrollProps}
+        onClose={handlePageClose}
+      >
         <Page.Header title={batchPageTitle} />
         <Page.Body>
           <YStack
@@ -791,7 +808,11 @@ function BatchTxConfirm() {
 
   if (!batch) {
     return (
-      <Page onClose={handlePageClose}>
+      <Page
+        scrollEnabled={isInConfirmSheet}
+        scrollProps={confirmSheetScrollProps}
+        onClose={handlePageClose}
+      >
         <Page.Header title={batchPageTitle} />
         <Page.Body>
           <Stack flex={1} alignItems="center" justifyContent="center" py="$12">
@@ -804,7 +825,11 @@ function BatchTxConfirm() {
 
   if (showHwProgressStage || isComplete) {
     return (
-      <Page onClose={handlePageClose}>
+      <Page
+        scrollEnabled={isInConfirmSheet}
+        scrollProps={confirmSheetScrollProps}
+        onClose={handlePageClose}
+      >
         <Page.Header title={batchPageTitle} />
         <Page.Body px="$5">
           <BatchSigningProgress
@@ -837,8 +862,10 @@ function BatchTxConfirm() {
                 void handleDone(closePageStack);
               }
             }}
+            {...confirmSheetFooterProps}
           >
             {riskAcknowledgement}
+            <ConfirmSheetFooterCurtain />
           </Page.FooterActions>
         </Page.Footer>
       </Page>
@@ -846,7 +873,11 @@ function BatchTxConfirm() {
   }
 
   return (
-    <Page scrollEnabled onClose={handlePageClose}>
+    <Page
+      scrollEnabled
+      scrollProps={confirmSheetScrollProps}
+      onClose={handlePageClose}
+    >
       <Page.Header title={batchPageTitle} />
       <Page.Body px="$5">
         <YStack width="100%" maxWidth={640} alignSelf="center" gap="$4" pb="$6">
@@ -971,8 +1002,10 @@ function BatchTxConfirm() {
               handleRejectAll(closePageStack);
             }
           }}
+          {...confirmSheetFooterProps}
         >
           {riskAcknowledgement}
+          <ConfirmSheetFooterCurtain />
         </Page.FooterActions>
       </Page.Footer>
     </Page>

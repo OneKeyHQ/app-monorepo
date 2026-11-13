@@ -777,6 +777,8 @@ class ServiceDApp extends ServiceBase {
         batchId,
       },
       fullScreen: true,
+      // On a phone with the new layout, in the confirm sheet as a site's other requests (T2.10).
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<string[]>;
   }
 

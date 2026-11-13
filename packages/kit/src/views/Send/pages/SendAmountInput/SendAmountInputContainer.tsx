@@ -3644,6 +3644,8 @@ function SendAmountInputContainer() {
             await signatureConfirm.navigationToTxConfirm({
               transfersInfo,
               sameModal: true,
+              // It is still this form's send, though made as a swap: its confirmation floats over the form too.
+              floatsOverForm: true,
               onSuccess: async (data: ISendTxOnSuccessData[]) => {
                 try {
                   await addPrivateSendHistoryItem(data);

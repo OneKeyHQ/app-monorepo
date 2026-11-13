@@ -8,11 +8,13 @@ import {
   EModalSignatureConfirmRoutes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useSignatureConfirm } from './useSignatureConfirm';
 
 const mockPush = jest.fn();
 const mockPushModal = jest.fn();
+const mockPushConfirmSheet = jest.fn();
 const mockPreActionsBeforeConfirm = jest.fn(
   async (_params: unknown): Promise<Record<string, never>> => ({}),
 );
@@ -32,6 +34,7 @@ jest.mock('./useAppNavigation', () => ({
   default: () => ({
     push: mockPush,
     pushModal: mockPushModal,
+    pushConfirmSheet: mockPushConfirmSheet,
   }),
 }));
 
@@ -137,6 +140,42 @@ describe('useSignatureConfirm', () => {
     );
   });
 
+  it('opens a confirmation on its own as a modal without the sheet', async () => {
+    const { result } = renderHook(() =>
+      useSignatureConfirm({ accountId: 'account-id', networkId: 'network-id' }),
+    );
+
+    await act(async () => {
+      await result.current.normalizeTxConfirm({
+        unsignedTxs: [unsignedTx],
+        isInternalSwap: true,
+      });
+      result.current.navigationToMessageConfirm({
+        accountId: 'account-id',
+        networkId: 'network-id',
+        unsignedMessage: {
+          type: EMessageTypesEth.PERSONAL_SIGN,
+          message: 'hello',
+        },
+      });
+    });
+
+    expect(mockPushModal).toHaveBeenCalledTimes(2);
+    expect(mockPushModal).toHaveBeenCalledWith(
+      EModalRoutes.SignatureConfirmModal,
+      expect.objectContaining({
+        screen: EModalSignatureConfirmRoutes.TxConfirmFromSwap,
+      }),
+    );
+    expect(mockPushModal).toHaveBeenCalledWith(
+      EModalRoutes.SignatureConfirmModal,
+      expect.objectContaining({
+        screen: EModalSignatureConfirmRoutes.MessageConfirm,
+      }),
+    );
+    expect(mockPushConfirmSheet).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     'does not open a stale confirmation after async preparation (sameModal=%s)',
     async (sameModal) => {
@@ -238,16 +277,153 @@ describe('useSignatureConfirm', () => {
       });
     });
 
-    it('keeps several requests, and the iPad, on the form’s own stack', async () => {
+    it('floats several requests at once over the form too', async () => {
       await sendFromForm([unsignedTx, unsignedTx]);
-      mockPlatformEnv.isNativeIOSPad = true;
-      await sendFromForm();
 
-      expect(mockPush).toHaveBeenCalledTimes(2);
-      for (const [routeName, params] of mockPush.mock.calls) {
-        expect(routeName).toBe(EModalSignatureConfirmRoutes.TxConfirm);
-        expect(params).not.toHaveProperty('isOverSendForm');
+      expect(mockPush).toHaveBeenCalledWith(ERootRoutes.ConfirmSheet, {
+        screen: EModalRoutes.SignatureConfirmModal,
+        params: {
+          screen: EModalSignatureConfirmRoutes.TxConfirm,
+          params: expect.objectContaining({
+            unsignedTxs: [unsignedTx, unsignedTx],
+            isOverSendForm: true,
+          }),
+        },
+      });
+    });
+
+    it('keeps the iPad on the form’s own stack', async () => {
+      mockPlatformEnv.isNativeIOSPad = true;
+      try {
+        await sendFromForm();
+      } finally {
+        mockPlatformEnv.isNativeIOSPad = false;
       }
+
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      const [routeName, params] = mockPush.mock.calls[0] as [string, object];
+      expect(routeName).toBe(EModalSignatureConfirmRoutes.TxConfirm);
+      expect(params).not.toHaveProperty('isOverSendForm');
+      expect(mockPushConfirmSheet).not.toHaveBeenCalled();
+    });
+
+    it('floats a form’s request that opts in (a private send) over the form', async () => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      mockPrepareUnsignedTx.mockResolvedValueOnce(unsignedTx);
+      await act(async () => {
+        await result.current.normalizeTxConfirm({
+          transfersInfo: [{ from: '0xme', to: '0xpayin', amount: '1' }],
+          sameModal: true,
+          floatsOverForm: true,
+          isInternalSwap: true,
+          transferPayload: {
+            amountToSend: '1',
+            isMaxSend: false,
+            isNFT: false,
+            isPrivateSend: true,
+            originalRecipient: 'recipient',
+          },
+        });
+      });
+
+      expect(mockPush).toHaveBeenCalledWith(ERootRoutes.ConfirmSheet, {
+        screen: EModalRoutes.SignatureConfirmModal,
+        params: {
+          screen: EModalSignatureConfirmRoutes.TxConfirm,
+          params: expect.objectContaining({
+            isOverSendForm: true,
+            gasAccountScenario: 'privateSend',
+          }),
+        },
+      });
+      // Only the navigation reads it: the request is built as before.
+      expect(mockPrepareUnsignedTx).toHaveBeenCalledWith(
+        expect.not.objectContaining({ floatsOverForm: true }),
+      );
+    });
+
+    it('keeps a form that doesn’t opt in (a site’s payment page) on its own stack', async () => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        await result.current.normalizeTxConfirm({
+          unsignedTxs: [unsignedTx],
+          sameModal: true,
+        });
+      });
+
+      expect(mockPush).toHaveBeenCalledWith(
+        EModalSignatureConfirmRoutes.TxConfirm,
+        expect.not.objectContaining({ isOverSendForm: true }),
+      );
+      expect(mockPushConfirmSheet).not.toHaveBeenCalled();
+    });
+
+    it('floats a confirmation opened on its own (Earn, a swap) over the page it comes from', async () => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        await result.current.normalizeTxConfirm({
+          unsignedTxs: [unsignedTx],
+          isInternalSwap: true,
+        });
+      });
+
+      expect(mockPushConfirmSheet).toHaveBeenCalledWith(
+        EModalRoutes.SignatureConfirmModal,
+        {
+          screen: EModalSignatureConfirmRoutes.TxConfirmFromSwap,
+          params: expect.objectContaining({
+            unsignedTxs: [unsignedTx],
+            gasAccountScenario: 'swap',
+          }),
+        },
+      );
+      expect(mockPushModal).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('floats a message the wallet asks for', async () => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        result.current.navigationToMessageConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+          unsignedMessage: {
+            type: EMessageTypesEth.PERSONAL_SIGN,
+            message: 'hello',
+          },
+          walletInternalSign: true,
+        });
+        await Promise.resolve();
+      });
+
+      expect(mockPushConfirmSheet).toHaveBeenCalledWith(
+        EModalRoutes.SignatureConfirmModal,
+        {
+          screen: EModalSignatureConfirmRoutes.MessageConfirm,
+          params: expect.objectContaining({ walletInternalSign: true }),
+        },
+      );
+      expect(mockPushModal).not.toHaveBeenCalled();
     });
 
     describe('a token send that opens at once on what its form knew', () => {

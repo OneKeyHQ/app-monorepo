@@ -188,6 +188,9 @@ function LnurlPayRequestModal() {
         await signatureConfirm.normalizeTxConfirm({
           transfersInfo: newTransfersInfo,
           sameModal: true,
+          // A Lightning address sent to from the wallet floats over this form as any send does; a site's pay request
+          // keeps the confirmation on its own page, whose close answers the site.
+          floatsOverForm: routeParams.isSendFlow,
           onSuccess: () => {
             if (!routeParams.isSendFlow) {
               void dappApprove.resolve({

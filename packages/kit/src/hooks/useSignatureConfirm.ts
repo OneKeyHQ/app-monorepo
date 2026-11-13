@@ -67,6 +67,10 @@ type IBuildUnsignedTxParams = {
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
   sameModal?: boolean;
+  // With sameModal, on a phone with the new layout: the confirmation floats over the form it is opened from and leaves
+  // with it once sent, as the wallet's own send does (isInternalTransfer), for a form whose request isn't one (a private
+  // send, a Lightning address). A form whose cancel answers a site must not: the sheet's ✕ goes back to the form.
+  floatsOverForm?: boolean;
   transferPayload?: ITransferPayload;
   signOnly?: boolean;
   useFeeInTx?: boolean;
@@ -185,6 +189,28 @@ export function useIsConfirmSheetEnabled() {
   );
 }
 
+type ISignatureConfirmModalParams = {
+  screen: keyof IModalSignatureConfirmParamList;
+  params?: IModalSignatureConfirmParamList[keyof IModalSignatureConfirmParamList];
+};
+
+// For a confirmation opened on its own, over the page it comes from: in the confirm sheet on a phone, as every
+// confirmation is there; a modal elsewhere.
+export function usePushSignatureConfirmModal() {
+  const navigation = useAppNavigation();
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
+  return useCallback(
+    (params: ISignatureConfirmModalParams) => {
+      if (isConfirmSheetEnabled) {
+        navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, params);
+      } else {
+        navigation.pushModal(EModalRoutes.SignatureConfirmModal, params);
+      }
+    },
+    [isConfirmSheetEnabled, navigation],
+  );
+}
+
 function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
   const { accountId, networkId } = params;
 
@@ -196,6 +222,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
     async (params: IBuildUnsignedTxParams) => {
       const {
         sameModal,
+        floatsOverForm: floatsOverOtherForm,
         onSuccess,
         onFail,
         onCancel,
@@ -221,7 +248,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         return;
       }
       const floatsOverForm = Boolean(
-        sameModal && isConfirmSheetEnabled && params.isInternalTransfer,
+        sameModal &&
+        isConfirmSheetEnabled &&
+        (params.isInternalTransfer || floatsOverOtherForm),
       );
       // The wallet's own send of a token opens its sheet at once, on what its form knew, while the request is built
       // (S1.3).
@@ -381,11 +410,11 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           gasAccountScenario,
         };
 
-        // The new confirm page reads one request: the wallet's own send of one floats over its form instead of taking
-        // its place (T1.3).
+        // The wallet's own send floats over its form instead of taking its place (T1.3), several requests at once in
+        // today's list.
         if (settleOpening) {
           settleOpening({ ...confirmParams, isOverSendForm: true });
-        } else if (floatsOverForm && unsignedTxs.length === 1) {
+        } else if (floatsOverForm) {
           // The form stays on screen under the sheet, and so would its keyboard.
           await dismissKeyboardWithDelay();
           navigation.push(ERootRoutes.ConfirmSheet, {
@@ -397,6 +426,14 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           });
         } else if (sameModal) {
           navigation.push(target, confirmParams);
+        } else if (isConfirmSheetEnabled) {
+          // On a phone every other confirmation floats too, over the page it is opened from (an Earn page, a swap), that
+          // page's keyboard put away first.
+          await dismissKeyboardWithDelay();
+          navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, {
+            screen: target,
+            params: confirmParams,
+          });
         } else {
           navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
             screen: target,
@@ -530,7 +567,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           onCancel,
         });
       } else {
-        navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+        const modalParams = {
           screen: target,
           params: {
             accountId,
@@ -544,10 +581,21 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             onFail,
             onCancel,
           },
-        });
+        };
+        if (isConfirmSheetEnabled) {
+          // A message the wallet asks for floats as a site's does (T1.14), over the page it is asked from.
+          void dismissKeyboardWithDelay().then(() =>
+            navigation.pushConfirmSheet(
+              EModalRoutes.SignatureConfirmModal,
+              modalParams,
+            ),
+          );
+        } else {
+          navigation.pushModal(EModalRoutes.SignatureConfirmModal, modalParams);
+        }
       }
     },
-    [navigation],
+    [isConfirmSheetEnabled, navigation],
   );
 
   // Promise-based version of navigationToMessageConfirm
