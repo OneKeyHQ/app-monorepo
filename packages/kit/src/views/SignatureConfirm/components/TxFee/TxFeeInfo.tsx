@@ -3353,9 +3353,10 @@ function TxFeeInfo(props: IProps) {
           <YStack alignItems="flex-end" gap="$0.5">
             <XStack alignItems="center" gap="$1.5">
               {discount > 0 ? (
-                // Solid green with white words, not the pale tint: the saving is the news on this line.
+                // Solid green with white words, not the pale tint: the saving is the news on this line. In capitals, as a
+                // price tag's "39% OFF" reads; the words stay as written for a screen reader.
                 <Badge badgeSize="sm" badgeType="success" bg="$bgSuccessStrong">
-                  <Badge.Text color="$textOnColor">
+                  <Badge.Text color="$textOnColor" textTransform="uppercase">
                     {discount === 100
                       ? intl.formatMessage({
                           id: ETranslations.prime_status_free,
