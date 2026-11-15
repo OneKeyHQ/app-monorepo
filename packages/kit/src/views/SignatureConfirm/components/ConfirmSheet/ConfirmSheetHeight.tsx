@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -14,11 +15,11 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 
-import { useTheme } from '@onekeyhq/components';
+import { useScrollView, useTheme } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
-import type { LayoutChangeEvent, ViewStyle } from 'react-native';
+import type { HostInstance, LayoutChangeEvent, ViewStyle } from 'react-native';
 
 // The sheet is as tall as its content up to 85 % of the screen; past that the content scrolls inside it. On a hardware
 // wallet it stops at 81 %, so the device's prompt at the top never covers it (S6.4).
@@ -48,8 +49,12 @@ const ANDROID_FOOTER_GAP = 16;
 // Stable for the sheet's life, so the page and its footer never re-render as the height changes.
 type IConfirmSheet = {
   heightRef: { current: number };
+  // The tallest the sheet gets on this screen; past it the page scrolls.
+  maxHeightRef: { current: number };
   // The sheet's height less the page's scroll view: its header and footer, as the last page measured them.
   chromeRef: { current: number | undefined };
+  // What waits for the page's scroll view to stop scrolling (a fold that scrolled back first).
+  scrollEndRef: { current: (() => void) | undefined };
   footerBottom: number;
   setContentHeight: (height: number) => void;
   setIsHardware: (isHardware: boolean) => void;
@@ -129,11 +134,16 @@ export function ConfirmSheetHeightProvider({
     : Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const heightRef = useRef(height);
   heightRef.current = height;
+  const maxHeightRef = useRef(maxHeight);
+  maxHeightRef.current = maxHeight;
   const chromeRef = useRef<number | undefined>(undefined);
+  const scrollEndRef = useRef<(() => void) | undefined>(undefined);
   const value = useMemo(
     () => ({
       heightRef,
+      maxHeightRef,
       chromeRef,
+      scrollEndRef,
       footerBottom,
       setContentHeight,
       setIsHardware,
@@ -175,6 +185,108 @@ export function useConfirmSheetHardwareCap(accountId: string) {
 // Whether the page is in the confirm sheet: iOS lifts the whole sheet above the keyboard there.
 export function useIsInConfirmSheet() {
   return Boolean(useContext(ConfirmSheetContext));
+}
+
+// Room kept above a revealed block's top (Show more's line) when the page scrolls it into view.
+const REVEAL_TOP_MARGIN = 8;
+
+// For a page in the sheet: shows a block of its body that has just opened (Show more and its rows). A sheet that grows to
+// fit shows it anyway; one stopped at its tallest, with the block's end out of view below, scrolls it up with the
+// system's own easing, never so far that the block's top leaves the view. Outside the sheet, nothing.
+export function useConfirmSheetReveal() {
+  const sheet = useContext(ConfirmSheetContext);
+  const { scrollViewRef, pageOffsetRef } = useScrollView();
+  return useCallback(
+    (block: HostInstance | null) => {
+      const scrollView = scrollViewRef.current;
+      const content = scrollView?.getInnerViewRef?.();
+      if (!sheet || !block || !scrollView || !content) {
+        return;
+      }
+      block.measureLayout(content, (_x, top, _width, height) => {
+        content.measure((_contentX, _contentY, _contentWidth, length) => {
+          const chrome = sheet.chromeRef.current ?? 0;
+          // The part in view once the sheet has taken the page's new height.
+          const viewport =
+            Math.min(chrome + length, sheet.maxHeightRef.current) - chrome;
+          const offset = pageOffsetRef.current.y;
+          const bottom = top + height;
+          if (bottom <= offset + viewport) {
+            return;
+          }
+          const target = Math.min(top - REVEAL_TOP_MARGIN, bottom - viewport);
+          if (target > offset) {
+            scrollView.scrollTo({ y: target, animated: true });
+          }
+        });
+      });
+    },
+    [pageOffsetRef, scrollViewRef, sheet],
+  );
+}
+
+// The longest a fold waits for the page's scroll back to end before it folds anyway.
+const FOLD_SCROLL_WAIT_MS = 600;
+
+// For a page in the sheet: folds a block of its body away (Show more's rows). Scrolled past where the page can stay
+// without the block, it first scrolls back that far with the system's own easing, so the block goes the way it came and
+// nothing jumps as it leaves; otherwise, and outside the sheet, it folds at once. Cancelling keeps the block.
+export function useConfirmSheetFold() {
+  const sheet = useContext(ConfirmSheetContext);
+  const { scrollViewRef, pageOffsetRef } = useScrollView();
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // A newer fold, or a cancel, makes the measurements of an older one stale.
+  const turnRef = useRef(0);
+  const cancel = useCallback(() => {
+    turnRef.current += 1;
+    clearTimeout(timerRef.current);
+    timerRef.current = undefined;
+    if (sheet) {
+      sheet.scrollEndRef.current = undefined;
+    }
+  }, [sheet]);
+  useEffect(() => cancel, [cancel]);
+  const fold = useCallback(
+    (block: HostInstance | null, onFold: () => void) => {
+      cancel();
+      const turn = turnRef.current;
+      const scrollView = scrollViewRef.current;
+      const content = scrollView?.getInnerViewRef?.();
+      if (!sheet || !block || !scrollView || !content) {
+        onFold();
+        return;
+      }
+      block.measure((_x, _y, _width, blockHeight) => {
+        content.measure((_contentX, _contentY, _contentWidth, length) => {
+          if (turn !== turnRef.current) {
+            return;
+          }
+          const chrome = sheet.chromeRef.current ?? 0;
+          const rest = length - blockHeight;
+          // How far the page can still be scrolled once the block is gone and the sheet has taken its height.
+          const viewport =
+            Math.min(chrome + rest, sheet.maxHeightRef.current) - chrome;
+          const target = Math.max(0, rest - viewport);
+          if (pageOffsetRef.current.y <= target + 1) {
+            onFold();
+            return;
+          }
+          const done = () => {
+            if (turn !== turnRef.current) {
+              return;
+            }
+            cancel();
+            onFold();
+          };
+          sheet.scrollEndRef.current = done;
+          timerRef.current = setTimeout(done, FOLD_SCROLL_WAIT_MS);
+          scrollView.scrollTo({ y: target, animated: true });
+        });
+      });
+    },
+    [cancel, pageOffsetRef, scrollViewRef, sheet],
+  );
+  return { fold, cancel };
 }
 
 // Whether the sheet eases to the page's new height itself (iOS), its footer kept on its bottom edge through one easing. A
@@ -298,6 +410,14 @@ export function useConfirmSheetScrollProps() {
       onContentSizeChange: (_width: number, height: number) => {
         contentRef.current = height;
         report();
+      },
+      onMomentumScrollEnd: () => {
+        const scrollEnd = sheetRef.current?.scrollEndRef;
+        const waiting = scrollEnd?.current;
+        if (scrollEnd) {
+          scrollEnd.current = undefined;
+        }
+        waiting?.();
       },
     };
   }, [hasSheet]);

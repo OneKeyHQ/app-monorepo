@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -13,13 +13,18 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
-import { useIsConfirmSheetEasingHeight } from '../ConfirmSheet/ConfirmSheetHeight';
+import {
+  useConfirmSheetFold,
+  useConfirmSheetReveal,
+  useIsConfirmSheetEasingHeight,
+} from '../ConfirmSheet/ConfirmSheetHeight';
 import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
@@ -56,6 +61,7 @@ import type {
   ISignatureConfirmPageTitleKey,
 } from '../../pageModel/signatureConfirmPageModel';
 import type { IntlShape } from 'react-intl';
+import type { HostInstance } from 'react-native';
 
 // The times a request runs out by are named for what runs out and read as dates (S7.3, T5.1, T1.11); a time the app
 // can't place keeps the server's label and wording.
@@ -318,8 +324,42 @@ function SignatureConfirmPageBody(props: IProps) {
     onEditApproval,
   } = props;
   const intl = useIntl();
+  // Show more's line answers a tap at once; its rows can stay a moment longer, while the page scrolls back before they fold.
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isMoreShown, setIsMoreShown] = useState(false);
   const isSheetEasingHeight = useIsConfirmSheetEasingHeight();
+  // Opened with a tap, Show more's rows are brought into view once laid out, where the sheet can't grow to show them.
+  const reveal = useConfirmSheetReveal();
+  const { fold, cancel: cancelFold } = useConfirmSheetFold();
+  const moreRef = useRef<TamaguiElement | null>(null);
+  const moreRowsRef = useRef<TamaguiElement | null>(null);
+  const isRevealPendingRef = useRef(false);
+  const revealMore = useCallback(() => {
+    if (!isRevealPendingRef.current) {
+      return;
+    }
+    isRevealPendingRef.current = false;
+    reveal(moreRef.current as unknown as HostInstance | null);
+  }, [reveal]);
+  const toggleMore = useCallback(() => {
+    if (isMoreOpen) {
+      setIsMoreOpen(false);
+      isRevealPendingRef.current = false;
+      fold(moreRowsRef.current as unknown as HostInstance | null, () =>
+        setIsMoreShown(false),
+      );
+      return;
+    }
+    cancelFold();
+    setIsMoreOpen(true);
+    if (isMoreShown) {
+      // Opened again while still on their way out: they stay, and come back into view.
+      reveal(moreRef.current as unknown as HostInstance | null);
+      return;
+    }
+    isRevealPendingRef.current = true;
+    setIsMoreShown(true);
+  }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () => model?.hero.filter((line) => line.kind !== 'unreadable') ?? [],
@@ -746,17 +786,22 @@ function SignatureConfirmPageBody(props: IProps) {
   if (model?.more.length) {
     const moreRows = model.more.map(renderRow);
     more = (
-      <YStack>
-        <SignatureConfirmMoreToggle
-          isOpen={isMoreOpen}
-          onPress={() => setIsMoreOpen((open) => !open)}
-        />
+      <YStack ref={moreRef}>
+        <SignatureConfirmMoreToggle isOpen={isMoreOpen} onPress={toggleMore} />
         {isSheetEasingHeight ? (
-          // The sheet's own easing opens them; the rows stay mounted, so what they load is there when they show.
-          <YStack display={isMoreOpen ? 'flex' : 'none'}>{moreRows}</YStack>
+          // The sheet's own easing opens them; the rows stay mounted, so what they load is there when they show. They report
+          // their layout while hidden too: React Native skips a layout that matches the last one it reported, so showing
+          // them again would otherwise go unnoticed and the page would not scroll them into view.
+          <YStack
+            ref={moreRowsRef}
+            display={isMoreShown ? 'flex' : 'none'}
+            onLayout={revealMore}
+          >
+            {moreRows}
+          </YStack>
         ) : (
-          <HeightTransition hide={!isMoreOpen}>
-            <YStack>{moreRows}</YStack>
+          <HeightTransition hide={!isMoreShown} onHeightDidAnimate={revealMore}>
+            <YStack ref={moreRowsRef}>{moreRows}</YStack>
           </HeightTransition>
         )}
       </YStack>
