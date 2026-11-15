@@ -7,6 +7,7 @@ import { StyleSheet } from 'react-native';
 import {
   Badge,
   HeightTransition,
+  Icon,
   SizableText,
   Skeleton,
   XStack,
@@ -31,7 +32,12 @@ import {
   SignatureConfirmMoreToggle,
   SignatureConfirmSkeletonRow,
 } from './SignatureConfirmRow';
-import { AddressText, FromValue, NetworkValue } from './SignatureConfirmValues';
+import {
+  AddressText,
+  FromValue,
+  NativeAmountValue,
+  NetworkValue,
+} from './SignatureConfirmValues';
 
 import type {
   ISignatureConfirmMessageContent,
@@ -81,7 +87,14 @@ const TITLE_IDS: Partial<Record<ISignatureConfirmPageTitleKey, ETranslations>> =
     signMessage: ETranslations.message_signing_sign_action,
     speedUp: ETranslations.global_speed_up,
     cancelTransaction: ETranslations.tx_confirm_cancel_transaction__title,
+    multisigSignature: ETranslations.tx_confirm_multisig_signature__title,
   };
+
+// The words a multisig's server-sent operation is read in (T5.12); any other operation keeps the server's word.
+const OPERATION_WORDS = new Map<string, ETranslations>([
+  ['CALL', ETranslations.tx_confirm_operation_call__title],
+  ['DELEGATECALL', ETranslations.tx_confirm_operation_delegate_call__title],
+]);
 
 // A title the app has no words for yet keeps the server's.
 export function getSignatureConfirmPageTitle({
@@ -205,12 +218,15 @@ function MessageFields({
 }
 
 // A message reads as written, on a card: text in the page's type, typed data field by field under its type and app, and
-// bytes that aren't text in mono.
+// bytes that aren't text in mono. Bytes SignGuard can't read say so under the card (T1.12); the button confirms as usual.
 export function SignatureConfirmMessage({
   content,
+  isUnreadable,
 }: {
   content: ISignatureConfirmMessageContent;
+  isUnreadable?: boolean;
 }) {
+  const intl = useIntl();
   let body: ReactNode;
   if (content.kind === 'text') {
     body = (
@@ -243,9 +259,25 @@ export function SignatureConfirmMessage({
       </>
     );
   }
-  return (
+  const card = (
     <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$3" gap="$3">
       {body}
+    </YStack>
+  );
+  if (!isUnreadable) {
+    return card;
+  }
+  return (
+    <YStack gap="$2">
+      {card}
+      <XStack gap="$1.5" alignItems="center">
+        <Icon name="ShieldQuestionOutline" size="$3.5" color="$iconSubdued" />
+        <SizableText size="$bodySm" color="$textSubdued" flexShrink={1}>
+          {intl.formatMessage({
+            id: ETranslations.sign_guard_cannot_read_signature__title,
+          })}
+        </SizableText>
+      </XStack>
     </YStack>
   );
 }
@@ -286,9 +318,6 @@ function SignatureConfirmPageBody(props: IProps) {
   } = props;
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const showsMessage = Boolean(
-    model?.hero.some((line) => line.kind === 'message'),
-  );
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () => model?.hero.filter((line) => line.kind !== 'unreadable') ?? [],
@@ -478,6 +507,44 @@ function SignatureConfirmPageBody(props: IProps) {
           </YStack>
         );
       case 'account':
+        if (line.role === 'multisig') {
+          // The account it signs for leads by what it is, its address under it (T5.12).
+          return (
+            <YStack key={index} gap="$2">
+              <XStack gap="$3" alignItems="center">
+                <YStack
+                  width={40}
+                  height={40}
+                  borderRadius="$full"
+                  bg="$bgStrong"
+                  alignItems="center"
+                  justifyContent="center"
+                >
+                  <Icon
+                    name="PeopleTogetherOutline"
+                    size="$5"
+                    color="$iconSubdued"
+                  />
+                </YStack>
+                <YStack flexShrink={1}>
+                  <SizableText size="$heading3xl">
+                    {intl.formatMessage({
+                      id: ETranslations.tx_confirm_multisig_account__title,
+                    })}
+                  </SizableText>
+                  <SizableText
+                    size="$bodyMd"
+                    color="$textSubdued"
+                    fontFamily="$monoRegular"
+                  >
+                    {`${line.address.slice(0, 6)}…${line.address.slice(-4)}`}
+                  </SizableText>
+                </YStack>
+              </XStack>
+              <Tags tags={line.tags} align="flex-start" />
+            </YStack>
+          );
+        }
         return (
           <YStack key={index} gap="$2">
             <AddressText
@@ -595,12 +662,16 @@ function SignatureConfirmPageBody(props: IProps) {
             <SizableText size="$bodyMd">{row.value}</SizableText>
           </Row>
         );
-      case 'operation':
+      case 'operation': {
+        const wordId = OPERATION_WORDS.get(row.value);
         return (
           <Row key={index} label={row.label}>
-            <SizableText size="$bodyMd">{row.value}</SizableText>
+            <SizableText size="$bodyMd">
+              {wordId ? intl.formatMessage({ id: wordId }) : row.value}
+            </SizableText>
           </Row>
         );
+      }
       case 'fee':
         return <YStack key={index}>{renderFee?.()}</YStack>;
       case 'data':
@@ -608,9 +679,15 @@ function SignatureConfirmPageBody(props: IProps) {
       case 'nonce':
         return <YStack key={index}>{renderNonce?.()}</YStack>;
       case 'message':
-        // A message already on show doesn't repeat under it.
-        return showsMessage ? null : (
-          <YStack key={index}>{renderDetails?.()}</YStack>
+        return <YStack key={index}>{renderDetails?.()}</YStack>;
+      case 'nativeValue':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({ id: ETranslations.global_value })}
+          >
+            <NativeAmountValue networkId={networkId} value={row.value} />
+          </Row>
         );
       default:
         return null;

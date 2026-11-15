@@ -22,6 +22,10 @@ export type ISignGuardFinding = {
   // and a 3 s hold. An incomplete check on a request that gives away the power to spend asks for a look and a grey 1 s
   // hold: nothing was found, so nothing is amber.
   kind: 'warning' | 'critical' | 'incomplete';
+  // S2.17: nothing was found but the site isn't verified; it reads as an unfinished check, named for the site.
+  isSiteUnverified?: boolean;
+  // The button's name when the finding's own title is too long, for a request the page can name itself (T5.12).
+  fallbackTitle?: string;
   // The finding the button names: the worst, in the card's own order.
   lead?: ISecurityCheckFinding;
   // What the details list, worst first.
@@ -55,9 +59,12 @@ export function getSignGuardAllowance({
       if (approval.isInfiniteAmount) {
         return { kind: 'tokens', symbol };
       }
+      // A Permit for nothing takes the power to spend away (a revoke); it gives none.
+      const isRevoke = new BigNumber(approval.amountParsed ?? '').isZero();
       if (
-        kind === 'message' ||
-        isWholeBalance(approval.amountParsed, approval.balanceParsed)
+        !isRevoke &&
+        (kind === 'message' ||
+          isWholeBalance(approval.amountParsed, approval.balanceParsed))
       ) {
         return { kind: 'tokens', symbol, amount: approval.amountParsed };
       }
@@ -110,5 +117,7 @@ export function getSignGuardButtonTitle(
   fallback: string,
 ) {
   const title = finding.lead?.title.trim();
-  return title && title.length <= BUTTON_TITLE_MAX ? title : fallback;
+  return title && title.length <= BUTTON_TITLE_MAX
+    ? title
+    : (finding.fallbackTitle ?? fallback);
 }

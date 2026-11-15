@@ -86,7 +86,10 @@ import {
   getMessagePageText,
   getSignatureConfirmMessageContent,
 } from '../../pageModel/signatureConfirmMessage';
-import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
+import {
+  buildSignatureConfirmPageModel,
+  isSafeTxDelegateCall,
+} from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type { ISignatureConfirmPageInput } from '../../pageModel/signatureConfirmPageModel';
@@ -279,25 +282,28 @@ function MessageConfirm() {
     () => getSignatureConfirmMessageContent(unsignedMessage),
     [unsignedMessage],
   );
-  const pageModel = useMemo(() => {
-    if (!isNewConfirmLayout || isMessageParserPending) {
-      return undefined;
-    }
+  const typedData = useMemo(() => {
     const isTypedData = [
       EMessageTypesEth.TYPED_DATA_V1,
       EMessageTypesEth.TYPED_DATA_V3,
       EMessageTypesEth.TYPED_DATA_V4,
     ].includes(unsignedMessage.type as EMessageTypesEth);
-    let typedData: ISignatureConfirmPageInput['typedData'];
-    if (isTypedData) {
-      try {
-        const parsed: unknown = JSON.parse(unsignedMessage.message);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          typedData = parsed as ISignatureConfirmPageInput['typedData'];
-        }
-      } catch {
-        typedData = undefined;
+    if (!isTypedData) {
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(unsignedMessage.message);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as ISignatureConfirmPageInput['typedData'];
       }
+    } catch {
+      // Not JSON: the page shows the message as it came.
+    }
+    return undefined;
+  }, [unsignedMessage.message, unsignedMessage.type]);
+  const pageModel = useMemo(() => {
+    if (!isNewConfirmLayout || isMessageParserPending) {
+      return undefined;
     }
     const messageFormat: ISignatureConfirmPageInput['messageFormat'] =
       messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
@@ -321,8 +327,7 @@ function MessageConfirm() {
     result,
     networkId,
     sourceInfo?.origin,
-    unsignedMessage.message,
-    unsignedMessage.type,
+    typedData,
     messageContent.kind,
   ]);
 
@@ -376,10 +381,17 @@ function MessageConfirm() {
         isTransactionSecurityPending,
         isTransactionSecurityApplicable,
         isPrimeUser,
+        isSiteCheckFailed: isRiskCheckFailed,
+        accountAddress:
+          result && 'accountAddress' in result
+            ? result.accountAddress
+            : undefined,
         intl,
       }),
     [
       intl,
+      isRiskCheckFailed,
+      result,
       isConfirmationRequired,
       isMessageParseFallback,
       isMessageParserPending,
@@ -454,6 +466,11 @@ function MessageConfirm() {
   });
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
+    warningTitle: isSafeTxDelegateCall(typedData)
+      ? intl.formatMessage({
+          id: ETranslations.sign_guard_risky_operation__title,
+        })
+      : undefined,
     isEnabled: Boolean(pageModel),
     isPastCheckLimit: isSignGuardPastLimit,
     allowance: signGuardAllowance,
@@ -521,7 +538,13 @@ function MessageConfirm() {
                 : undefined
             }
             renderMessage={() => (
-              <SignatureConfirmMessage content={messageContent} />
+              <SignatureConfirmMessage
+                content={messageContent}
+                isUnreadable={
+                  messageContent.kind === 'raw' &&
+                  unsignedMessage.type !== EMessageTypesEth.ETH_SIGN
+                }
+              />
             )}
             renderDetails={() => (
               <SignatureConfirmRow label={messageTitle} onPress={openMessage}>

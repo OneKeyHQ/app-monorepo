@@ -189,4 +189,48 @@ describe('getSignGuardAllowance', () => {
       getSignGuardAllowance({ kind: 'transaction', pageModel: undefined }),
     ).toBeUndefined();
   });
+
+  it('leaves a Permit for nothing (a revoke) out', () => {
+    expect(
+      getSignGuardAllowance({
+        kind: 'message',
+        pageModel: page([approval({ amountParsed: '0' })]),
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('getSignGuardButtonTitle with a request-given name', () => {
+  it('uses the name for a long title and keeps a short title as it is', () => {
+    const lead = (title: string) => ({
+      id: 'parser-alert',
+      category: 'operation' as const,
+      status: 'warning' as const,
+      title,
+    });
+    expect(
+      getSignGuardButtonTitle(
+        {
+          kind: 'warning',
+          lead: lead(
+            'High-risk operation: This transaction contains delegatecall, which could allow external code to control your wallet',
+          ),
+          findings: [],
+          fallbackTitle: 'Risky operation',
+        },
+        'Review required',
+      ),
+    ).toBe('Risky operation');
+    expect(
+      getSignGuardButtonTitle(
+        {
+          kind: 'warning',
+          lead: lead('Unusual call'),
+          findings: [],
+          fallbackTitle: 'Risky operation',
+        },
+        'Review required',
+      ),
+    ).toBe('Unusual call');
+  });
 });

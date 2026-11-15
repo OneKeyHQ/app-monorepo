@@ -112,6 +112,8 @@ export type ISignatureConfirmPageRow =
     }
   | { kind: 'tokenId'; value: string }
   | { kind: 'operation'; label: string; value: string }
+  // What a multisig sends of the network's own coin, in its smallest unit (T5.12).
+  | { kind: 'nativeValue'; value: string }
   | { kind: 'data' }
   // The nonce alone, for a request whose data isn't worth a look.
   | { kind: 'nonce' }
@@ -149,6 +151,7 @@ export type ISignatureConfirmPageInput = {
   // Message only.
   typedData?: {
     domain?: { verifyingContract?: string };
+    primaryType?: string;
     message?: unknown;
   };
   messageFormat?: 'text' | 'hex' | 'typedData';
@@ -222,6 +225,47 @@ const DETAILS_ON_PAGE = new Set([
   'pushMultiSignature',
   'multiSignature',
 ]);
+
+const EVM_ADDRESS = /^0x[\da-f]{40}$/i;
+
+// A Safe transaction that runs another contract's code as the account (operation 1); T5.12 names it a risky operation.
+export function isSafeTxDelegateCall(
+  typedData: ISignatureConfirmPageInput['typedData'],
+) {
+  if (
+    typedData?.primaryType !== 'SafeTx' ||
+    !typedData.message ||
+    typeof typedData.message !== 'object'
+  ) {
+    return false;
+  }
+  return (
+    String((typedData.message as Record<string, unknown>).operation) === '1'
+  );
+}
+
+// A Safe transaction the multisig account is asked to sign: the address it calls and the coin it sends, read from the
+// signed message itself because the server describes neither. Anything that doesn't look like a SafeTx is left out.
+function getSafeTx(
+  input: ISignatureConfirmPageInput,
+): { to?: string; value?: string } | undefined {
+  const { typedData } = input;
+  if (
+    typedData?.primaryType !== 'SafeTx' ||
+    !typedData.message ||
+    typeof typedData.message !== 'object'
+  ) {
+    return undefined;
+  }
+  const { to, value } = typedData.message as Record<string, unknown>;
+  const amount =
+    typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  return {
+    to: typeof to === 'string' && EVM_ADDRESS.test(to) ? to : undefined,
+    value:
+      /^\d+$/.test(amount) && new BigNumber(amount).gt(0) ? amount : undefined,
+  };
+}
 
 type IAddressPlace =
   | { place: 'drop' }
@@ -646,8 +690,42 @@ export function buildSignatureConfirmPageModel(
     rows.push(...more);
     more = [];
   }
-  if (!isTransaction && !isDescribedSignature && display) {
-    // Other typed data keeps its raw message on the page, under the fields the app shows.
+  const safeTx = parseType === 'multiSignature' ? getSafeTx(input) : undefined;
+  if (safeTx) {
+    // What the multisig account is asked to do sits under the network (T5.12): the operation, the address it calls and
+    // what it sends.
+    const operations = rows.filter((row) => row.kind === 'operation');
+    const others = rows.filter(
+      (row) => row.kind !== 'operation' && row.kind !== 'network',
+    );
+    rows.splice(
+      0,
+      rows.length,
+      { kind: 'network', networkId: input.networkId },
+      ...operations,
+      ...(safeTx.to
+        ? [
+            {
+              kind: 'address' as const,
+              role: 'counterparty' as const,
+              label: '',
+              address: safeTx.to,
+              tags: [],
+            },
+          ]
+        : []),
+      ...(safeTx.value
+        ? [{ kind: 'nativeValue' as const, value: safeTx.value }]
+        : []),
+      ...others,
+    );
+  }
+  if (
+    !isTransaction &&
+    !isDescribedSignature &&
+    input.messageFormat === 'typedData'
+  ) {
+    // Typed data keeps its raw message on the page, under the fields the app shows.
     rows.push({ kind: 'message' });
   }
 

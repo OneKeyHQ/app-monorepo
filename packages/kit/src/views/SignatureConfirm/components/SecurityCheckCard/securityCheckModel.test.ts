@@ -2223,3 +2223,100 @@ describe('getCardSecurityFindings presentation', () => {
     },
   );
 });
+
+describe('securityCheckModel · a site that is not verified (S2.17)', () => {
+  const unknownSite = { level: EHostSecurityLevel.Unknown } as IHostSecurity;
+  const base = {
+    kind: 'message' as const,
+    origin: 'https://app.example.com',
+    urlSecurityInfo: unknownSite,
+    messageDisplay: { ...parsedMessage, alerts: [trustedGenericEnglishAlert] },
+    isRiskSignMethod: true,
+    accountAddress: '0xme',
+    intl,
+  };
+  const receiver = (address: string) =>
+    ({
+      ...buildAddressComponent({ address, tags: [] }),
+      label: 'Received address',
+      role: 'swapReceiver',
+    }) as unknown as ISignatureConfirmDisplay['components'][number];
+
+  it.each(['Permit', 'Order', 'OrderComponents'] as const)(
+    'names the site when nothing but the generic alert turned up on a %s',
+    (primaryType) => {
+      expect(
+        buildSecurityCheckModel({
+          ...base,
+          unsignedMessage: buildTypedDataMessage(primaryType),
+        }).isSiteUnverifiedOnly,
+      ).toBe(true);
+    },
+  );
+
+  it('keeps an order that pays out to the account itself', () => {
+    expect(
+      buildSecurityCheckModel({
+        ...base,
+        messageDisplay: {
+          ...base.messageDisplay,
+          components: [receiver('0xME')],
+        },
+        unsignedMessage: buildTypedDataMessage('Order'),
+      }).isSiteUnverifiedOnly,
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      'a flagged spender',
+      {
+        messageDisplay: {
+          ...parsedMessage,
+          alerts: [trustedGenericEnglishAlert],
+          components: [
+            buildAddressComponent({ displayType: 'critical', value: 'EOA' }),
+          ],
+        },
+      },
+    ],
+    ['a site check that failed', { isSiteCheckFailed: true }],
+    ['a verified site', { urlSecurityInfo: verifiedSite }],
+    [
+      'a suspicious site',
+      {
+        urlSecurityInfo: {
+          level: EHostSecurityLevel.Medium,
+        } as IHostSecurity,
+      },
+    ],
+    ['the wallet’s own request', { origin: undefined }],
+    [
+      'an order that pays out to another address',
+      {
+        messageDisplay: {
+          ...parsedMessage,
+          alerts: [trustedGenericEnglishAlert],
+          components: [receiver('0xsomeoneelse')],
+        },
+      },
+    ],
+  ])('keeps the usual state for %s', (_name, overrides) => {
+    expect(
+      buildSecurityCheckModel({
+        ...base,
+        unsignedMessage: permitMessage,
+        ...overrides,
+      }).isSiteUnverifiedOnly,
+    ).toBe(false);
+  });
+
+  it('leaves other typed data alone', () => {
+    expect(
+      buildSecurityCheckModel({
+        ...base,
+        unsignedMessage: buildTypedDataMessage('Login'),
+      }).isSiteUnverifiedOnly,
+    ).toBe(false);
+  });
+});

@@ -402,7 +402,10 @@ function MessageConfirmActions(props: IProps) {
         accountUtils.isQrAccount({ accountId })),
     isSigning: isLoading,
     riskKey: securityCheckRiskKey ?? '',
-    findingKind: signGuard?.finding.kind,
+    // A site that turns out unverified while the device asks cancels it there too: an order has no look before the tap.
+    findingKind: signGuard?.finding.isSiteUnverified
+      ? 'warning'
+      : signGuard?.finding.kind,
   });
   const handleGuardedSign = useCallback(async () => {
     setIsAwaitingSignGuard(true);
@@ -434,7 +437,9 @@ function MessageConfirmActions(props: IProps) {
   const isGuardSending = isLoading || isAwaitingSignGuard;
   // An unfinished check that ends with nothing found, its details still open, confirms as usual from there.
   const isIncompleteDone =
-    signGuard?.finding.kind === 'incomplete' && !isSecurityCheckPending;
+    signGuard?.finding.kind === 'incomplete' &&
+    !signGuard.finding.isSiteUnverified &&
+    !isSecurityCheckPending;
   const isFindingShown = Boolean(
     signGuard && !isGuardSending && !isIncompleteDone,
   );

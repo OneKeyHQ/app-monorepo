@@ -162,6 +162,8 @@ function rowText(row: ISignatureConfirmPageRow) {
       return `tokenId ${row.value}`;
     case 'operation':
       return `operation ${row.value}`;
+    case 'nativeValue':
+      return `nativeValue ${row.value}`;
     default:
       return row.kind;
   }
@@ -462,7 +464,14 @@ const EXPECTED: Record<
   safe_sign: {
     title: 'multisigSignature',
     hero: ['multisig 0x3e5c…'],
-    rows: ['network', 'from', 'operation CALL', 'message'],
+    rows: [
+      'network',
+      'operation CALL',
+      'counterparty 0x7099…',
+      'nativeValue 10000000000000',
+      'from',
+      'message',
+    ],
     more: [],
   },
   // T5.9 OrderNft

@@ -193,7 +193,7 @@ function ReasonLine({
   // beside it so Reject stays where the confirm button was.
   const isWide = useIsConfirmWide();
   const action = intl.formatMessage({
-    id: ETranslations.global_continue_anyway,
+    id: ETranslations.sign_guard_confirm_anyway__action,
   });
   return (
     <XStack
@@ -344,7 +344,9 @@ export function SignGuardFindingFooter({
   }, []);
 
   const incompleteTitle = intl.formatMessage({
-    id: ETranslations.sign_guard_check_incomplete__title,
+    id: finding.isSiteUnverified
+      ? ETranslations.sign_guard_unverified_site__title
+      : ETranslations.sign_guard_check_incomplete__title,
   });
   // A malicious finding: its reason (in its details, the way ahead) over Reject; in a window already open, at Reject's
   // left. The request and its details share the one container, so Reject stays the same button as the details open.

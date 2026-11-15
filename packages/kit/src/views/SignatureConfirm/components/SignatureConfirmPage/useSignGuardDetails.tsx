@@ -148,6 +148,7 @@ export function useSignGuardDetails({
   pushedPage,
   requestKey,
   isWide,
+  warningTitle,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
@@ -165,11 +166,19 @@ export function useSignGuardDetails({
   isPastCheckLimit: boolean;
   allowance?: ISignGuardAllowance;
   origin?: string;
+  // What the button calls a warning whose own title is too long, when the request says what it is (T5.12).
+  warningTitle?: string;
 }) {
-  const riskFinding = useMemo(
-    () => (isEnabled ? getSignGuardFinding(model) : undefined),
-    [isEnabled, model],
-  );
+  const riskFinding = useMemo(() => {
+    // A site that isn't verified, and nothing else: named for the site below, not as a warning (S2.17).
+    if (!isEnabled || model.isSiteUnverifiedOnly) {
+      return undefined;
+    }
+    const found = getSignGuardFinding(model);
+    return found?.kind === 'warning' && warningTitle
+      ? { ...found, fallbackTitle: warningTitle }
+      : found;
+  }, [isEnabled, model, warningTitle]);
   const isIncompleteNow = Boolean(
     isEnabled &&
     !riskFinding &&
@@ -189,10 +198,25 @@ export function useSignGuardDetails({
     if (riskFinding) {
       return riskFinding;
     }
+    if (isEnabled && model.isSiteUnverifiedOnly) {
+      return {
+        kind: 'incomplete',
+        findings: [],
+        allowance,
+        isSiteUnverified: true,
+      };
+    }
     return isIncompleteNow || isIncompleteKept
       ? { kind: 'incomplete', findings: [], allowance }
       : undefined;
-  }, [allowance, isIncompleteKept, isIncompleteNow, riskFinding]);
+  }, [
+    allowance,
+    isEnabled,
+    isIncompleteKept,
+    isIncompleteNow,
+    model.isSiteUnverifiedOnly,
+    riskFinding,
+  ]);
   const [hasLooked, setHasLooked] = useState(false);
   const [isStatementTicked, setIsStatementTicked] = useState(false);
   // A new risk is looked at, and accepted, afresh; a check that ends without one keeps the look. One that lands while the
@@ -217,16 +241,26 @@ export function useSignGuardDetails({
   const [feltRiskKey, setFeltRiskKey] = useState<string>();
   const landedKind = finding?.kind;
   useEffect(() => {
-    // An unfinished check found nothing: it lands without a haptic.
+    // An unfinished check found nothing: it lands without a haptic. A site that isn't verified is still read out, as
+    // the button now names it, but with no haptic either: nothing was found.
+    const isSiteUnverified = Boolean(finding?.isSiteUnverified);
     if (
       !finding ||
       !landedKind ||
-      landedKind === 'incomplete' ||
+      (landedKind === 'incomplete' && !isSiteUnverified) ||
       feltRiskKey === model.riskKey
     ) {
       return;
     }
     setFeltRiskKey(model.riskKey);
+    if (isSiteUnverified) {
+      announce(
+        intl.formatMessage({
+          id: ETranslations.sign_guard_unverified_site__title,
+        }),
+      );
+      return;
+    }
     announce(
       getSignGuardButtonTitle(
         finding,

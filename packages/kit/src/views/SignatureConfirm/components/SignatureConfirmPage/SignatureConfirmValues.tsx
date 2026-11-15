@@ -1,6 +1,13 @@
 import { useEffect } from 'react';
 
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import BigNumber from 'bignumber.js';
+
+import {
+  NumberSizeableText,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -81,6 +88,29 @@ function useShownName(key: string, name: string | undefined) {
     }
   }, [key, name]);
   return name || shownNames.get(key);
+}
+
+// An amount of the network's own coin, given in its smallest unit (what a multisig sends, T5.12).
+export function NativeAmountValue({
+  networkId,
+  value,
+}: {
+  networkId: string;
+  value: string;
+}) {
+  const { network } = useAccountData({ networkId });
+  if (!network) {
+    return null;
+  }
+  return (
+    <NumberSizeableText
+      size="$bodyMd"
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
+    >
+      {new BigNumber(value).shiftedBy(-network.decimals).toFixed()}
+    </NumberSizeableText>
+  );
 }
 
 export function NetworkValue({ networkId }: { networkId: string }) {

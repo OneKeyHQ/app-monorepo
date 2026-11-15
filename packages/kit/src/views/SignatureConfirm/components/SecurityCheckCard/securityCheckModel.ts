@@ -123,6 +123,9 @@ export type ISecurityCheckViewModel = {
   // SignGuard looked and found nothing: its button says "Checked" as the check ends.
   isNothingFound: boolean;
   showPrimeInvite: boolean;
+  // S2.17: a Permit or an order from a site that isn't verified, where nothing else turned up. What remains is what a
+  // verified site would drop, so the page names the site instead of a warning.
+  isSiteUnverifiedOnly?: boolean;
 };
 
 type IIntl = Pick<IntlShape, 'formatMessage'>;
@@ -143,6 +146,10 @@ type IBuildSecurityCheckModelParams = {
   isTransactionSecurityPending?: boolean;
   isTransactionSecurityApplicable?: boolean;
   isPrimeUser?: boolean;
+  // The site check didn't answer (a timeout or an error): its 'unknown' level then says nothing about the site.
+  isSiteCheckFailed?: boolean;
+  // The account signing, to tell an order that pays out to it from one that pays someone else.
+  accountAddress?: string;
   intl: IIntl;
 };
 
@@ -1143,6 +1150,27 @@ export function buildSecurityCheckModel(
     kind,
     ...landedCauses,
   });
+  // An order that pays out to another address keeps its warning: that is the shape of an order phishing.
+  const isPaidToOther = getDisplayComponents(params).some(
+    (component) =>
+      (component as { role?: string }).role === 'swapReceiver' &&
+      'address' in component &&
+      typeof component.address === 'string' &&
+      Boolean(params.accountAddress) &&
+      component.address.toLowerCase() !== params.accountAddress?.toLowerCase(),
+  );
+  const isSiteUnverifiedOnly = Boolean(
+    (permitContext.isPermitSignMethod || permitContext.isOrderSignMethod) &&
+    params.origin &&
+    siteCoverage === 'unknown' &&
+    !params.isSiteCheckFailed &&
+    parserCoverage === 'completed' &&
+    requestScanCoverage !== 'failed' &&
+    !causes.site &&
+    !causes.prime &&
+    addressRisk.length === 0 &&
+    !isPaidToOther,
+  );
 
   return {
     kind,
@@ -1156,5 +1184,6 @@ export function buildSecurityCheckModel(
     isPending: isSecurityCheckPending,
     isNothingFound,
     showPrimeInvite,
+    isSiteUnverifiedOnly,
   };
 }
