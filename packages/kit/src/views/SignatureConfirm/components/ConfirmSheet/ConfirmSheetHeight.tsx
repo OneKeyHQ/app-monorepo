@@ -177,6 +177,13 @@ export function useIsInConfirmSheet() {
   return Boolean(useContext(ConfirmSheetContext));
 }
 
+// Whether the sheet eases to the page's new height itself (iOS), its footer kept on its bottom edge through one easing. A
+// page in it lays a change of height out at once: a height eased in steps restarts the sheet's easing at each one, and the
+// footer falls off the edge until the sheet catches up.
+export function useIsConfirmSheetEasingHeight() {
+  return Boolean(useContext(ConfirmSheetContext)) && platformEnv.isNativeIOS;
+}
+
 // The page lays a new height out at once while iOS eases the sheet to it, so the footer at its bottom would drop below
 // the screen as the sheet grows, then rise with it. Our react-native-screens patch keeps a view with this nativeID on the
 // sheet's bottom edge through that animation.

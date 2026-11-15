@@ -1090,7 +1090,7 @@ index fd9ecff..76e7066 100644
  @property (nonatomic) BOOL homeIndicatorHidden;
  
 diff --git a/node_modules/react-native-screens/ios/RNSScreen.mm b/node_modules/react-native-screens/ios/RNSScreen.mm
-index 049fd22..320a18b 100644
+index 049fd22..7d4bc76 100644
 --- a/node_modules/react-native-screens/ios/RNSScreen.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreen.mm
 @@ -8,6 +8,7 @@
@@ -1101,7 +1101,7 @@ index 049fd22..320a18b 100644
  #import <React/RCTRootComponentView.h>
  #import <React/RCTScrollViewComponentView.h>
  #import <React/RCTSurfaceTouchHandler.h>
-@@ -37,6 +38,92 @@
+@@ -37,6 +38,119 @@
  constexpr NSInteger SHEET_FIT_TO_CONTENTS = -1;
  constexpr NSInteger SHEET_LARGEST_UNDIMMED_DETENT_NONE = -1;
  
@@ -1138,6 +1138,33 @@ index 049fd22..320a18b 100644
 +    [pending addObjectsFromArray:view.subviews];
 +  }
 +  return pinned;
++}
++
++// OneKey patch: as a sheet shrinks, its pinned views start below the page's new bottom, where a native container on
++// their way up to the sheet (a navigation controller's view) already clips. Those containers stop clipping until the
++// sheet's last easing ends; React's own views keep their overflow.
++static NSHashTable<UIView *> *RNSSheetUnclippedViews(void)
++{
++  static NSHashTable<UIView *> *views;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    views = [NSHashTable weakObjectsHashTable];
++  });
++  return views;
++}
++
++static NSInteger RNSSheetPinnedEasings = 0;
++
++static void RNSUnclipAncestorsOfPinnedViews(NSArray<UIView *> *pinnedViews, UIView *root)
++{
++  for (UIView *view in pinnedViews) {
++    for (UIView *ancestor = view.superview; ancestor != nil && ancestor != root; ancestor = ancestor.superview) {
++      if (ancestor.clipsToBounds && ![ancestor isKindOfClass:[RCTViewComponentView class]]) {
++        ancestor.clipsToBounds = NO;
++        [RNSSheetUnclippedViews() addObject:ancestor];
++      }
++    }
++  }
 +}
 +
 +// OneKey patch: anchor the frozen frame in screen coordinates, not the window's
@@ -1194,7 +1221,7 @@ index 049fd22..320a18b 100644
  struct ContentWrapperBox {
    __weak RNSScreenContentWrapper *contentWrapper{nil};
    float contentHeightErrata{0.f};
-@@ -48,7 +135,12 @@ @interface RNSScreenView () <UIAdaptivePresentationControllerDelegate,
+@@ -48,7 +162,12 @@ @interface RNSScreenView () <UIAdaptivePresentationControllerDelegate,
                               UISheetPresentationControllerDelegate,
  #endif
                               RCTRNSScreenViewProtocol,
@@ -1208,7 +1235,7 @@ index 049fd22..320a18b 100644
  @end
  
  @implementation RNSScreenView {
-@@ -62,10 +154,12 @@ @implementation RNSScreenView {
+@@ -62,10 +181,12 @@ @implementation RNSScreenView {
    ContentWrapperBox _contentWrapperBox;
    bool _sheetHasInitialDetentSet;
    BOOL _shouldUpdateScrollEdgeEffects;
@@ -1221,7 +1248,7 @@ index 049fd22..320a18b 100644
  }
  
  - (instancetype)initWithFrame:(CGRect)frame
-@@ -98,7 +192,10 @@ - (void)initCommonProps
+@@ -98,7 +219,10 @@ - (void)initCommonProps
    _fullScreenSwipeEnabled = RNSOptionalBooleanUndefined;
    _fullScreenSwipeShadowEnabled = YES;
    _shouldUpdateScrollEdgeEffects = NO;
@@ -1232,7 +1259,7 @@ index 049fd22..320a18b 100644
    _sheetExpandsWhenScrolledToEdge = YES;
  #endif // !TARGET_OS_TV
    _sheetsScrollView = nil;
-@@ -109,6 +206,50 @@ - (void)initCommonProps
+@@ -109,6 +233,50 @@ - (void)initCommonProps
    _iosOrientationInheritanceFixEnabled = YES;
  }
  
@@ -1283,7 +1310,7 @@ index 049fd22..320a18b 100644
  - (BOOL)getFullScreenSwipeShadowEnabled
  {
    if (@available(iOS 26, *)) {
-@@ -516,9 +657,32 @@ - (void)contentWrapper:(RNSScreenContentWrapper *)contentWrapper receivedReactFr
+@@ -516,9 +684,49 @@ - (void)contentWrapper:(RNSScreenContentWrapper *)contentWrapper receivedReactFr
      }
  
      if (_sheetAllowedDetents.count > 0 && _sheetAllowedDetents[0].intValue == SHEET_FIT_TO_CONTENTS) {
@@ -1299,11 +1326,27 @@ index 049fd22..320a18b 100644
 +      NSArray<UIView *> *pinnedViews =
 +          previousHeight > 0 && self.window != nil ? RNSViewsPinnedToSheetBottom(contentWrapper) : @[];
 +      if (pinnedViews.count > 0) {
-+        CGAffineTransform shift = CGAffineTransformMakeTranslation(0, previousHeight - reactFrame.size.height);
++        CGFloat shiftY = previousHeight - reactFrame.size.height;
++        CGAffineTransform shift = CGAffineTransformMakeTranslation(0, shiftY);
++        if (shiftY > 0) {
++          RNSUnclipAncestorsOfPinnedViews(pinnedViews, contentWrapper);
++        }
 +        [UIView performWithoutAnimation:^{
 +          for (UIView *view in pinnedViews) {
 +            view.transform = shift;
 +          }
++        }];
++        RNSSheetPinnedEasings += 1;
++        [CATransaction begin];
++        [CATransaction setCompletionBlock:^{
++          RNSSheetPinnedEasings -= 1;
++          if (RNSSheetPinnedEasings > 0) {
++            return;
++          }
++          for (UIView *view in RNSSheetUnclippedViews()) {
++            view.clipsToBounds = YES;
++          }
++          [RNSSheetUnclippedViews() removeAllObjects];
 +        }];
 +        [sheetController animateChanges:^{
 +          sheetController.detents = detents;
@@ -1311,12 +1354,13 @@ index 049fd22..320a18b 100644
 +            view.transform = CGAffineTransformIdentity;
 +          }
 +        }];
++        [CATransaction commit];
 +        return;
 +      }
        [self setAllowedDetentsForSheet:sheetController to:detents animate:YES];
      }
    }
-@@ -642,6 +806,20 @@ - (void)didMoveToWindow
+@@ -642,6 +850,20 @@ - (void)didMoveToWindow
    } else {
      [_touchHandler detachFromView:self];
    }
@@ -1337,7 +1381,7 @@ index 049fd22..320a18b 100644
  }
  
  - (nullable RCTSurfaceTouchHandler *)touchHandler
-@@ -1151,10 +1329,46 @@ - (void)overrideScrollViewBehaviorInFirstDescendantChainIfNeeded
+@@ -1151,10 +1373,46 @@ - (void)overrideScrollViewBehaviorInFirstDescendantChainIfNeeded
    }
  }
  
@@ -1386,7 +1430,7 @@ index 049fd22..320a18b 100644
  }
  
  #pragma mark - RNSSafeAreaProviding
-@@ -1322,6 +1536,9 @@ - (void)updateProps:(react::Props::Shared const &)props oldProps:(react::Props::
+@@ -1322,6 +1580,9 @@ - (void)updateProps:(react::Props::Shared const &)props oldProps:(react::Props::
                                                                       newScreenProps.statusBarAnimation)]];
    }
  
@@ -1396,7 +1440,7 @@ index 049fd22..320a18b 100644
    if (newScreenProps.screenOrientation != oldScreenProps.screenOrientation) {
      [self setScreenOrientation:[RCTConvert UIInterfaceOrientationMask:RCTNSStringFromStringNilIfEmpty(
                                                                            newScreenProps.screenOrientation)]];
-@@ -1433,6 +1650,14 @@ - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
+@@ -1433,6 +1694,14 @@ - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
  #endif // !TARGET_OS_TV && !TARGET_OS_VISION
  }
  
@@ -1411,7 +1455,7 @@ index 049fd22..320a18b 100644
  #pragma mark - Dynamic frameworks support
  
  // Needed because of this: https://github.com/facebook/react-native/pull/37274
-@@ -1485,6 +1710,30 @@ - (instancetype)initWithView:(UIView *)view
+@@ -1485,6 +1754,30 @@ - (instancetype)initWithView:(UIView *)view
  - (void)viewWillAppear:(BOOL)animated
  {
    [super viewWillAppear:animated];
@@ -1442,7 +1486,7 @@ index 049fd22..320a18b 100644
    if (!_isSwiping) {
      [self.screenView notifyWillAppear];
      if (self.transitionCoordinator.isInteractive) {
-@@ -1565,6 +1814,8 @@ - (void)viewDidAppear:(BOOL)animated
+@@ -1565,6 +1858,8 @@ - (void)viewDidAppear:(BOOL)animated
  - (void)viewDidDisappear:(BOOL)animated
  {
    [super viewDidDisappear:animated];

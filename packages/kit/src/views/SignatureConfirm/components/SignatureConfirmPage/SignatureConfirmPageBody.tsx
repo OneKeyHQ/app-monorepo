@@ -19,6 +19,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+import { useIsConfirmSheetEasingHeight } from '../ConfirmSheet/ConfirmSheetHeight';
 import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
@@ -318,6 +319,7 @@ function SignatureConfirmPageBody(props: IProps) {
   } = props;
   const intl = useIntl();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const isSheetEasingHeight = useIsConfirmSheetEasingHeight();
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () => model?.hero.filter((line) => line.kind !== 'unreadable') ?? [],
@@ -742,15 +744,21 @@ function SignatureConfirmPageBody(props: IProps) {
   // never shows one that then goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
   if (model?.more.length) {
+    const moreRows = model.more.map(renderRow);
     more = (
       <YStack>
         <SignatureConfirmMoreToggle
           isOpen={isMoreOpen}
           onPress={() => setIsMoreOpen((open) => !open)}
         />
-        <HeightTransition hide={!isMoreOpen}>
-          <YStack>{model.more.map(renderRow)}</YStack>
-        </HeightTransition>
+        {isSheetEasingHeight ? (
+          // The sheet's own easing opens them; the rows stay mounted, so what they load is there when they show.
+          <YStack display={isMoreOpen ? 'flex' : 'none'}>{moreRows}</YStack>
+        ) : (
+          <HeightTransition hide={!isMoreOpen}>
+            <YStack>{moreRows}</YStack>
+          </HeightTransition>
+        )}
       </YStack>
     );
   }
