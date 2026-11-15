@@ -14,6 +14,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, IInputRef, IKeyOfIcons } from '@onekeyhq/components';
+import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -216,7 +217,8 @@ export function SignatureConfirmRow({
   );
 }
 
-// Show more: the word between two lines that folds the rows under it away, on the confirm page and in history (S8.1).
+// Show more: the word between two lines that folds the rows under it away, on the confirm page and in history (S8.1). Its
+// chevron turns over as they fold out or away, and back the way it came (C1.5).
 export function SignatureConfirmMoreToggle({
   isOpen,
   onPress,
@@ -248,11 +250,13 @@ export function SignatureConfirmMoreToggle({
               : ETranslations.global_show_more,
           })}
         </SizableText>
-        <Icon
-          name={isOpen ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'}
-          size="$5"
-          color="$iconSubdued"
-        />
+        <YStack
+          transition="popoverQuick"
+          animateOnly={ANIMATE_ONLY_TRANSFORM}
+          rotate={isOpen ? '180deg' : '0deg'}
+        >
+          <Icon name="ChevronDownSmallOutline" size="$5" color="$iconSubdued" />
+        </YStack>
       </XStack>
       <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
     </XStack>
