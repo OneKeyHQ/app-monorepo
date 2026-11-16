@@ -770,6 +770,21 @@ function TxConfirm() {
   const isApprovalAmountShown = Boolean(
     isApprovalChoicesOpen && editedApproval,
   );
+  // A custom RPC or an external wallet sends the transaction itself, past the protected relay, so the new page claims no
+  // protection for it; until the network's RPC is known, it claims none either. The old header keeps its own rule.
+  const { result: isCustomRpcOn } = usePromiseResult(async () => {
+    if (!isNewLayoutPage) {
+      return false;
+    }
+    const customRpc =
+      await backgroundApiProxy.serviceCustomRpc.getCustomRpcForNetwork(
+        networkId,
+      );
+    return Boolean(customRpc?.rpc && customRpc.enabled);
+  }, [isNewLayoutPage, networkId]);
+  const isSentOutsideRelay =
+    isNewLayoutPage &&
+    (isCustomRpcOn !== false || accountUtils.isExternalAccount({ accountId }));
   // MEV protection's ⓘ opens what it is in place on a phone (T2.5); a wider screen floats it by the row.
   const mevProtectionProvider = useMemo(
     () =>
@@ -778,8 +793,15 @@ function TxConfirm() {
         unsignedTxs,
         effectiveFeePayer,
         txFeeInfoInit,
+        isSentOutsideRelay,
       }),
-    [decodedTxs, unsignedTxs, effectiveFeePayer, txFeeInfoInit],
+    [
+      decodedTxs,
+      unsignedTxs,
+      effectiveFeePayer,
+      txFeeInfoInit,
+      isSentOutsideRelay,
+    ],
   );
   const [isMevInfoOpen, setIsMevInfoOpen] = useState(false);
   const openMevInfo = useCallback(() => setIsMevInfoOpen(true), []);

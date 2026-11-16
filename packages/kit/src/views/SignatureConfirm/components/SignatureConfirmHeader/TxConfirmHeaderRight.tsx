@@ -55,10 +55,14 @@ export function getTxConfirmMevProtectionProvider({
   unsignedTxs,
   effectiveFeePayer,
   txFeeInfoInit,
-}: ITxConfirmHeaderRightProps) {
+  isSentOutsideRelay,
+}: ITxConfirmHeaderRightProps & {
+  // A custom RPC or an external wallet sends the transaction itself, so it never reaches the protected relay.
+  isSentOutsideRelay?: boolean;
+}) {
   const decodedTx = decodedTxs?.[0];
 
-  if (!unsignedTxs) return null;
+  if (!unsignedTxs || isSentOutsideRelay) return null;
 
   // Wait until fee info is initialized before deciding on the badge.
   // `effectiveFeePayer` defaults to `'user'` and is only updated once the
