@@ -16,7 +16,6 @@ import {
 } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useTokenApproveAllowance } from '@onekeyhq/kit/src/hooks/useTokenApproveAllowance';
 import {
   useSignatureConfirmActions,
@@ -321,7 +320,6 @@ export function ApprovalAmountCustom({
   const isIncrease = isIncreaseApproval(approval);
   const minimum = isIncrease ? undefined : swapNeed;
   const [value, setValue] = useState('');
-  const [isFocused, setIsFocused] = useState(false);
   const { allowanceParsed, isLoading } = useTokenApproveAllowance({
     enabled: true,
     accountId,
@@ -398,19 +396,24 @@ export function ApprovalAmountCustom({
         .toFixed()
     : undefined;
   const unknownText = intl.formatMessage({ id: ETranslations.global_unknown });
+  // The field hints at the amount the request carries now, written as it would be typed, as today's editor does.
+  const requestAmount = new BigNumber(approval.amountParsed);
+  let placeholder = requestAmount.toFixed();
+  if (
+    isIncrease
+      ? !requestAmount.isFinite()
+      : isUnlimitedAllowance(approval.amountParsed, approval.isInfiniteAmount)
+  ) {
+    placeholder = intl.formatMessage({
+      id: ETranslations.swap_page_provider_approve_amount_un_limit,
+    });
+  }
   const minimumText = minimum
     ? intl.formatMessage(
         { id: ETranslations.tx_confirm_approval_swap_minimum__desc },
         { amount: formatTokenAmount(minimum, token.info.symbol) },
       )
     : undefined;
-  let borderColor = '$transparent';
-  if (isTooLow) {
-    borderColor = '$borderCritical';
-  } else if (isFocused) {
-    borderColor = '$borderActive';
-  }
-
   const field = (
     <Input
       testID={SignatureConfirmTestIDs.ApprovalAmountInput}
@@ -420,49 +423,21 @@ export function ApprovalAmountCustom({
           : ETranslations.tx_confirm_approval_amount__title,
       })}
       autoFocus
+      // The library's large field as it is, the token's symbol its unit, as the custom fee's fields are.
+      size="large"
+      error={isTooLow}
       aria-invalid={isTooLow}
+      // Its digits keep one width as they are typed.
+      fontVariant={TABULAR_NUMS}
       value={value}
       onChangeText={onChangeText}
-      onFocus={() => setIsFocused(true)}
-      onBlur={() => setIsFocused(false)}
       keyboardType="decimal-pad"
-      placeholder="0"
-      size="large"
-      h={60}
-      py="$0"
-      pl="$0"
-      pr="$0"
-      fontSize={28}
-      fontWeight="600"
-      containerProps={{
-        h: 64,
-        borderRadius: '$4',
-        bg: '$bgStrong',
-        borderWidth: 2,
-        borderColor,
-      }}
-      leftAddOnProps={{
-        renderContent: (
-          <XStack h="100%" alignItems="center" pl="$4" pr="$3">
-            <Token
-              size="md"
-              tokenImageUri={token.info.logoURI}
-              networkId={approval.networkId ?? token.info.networkId}
-            />
-          </XStack>
-        ),
-      }}
-      addOns={[
-        {
-          renderContent: (
-            <XStack h="100%" alignItems="center" pl="$3" pr="$4">
-              <SizableText size="$bodyLgMedium" color="$textSubdued">
-                {token.info.symbol}
-              </SizableText>
-            </XStack>
-          ),
-        },
-      ]}
+      placeholder={placeholder}
+      // An amount of the user's own: nothing to fill in or correct.
+      autoComplete="off"
+      autoCorrect={false}
+      spellCheck={false}
+      addOns={[{ label: token.info.symbol }]}
     />
   );
 
