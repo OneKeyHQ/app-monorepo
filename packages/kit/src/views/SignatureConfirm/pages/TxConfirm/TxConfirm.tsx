@@ -485,7 +485,10 @@ function TxConfirm() {
   const isNextRequestReading = Boolean(
     queueItem.readBefore && decodedTxs === queueItem.readBefore,
   );
-  const { canEditNonce: isNonceEditable } = useTxNonceEditable({ networkId });
+  const { canEditNonce: isNonceEditable, vaultSettings } = useTxNonceEditable({
+    networkId,
+  });
+  const hasTxData = Boolean(vaultSettings?.canEditData);
   // What the wallet's own send's form knew of its token, while the request is built and read, and after. A page that
   // opened on it keeps the same one, so the request filling the page in doesn't draw the preview again.
   const [openingPreview] = useState(opening?.preview);
@@ -533,6 +536,7 @@ function TxConfirm() {
       origin: sourceInfo?.origin,
       toAddress: contractDisplayAddress ?? decodedTx.to,
       isNonceEditable,
+      hasTxData,
     });
     return walletSendKnown
       ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
@@ -540,6 +544,7 @@ function TxConfirm() {
   }, [
     contractDisplayAddress,
     decodedTxs,
+    hasTxData,
     isNewLayoutPage,
     isNonceEditable,
     networkId,

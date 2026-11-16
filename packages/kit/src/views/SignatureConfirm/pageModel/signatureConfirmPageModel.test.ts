@@ -90,6 +90,8 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
     toAddress: request.encodedTx?.to,
     typedData,
     messageFormat,
+    // Only an EVM network shows a transaction's raw data, as its vault settings say.
+    hasTxData: request.networkId.startsWith('evm--'),
   };
 }
 
@@ -321,7 +323,7 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.10 · ltc_change2
   ltc_change2: {
@@ -335,14 +337,14 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.10 · ltc_multi2
   ltc_multi2: {
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.10 BatchPsbt · UTXO (backend LTC sample)
   ltc_send: {
@@ -515,14 +517,14 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.1 SendTag · Solana send with a memo
   sol_memo: {
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.2 SendRent · USDC to a new account
   sol_rent: {
@@ -550,7 +552,7 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T2.4 Stake
   stake: {
@@ -593,7 +595,7 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
   // T5.14 TransferOwner
   transfer_owner: {
@@ -607,7 +609,7 @@ const EXPECTED: Record<
     title: 'approval',
     hero: ['approve unlimited USDT'],
     rows: ['network', 'fee', 'from', 'spender TKzxdS… [SUN.io]'],
-    more: ['data'],
+    more: [],
   },
   // T1.2 TronSend (backend sample)
   tron_send: {
@@ -681,7 +683,7 @@ const EXPECTED: Record<
     title: 'contractInteraction',
     hero: ['unreadable'],
     rows: ['network', 'fee', 'from'],
-    more: ['data'],
+    more: [],
   },
 };
 
@@ -717,6 +719,7 @@ function page(
       accountAddress: OWN,
       origin: 'https://app.example.org',
       toAddress: CONTRACT,
+      hasTxData: true,
       ...input,
     }),
   );

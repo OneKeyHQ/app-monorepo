@@ -165,6 +165,8 @@ export type ISignatureConfirmPageInput = {
   accountRent?: string;
   // Transaction only: the custom nonce setting is on and this request's nonce can change.
   isNonceEditable?: boolean;
+  // Transaction only: the network shows the transaction's raw data (Data ›).
+  hasTxData?: boolean;
 };
 
 const TRANSACTION_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
@@ -663,7 +665,10 @@ export function buildSignatureConfirmPageModel(
     ...details,
   ];
   if (isTransaction) {
-    more.push({ kind: 'data' });
+    // The row holds the nonce and Data ›; a network with neither (Solana, Tron…) leaves nothing to fold under it.
+    if (input.hasTxData || input.isNonceEditable) {
+      more.push({ kind: 'data' });
+    }
   } else if (isDescribedSignature) {
     more.push({ kind: 'message' });
   }
