@@ -49,6 +49,8 @@ const ANDROID_FOOTER_GAP = 16;
 // Stable for the sheet's life, so the page and its footer never re-render as the height changes.
 type IConfirmSheet = {
   heightRef: { current: number };
+  // The height the page alone asks for: the sheet's, unless a fold has taken it lower ahead of the page.
+  openHeightRef: { current: number };
   // The tallest the sheet gets on this screen; past it the page scrolls.
   maxHeightRef: { current: number };
   // The sheet's height less the page's scroll view: its header and footer, as the last page measured them.
@@ -57,8 +59,13 @@ type IConfirmSheet = {
   scrollEndRef: { current: (() => void) | undefined };
   footerBottom: number;
   setContentHeight: (height: number) => void;
+  // The height a fold takes the sheet down to while the page is still scrolling back to where it can fold.
+  setFoldHeight: (height: number | undefined) => void;
   setIsHardware: (isHardware: boolean) => void;
 };
+
+// A fold has landed once the page asks for no more than the height it took, give or take its rounding.
+const FOLD_HEIGHT_SLACK = 2;
 
 const ConfirmSheetContext = createContext<IConfirmSheet | undefined>(undefined);
 
@@ -72,6 +79,7 @@ export function ConfirmSheetHeightProvider({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [contentHeight, setContentHeight] = useState<number>();
+  const [foldHeight, setFoldHeight] = useState<number>();
   const [isHardware, setIsHardware] = useState(false);
   // While a field has the keyboard up, the sheet is as tall as the room above it at most, and the page scrolls inside
   // (T3.4).
@@ -127,13 +135,24 @@ export function ConfirmSheetHeightProvider({
       );
     }
   }
-  const height = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
+  const openHeight = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
+  const height = Math.min(openHeight, foldHeight ?? openHeight);
+  useEffect(() => {
+    if (
+      foldHeight !== undefined &&
+      openHeight <= foldHeight + FOLD_HEIGHT_SLACK
+    ) {
+      setFoldHeight(undefined);
+    }
+  }, [foldHeight, openHeight]);
   // On Android the sheet reaches under the navigation bar, so the footer keeps its button above the bar itself.
   const footerBottom = platformEnv.isNativeAndroid
     ? insets.bottom + ANDROID_FOOTER_GAP
     : Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const heightRef = useRef(height);
   heightRef.current = height;
+  const openHeightRef = useRef(openHeight);
+  openHeightRef.current = openHeight;
   const maxHeightRef = useRef(maxHeight);
   maxHeightRef.current = maxHeight;
   const chromeRef = useRef<number | undefined>(undefined);
@@ -141,11 +160,13 @@ export function ConfirmSheetHeightProvider({
   const value = useMemo(
     () => ({
       heightRef,
+      openHeightRef,
       maxHeightRef,
       chromeRef,
       scrollEndRef,
       footerBottom,
       setContentHeight,
+      setFoldHeight,
       setIsHardware,
     }),
     [footerBottom],
@@ -230,14 +251,17 @@ const FOLD_SCROLL_WAIT_MS = 600;
 
 // For a page in the sheet: folds a block of its body away (Show more's rows). Scrolled past where the page can stay
 // without the block, it first scrolls back that far with the system's own easing, so the block goes the way it came and
-// nothing jumps as it leaves; otherwise, and outside the sheet, it folds at once. Cancelling keeps the block.
+// nothing jumps as it leaves; otherwise, and outside the sheet, it folds at once. Where the sheet eases its own height
+// (iOS), it goes down to the height it will have without the block as the page scrolls back, so the two read as one
+// motion, the reverse of Show more's; the block then leaves already out of view. Cancelling keeps the block, and the
+// sheet's height with it.
 export function useConfirmSheetFold() {
   const sheet = useContext(ConfirmSheetContext);
   const { scrollViewRef, pageOffsetRef } = useScrollView();
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // A newer fold, or a cancel, makes the measurements of an older one stale.
   const turnRef = useRef(0);
-  const cancel = useCallback(() => {
+  const reset = useCallback(() => {
     turnRef.current += 1;
     clearTimeout(timerRef.current);
     timerRef.current = undefined;
@@ -245,6 +269,10 @@ export function useConfirmSheetFold() {
       sheet.scrollEndRef.current = undefined;
     }
   }, [sheet]);
+  const cancel = useCallback(() => {
+    reset();
+    sheet?.setFoldHeight(undefined);
+  }, [reset, sheet]);
   useEffect(() => cancel, [cancel]);
   const fold = useCallback(
     (block: HostInstance | null, onFold: () => void) => {
@@ -275,16 +303,21 @@ export function useConfirmSheetFold() {
             if (turn !== turnRef.current) {
               return;
             }
-            cancel();
+            // The sheet keeps the height it took until the page, without the block, asks for no more.
+            reset();
             onFold();
           };
           sheet.scrollEndRef.current = done;
           timerRef.current = setTimeout(done, FOLD_SCROLL_WAIT_MS);
+          const folded = Math.ceil(chrome + viewport);
+          if (platformEnv.isNativeIOS && folded < sheet.heightRef.current) {
+            sheet.setFoldHeight(folded);
+          }
           scrollView.scrollTo({ y: target, animated: true });
         });
       });
     },
-    [cancel, pageOffsetRef, scrollViewRef, sheet],
+    [cancel, pageOffsetRef, reset, scrollViewRef, sheet],
   );
   return { fold, cancel };
 }
@@ -397,8 +430,9 @@ export function useConfirmSheetScrollProps() {
       stageRef.current = 'settled';
       current.chromeRef.current = chrome;
       const next = Math.ceil(chrome + contentRef.current);
-      // A fraction of a point either way is the layout settling, not the content.
-      if (Math.abs(next - sheetHeight) >= 1) {
+      // A fraction of a point either way is the layout settling, not the content. A fold can hold the sheet below what
+      // the page asks for, so the ask is weighed against the page's own last one.
+      if (Math.abs(next - current.openHeightRef.current) >= 1) {
         current.setContentHeight(next);
       }
     };
