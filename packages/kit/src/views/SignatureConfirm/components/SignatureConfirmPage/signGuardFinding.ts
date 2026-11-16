@@ -1,5 +1,8 @@
 import BigNumber from 'bignumber.js';
 
+import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
+
+import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import { getCardSecurityFindings } from '../SecurityCheckCard/securityCheckModel';
 
 import type {
@@ -11,9 +14,10 @@ import type {
   ISecurityCheckViewModel,
 } from '../SecurityCheckCard/securityCheckModel';
 
-// What a request gives away: the power to spend tokens or move a whole collection, or something SignGuard can't read.
+// What a request gives away: the power to spend tokens (each with the most it allows, unless that is any amount) or move
+// a whole collection, or something SignGuard can't read.
 export type ISignGuardAllowance =
-  | { kind: 'tokens'; symbol: string; amount?: string }
+  | { kind: 'tokens'; tokens: { symbol: string; amount?: string }[] }
   | { kind: 'collection'; name: string }
   | { kind: 'unreadable' };
 
@@ -52,27 +56,36 @@ export function getSignGuardAllowance({
   kind: ISignatureConfirmPageKind;
   pageModel: ISignatureConfirmPageModel | undefined;
 }): ISignGuardAllowance | undefined {
-  for (const hero of pageModel?.hero ?? []) {
-    if (hero.kind === 'approval') {
-      const { approval } = hero;
-      const symbol = approval.token.info.symbol;
-      if (approval.isInfiniteAmount) {
-        return { kind: 'tokens', symbol };
-      }
-      // A Permit for nothing takes the power to spend away (a revoke); it gives none.
-      const isRevoke = new BigNumber(approval.amountParsed ?? '').isZero();
-      if (
-        !isRevoke &&
-        (kind === 'message' ||
-          isWholeBalance(approval.amountParsed, approval.balanceParsed))
-      ) {
-        return { kind: 'tokens', symbol, amount: approval.amountParsed };
-      }
+  const hero = pageModel?.hero ?? [];
+  // A Permit for nothing takes the power to spend away (a revoke); it gives none.
+  const isGiven = (approval: IDisplayComponentApprove) =>
+    approval.isInfiniteAmount ||
+    (!new BigNumber(approval.amountParsed ?? '').isZero() &&
+      (kind === 'message' ||
+        isWholeBalance(approval.amountParsed, approval.balanceParsed)));
+  for (const line of hero) {
+    if (line.kind === 'approval' && isGiven(line.approval)) {
+      // Every token the request hands over, in the order the page leads with them.
+      const tokens = getLeadLines(hero)
+        .flatMap((lead) => {
+          if (lead.kind === 'approvalGroup') {
+            return lead.approvals;
+          }
+          return lead.kind === 'approval' ? [lead.approval] : [];
+        })
+        .filter(isGiven)
+        .map((approval) => ({
+          symbol: approval.token.info.symbol,
+          ...(approval.isInfiniteAmount
+            ? {}
+            : { amount: approval.amountParsed }),
+        }));
+      return { kind: 'tokens', tokens };
     }
-    if (hero.kind === 'collection' && !hero.revoke) {
-      return { kind: 'collection', name: hero.name };
+    if (line.kind === 'collection' && !line.revoke) {
+      return { kind: 'collection', name: line.name };
     }
-    if (hero.kind === 'unreadable') {
+    if (line.kind === 'unreadable') {
       return { kind: 'unreadable' };
     }
   }

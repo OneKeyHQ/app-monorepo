@@ -142,29 +142,49 @@ function allowanceSentence(
 ) {
   const isSignature = kind === 'message';
   switch (allowance.kind) {
-    case 'tokens':
-      return allowance.amount
-        ? intl.formatMessage(
-            {
-              id: isSignature
-                ? ETranslations.sign_guard_signature_allows_tokens__desc
-                : ETranslations.sign_guard_transaction_allows_tokens__desc,
-            },
-            {
-              amount: String(
-                numberFormat(allowance.amount, { formatter: 'balance' }),
-              ),
-              symbol: allowance.symbol,
-            },
-          )
-        : intl.formatMessage(
+    case 'tokens': {
+      // Chinese and Japanese list with 、 and run sentences together; the others use commas and spaces.
+      const isCjk = /^(zh|ja)/.test(intl.locale);
+      const sentences: string[] = [];
+      // Every token it lets them spend any amount of, in one sentence; each capped one in its own, with its most.
+      const anyAmount = allowance.tokens.filter((token) => !token.amount);
+      if (anyAmount.length) {
+        sentences.push(
+          intl.formatMessage(
             {
               id: isSignature
                 ? ETranslations.sign_guard_signature_allows_any_amount__desc
                 : ETranslations.sign_guard_transaction_allows_any_amount__desc,
             },
-            { symbol: allowance.symbol },
+            {
+              symbol: anyAmount
+                .map((token) => token.symbol)
+                .join(isCjk ? '、' : ', '),
+            },
+          ),
+        );
+      }
+      for (const token of allowance.tokens) {
+        if (token.amount) {
+          sentences.push(
+            intl.formatMessage(
+              {
+                id: isSignature
+                  ? ETranslations.sign_guard_signature_allows_tokens__desc
+                  : ETranslations.sign_guard_transaction_allows_tokens__desc,
+              },
+              {
+                amount: String(
+                  numberFormat(token.amount, { formatter: 'balance' }),
+                ),
+                symbol: token.symbol,
+              },
+            ),
           );
+        }
+      }
+      return sentences.join(isCjk ? '' : ' ');
+    }
     case 'collection':
       return intl.formatMessage(
         {

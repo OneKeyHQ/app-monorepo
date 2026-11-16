@@ -141,13 +141,13 @@ describe('getSignGuardAllowance', () => {
         kind: 'message',
         pageModel: page([approval({ amountParsed: '1000' })]),
       }),
-    ).toEqual({ kind: 'tokens', symbol: 'USDC', amount: '1000' });
+    ).toEqual({ kind: 'tokens', tokens: [{ symbol: 'USDC', amount: '1000' }] });
     expect(
       getSignGuardAllowance({
         kind: 'transaction',
         pageModel: page([approval({ isInfiniteAmount: true })]),
       }),
-    ).toEqual({ kind: 'tokens', symbol: 'USDC' });
+    ).toEqual({ kind: 'tokens', tokens: [{ symbol: 'USDC' }] });
     expect(
       getSignGuardAllowance({
         kind: 'transaction',
@@ -155,7 +155,7 @@ describe('getSignGuardAllowance', () => {
           approval({ amountParsed: '50', balanceParsed: '50' }),
         ]),
       }),
-    ).toEqual({ kind: 'tokens', symbol: 'USDC', amount: '50' });
+    ).toEqual({ kind: 'tokens', tokens: [{ symbol: 'USDC', amount: '50' }] });
     expect(
       getSignGuardAllowance({
         kind: 'transaction',
@@ -168,6 +168,46 @@ describe('getSignGuardAllowance', () => {
         pageModel: page([{ kind: 'unreadable' }]),
       }),
     ).toEqual({ kind: 'unreadable' });
+  });
+
+  it('names every token a batch hands over, in the order the page leads with them', () => {
+    const token = (
+      symbol: string,
+      fields: { amountParsed?: string; balanceParsed: string; price: number },
+    ) =>
+      ({
+        kind: 'approval',
+        approval: {
+          token: { info: { symbol }, price: fields.price },
+          isInfiniteAmount: fields.amountParsed === undefined,
+          isEditable: false,
+          amountParsed: fields.amountParsed ?? '1e40',
+          balanceParsed: fields.balanceParsed,
+        },
+      }) as unknown as ISignatureConfirmPageModel['hero'][number];
+    expect(
+      getSignGuardAllowance({
+        kind: 'message',
+        pageModel: page([
+          token('USDC', { balanceParsed: '1', price: 1 }),
+          // A Permit for nothing takes the power away, so it isn't named.
+          token('DAI', { amountParsed: '0', balanceParsed: '5', price: 1 }),
+          token('WETH', {
+            amountParsed: '0.5',
+            balanceParsed: '1',
+            price: 3000,
+          }),
+          token('WBTC', { balanceParsed: '0.05', price: 96_000 }),
+        ]),
+      }),
+    ).toEqual({
+      kind: 'tokens',
+      tokens: [
+        { symbol: 'WBTC' },
+        { symbol: 'WETH', amount: '0.5' },
+        { symbol: 'USDC' },
+      ],
+    });
   });
 
   it('leaves a limited approval, a revoke and a send to confirm as usual', () => {
