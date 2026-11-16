@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { useController } from 'react-hook-form';
@@ -404,9 +404,9 @@ const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const FIELD_HEIGHT = 36;
 
 // A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value at the right in the
-// library's own field, so it reads, takes focus and shows an error as every field in the app does. The field in use is
-// ringed (T3.4). What stands in its way, or warns about what it holds, belongs to the field and not to the row: it sits
-// right under the field, in the field's own column, and the field's edge takes its color.
+// library's own field, so it reads, takes focus and shows an error as every field in the app does. What stands in its
+// way, or warns about what it holds, belongs to the field and not to the row: it sits right under the field, in the
+// field's own column, and the field's edge takes its color.
 export function SignatureConfirmFieldRow<T extends FieldValues>({
   control,
   name,
@@ -444,7 +444,6 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
 }) {
   const { field, fieldState } = useController({ control, name, rules });
   const isWide = useIsConfirmWide();
-  const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef<IInputRef | null>(null);
   const errorMessage = fieldState.error?.message;
   // Red only with words saying what the field takes; a field left empty just keeps Save off.
@@ -454,13 +453,8 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   if (fieldWidth) {
     width = fieldWidth;
   }
-  // An error's red is the library's own; a warning's amber and the field in use are this row's.
-  let edgeColor: '$borderCaution' | '$borderActive' | undefined;
-  if (!hasError && alert) {
-    edgeColor = '$borderCaution';
-  } else if (!hasError && isFocused) {
-    edgeColor = '$borderActive';
-  }
+  // An error's red is the library's own; a warning's amber is this row's.
+  const edgeColor = !hasError && alert ? '$borderCaution' : undefined;
   return (
     // A tap anywhere on the row reaches its field, the unit inside it and the words under it included. Not an element of
     // its own for a screen reader: the field already says what it is.
@@ -517,14 +511,8 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
           value={String(field.value ?? '')}
           placeholder={placeholder}
           onChangeText={field.onChange}
-          onFocus={() => {
-            setIsFocused(true);
-            onFocus?.();
-          }}
-          onBlur={() => {
-            setIsFocused(false);
-            field.onBlur();
-          }}
+          onFocus={() => onFocus?.()}
+          onBlur={field.onBlur}
           // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
           onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
           autoFocus={autoFocus}
@@ -538,7 +526,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
           {...(unit ? { pr: '$1' } : null)}
           containerProps={{
             width,
-            // The library's field has no look for focus, or for a warning, of its own.
+            // The library's field has no look for a warning of its own.
             ...(edgeColor ? { borderColor: edgeColor } : null),
           }}
           addOns={unit ? [{ label: unit }] : undefined}
