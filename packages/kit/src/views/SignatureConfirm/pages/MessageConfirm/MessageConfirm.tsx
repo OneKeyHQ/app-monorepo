@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -81,7 +81,10 @@ import {
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { SignatureConfirmRow } from '../../components/SignatureConfirmPage/SignatureConfirmRow';
 import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
-import { SignGuardPush } from '../../components/SignatureConfirmPage/SignGuardPush';
+import {
+  SignGuardPush,
+  useInPlacePageWithHeaderButton,
+} from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
@@ -462,10 +465,13 @@ function MessageConfirm() {
     ),
     [isWide, pageTitle, siteHost, siteState],
   );
-  // Show more's Message › opens the message as it is signed, in place (S7.3).
-  const [isMessageOpen, setIsMessageOpen] = useState(false);
-  const openMessage = useCallback(() => setIsMessageOpen(true), []);
-  const closeMessage = useCallback(() => setIsMessageOpen(false), []);
+  // Show more's Message › opens the message as it is signed, in place (S7.3), its copy in the header a frame ahead.
+  const {
+    isOpen: isMessageOpen,
+    isHeaderButtonShown: isMessageCopyShown,
+    open: openMessage,
+    close: closeMessage,
+  } = useInPlacePageWithHeaderButton();
   const messageTitle = intl.formatMessage({
     id: ETranslations.dapp_connect_message,
   });
@@ -682,7 +688,11 @@ function MessageConfirm() {
       >
         <Page.Header
           title={pageTitle}
-          headerRight={isMessageShown ? renderMessageCopy : undefined}
+          headerRight={
+            isMessageCopyShown && !signGuardDetails.isDetailsOpen
+              ? renderMessageCopy
+              : undefined
+          }
           {...(isNewConfirmLayout && !pageModel
             ? SIGNATURE_CONFIRM_LOADING_HEADER
             : signGuardDetails.headerProps)}

@@ -123,6 +123,7 @@ import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/sig
 import {
   SignGuardNextRequest,
   SignGuardPush,
+  useInPlacePageWithHeaderButton,
 } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
 import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
@@ -807,8 +808,13 @@ function TxConfirm() {
   const openMevInfo = useCallback(() => setIsMevInfoOpen(true), []);
   const closeMevInfo = useCallback(() => setIsMevInfoOpen(false), []);
   const isMevInfoShown = Boolean(isMevInfoOpen && mevProtectionProvider);
-  // Show more's Data › opens the raw data in place (S7.2).
-  const [isDataOpen, setIsDataOpen] = useState(false);
+  // Show more's Data › opens the raw data in place (S7.2), its copy in the header a frame ahead.
+  const {
+    isOpen: isDataOpen,
+    isHeaderButtonShown: isDataCopyShown,
+    open: openData,
+    close: closeData,
+  } = useInPlacePageWithHeaderButton();
   // Read ahead of Data ›, so the data page pushes in whole rather than as a skeleton that grows once read.
   const txDataGroup = useTxDataGroups({
     accountId,
@@ -817,8 +823,6 @@ function TxConfirm() {
   });
   // What the data page shows, for the copy in the page's header.
   const [shownTxData, setShownTxData] = useState<string>();
-  const openData = useCallback(() => setIsDataOpen(true), []);
-  const closeData = useCallback(() => setIsDataOpen(false), []);
   // The next request in a row starts on itself, with nothing opened in its place.
   const [inPlaceTxUuid, setInPlaceTxUuid] = useState(currentTxUuid);
   if (currentTxUuid !== inPlaceTxUuid) {
@@ -829,7 +833,7 @@ function TxConfirm() {
       setIsApprovalChoicesOpen(false);
       setIsApprovalCustomOpen(false);
       setIsMevInfoOpen(false);
-      setIsDataOpen(false);
+      closeData();
     }
   }
   const dataTitle = intl.formatMessage({ id: ETranslations.transaction_data });
@@ -1283,7 +1287,7 @@ function TxConfirm() {
 
   // The data page's copy sits in the header, across from its ‹, as a message's does.
   const { copyText } = useClipboard();
-  const isDataShown = isDataOpen && !signGuardDetails.isDetailsOpen;
+  const isDataCopyInHeader = isDataCopyShown && !signGuardDetails.isDetailsOpen;
   const renderDataCopy = useCallback(
     () => (
       <HeaderIconButton
@@ -1303,7 +1307,7 @@ function TxConfirm() {
 
   // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5), and one by one puts Skip there.
   let headerRight: typeof renderHeaderRight | undefined;
-  if (isDataShown) {
+  if (isDataCopyInHeader) {
     headerRight = renderDataCopy;
   } else if (isQueueSkipShown) {
     headerRight = renderQueueSkip;

@@ -509,6 +509,22 @@ type IPushFooterState<TPage> = {
 // room at once and fades where it stood, and a button that comes with the new page holds its room unseen until the sheet
 // fits it, then rises in. Meanwhile the footer is clear (isClear), so the sheet growing under it shows the page rather
 // than covering it with a band.
+// Opens a page in place whose header gains a button (its copy), the button a frame ahead of the page. On iOS a header
+// button added while the sheet eases to the page's height makes the sheet drop the easing and jump there.
+export function useInPlacePageWithHeaderButton() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [isHeaderButtonShown, setIsHeaderButtonShown] = useState(false);
+  const open = useCallback(() => {
+    setIsHeaderButtonShown(true);
+    requestAnimationFrame(() => setIsOpen(true));
+  }, []);
+  const close = useCallback(() => {
+    setIsOpen(false);
+    setIsHeaderButtonShown(false);
+  }, []);
+  return { isOpen, isHeaderButtonShown, open, close };
+}
+
 export function useSignGuardPushFooter<TPage>({
   page,
   isWide,
