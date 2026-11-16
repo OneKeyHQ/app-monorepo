@@ -20,6 +20,7 @@ import type {
   ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
 import type { IToken } from '@onekeyhq/shared/types/token';
+import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 export type ISignatureConfirmPageKind = 'transaction' | 'message';
 
@@ -76,6 +77,11 @@ export type ISignatureConfirmPageHero =
   | { kind: 'text'; value: string }
   | { kind: 'message' }
   | { kind: 'unreadable' };
+
+// The lead as the page draws it: several approvals of an unlimited amount can share one line.
+export type ISignatureConfirmPageLeadLine =
+  | ISignatureConfirmPageHero
+  | { kind: 'approvalGroup'; approvals: IDisplayComponentApprove[] };
 
 export type ISignatureConfirmPageAddressRole =
   | 'recipient'
@@ -736,6 +742,87 @@ export function buildSignatureConfirmPageModel(
     recipients,
     more,
   };
+}
+
+// An approval of an unlimited amount outright, whose line says Unlimited; one that raises an allowance by an unlimited
+// amount says +Unlimited instead.
+export function isUnlimitedApproval(approval: IDisplayComponentApprove) {
+  if (
+    approval.approveType === EApproveType.IncreaseAllowance ||
+    approval.approveType === EApproveType.IncreaseApproval
+  ) {
+    return false;
+  }
+  return (
+    approval.isInfiniteAmount ||
+    !new BigNumber(approval.amountParsed).isFinite()
+  );
+}
+
+// What an approval puts at stake: what the wallet holds of the token, up to the amount it allows, at the token's price.
+// Unknown without a balance or a price.
+function getApprovalValueAtRisk(approval: IDisplayComponentApprove) {
+  const held = new BigNumber(
+    approval.balanceParsed ?? approval.token.balanceParsed ?? Number.NaN,
+  );
+  const allowed = isUnlimitedApproval(approval)
+    ? held
+    : BigNumber.min(approval.amountParsed, held);
+  const value = allowed.times(approval.token.price ?? Number.NaN);
+  return value.isFinite() ? value : undefined;
+}
+
+const APPROVAL_GROUP_MIN = 3;
+
+// Several approvals in one request lead with what they put at stake, so their order isn't the site's to pick: the most
+// of the wallet's value first, those without a balance or a price last, ties as asked. Three or more that all allow an
+// unlimited amount say Unlimited once over their tokens. Approvals whose amount can be changed keep their order and
+// lines, since a tap on one edits it.
+export function getLeadLines(
+  hero: ISignatureConfirmPageHero[],
+): ISignatureConfirmPageLeadLine[] {
+  const approvals = hero.flatMap((line) =>
+    line.kind === 'approval' ? [line.approval] : [],
+  );
+  if (
+    approvals.length < 2 ||
+    approvals.some((approval) => approval.isEditable)
+  ) {
+    return hero;
+  }
+  const ranked = approvals
+    .map((approval, index) => ({
+      approval,
+      index,
+      value: getApprovalValueAtRisk(approval),
+    }))
+    .toSorted((a, b) => {
+      if (a.value && b.value && !a.value.isEqualTo(b.value)) {
+        return a.value.isGreaterThan(b.value) ? -1 : 1;
+      }
+      if (Boolean(a.value) !== Boolean(b.value)) {
+        return a.value ? -1 : 1;
+      }
+      return a.index - b.index;
+    })
+    .map(({ approval }) => approval);
+  const isGroup =
+    ranked.length >= APPROVAL_GROUP_MIN && ranked.every(isUnlimitedApproval);
+  const lines: ISignatureConfirmPageLeadLine[] = [];
+  let next = 0;
+  for (const line of hero) {
+    if (line.kind !== 'approval') {
+      lines.push(line);
+    } else {
+      if (!isGroup) {
+        lines.push({ kind: 'approval', approval: ranked[next] });
+      } else if (next === 0) {
+        lines.push({ kind: 'approvalGroup', approvals: ranked });
+      }
+      next += 1;
+    }
+  }
+  return lines;
 }
 
 // What the wallet send's form knew of a token it sends: none for an NFT, or a send that doesn't name its token.

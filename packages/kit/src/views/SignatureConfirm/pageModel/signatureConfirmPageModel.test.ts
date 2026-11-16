@@ -5,14 +5,17 @@ import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 import type {
   EParseTxComponentRole,
   IDisplayComponent,
+  IDisplayComponentApprove,
   ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
+import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import {
   buildReplaceTxPageModel,
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
   findAddressTags,
+  getLeadLines,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -20,6 +23,7 @@ import type {
   ISignatureConfirmPageAsset,
   ISignatureConfirmPageHero,
   ISignatureConfirmPageInput,
+  ISignatureConfirmPageLeadLine,
   ISignatureConfirmPageModel,
   ISignatureConfirmPageRow,
   ISignatureConfirmPageTag,
@@ -1005,5 +1009,134 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(message('text')).toBe('signMessage');
     expect(message('typedData')).toBe('signMessage');
     expect(message('hex')).toBe('signatureRequest');
+  });
+});
+
+describe('getLeadLines', () => {
+  const UNLIMITED = '1461501637330902918203684832716283019655932.542975';
+  const approval = (
+    symbol: string,
+    {
+      amount,
+      balance,
+      price,
+      isEditable = false,
+      approveType,
+    }: {
+      amount?: string;
+      balance?: string;
+      price?: number;
+      isEditable?: boolean;
+      approveType?: EApproveType;
+    } = {},
+  ): ISignatureConfirmPageHero => ({
+    kind: 'approval',
+    approval: {
+      type: EParseTxComponentType.Approve,
+      label: 'Asset',
+      token: {
+        info: {
+          symbol,
+          name: symbol,
+          address: `0x${symbol}`,
+          decimals: 18,
+          isNative: false,
+        },
+        balance: '',
+        balanceParsed: '',
+        fiatValue: '',
+        price: price ?? Number.NaN,
+      },
+      amountParsed: amount ?? UNLIMITED,
+      balanceParsed: balance,
+      isEditable,
+      isInfiniteAmount: amount === undefined,
+      networkId: 'evm--42161',
+      showNetwork: false,
+      approveType,
+    } satisfies IDisplayComponentApprove,
+  });
+  const read = (lines: ISignatureConfirmPageLeadLine[]) =>
+    lines.map((line) => {
+      if (line.kind === 'approvalGroup') {
+        return `unlimited: ${line.approvals
+          .map((item) => item.token.info.symbol)
+          .join(', ')}`;
+      }
+      return line.kind === 'approval'
+        ? `${line.approval.token.info.symbol} ${line.approval.amountParsed === UNLIMITED ? 'unlimited' : line.approval.amountParsed}`
+        : line.kind;
+    });
+  const batch = (capped?: string) => [
+    approval('USDC', { balance: '1240', price: 1 }),
+    approval('USDT', { balance: '300', price: 1 }),
+    approval('DAI', { balance: '0', price: 1 }),
+    approval('WETH', { amount: capped, balance: '0.8', price: 3400 }),
+    approval('WBTC', { balance: '0.05', price: 96_000 }),
+  ];
+
+  it('says Unlimited once over three or more, the most of the wallet’s value first', () => {
+    expect(read(getLeadLines(batch()))).toEqual([
+      'unlimited: WBTC, WETH, USDC, USDT, DAI',
+    ]);
+  });
+
+  it('keeps a line each when an amount is capped, each worth what it allows', () => {
+    // WETH allows 0.5 of the 0.8 held: 1,700 at stake, under WBTC and over USDC.
+    expect(read(getLeadLines(batch('0.5')))).toEqual([
+      'WBTC unlimited',
+      'WETH 0.5',
+      'USDC unlimited',
+      'USDT unlimited',
+      'DAI unlimited',
+    ]);
+  });
+
+  it('puts approvals without a balance or a price last, in the order asked', () => {
+    expect(
+      read(
+        getLeadLines([
+          approval('NOPRICE', { balance: '5' }),
+          approval('USDC', { balance: '2', price: 1 }),
+          approval('NOBALANCE', { price: 3 }),
+        ]),
+      ),
+    ).toEqual(['unlimited: USDC, NOPRICE, NOBALANCE']);
+  });
+
+  it('keeps two approvals as lines, in value order', () => {
+    expect(
+      read(
+        getLeadLines([
+          approval('USDT', { balance: '1', price: 1 }),
+          approval('USDC', { balance: '2', price: 1 }),
+        ]),
+      ),
+    ).toEqual(['USDC unlimited', 'USDT unlimited']);
+  });
+
+  it('leaves approvals that can be edited as asked', () => {
+    const editable = batch().map((line) =>
+      line.kind === 'approval'
+        ? { ...line, approval: { ...line.approval, isEditable: true } }
+        : line,
+    );
+    expect(getLeadLines(editable)).toBe(editable);
+  });
+
+  it('keeps an allowance raised by an unlimited amount on its own line', () => {
+    expect(
+      read(
+        getLeadLines([
+          approval('USDC', { balance: '3', price: 1 }),
+          approval('USDT', {
+            balance: '2',
+            price: 1,
+            approveType: EApproveType.IncreaseAllowance,
+          }),
+          approval('DAI', { balance: '1', price: 1 }),
+        ]),
+      ),
+    ).toEqual(['USDC unlimited', 'USDT unlimited', 'DAI unlimited']);
   });
 });

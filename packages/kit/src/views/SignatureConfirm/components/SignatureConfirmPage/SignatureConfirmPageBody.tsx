@@ -19,6 +19,7 @@ import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
+import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import {
   useConfirmSheetFold,
@@ -51,8 +52,8 @@ import type {
 } from '../../pageModel/signatureConfirmMessage';
 import type {
   ISignatureConfirmPageAsset,
-  ISignatureConfirmPageHero,
   ISignatureConfirmPageKind,
+  ISignatureConfirmPageLeadLine,
   ISignatureConfirmPageModel,
   ISignatureConfirmPageRow,
   ISignatureConfirmPageTag,
@@ -289,7 +290,7 @@ export function SignatureConfirmMessage({
   );
 }
 
-const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageHero['kind']>([
+const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageLeadLine['kind']>([
   'asset',
   'orderSide',
   'approval',
@@ -362,7 +363,10 @@ function SignatureConfirmPageBody(props: IProps) {
   }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
-    () => model?.hero.filter((line) => line.kind !== 'unreadable') ?? [],
+    () =>
+      getLeadLines(model?.hero ?? []).filter(
+        (line) => line.kind !== 'unreadable',
+      ),
     [model?.hero],
   );
   const amountCount = heroLines.filter((line) =>
@@ -436,7 +440,7 @@ function SignatureConfirmPageBody(props: IProps) {
     );
   };
 
-  const renderHero = (line: ISignatureConfirmPageHero, index: number) => {
+  const renderHero = (line: ISignatureConfirmPageLeadLine, index: number) => {
     switch (line.kind) {
       case 'asset':
         return renderAsset(line.asset, index);
@@ -470,6 +474,44 @@ function SignatureConfirmPageBody(props: IProps) {
             isHero
             onEdit={onEditApproval}
           />
+        );
+      case 'approvalGroup':
+        // Unlimited once, then every token whole, so none is cut or tucked away.
+        return (
+          <YStack key={index} gap="$3">
+            <XStack alignItems="baseline" flexWrap="wrap" columnGap="$2">
+              <SizableText size="$heading3xl">
+                {intl.formatMessage({
+                  id: ETranslations.swap_page_provider_approve_amount_un_limit,
+                })}
+              </SizableText>
+              <SizableText size="$bodyLg" color="$textSubdued">
+                {intl.formatMessage(
+                  { id: ETranslations.dust_sweep_token_count__desc },
+                  { count: line.approvals.length },
+                )}
+              </SizableText>
+            </XStack>
+            <XStack flexWrap="wrap" rowGap="$2.5" columnGap="$4">
+              {line.approvals.map((approval, approvalIndex) => (
+                <XStack
+                  key={approvalIndex}
+                  gap="$1.5"
+                  alignItems="center"
+                  maxWidth="100%"
+                >
+                  <Token
+                    size="sm"
+                    tokenImageUri={approval.token.info.logoURI}
+                    networkId={networkId}
+                  />
+                  <SizableText size="$bodyLgMedium" flexShrink={1}>
+                    {approval.token.info.symbol}
+                  </SizableText>
+                </XStack>
+              ))}
+            </XStack>
+          </YStack>
         );
       case 'approvalNft':
         return renderAsset(line.asset, index);
