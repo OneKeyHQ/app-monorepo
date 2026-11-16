@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import {
   Badge,
@@ -12,12 +13,16 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useTheme,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import {
+  EParseTxComponentType,
+  ETransferDirection,
+} from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
@@ -103,6 +108,53 @@ const OPERATION_WORDS = new Map<string, ETranslations>([
   ['CALL', ETranslations.tx_confirm_operation_call__title],
   ['DELEGATECALL', ETranslations.tx_confirm_operation_delegate_call__title],
 ]);
+
+// The theme's greys carry their alpha in the hex (#rrggbbaa), which a gradient's stop drops on iOS and draws black; the
+// stop takes it as its own opacity instead.
+function toGradientStop(color: string) {
+  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
+  if (!hex) {
+    return { stopColor: color };
+  }
+  return {
+    stopColor: `#${hex[1]}`,
+    stopOpacity: hex[2] ? Number.parseInt(hex[2], 16) / 255 : 1,
+  };
+}
+
+// Between what a swap pays and what it gets (T1.1): a short grey arrow under the paid token's icon, lighter where it
+// leaves and darker toward what you get.
+function SwapArrow() {
+  const theme = useTheme();
+  return (
+    <YStack aria-hidden ml="$3.5" width={12} height={24}>
+      <Svg width={12} height={24} viewBox="0 0 12 24">
+        <Defs>
+          {/* A straight line has no width to stretch a gradient over, so it is laid on the arrow's own points. */}
+          <LinearGradient
+            id="swap-arrow"
+            x1="0"
+            y1="6"
+            x2="0"
+            y2="17.5"
+            gradientUnits="userSpaceOnUse"
+          >
+            <Stop offset="0" {...toGradientStop(theme.borderSubdued.val)} />
+            <Stop offset="1" {...toGradientStop(theme.iconSubdued.val)} />
+          </LinearGradient>
+        </Defs>
+        <Path
+          d="M6 6V17.5M3 14.5L6 17.5L9 14.5"
+          fill="none"
+          stroke="url(#swap-arrow)"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </YStack>
+  );
+}
 
 // A title the app has no words for yet keeps the server's.
 export function getSignatureConfirmPageTitle({
@@ -789,11 +841,28 @@ function SignatureConfirmPageBody(props: IProps) {
       </XStack>
     );
   } else if (heroLines.length) {
+    // One going out and one coming in read as one swap, the arrow leading from the first to the second (T1.1, T5.7);
+    // two going out stack as they are (T2.11).
+    const [paid, got] = heroLines;
+    const isSwapPair =
+      heroLines.length === 2 &&
+      paid.kind === 'asset' &&
+      got.kind === 'asset' &&
+      paid.asset.transferDirection === ETransferDirection.Out &&
+      got.asset.transferDirection === ETransferDirection.In;
     hero = (
       <HeroAmountFitContext.Provider value={heroFit}>
-        <YStack gap="$3" pb="$4">
-          {heroLines.map(renderHero)}
-        </YStack>
+        {isSwapPair ? (
+          <YStack pb="$4">
+            {renderHero(paid, 0)}
+            <SwapArrow />
+            {renderHero(got, 1)}
+          </YStack>
+        ) : (
+          <YStack gap="$3" pb="$4">
+            {heroLines.map(renderHero)}
+          </YStack>
+        )}
       </HeroAmountFitContext.Provider>
     );
   } else if (model.hero.some((line) => line.kind === 'unreadable')) {
