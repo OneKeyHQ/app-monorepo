@@ -1361,6 +1361,10 @@ function TxConfirmActions(props: IProps) {
     () => !txFeeInfoInit || !decodedTxsInit || isBuildingDecodedTxs,
     [txFeeInfoInit, decodedTxsInit, isBuildingDecodedTxs],
   );
+  // The fee picked lands a moment after the request has loaded, and is only ever missing before it first does. The
+  // button waits for it too, so the check's Checked never follows a flash of the blocked look.
+  const isWaitingForPickedFee =
+    !sendSelectedFeeInfo && !sendFeeStatus.errMessage;
 
   // Reasons the request can't be sent other than the check itself and a risk to accept.
   const isSubmitBlocked = useMemo(() => {
@@ -1686,7 +1690,7 @@ function TxConfirmActions(props: IProps) {
         label={confirmText}
         glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
-        isLoading={isConfirmInitializing}
+        isLoading={isConfirmInitializing || isWaitingForPickedFee}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={Boolean(isSecurityCheckNothingFound)}
         isSending={isGuardSending}
