@@ -157,9 +157,8 @@ function useMevProtectionProvider({
   );
 }
 
-// What MEV protection does and who runs it: the header's badge and the new page's row open the same words, floating by
-// what opened them; on a phone the row opens them in place of the request, under its own title.
-export function MevProtectionInfo({
+// What MEV protection does and who runs it, floating by the old page's header badge.
+function MevProtectionInfo({
   provider,
   isInPlace,
 }: {
@@ -259,6 +258,48 @@ function MevProtectionProviderLogo({
   );
 }
 
+// The new page's words for MEV protection (T2.5): what it does, then who runs it, as one quiet line. The row only shows
+// when the send goes through the protected relay, so nothing here says when it doesn't. On a phone the row opens them in
+// place of the request, under its own title; a wider screen floats them by the row.
+export function TxMevProtectionInfo({
+  provider,
+  isInPlace,
+}: {
+  provider: IMevProtectionProvider;
+  isInPlace?: boolean;
+}) {
+  const intl = useIntl();
+  const { gtMd } = useMedia();
+  const isFloating = gtMd && !isInPlace;
+  const body = (
+    <YStack gap="$5">
+      <SizableText size={isFloating ? '$bodyMd' : '$bodyLg'}>
+        {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
+      </SizableText>
+      <XStack alignItems="center" gap="$2">
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.global_power_by })}
+        </SizableText>
+        <MevProtectionProviderLogo provider={provider} />
+      </XStack>
+    </YStack>
+  );
+  if (isInPlace) {
+    // No room of its own below: the sheet's footer leaves the same room under every page without a button.
+    return <YStack pt="$2">{body}</YStack>;
+  }
+  return (
+    <YStack p="$5" pt={gtMd ? '$5' : '$0'} gap="$2">
+      {gtMd ? (
+        <SizableText size="$headingMd">
+          {intl.formatMessage({ id: ETranslations.mev_protection_label })}
+        </SizableText>
+      ) : null}
+      {body}
+    </YStack>
+  );
+}
+
 // The new page's row (T2.5): MEV protection and who provides it, its ⓘ opening what it is. The header's shield is
 // SignGuard's now.
 export function TxMevProtectionRow({
@@ -317,7 +358,7 @@ export function TxMevProtectionRow({
             // eslint-disable-next-line props-checker/validator -- Popover injects the trigger handlers.
             <XStack {...triggerProps}>{triggerContent}</XStack>
           }
-          renderContent={<MevProtectionInfo provider={provider} />}
+          renderContent={<TxMevProtectionInfo provider={provider} />}
         />
       }
     >

@@ -103,8 +103,8 @@ import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
 import {
-  MevProtectionInfo,
   TxConfirmHeaderRight,
+  TxMevProtectionInfo,
   TxMevProtectionRow,
   getTxConfirmMevProtectionProvider,
 } from '../../components/SignatureConfirmHeader';
@@ -893,7 +893,7 @@ function TxConfirm() {
       );
     }
     if (isMevInfoShown && mevProtectionProvider) {
-      return <MevProtectionInfo provider={mevProtectionProvider} isInPlace />;
+      return <TxMevProtectionInfo provider={mevProtectionProvider} isInPlace />;
     }
     if (isApprovalAmountShown && editedApproval) {
       return (

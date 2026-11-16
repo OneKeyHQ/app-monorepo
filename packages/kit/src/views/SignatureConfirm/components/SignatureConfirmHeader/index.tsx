@@ -1,6 +1,6 @@
 export {
   default as TxConfirmHeaderRight,
   getTxConfirmMevProtectionProvider,
-  MevProtectionInfo,
+  TxMevProtectionInfo,
   TxMevProtectionRow,
 } from './TxConfirmHeaderRight';
