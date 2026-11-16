@@ -1,20 +1,16 @@
-import { useState } from 'react';
-
-import { useIntl } from 'react-intl';
+import { useEffect, useState } from 'react';
 
 import {
   IconButton,
+  SegmentControl,
   SizableText,
   Skeleton,
   XStack,
   YStack,
   useClipboard,
 } from '@onekeyhq/components';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { getSignGuardKeyProps } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { DataViewer } from './DataViewer';
 
@@ -99,87 +95,36 @@ function DataViewerTab(props: IProps) {
   );
 }
 
-// The raw data on the new confirm page, pushed in place of the request (S7.2): its tabs and a copy button over the data,
-// in mono on a card. A single kind of data (a message) has no tabs; with the copy in the page's header instead, the card
-// sits right under the header.
+// The raw data on the new confirm page, pushed in place of the request (S7.2), in mono on a card. Several kinds of data
+// (a transaction's) are picked with a segment control over the card; the page's header holds the copy, across from its
+// ‹, and copies what the card shows.
 function DataViewerPage({
   dataGroup,
-  isCopyInHeader,
+  onShownDataChange,
 }: {
   dataGroup: IProps['dataGroup'];
-  isCopyInHeader?: boolean;
+  onShownDataChange?: (data: string | undefined) => void;
 }) {
-  const intl = useIntl();
-  const { copyText } = useClipboard();
   const items = dataGroup.filter((item) => item.data || item.isLoading);
-  // Kept by name, so a tab that turns up late never moves the one picked.
+  // Kept by name, so a kind that turns up late never moves the one picked.
   const [activeTitle, setActiveTitle] = useState<string>();
   const active = items.find((item) => item.title === activeTitle) ?? items[0];
-  const hasTabs = items.length > 1;
+  const shownData = active?.data;
+  useEffect(() => {
+    onShownDataChange?.(shownData);
+  }, [onShownDataChange, shownData]);
   return (
     <YStack pt="$4" gap="$3" testID={SignatureConfirmTestIDs.DataViewerTab}>
-      {hasTabs || !isCopyInHeader ? (
-        <XStack alignItems="center" justifyContent="space-between">
-          {hasTabs ? (
-            <XStack role="tablist" gap="$4">
-              {items.map((item) => {
-                const isActive = item === active;
-                const pick = () => setActiveTitle(item.title);
-                return (
-                  <YStack
-                    key={item.title}
-                    role="tab"
-                    aria-selected={isActive}
-                    py="$3"
-                    my="$-3"
-                    px="$1"
-                    mx="$-1"
-                    borderRadius="$1"
-                    cursor="pointer"
-                    userSelect="none"
-                    hoverStyle={{ bg: '$bgHover' }}
-                    pressStyle={{ bg: '$bgActive' }}
-                    focusVisibleStyle={{
-                      outlineColor: '$focusRing',
-                      outlineWidth: 2,
-                      outlineStyle: 'solid',
-                      outlineOffset: 0,
-                    }}
-                    {...(platformEnv.isNative
-                      ? undefined
-                      : getSignGuardKeyProps(pick))}
-                    onPress={pick}
-                  >
-                    <SizableText
-                      size={isActive ? '$bodyMdMedium' : '$bodyMd'}
-                      color={isActive ? '$text' : '$textSubdued'}
-                    >
-                      {item.title}
-                    </SizableText>
-                  </YStack>
-                );
-              })}
-            </XStack>
-          ) : (
-            <YStack />
-          )}
-          {isCopyInHeader ? null : (
-            <IconButton
-              testID={SignatureConfirmTestIDs.DataViewerCopy}
-              aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
-              variant="tertiary"
-              icon="Copy3Outline"
-              my="$-2"
-              mr="$-2"
-              disabled={!active?.data}
-              onPress={() => {
-                if (active?.data) {
-                  copyText(active.data);
-                }
-              }}
-            />
-          )}
-        </XStack>
+      {active && items.length > 1 ? (
+        <SegmentControl
+          fullWidth
+          value={active.title}
+          options={items.map((item) => ({
+            label: item.title,
+            value: item.title,
+          }))}
+          onChange={(value) => setActiveTitle(String(value))}
+        />
       ) : null}
       {active ? (
         <YStack

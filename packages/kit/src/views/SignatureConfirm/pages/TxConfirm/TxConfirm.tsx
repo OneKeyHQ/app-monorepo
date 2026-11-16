@@ -5,7 +5,13 @@ import BigNumber from 'bignumber.js';
 import { find } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Button, Page, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  HeaderIconButton,
+  Page,
+  YStack,
+  useClipboard,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
@@ -755,6 +761,8 @@ function TxConfirm() {
   const isMevInfoShown = Boolean(isMevInfoOpen && mevProtectionProvider);
   // Show more's Data › opens the raw data in place (S7.2).
   const [isDataOpen, setIsDataOpen] = useState(false);
+  // What the data page shows, for the copy in the page's header.
+  const [shownTxData, setShownTxData] = useState<string>();
   const openData = useCallback(() => setIsDataOpen(true), []);
   const closeData = useCallback(() => setIsDataOpen(false), []);
   // The next request in a row starts on itself, with nothing opened in its place.
@@ -823,7 +831,13 @@ function TxConfirm() {
       return signGuardDetails.details;
     }
     if (isDataOpen) {
-      return <TxDataPage accountId={accountId} networkId={networkId} />;
+      return (
+        <TxDataPage
+          accountId={accountId}
+          networkId={networkId}
+          onShownDataChange={setShownTxData}
+        />
+      );
     }
     if (isMevInfoShown && mevProtectionProvider) {
       return <MevProtectionInfo provider={mevProtectionProvider} isInPlace />;
@@ -1213,9 +1227,31 @@ function TxConfirm() {
     shouldRenderHeaderRight,
   ]);
 
+  // The data page's copy sits in the header, across from its ‹, as a message's does.
+  const { copyText } = useClipboard();
+  const isDataShown = isDataOpen && !signGuardDetails.isDetailsOpen;
+  const renderDataCopy = useCallback(
+    () => (
+      <HeaderIconButton
+        testID={SignatureConfirmTestIDs.DataViewerCopy}
+        aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
+        icon="Copy3Outline"
+        disabled={!shownTxData}
+        onPress={() => {
+          if (shownTxData) {
+            copyText(shownTxData);
+          }
+        }}
+      />
+    ),
+    [copyText, intl, shownTxData],
+  );
+
   // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5), and one by one puts Skip there.
   let headerRight: typeof renderHeaderRight | undefined;
-  if (isQueueSkipShown) {
+  if (isDataShown) {
+    headerRight = renderDataCopy;
+  } else if (isQueueSkipShown) {
     headerRight = renderQueueSkip;
   } else if (shouldRenderHeaderRight && !isNewLayoutPage) {
     headerRight = renderHeaderRight;

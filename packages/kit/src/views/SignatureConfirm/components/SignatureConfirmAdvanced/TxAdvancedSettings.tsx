@@ -452,10 +452,18 @@ function TxMoreRows({
   );
 }
 
-// The raw data pushed in place of the request (S7.2).
-function TxDataPage(props: IProps) {
+// The raw data pushed in place of the request (S7.2); what it shows goes up to the page's header, whose copy copies it.
+function TxDataPage({
+  onShownDataChange,
+  ...props
+}: IProps & { onShownDataChange?: (data: string | undefined) => void }) {
   const dataGroup = useTxDataGroups(props);
-  return <DataViewerPage dataGroup={dataGroup} />;
+  return (
+    <DataViewerPage
+      dataGroup={dataGroup}
+      onShownDataChange={onShownDataChange}
+    />
+  );
 }
 
 export {

@@ -493,13 +493,11 @@ function MessageConfirm() {
   const inPlaceDetails = useMemo(
     () =>
       signGuardDetails.details ??
-      (isMessageOpen ? (
-        <DataViewerPage dataGroup={messageDataGroup} isCopyInHeader />
-      ) : null),
+      (isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null),
     [isMessageOpen, messageDataGroup, signGuardDetails.details],
   );
   const isMessageShown = isMessageOpen && !signGuardDetails.isDetailsOpen;
-  // A message has no tabs to sit its copy beside, so the page's header holds it, across from its ‹.
+  // The page's header holds the copy, across from its ‹, as it does for a transaction's data.
   const { copyText } = useClipboard();
   const messageText = messageDataGroup[0].data;
   const renderMessageCopy = useCallback(
