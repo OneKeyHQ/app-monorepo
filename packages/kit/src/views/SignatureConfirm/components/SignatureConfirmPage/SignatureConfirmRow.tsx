@@ -342,6 +342,62 @@ export function SignatureConfirmRowNote({
   );
 }
 
+// One of the choices pushed in place of the request (the network fee's speeds, an approval's amount): a card, the picked
+// one ringed. The ring alone says which is picked (the cards already read as one choice among them), and the words keep
+// one weight. Custom is one of the choices too, checked while in use even though it opens its fields; its › sits by its
+// name, so every card's value keeps one right edge.
+export function SignatureConfirmChoice({
+  label,
+  isSelected,
+  isCustom,
+  value,
+  onPress,
+}: {
+  label: string;
+  isSelected: boolean;
+  isCustom?: boolean;
+  value?: ReactNode;
+  onPress: () => void;
+}) {
+  return (
+    <XStack
+      {...getSignatureConfirmPressProps(onPress)}
+      onPress={onPress}
+      // A pressed card darkens like a list cell rather than fading, so its words and ring stay readable.
+      pressStyle={{ bg: '$bgActive' }}
+      role="radio"
+      aria-checked={isSelected}
+      tabIndex={0}
+      userSelect="none"
+      alignItems="center"
+      gap="$3"
+      minHeight={64}
+      px="$4"
+      py="$3"
+      borderRadius="$4"
+      borderCurve="continuous"
+      bg="$bgSubdued"
+      // The ring is always there, clear until picked, so picking never moves what is inside.
+      borderWidth="$0.5"
+      borderColor={isSelected ? '$borderActive' : '$transparent'}
+    >
+      <XStack flex={1} minWidth={0} alignItems="center" gap="$0.5">
+        <SizableText flexShrink={1} numberOfLines={1} size="$bodyLg">
+          {label}
+        </SizableText>
+        {isCustom ? (
+          <Icon
+            name="ChevronRightSmallOutline"
+            size="$5"
+            color="$iconSubdued"
+          />
+        ) : null}
+      </XStack>
+      {value}
+    </XStack>
+  );
+}
+
 const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 // The library's medium field.

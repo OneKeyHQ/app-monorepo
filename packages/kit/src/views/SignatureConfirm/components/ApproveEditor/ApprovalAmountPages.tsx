@@ -14,6 +14,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useTokenApproveAllowance } from '@onekeyhq/kit/src/hooks/useTokenApproveAllowance';
@@ -30,10 +31,12 @@ import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureC
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { getSignatureConfirmPressProps } from '../SignatureConfirmPage/SignatureConfirmRow';
+import { SignatureConfirmChoice } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 // From here on an amount is taken as unlimited, as today's editor takes it.
 const ALLOWANCE_MAX = 10_000_000_000_000;
+
+const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 type IApprovalAmountProps = {
   accountId: string;
@@ -72,12 +75,14 @@ function AllowanceText({
   isUnlimited,
   isIncrease,
   symbol,
+  size = '$bodyMd',
 }: {
   amount: string;
   isUnlimited?: boolean;
   // An increase (increaseAllowance) is written as what it adds, as the request's amount is.
   isIncrease?: boolean;
   symbol: string;
+  size?: ISizableTextProps['size'];
 }) {
   const intl = useIntl();
   if (isIncrease) {
@@ -85,7 +90,7 @@ function AllowanceText({
       id: ETranslations.swap_page_provider_approve_amount_un_limit,
     })} ${symbol}`;
     return (
-      <SizableText size="$bodyMd">
+      <SizableText size={size} fontVariant={TABULAR_NUMS}>
         {`+${
           new BigNumber(amount).isFinite()
             ? formatTokenAmount(amount, symbol)
@@ -96,7 +101,7 @@ function AllowanceText({
   }
   if (isUnlimitedAllowance(amount, isUnlimited)) {
     return (
-      <SizableText size="$bodyMd">
+      <SizableText size={size}>
         {`${intl.formatMessage({
           id: ETranslations.swap_page_provider_approve_amount_un_limit,
         })} ${symbol}`}
@@ -105,9 +110,10 @@ function AllowanceText({
   }
   return (
     <NumberSizeableText
-      size="$bodyMd"
+      size={size}
       formatter="balance"
       formatterOptions={{ tokenSymbol: symbol }}
+      fontVariant={TABULAR_NUMS}
     >
       {amount}
     </NumberSizeableText>
@@ -152,20 +158,9 @@ function useUpdateApprovalAmount({
   );
 }
 
-function ChoiceChevron() {
-  return (
-    <Icon
-      name="ChevronRightSmallOutline"
-      size="$5"
-      color="$iconSubdued"
-      mr="$-1.5"
-    />
-  );
-}
-
-// The approval's amount, pushed in place of the request (T4.1): what the site asked or Custom; a tap on the site's request
-// picks it and goes back, Custom pushes its field over them (T4.2). A swap's own approval offers Unlimited, the swap's
-// amount, or Custom (18.1); an increase reads as what it adds.
+// The approval's amount, pushed in place of the request (T4.1), as cards like the network fee's choices: what the site
+// asked or Custom; a tap on the site's request picks it and goes back, Custom pushes its field over them (T4.2). A swap's
+// own approval offers Unlimited, the swap's amount, or Custom (18.1); an increase reads as what it adds.
 export function ApprovalAmountChoices({
   onClose,
   onOpenCustom,
@@ -182,25 +177,24 @@ export function ApprovalAmountChoices({
     approval.amountParsed,
     approval.isInfiniteAmount,
   );
-  const customValue = (isSelected: boolean) => (
-    <XStack alignItems="center" gap="$3">
-      {isSelected ? (
-        <AllowanceText
-          amount={approval.amountParsed}
-          isUnlimited={approval.isInfiniteAmount}
-          isIncrease={isIncrease}
-          symbol={symbol}
-        />
-      ) : null}
-      <ChoiceChevron />
-    </XStack>
-  );
+  // While a custom amount is in use, Custom shows it.
+  const customValue = (isSelected: boolean) =>
+    isSelected ? (
+      <AllowanceText
+        amount={approval.amountParsed}
+        isUnlimited={approval.isInfiniteAmount}
+        isIncrease={isIncrease}
+        symbol={symbol}
+        size="$bodyLg"
+      />
+    ) : null;
   const unlimitedLabel = intl.formatMessage({
     id: ETranslations.swap_page_provider_approve_amount_un_limit,
   });
   let rows: {
     key: string;
     isSelected: boolean;
+    isCustom?: boolean;
     label: string;
     value?: ReactNode;
     onPress: () => void;
@@ -229,7 +223,7 @@ export function ApprovalAmountChoices({
           id: ETranslations.tx_confirm_approval_this_swap_only__title,
         }),
         value: (
-          <SizableText size="$bodyMd">
+          <SizableText size="$bodyLg" fontVariant={TABULAR_NUMS}>
             {formatTokenAmount(swapNeed, symbol)}
           </SizableText>
         ),
@@ -238,6 +232,7 @@ export function ApprovalAmountChoices({
       {
         key: 'custom',
         isSelected: !isCurrentUnlimited && !isSwapOnly,
+        isCustom: true,
         label: intl.formatMessage({ id: ETranslations.content__custom }),
         value: customValue(!isCurrentUnlimited && !isSwapOnly),
         onPress: onOpenCustom,
@@ -262,6 +257,7 @@ export function ApprovalAmountChoices({
             isUnlimited={originalIsUnlimited}
             isIncrease={isIncrease}
             symbol={symbol}
+            size="$bodyLg"
           />
         ),
         onPress: () => {
@@ -277,6 +273,7 @@ export function ApprovalAmountChoices({
       {
         key: 'custom',
         isSelected: !isSiteRequest,
+        isCustom: true,
         label: intl.formatMessage({ id: ETranslations.content__custom }),
         value: customValue(!isSiteRequest),
         onPress: onOpenCustom,
@@ -289,47 +286,18 @@ export function ApprovalAmountChoices({
       aria-label={intl.formatMessage({
         id: ETranslations.tx_confirm_approval_amount__title,
       })}
-      mt="$-2"
-      mb="$-2"
+      gap="$2"
+      mt="$1"
     >
-      {rows.map((row, index) => (
-        <YStack key={row.key}>
-          {index > 0 ? (
-            <YStack
-              height={StyleSheet.hairlineWidth}
-              ml="$8"
-              bg="$borderSubdued"
-            />
-          ) : null}
-          <XStack
-            {...getSignatureConfirmPressProps(row.onPress)}
-            // Custom is one of the choices too: checked while a custom amount is in use, even though it opens its field.
-            role="radio"
-            aria-checked={row.isSelected}
-            tabIndex={0}
-            alignItems="center"
-            gap="$3"
-            py="$3.5"
-            mx="$-2"
-            px="$2"
-            borderRadius="$2"
-            borderCurve="continuous"
-          >
-            <YStack width="$5">
-              {row.isSelected ? (
-                <Icon name="CheckLargeOutline" size="$5" color="$icon" />
-              ) : null}
-            </YStack>
-            <SizableText
-              flex={1}
-              minWidth={0}
-              size={row.isSelected ? '$bodyLgMedium' : '$bodyLg'}
-            >
-              {row.label}
-            </SizableText>
-            {row.value}
-          </XStack>
-        </YStack>
+      {rows.map((row) => (
+        <SignatureConfirmChoice
+          key={row.key}
+          label={row.label}
+          isSelected={row.isSelected}
+          isCustom={row.isCustom}
+          value={row.value}
+          onPress={row.onPress}
+        />
       ))}
     </YStack>
   );

@@ -4,7 +4,6 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Icon,
   NumberSizeableText,
   SizableText,
   XStack,
@@ -15,8 +14,8 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  SignatureConfirmChoice,
   SignatureConfirmRowNote,
-  getSignatureConfirmPressProps,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
@@ -151,51 +150,22 @@ export function TxFeeChoices({
             onClose();
           };
           return (
-            <XStack
+            <SignatureConfirmChoice
               key={choice.key}
-              {...getSignatureConfirmPressProps(pick)}
+              label={choice.label}
+              isSelected={choice.isSelected}
+              isCustom={choice.isCustom}
               onPress={pick}
-              // A pressed card darkens like a list cell rather than fading, so its words and ring stay readable.
-              pressStyle={{ bg: '$bgActive' }}
-              // Custom is one of the choices too: checked while a custom fee is in use, even though it opens its fields.
-              role="radio"
-              aria-checked={choice.isSelected}
-              tabIndex={0}
-              userSelect="none"
-              alignItems="center"
-              gap="$3"
-              minHeight={64}
-              px="$4"
-              py="$3"
-              borderRadius="$4"
-              borderCurve="continuous"
-              bg="$bgSubdued"
-              // The ring is always there, clear until picked, so picking never moves what is inside.
-              borderWidth="$0.5"
-              borderColor={choice.isSelected ? '$borderActive' : '$transparent'}
-            >
-              {/* The ring alone says which is picked (the cards already read as one choice among them), and the words
-                keep one weight. Custom's › sits by its name, so every card's cost keeps one right edge. */}
-              <XStack flex={1} minWidth={0} alignItems="center" gap="$0.5">
-                <SizableText flexShrink={1} numberOfLines={1} size="$bodyLg">
-                  {choice.label}
-                </SizableText>
-                {choice.isCustom ? (
-                  <Icon
-                    name="ChevronRightSmallOutline"
-                    size="$5"
-                    color="$iconSubdued"
+              value={
+                !choice.isCustom || choice.totalFiat !== undefined ? (
+                  <TxFeeChoiceAmounts
+                    native={choice.totalNative}
+                    nativeSymbol={feeChoices.nativeSymbol}
+                    fiat={choice.totalFiat}
                   />
-                ) : null}
-              </XStack>
-              {!choice.isCustom || choice.totalFiat !== undefined ? (
-                <TxFeeChoiceAmounts
-                  native={choice.totalNative}
-                  nativeSymbol={feeChoices.nativeSymbol}
-                  fiat={choice.totalFiat}
-                />
-              ) : null}
-            </XStack>
+                ) : null
+              }
+            />
           );
         })}
       </YStack>
