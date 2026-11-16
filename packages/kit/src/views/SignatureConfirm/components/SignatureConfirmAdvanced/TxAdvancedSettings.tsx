@@ -78,14 +78,18 @@ export const showHexDataFaq = (intl: IntlShape) => {
 };
 
 // The transaction's raw data, as the data viewer's tabs: the transaction with its fee, the decoded ABI, the call's hex.
-export function useTxDataGroups({ accountId, networkId }: IProps) {
+export function useTxDataGroups({
+  accountId,
+  networkId,
+  isEnabled = true,
+}: IProps & { isEnabled?: boolean }) {
   const [unsignedTxs] = useUnsignedTxsAtom();
   const [{ decodedTxs }] = useDecodedTxsAtom();
   const [selectedFee] = useSendSelectedFeeInfoAtom();
 
   const { result: txContent, isLoading: isTxContentLoading } = usePromiseResult(
     async () => {
-      if (!unsignedTxs || unsignedTxs.length === 0) {
+      if (!isEnabled || !unsignedTxs || unsignedTxs.length === 0) {
         return '';
       }
 
@@ -117,7 +121,7 @@ export function useTxDataGroups({ accountId, networkId }: IProps) {
 
       return txString;
     },
-    [unsignedTxs, selectedFee?.feeInfos, accountId, networkId],
+    [isEnabled, unsignedTxs, selectedFee?.feeInfos, accountId, networkId],
     {
       watchLoading: true,
     },
@@ -452,12 +456,16 @@ function TxMoreRows({
   );
 }
 
-// The raw data pushed in place of the request (S7.2); what it shows goes up to the page's header, whose copy copies it.
+// The raw data pushed in place of the request (S7.2), read ahead by the page so it comes in whole: read as it opens, it
+// would push in as a skeleton the sheet fits first and grow once read. What it shows goes up to the page's header, whose
+// copy copies it.
 function TxDataPage({
+  dataGroup,
   onShownDataChange,
-  ...props
-}: IProps & { onShownDataChange?: (data: string | undefined) => void }) {
-  const dataGroup = useTxDataGroups(props);
+}: {
+  dataGroup: ReturnType<typeof useTxDataGroups>;
+  onShownDataChange?: (data: string | undefined) => void;
+}) {
   return (
     <DataViewerPage
       dataGroup={dataGroup}

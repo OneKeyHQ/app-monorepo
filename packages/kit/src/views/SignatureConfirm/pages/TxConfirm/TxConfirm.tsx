@@ -89,6 +89,7 @@ import {
   TxDataPage,
   TxMoreRows,
   TxNonceRow,
+  useTxDataGroups,
   useTxNonceEditable,
 } from '../../components/SignatureConfirmAdvanced';
 import {
@@ -761,6 +762,12 @@ function TxConfirm() {
   const isMevInfoShown = Boolean(isMevInfoOpen && mevProtectionProvider);
   // Show more's Data › opens the raw data in place (S7.2).
   const [isDataOpen, setIsDataOpen] = useState(false);
+  // Read ahead of Data ›, so the data page pushes in whole rather than as a skeleton that grows once read.
+  const txDataGroup = useTxDataGroups({
+    accountId,
+    networkId,
+    isEnabled: isNewLayoutPage,
+  });
   // What the data page shows, for the copy in the page's header.
   const [shownTxData, setShownTxData] = useState<string>();
   const openData = useCallback(() => setIsDataOpen(true), []);
@@ -833,8 +840,7 @@ function TxConfirm() {
     if (isDataOpen) {
       return (
         <TxDataPage
-          accountId={accountId}
-          networkId={networkId}
+          dataGroup={txDataGroup}
           onShownDataChange={setShownTxData}
         />
       );
@@ -906,6 +912,7 @@ function TxConfirm() {
     openFeeCustom,
     signGuardDetails.details,
     swapApprovalNeed,
+    txDataGroup,
   ]);
 
   const handleOnClose = (extra?: { flag?: string }) => {
