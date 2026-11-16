@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { find } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -128,6 +128,13 @@ type IMevProtectionProvider = NonNullable<
   ReturnType<typeof getTxConfirmMevProtectionProvider>
 >;
 
+function useMevProtectionLogoUri(provider: IMevProtectionProvider) {
+  const theme = useThemeName();
+  return theme === 'dark'
+    ? provider.logoURIDark || provider.logoURI
+    : provider.logoURI;
+}
+
 function useMevProtectionProvider({
   decodedTxs,
   unsignedTxs,
@@ -157,11 +164,7 @@ export function MevProtectionInfo({
 }) {
   const intl = useIntl();
   const { gtMd } = useMedia();
-  const theme = useThemeName();
-  const imageUri =
-    theme === 'dark'
-      ? provider.logoURIDark || provider.logoURI
-      : provider.logoURI;
+  const imageUri = useMevProtectionLogoUri(provider);
   const isFloating = gtMd && !isInPlace;
   const body = (
     <YStack gap="$5">
@@ -220,7 +223,40 @@ export function MevProtectionInfo({
   );
 }
 
-// The new page's row (T2.5): MEV protection, on, its ⓘ opening what it is. The header's shield is SignGuard's now.
+const PROVIDER_LOGO_ROW_HEIGHT = 20;
+// Blink's logo shape, kept until the logo loads and gives its own.
+const PROVIDER_LOGO_ROW_RATIO = 2.6;
+
+// The row's value names who protects the send. Protection is always on when the row shows, so a state word there
+// ("Enabled") reads as a switch someone could turn off.
+function MevProtectionProviderLogo({
+  provider,
+}: {
+  provider: IMevProtectionProvider;
+}) {
+  const imageUri = useMevProtectionLogoUri(provider);
+  const [ratio, setRatio] = useState(PROVIDER_LOGO_ROW_RATIO);
+  return (
+    <Image
+      width={PROVIDER_LOGO_ROW_HEIGHT * ratio}
+      height={PROVIDER_LOGO_ROW_HEIGHT}
+      resizeMode="contain"
+      resizeWidth={PROVIDER_LOGO_ROW_HEIGHT * 4}
+      recyclingKey={imageUri}
+      source={{ uri: imageUri }}
+      accessibilityLabel={provider.name}
+      onLoad={({ source }) => {
+        if (source.width > 0 && source.height > 0) {
+          setRatio(source.width / source.height);
+        }
+      }}
+      fallback={<SizableText size="$bodyMd">{provider.name}</SizableText>}
+    />
+  );
+}
+
+// The new page's row (T2.5): MEV protection and who provides it, its ⓘ opening what it is. The header's shield is
+// SignGuard's now.
 export function TxMevProtectionRow({
   provider,
   onOpenInfo,
@@ -253,11 +289,7 @@ export function TxMevProtectionRow({
     my: '$-3' as const,
     py: '$3' as const,
   };
-  const value = (
-    <SizableText size="$bodyMd">
-      {intl.formatMessage({ id: ETranslations.global_enabled })}
-    </SizableText>
-  );
+  const value = <MevProtectionProviderLogo provider={provider} />;
   if (onOpenInfo && !gtMd) {
     return (
       <SignatureConfirmRow
