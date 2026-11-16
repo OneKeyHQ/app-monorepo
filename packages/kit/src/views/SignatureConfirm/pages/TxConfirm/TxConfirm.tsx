@@ -46,6 +46,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateTxExtraFee } from '@onekeyhq/shared/src/utils/feeUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
@@ -499,6 +500,24 @@ function TxConfirm() {
           })),
     [openingPreview, sourceInfo, transferPayload, unsignedTxs],
   );
+  // Show more lists the contract a request calls from the transaction itself, which a site may send in lowercase. It is
+  // shown in the checksum form the server's addresses are given (EVM only), as today's page shows every address.
+  const contractAddress = decodedTxs?.[0]?.to;
+  const { result: contractDisplayAddress } = usePromiseResult(async () => {
+    if (
+      !isNewLayoutPage ||
+      !contractAddress ||
+      !networkUtils.isEvmNetwork({ networkId })
+    ) {
+      return undefined;
+    }
+    const validation =
+      await backgroundApiProxy.serviceValidator.localValidateAddress({
+        networkId,
+        address: contractAddress,
+      });
+    return validation.isValid ? validation.displayAddress : undefined;
+  }, [contractAddress, isNewLayoutPage, networkId]);
   const parsedPageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
@@ -512,13 +531,14 @@ function TxConfirm() {
       networkId,
       accountAddress: decodedTx.signer,
       origin: sourceInfo?.origin,
-      toAddress: decodedTx.to,
+      toAddress: contractDisplayAddress ?? decodedTx.to,
       isNonceEditable,
     });
     return walletSendKnown
       ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
       : model;
   }, [
+    contractDisplayAddress,
     decodedTxs,
     isNewLayoutPage,
     isNonceEditable,
