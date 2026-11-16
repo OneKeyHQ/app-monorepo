@@ -3,7 +3,12 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Page, YStack } from '@onekeyhq/components';
+import {
+  HeaderIconButton,
+  Page,
+  YStack,
+  useClipboard,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -488,8 +493,26 @@ function MessageConfirm() {
   const inPlaceDetails = useMemo(
     () =>
       signGuardDetails.details ??
-      (isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null),
+      (isMessageOpen ? (
+        <DataViewerPage dataGroup={messageDataGroup} isCopyInHeader />
+      ) : null),
     [isMessageOpen, messageDataGroup, signGuardDetails.details],
+  );
+  const isMessageShown = isMessageOpen && !signGuardDetails.isDetailsOpen;
+  // A message has no tabs to sit its copy beside, so the page's header holds it, across from its ‹.
+  const { copyText } = useClipboard();
+  const messageText = messageDataGroup[0].data;
+  const renderMessageCopy = useCallback(
+    () => (
+      <HeaderIconButton
+        testID={SignatureConfirmTestIDs.DataViewerCopy}
+        aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
+        icon="Copy3Outline"
+        disabled={!messageText}
+        onPress={() => copyText(messageText)}
+      />
+    ),
+    [copyText, intl, messageText],
   );
 
   const renderMessageConfirmContent = useCallback(() => {
@@ -661,6 +684,7 @@ function MessageConfirm() {
       >
         <Page.Header
           title={pageTitle}
+          headerRight={isMessageShown ? renderMessageCopy : undefined}
           {...(isNewConfirmLayout && !pageModel
             ? SIGNATURE_CONFIRM_LOADING_HEADER
             : signGuardDetails.headerProps)}
@@ -686,7 +710,7 @@ function MessageConfirm() {
           isWalletNotBackedUp={backupBlock.isNotBackedUp}
           isPageLoading={!pageModel}
           signGuard={signGuardDetails.footer}
-          isInPlacePageOpen={isMessageOpen && !signGuardDetails.isDetailsOpen}
+          isInPlacePageOpen={isMessageShown}
           securityCheckRiskKey={securityCheckModel.riskKey}
           isSignGuardPastLimit={isSignGuardPastLimit}
           sourceInfo={sourceInfo}

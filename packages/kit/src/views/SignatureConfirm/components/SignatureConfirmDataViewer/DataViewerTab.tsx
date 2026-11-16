@@ -100,75 +100,87 @@ function DataViewerTab(props: IProps) {
 }
 
 // The raw data on the new confirm page, pushed in place of the request (S7.2): its tabs and a copy button over the data,
-// in mono on a card. A single kind of data (a message) has no tabs.
-function DataViewerPage({ dataGroup }: { dataGroup: IProps['dataGroup'] }) {
+// in mono on a card. A single kind of data (a message) has no tabs; with the copy in the page's header instead, the card
+// sits right under the header.
+function DataViewerPage({
+  dataGroup,
+  isCopyInHeader,
+}: {
+  dataGroup: IProps['dataGroup'];
+  isCopyInHeader?: boolean;
+}) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const items = dataGroup.filter((item) => item.data || item.isLoading);
   // Kept by name, so a tab that turns up late never moves the one picked.
   const [activeTitle, setActiveTitle] = useState<string>();
   const active = items.find((item) => item.title === activeTitle) ?? items[0];
+  const hasTabs = items.length > 1;
   return (
     <YStack pt="$4" gap="$3" testID={SignatureConfirmTestIDs.DataViewerTab}>
-      <XStack alignItems="center" justifyContent="space-between">
-        {items.length > 1 ? (
-          <XStack role="tablist" gap="$4">
-            {items.map((item) => {
-              const isActive = item === active;
-              const pick = () => setActiveTitle(item.title);
-              return (
-                <YStack
-                  key={item.title}
-                  role="tab"
-                  aria-selected={isActive}
-                  py="$3"
-                  my="$-3"
-                  px="$1"
-                  mx="$-1"
-                  borderRadius="$1"
-                  cursor="pointer"
-                  userSelect="none"
-                  hoverStyle={{ bg: '$bgHover' }}
-                  pressStyle={{ bg: '$bgActive' }}
-                  focusVisibleStyle={{
-                    outlineColor: '$focusRing',
-                    outlineWidth: 2,
-                    outlineStyle: 'solid',
-                    outlineOffset: 0,
-                  }}
-                  {...(platformEnv.isNative
-                    ? undefined
-                    : getSignGuardKeyProps(pick))}
-                  onPress={pick}
-                >
-                  <SizableText
-                    size={isActive ? '$bodyMdMedium' : '$bodyMd'}
-                    color={isActive ? '$text' : '$textSubdued'}
+      {hasTabs || !isCopyInHeader ? (
+        <XStack alignItems="center" justifyContent="space-between">
+          {hasTabs ? (
+            <XStack role="tablist" gap="$4">
+              {items.map((item) => {
+                const isActive = item === active;
+                const pick = () => setActiveTitle(item.title);
+                return (
+                  <YStack
+                    key={item.title}
+                    role="tab"
+                    aria-selected={isActive}
+                    py="$3"
+                    my="$-3"
+                    px="$1"
+                    mx="$-1"
+                    borderRadius="$1"
+                    cursor="pointer"
+                    userSelect="none"
+                    hoverStyle={{ bg: '$bgHover' }}
+                    pressStyle={{ bg: '$bgActive' }}
+                    focusVisibleStyle={{
+                      outlineColor: '$focusRing',
+                      outlineWidth: 2,
+                      outlineStyle: 'solid',
+                      outlineOffset: 0,
+                    }}
+                    {...(platformEnv.isNative
+                      ? undefined
+                      : getSignGuardKeyProps(pick))}
+                    onPress={pick}
                   >
-                    {item.title}
-                  </SizableText>
-                </YStack>
-              );
-            })}
-          </XStack>
-        ) : (
-          <YStack />
-        )}
-        <IconButton
-          testID={SignatureConfirmTestIDs.DataViewerCopy}
-          aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
-          variant="tertiary"
-          icon="Copy3Outline"
-          my="$-2"
-          mr="$-2"
-          disabled={!active?.data}
-          onPress={() => {
-            if (active?.data) {
-              copyText(active.data);
-            }
-          }}
-        />
-      </XStack>
+                    <SizableText
+                      size={isActive ? '$bodyMdMedium' : '$bodyMd'}
+                      color={isActive ? '$text' : '$textSubdued'}
+                    >
+                      {item.title}
+                    </SizableText>
+                  </YStack>
+                );
+              })}
+            </XStack>
+          ) : (
+            <YStack />
+          )}
+          {isCopyInHeader ? null : (
+            <IconButton
+              testID={SignatureConfirmTestIDs.DataViewerCopy}
+              aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
+              variant="tertiary"
+              icon="Copy3Outline"
+              my="$-2"
+              mr="$-2"
+              disabled={!active?.data}
+              onPress={() => {
+                if (active?.data) {
+                  copyText(active.data);
+                }
+              }}
+            />
+          )}
+        </XStack>
+      ) : null}
       {active ? (
         <YStack
           borderRadius="$3"
