@@ -71,6 +71,7 @@ export function GoAheadButton({
   icon,
   holdMs,
   disabled,
+  waitsForStatement,
   startsOnItsOwn,
   reason,
   onHeld,
@@ -79,6 +80,8 @@ export function GoAheadButton({
   icon?: IKeyOfIcons;
   holdMs: number;
   disabled?: boolean;
+  // On a phone, the hold waiting only for the statement shows faded rather than disabled (S2.8).
+  waitsForStatement?: boolean;
   startsOnItsOwn?: boolean;
   // What is gone past, named in the dialog a screen reader goes ahead through.
   reason?: string;
@@ -91,6 +94,7 @@ export function GoAheadButton({
         icon={icon}
         holdMs={holdMs}
         disabled={disabled}
+        waitsForStatement={waitsForStatement}
         reason={reason}
         onHeld={onHeld}
       />
@@ -405,6 +409,7 @@ export function SignGuardFindingFooter({
           tone="critical"
           holdMs={CRITICAL_HOLD_MS}
           disabled={!isStatementTicked || isBlocked}
+          waitsForStatement={!isStatementTicked && !isBlocked}
           startsOnItsOwn
           reason={title}
           onHeld={onConfirm}

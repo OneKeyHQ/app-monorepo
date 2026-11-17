@@ -109,13 +109,12 @@ export function SignGuardDetails({
       ))}
       {finding.kind === 'critical' ? (
         <YStack
-          mt="$2"
+          mt="$5"
           mx="$-3"
-          px="$3"
-          py="$2.5"
           borderRadius="$3"
           bg={isStatementTicked ? '$bgCritical' : '$transparent'}
         >
+          {/* The statement reads as body copy under the checks, and its whole lit ground takes the tap. */}
           <Checkbox
             testID={SignatureConfirmTestIDs.SignGuardStatementCheckbox}
             value={isStatementTicked}
@@ -123,6 +122,10 @@ export function SignGuardDetails({
             label={intl.formatMessage({
               id: ETranslations.wallet_i_understand_risks_and_proceed,
             })}
+            my="$0"
+            containerProps={{ px: '$3', py: '$2.5' }}
+            labelContainerProps={{ pl: '$2.5' }}
+            labelProps={{ variant: '$bodyMd' }}
           />
         </YStack>
       ) : null}

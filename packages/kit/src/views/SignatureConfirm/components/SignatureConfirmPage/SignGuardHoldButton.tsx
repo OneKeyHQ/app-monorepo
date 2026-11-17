@@ -152,6 +152,7 @@ export function SignGuardHoldButton({
   icon,
   holdMs,
   disabled,
+  waitsForStatement,
   reason,
   onHeld,
 }: {
@@ -160,12 +161,16 @@ export function SignGuardHoldButton({
   icon?: IKeyOfIcons;
   holdMs: number;
   disabled?: boolean;
+  // Only the statement in the details is left to tick: the hold keeps its own look, faded, instead of the disabled one.
+  waitsForStatement?: boolean;
   // What is gone past, for the dialog a screen reader goes ahead through.
   reason?: string;
   onHeld: () => void;
 }) {
   const intl = useIntl();
   const look = LOOK[tone];
+  const isFaded = Boolean(disabled && waitsForStatement);
+  const isDisabledLook = Boolean(disabled && !waitsForStatement);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isFull, setIsFull] = useState(false);
   const isOff = useRef(false);
@@ -306,7 +311,8 @@ export function SignGuardHoldButton({
           h="$14"
           borderRadius="$full"
           borderCurve="continuous"
-          bg={disabled ? DISABLED_LOOK.bg : look.bg}
+          bg={isDisabledLook ? DISABLED_LOOK.bg : look.bg}
+          opacity={isFaded ? 0.5 : 1}
           overflow="hidden"
           onLayout={handleLayout}
         >
@@ -321,11 +327,16 @@ export function SignGuardHoldButton({
             borderCurve="continuous"
             borderWidth="$px"
             borderColor={
-              disabled ? DISABLED_LOOK.borderColor : look.borderColor
+              isDisabledLook ? DISABLED_LOOK.borderColor : look.borderColor
             }
             pointerEvents="none"
           />
-          <Words tone={tone} text={text} icon={icon} disabled={disabled} />
+          <Words
+            tone={tone}
+            text={text}
+            icon={icon}
+            disabled={isDisabledLook}
+          />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (
             <Animated.View
