@@ -376,6 +376,10 @@ export function useConfirmSheetScrollProps() {
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
   const viewportRef = useRef<number | undefined>(undefined);
+  // The sheet's height the viewport was laid out in. The sheet takes a new height before its page lays out again; the
+  // page's content changing in between would read the new height against the old viewport, ask for a wrong height and
+  // set the sheet ringing. That layout reports instead.
+  const viewportSheetHeightRef = useRef<number | undefined>(undefined);
   const contentRef = useRef<number | undefined>(undefined);
   // 'first': nothing reported yet; 'holding': the sheet's first page waits for the layout after its first one.
   const stageRef = useRef<'first' | 'holding' | 'settled'>('first');
@@ -399,6 +403,9 @@ export function useConfirmSheetScrollProps() {
         return;
       }
       const sheetHeight = current.heightRef.current;
+      if (viewportSheetHeightRef.current !== sheetHeight) {
+        return;
+      }
       // A page is first laid out before iOS adds its header, so its first view is too tall by the header.
       let chrome = sheetHeight - viewportRef.current;
       if (stageRef.current === 'first') {
@@ -439,6 +446,7 @@ export function useConfirmSheetScrollProps() {
     return {
       onLayout: (event: LayoutChangeEvent) => {
         viewportRef.current = event.nativeEvent.layout.height;
+        viewportSheetHeightRef.current = sheetRef.current?.heightRef.current;
         report();
       },
       onContentSizeChange: (_width: number, height: number) => {
