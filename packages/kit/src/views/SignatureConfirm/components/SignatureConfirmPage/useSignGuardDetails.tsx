@@ -188,12 +188,12 @@ export function useSignGuardDetails({
       ? { ...found, fallbackTitle: warningTitle }
       : found;
   }, [addressRisk, isEnabled, model, warningTitle]);
+  // A site check that didn't answer stays unfinished, from the moment it gives up (S2.15).
   const isIncompleteNow = Boolean(
     isEnabled &&
     !riskFinding &&
     allowance &&
-    isPastCheckLimit &&
-    model.isPending,
+    ((isPastCheckLimit && model.isPending) || model.isSiteUnanswered),
   );
   const [isOpen, setIsOpen] = useState(false);
   // Opened while the check ran, the details stay when it finishes, so its result lands in place.
@@ -215,14 +215,21 @@ export function useSignGuardDetails({
         isSiteUnverified: true,
       };
     }
-    return isIncompleteNow || isIncompleteKept
-      ? { kind: 'incomplete', findings: [], allowance }
-      : undefined;
+    if (!isIncompleteNow && !isIncompleteKept) {
+      return undefined;
+    }
+    return {
+      kind: 'incomplete',
+      findings: [],
+      allowance,
+      ...(model.isSiteUnanswered ? { isSiteUnanswered: true } : {}),
+    };
   }, [
     allowance,
     isEnabled,
     isIncompleteKept,
     isIncompleteNow,
+    model.isSiteUnanswered,
     model.isSiteUnverifiedOnly,
     riskFinding,
   ]);

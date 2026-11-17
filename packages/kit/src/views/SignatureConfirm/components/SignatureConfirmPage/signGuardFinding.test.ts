@@ -79,6 +79,28 @@ describe('getSignGuardFinding', () => {
     expect(result?.kind).toBe('warning');
     expect(result?.lead?.id).toBe('site');
   });
+
+  it('names only what lands whatever the site is when the site check of a request with an allowance did not answer', () => {
+    const alert = finding('parser-alert', 'warning', 'Malicious signatures');
+    expect(
+      getSignGuardFinding({
+        confirmation: 'risk',
+        hasRisk: false,
+        status: 'warning',
+        findings: [alert],
+        isSiteUnanswered: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      getSignGuardFinding({
+        confirmation: 'risk',
+        hasRisk: true,
+        status: 'critical',
+        findings: [alert, finding('address', 'critical', 'Malicious address')],
+        isSiteUnanswered: true,
+      })?.kind,
+    ).toBe('critical');
+  });
 });
 
 describe('getSignGuardButtonTitle', () => {

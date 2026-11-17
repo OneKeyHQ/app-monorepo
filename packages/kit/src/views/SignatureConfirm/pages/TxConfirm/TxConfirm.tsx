@@ -639,6 +639,10 @@ function TxConfirm() {
     unsignedTxs: reactiveUnsignedTxs,
   });
 
+  const signGuardAllowance = useMemo(
+    () => getSignGuardAllowance({ kind: 'transaction', pageModel }),
+    [pageModel],
+  );
   const securityCheckModel = useMemo(
     () =>
       buildSecurityCheckModel({
@@ -652,6 +656,8 @@ function TxConfirm() {
         isTransactionSecurityPending,
         isTransactionSecurityApplicable,
         isPrimeUser,
+        isSiteCheckFailed: isRiskCheckFailed,
+        hasAllowance: Boolean(signGuardAllowance),
         intl,
       }),
     [
@@ -660,8 +666,10 @@ function TxConfirm() {
       intl,
       isBuildingDecodedTxs,
       isPrimeUser,
+      isRiskCheckFailed,
       isTransactionSecurityApplicable,
       isTransactionSecurityPending,
+      signGuardAllowance,
       sourceInfo?.origin,
       transactionSecurityRequestKey,
       transactionSecurityInfo,
@@ -672,10 +680,6 @@ function TxConfirm() {
     isChecking: Boolean(pageModel) && securityCheckModel.isPending,
     requestKey: securityCheckRequestKey,
   });
-  const signGuardAllowance = useMemo(
-    () => getSignGuardAllowance({ kind: 'transaction', pageModel }),
-    [pageModel],
-  );
   // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
   const isSiteCheckIncomplete =
     Boolean(pageModel) &&

@@ -126,6 +126,9 @@ export type ISecurityCheckViewModel = {
   // S2.17: a Permit or an order from a site that isn't verified, where nothing else turned up. What remains is what a
   // verified site would drop, so the page names the site instead of a warning.
   isSiteUnverifiedOnly?: boolean;
+  // S2.15: a request that hands over the power to spend whose site check didn't answer. It stays unfinished, as while the
+  // check runs: only what lands whatever the site is counts as a risk.
+  isSiteUnanswered?: boolean;
 };
 
 type IIntl = Pick<IntlShape, 'formatMessage'>;
@@ -148,6 +151,8 @@ type IBuildSecurityCheckModelParams = {
   isPrimeUser?: boolean;
   // The site check didn't answer (a timeout or an error): its 'unknown' level then says nothing about the site.
   isSiteCheckFailed?: boolean;
+  // The request hands over the power to spend (SignGuard's allowance).
+  hasAllowance?: boolean;
   // The account signing, to tell an order that pays out to it from one that pays someone else.
   accountAddress?: string;
   intl: IIntl;
@@ -1127,15 +1132,30 @@ export function buildSecurityCheckModel(
     confirmation,
     ...causes,
   });
-  // A cause a verified site would drop (a signature's parser alerts, its confirmation flag) hasn't landed while the site
-  // check runs: it could still un-happen, so it neither names itself on SignGuard's button nor counts as a new risk.
+  // A cause a verified site would drop (a signature's parser alerts, its confirmation flag, and a Permit's or an order's
+  // risky sign method, which is the unverified site itself) hasn't landed while the site check runs: it could still
+  // un-happen, so it neither names itself on SignGuard's button nor counts as a new risk. A request that hands over the
+  // power to spend stays so when the site check doesn't answer (S2.15).
+  const isSiteUnanswered = Boolean(
+    params.isSiteCheckFailed && params.hasAllowance,
+  );
   const {
     parserAlerts: _parserAlerts,
     messageConfirmationRequired: _messageConfirmationRequired,
+    isRiskSignMethod,
     ...siteIndependentCauses
   } = causes;
+  const isSiteSignMethod =
+    permitContext.isPermitSignMethod || permitContext.isOrderSignMethod;
   const landedCauses: typeof causes =
-    siteCoverage === 'pending' ? siteIndependentCauses : causes;
+    siteCoverage === 'pending' || isSiteUnanswered
+      ? {
+          ...siteIndependentCauses,
+          ...(isRiskSignMethod && !isSiteSignMethod
+            ? { isRiskSignMethod }
+            : {}),
+        }
+      : causes;
   const hasLandedRisk = Boolean(
     landedCauses.site ||
     landedCauses.prime ||
@@ -1185,5 +1205,6 @@ export function buildSecurityCheckModel(
     isNothingFound,
     showPrimeInvite,
     isSiteUnverifiedOnly,
+    isSiteUnanswered,
   };
 }

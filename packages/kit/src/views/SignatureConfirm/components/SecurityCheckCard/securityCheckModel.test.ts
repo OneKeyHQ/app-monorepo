@@ -1379,6 +1379,63 @@ describe('securityCheckModel', () => {
     expect(verified.riskKey).toBe(pending.riskKey);
   });
 
+  it('keeps a Permit whose site check did not answer as unsettled as while the check runs (S2.15)', () => {
+    const permitDisplay: ISignatureConfirmDisplay = {
+      ...parsedMessage,
+      alerts: [trustedArbitraryParserAlert],
+    };
+    const base = {
+      kind: 'message' as const,
+      requestKey: 'permit-1',
+      origin: 'https://app.example.com',
+      messageDisplay: permitDisplay,
+      unsignedMessage: permitMessage,
+      isConfirmationRequired: true,
+      intl,
+    };
+    const pending = buildSecurityCheckModel({ ...base, hasAllowance: true });
+    // A failed check reads as an unknown site, which makes a Permit's sign method risky.
+    const failed = {
+      ...base,
+      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
+      isRiskSignMethod: true,
+      isSiteCheckFailed: true,
+    };
+
+    const unanswered = buildSecurityCheckModel({
+      ...failed,
+      hasAllowance: true,
+    });
+    expect(unanswered.isSiteUnanswered).toBe(true);
+    expect(unanswered.hasRisk).toBe(false);
+    expect(unanswered.riskKey).toBe(pending.riskKey);
+
+    // Without an allowance, the unknown site counts as it is.
+    const other = buildSecurityCheckModel(failed);
+    expect(other.isSiteUnanswered).toBe(false);
+    expect(other.hasRisk).toBe(true);
+  });
+
+  it('lands what does not hang on the site when the site check of a request with an allowance did not answer', () => {
+    const model = buildSecurityCheckModel({
+      kind: 'message',
+      requestKey: 'permit-1',
+      origin: 'https://app.example.com',
+      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
+      messageDisplay: parsedMessage,
+      unsignedMessage: permitMessage,
+      isRiskSignMethod: true,
+      isSiteCheckFailed: true,
+      hasAllowance: true,
+      transactionSecurityInfo: buildTransactionSecurityResult(
+        EHostSecurityLevel.High,
+      ),
+      intl,
+    });
+    expect(model.isSiteUnanswered).toBe(true);
+    expect(model.hasRisk).toBe(true);
+  });
+
   it('keeps Security-site eth_sign gated by isRiskSignMethod', () => {
     // Intentional strengthening versus the historical Security short-circuit.
     const model = buildSecurityCheckModel({

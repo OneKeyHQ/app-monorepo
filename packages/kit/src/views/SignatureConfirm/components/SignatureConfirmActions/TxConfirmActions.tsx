@@ -1566,9 +1566,12 @@ function TxConfirmActions(props: IProps) {
   const isGuardSending = Boolean(
     sendTxStatus.isSubmitting || isAwaitingSignGuard,
   );
-  // An unfinished check that ends with nothing found, its details still open, confirms as usual from there.
+  // An unfinished check that ends with nothing found, its details still open, confirms as usual from there; one whose site
+  // check didn't answer never ends.
   const isIncompleteDone =
-    signGuard?.finding.kind === 'incomplete' && !isSecurityCheckPending;
+    signGuard?.finding.kind === 'incomplete' &&
+    !signGuard.finding.isSiteUnanswered &&
+    !isSecurityCheckPending;
   const isFindingShown = Boolean(
     signGuard && !isGuardSending && !isIncompleteDone,
   );

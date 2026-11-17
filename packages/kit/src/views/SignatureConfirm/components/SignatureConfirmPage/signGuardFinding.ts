@@ -28,6 +28,8 @@ export type ISignGuardFinding = {
   kind: 'warning' | 'critical' | 'incomplete';
   // S2.17: nothing was found but the site isn't verified; it reads as an unfinished check, named for the site.
   isSiteUnverified?: boolean;
+  // S2.15: the site check didn't answer; the check stays unfinished, as while it runs.
+  isSiteUnanswered?: boolean;
   // The button's name when the finding's own title is too long, for a request the page can name itself (T5.12).
   fallbackTitle?: string;
   // The finding the button names: the worst, in the card's own order.
@@ -133,17 +135,19 @@ export function withAddressRisk(
 }
 
 // Only a request with something to accept has a finding on its button; anything else confirms as usual. A risk names
-// itself as soon as it lands, even while other checks still run: it will not un-happen.
+// itself as soon as it lands, even while other checks still run: it will not un-happen. A site check that didn't answer
+// leaves a request that hands over the power to spend with only what lands whatever the site is (S2.15).
 export function getSignGuardFinding(
   model: Pick<
     ISecurityCheckViewModel,
-    'confirmation' | 'hasRisk' | 'status' | 'findings'
+    'confirmation' | 'hasRisk' | 'status' | 'findings' | 'isSiteUnanswered'
   >,
 ): ISignGuardFinding | undefined {
-  if (
-    model.confirmation !== 'risk' &&
-    !(model.confirmation === 'pending' && model.hasRisk)
-  ) {
+  const hasFinding = model.isSiteUnanswered
+    ? model.hasRisk
+    : model.confirmation === 'risk' ||
+      (model.confirmation === 'pending' && model.hasRisk);
+  if (!hasFinding) {
     return undefined;
   }
   const { allDecisionFindings, visibleFindings } = getCardSecurityFindings(

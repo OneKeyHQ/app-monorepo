@@ -373,6 +373,10 @@ function MessageConfirm() {
     jsonRpc: transactionSecurityJsonRpc,
   });
 
+  const signGuardAllowance = useMemo(
+    () => getSignGuardAllowance({ kind: 'message', pageModel }),
+    [pageModel],
+  );
   const securityCheckModel = useMemo(
     () =>
       buildSecurityCheckModel({
@@ -395,6 +399,7 @@ function MessageConfirm() {
           result && 'accountAddress' in result
             ? result.accountAddress
             : undefined,
+        hasAllowance: Boolean(signGuardAllowance),
         intl,
       }),
     [
@@ -409,6 +414,7 @@ function MessageConfirm() {
       isRiskSignMethod,
       isTransactionSecurityPending,
       parsedMessage,
+      signGuardAllowance,
       sourceInfo?.origin,
       transactionSecurityRequestKey,
       transactionSecurityInfo,
@@ -420,10 +426,6 @@ function MessageConfirm() {
     isChecking: Boolean(pageModel) && securityCheckModel.isPending,
     requestKey: String(sourceInfo?.id ?? ''),
   });
-  const signGuardAllowance = useMemo(
-    () => getSignGuardAllowance({ kind: 'message', pageModel }),
-    [pageModel],
-  );
   // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
   const isSiteCheckIncomplete =
     Boolean(pageModel) &&
