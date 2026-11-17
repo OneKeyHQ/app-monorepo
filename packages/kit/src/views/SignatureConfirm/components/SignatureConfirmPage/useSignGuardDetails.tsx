@@ -419,6 +419,8 @@ export function useSignGuardDetails({
       ) : (
         <SignGuardDetails
           finding={finding}
+          model={model}
+          origin={origin}
           isStatementTicked={isStatementTicked}
           onStatementChange={setIsStatementTicked}
           goAheadSlotRef={platformEnv.isNative ? undefined : setGoAheadSlot}

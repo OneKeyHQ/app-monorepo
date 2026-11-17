@@ -15,7 +15,6 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
-import { DAppRiskyAlertDetail } from '../../../DAppConnection/components/DAppRequestLayout/DAppRiskyAlertDetail';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCheckCard';
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
@@ -47,6 +46,12 @@ function Check({ finding }: { finding: ISecurityCheckFinding }) {
   const dot = DOT[finding.status];
   const isFinding =
     finding.status === 'critical' || finding.status === 'warning';
+  // A site's reason is the server's own sentence; its heading would only repeat the finding's title.
+  const reason =
+    finding.description ||
+    (finding.action?.type === 'site'
+      ? finding.action.urlSecurityInfo.detail?.content
+      : undefined);
   return (
     <XStack gap="$3" py="$4" alignItems="flex-start">
       <YStack pt="$0.5">
@@ -56,47 +61,51 @@ function Check({ finding }: { finding: ISecurityCheckFinding }) {
         <SizableText size={isFinding ? '$bodyLgMedium' : '$bodyLg'}>
           {finding.title}
         </SizableText>
-        {finding.description ? (
+        {reason ? (
           <YStack
             px="$3.5"
             py="$3"
             borderRadius="$3"
             bg={finding.status === 'critical' ? '$bgCritical' : '$bgStrong'}
           >
-            <SizableText size="$bodyMd">{finding.description}</SizableText>
+            <SizableText size="$bodyMd">{reason}</SizableText>
           </YStack>
         ) : null}
         {finding.action?.type === 'transactionSecurity' ? (
           <TransactionSecurityFeatureList result={finding.action.result} />
-        ) : null}
-        {finding.action?.type === 'site' ? (
-          <DAppRiskyAlertDetail
-            urlSecurityInfo={finding.action.urlSecurityInfo}
-          />
         ) : null}
       </YStack>
     </XStack>
   );
 }
 
-// SignGuard's details, shown in place of the request. A malicious finding ends with the statement the hold waits for.
+// SignGuard's details, shown in place of the request: what was found, then the other checks as they stand. A malicious
+// finding ends with the statement the hold waits for.
 export function SignGuardDetails({
   finding,
+  model,
+  origin,
   isStatementTicked,
   onStatementChange,
   goAheadSlotRef,
 }: {
   finding: ISignGuardFinding;
+  model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
+  origin?: string;
   isStatementTicked: boolean;
   onStatementChange: (ticked: boolean) => void;
   // With a mouse and a keyboard, the way ahead follows the statement here instead of sitting over Reject.
   goAheadSlotRef?: (slot: TamaguiElement | null) => void;
 }) {
   const intl = useIntl();
+  const rows = useCheckRows({ model, origin, findings: finding.findings });
   return (
     <YStack>
       {finding.findings.map((item) => (
         <Check key={item.id} finding={item} />
+      ))}
+      {rows.map((row) => (
+        <CheckRow key={row.title} {...row} />
       ))}
       {finding.kind === 'critical' ? (
         <YStack
@@ -229,14 +238,11 @@ function CheckRow({
           }
         : null)}
     >
-      <YStack
-        pt="$0.5"
-        w="$5"
-        h="$5"
-        alignItems="center"
-        justifyContent="center"
-      >
-        {mark}
+      {/* The mark sits 2 below the row's top, like a finding's, centred on the title's first line. */}
+      <YStack pt="$0.5">
+        <YStack w="$5" h="$5" alignItems="center" justifyContent="center">
+          {mark}
+        </YStack>
       </YStack>
       <YStack flex={1} minWidth={0} gap="$3">
         <XStack alignItems="center" gap="$3">
@@ -266,28 +272,29 @@ function CheckRow({
   );
 }
 
-// An unfinished check's details, shown in place of the request: each check as it stands — one still running spins, and
-// its result lands here when it finishes — and, under the first, what the request gives away. Nothing was found, so
-// nothing is amber.
-export function SignGuardIncompleteDetails({
+// Each check as it stands: one still running spins, and its result lands here when it finishes. A check whose finding
+// the details already list is left out.
+function useCheckRows({
   model,
   origin,
-  allowance,
+  findings,
 }: {
   model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
   origin?: string;
-  allowance?: ISignGuardAllowance;
+  findings?: ISecurityCheckFinding[];
 }) {
   const intl = useIntl();
   const openPrime = useOpenPrimeTransactionSecurity();
   const stateOf = (source: 'site' | 'parser' | 'requestScan') =>
     model.coverage.find((item) => item.source === source)?.state;
+  const isFound = (category: ISecurityCheckFinding['category']) =>
+    Boolean(findings?.some((finding) => finding.category === category));
   const spinner = <Spinner size="small" color="$iconSubdued" />;
   const host = hostOf(origin);
   const isSignature = model.kind === 'message';
   const rows: Parameters<typeof CheckRow>[0][] = [];
 
-  const site = stateOf('site');
+  const site = isFound('site') ? undefined : stateOf('site');
   if (site === 'pending') {
     rows.push({
       mark: spinner,
@@ -316,7 +323,7 @@ export function SignGuardIncompleteDetails({
   }
 
   const scan = stateOf('requestScan');
-  const parser = stateOf('parser');
+  const parser = isFound('operation') ? undefined : stateOf('parser');
   if (scan === 'pending') {
     rows.push({
       mark: spinner,
@@ -359,6 +366,22 @@ export function SignGuardIncompleteDetails({
     });
   }
 
+  return rows;
+}
+
+// An unfinished check's details, shown in place of the request: each check as it stands and, under the first, what the
+// request gives away. Nothing was found, so nothing is amber.
+export function SignGuardIncompleteDetails({
+  model,
+  origin,
+  allowance,
+}: {
+  model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
+  origin?: string;
+  allowance?: ISignGuardAllowance;
+}) {
+  const intl = useIntl();
+  const rows = useCheckRows({ model, origin });
   if (allowance && rows.length) {
     rows[0] = {
       ...rows[0],
