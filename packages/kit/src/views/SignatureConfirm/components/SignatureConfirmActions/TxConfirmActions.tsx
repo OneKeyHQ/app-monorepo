@@ -1658,6 +1658,7 @@ function TxConfirmActions(props: IProps) {
           hasLooked={signGuard.hasLooked}
           isStatementTicked={signGuard.isStatementTicked}
           goAheadSlot={signGuard.goAheadSlot}
+          setGoAhead={signGuard.setGoAhead}
           isBlocked={isSubmitBlocked}
           enteredFrom={previousGuardSurface}
           onOpenDetails={signGuard.onOpenDetails}

@@ -34,6 +34,7 @@ import { SignGuardPushTitle } from './SignGuardPush';
 import type {
   ISignGuardAllowance,
   ISignGuardFinding,
+  ISignGuardGoAhead,
 } from './signGuardFinding';
 import type { ISecurityCheckViewModel } from '../SecurityCheckCard/securityCheckModel';
 
@@ -43,6 +44,8 @@ export type ISignGuardFooterState = {
   hasLooked: boolean;
   isStatementTicked: boolean;
   goAheadSlot: TamaguiElement | null;
+  // On a phone, the footer hands the details what their hold under the statement confirms with.
+  setGoAhead?: (goAhead: ISignGuardGoAhead | null) => void;
   onOpenDetails: () => void;
 };
 
@@ -302,6 +305,31 @@ export function useSignGuardDetails({
 
   // With a mouse and a keyboard, the details keep a malicious site's way ahead after the statement.
   const [goAheadSlot, setGoAheadSlot] = useState<TamaguiElement | null>(null);
+  // On a phone too, right under the statement and scrolling with it; the footer keeps only Reject. The request's own
+  // actions say what confirms it and whether anything else blocks it.
+  const goAheadHeldRef = useRef<(() => void) | undefined>(undefined);
+  const [goAhead, setGoAheadState] = useState<Omit<
+    ISignGuardGoAhead,
+    'onHeld'
+  > | null>(null);
+  const setGoAhead = useCallback((next: ISignGuardGoAhead | null) => {
+    goAheadHeldRef.current = next?.onHeld;
+    setGoAheadState((current) => {
+      if (!next) {
+        return null;
+      }
+      return current?.holdMs === next.holdMs &&
+        current.isBlocked === next.isBlocked &&
+        current.reason === next.reason
+        ? current
+        : {
+            holdMs: next.holdMs,
+            isBlocked: next.isBlocked,
+            reason: next.reason,
+          };
+    });
+  }, []);
+  const onGoAheadHeld = useCallback(() => goAheadHeldRef.current?.(), []);
   const footer = useMemo<ISignGuardFooterState | undefined>(
     () =>
       finding
@@ -311,6 +339,7 @@ export function useSignGuardDetails({
             hasLooked,
             isStatementTicked,
             goAheadSlot: isDetailsOpen ? goAheadSlot : null,
+            setGoAhead: platformEnv.isNative ? setGoAhead : undefined,
             onOpenDetails: openDetails,
           }
         : undefined,
@@ -320,6 +349,7 @@ export function useSignGuardDetails({
       hasLooked,
       isStatementTicked,
       goAheadSlot,
+      setGoAhead,
       openDetails,
     ],
   );
@@ -421,6 +451,7 @@ export function useSignGuardDetails({
           finding={finding}
           model={model}
           origin={origin}
+          goAhead={goAhead ? { ...goAhead, onHeld: onGoAheadHeld } : undefined}
           isStatementTicked={isStatementTicked}
           onStatementChange={setIsStatementTicked}
           goAheadSlotRef={platformEnv.isNative ? undefined : setGoAheadSlot}

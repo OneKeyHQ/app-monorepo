@@ -37,6 +37,15 @@ export type ISignGuardFinding = {
   allowance?: ISignGuardAllowance;
 };
 
+// What a phone's hold under the statement takes from the request: how long, whether anything else blocks it, what it
+// goes past and what confirms.
+export type ISignGuardGoAhead = {
+  holdMs: number;
+  isBlocked: boolean;
+  reason: string;
+  onHeld: () => void;
+};
+
 function isWholeBalance(amount?: string, balance?: string) {
   if (!amount || !balance) {
     return false;

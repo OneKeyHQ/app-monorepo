@@ -20,10 +20,12 @@ import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCh
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
 import { getSignatureConfirmPressProps } from './SignatureConfirmRow';
+import { SignGuardHoldButton } from './SignGuardHoldButton';
 
 import type {
   ISignGuardAllowance,
   ISignGuardFinding,
+  ISignGuardGoAhead,
 } from './signGuardFinding';
 import type {
   ISecurityCheckFinding,
@@ -80,11 +82,12 @@ function Check({ finding }: { finding: ISecurityCheckFinding }) {
 }
 
 // SignGuard's details, shown in place of the request: what was found, then the other checks as they stand. A malicious
-// finding ends with the statement the hold waits for.
+// finding ends with the statement and, right under it, the hold it unlocks.
 export function SignGuardDetails({
   finding,
   model,
   origin,
+  goAhead,
   isStatementTicked,
   onStatementChange,
   goAheadSlotRef,
@@ -92,6 +95,8 @@ export function SignGuardDetails({
   finding: ISignGuardFinding;
   model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
   origin?: string;
+  // On a phone, the hold past a malicious site, under the statement.
+  goAhead?: ISignGuardGoAhead;
   isStatementTicked: boolean;
   onStatementChange: (ticked: boolean) => void;
   // With a mouse and a keyboard, the way ahead follows the statement here instead of sitting over Reject.
@@ -108,13 +113,8 @@ export function SignGuardDetails({
         <CheckRow key={row.title} {...row} />
       ))}
       {finding.kind === 'critical' ? (
-        <YStack
-          mt="$5"
-          mx="$-3"
-          borderRadius="$3"
-          bg={isStatementTicked ? '$bgCritical' : '$transparent'}
-        >
-          {/* The statement reads as body copy under the checks, and its whole lit ground takes the tap. */}
+        <YStack mt="$5" mx="$-3">
+          {/* The statement reads as body copy under the checks; its row, padding included, takes the tap. */}
           <Checkbox
             testID={SignatureConfirmTestIDs.SignGuardStatementCheckbox}
             value={isStatementTicked}
@@ -126,6 +126,18 @@ export function SignGuardDetails({
             containerProps={{ px: '$3', py: '$2.5' }}
             labelContainerProps={{ pl: '$2.5' }}
             labelProps={{ variant: '$bodyMd' }}
+          />
+        </YStack>
+      ) : null}
+      {finding.kind === 'critical' && goAhead ? (
+        <YStack mt="$3">
+          <SignGuardHoldButton
+            tone="critical"
+            holdMs={goAhead.holdMs}
+            disabled={!isStatementTicked || goAhead.isBlocked}
+            waitsForStatement={!isStatementTicked && !goAhead.isBlocked}
+            reason={goAhead.reason}
+            onHeld={goAhead.onHeld}
           />
         </YStack>
       ) : null}

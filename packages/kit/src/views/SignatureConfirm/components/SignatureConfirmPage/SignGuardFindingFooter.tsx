@@ -30,7 +30,7 @@ import {
   useSignGuardSurfaceStyle,
 } from './SignGuardWords';
 
-import type { ISignGuardFinding } from './signGuardFinding';
+import type { ISignGuardFinding, ISignGuardGoAhead } from './signGuardFinding';
 import type { ISignGuardSurface } from './SignGuardWords';
 
 // The surface each kind of finding puts on the button.
@@ -311,6 +311,7 @@ export function SignGuardFindingFooter({
   isBlocked,
   enteredFrom = 'waiting',
   goAheadSlot,
+  setGoAhead,
   onOpenDetails,
   onConfirm,
   onReject,
@@ -321,6 +322,8 @@ export function SignGuardFindingFooter({
   isStatementTicked: boolean;
   // With a mouse and a keyboard, where the details keep a malicious site's way ahead.
   goAheadSlot?: TamaguiElement | null;
+  // On a phone, how the details get what their hold under the statement confirms with.
+  setGoAhead?: (goAhead: ISignGuardGoAhead | null) => void;
   // The request can't be sent for another reason (the fee, the balance).
   isBlocked: boolean;
   // The surface of the button the finding takes over: waiting while checking, the action once the button was live.
@@ -337,6 +340,24 @@ export function SignGuardFindingFooter({
       id: ETranslations.dapp_connect_security_checks_risk_review_required__title,
     }),
   );
+  // On a phone, a malicious site's hold sits in its details right under the statement: the footer only hands it what
+  // confirms, and keeps Reject.
+  const isGoAheadInDetails = Boolean(
+    setGoAhead && finding.kind === 'critical' && isDetailsOpen,
+  );
+  useEffect(() => {
+    setGoAhead?.(
+      isGoAheadInDetails
+        ? {
+            holdMs: CRITICAL_HOLD_MS,
+            isBlocked,
+            reason: title,
+            onHeld: onConfirm,
+          }
+        : null,
+    );
+  }, [setGoAhead, isGoAheadInDetails, isBlocked, title, onConfirm]);
+  useEffect(() => () => setGoAhead?.(null), [setGoAhead]);
   // A finding that takes over the button ignores taps for a moment, so a tap meant for what was there never lands on it.
   const [isGuarded, setIsGuarded] = useState(true);
   useEffect(() => {
@@ -416,7 +437,7 @@ export function SignGuardFindingFooter({
         />
       </SignGuardRiseIn>
     );
-    let goAheadInPlace: ReactNode = goAhead;
+    let goAheadInPlace: ReactNode = isGoAheadInDetails ? null : goAhead;
     if (!platformEnv.isNative) {
       goAheadInPlace = goAheadSlot ? (
         <SignGuardGoAheadPortal target={goAheadSlot as unknown as HTMLElement}>
