@@ -306,12 +306,25 @@ export function SignGuardHoldButton({
           h="$14"
           borderRadius="$full"
           borderCurve="continuous"
-          borderWidth="$px"
-          borderColor={disabled ? DISABLED_LOOK.borderColor : look.borderColor}
           bg={disabled ? DISABLED_LOOK.bg : look.bg}
           overflow="hidden"
           onLayout={handleLayout}
         >
+          {/* The ring is its own layer under the fill: a view's border is drawn over its children, out of the fill's reach. */}
+          <YStack
+            position="absolute"
+            top={0}
+            bottom={0}
+            left={0}
+            right={0}
+            borderRadius="$full"
+            borderCurve="continuous"
+            borderWidth="$px"
+            borderColor={
+              disabled ? DISABLED_LOOK.borderColor : look.borderColor
+            }
+            pointerEvents="none"
+          />
           <Words tone={tone} text={text} icon={icon} disabled={disabled} />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (
@@ -326,6 +339,9 @@ export function SignGuardHoldButton({
                   left: 0,
                   right: 0,
                   overflow: 'hidden',
+                  // A capsule like the button, so the fill's front edge is round.
+                  borderRadius: 9999,
+                  borderCurve: 'continuous',
                 },
                 fillStyle,
               ]}
