@@ -9,8 +9,6 @@ import { AccessibilityInfo } from 'react-native';
 import {
   AndroidHaptics,
   Haptics,
-  NavBackButton,
-  NavCloseButton,
   SizableText,
   glassBarItem,
   useBackHandler,
@@ -29,7 +27,7 @@ import {
   getSignGuardButtonTitle,
   getSignGuardFinding,
 } from './signGuardFinding';
-import { SignGuardPushTitle } from './SignGuardPush';
+import { SignGuardHeaderLeftButton, SignGuardPushTitle } from './SignGuardPush';
 
 import type {
   ISignGuardAllowance,
@@ -406,15 +404,13 @@ export function useSignGuardDetails({
     if (!finding && !hasHadFinding) {
       return title ? { headerTitle: title, ...titleAlign } : undefined;
     }
-    const button = isInPlace ? (
-      <NavBackButton
-        aria-label={intl.formatMessage({ id: ETranslations.global_back })}
-        onPress={goBackInPlace}
-      />
-    ) : (
-      <NavCloseButton
-        aria-label={intl.formatMessage({ id: ETranslations.global_close })}
-        onPress={() => navigation.goBack()}
+    const button = (
+      <SignGuardHeaderLeftButton
+        isBack={isInPlace}
+        backLabel={intl.formatMessage({ id: ETranslations.global_back })}
+        closeLabel={intl.formatMessage({ id: ETranslations.global_close })}
+        onBack={goBackInPlace}
+        onClose={() => navigation.goBack()}
       />
     );
     return {

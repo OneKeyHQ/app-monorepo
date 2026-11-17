@@ -19,7 +19,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { YStack } from '@onekeyhq/components';
+import { NavBackButton, NavCloseButton, YStack } from '@onekeyhq/components';
 
 import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
@@ -400,6 +400,99 @@ export function SignGuardPushTitle({
         />
       ))}
     </YStack>
+  );
+}
+
+// The header's left button changes with the page, ✕ on the request and ‹ on a page pushed over it, and the two cross
+// in place as the titles change (S2.11): the one leaving shrinks to 0.9 and fades in 120 ms; the other comes in from 0.9
+// in 200 ms, 100 ms later.
+const HEADER_BUTTON_OUT_MS = 120;
+const HEADER_BUTTON_IN_MS = 200;
+const HEADER_BUTTON_IN_DELAY_MS = 100;
+const HEADER_BUTTON_FROM_SCALE = 0.9;
+const HEADER_BUTTON_OVER: ViewStyle = {
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+};
+
+function HeaderButtonLayer({
+  isShown,
+  isOver,
+  children,
+}: {
+  isShown: boolean;
+  // Lies over the other button, the same size.
+  isOver?: boolean;
+  children: ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  const opacity = useSharedValue(isShown ? 1 : 0);
+  const scale = useSharedValue(isShown ? 1 : HEADER_BUTTON_FROM_SCALE);
+  useEffect(() => {
+    const config = (duration: number) => ({
+      duration: reduceMotion ? SIGN_GUARD_MOTION.reducedMs : duration,
+      easing: SIGN_GUARD_EASE_OUT,
+    });
+    if (isShown) {
+      const delay = reduceMotion ? 0 : HEADER_BUTTON_IN_DELAY_MS;
+      opacity.value = withDelay(
+        delay,
+        withTiming(1, config(HEADER_BUTTON_IN_MS)),
+      );
+      scale.value = withDelay(
+        delay,
+        withTiming(1, config(HEADER_BUTTON_IN_MS)),
+      );
+      return;
+    }
+    opacity.value = withTiming(0, config(HEADER_BUTTON_OUT_MS));
+    scale.value = withTiming(
+      reduceMotion ? 1 : HEADER_BUTTON_FROM_SCALE,
+      config(HEADER_BUTTON_OUT_MS),
+    );
+  }, [isShown, opacity, reduceMotion, scale]);
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: scale.value }],
+  }));
+  return (
+    <Animated.View
+      pointerEvents={isShown ? 'auto' : 'none'}
+      aria-hidden={!isShown}
+      importantForAccessibility={isShown ? 'auto' : 'no-hide-descendants'}
+      style={[isOver ? HEADER_BUTTON_OVER : null, style]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+// One left button for the request and the pages pushed over it, so its icon crosses over instead of being swapped.
+export function SignGuardHeaderLeftButton({
+  isBack,
+  backLabel,
+  closeLabel,
+  onBack,
+  onClose,
+}: {
+  isBack: boolean;
+  backLabel: string;
+  closeLabel: string;
+  onBack: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <View>
+      <HeaderButtonLayer isShown={!isBack}>
+        <NavCloseButton aria-label={closeLabel} onPress={onClose} />
+      </HeaderButtonLayer>
+      <HeaderButtonLayer isShown={isBack} isOver>
+        <NavBackButton aria-label={backLabel} onPress={onBack} />
+      </HeaderButtonLayer>
+    </View>
   );
 }
 
