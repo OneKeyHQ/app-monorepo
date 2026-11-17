@@ -138,6 +138,7 @@ import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityC
 import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
+  getAddressRiskEvidence,
   getWalletSendPreview,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
@@ -871,8 +872,13 @@ function TxConfirm() {
       : { title: feeChoicesTitle, onBack: closeFeeChoices };
     inPlacePage = isFeeCustomOpen ? 'feeCustom' : 'feeChoices';
   }
+  const addressRisk = useMemo(
+    () => getAddressRiskEvidence(shownModel),
+    [shownModel],
+  );
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
+    addressRisk,
     // From the wallet send's preview on, so the header is the same one before and after the request is read; the next
     // request in a row keeps it while it is read.
     isEnabled: Boolean(shownModel) || isNextRequestReading,

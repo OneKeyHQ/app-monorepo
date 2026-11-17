@@ -20,6 +20,8 @@ import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCh
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
 import { getSignatureConfirmPressProps } from './SignatureConfirmRow';
+import { AddressText, SignatureConfirmTags } from './SignatureConfirmValues';
+import { ADDRESS_RISK_FINDING_ID } from './signGuardFinding';
 import { SignGuardHoldButton } from './SignGuardHoldButton';
 
 import type {
@@ -27,6 +29,7 @@ import type {
   ISignGuardFinding,
   ISignGuardGoAhead,
 } from './signGuardFinding';
+import type { ISignatureConfirmAddressRisk } from '../../pageModel/signatureConfirmPageModel';
 import type {
   ISecurityCheckFinding,
   ISecurityCheckViewModel,
@@ -43,8 +46,15 @@ const DOT: Record<
   info: { name: 'InfoCircleSolid', color: '$iconSubdued' },
 };
 
-// One check, titled by its result; a finding's reason follows in a card on its alert surface.
-function Check({ finding }: { finding: ISecurityCheckFinding }) {
+// One check, titled by its result; a finding's reason follows in a card on its alert surface. A flagged address is its
+// own evidence: the card shows the address and its other tags.
+function Check({
+  finding,
+  addressRisk,
+}: {
+  finding: ISecurityCheckFinding;
+  addressRisk?: ISignatureConfirmAddressRisk;
+}) {
   const dot = DOT[finding.status];
   const isFinding =
     finding.status === 'critical' || finding.status === 'warning';
@@ -73,6 +83,16 @@ function Check({ finding }: { finding: ISecurityCheckFinding }) {
             <SizableText size="$bodyMd">{reason}</SizableText>
           </YStack>
         ) : null}
+        {finding.id === ADDRESS_RISK_FINDING_ID && addressRisk ? (
+          <YStack px="$3.5" py="$3" borderRadius="$3" bg="$bgStrong" gap="$2">
+            <AddressText
+              address={addressRisk.address}
+              align="left"
+              size="$bodyLg"
+            />
+            <SignatureConfirmTags tags={addressRisk.tags} align="flex-start" />
+          </YStack>
+        ) : null}
         {finding.action?.type === 'transactionSecurity' ? (
           <TransactionSecurityFeatureList result={finding.action.result} />
         ) : null}
@@ -87,6 +107,7 @@ export function SignGuardDetails({
   finding,
   model,
   origin,
+  addressRisk,
   goAhead,
   isStatementTicked,
   onStatementChange,
@@ -95,6 +116,7 @@ export function SignGuardDetails({
   finding: ISignGuardFinding;
   model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
   origin?: string;
+  addressRisk?: ISignatureConfirmAddressRisk;
   // On a phone, the hold past a malicious site, under the statement.
   goAhead?: ISignGuardGoAhead;
   isStatementTicked: boolean;
@@ -107,7 +129,7 @@ export function SignGuardDetails({
   return (
     <YStack>
       {finding.findings.map((item) => (
-        <Check key={item.id} finding={item} />
+        <Check key={item.id} finding={item} addressRisk={addressRisk} />
       ))}
       {rows.map((row) => (
         <CheckRow key={row.title} {...row} />

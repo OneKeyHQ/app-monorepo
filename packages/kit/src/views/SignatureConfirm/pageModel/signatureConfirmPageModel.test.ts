@@ -15,6 +15,7 @@ import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
   findAddressTags,
+  getAddressRiskEvidence,
   getLeadLines,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
@@ -110,7 +111,12 @@ function assetText(asset: ISignatureConfirmPageAsset) {
 function tagsText(tags: ISignatureConfirmPageTag[]) {
   return tags.length
     ? ` [${tags
-        .map((tag) => (tag.tone === 'risk' ? `${tag.text}!` : tag.text))
+        .map((tag) => {
+          if (tag.tone === 'risk') {
+            return `${tag.text}!`;
+          }
+          return tag.tone === 'caution' ? `${tag.text}?` : tag.text;
+        })
         .join(', ')}]`
     : '';
 }
@@ -780,6 +786,72 @@ describe('buildSignatureConfirmPageModel', () => {
       'from',
       'spender 0x7099… [Initial interact, EOA!]',
     ]);
+  });
+
+  it('marks in amber only the tag the server names as the risk, and leads the details with its address', () => {
+    const tags = [
+      {
+        value: 'Suspicious address',
+        displayType: 'warning' as const,
+        isRiskReason: true,
+      },
+      { value: 'Initial Transfer', displayType: 'warning' as const },
+    ];
+    expect(
+      page([addressComponent(OTHER, { tags })], { parseType: 'send' }).rows,
+    ).toContain('recipient 0x7099… [Suspicious address?, Initial Transfer]');
+    expect(
+      getAddressRiskEvidence(
+        buildSignatureConfirmPageModel({
+          kind: 'transaction',
+          display: {
+            title: 'Send',
+            components: [addressComponent(OTHER, { tags })],
+            alerts: [],
+          },
+          parseType: 'send',
+          networkId: 'evm--1',
+          accountAddress: OWN,
+          toAddress: OTHER,
+          hasTxData: false,
+        }),
+      ),
+    ).toEqual({
+      title: 'Suspicious address',
+      address: OTHER,
+      tags: [{ text: 'Initial Transfer', tone: 'neutral' }],
+    });
+  });
+
+  it('finds no flagged address in warning hints or a malicious tag', () => {
+    expect(
+      getAddressRiskEvidence(
+        buildSignatureConfirmPageModel({
+          kind: 'transaction',
+          display: {
+            title: 'Send',
+            components: [
+              addressComponent(OTHER, {
+                tags: [
+                  { value: 'Initial interact', displayType: 'warning' },
+                  {
+                    value: 'Scam address',
+                    displayType: 'critical',
+                    isRiskReason: true,
+                  },
+                ],
+              }),
+            ],
+            alerts: [],
+          },
+          parseType: 'send',
+          networkId: 'evm--1',
+          accountAddress: OWN,
+          toAddress: OTHER,
+          hasTxData: false,
+        }),
+      ),
+    ).toBeUndefined();
   });
 
   it('keeps an account that comes back later as the other side', () => {

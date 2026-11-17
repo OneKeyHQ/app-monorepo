@@ -72,6 +72,9 @@ export interface IDisplayComponentAddress {
     displayType: IBadgeType;
     icon?: IKeyOfIcons;
     iconURL?: string;
+    // The tag is why the request needs confirmation (a suspicious recipient). Hints such as a first transfer, warnings
+    // too, never carry it, so the page can tell which tag is the risk.
+    isRiskReason?: boolean;
   }[];
   isNavigable?: boolean;
   networkId?: string;

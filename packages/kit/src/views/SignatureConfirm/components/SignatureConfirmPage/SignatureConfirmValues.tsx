@@ -3,18 +3,21 @@ import { useEffect } from 'react';
 import BigNumber from 'bignumber.js';
 
 import {
+  Badge,
   NumberSizeableText,
   SizableText,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
+import type { IBadgeType, ISizableTextProps } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+
+import type { ISignatureConfirmPageTag } from '../../pageModel/signatureConfirmPageModel';
 
 const ADDRESS_LINE_MAX = 22;
 // In a window already open, the value column holds 48 characters: an address reads on one line, and only a longer one
@@ -148,5 +151,38 @@ export function FromValue({
     <SizableText size="$bodyMd" textAlign={isWide ? 'left' : 'right'}>
       {name}
     </SizableText>
+  );
+}
+
+const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
+  risk: 'critical',
+  caution: 'warning',
+  neutral: 'default',
+};
+
+// An address's tags, under it.
+export function SignatureConfirmTags({
+  tags,
+  align = 'flex-end',
+}: {
+  tags: ISignatureConfirmPageTag[];
+  align?: 'flex-start' | 'flex-end';
+}) {
+  const isWide = useIsConfirmWide();
+  if (!tags.length) {
+    return null;
+  }
+  return (
+    <XStack
+      gap="$1"
+      flexWrap="wrap"
+      justifyContent={isWide ? 'flex-start' : align}
+    >
+      {tags.map((tag) => (
+        <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
+          {tag.text}
+        </Badge>
+      ))}
+    </XStack>
   );
 }

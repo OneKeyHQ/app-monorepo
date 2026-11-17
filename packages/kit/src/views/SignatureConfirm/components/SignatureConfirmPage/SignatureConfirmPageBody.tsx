@@ -6,7 +6,6 @@ import { StyleSheet } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import {
-  Badge,
   HeightTransition,
   Icon,
   SizableText,
@@ -25,7 +24,6 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
-import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import {
   useConfirmSheetFold,
   useConfirmSheetReveal,
@@ -49,6 +47,7 @@ import {
   FromValue,
   NativeAmountValue,
   NetworkValue,
+  SignatureConfirmTags,
 } from './SignatureConfirmValues';
 
 import type {
@@ -61,7 +60,6 @@ import type {
   ISignatureConfirmPageLeadLine,
   ISignatureConfirmPageModel,
   ISignatureConfirmPageRow,
-  ISignatureConfirmPageTag,
   ISignatureConfirmPageTimeRole,
   ISignatureConfirmPageTitle,
   ISignatureConfirmPageTitleKey,
@@ -199,35 +197,6 @@ type IProps = {
   // A tap on an approval's amount opens its choices in place (T4.1).
   onEditApproval?: () => void;
 };
-
-function Tags({
-  tags,
-  align = 'flex-end',
-}: {
-  tags: ISignatureConfirmPageTag[];
-  align?: 'flex-start' | 'flex-end';
-}) {
-  const isWide = useIsConfirmWide();
-  if (!tags.length) {
-    return null;
-  }
-  return (
-    <XStack
-      gap="$1"
-      flexWrap="wrap"
-      justifyContent={isWide ? 'flex-start' : align}
-    >
-      {tags.map((tag) => (
-        <Badge
-          key={tag.text}
-          badgeType={tag.tone === 'risk' ? 'critical' : 'default'}
-        >
-          {tag.text}
-        </Badge>
-      ))}
-    </XStack>
-  );
-}
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
 
@@ -677,7 +646,7 @@ function SignatureConfirmPageBody(props: IProps) {
                   </SizableText>
                 </YStack>
               </XStack>
-              <Tags tags={line.tags} align="flex-start" />
+              <SignatureConfirmTags tags={line.tags} align="flex-start" />
             </YStack>
           );
         }
@@ -688,7 +657,7 @@ function SignatureConfirmPageBody(props: IProps) {
               size="$headingXl"
               align="left"
             />
-            <Tags tags={line.tags} align="flex-start" />
+            <SignatureConfirmTags tags={line.tags} align="flex-start" />
           </YStack>
         );
       case 'text':
@@ -767,7 +736,7 @@ function SignatureConfirmPageBody(props: IProps) {
         return (
           <Row key={index} label={addressLabel(row)} alignTop>
             <AddressText address={row.address} />
-            <Tags tags={row.tags} />
+            <SignatureConfirmTags tags={row.tags} />
           </Row>
         );
       case 'time': {
@@ -944,7 +913,10 @@ function SignatureConfirmPageBody(props: IProps) {
             >
               <YStack flexShrink={1} gap="$1">
                 <AddressText address={recipient.address} align="left" />
-                <Tags tags={recipient.tags} align="flex-start" />
+                <SignatureConfirmTags
+                  tags={recipient.tags}
+                  align="flex-start"
+                />
               </YStack>
               {recipient.asset ? (
                 <SizableText size="$bodyMd">

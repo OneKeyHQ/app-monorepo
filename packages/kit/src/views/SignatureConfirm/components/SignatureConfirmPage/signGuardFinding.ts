@@ -101,6 +101,37 @@ export function getSignGuardAllowance({
   return undefined;
 }
 
+export const ADDRESS_RISK_FINDING_ID = 'address-risk';
+// The server's call for a review is what follows from a finding, not one: with the flagged address named, it drops out.
+const REVIEW_REQUIRED_FINDING_IDS = new Set([
+  'tx-confirmation-required',
+  'message-confirmation-required',
+]);
+
+// A warning on a request the server flags for one of its addresses names that address, in the tag's own words, and
+// its details show it; whatever else the server said stays under it.
+export function withAddressRisk(
+  finding: ISignGuardFinding,
+  addressRisk: { title: string },
+): ISignGuardFinding {
+  const lead: ISecurityCheckFinding = {
+    id: ADDRESS_RISK_FINDING_ID,
+    category: 'operation',
+    status: 'warning',
+    title: addressRisk.title,
+  };
+  return {
+    ...finding,
+    lead,
+    findings: [
+      lead,
+      ...finding.findings.filter(
+        (item) => !REVIEW_REQUIRED_FINDING_IDS.has(item.id),
+      ),
+    ],
+  };
+}
+
 // Only a request with something to accept has a finding on its button; anything else confirms as usual. A risk names
 // itself as soon as it lands, even while other checks still run: it will not un-happen.
 export function getSignGuardFinding(

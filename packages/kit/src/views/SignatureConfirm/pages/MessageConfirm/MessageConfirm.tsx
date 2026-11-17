@@ -96,6 +96,7 @@ import {
 } from '../../pageModel/signatureConfirmMessage';
 import {
   buildSignatureConfirmPageModel,
+  getAddressRiskEvidence,
   isSafeTxDelegateCall,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
@@ -475,8 +476,13 @@ function MessageConfirm() {
   const messageTitle = intl.formatMessage({
     id: ETranslations.dapp_connect_message,
   });
+  const addressRisk = useMemo(
+    () => getAddressRiskEvidence(pageModel),
+    [pageModel],
+  );
   const signGuardDetails = useSignGuardDetails({
     model: securityCheckModel,
+    addressRisk,
     warningTitle: isSafeTxDelegateCall(typedData)
       ? intl.formatMessage({
           id: ETranslations.sign_guard_risky_operation__title,

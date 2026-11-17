@@ -1,7 +1,9 @@
 import {
+  ADDRESS_RISK_FINDING_ID,
   getSignGuardAllowance,
   getSignGuardButtonTitle,
   getSignGuardFinding,
+  withAddressRisk,
 } from './signGuardFinding';
 
 import type { ISignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
@@ -272,5 +274,31 @@ describe('getSignGuardButtonTitle with a request-given name', () => {
         'Review required',
       ),
     ).toBe('Unusual call');
+  });
+});
+
+describe('withAddressRisk', () => {
+  it('names the flagged address and drops the bare call for a review', () => {
+    const named = withAddressRisk(
+      {
+        kind: 'warning',
+        lead: finding('tx-confirmation-required', 'warning', 'Review required'),
+        findings: [
+          finding('tx-confirmation-required', 'warning', 'Review required'),
+          finding('parser-alert-0', 'warning', 'Sent to a new address'),
+        ],
+      },
+      { title: 'Suspicious address' },
+    );
+    expect(named.lead).toEqual(
+      finding(ADDRESS_RISK_FINDING_ID, 'warning', 'Suspicious address'),
+    );
+    expect(named.findings.map((item) => item.title)).toEqual([
+      'Suspicious address',
+      'Sent to a new address',
+    ]);
+    expect(getSignGuardButtonTitle(named, 'Review required')).toBe(
+      'Suspicious address',
+    );
   });
 });

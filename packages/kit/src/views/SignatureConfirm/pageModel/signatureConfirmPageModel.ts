@@ -50,9 +50,18 @@ export type ISignatureConfirmPageAsset =
   | IDisplayComponentNFT
   | IDisplayComponentInternalAssets;
 
+// A tag is grey but for what SignGuard found: red for a malicious address, amber for the one the server names as the
+// reason the request needs a look (a suspicious recipient).
 export type ISignatureConfirmPageTag = {
   text: string;
-  tone: 'risk' | 'neutral';
+  tone: 'risk' | 'caution' | 'neutral';
+};
+
+// The address a request is flagged for, as its details show it: its tag's words, the address and its other tags.
+export type ISignatureConfirmAddressRisk = {
+  title: string;
+  address: string;
+  tags: ISignatureConfirmPageTag[];
 };
 
 export type ISignatureConfirmPageHero =
@@ -299,10 +308,39 @@ function toTags(
 ): ISignatureConfirmPageTag[] {
   return (component.tags ?? [])
     .filter((tag) => Boolean(tag.value))
-    .map((tag) => ({
-      text: tag.value,
-      tone: tag.displayType === 'critical' ? 'risk' : 'neutral',
-    }));
+    .map((tag) => {
+      let tone: ISignatureConfirmPageTag['tone'] = 'neutral';
+      if (tag.displayType === 'critical') {
+        tone = 'risk';
+      } else if (tag.isRiskReason) {
+        tone = 'caution';
+      }
+      return { text: tag.value, tone };
+    });
+}
+
+// The first address the request is flagged for, wherever it stands (a row, folded under Show more, or one of a bulk
+// send's recipients). A malicious address keeps its own red.
+export function getAddressRiskEvidence(
+  model: ISignatureConfirmPageModel | undefined,
+): ISignatureConfirmAddressRisk | undefined {
+  const addresses = [
+    ...(model?.rows ?? []).flatMap((row) =>
+      row.kind === 'address' ? [row] : [],
+    ),
+    ...(model?.recipients ?? []),
+  ];
+  for (const item of addresses) {
+    const flag = item.tags.find((tag) => tag.tone === 'caution');
+    if (flag) {
+      return {
+        title: flag.text,
+        address: item.address,
+        tags: item.tags.filter((tag) => tag !== flag),
+      };
+    }
+  }
+  return undefined;
 }
 
 // The tags a reading gives one address ("Sent before", a name), for a page that shows the address without the rest of

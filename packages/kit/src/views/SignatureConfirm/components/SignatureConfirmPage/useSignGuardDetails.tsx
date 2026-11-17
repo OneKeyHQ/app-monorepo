@@ -26,6 +26,7 @@ import {
 import {
   getSignGuardButtonTitle,
   getSignGuardFinding,
+  withAddressRisk,
 } from './signGuardFinding';
 import { SignGuardHeaderLeftButton, SignGuardPushTitle } from './SignGuardPush';
 
@@ -34,6 +35,7 @@ import type {
   ISignGuardFinding,
   ISignGuardGoAhead,
 } from './signGuardFinding';
+import type { ISignatureConfirmAddressRisk } from '../../pageModel/signatureConfirmPageModel';
 import type { ISecurityCheckViewModel } from '../SecurityCheckCard/securityCheckModel';
 
 export type ISignGuardFooterState = {
@@ -150,6 +152,7 @@ export function useSignGuardDetails({
   requestKey,
   isWide,
   warningTitle,
+  addressRisk,
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
@@ -169,6 +172,8 @@ export function useSignGuardDetails({
   origin?: string;
   // What the button calls a warning whose own title is too long, when the request says what it is (T5.12).
   warningTitle?: string;
+  // The address the server flags the request for: a warning names it and its details show it.
+  addressRisk?: ISignatureConfirmAddressRisk;
 }) {
   const riskFinding = useMemo(() => {
     // A site that isn't verified, and nothing else: named for the site below, not as a warning (S2.17).
@@ -176,10 +181,13 @@ export function useSignGuardDetails({
       return undefined;
     }
     const found = getSignGuardFinding(model);
+    if (found?.kind === 'warning' && addressRisk) {
+      return withAddressRisk(found, addressRisk);
+    }
     return found?.kind === 'warning' && warningTitle
       ? { ...found, fallbackTitle: warningTitle }
       : found;
-  }, [isEnabled, model, warningTitle]);
+  }, [addressRisk, isEnabled, model, warningTitle]);
   const isIncompleteNow = Boolean(
     isEnabled &&
     !riskFinding &&
@@ -447,6 +455,7 @@ export function useSignGuardDetails({
           finding={finding}
           model={model}
           origin={origin}
+          addressRisk={addressRisk}
           goAhead={goAhead ? { ...goAhead, onHeld: onGoAheadHeld } : undefined}
           isStatementTicked={isStatementTicked}
           onStatementChange={setIsStatementTicked}
