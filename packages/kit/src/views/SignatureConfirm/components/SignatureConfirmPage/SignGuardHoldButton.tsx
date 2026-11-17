@@ -187,7 +187,10 @@ export function SignGuardHoldButton({
   const scaleStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
+  // Out of sight at rest however far it has slid: the frame the fill mounts in can still reckon with the width from before
+  // the button's first layout, which put it over the whole button for a frame.
   const fillStyle = useAnimatedStyle(() => ({
+    opacity: progress.value > 0 ? 1 : 0,
     transform: [{ translateX: (progress.value - 1) * size.width }],
   }));
   // The words on the fill stay put while the fill slides in over them.
@@ -361,6 +364,8 @@ export function SignGuardHoldButton({
                   // A capsule like the button, so the fill's front edge is round.
                   borderRadius: 9999,
                   borderCurve: 'continuous',
+                  // Hidden until its own style says otherwise, should that come a frame late.
+                  opacity: 0,
                 },
                 fillStyle,
               ]}
