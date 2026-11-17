@@ -149,7 +149,8 @@ export function LookButton({
 }: {
   title: string;
   look?: keyof typeof LOOK_BUTTON;
-  // In place of the look's shield, when what is looked at is not SignGuard's (an unusually high fee).
+  // In place of the look's shield: a site that isn't verified (S2.17), or what is looked at is not SignGuard's (an
+  // unusually high fee).
   icon?: IKeyOfIcons;
   enteredFrom: ISignGuardSurface;
   isGuarded: boolean;
@@ -394,6 +395,10 @@ export function SignGuardFindingFooter({
       ? ETranslations.sign_guard_unverified_site__title
       : ETranslations.sign_guard_check_incomplete__title,
   });
+  // The check is done on a site that isn't verified: its shield asks nothing (S2.17).
+  const incompleteIcon: IKeyOfIcons | undefined = finding.isSiteUnverified
+    ? 'ShieldOutline'
+    : undefined;
   // The look button gives way to the hold as the details open: its words roll out before the hold's roll in (S2.11).
   // What was on screen is the last committed, as with the surface a button takes over.
   const isLookShown =
@@ -426,7 +431,11 @@ export function SignGuardFindingFooter({
           disabled={isBlocked}
           rollFrom={
             wasLookShown
-              ? getLookWords({ title: incompleteTitle, look: 'neutral' })
+              ? getLookWords({
+                  title: incompleteTitle,
+                  look: 'neutral',
+                  icon: incompleteIcon,
+                })
               : undefined
           }
           reason={incompleteTitle}
@@ -436,6 +445,7 @@ export function SignGuardFindingFooter({
         <LookButton
           title={incompleteTitle}
           look="neutral"
+          icon={incompleteIcon}
           enteredFrom={enteredFrom}
           isGuarded={isGuarded}
           onPress={onOpenDetails}
