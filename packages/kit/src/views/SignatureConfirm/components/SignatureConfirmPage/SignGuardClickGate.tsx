@@ -29,6 +29,7 @@ import {
   SignGuardWords,
 } from './SignGuardWords';
 
+import type { ISignGuardWords } from './SignGuardWords';
 import type { ViewStyle } from 'react-native';
 
 type ITone = 'caution' | 'critical' | 'neutral';
@@ -105,6 +106,7 @@ export function SignGuardClickGate({
   holdMs,
   disabled,
   startsOnItsOwn,
+  rollFrom,
   onHeld,
 }: {
   tone: ITone;
@@ -114,6 +116,8 @@ export function SignGuardClickGate({
   // Not available yet, yet still reached with Tab.
   disabled?: boolean;
   startsOnItsOwn?: boolean;
+  // The words of the button this gate takes the place of, rolled out before its own roll in.
+  rollFrom?: ISignGuardWords;
   onHeld: () => void;
 }) {
   const intl = useIntl();
@@ -230,6 +234,7 @@ export function SignGuardClickGate({
         <XStack alignItems="center" justifyContent="center">
           <SignGuardWords
             isEntering
+            rollFrom={rollFrom}
             words={{
               text,
               color: disabled ? '$textDisabled' : look.color,

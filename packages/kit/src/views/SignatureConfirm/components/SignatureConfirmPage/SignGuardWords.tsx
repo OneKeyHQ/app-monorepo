@@ -309,18 +309,40 @@ function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
 }
 
 // SignGuard's button keeps one place for its words: when they change they roll in place, so the page never moves. A
-// button that takes over another's slot (a finding landing) brings its words in rising.
+// button that takes over another's slot (a finding landing) brings its words in rising; one that takes over a button
+// whose words were on screen (the hold after the look, S2.11) rolls them out first.
 export function SignGuardWords({
   words,
   isEntering,
+  rollFrom,
 }: {
   words: ISignGuardWords;
   isEntering?: boolean;
+  rollFrom?: ISignGuardWords;
 }) {
   const key = wordsKey(words);
-  const [slots, setSlots] = useState<ISlot[]>(() => [
-    { id: 0, key, words, role: isEntering ? 'entering' : 'shown', delay: 0 },
-  ]);
+  const [slots, setSlots] = useState<ISlot[]>(() =>
+    rollFrom
+      ? [
+          {
+            id: 0,
+            key: wordsKey(rollFrom),
+            words: rollFrom,
+            role: 'leaving',
+            delay: 0,
+          },
+          { id: 1, key, words, role: 'entering', delay: IN_DELAY_MS },
+        ]
+      : [
+          {
+            id: 0,
+            key,
+            words,
+            role: isEntering ? 'entering' : 'shown',
+            delay: 0,
+          },
+        ],
+  );
   const head = slots[slots.length - 1];
   if (head.key !== key) {
     setSlots(rollSignGuardSlots(slots, key, words));

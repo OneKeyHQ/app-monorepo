@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
+import type { ISignGuardWords } from './SignGuardWords';
 import type { AccessibilityActionEvent, LayoutChangeEvent } from 'react-native';
 
 type ITone = 'caution' | 'critical' | 'neutral';
@@ -121,12 +122,14 @@ function Words({
   icon,
   onFill,
   disabled,
+  rollFrom,
 }: {
   tone: ITone;
   text: string;
   icon?: IKeyOfIcons;
   onFill?: boolean;
   disabled?: boolean;
+  rollFrom?: ISignGuardWords;
 }) {
   const look = LOOK[tone];
   let color = onFill ? look.fillColor : look.color;
@@ -139,6 +142,7 @@ function Words({
     <XStack h="$14" px="$4" alignItems="center" justifyContent="center">
       <SignGuardWords
         isEntering
+        rollFrom={rollFrom}
         words={{ text, color, icon: icon ?? look.icon, iconColor }}
       />
     </XStack>
@@ -153,6 +157,7 @@ export function SignGuardHoldButton({
   holdMs,
   disabled,
   waitsForStatement,
+  rollFrom,
   reason,
   onHeld,
 }: {
@@ -163,6 +168,8 @@ export function SignGuardHoldButton({
   disabled?: boolean;
   // Only the statement in the details is left to tick: the hold keeps its own look, faded, instead of the disabled one.
   waitsForStatement?: boolean;
+  // The words of the button this hold takes the place of, rolled out before its own roll in.
+  rollFrom?: ISignGuardWords;
   // What is gone past, for the dialog a screen reader goes ahead through.
   reason?: string;
   onHeld: () => void;
@@ -336,6 +343,7 @@ export function SignGuardHoldButton({
             text={text}
             icon={icon}
             disabled={isDisabledLook}
+            rollFrom={rollFrom}
           />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (

@@ -31,7 +31,7 @@ import {
 } from './SignGuardWords';
 
 import type { ISignGuardFinding, ISignGuardGoAhead } from './signGuardFinding';
-import type { ISignGuardSurface } from './SignGuardWords';
+import type { ISignGuardSurface, ISignGuardWords } from './SignGuardWords';
 
 // The surface each kind of finding puts on the button.
 export const SIGN_GUARD_FINDING_SURFACE: Record<
@@ -73,6 +73,7 @@ export function GoAheadButton({
   disabled,
   waitsForStatement,
   startsOnItsOwn,
+  rollFrom,
   reason,
   onHeld,
 }: {
@@ -83,6 +84,8 @@ export function GoAheadButton({
   // On a phone, the hold waiting only for the statement shows faded rather than disabled (S2.8).
   waitsForStatement?: boolean;
   startsOnItsOwn?: boolean;
+  // Taking the look button's place as the details open, its words roll out before these roll in (S2.11).
+  rollFrom?: ISignGuardWords;
   // What is gone past, named in the dialog a screen reader goes ahead through.
   reason?: string;
   onHeld: () => void;
@@ -95,6 +98,7 @@ export function GoAheadButton({
         holdMs={holdMs}
         disabled={disabled}
         waitsForStatement={waitsForStatement}
+        rollFrom={rollFrom}
         reason={reason}
         onHeld={onHeld}
       />
@@ -107,9 +111,30 @@ export function GoAheadButton({
       holdMs={holdMs}
       disabled={disabled}
       startsOnItsOwn={startsOnItsOwn}
+      rollFrom={rollFrom}
       onHeld={onHeld}
     />
   );
+}
+
+// The look button's words: the finding, its shield and the chevron to the details.
+function getLookWords({
+  title,
+  look,
+  icon,
+}: {
+  title: string;
+  look: keyof typeof LOOK_BUTTON;
+  icon?: IKeyOfIcons;
+}): ISignGuardWords {
+  const style = LOOK_BUTTON[look];
+  return {
+    text: title,
+    color: '$text',
+    icon: icon ?? style.icon,
+    iconColor: style.iconColor,
+    trailingIcon: 'ChevronRightSmallOutline',
+  };
 }
 
 // Before a look, a warning's button names the finding and opens it; it never confirms. It takes the confirm button's
@@ -169,12 +194,8 @@ export function LookButton({
         <SignGuardWords
           isEntering
           words={{
-            text: title,
-            color: '$text',
-            icon: icon ?? style.icon,
-            iconColor: style.iconColor,
+            ...getLookWords({ title, look, icon }),
             isIconArriving: true,
-            trailingIcon: 'ChevronRightSmallOutline',
           }}
         />
       </XStack>
@@ -373,6 +394,16 @@ export function SignGuardFindingFooter({
       ? ETranslations.sign_guard_unverified_site__title
       : ETranslations.sign_guard_check_incomplete__title,
   });
+  // The look button gives way to the hold as the details open: its words roll out before the hold's roll in (S2.11).
+  // What was on screen is the last committed, as with the surface a button takes over.
+  const isLookShown =
+    (finding.kind === 'incomplete' || finding.kind === 'warning') &&
+    !isDetailsOpen &&
+    !hasLooked;
+  const [wasLookShown, setWasLookShown] = useState(isLookShown);
+  useEffect(() => {
+    setWasLookShown(isLookShown);
+  }, [isLookShown]);
   // A malicious finding: its reason (in its details, the way ahead) over Reject; in a window already open, at Reject's
   // left. The request and its details share the one container, so Reject stays the same button as the details open.
   const MaliciousStack = isWide ? XStack : YStack;
@@ -393,6 +424,11 @@ export function SignGuardFindingFooter({
           tone="neutral"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
+          rollFrom={
+            wasLookShown
+              ? getLookWords({ title: incompleteTitle, look: 'neutral' })
+              : undefined
+          }
           reason={incompleteTitle}
           onHeld={onConfirm}
         />
@@ -412,6 +448,9 @@ export function SignGuardFindingFooter({
           tone="caution"
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
+          rollFrom={
+            wasLookShown ? getLookWords({ title, look: 'caution' }) : undefined
+          }
           reason={title}
           onHeld={onConfirm}
         />
