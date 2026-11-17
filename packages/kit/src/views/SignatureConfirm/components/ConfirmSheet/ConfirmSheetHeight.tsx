@@ -333,6 +333,10 @@ export function useIsConfirmSheetEasingHeight() {
 // the screen as the sheet grows, then rise with it. Our react-native-screens patch keeps a view with this nativeID on the
 // sheet's bottom edge through that animation.
 const SHEET_BOTTOM_PINNED_NATIVE_ID = 'rnscreens-sheet-bottom-pinned';
+// The same for the page's scroll view as the sheet shrinks: it would cut its lower part off at the page's new bottom
+// before the sheet moves (pushing in details shorter than the request). The patch lets it draw past that bottom until
+// iOS has eased the sheet down.
+const SHEET_CONTENT_NATIVE_ID = 'rnscreens-sheet-content';
 
 // Kept on the sheet's bottom edge while the sheet grows, the footer stands above what the page has already laid out
 // further down, in the sheet's bottom inset; this curtain under it keeps that out of view. Outside the sheet, nothing.
@@ -444,6 +448,7 @@ export function useConfirmSheetScrollProps() {
       }
     };
     return {
+      nativeID: SHEET_CONTENT_NATIVE_ID,
       onLayout: (event: LayoutChangeEvent) => {
         viewportRef.current = event.nativeEvent.layout.height;
         viewportSheetHeightRef.current = sheetRef.current?.heightRef.current;
