@@ -395,7 +395,8 @@ export function SignGuardFindingFooter({
       ? ETranslations.sign_guard_unverified_site__title
       : ETranslations.sign_guard_check_incomplete__title,
   });
-  // The check is done on a site that isn't verified: its shield asks nothing (S2.17).
+  // The check is done on a site that isn't verified: its shield asks nothing, before the look and on the hold (S2.17,
+  // S2.18).
   const incompleteIcon: IKeyOfIcons | undefined = finding.isSiteUnverified
     ? 'ShieldOutline'
     : undefined;
@@ -427,6 +428,7 @@ export function SignGuardFindingFooter({
       isDetailsOpen || hasLooked ? (
         <GoAheadButton
           tone="neutral"
+          icon={incompleteIcon}
           holdMs={WARNING_HOLD_MS}
           disabled={isBlocked}
           rollFrom={

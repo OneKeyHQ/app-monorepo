@@ -424,9 +424,11 @@ export function SignGuardIncompleteDetails({
 }) {
   const intl = useIntl();
   const rows = useCheckRows({ model, origin });
+  // What the request allows reads under the first check, which then leads.
   if (allowance && rows.length) {
     rows[0] = {
       ...rows[0],
+      isLead: true,
       note: allowanceSentence(intl, allowance, model.kind),
     };
   }
