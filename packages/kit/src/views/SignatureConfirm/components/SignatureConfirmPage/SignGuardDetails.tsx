@@ -101,6 +101,9 @@ function Check({
   );
 }
 
+// The checks start 8 under the header and give back 8 of the last one's padding to what follows, as the board draws them.
+const CHECKS_SPACING = { pt: '$2', mb: '$-2' } as const;
+
 // SignGuard's details, shown in place of the request: what was found, then the other checks as they stand. A malicious
 // finding ends with the statement and, right under it, the hold it unlocks.
 export function SignGuardDetails({
@@ -128,12 +131,14 @@ export function SignGuardDetails({
   const rows = useCheckRows({ model, origin, findings: finding.findings });
   return (
     <YStack>
-      {finding.findings.map((item) => (
-        <Check key={item.id} finding={item} addressRisk={addressRisk} />
-      ))}
-      {rows.map((row) => (
-        <CheckRow key={row.title} {...row} />
-      ))}
+      <YStack {...CHECKS_SPACING}>
+        {finding.findings.map((item) => (
+          <Check key={item.id} finding={item} addressRisk={addressRisk} />
+        ))}
+        {rows.map((row) => (
+          <CheckRow key={row.title} {...row} />
+        ))}
+      </YStack>
       {finding.kind === 'critical' ? (
         <YStack mt="$5" mx="$-3">
           {/* The statement reads as body copy under the checks; its row, padding included, takes the tap. */}
@@ -427,7 +432,7 @@ export function SignGuardIncompleteDetails({
   }
 
   return (
-    <YStack>
+    <YStack {...CHECKS_SPACING}>
       {rows.map((row) => (
         <CheckRow key={row.title} {...row} />
       ))}
