@@ -1054,8 +1054,9 @@ function TxConfirm() {
     // The new page is one tree from its skeleton to the request it reads, so the fee's row is never set up twice.
     const isRead = !isNewLayoutPage || Boolean(pageModel);
 
+    // The new page keeps 16 under its header (S1.1).
     const content = (
-      <YStack gap="$5">
+      <YStack gap="$5" pt={isNewLayoutPage ? '$4' : '$0'}>
         {isRead ? (
           <TxConfirmAlert
             networkId={networkId}

@@ -1301,14 +1301,16 @@ function SendReplaceTxContainer() {
           >
             <SignGuardPush
               page={
-                <SignatureConfirmPageBody
-                  model={replaceModel}
-                  kind="transaction"
-                  accountId={accountId}
-                  networkId={networkId}
-                  renderFee={renderReplaceFee}
-                  renderNonce={renderReplaceNonce}
-                />
+                <YStack pt="$4">
+                  <SignatureConfirmPageBody
+                    model={replaceModel}
+                    kind="transaction"
+                    accountId={accountId}
+                    networkId={networkId}
+                    renderFee={renderReplaceFee}
+                    renderNonce={renderReplaceNonce}
+                  />
+                </YStack>
               }
               details={
                 isFeeCustomOpen && replaceFeeEditorInput ? (

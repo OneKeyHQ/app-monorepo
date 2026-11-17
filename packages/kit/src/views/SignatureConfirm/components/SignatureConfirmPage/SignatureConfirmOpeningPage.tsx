@@ -89,7 +89,7 @@ export function SignatureConfirmOpeningPage({
           {...SIGNATURE_CONFIRM_LOADING_HEADER}
           {...confirmModal.headerProps}
         />
-        <Page.Body px="$5">
+        <Page.Body px="$5" pt="$4">
           <SignatureConfirmPageBody
             kind={kind}
             accountId={accountId}

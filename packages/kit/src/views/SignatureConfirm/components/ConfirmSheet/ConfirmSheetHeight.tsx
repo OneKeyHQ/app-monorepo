@@ -26,8 +26,8 @@ import type { HostInstance, LayoutChangeEvent, ViewStyle } from 'react-native';
 const MAX_SCREEN_SHARE = 0.85;
 const HARDWARE_MAX_SCREEN_SHARE = 0.81;
 // Before the page has measured itself, the sheet opens at about the height of the confirmation's skeleton on a phone
-// (S1.1): its body, the sheet's header and the footer's button. The skeleton has no Show more line (44 high).
-const OPENING_HEIGHT = 296;
+// (S1.1): its body, the sheet's header and the footer's button. The skeleton has no Show more line.
+const OPENING_HEIGHT = 312;
 // The sheet's first page is laid out once before iOS adds its header; its first view waits this long at most for the
 // layout that follows. The header comes some 70 ms later, but a page that takes the sheet over while it is still rising
 // (a site's request after the page it lands on) gets its header only once the sheet is up, about half a second later.
@@ -58,6 +58,10 @@ type IConfirmSheet = {
   // What waits for the page's scroll view to stop scrolling (a fold that scrolled back first).
   scrollEndRef: { current: (() => void) | undefined };
   footerBottom: number;
+  // How much a hairline stretches to stay one pixel thick once the sheet is drawn: the floating sheet is drawn smaller,
+  // and a thinner line can fall between two pixel rows and not show at all. Layout rounds sizes to the pixel, so the
+  // stretch is drawn, not laid out.
+  hairlineScale: number;
   setContentHeight: (height: number) => void;
   // The height a fold takes the sheet down to while the page is still scrolling back to where it can fold.
   setFoldHeight: (height: number | undefined) => void;
@@ -149,6 +153,7 @@ export function ConfirmSheetHeightProvider({
   const footerBottom = platformEnv.isNativeAndroid
     ? insets.bottom + ANDROID_FOOTER_GAP
     : Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
+  const hairlineScale = 1 / drawnScale;
   const heightRef = useRef(height);
   heightRef.current = height;
   const openHeightRef = useRef(openHeight);
@@ -165,11 +170,12 @@ export function ConfirmSheetHeightProvider({
       chromeRef,
       scrollEndRef,
       footerBottom,
+      hairlineScale,
       setContentHeight,
       setFoldHeight,
       setIsHardware,
     }),
-    [footerBottom],
+    [footerBottom, hairlineScale],
   );
   // Android's sheet never reaches the status bar either, so its header adds no room for it.
   const sheetInsets = useMemo(
@@ -206,6 +212,11 @@ export function useConfirmSheetHardwareCap(accountId: string) {
 // Whether the page is in the confirm sheet: iOS lifts the whole sheet above the keyboard there.
 export function useIsInConfirmSheet() {
   return Boolean(useContext(ConfirmSheetContext));
+}
+
+// The stretch that keeps a hairline showing wherever it falls in the confirm sheet; elsewhere, none.
+export function useConfirmSheetHairlineScale() {
+  return useContext(ConfirmSheetContext)?.hairlineScale ?? 1;
 }
 
 // Room kept above a revealed block's top (Show more's line) when the page scrolls it into view.

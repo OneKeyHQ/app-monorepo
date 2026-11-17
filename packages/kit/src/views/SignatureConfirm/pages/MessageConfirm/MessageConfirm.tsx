@@ -539,8 +539,9 @@ function MessageConfirm() {
     const isRead =
       Boolean(parsedMessage) && Boolean(pageModel || !isNewConfirmLayout);
 
+    // The new page keeps 16 under its header (S1.1).
     const content = (
-      <YStack gap="$5">
+      <YStack gap="$5" pt={isNewConfirmLayout ? '$4' : '$0'}>
         {isRead && showMessageHeaderInfo ? (
           <>
             {/* The new page carries the site in its header. */}

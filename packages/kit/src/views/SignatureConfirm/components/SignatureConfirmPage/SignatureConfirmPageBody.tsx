@@ -26,6 +26,7 @@ import {
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import {
   useConfirmSheetFold,
+  useConfirmSheetHairlineScale,
   useConfirmSheetReveal,
   useIsConfirmSheetEasingHeight,
 } from '../ConfirmSheet/ConfirmSheetHeight';
@@ -350,6 +351,7 @@ function SignatureConfirmPageBody(props: IProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isMoreShown, setIsMoreShown] = useState(false);
   const isSheetEasingHeight = useIsConfirmSheetEasingHeight();
+  const lineScale = useConfirmSheetHairlineScale();
   // Opened with a tap, Show more's rows are brought into view once laid out, where the sheet can't grow to show them.
   const reveal = useConfirmSheetReveal();
   const { fold, cancel: cancelFold } = useConfirmSheetFold();
@@ -866,14 +868,20 @@ function SignatureConfirmPageBody(props: IProps) {
   if (model?.more.length) {
     const moreRows = model.more.map(renderRow);
     more = (
-      <YStack ref={moreRef}>
-        <SignatureConfirmMoreToggle isOpen={isMoreOpen} onPress={toggleMore} />
+      <YStack ref={moreRef} mt="$1">
+        <SignatureConfirmMoreToggle
+          isOpen={isMoreOpen}
+          onPress={toggleMore}
+          isFlush
+          lineScale={lineScale}
+        />
         {isSheetEasingHeight ? (
           // The sheet's own easing opens them; the rows stay mounted, so what they load is there when they show. They report
           // their layout while hidden too: React Native skips a layout that matches the last one it reported, so showing
           // them again would otherwise go unnoticed and the page would not scroll them into view.
           <YStack
             ref={moreRowsRef}
+            pt="$1"
             display={isMoreShown ? 'flex' : 'none'}
             onLayout={revealMore}
           >
@@ -881,7 +889,9 @@ function SignatureConfirmPageBody(props: IProps) {
           </YStack>
         ) : (
           <HeightTransition hide={!isMoreShown} onHeightDidAnimate={revealMore}>
-            <YStack ref={moreRowsRef}>{moreRows}</YStack>
+            <YStack ref={moreRowsRef} pt="$1">
+              {moreRows}
+            </YStack>
           </HeightTransition>
         )}
       </YStack>

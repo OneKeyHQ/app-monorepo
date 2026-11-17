@@ -222,9 +222,15 @@ export function SignatureConfirmRow({
 export function SignatureConfirmMoreToggle({
   isOpen,
   onPress,
+  isFlush,
+  lineScale = 1,
 }: {
   isOpen: boolean;
   onPress?: () => void;
+  // Only its line's height in the page: its 44 tap area reaches over what lies above and below.
+  isFlush?: boolean;
+  // How much its hairlines stretch to show wherever they fall (in the confirm sheet).
+  lineScale?: number;
 }) {
   const intl = useIntl();
   return (
@@ -233,6 +239,7 @@ export function SignatureConfirmMoreToggle({
       alignItems="center"
       gap="$3"
       py="$3"
+      my={isFlush ? '$-3' : '$0'}
       {...(onPress
         ? {
             ...getSignatureConfirmPressProps(onPress),
@@ -241,7 +248,12 @@ export function SignatureConfirmMoreToggle({
           }
         : null)}
     >
-      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+      <YStack
+        flex={1}
+        height={StyleSheet.hairlineWidth}
+        scaleY={lineScale}
+        bg="$borderSubdued"
+      />
       <XStack alignItems="center" gap="$0.5">
         <SizableText size="$bodyMd" color="$textSubdued">
           {intl.formatMessage({
@@ -258,7 +270,12 @@ export function SignatureConfirmMoreToggle({
           <Icon name="ChevronDownSmallOutline" size="$5" color="$iconSubdued" />
         </YStack>
       </XStack>
-      <YStack flex={1} height={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+      <YStack
+        flex={1}
+        height={StyleSheet.hairlineWidth}
+        scaleY={lineScale}
+        bg="$borderSubdued"
+      />
     </XStack>
   );
 }
