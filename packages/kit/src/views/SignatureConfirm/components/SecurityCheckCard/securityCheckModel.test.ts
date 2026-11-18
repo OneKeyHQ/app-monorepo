@@ -20,6 +20,8 @@ import {
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import {
+  PERMIT_FINDING_ID,
+  SITE_UNKNOWN_FINDING_ID,
   buildSecurityCheckModel,
   canRetryTransactionSecurityCheck,
   getCardSecurityFindings,
@@ -2375,5 +2377,61 @@ describe('securityCheckModel · a site that is not verified (S2.17)', () => {
         unsignedMessage: buildTypedDataMessage('Login'),
       }).isSiteUnverifiedOnly,
     ).toBe(false);
+  });
+});
+
+describe('securityCheckModel · a revoke from a site that is not verified (6.10d)', () => {
+  const revoke = {
+    kind: 'message' as const,
+    origin: 'https://app.example.com',
+    urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
+    messageDisplay: parsedMessage,
+    unsignedMessage: permitMessage,
+    isRiskSignMethod: true,
+    isRevoke: true,
+    intl,
+  };
+  const ids = (model: ReturnType<typeof buildSecurityCheckModel>) =>
+    model.findings.map((finding) => finding.id);
+
+  it('confirms as usual, the site keeping its grey ?', () => {
+    const model = buildSecurityCheckModel(revoke);
+    expect(model.confirmation).toBe('none');
+    expect(model.isSiteUnverifiedOnly).toBe(false);
+    expect(ids(model)).toContain(SITE_UNKNOWN_FINDING_ID);
+    expect(ids(model)).not.toContain(PERMIT_FINDING_ID);
+  });
+
+  it('keeps today’s warning where the page doesn’t read it as a revoke', () => {
+    const model = buildSecurityCheckModel({ ...revoke, isRevoke: undefined });
+    expect(model.confirmation).toBe('risk');
+    expect(ids(model)).toContain(PERMIT_FINDING_ID);
+  });
+
+  it.each([
+    [
+      'a suspicious site',
+      {
+        urlSecurityInfo: {
+          level: EHostSecurityLevel.Medium,
+        } as IHostSecurity,
+      },
+    ],
+    [
+      'a flagged address',
+      {
+        messageDisplay: {
+          ...parsedMessage,
+          components: [
+            buildAddressComponent({ displayType: 'critical', value: 'EOA' }),
+          ],
+        },
+      },
+    ],
+    ['an order', { unsignedMessage: buildTypedDataMessage('Order') }],
+  ])('still asks for a look on %s', (_name, overrides) => {
+    expect(
+      buildSecurityCheckModel({ ...revoke, ...overrides }).confirmation,
+    ).toBe('risk');
   });
 });

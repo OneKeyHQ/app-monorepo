@@ -155,6 +155,9 @@ type IBuildSecurityCheckModelParams = {
   isSiteCheckFailed?: boolean;
   // The request hands over the power to spend (SignGuard's allowance).
   hasAllowance?: boolean;
+  // The server reads the Permit as a revoke and raises nothing about it: it takes the power to spend away, so a site that
+  // isn't verified asks for nothing on its own (6.10d).
+  isRevoke?: boolean;
   // The account signing, to tell an order that pays out to it from one that pays someone else.
   accountAddress?: string;
   intl: IIntl;
@@ -673,9 +676,10 @@ function getPermitContext({
   kind,
   unsignedMessage,
   urlSecurityInfo,
+  isRevoke,
 }: Pick<
   IBuildSecurityCheckModelParams,
-  'kind' | 'unsignedMessage' | 'urlSecurityInfo'
+  'kind' | 'unsignedMessage' | 'urlSecurityInfo' | 'isRevoke'
 >) {
   const isPermitSignMethod = Boolean(
     kind === 'message' &&
@@ -694,6 +698,7 @@ function getPermitContext({
     isSiteVerified,
     isTrustedAuthorization:
       (isPermitSignMethod || isOrderSignMethod) && isSiteVerified,
+    isPermitRevoke: isPermitSignMethod && Boolean(isRevoke),
   };
 }
 
@@ -720,11 +725,13 @@ function getValidParserAlerts(
 function getConfirmationCauses({
   params,
   isTrustedAuthorization,
+  isPermitRevoke,
   validParserAlerts,
   addressRisk,
 }: {
   params: IBuildSecurityCheckModelParams;
   isTrustedAuthorization: boolean;
+  isPermitRevoke: boolean;
   validParserAlerts: string[];
   addressRisk: ReturnType<typeof getAddressRiskItems>;
 }) {
@@ -803,7 +810,8 @@ function getConfirmationCauses({
       }
       // Security-site eth_sign still gates through isRiskSignMethod; that is an
       // intentional strengthening versus the historical Security short-circuit.
-      if (isRiskSignMethod) {
+      // A revoke's risky sign method is only the unverified site, and a revoke hands it nothing.
+      if (isRiskSignMethod && !isPermitRevoke) {
         causes.isRiskSignMethod = true;
       }
       if (
@@ -825,6 +833,7 @@ function getOperationFindings(
     isOrderSignMethod,
     isSiteVerified,
     isTrustedAuthorization,
+    isPermitRevoke,
   }: ReturnType<typeof getPermitContext>,
   validParserAlerts: string[],
 ): ISecurityCheckFinding[] {
@@ -846,7 +855,8 @@ function getOperationFindings(
       unsignedMessage.type === EMessageTypesEth.TYPED_DATA_V3 ||
       unsignedMessage.type === EMessageTypesEth.TYPED_DATA_V4;
 
-    if (isTypedData && !isSiteVerified) {
+    // A revoke warns of nothing, as on a verified site.
+    if (isTypedData && !isSiteVerified && !isPermitRevoke) {
       if (isPermitSignMethod) {
         localMessageFindings.push({
           id: PERMIT_FINDING_ID,
@@ -1039,13 +1049,18 @@ export function buildSecurityCheckModel(
   const parserCoverage = coverage.find(
     ({ source }) => source === 'parser',
   )?.state;
-  const permitContext = getPermitContext(params);
-  const validParserAlerts = getValidParserAlerts(params, permitContext);
   const addressRisk = getAddressRiskItems(getDisplayComponents(params));
   const hasAddressRisk = addressRisk.length > 0;
+  // A revoke that names a flagged address keeps today's warning.
+  const permitContext = getPermitContext({
+    ...params,
+    isRevoke: params.isRevoke && !hasAddressRisk,
+  });
+  const validParserAlerts = getValidParserAlerts(params, permitContext);
   const causes = getConfirmationCauses({
     params,
     isTrustedAuthorization: permitContext.isTrustedAuthorization,
+    isPermitRevoke: permitContext.isPermitRevoke,
     validParserAlerts,
     addressRisk,
   });
@@ -1183,6 +1198,7 @@ export function buildSecurityCheckModel(
   );
   const isSiteUnverifiedOnly = Boolean(
     (permitContext.isPermitSignMethod || permitContext.isOrderSignMethod) &&
+    !permitContext.isPermitRevoke &&
     params.origin &&
     siteCoverage === 'unknown' &&
     !params.isSiteCheckFailed &&

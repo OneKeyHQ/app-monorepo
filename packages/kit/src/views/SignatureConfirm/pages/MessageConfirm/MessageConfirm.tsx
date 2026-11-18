@@ -34,6 +34,7 @@ import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
   EParseTxComponentType,
+  EParseTxType,
   type IParseMessageResp,
   type ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
@@ -377,6 +378,14 @@ function MessageConfirm() {
     () => getSignGuardAllowance({ kind: 'message', pageModel }),
     [pageModel],
   );
+  // The new page confirms a Permit the server reads as a revoke, and raises nothing about, as usual (6.10d); the old
+  // layout keeps today's tick.
+  const isRevoke =
+    isNewConfirmLayout &&
+    (result && 'parseType' in result ? result.parseType : undefined) ===
+      EParseTxType.RevokeApproval &&
+    !isConfirmationRequired &&
+    !parsedMessage?.alerts?.length;
   const securityCheckModel = useMemo(
     () =>
       buildSecurityCheckModel({
@@ -400,10 +409,12 @@ function MessageConfirm() {
             ? result.accountAddress
             : undefined,
         hasAllowance: Boolean(signGuardAllowance),
+        isRevoke,
         intl,
       }),
     [
       intl,
+      isRevoke,
       isRiskCheckFailed,
       result,
       isConfirmationRequired,
