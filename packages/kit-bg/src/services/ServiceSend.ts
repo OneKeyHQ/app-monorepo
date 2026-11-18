@@ -959,10 +959,11 @@ class ServiceSend extends ServiceBase {
           {
             deviceParams,
             debugMethodName: 'serviceSend.signTransaction',
-            stageConfirmContent: buildStageConfirmContentForSignTx(
-              unsignedTx,
-              stageFeeInfo,
-            ),
+            stageConfirmContent: {
+              ...buildStageConfirmContentForSignTx(unsignedTx, stageFeeInfo),
+              // The device's prompt counts down to it (S6.6).
+              expiresAt: unsignedTx.signValidUntil,
+            },
           },
         );
 

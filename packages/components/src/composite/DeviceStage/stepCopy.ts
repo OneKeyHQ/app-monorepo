@@ -719,3 +719,19 @@ export function resolveCapsuleText(
     sub: deviceName ?? '',
   };
 }
+
+// Whole seconds left until a confirm's request stops being valid, never below 0.
+export function getConfirmSecondsLeft(expiresAt: number, now: number) {
+  return Math.max(0, Math.ceil((expiresAt - now) / 1000));
+}
+
+// What the confirm capsule says under its title while a request lasts only so long (S6.6): the seconds left, then that
+// it expired.
+export function resolveConfirmExpiryText(intl: IntlShape, secondsLeft: number) {
+  return secondsLeft > 0
+    ? intl.formatMessage(
+        { id: ETranslations.device_stage_expires_in_seconds__desc },
+        { count: secondsLeft },
+      )
+    : intl.formatMessage({ id: ETranslations.device_stage_expired__desc });
+}

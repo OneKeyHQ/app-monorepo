@@ -433,10 +433,13 @@ function TxConfirmAlert(props: IProps) {
   const renderChainSpecialAlert = useCallback(() => {
     // Solana mainnet runs 200 ms slots since 2026-10-09, so a blockhash stays
     // valid for only ~30 s; a hardware or QR signing round trip that takes
-    // longer is rejected at broadcast ("Blockhash not found").
+    // longer is rejected at broadcast ("Blockhash not found"). The new page
+    // counts it down in a hardware wallet's prompt while the device asks
+    // (S6.6), when the time is really running; a QR wallet has no such prompt.
     if (
       networkUtils.isSolanaNetworkByNetworkId(networkId) &&
-      accountUtils.isHwOrQrAccount({ accountId })
+      accountUtils.isHwOrQrAccount({ accountId }) &&
+      !(isNewLayout && accountUtils.isHwAccount({ accountId }))
     ) {
       return (
         <Alert

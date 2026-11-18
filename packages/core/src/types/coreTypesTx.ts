@@ -107,6 +107,9 @@ export type IUnsignedTx = {
 
 export type IUnsignedTxPro = IUnsignedTx & {
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
+  // Set when a short-lived field was re-stamped just before signing (the Solana blockhash): when the tx stops being
+  // valid (epoch ms).
+  signValidUntil?: number;
   // Additional SOL funded by this wallet for ATA creation, outside network fees.
   solanaRent?: string;
   encodedTx: IEncodedTx;

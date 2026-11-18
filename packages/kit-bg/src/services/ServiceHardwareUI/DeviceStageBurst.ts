@@ -2330,6 +2330,14 @@ export class DeviceStageBurstScope {
             : registered
               ? registered.count
               : base?.confirmCount,
+        // Not payload: how long the request lasts shows whatever the card shows.
+        confirmExpiresAt:
+          // eslint-disable-next-line no-nested-ternary
+          step !== 'confirm'
+            ? undefined
+            : registered
+              ? registered.expiresAt
+              : base?.confirmExpiresAt,
         payload,
       };
     });

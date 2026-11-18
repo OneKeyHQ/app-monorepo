@@ -135,4 +135,8 @@ export type IDeviceStageConfirmContent = {
   descriptionDanger?: boolean;
   /** Place in a run of confirmations (approve-then-swap …). */
   count?: { current: number; total: number };
+  /** When the request stops being valid (epoch ms), for one that lasts only
+   * so long once signing starts (a Solana blockhash): the confirm capsule
+   * counts down to it in place of the device's name. */
+  expiresAt?: number;
 };

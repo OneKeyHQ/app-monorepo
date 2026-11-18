@@ -226,6 +226,9 @@ const SOL_SIGNED_TX_MAX_VALIDITY_MS = timerUtils.getTimeDurationMs({
 const SOL_BROADCAST_STATUS_MAX_WAIT_MS = timerUtils.getTimeDurationMs({
   minute: 10,
 });
+// How long a blockhash re-stamped right before signing is said to last: 150 blocks at today's 200 ms slots. Slower
+// cadences only give more time, so the device's countdown never promises more than there is.
+const SOL_SIGN_VALID_MS = timerUtils.getTimeDurationMs({ seconds: 30 });
 const SOL_BROADCAST_STATUS_POLL_INTERVAL_MS = timerUtils.getTimeDurationMs({
   seconds: 2,
 });
@@ -895,8 +898,10 @@ export default class Vault extends VaultBase {
     let fetched: Awaited<ReturnType<Vault['_getRecentBlockHash']>>;
     let recentBlockhash: string;
     let lastValidBlockHeight: number;
+    let fetchedAt: number;
     try {
       fetched = await this._getRecentBlockHash(diagnostic);
+      fetchedAt = Date.now();
       ({ recentBlockhash, lastValidBlockHeight } = fetched);
     } catch (error) {
       // Signing with the original blockhash is still the best effort when
@@ -927,7 +932,12 @@ export default class Vault extends VaultBase {
       status: 'succeeded',
       durationMs: Date.now() - refreshStartedAt,
     });
-    return { ...unsignedTx, encodedTx, solanaTxDiagnostic };
+    return {
+      ...unsignedTx,
+      encodedTx,
+      solanaTxDiagnostic,
+      signValidUntil: fetchedAt + SOL_SIGN_VALID_MS,
+    };
   }
 
   override async checkSignedTxBroadcastStatus({

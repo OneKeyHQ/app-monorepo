@@ -663,6 +663,7 @@ function DeviceStageContainerCmp() {
       confirmDescription={stage?.confirmDescription}
       confirmDescriptionDanger={stage?.confirmDescriptionDanger}
       confirmCount={stage?.confirmCount}
+      confirmExpiresAt={stage?.confirmExpiresAt}
       qrValueUr={stage?.qrValueUr}
       qrNoticeI18n={stage?.qrNoticeI18n}
       qrSessionId={stage?.qrSessionId}
