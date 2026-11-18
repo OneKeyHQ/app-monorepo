@@ -4,7 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showWalletBackupDialog } from '@onekeyhq/kit/src/components/WalletBackup/WalletBackupDialog';
+import { WalletBackupActions } from '@onekeyhq/kit/src/components/WalletBackup/WalletBackupActions';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import {
@@ -45,7 +45,8 @@ export function useSiteRequestBackupBlock({
   return { isNotBackedUp: Boolean(wallet && !wallet.backuped), wallet };
 }
 
-// Under the From row: what the backup is for, and a tap that starts it.
+// Under the From row: what the backup is for, and a tap that starts it. The note already says why, so the tap opens the
+// ways to back up straight away, without the app's general backup dialog first.
 export function WalletBackupNote({
   wallet,
 }: {
@@ -54,16 +55,17 @@ export function WalletBackupNote({
   const intl = useIntl();
   return (
     <YStack pb="$3">
-      <SignatureConfirmRowNote
-        icon="ErrorOutline"
-        title={intl.formatMessage({
-          id: ETranslations.tx_confirm_backup_note__title,
-        })}
-        description={intl.formatMessage({
-          id: ETranslations.tx_confirm_backup_note__desc,
-        })}
-        onPress={() => showWalletBackupDialog({ wallet, intl })}
-      />
+      <WalletBackupActions wallet={wallet}>
+        <SignatureConfirmRowNote
+          icon="ErrorOutline"
+          title={intl.formatMessage({
+            id: ETranslations.tx_confirm_backup_note__title,
+          })}
+          description={intl.formatMessage({
+            id: ETranslations.tx_confirm_backup_note__desc,
+          })}
+        />
+      </WalletBackupActions>
     </YStack>
   );
 }
