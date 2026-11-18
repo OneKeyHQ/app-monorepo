@@ -193,6 +193,8 @@ const TRANSACTION_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
 
 const MESSAGE_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
   permit: 'approval',
+  // A Permit for nothing, which the server reads as a revoke.
+  revokeApproval: 'revoke',
   order: 'order',
   multiSignature: 'multisigSignature',
 };
@@ -507,6 +509,7 @@ export function buildSignatureConfirmPageModel(
   const isDescribedSignature =
     !isTransaction &&
     (parseType === 'permit' ||
+      parseType === 'revokeApproval' ||
       parseType === 'order' ||
       parseType === 'multiSignature');
   const hasSimulation = components.some(

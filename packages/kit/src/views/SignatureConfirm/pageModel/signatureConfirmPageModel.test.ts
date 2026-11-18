@@ -324,6 +324,14 @@ const EXPECTED: Record<
     rows: ['network', 'from', 'spender 0x68b3… [Uniswap, Initial interact]'],
     more: ['signatureDeadline', 'message'],
   },
+  // 6.10d · the same Permit for nothing, which the server reads as a revoke: named and laid out as a revoke, its message
+  // under Show more
+  permit_revoke: {
+    title: 'revoke',
+    hero: ['revoke USDC'],
+    rows: ['network', 'from', 'revokeFrom 0x68b3… [Uniswap]'],
+    more: ['message'],
+  },
   // T2.7 Lightning · pay an invoice
   lightning: {
     title: 'contractInteraction',
