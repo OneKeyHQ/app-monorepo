@@ -463,6 +463,7 @@ export function useSignGuardDetails({
           model={model}
           origin={origin}
           addressRisk={addressRisk}
+          allowance={allowance}
           goAhead={goAhead ? { ...goAhead, onHeld: onGoAheadHeld } : undefined}
           isStatementTicked={isStatementTicked}
           onStatementChange={setIsStatementTicked}

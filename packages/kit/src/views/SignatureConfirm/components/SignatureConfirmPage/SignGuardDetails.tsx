@@ -17,6 +17,10 @@ import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useOpenPrimeTransactionSecurity } from '../SecurityCheckCard/SecurityCheckCard';
+import {
+  PERMIT_FINDING_ID,
+  SITE_UNKNOWN_FINDING_ID,
+} from '../SecurityCheckCard/securityCheckModel';
 import { TransactionSecurityFeatureList } from '../SecurityCheckCard/TransactionSecurityDetails';
 
 import { getSignatureConfirmPressProps } from './SignatureConfirmRow';
@@ -51,15 +55,30 @@ const DOT: Record<
 function Check({
   finding,
   addressRisk,
+  host,
+  pageReason,
 }: {
   finding: ISecurityCheckFinding;
   addressRisk?: ISignatureConfirmAddressRisk;
+  host?: string;
+  // What the page itself can say the finding means, in place of its general reason.
+  pageReason?: string;
 }) {
+  const intl = useIntl();
   const dot = DOT[finding.status];
+  // A site that isn't verified is named, in the words the check rows use for it.
+  const title =
+    finding.id === SITE_UNKNOWN_FINDING_ID && host
+      ? intl.formatMessage(
+          { id: ETranslations.sign_guard_site_not_verified__title },
+          { host },
+        )
+      : finding.title;
   const isFinding =
     finding.status === 'critical' || finding.status === 'warning';
   // A site's reason is the server's own sentence; its heading would only repeat the finding's title.
   const reason =
+    pageReason ||
     finding.description ||
     (finding.action?.type === 'site'
       ? finding.action.urlSecurityInfo.detail?.content
@@ -71,7 +90,7 @@ function Check({
       </YStack>
       <YStack flex={1} minWidth={0} gap="$3">
         <SizableText size={isFinding ? '$bodyLgMedium' : '$bodyLg'}>
-          {finding.title}
+          {title}
         </SizableText>
         {reason ? (
           <YStack
@@ -111,6 +130,7 @@ export function SignGuardDetails({
   model,
   origin,
   addressRisk,
+  allowance,
   goAhead,
   isStatementTicked,
   onStatementChange,
@@ -120,6 +140,8 @@ export function SignGuardDetails({
   model: Pick<ISecurityCheckViewModel, 'kind' | 'coverage'>;
   origin?: string;
   addressRisk?: ISignatureConfirmAddressRisk;
+  // What the request hands over; a Permit's finding says it instead of its general warning (S2.19).
+  allowance?: ISignGuardAllowance;
   // On a phone, the hold past a malicious site, under the statement.
   goAhead?: ISignGuardGoAhead;
   isStatementTicked: boolean;
@@ -129,11 +151,23 @@ export function SignGuardDetails({
 }) {
   const intl = useIntl();
   const rows = useCheckRows({ model, origin, findings: finding.findings });
+  const host = hostOf(origin);
+  const permitReason = allowance
+    ? allowanceSentence(intl, allowance, model.kind)
+    : undefined;
   return (
     <YStack>
       <YStack {...CHECKS_SPACING}>
         {finding.findings.map((item) => (
-          <Check key={item.id} finding={item} addressRisk={addressRisk} />
+          <Check
+            key={item.id}
+            finding={item}
+            addressRisk={addressRisk}
+            host={host}
+            pageReason={
+              item.id === PERMIT_FINDING_ID ? permitReason : undefined
+            }
+          />
         ))}
         {rows.map((row) => (
           <CheckRow key={row.title} {...row} />

@@ -49,6 +49,8 @@ export type ISecurityCheckStatus =
   | 'limited';
 
 const CHECK_FAILED_FINDING_ID = 'tx-security-check-failed';
+export const SITE_UNKNOWN_FINDING_ID = 'site-unknown';
+export const PERMIT_FINDING_ID = 'message-permit';
 const PARSE_FALLBACK_FINDING_IDS = new Set([
   'tx-parse-fallback',
   'message-parse-fallback',
@@ -369,7 +371,7 @@ function isRedundantUnknownFinding(
     finding.status === 'unknown' &&
     !finding.description?.trim() &&
     !finding.action &&
-    (finding.id === 'site-unknown' ||
+    (finding.id === SITE_UNKNOWN_FINDING_ID ||
       finding.id === 'tx-parse-fallback' ||
       finding.id === 'tx-security-partial-coverage')
   );
@@ -504,7 +506,7 @@ function getSiteFinding({
   }
 
   return {
-    id: 'site-unknown',
+    id: SITE_UNKNOWN_FINDING_ID,
     category: 'site',
     status: 'unknown',
     title: intl.formatMessage({ id: ETranslations.global_unverified }),
@@ -847,7 +849,7 @@ function getOperationFindings(
     if (isTypedData && !isSiteVerified) {
       if (isPermitSignMethod) {
         localMessageFindings.push({
-          id: 'message-permit',
+          id: PERMIT_FINDING_ID,
           category: 'operation',
           status: 'warning',
           title: intl.formatMessage({
