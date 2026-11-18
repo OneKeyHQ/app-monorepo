@@ -111,10 +111,10 @@ export function TxCustomRpcNote() {
       <SignatureConfirmRowNote
         icon="ErrorOutline"
         title={intl.formatMessage({
-          id: ETranslations.transfer_send_onekey_rpc_title,
+          id: ETranslations.tx_confirm_use_onekey_rpc__title,
         })}
         description={intl.formatMessage({
-          id: ETranslations.transfer_custom_rpc_fail_desc,
+          id: ETranslations.tx_confirm_custom_rpc_not_responding__desc,
         })}
         onPress={() =>
           updateCustomRpcStatus({
