@@ -758,6 +758,24 @@ describe('buildSignatureConfirmPageModel', () => {
     },
   );
 
+  it.each(fixtures.map((fixture) => [fixture.name, fixture] as const))(
+    'keeps everything on the page for a device to be checked against: %s (S6.1)',
+    (name, fixture) => {
+      const { input, ...expected } = EXPECTED[name];
+      const onDevice = summarize(
+        buildSignatureConfirmPageModel({
+          ...toInput(fixture),
+          ...input,
+          isDeviceSigned: true,
+        }),
+      );
+      expect(onDevice.more).toEqual([]);
+      expect([...onDevice.rows].toSorted()).toEqual(
+        [...expected.rows, ...expected.more].toSorted(),
+      );
+    },
+  );
+
   it('follows the server role over the address it matches', () => {
     expect(
       page(

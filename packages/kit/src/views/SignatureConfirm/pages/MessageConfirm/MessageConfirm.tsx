@@ -330,8 +330,12 @@ function MessageConfirm() {
       origin: sourceInfo?.origin,
       typedData,
       messageFormat,
+      isDeviceSigned:
+        accountUtils.isHwAccount({ accountId }) ||
+        accountUtils.isQrAccount({ accountId }),
     });
   }, [
+    accountId,
     isNewConfirmLayout,
     isMessageParserPending,
     result,

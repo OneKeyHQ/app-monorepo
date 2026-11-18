@@ -176,6 +176,9 @@ export type ISignatureConfirmPageInput = {
   isNonceEditable?: boolean;
   // Transaction only: the network shows the transaction's raw data (Data ›).
   hasTxData?: boolean;
+  // The account signs on a device (a hardware or QR wallet) whose screen is checked against the page: nothing it may ask
+  // to check is folded under Show more (S6.1).
+  isDeviceSigned?: boolean;
 };
 
 const TRANSACTION_TITLES: Record<string, ISignatureConfirmPageTitleKey> = {
@@ -738,7 +741,7 @@ export function buildSignatureConfirmPageModel(
     ...counterparts,
     ...approvalTimes,
   ];
-  if (DETAILS_ON_PAGE.has(parseType ?? '')) {
+  if (input.isDeviceSigned || DETAILS_ON_PAGE.has(parseType ?? '')) {
     rows.push(...more);
     more = [];
   }

@@ -539,11 +539,15 @@ function TxConfirm() {
       toAddress: contractDisplayAddress ?? decodedTx.to,
       isNonceEditable,
       hasTxData,
+      isDeviceSigned:
+        accountUtils.isHwAccount({ accountId }) ||
+        accountUtils.isQrAccount({ accountId }),
     });
     return walletSendKnown
       ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
       : model;
   }, [
+    accountId,
     contractDisplayAddress,
     decodedTxs,
     hasTxData,
