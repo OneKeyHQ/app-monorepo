@@ -1365,6 +1365,10 @@ function TxConfirmActions(props: IProps) {
   // button waits for it too, so the check's Checked never follows a flash of the blocked look.
   const isWaitingForPickedFee =
     !sendSelectedFeeInfo && !sendFeeStatus.errMessage;
+  // The network's own token can still be loading after both, and it blocks the button while it does; the button waits
+  // for it as well, or the check's Checked passes behind the blocked look.
+  const isButtonLoading =
+    isConfirmInitializing || isWaitingForPickedFee || nativeTokenInfo.isLoading;
 
   // Reasons the request can't be sent other than the check itself and a risk to accept.
   const isSubmitBlocked = useMemo(() => {
@@ -1694,7 +1698,7 @@ function TxConfirmActions(props: IProps) {
         label={confirmText}
         glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
-        isLoading={isConfirmInitializing || isWaitingForPickedFee}
+        isLoading={isButtonLoading}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={Boolean(isSecurityCheckNothingFound)}
         isSending={isGuardSending}
