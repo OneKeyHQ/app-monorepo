@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import Animated, {
@@ -27,11 +33,15 @@ import type {
   IKeyOfIcons,
   ISizableTextProps,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import { fs } from '@onekeyhq/components/src/utils/scale';
+
+import { readHeroAmountHeight } from '../SignatureConfirmComponents/heroAmountFit';
 
 import { SignGuardShieldTrace } from './SignGuardShieldTrace';
 import { SIGN_GUARD_LIGHT_SHOW_AFTER_MS } from './signGuardTiming';
 
-import type { ViewStyle } from 'react-native';
+import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 
 export const SIGN_GUARD_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_IN_OUT = Easing.bezier(0.645, 0.045, 0.355, 1);
@@ -54,6 +64,11 @@ const IN_MS = 220;
 const IN_DELAY_MS = 80;
 const SHIFT = 6;
 const REDUCED_MS = 150;
+
+// Words that don't fit on one line at 16 take two at 14/18 in the same 56, 12 pt further in from the edges; never
+// smaller, never cut (S9.2).
+const ONE_LINE_HEIGHT = 24;
+const TWO_LINE_HEIGHT = 18;
 
 // The words' timing, shared with the shield on the header's site line. A finding's shield arrives on a 0.3 s spring with no
 // bounce.
@@ -201,6 +216,30 @@ function Line({
     opacity: iconOpacity.value,
     transform: [{ scale: iconScale.value }],
   }));
+  const [fit, setFit] = useState({ text: words.text, isTwoLines: false });
+  // New words are fitted from one line again within the same render, so the reset itself is never shown.
+  if (fit.text !== words.text) {
+    setFit({ text: words.text, isTwoLines: false });
+  }
+  const textRef = useRef<TamaguiElement>(null);
+  const fitToHeight = useCallback((height: number) => {
+    if (height > fs(ONE_LINE_HEIGHT) * 1.5) {
+      setFit((current) =>
+        current.isTwoLines ? current : { ...current, isTwoLines: true },
+      );
+    }
+  }, []);
+  // Measured before they are shown, so only the size that fits is ever seen.
+  useLayoutEffect(() => {
+    if (!fit.isTwoLines) {
+      readHeroAmountHeight(textRef.current, fitToHeight);
+    }
+  }, [fit, fitToHeight]);
+  // A later change of width (a window resized) comes as a layout.
+  const handleTextLayout = useCallback(
+    (event: LayoutChangeEvent) => fitToHeight(event.nativeEvent.layout.height),
+    [fitToHeight],
+  );
   if (words.isBusy) {
     return (
       <XStack alignItems="center" justifyContent="center">
@@ -209,7 +248,12 @@ function Line({
     );
   }
   return (
-    <XStack gap="$2" alignItems="center" justifyContent="center">
+    <XStack
+      gap="$2"
+      alignItems="center"
+      justifyContent="center"
+      {...(fit.isTwoLines ? { px: '$3' } : null)}
+    >
       {words.icon && words.isIconTracing ? (
         <CheckingShield
           icon={words.icon}
@@ -228,14 +272,19 @@ function Line({
           />
         </Animated.View>
       ) : null}
-      <SizableText
-        size="$bodyLgMedium"
-        color={words.color}
-        numberOfLines={1}
-        flexShrink={1}
-      >
-        {words.text}
-      </SizableText>
+      {/* Text doesn't report its size, so the words sit in a view that does. */}
+      <YStack ref={textRef} flexShrink={1} onLayout={handleTextLayout}>
+        <SizableText
+          size={fit.isTwoLines ? '$bodyMdMedium' : '$bodyLgMedium'}
+          {...(fit.isTwoLines
+            ? { lineHeight: fs(TWO_LINE_HEIGHT), textAlign: 'center' as const }
+            : null)}
+          color={words.color}
+          numberOfLines={2}
+        >
+          {words.text}
+        </SizableText>
+      </YStack>
       {words.trailingIcon ? (
         <Icon name={words.trailingIcon} size="$5" color="$iconSubdued" />
       ) : null}
@@ -295,7 +344,8 @@ function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
               right: 0,
               justifyContent: 'center',
             }
-          : null,
+          : // Long words keep within the button's padding and wrap there, rather than widening it.
+            { flexShrink: 1 },
         style,
       ]}
     >
