@@ -868,7 +868,9 @@ function SignatureConfirmPageBody(props: IProps) {
   if (model?.more.length) {
     const moreRows = model.more.map(renderRow);
     more = (
-      <YStack ref={moreRef} mt="$1">
+      // Folded, Show more ends the page with a row's 12 under it, so it keeps with the rows above rather than the button
+      // under the page; open, its last row ends the page as any row does.
+      <YStack ref={moreRef} mt="$1" pb={isMoreShown ? '$0' : '$3'}>
         <SignatureConfirmMoreToggle
           isOpen={isMoreOpen}
           onPress={toggleMore}
