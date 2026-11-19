@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useWindowDimensions } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -79,6 +80,15 @@ const FILL: ViewStyle = {
   left: 0,
   right: 0,
 };
+
+// A long site gives way from the left, so the registered domain at its end stays (S9.2). The web has no head ellipsis:
+// there the line is set right to left, which puts the "…" in front, and a left-to-right mark keeps the host in order.
+const SITE_WEB_STYLE = { direction: 'rtl' } as const;
+const LEFT_TO_RIGHT_MARK = '\u200E';
+
+// iOS keeps a custom title 16 pt clear of the ✕, which ends 58 pt in, and pushes one wider than the room that leaves on
+// both sides off center. The site line stays inside that room and gives way there.
+const IOS_TITLE_SIDE = 74;
 
 type IMarkSlot = {
   id: number;
@@ -214,16 +224,23 @@ function SiteHost({
 }) {
   const plainStyle = useAnimatedStyle(() => ({ opacity: 1 - red.value }));
   const redStyle = useAnimatedStyle(() => ({ opacity: red.value }));
+  const textProps = {
+    size,
+    numberOfLines: 1,
+    ellipsizeMode: 'head' as const,
+    ...(platformEnv.isNative ? null : { style: SITE_WEB_STYLE }),
+  };
+  const shownHost = platformEnv.isNative ? host : LEFT_TO_RIGHT_MARK + host;
   return (
     <YStack flexShrink={1} minWidth={0}>
       <Animated.View style={plainStyle}>
-        <SizableText size={size} color="$textSubdued" numberOfLines={1}>
-          {host}
+        <SizableText {...textProps} color="$textSubdued">
+          {shownHost}
         </SizableText>
       </Animated.View>
       <Animated.View pointerEvents="none" aria-hidden style={[FILL, redStyle]}>
-        <SizableText size={size} color="$textCritical" numberOfLines={1}>
-          {host}
+        <SizableText {...textProps} color="$textCritical">
+          {shownHost}
         </SizableText>
       </Animated.View>
     </YStack>
@@ -251,6 +268,11 @@ export function SignatureConfirmHeaderTitle({
   onPressSite?: () => void;
 }) {
   const reduceMotion = useReducedMotion();
+  const { width: windowWidth } = useWindowDimensions();
+  const siteMaxWidth =
+    platformEnv.isNativeIOS && !isWide
+      ? windowWidth - 2 * IOS_TITLE_SIDE
+      : undefined;
   // A new shield takes the place of the last: it leaves as the new one arrives, like the button's words.
   const [shownState, setShownState] = useState(siteState);
   const [slots, setSlots] = useState<IMarkSlot[]>(() =>
@@ -341,6 +363,7 @@ export function SignatureConfirmHeaderTitle({
         <XStack
           alignItems="center"
           minWidth={0}
+          maxWidth={siteMaxWidth}
           {...besideTitle}
           {...(canOpen
             ? {
