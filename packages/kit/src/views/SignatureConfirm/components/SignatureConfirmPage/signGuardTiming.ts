@@ -13,8 +13,6 @@ import type { IntlShape } from 'react-intl';
 
 // The button waits this long for SignGuard; past it, it confirms as usual and the check carries on.
 export const SIGN_GUARD_CHECK_LIMIT_MS = 1500;
-// A check that ends sooner never shows its light on the shield.
-export const SIGN_GUARD_LIGHT_SHOW_AFTER_MS = 300;
 // A confirmed request whose check still runs waits this long for it; a finding in that time stops it.
 export const SIGN_GUARD_WAIT_AFTER_TAP_MS = 2000;
 // A finding that takes over a live button ignores taps this long, so a tap meant for Confirm never lands on it.

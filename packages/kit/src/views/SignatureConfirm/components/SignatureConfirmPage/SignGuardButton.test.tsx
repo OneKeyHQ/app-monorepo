@@ -54,7 +54,9 @@ describe('useSignGuardButton', () => {
       glyph: 'FaceIdOutline',
       isChecking: true,
     });
-    expect(result.current.words.icon).toBe('ShieldOutline');
+    // Checking carries no glyph: the light on the edge says it is SignGuard.
+    expect(result.current.words.icon).toBeUndefined();
+    expect(result.current.isBeamOn).toBe(true);
     rerender({ ...READY, glyph: 'FaceIdOutline' });
     act(() => {
       jest.advanceTimersByTime(1000);
@@ -197,7 +199,7 @@ describe('useSignGuardButton', () => {
       (props: IStatus) => {
         const result = useSignGuardButton(props);
         const entry = `${String(result.buttonProps['aria-label'])}|${String(
-          Boolean(result.words.isIconTracing),
+          result.isBeamOn,
         )}`;
         useEffect(() => {
           committed.push(entry);
@@ -250,7 +252,7 @@ describe('useSignGuardButton', () => {
       'Updating network fee',
     );
     expect(result.current.surface).toBe('waiting');
-    expect(result.current.words.isIconTracing).toBeFalsy();
+    expect(result.current.isBeamOn).toBe(false);
   });
 
   it('keeps no tap while the fee updates, and says nothing when it is back', () => {

@@ -16,6 +16,7 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
+import { SignGuardBorderBeam } from './SignGuardBorderBeam';
 import {
   SIGN_GUARD_EASE_OUT,
   SIGN_GUARD_FOCUS_RING,
@@ -133,8 +134,9 @@ function useSignGuardState({
   return { state, isTapKept: isTapKept && state === 'checking', setIsTapKept };
 }
 
-// The confirm button carries SignGuard's check: it waits while the check runs (up to its limit), says "Checked" for a
-// moment when nothing is found, then reads as the action. It is the only button; ✕ in the header rejects.
+// The confirm button carries SignGuard's check: it waits while the check runs (up to its limit), its light riding the
+// edge, says "Checked" for a moment when nothing is found, then reads as the action. It is the only button; ✕ in the
+// header rejects.
 export function useSignGuardButton({
   label,
   onConfirm,
@@ -148,6 +150,8 @@ export function useSignGuardButton({
   surface: ISignGuardSurface;
   isTapKept: boolean;
   onPress: () => void;
+  // SignGuard's light rides the button's edge while it checks; not while only the fee is estimated again.
+  isBeamOn: boolean;
 } {
   const intl = useIntl();
   const { state, isTapKept, setIsTapKept } = useSignGuardState({
@@ -168,12 +172,10 @@ export function useSignGuardButton({
   if (isRefreshing) {
     words = { text: status.refreshingLabel ?? '', color: '$textSubdued' };
   } else if (state === 'checking') {
+    // The light on the edge says it is SignGuard; the words say what it looks for.
     words = {
       text: intl.formatMessage({ id: ETranslations.global_checking }),
       color: '$textSubdued',
-      icon: 'ShieldOutline',
-      iconColor: '$iconSubdued',
-      isIconTracing: true,
     };
   } else if (state === 'checked') {
     // The checked shield says SignGuard looked, never that the request is safe.
@@ -233,13 +235,14 @@ export function useSignGuardButton({
     surface: SURFACE[state],
     isTapKept,
     onPress,
+    isBeamOn: state === 'checking' && !isRefreshing,
   };
 }
 
 export function SignGuardConfirmButton(
   props: Parameters<typeof useSignGuardButton>[0],
 ) {
-  const { buttonProps, words, surface, isTapKept, onPress } =
+  const { buttonProps, words, surface, isTapKept, onPress, isBeamOn } =
     useSignGuardButton(props);
   // In a window already open, the button is the window's own pill at the bottom right.
   const isWide = useIsConfirmWide();
@@ -272,6 +275,7 @@ export function SignGuardConfirmButton(
           pointerEvents="none"
           style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}
         />
+        <SignGuardBorderBeam isActive={isBeamOn} />
         <Page.ConfirmButton
           stacked
           onConfirm={onPress}

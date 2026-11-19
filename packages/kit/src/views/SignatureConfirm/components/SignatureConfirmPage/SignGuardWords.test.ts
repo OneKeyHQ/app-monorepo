@@ -5,7 +5,6 @@ jest.mock('react-native-reanimated', () => ({
   Easing: { bezier: () => () => 0 },
 }));
 jest.mock('@onekeyhq/components', () => ({}));
-jest.mock('./SignGuardShieldTrace', () => ({}));
 
 type ISlots = Parameters<typeof rollSignGuardSlots>[0];
 
