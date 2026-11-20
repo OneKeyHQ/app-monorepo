@@ -2,9 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import Animated from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
-import { Icon, Page, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { Page, XStack, YStack } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -20,9 +25,12 @@ import { SignGuardClickGate } from './SignGuardClickGate';
 import { getSignGuardButtonTitle } from './signGuardFinding';
 import { SignGuardGoAheadPortal } from './SignGuardGoAheadPortal';
 import { SignGuardHoldButton } from './SignGuardHoldButton';
+import { SIGN_GUARD_FADE_IN, SIGN_GUARD_FADE_OUT } from './SignGuardPush';
 import { SIGN_GUARD_LATE_TAP_GUARD_MS } from './signGuardTiming';
 import {
+  SIGN_GUARD_EASE_OUT,
   SIGN_GUARD_FOCUS_RING,
+  SIGN_GUARD_MOTION,
   SIGN_GUARD_SURFACE_STYLE,
   SignGuardRiseIn,
   SignGuardWords,
@@ -32,6 +40,7 @@ import {
 
 import type { ISignGuardFinding, ISignGuardGoAhead } from './signGuardFinding';
 import type { ISignGuardSurface, ISignGuardWords } from './SignGuardWords';
+import type { ViewStyle } from 'react-native';
 
 // The surface each kind of finding puts on the button.
 export const SIGN_GUARD_FINDING_SURFACE: Record<
@@ -40,7 +49,7 @@ export const SIGN_GUARD_FINDING_SURFACE: Record<
 > = {
   incomplete: 'waiting',
   warning: 'caution',
-  critical: 'action',
+  critical: 'critical',
 };
 
 const WARNING_HOLD_MS = 1000;
@@ -61,6 +70,13 @@ const LOOK_BUTTON = {
     borderColor: '$transparent',
     icon: 'ShieldQuestionOutline',
     iconColor: '$iconSubdued',
+  },
+  // A malicious site, the warning's way in red: the triangle says danger. ✕ rejects until the details show Reject.
+  critical: {
+    surface: 'critical',
+    borderColor: '$critical4',
+    icon: 'ErrorSolid',
+    iconColor: '$iconCritical',
   },
 } as const;
 
@@ -145,6 +161,7 @@ export function LookButton({
   icon,
   enteredFrom,
   isGuarded,
+  isEntering = true,
   onPress,
 }: {
   title: string;
@@ -154,6 +171,8 @@ export function LookButton({
   icon?: IKeyOfIcons;
   enteredFrom: ISignGuardSurface;
   isGuarded: boolean;
+  // Crossing back in where Reject was, it only fades in with its slot: its words and shield don't arrive on their own.
+  isEntering?: boolean;
   onPress: () => void;
 }) {
   const style = LOOK_BUTTON[look];
@@ -193,10 +212,10 @@ export function LookButton({
         onPress={isGuarded ? undefined : onPress}
       >
         <SignGuardWords
-          isEntering
+          isEntering={isEntering}
           words={{
             ...getLookWords({ title, look, icon }),
-            isIconArriving: true,
+            isIconArriving: isEntering,
           }}
         />
       </XStack>
@@ -204,51 +223,101 @@ export function LookButton({
   );
 }
 
-// A malicious finding and the only way forward, which opens the details; it never confirms.
-function ReasonLine({
-  title,
-  isGuarded,
-  onPress,
+// A malicious finding's button and Reject cross where they stand as its details open and close, with the fades of the pages
+// above them: the one leaving fades out, lying over the other on the footer's bottom edge, as the other fades in, rather
+// than one surface easing into the other through a muddy red.
+
+type ICrossSlot = {
+  id: number;
+  key: string;
+  node: ReactNode;
+  role: 'shown' | 'leaving';
+};
+
+function CrossSlot({
+  slot,
+  onGone,
 }: {
-  title: string;
-  isGuarded: boolean;
-  onPress: () => void;
+  slot: ICrossSlot;
+  onGone: (id: number) => void;
 }) {
-  const intl = useIntl();
-  // In a window already open, the reason sits at the footer's left, its words on the page's edge, as high as the button
-  // beside it so Reject stays where the confirm button was.
-  const isWide = useIsConfirmWide();
-  const action = intl.formatMessage({
-    id: ETranslations.sign_guard_confirm_anyway__action,
+  const reduceMotion = useReducedMotion();
+  const { id, role } = slot;
+  // The first is there from the start; each one after it fades in.
+  const opacity = useSharedValue(id === 0 ? 1 : 0);
+  useEffect(() => {
+    const reduced = {
+      duration: SIGN_GUARD_MOTION.reducedMs,
+      easing: SIGN_GUARD_EASE_OUT,
+    };
+    if (role === 'leaving') {
+      const out = reduceMotion ? reduced : SIGN_GUARD_FADE_OUT;
+      opacity.value = withTiming(0, out);
+      const timer = setTimeout(() => onGone(id), out.duration);
+      return () => clearTimeout(timer);
+    }
+    opacity.value = withTiming(1, reduceMotion ? reduced : SIGN_GUARD_FADE_IN);
+    return undefined;
+  }, [id, onGone, opacity, reduceMotion, role]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  // Its width in the footer, kept once it leaves: in a window already open the two buttons differ in width, and the one
+  // leaving stays exactly where it stood, at the footer's right.
+  const [width, setWidth] = useState<number>();
+  const isLeaving = role === 'leaving';
+  const leavingLayout: ViewStyle = {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    ...(width === undefined ? { left: 0 } : { width }),
+  };
+  return (
+    <Animated.View
+      onLayout={
+        isLeaving
+          ? undefined
+          : (event) => {
+              const next = event.nativeEvent.layout.width;
+              setWidth((current) => (current === next ? current : next));
+            }
+      }
+      style={[isLeaving ? leavingLayout : null, style]}
+      pointerEvents={isLeaving ? 'none' : 'auto'}
+      aria-hidden={isLeaving}
+    >
+      {slot.node}
+    </Animated.View>
+  );
+}
+
+function FindingCross({
+  crossKey,
+  children,
+}: {
+  // What shows: the finding's button, or what its details put in the footer.
+  crossKey: string;
+  children: ReactNode;
+}) {
+  const [slots, setSlots] = useState<ICrossSlot[]>(() => [
+    { id: 0, key: crossKey, node: children, role: 'shown' },
+  ]);
+  const head = slots[slots.length - 1];
+  if (head.key !== crossKey) {
+    setSlots([
+      ...slots.map((slot) => ({ ...slot, role: 'leaving' as const })),
+      { id: head.id + 1, key: crossKey, node: children, role: 'shown' },
+    ]);
+  } else if (head.node !== children) {
+    setSlots([...slots.slice(0, -1), { ...head, node: children }]);
+  }
+  const [removeSlot] = useState(() => (id: number) => {
+    setSlots((current) => current.filter((slot) => slot.id !== id));
   });
   return (
-    <XStack
-      role="button"
-      aria-label={`${title}. ${action}`}
-      minHeight={isWide ? CONFIRM_WIDE_BUTTON.h : '$11'}
-      gap="$1.5"
-      alignItems="center"
-      justifyContent={isWide ? 'flex-start' : 'center'}
-      {...(isWide ? { px: '$2', mx: '$-2' } : null)}
-      borderRadius="$2"
-      cursor="pointer"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ opacity: 0.6 }}
-      focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
-      {...(platformEnv.isNative
-        ? undefined
-        : getSignGuardKeyProps(isGuarded ? undefined : onPress))}
-      onPress={isGuarded ? undefined : onPress}
-    >
-      <Icon name="ShieldFailureSolid" size="$5" color="$iconCritical" />
-      <SizableText size="$bodyMdMedium" color="$textCritical" flexShrink={1}>
-        {title}
-      </SizableText>
-      <SizableText size="$bodyMd" color="$textSubdued">
-        {`· ${action}`}
-      </SizableText>
-      <Icon name="ChevronRightSmallOutline" size="$5" color="$iconSubdued" />
-    </XStack>
+    <YStack>
+      {slots.map((slot) => (
+        <CrossSlot key={slot.id} slot={slot} onGone={removeSlot} />
+      ))}
+    </YStack>
   );
 }
 
@@ -256,10 +325,13 @@ function ReasonLine({
 function RejectButton({
   enteredFrom,
   isGuarded,
+  isEntering = true,
   onReject,
 }: {
   enteredFrom: ISignGuardSurface;
   isGuarded: boolean;
+  // Crossing in where the finding's button was, it only fades in with its slot: its words don't rise on their own.
+  isEntering?: boolean;
   onReject: IOnReject;
 }) {
   const intl = useIntl();
@@ -311,7 +383,7 @@ function RejectButton({
           aria-label={rejectText}
         >
           <SignGuardWords
-            isEntering
+            isEntering={isEntering}
             words={{
               text: rejectText,
               color: '$textInverse',
@@ -323,8 +395,8 @@ function RejectButton({
   );
 }
 
-// The footer when SignGuard found something to accept: a warning is looked at, then held for 1 s; a malicious finding makes
-// Reject the button, and its details ask for the statement ticked and a 3 s hold.
+// The footer when SignGuard found something to accept: a warning is looked at, then held for 1 s; a malicious finding is
+// looked at the same way, in red, and its details ask for the statement ticked and a 3 s hold, with Reject under it.
 export function SignGuardFindingFooter({
   finding,
   isDetailsOpen,
@@ -390,6 +462,15 @@ export function SignGuardFindingFooter({
     return () => clearTimeout(timer);
   }, []);
 
+  // Once a malicious finding's details have opened or closed here, its button and Reject cross rather than each easing
+  // in from the surface before it.
+  const [shownDetailsOpen, setShownDetailsOpen] = useState(isDetailsOpen);
+  const [hasCrossed, setHasCrossed] = useState(false);
+  if (shownDetailsOpen !== isDetailsOpen) {
+    setShownDetailsOpen(isDetailsOpen);
+    setHasCrossed(true);
+  }
+
   const incompleteTitle = intl.formatMessage({
     id: finding.isSiteUnverified
       ? ETranslations.sign_guard_unverified_site__title
@@ -410,8 +491,7 @@ export function SignGuardFindingFooter({
   useEffect(() => {
     setWasLookShown(isLookShown);
   }, [isLookShown]);
-  // A malicious finding: its reason (in its details, the way ahead) over Reject; in a window already open, at Reject's
-  // left. The request and its details share the one container, so Reject stays the same button as the details open.
+  // A malicious finding's details: the way ahead over Reject; in a window already open, at Reject's left.
   const MaliciousStack = isWide ? XStack : YStack;
   const maliciousStackProps = isWide
     ? ({
@@ -497,42 +577,31 @@ export function SignGuardFindingFooter({
       ) : null;
     }
     content = (
-      <MaliciousStack gap="$3" {...maliciousStackProps}>
-        {goAheadInPlace}
-        <RejectButton
-          key="reject"
-          enteredFrom={enteredFrom}
-          isGuarded={false}
-          onReject={onReject}
-        />
-      </MaliciousStack>
+      <FindingCross crossKey="details">
+        <MaliciousStack gap="$3" {...maliciousStackProps}>
+          {goAheadInPlace}
+          <RejectButton
+            key="reject"
+            enteredFrom={hasCrossed ? 'action' : enteredFrom}
+            isGuarded={false}
+            isEntering={!hasCrossed}
+            onReject={onReject}
+          />
+        </MaliciousStack>
+      </FindingCross>
     );
   } else {
-    const reason = (
-      <SignGuardRiseIn key="reason">
-        <ReasonLine
+    content = (
+      <FindingCross crossKey="look">
+        <LookButton
           title={title}
+          look="critical"
+          enteredFrom={hasCrossed ? 'critical' : enteredFrom}
           isGuarded={isGuarded}
+          isEntering={!hasCrossed}
           onPress={onOpenDetails}
         />
-      </SignGuardRiseIn>
-    );
-    content = (
-      <MaliciousStack gap="$1" {...maliciousStackProps}>
-        {isWide ? (
-          <YStack flex={1} minWidth={0}>
-            {reason}
-          </YStack>
-        ) : (
-          reason
-        )}
-        <RejectButton
-          key="reject"
-          enteredFrom={enteredFrom}
-          isGuarded={isGuarded}
-          onReject={onReject}
-        />
-      </MaliciousStack>
+      </FindingCross>
     );
   }
   // In a window already open, the button keeps its own width at the footer's right.

@@ -55,7 +55,7 @@ const SITE_MARK: Record<
   { icon: IKeyOfIcons; color: IIconProps['color'] }
 > = {
   warning: { icon: 'ShieldExclamationSolid', color: '$iconCaution' },
-  critical: { icon: 'ShieldFailureSolid', color: '$iconCritical' },
+  critical: { icon: 'ErrorSolid', color: '$iconCritical' },
   incomplete: { icon: 'ShieldQuestionOutline', color: '$iconSubdued' },
 };
 

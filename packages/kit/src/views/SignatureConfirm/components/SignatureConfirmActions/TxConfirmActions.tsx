@@ -1589,7 +1589,11 @@ function TxConfirmActions(props: IProps) {
   // A finding takes over whatever button was on screen, and eases from its surface.
   let guardSurface: ISignGuardSurface = 'waiting';
   if (isFindingShown && signGuard) {
-    guardSurface = SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
+    // A malicious finding's details put Reject, on the action's surface, where its light red button was.
+    guardSurface =
+      signGuard.finding.kind === 'critical' && signGuard.isDetailsOpen
+        ? 'action'
+        : SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
   } else if (isHighFee) {
     guardSurface = 'caution';
   } else if (

@@ -71,7 +71,7 @@ const LOOK: Record<
     bg: '$bgCritical',
     borderColor: '$transparent',
     color: '$textCritical',
-    icon: 'ShieldFailureSolid',
+    icon: 'ErrorSolid',
     iconColor: '$iconCritical',
     fill: '$bgCriticalStrong',
     fillColor: '$textOnColor',

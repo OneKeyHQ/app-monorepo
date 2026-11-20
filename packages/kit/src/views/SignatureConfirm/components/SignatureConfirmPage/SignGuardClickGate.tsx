@@ -73,7 +73,7 @@ const LOOK: Record<
     borderColor: '$transparent',
     fill: '$critical5',
     color: '$textCritical',
-    icon: 'ShieldFailureSolid',
+    icon: 'ErrorSolid',
     iconColor: '$iconCritical',
   },
 };
