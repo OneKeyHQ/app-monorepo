@@ -71,14 +71,14 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
 
         const metadata: Record<string, string> = {};
 
-        const isIgnoreFile = (filePath: string): boolean => {
+        const isIgnoreFile = (relativePath: string): boolean => {
           return (
-            filePath.endsWith('.DS_Store') ||
-            filePath.endsWith('.js.LICENSE.txt') ||
-            filePath.endsWith('.LICENSE.txt') ||
-            filePath.endsWith('.js.map') ||
-            filePath.endsWith('.css.map') ||
-            path.basename(filePath) === 'metadata.json'
+            relativePath.endsWith('.DS_Store') ||
+            relativePath.endsWith('.js.LICENSE.txt') ||
+            relativePath.endsWith('.LICENSE.txt') ||
+            relativePath.endsWith('.js.map') ||
+            relativePath.endsWith('.css.map') ||
+            relativePath === 'metadata.json'
           );
         };
 
@@ -86,7 +86,7 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           try {
             const stats = fs.statSync(filePath);
             if (stats.isFile()) {
-              if (isIgnoreFile(filePath)) {
+              if (isIgnoreFile(relativePath)) {
                 return;
               }
               const fileContent = fs.readFileSync(filePath);
@@ -99,13 +99,12 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
             } else if (stats.isDirectory()) {
               const files = fs.readdirSync(filePath).toSorted();
               files.forEach((file) => {
-                if (!isIgnoreFile(file)) {
-                  const fullPath = path.join(filePath, file);
-                  const relPath = path
-                    .join(relativePath, file)
-                    .split(path.sep)
-                    .join('/');
-                  hashFile(fullPath, relPath);
+                const relPath = path
+                  .join(relativePath, file)
+                  .split(path.sep)
+                  .join('/');
+                if (!isIgnoreFile(relPath)) {
+                  hashFile(path.join(filePath, file), relPath);
                 }
               });
             }

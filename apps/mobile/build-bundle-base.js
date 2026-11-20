@@ -200,17 +200,7 @@ const ensureZipOutputPath = async () => {
 const nodeExecutablePath = process.execPath;
 console.log(`Node.js executable path: ${nodeExecutablePath}`);
 
-const ignoreFiles = ['.DS_Store'];
-const exactIgnoreFiles = new Set(['metadata.json', 'dist.zip']);
-
-const shouldIgnoreFile = (fileName) => {
-  if (exactIgnoreFiles.has(fileName)) {
-    return true;
-  }
-  return ignoreFiles.some((pattern) => {
-    return fileName.endsWith(pattern);
-  });
-};
+const rootControlFiles = new Set(['metadata.json', 'dist.zip']);
 
 const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
   const metadata = {};
@@ -221,8 +211,16 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
     items.forEach((item) => {
       const itemPath = path.join(currentPath, item);
       const stat = fs.statSync(itemPath);
+      const relativePath = path
+        .relative(dirPath, itemPath)
+        .split(path.sep)
+        .join('/');
 
-      if (stat.isFile() && !shouldIgnoreFile(item)) {
+      if (
+        stat.isFile() &&
+        item !== '.DS_Store' &&
+        !rootControlFiles.has(relativePath)
+      ) {
         try {
           const fileContent = fs.readFileSync(itemPath);
           const hash = crypto
@@ -230,11 +228,6 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
             .update(fileContent)
             .digest('hex');
 
-          // Use relative path from the base directory as the key
-          const relativePath = path
-            .relative(dirPath, itemPath)
-            .split(path.sep)
-            .join('/');
           metadata[relativePath] = hash;
         } catch (error) {
           console.warn(`Failed to hash file ${itemPath}:`, error.message);
