@@ -327,7 +327,7 @@ test('rejects a managed ZIP symlink escaping the download root', async () => {
     api.verifyBundleASC({
       latestVersion: '6.6.0',
       bundleVersion: '123',
-      sha256: 'hash',
+      sha256: crypto.createHash('sha256').update('untouched').digest('hex'),
       signature: 'signature',
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
@@ -419,7 +419,10 @@ test.each([false, true])(
         api.verifyBundleASC({
           latestVersion: identity.appVersion,
           bundleVersion: identity.bundleVersion,
-          sha256: 'unused',
+          sha256: crypto
+            .createHash('sha256')
+            .update('managed ZIP')
+            .digest('hex'),
           skipGPGVerification: true,
         }),
         { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
