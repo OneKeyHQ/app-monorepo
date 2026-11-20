@@ -25,25 +25,45 @@ import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
 import type { LayoutChangeEvent, ViewStyle } from 'react-native';
+import type { WithTimingConfig } from 'react-native-reanimated';
 
-// The details push into the same sheet in 400 ms and go back in 300 ms, both on the sheet's own curve.
-const PUSH_MS = 400;
-const BACK_MS = 300;
+// A page goes in and out of the same sheet without moving sideways (as in Family's sheets): pushed in, it rises 16 pt into
+// place as it fades in, on the sheet's curve, while the page under it fades where it stands; going back, it sinks 8 pt as
+// it fades, and the page under it fades back where it stands. The sheet's own easing to the new height carries the rest.
 const PUSH_EASE = Easing.bezier(0.32, 0.72, 0, 1);
-// The request moves a third of the way and fades as the details cover it.
-const UNDER_SHIFT = 0.3;
-// Words in the header move this far as they change with the page.
-const TITLE_SHIFT = 8;
+const RISE = 16;
+const RISE_MS = 270;
+const SINK = 8;
+const SINK_MS = 200;
+// The fades as measured frame by frame in Family's sheets: what comes in fades in over 140 ms, easing out gently (a
+// steep curve shows it half there on its first frame, as if cut in); what goes on a push fades out evenly in 100 ms;
+// going back, the two cross in 140 ms, slow at both ends.
+export const SIGN_GUARD_FADE_IN = {
+  duration: 140,
+  easing: Easing.bezier(0.25, 0.46, 0.45, 0.94),
+} satisfies WithTimingConfig;
+export const SIGN_GUARD_FADE_OUT = {
+  duration: 100,
+  easing: Easing.linear,
+} satisfies WithTimingConfig;
+const BACK_CROSS = {
+  duration: 140,
+  easing: Easing.bezier(0.45, 0, 0.55, 1),
+} satisfies WithTimingConfig;
+// About as long as iOS takes to ease the sheet to a new height.
+const SHEET_EASE_MS = 300;
+// Words in the header move this far as they change with the page, the way the page does.
+const TITLE_SHIFT = 6;
 // The page body's side padding ($5): the details cover it too, so nothing under them shows at the sides.
 const BODY_INSET = 20;
 // Details kept ready are built once the push that brought their page in is over, so building them stalls neither push.
-const STANDBY_AFTER_MS = PUSH_MS + 100;
+const STANDBY_AFTER_MS = RISE_MS + 100;
 
 const LAYER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 };
 
-// SignGuard's details push in over the request, in the same sheet: the request slides a third of the way left and fades
-// while the details come in from the right edge. The request stays mounted under them, so going back finds it as it
-// was; whichever shows sets the sheet's height.
+// A page pushed over the request (SignGuard's details, the data, a fee's choices…), in the same sheet: it rises into
+// place as it fades in over the request, which fades where it stands. The request stays mounted under it, so going back
+// finds it as it was; whichever shows sets the sheet's height.
 export function SignGuardPush({
   page,
   details,
@@ -57,10 +77,6 @@ export function SignGuardPush({
 }) {
   const reduceMotion = useReducedMotion();
   const isOpen = Boolean(details);
-  // Not state: the details mount only as they open, and their first frame is drawn from the style as first set up, so
-  // a width kept in state would still be the 0 from before the first layout, and the details would show 40 pt from
-  // their place for a frame before jumping off to the right.
-  const width = useSharedValue(0);
   const [pageHeight, setPageHeight] = useState(0);
   // The details that went back stay drawn while they slide out.
   const [shownDetails, setShownDetails] = useState(details);
@@ -79,50 +95,86 @@ export function SignGuardPush({
   // Details that went back are built anew once out of view, so the next time they open as they first did rather than
   // as they were left.
   const [visit, setVisit] = useState(0);
-  const progress = useSharedValue(isOpen ? 1 : 0);
-  useEffect(() => {
-    let duration = isOpen ? PUSH_MS : BACK_MS;
-    if (reduceMotion) {
-      duration = SIGN_GUARD_MOTION.reducedMs;
+  const pageOpacity = useSharedValue(isOpen ? 0 : 1);
+  const detailsOpacity = useSharedValue(isOpen ? 1 : 0);
+  const detailsShift = useSharedValue(0);
+  // Whether the details are out of view, gone back (or never opened): opened again, they rise from below anew; caught
+  // while still going back, they turn round from where they are.
+  const isDetailsGoneRef = useRef(!isOpen);
+  // The way to go once the page coming in is drawn. A page is built and laid out before it moves: started at once, the
+  // fade's first frames pass while the app is still building it, and the page shows already most of the way in, as if
+  // cut in. Started once it is laid out, which is also when the sheet starts easing to its height, the two move as one.
+  const pendingRef = useRef<'open' | 'back' | null>(null);
+  const goneTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const startPending = useCallback(() => {
+    const direction = pendingRef.current;
+    if (!direction) {
+      return;
     }
-    progress.value = withTiming(isOpen ? 1 : 0, {
-      duration,
-      easing: reduceMotion ? SIGN_GUARD_EASE_OUT : PUSH_EASE,
-    });
-    if (isOpen) {
-      return undefined;
+    pendingRef.current = null;
+    const fade = (config: WithTimingConfig): WithTimingConfig =>
+      reduceMotion
+        ? { duration: SIGN_GUARD_MOTION.reducedMs, easing: SIGN_GUARD_EASE_OUT }
+        : config;
+    if (direction === 'open') {
+      pageOpacity.value = withTiming(0, fade(SIGN_GUARD_FADE_OUT));
+      detailsOpacity.value = withTiming(1, fade(SIGN_GUARD_FADE_IN));
+      detailsShift.value = reduceMotion
+        ? 0
+        : withTiming(0, { duration: RISE_MS, easing: PUSH_EASE });
+      return;
+    }
+    pageOpacity.value = withTiming(1, fade(BACK_CROSS));
+    detailsOpacity.value = withTiming(0, fade(BACK_CROSS));
+    if (!reduceMotion) {
+      detailsShift.value = withTiming(SINK, {
+        duration: SINK_MS,
+        easing: SIGN_GUARD_EASE_OUT,
+      });
     }
     // Gone back: the details leave the tree once they are out of view.
-    const timer = setTimeout(() => {
-      setShownDetails(null);
-      setVisit((current) => current + 1);
-    }, duration);
-    return () => clearTimeout(timer);
-  }, [isOpen, progress, reduceMotion]);
+    goneTimerRef.current = setTimeout(
+      () => {
+        isDetailsGoneRef.current = true;
+        setShownDetails(null);
+        setVisit((current) => current + 1);
+      },
+      reduceMotion ? SIGN_GUARD_MOTION.reducedMs : SINK_MS,
+    );
+  }, [detailsOpacity, detailsShift, pageOpacity, reduceMotion]);
+  const isFirstRunRef = useRef(true);
+  useLayoutEffect(() => {
+    if (isFirstRunRef.current) {
+      isFirstRunRef.current = false;
+      return undefined;
+    }
+    clearTimeout(goneTimerRef.current);
+    if (isOpen && isDetailsGoneRef.current) {
+      isDetailsGoneRef.current = false;
+      detailsOpacity.value = 0;
+      detailsShift.value = reduceMotion ? 0 : RISE;
+    }
+    pendingRef.current = isOpen ? 'open' : 'back';
+    // Laid out, the sheet's content reports a new size (onLayout below); a page of the same height doesn't, so two frames
+    // on, once the app has drawn, it goes all the same.
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(startPending);
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
+  }, [detailsOpacity, detailsShift, isOpen, reduceMotion, startPending]);
+  useEffect(() => () => clearTimeout(goneTimerRef.current), []);
 
-  const pageStyle = useAnimatedStyle(() => ({
-    opacity: 1 - progress.value,
-    transform: [
-      {
-        translateX: reduceMotion
-          ? 0
-          : -UNDER_SHIFT * width.value * progress.value,
-      },
-    ],
-  }));
+  const pageStyle = useAnimatedStyle(() => ({ opacity: pageOpacity.value }));
   const detailsStyle = useAnimatedStyle(() => ({
-    opacity: reduceMotion ? progress.value : 1,
-    transform: [
-      {
-        translateX: reduceMotion
-          ? 0
-          : (1 - progress.value) * (width.value + BODY_INSET * 2),
-      },
-    ],
+    opacity: detailsOpacity.value,
+    transform: [{ translateY: detailsShift.value }],
   }));
-  const handleLayout = (event: LayoutChangeEvent) => {
-    width.value = event.nativeEvent.layout.width;
-  };
   const handlePageLayout = (event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout.height;
     setPageHeight((current) => (current === next ? current : next));
@@ -141,7 +193,7 @@ export function SignGuardPush({
   const drawnDetails = shownDetails ?? (isStandbyDue ? standby : null);
   const hasDetails = Boolean(drawnDetails);
   return (
-    <YStack onLayout={handleLayout}>
+    <YStack onLayout={startPending}>
       {/* Whichever page is in front sits in the flow, so the sheet fits it; the other lies over it. */}
       <Animated.View
         style={[isOpen ? LAYER : null, pageStyle]}
@@ -159,7 +211,7 @@ export function SignGuardPush({
           aria-hidden={!isOpen}
         >
           <YStack ref={detailsRef} mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
-            {/* Details shorter than the request still cover all of it as they move, so none of it shows below them. */}
+            {/* Details shorter than the request still cover all of it as they come in, so none of it shows below them. */}
             <YStack
               position="absolute"
               top={0}
@@ -178,12 +230,10 @@ export function SignGuardPush({
   );
 }
 
-// The next request in a row comes in 24 pt from the right as it fades in, on the sheet's curve; the one before is gone at
-// once. With Reduce Motion it only fades in.
-const NEXT_SHIFT = 24;
-const NEXT_MS = 300;
+// The next request in a row comes in as a page pushed in does: the one before fades where it stands in 120 ms, then the
+// next rises 16 pt into place as it fades in. With Reduce Motion they only fade.
 
-// One by one (T1.7): each request after the first comes into the same sheet the way a page is pushed, from the right.
+// One by one (T1.7): each request after the first comes into the same sheet the way a page is pushed.
 export function SignGuardNextRequest({
   position,
   isReading,
@@ -205,38 +255,88 @@ export function SignGuardNextRequest({
     const next = event.nativeEvent.layout.height;
     setReadHeight((current) => (current === next ? current : next));
   };
-  const progress = useSharedValue(1);
-  const shownPositionRef = useRef(position);
-  // Before the frame is drawn, so the next request never shows in place first.
+  // The request drawn last, as it was last drawn: when the row moves on, it is what fades out.
+  const lastDrawnRef = useRef<{ position: number; node: ReactNode }>({
+    position,
+    node: children,
+  });
+  // While the one before fades out it is still what is drawn: its own element in the same place in the tree, so nothing
+  // in it mounts again, and nothing in it takes a tap.
+  const [leaving, setLeaving] = useState<{
+    position: number;
+    node: ReactNode;
+  } | null>(null);
+  const lastDrawn = lastDrawnRef.current;
+  if (!leaving && lastDrawn.position >= 0 && position > lastDrawn.position) {
+    setLeaving(lastDrawn);
+  }
   useLayoutEffect(() => {
-    const shown = shownPositionRef.current;
-    shownPositionRef.current = position;
-    if (shown < 0 || position <= shown) {
+    if (!leaving) {
+      lastDrawnRef.current = { position, node: children };
+    }
+  });
+  const opacity = useSharedValue(1);
+  const shift = useSharedValue(0);
+  useLayoutEffect(() => {
+    if (!leaving) {
+      return undefined;
+    }
+    const duration = reduceMotion
+      ? SIGN_GUARD_MOTION.reducedMs
+      : SIGN_GUARD_FADE_OUT.duration;
+    opacity.value = withTiming(
+      0,
+      reduceMotion
+        ? { duration, easing: SIGN_GUARD_EASE_OUT }
+        : SIGN_GUARD_FADE_OUT,
+    );
+    const timer = setTimeout(() => setLeaving(null), duration);
+    return () => clearTimeout(timer);
+  }, [leaving, opacity, reduceMotion]);
+  const enteredPositionRef = useRef(position);
+  // Once the one before is gone, before the frame is drawn, so the next request never shows in place first.
+  useLayoutEffect(() => {
+    if (leaving) {
       return;
     }
-    progress.value = withSequence(
+    const entered = enteredPositionRef.current;
+    enteredPositionRef.current = position;
+    if (entered < 0 || position <= entered) {
+      return;
+    }
+    opacity.value = withSequence(
       withTiming(0, { duration: 0 }),
-      withTiming(1, {
-        duration: reduceMotion ? SIGN_GUARD_MOTION.reducedMs : NEXT_MS,
-        easing: reduceMotion ? SIGN_GUARD_EASE_OUT : PUSH_EASE,
-      }),
+      withTiming(
+        1,
+        reduceMotion
+          ? {
+              duration: SIGN_GUARD_MOTION.reducedMs,
+              easing: SIGN_GUARD_EASE_OUT,
+            }
+          : SIGN_GUARD_FADE_IN,
+      ),
     );
-  }, [position, progress, reduceMotion]);
+    shift.value = reduceMotion
+      ? 0
+      : withSequence(
+          withTiming(RISE, { duration: 0 }),
+          withTiming(0, { duration: RISE_MS, easing: PUSH_EASE }),
+        );
+  }, [leaving, opacity, position, reduceMotion, shift]);
   const style = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [
-      { translateX: reduceMotion ? 0 : (1 - progress.value) * NEXT_SHIFT },
-    ],
+    opacity: opacity.value,
+    transform: [{ translateY: shift.value }],
   }));
   return (
     <Animated.View
       onLayout={handleLayout}
+      pointerEvents={leaving ? 'none' : 'auto'}
       style={[
         style,
         isReading && readHeight ? { minHeight: readHeight } : null,
       ]}
     >
-      {children}
+      {leaving ? leaving.node : children}
     </Animated.View>
   );
 }
@@ -257,7 +357,7 @@ function TitleSlot({
   onGone,
 }: {
   slot: ITitleSlot;
-  // The way the page moved: pushing in sends words left, going back sends them right.
+  // The way the page moved: pushed in, the new words rise into place; going back, the old ones sink as they fade.
   isPushing: boolean;
   // Leaning left, as a title in a window already open: the leaving one stays where it stood.
   isWide?: boolean;
@@ -268,16 +368,15 @@ function TitleSlot({
   const { id, role } = slot;
   const entering = role === 'entering';
   const opacity = useSharedValue(entering ? 0 : 1);
-  const startShift = isPushing ? TITLE_SHIFT : -TITLE_SHIFT;
-  const shift = useSharedValue(entering && !reduceMotion ? startShift : 0);
+  const shift = useSharedValue(
+    entering && isPushing && !reduceMotion ? TITLE_SHIFT : 0,
+  );
   useEffect(() => {
     if (role === 'entering') {
-      const config = {
-        duration: reduceMotion
-          ? SIGN_GUARD_MOTION.reducedMs
-          : SIGN_GUARD_MOTION.inMs,
-        easing: SIGN_GUARD_EASE_OUT,
-      };
+      // As long as the page's own fade, so the header and the page read as one change.
+      const config = reduceMotion
+        ? { duration: SIGN_GUARD_MOTION.reducedMs, easing: SIGN_GUARD_EASE_OUT }
+        : SIGN_GUARD_FADE_IN;
       // The wait is the animation's own, not a timer's: a timer runs late while the page coming in is being built, and
       // the header stood empty meanwhile.
       const delay = reduceMotion ? 0 : SIGN_GUARD_MOTION.inDelayMs;
@@ -291,11 +390,8 @@ function TitleSlot({
         : SIGN_GUARD_MOTION.outMs;
       const config = { duration, easing: SIGN_GUARD_EASE_OUT };
       opacity.value = withTiming(0, config);
-      if (!reduceMotion) {
-        shift.value = withTiming(
-          isPushing ? -TITLE_SHIFT : TITLE_SHIFT,
-          config,
-        );
+      if (!reduceMotion && !isPushing) {
+        shift.value = withTiming(TITLE_SHIFT, config);
       }
       const timer = setTimeout(() => onGone(id), duration);
       return () => clearTimeout(timer);
@@ -304,7 +400,7 @@ function TitleSlot({
   }, [id, isPushing, onGone, opacity, reduceMotion, role, shift]);
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,
-    transform: [{ translateX: shift.value }],
+    transform: [{ translateY: shift.value }],
   }));
   return (
     <Animated.View
@@ -331,8 +427,9 @@ function TitleSlot({
   );
 }
 
-// The header's title changes with the page, sideways like it: the old one leaves 8 pt the way the page goes and the new
-// one comes in from the other side 80 ms later, so the two never show at once.
+// The header's title changes with the page, the way it does: pushed in, the old one fades where it stands and the new one
+// rises 6 pt into place 80 ms later; going back, the old one sinks 6 pt as it fades and the new one fades in where it
+// stands. The two never show at once.
 export function SignGuardPushTitle({
   depth,
   request,
@@ -498,7 +595,7 @@ export function SignGuardHeaderLeftButton({
 
 // A button that comes with a page waits about as long as iOS takes to ease the sheet to the height that fits it, so it
 // rises into a still footer rather than standing over the page as the sheet grows under it.
-const FOOTER_WAIT_MS = BACK_MS;
+const FOOTER_WAIT_MS = SHEET_EASE_MS;
 // It rises this far as it comes in, as a part joining a button already in place does (SignGuardRiseIn).
 const FOOTER_RISE = 8;
 // Laid out as the footer's own row of buttons, so a button in it takes the room it would there.
