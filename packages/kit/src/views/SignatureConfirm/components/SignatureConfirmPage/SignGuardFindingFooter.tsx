@@ -71,10 +71,11 @@ const LOOK_BUTTON = {
     icon: 'ShieldQuestionOutline',
     iconColor: '$iconSubdued',
   },
-  // A malicious site, the warning's way in red: the triangle says danger. ✕ rejects until the details show Reject.
+  // A malicious site, the warning's way in red, without the ring: the triangle says danger. ✕ rejects until the details
+  // show Reject.
   critical: {
     surface: 'critical',
-    borderColor: '$critical4',
+    borderColor: '$transparent',
     icon: 'ErrorSolid',
     iconColor: '$iconCritical',
   },
