@@ -70,8 +70,13 @@ describe('download cancellation boundaries', () => {
     });
     const outcome = download.catch((error: unknown) => error);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(timers).toHaveBeenCalledTimes(8);
-    for (let index = 1; index <= 8; index += 1) {
+    expect(timers).toHaveBeenCalledTimes(9);
+    expect(timers).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Function),
+      15 * 60_000,
+    );
+    for (let index = 2; index <= 9; index += 1) {
       expect(timers).toHaveBeenNthCalledWith(
         index,
         expect.any(Function),
@@ -106,7 +111,7 @@ describe('download cancellation boundaries', () => {
       });
       const outcome = download.catch((error: unknown) => error);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(jest.getTimerCount()).toBe(1);
+      expect(jest.getTimerCount()).toBe(2);
       controller.abort();
       expectCancelled(await outcome);
       expect(jest.getTimerCount()).toBe(0);

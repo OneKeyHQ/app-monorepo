@@ -699,7 +699,8 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   const inactiveDir = getBundleExtractDir({ appVersion, bundleVersion });
   fs.mkdirSync(inactiveDir, { recursive: true });
-  fs.writeFileSync(path.join(inactiveDir, 'stale.txt'), 'stale');
+  const existingFile = path.join(inactiveDir, 'stale.txt');
+  fs.writeFileSync(existingFile, 'stale');
   const destZip = path.join(
     api.getDownloadDir(),
     `${appVersion}-${bundleVersion}.zip`,
@@ -735,7 +736,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   expect(mockGetEntriesOverride).not.toHaveBeenCalled();
   expect(mockExtractAllToSpy).not.toHaveBeenCalled();
-  expect(fs.existsSync(inactiveDir)).toBe(false);
+  expect(fs.readFileSync(existingFile, 'utf8')).toBe('stale');
   fs.writeFileSync(destZip, originalZip);
 
   // 2. Single entry size > MAX_BUNDLE_UNCOMPRESSED_BYTES
