@@ -38,6 +38,19 @@ function classifyElectronRequestError(error: Error) {
     : classifyNodeError(error);
 }
 
+function requireHttpsUrl(value: string, base?: string): URL {
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === 'https:') return url;
+  } catch {
+    // Report malformed URLs through the update error contract.
+  }
+  throw createUpdateError({
+    code: EUpdateErrorCode.securityRejected,
+    step: 'download',
+  });
+}
+
 export interface IUpdateResponse {
   response: {
     statusCode?: number;
@@ -63,12 +76,7 @@ export async function requestUpdateUrl(
         code: EUpdateErrorCode.cancelled,
         step: 'download',
       });
-    if (new URL(url).protocol !== 'https:') {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
-      });
-    }
+    const currentOrigin = requireHttpsUrl(url).origin;
     const currentUrl = url;
     const currentHeaders = requestHeaders;
     const outcome = await new Promise<
@@ -187,15 +195,9 @@ export async function requestUpdateUrl(
       request.end();
     });
     if ('response' in outcome) return outcome;
-    const next = new URL(outcome.redirectUrl, url);
-    if (next.protocol !== 'https:') {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
-      });
-    }
+    const next = requireHttpsUrl(outcome.redirectUrl, currentUrl);
     requestHeaders =
-      next.origin === new URL(url).origin
+      next.origin === currentOrigin
         ? requestHeaders
         : stripSensitiveHeaders(requestHeaders);
     url = next.toString();

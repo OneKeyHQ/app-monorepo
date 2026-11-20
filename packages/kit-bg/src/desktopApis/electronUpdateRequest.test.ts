@@ -84,35 +84,35 @@ test('follows Electron manual redirect and strips cross-origin credentials', asy
   expect(redirected.setHeader).toHaveBeenCalledWith('Range', 'bytes=0-0');
 });
 
-test('rejects an HTTPS feed redirect to HTTP before requesting the destination', async () => {
-  mockRequest.mockImplementation(({ url }) => {
-    const request = requestFor(url);
-    request.end.mockImplementation(() => {
-      setImmediate(() =>
-        request.emit(
-          'redirect',
-          302,
-          'GET',
-          'http://cdn.fixture.test/latest.yml',
-          {},
-        ),
-      );
+test.each([
+  'http://cdn.fixture.test/latest.yml',
+  'https://cdn.fixture.test:invalid-port/latest.yml',
+])(
+  'rejects an invalid HTTPS feed redirect to %s before requesting it',
+  async (destination) => {
+    mockRequest.mockImplementation(({ url }) => {
+      const request = requestFor(url);
+      request.end.mockImplementation(() => {
+        setImmediate(() =>
+          request.emit('redirect', 302, 'GET', destination, {}),
+        );
+      });
+      return request;
     });
-    return request;
-  });
 
-  await expect(
-    requestUpdateUrl('https://updates.onekey.test/latest.yml', {}),
-  ).rejects.toMatchObject({
-    data: {
-      updateError: {
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
+    await expect(
+      requestUpdateUrl('https://updates.onekey.test/latest.yml', {}),
+    ).rejects.toMatchObject({
+      data: {
+        updateError: {
+          code: EUpdateErrorCode.securityRejected,
+          step: 'download',
+        },
       },
-    },
-  });
-  expect(mockRequest).toHaveBeenCalledTimes(1);
-});
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('times out a stalled request', async () => {
   mockRequest.mockImplementation(() =>
