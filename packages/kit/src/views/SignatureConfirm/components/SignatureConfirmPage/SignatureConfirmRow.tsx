@@ -13,12 +13,21 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IIconProps, IInputRef, IKeyOfIcons } from '@onekeyhq/components';
+import type {
+  IIconProps,
+  IInputRef,
+  IKeyOfIcons,
+  ISizableTextProps,
+} from '@onekeyhq/components';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  CONFIRM_WIDE_LINE,
+  useConfirmValueSize,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
 
 import type {
   Control,
@@ -131,12 +140,9 @@ export function getSignatureConfirmPressProps(onPress: () => void) {
   };
 }
 
-// In a window already open, the labels are a column and every value starts on one line, 16 after it.
-export const SIGNATURE_CONFIRM_LABEL_COLUMN = 132;
-
 // A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
-// in ⇕ when it opens choices (the network fee). In a window already open, the value follows the label's column, and the
-// › moves to the row's end; the ⇕ stays by its value.
+// in ⇕ when it opens choices (the network fee). In the desktop modal a row is 40 tall: a mouse needs less room than a
+// finger.
 export function SignatureConfirmRow({
   label,
   alignTop,
@@ -151,14 +157,8 @@ export function SignatureConfirmRow({
   children: ReactNode;
 }) {
   const isWide = useIsConfirmWide();
-  const isMarkAtEnd = isWide && trailingIcon === 'ChevronRightSmallOutline';
   const value = (
-    <YStack
-      flexShrink={1}
-      alignItems={isWide ? 'flex-start' : 'flex-end'}
-      gap="$1"
-      {...(isMarkAtEnd ? { flex: 1, minWidth: 0 } : null)}
-    >
+    <YStack flexShrink={1} alignItems="flex-end" gap="$1">
       {children}
     </YStack>
   );
@@ -172,9 +172,9 @@ export function SignatureConfirmRow({
     );
   return (
     <XStack
-      py="$3"
+      py={isWide ? '$2.5' : '$3'}
       gap="$4"
-      justifyContent={isWide ? 'flex-start' : 'space-between'}
+      justifyContent="space-between"
       alignItems={alignTop ? 'flex-start' : 'center'}
       {...(onPress
         ? {
@@ -182,6 +182,8 @@ export function SignatureConfirmRow({
             // Its hover reaches a little past the words.
             mx: '$-2',
             px: '$2',
+            // In the desktop modal, it keeps clear of the rows around it.
+            ...(isWide ? { my: '$1' as const, py: '$1.5' as const } : null),
             borderRadius: '$2',
             borderCurve: 'continuous' as const,
             // One element for a screen reader, its label and value read together; a label with controls of its own
@@ -192,21 +194,10 @@ export function SignatureConfirmRow({
           }
         : null)}
     >
-      {isWide ? (
-        <YStack width={SIGNATURE_CONFIRM_LABEL_COLUMN} flexShrink={0}>
-          {labelNode}
-        </YStack>
-      ) : (
-        labelNode
-      )}
+      {labelNode}
       {onPress ? (
         // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack
-          flexShrink={1}
-          alignItems="flex-start"
-          gap="$1"
-          {...(isMarkAtEnd ? { flex: 1 } : null)}
-        >
+        <XStack flexShrink={1} alignItems="flex-start" gap="$1">
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>
@@ -215,6 +206,12 @@ export function SignatureConfirmRow({
       )}
     </XStack>
   );
+}
+
+// A row's value in words or numbers, a step stronger than its label in the desktop modal.
+export function SignatureConfirmValueText(props: ISizableTextProps) {
+  const size = useConfirmValueSize();
+  return <SizableText size={size} {...props} />;
 }
 
 // Show more: the word between two lines that folds the rows under it away, on the confirm page and in history (S8.1). Its
@@ -233,6 +230,14 @@ export function SignatureConfirmMoreToggle({
   lineScale?: number;
 }) {
   const intl = useIntl();
+  const isWide = useIsConfirmWide();
+  const lineProps = isWide
+    ? CONFIRM_WIDE_LINE
+    : ({
+        height: StyleSheet.hairlineWidth,
+        scaleY: lineScale,
+        bg: '$borderSubdued',
+      } as const);
   return (
     <XStack
       aria-expanded={isOpen}
@@ -248,12 +253,7 @@ export function SignatureConfirmMoreToggle({
           }
         : null)}
     >
-      <YStack
-        flex={1}
-        height={StyleSheet.hairlineWidth}
-        scaleY={lineScale}
-        bg="$borderSubdued"
-      />
+      <YStack flex={1} {...lineProps} />
       <XStack alignItems="center" gap="$0.5">
         <SizableText size="$bodyMd" color="$textSubdued">
           {intl.formatMessage({
@@ -270,12 +270,7 @@ export function SignatureConfirmMoreToggle({
           <Icon name="ChevronDownSmallOutline" size="$5" color="$iconSubdued" />
         </YStack>
       </XStack>
-      <YStack
-        flex={1}
-        height={StyleSheet.hairlineWidth}
-        scaleY={lineScale}
-        bg="$borderSubdued"
-      />
+      <YStack flex={1} {...lineProps} />
     </XStack>
   );
 }
@@ -289,19 +284,14 @@ export function SignatureConfirmSkeletonRow({
   valueWidth: number;
 }) {
   const isWide = useIsConfirmWide();
-  const labelBar = <Skeleton width={labelWidth} height="$3" radius={8} />;
   return (
     <XStack
-      py="$4"
+      py={isWide ? '$3.5' : '$4'}
       gap="$4"
-      justifyContent={isWide ? 'flex-start' : 'space-between'}
+      justifyContent="space-between"
       alignItems="center"
     >
-      {isWide ? (
-        <YStack width={SIGNATURE_CONFIRM_LABEL_COLUMN}>{labelBar}</YStack>
-      ) : (
-        labelBar
-      )}
+      <Skeleton width={labelWidth} height="$3" radius={8} />
       <Skeleton width={valueWidth} height="$3" radius={8} />
     </XStack>
   );
@@ -460,7 +450,6 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   onSubmit?: () => void;
 }) {
   const { field, fieldState } = useController({ control, name, rules });
-  const isWide = useIsConfirmWide();
   const inputRef = useRef<IInputRef | null>(null);
   const errorMessage = fieldState.error?.message;
   // Red only with words saying what the field takes; a field left empty just keeps Save off.
@@ -478,7 +467,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
     <XStack
       py="$3"
       alignItems="flex-start"
-      justifyContent={isWide ? 'flex-start' : 'space-between'}
+      justifyContent="space-between"
       gap="$4"
       onPress={() => inputRef.current?.focus()}
       accessible={false}
@@ -489,9 +478,6 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
         minHeight={FIELD_HEIGHT}
         justifyContent="center"
         gap="$0.5"
-        {...(isWide
-          ? { width: SIGNATURE_CONFIRM_LABEL_COLUMN, flexShrink: 0 }
-          : null)}
       >
         <XStack alignItems="center" gap="$1">
           <SizableText size="$bodyMd" color="$textSubdued">
@@ -509,8 +495,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
           </SizableText>
         ) : null}
       </YStack>
-      {/* On the wide page the words under the field may run on to its right, where nothing else is. */}
-      <YStack gap="$1.5" {...(isWide ? { flex: 1, minWidth: 0 } : { width })}>
+      <YStack gap="$1.5" width={width}>
         <Input
           ref={(element: IInputRef | null) => {
             inputRef.current = element;

@@ -53,34 +53,29 @@ function OpeningFooter() {
 }
 
 // The page a site's request lands on while the wallet reads it, with the new layout: the confirmation's own skeleton
-// (S1.1), measured as the confirmation measures itself, so the sheet or the modal opens at the skeleton's height and the
+// (S1.1), measured as the confirmation measures itself, so the phone's sheet opens at the skeleton's height and the
 // confirmation takes over in place.
 export function SignatureConfirmOpeningPage({
   kind,
   accountId,
   networkId,
-  requestId,
   onClose,
   testID,
 }: {
   kind: ISignatureConfirmPageKind;
   accountId: string;
   networkId: string;
-  requestId?: string | number;
   onClose: () => void;
   testID?: string;
 }) {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
-  const confirmModal = useConfirmModalSize(true, {
-    requestId,
-    isOpening: true,
-  });
+  const confirmModal = useConfirmModalSize(true);
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
       <Page
         scrollEnabled
-        scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        scrollProps={confirmSheetScrollProps}
         onClose={onClose}
         safeAreaEnabled
         testID={testID}

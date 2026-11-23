@@ -26,6 +26,7 @@ import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 import {
   SIGNATURE_CONFIRM_TRIGGER_PROPS,
   SignatureConfirmRow,
+  SignatureConfirmValueText,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 const mevProtectionProviders = getNetworksSupportMevProtection();
@@ -234,8 +235,10 @@ const PROVIDER_LOGO_ROW_RATIO = 2.6;
 // ("Enabled") reads as a switch someone could turn off.
 function MevProtectionProviderLogo({
   provider,
+  isRowValue,
 }: {
   provider: IMevProtectionProvider;
+  isRowValue?: boolean;
 }) {
   const imageUri = useMevProtectionLogoUri(provider);
   const [ratio, setRatio] = useState(PROVIDER_LOGO_ROW_RATIO);
@@ -253,7 +256,13 @@ function MevProtectionProviderLogo({
           setRatio(source.width / source.height);
         }
       }}
-      fallback={<SizableText size="$bodyMd">{provider.name}</SizableText>}
+      fallback={
+        isRowValue ? (
+          <SignatureConfirmValueText>{provider.name}</SignatureConfirmValueText>
+        ) : (
+          <SizableText size="$bodyMd">{provider.name}</SizableText>
+        )
+      }
     />
   );
 }
@@ -334,7 +343,7 @@ export function TxMevProtectionRow({
     my: '$-3' as const,
     py: '$3' as const,
   };
-  const value = <MevProtectionProviderLogo provider={provider} />;
+  const value = <MevProtectionProviderLogo provider={provider} isRowValue />;
   if (onOpenInfo && !gtMd) {
     return (
       <SignatureConfirmRow

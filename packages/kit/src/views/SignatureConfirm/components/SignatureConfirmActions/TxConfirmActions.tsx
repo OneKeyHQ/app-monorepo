@@ -237,11 +237,11 @@ type IGasAccountActionDetails = Omit<
 function TxConfirmActions(props: IProps) {
   // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
-  // In the desktop modal the footer reports its height and its button runs across.
+  // In the desktop modal the footer's button sits at its right.
   const confirmModalFooterProps = useConfirmModalFooterProps(
     Boolean(props.isNewLayout),
   );
-  // In a window already open, a footer button keeps its own width at the right instead of running across.
+  // In the desktop modal, a footer button keeps its own width at the right instead of running across.
   const isWide = useIsConfirmWide();
   const footerSlotProps = isWide ? undefined : FOOTER_SLOT_GROW;
   const {

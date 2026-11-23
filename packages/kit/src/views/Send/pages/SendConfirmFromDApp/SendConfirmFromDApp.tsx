@@ -227,7 +227,6 @@ function SendConfirmFromDApp() {
         kind="transaction"
         accountId={accountId}
         networkId={networkId}
-        requestId={$sourceInfo?.id}
         onClose={handlePageClose}
       />
     );

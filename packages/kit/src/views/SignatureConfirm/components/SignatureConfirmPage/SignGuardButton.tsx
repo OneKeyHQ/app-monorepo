@@ -244,7 +244,7 @@ export function SignGuardConfirmButton(
 ) {
   const { buttonProps, words, surface, isTapKept, onPress, isBeamOn } =
     useSignGuardButton(props);
-  // In a window already open, the button is the window's own pill at the bottom right.
+  // In the desktop modal, the button is the window's own pill at the bottom right.
   const isWide = useIsConfirmWide();
   const [isHovered, setIsHovered] = useState(false);
   const surfaceStyle = useSignGuardSurfaceStyle(

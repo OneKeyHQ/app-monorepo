@@ -705,7 +705,6 @@ function TxConfirm() {
       : undefined;
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
-    { requestId: sourceInfo?.id },
   );
   const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
@@ -1337,7 +1336,7 @@ function TxConfirm() {
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
       <Page
         scrollEnabled
-        scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        scrollProps={confirmSheetScrollProps}
         // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
         scrollFollowsKeyboard={!confirmSheetScrollProps}
         onClose={handleOnClose}
@@ -1353,11 +1352,7 @@ function TxConfirm() {
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
-        <Page.Body
-          testID={SignatureConfirmTestIDs.TxConfirmBody}
-          px="$5"
-          {...confirmModal.bodyProps}
-        >
+        <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
           {renderTxQueueController()}
           {renderTxConfirmContent()}
         </Page.Body>

@@ -156,7 +156,7 @@ export function useSignGuardDetails({
 }: {
   model: ISecurityCheckViewModel;
   isEnabled: boolean;
-  // In a window already open, the title leans left as the window's other titles.
+  // In the desktop modal, the title leans left as the window's other titles.
   isWide?: boolean;
   // The request on screen; the next one in a row (T1.7) starts on itself, its details closed and not yet looked at.
   requestKey?: string;
@@ -411,8 +411,8 @@ export function useSignGuardDetails({
           />
         )
       : undefined;
-    // The title sits centered over the site on every platform (web headers lean left by default), except in a window
-    // already open.
+    // The title sits centered over the site on the phone and in narrow windows (web headers lean left by default); in
+    // the desktop modal it leans left, as the window's other titles.
     const titleAlign = title
       ? { headerTitleAlign: isWide ? ('left' as const) : ('center' as const) }
       : {};

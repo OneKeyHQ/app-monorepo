@@ -249,7 +249,7 @@ function SiteHost({
 
 // The request's header: its title centered, the site under it. Checking or nothing found, the site stands alone; a finding
 // about the site puts its shield before it (the site in red when malicious), and a check that didn't finish the outlined
-// one. A tap on a site with a finding opens why, as the button does. In a window already open, the title leans left as
+// one. A tap on a site with a finding opens why, as the button does. In the desktop modal, the title leans left as
 // the window's other titles, and the site follows it on the same line.
 export function SignatureConfirmHeaderTitle({
   title,

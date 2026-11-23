@@ -75,6 +75,7 @@ import {
 import {
   SignatureConfirmRow,
   SignatureConfirmRowNote,
+  SignatureConfirmValueText,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 import {
   SignGuardPush,
@@ -118,7 +119,7 @@ function ReplaceTxConfirmFooter({
   // short. In the desktop modal the footer reports its height and its button runs across.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
-  // In a window already open, the buttons keep their own width at the footer's right.
+  // In the desktop modal, the buttons keep their own width at the footer's right.
   const isWide = useIsConfirmWide();
   const slotProps = isWide ? undefined : FOOTER_SLOT_GROW;
   const wideButton = isWide ? CONFIRM_WIDE_BUTTON : undefined;
@@ -1103,6 +1104,7 @@ function SendReplaceTxContainer() {
               native={newFeeInfo.totalNative}
               nativeSymbol={network?.symbol}
               fiat={nativePrice ? newFeeInfo.totalFiat : undefined}
+              isRowValue
             />
           ) : null}
           {isCancel ? null : (
@@ -1222,13 +1224,15 @@ function SendReplaceTxContainer() {
       <SignatureConfirmRow
         label={intl.formatMessage({ id: ETranslations.global_nonce })}
       >
-        <SizableText size="$bodyMd">{historyTx.decodedTx.nonce}</SizableText>
+        <SignatureConfirmValueText>
+          {historyTx.decodedTx.nonce}
+        </SignatureConfirmValueText>
       </SignatureConfirmRow>
     ),
     [historyTx.decodedTx.nonce, intl],
   );
 
-  // Desktop and web: the new page's modal is the confirmation's, 440 wide and as tall as its content. On a phone the page
+  // Desktop and web: the new page lays itself out across the desktop modal, as the confirmation does. On a phone the page
   // sits in the confirmation's sheet, which takes its height.
   const confirmModal = useConfirmModalSize(isNewLayout);
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
@@ -1247,7 +1251,7 @@ function SendReplaceTxContainer() {
       <ConfirmModalSizeProvider value={confirmModal.contextValue}>
         <Page
           scrollEnabled
-          scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+          scrollProps={confirmSheetScrollProps}
           // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
           scrollFollowsKeyboard={!confirmSheetScrollProps}
         >
@@ -1294,11 +1298,7 @@ function SendReplaceTxContainer() {
               : {})}
             {...confirmModal.headerProps}
           />
-          <Page.Body
-            testID={SendTestIDs.replaceTxPage}
-            px="$5"
-            {...confirmModal.bodyProps}
-          >
+          <Page.Body testID={SendTestIDs.replaceTxPage} px="$5">
             <SignGuardPush
               page={
                 <YStack pt="$4">

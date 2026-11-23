@@ -359,7 +359,7 @@ function TitleSlot({
   slot: ITitleSlot;
   // The way the page moved: pushed in, the new words rise into place; going back, the old ones sink as they fade.
   isPushing: boolean;
-  // Leaning left, as a title in a window already open: the leaving one stays where it stood.
+  // Leaning left, as a title in the desktop modal: the leaving one stays where it stood.
   isWide?: boolean;
   onMeasure: (id: number, width: number) => void;
   onGone: (id: number) => void;
@@ -440,7 +440,7 @@ export function SignGuardPushTitle({
   depth: number;
   request: ReactNode;
   details: ReactNode;
-  // In a window already open the titles lean left.
+  // In the desktop modal the titles lean left.
   isWide?: boolean;
 }) {
   const node = depth > 0 ? details : request;

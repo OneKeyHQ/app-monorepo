@@ -126,11 +126,13 @@ import {
   isGasAccountQuoteEligible,
   resolveSponsorPayerState,
 } from '../../utils/gasAccountPayerSelection';
+import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
 import { useFeeTokenTopUp } from '../SignatureConfirmAlert/TxConfirmAlert';
 import {
   SignatureConfirmRow,
   SignatureConfirmRowNote,
   SignatureConfirmSkeletonRow,
+  SignatureConfirmValueText,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
@@ -193,6 +195,7 @@ function TxFeeInfo(props: IProps) {
   const gasAccountDisabledByScenario =
     isGasAccountDisabledScenario(gasAccountScenario);
   const intl = useIntl();
+  const valueSize = useConfirmValueSize();
   const theme = useTheme();
   const themeName = useThemeName();
   const feeInTxUpdated = useRef(false);
@@ -2163,7 +2166,7 @@ function TxFeeInfo(props: IProps) {
     return (
       <XStack alignItems="center" gap="$2" flexWrap="wrap">
         <NumberSizeableText
-          size="$bodyMd"
+          size={valueSize}
           color="$text"
           formatter="balance"
           formatterOptions={{
@@ -2198,6 +2201,7 @@ function TxFeeInfo(props: IProps) {
     isGasAccountSelected,
     settings.currencyInfo.symbol,
     txFeeCommon?.nativeSymbol,
+    valueSize,
   ]);
 
   const shouldShowFreeBadge = isMegafuelSponsored || isGasAccountSponsored;
@@ -2922,7 +2926,7 @@ function TxFeeInfo(props: IProps) {
       !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
     const nativeText = (
       <NumberSizeableText
-        size="$bodyMd"
+        size={hasPrice ? '$bodyMd' : valueSize}
         color={hasPrice ? '$textSubdued' : '$text'}
         formatter="balance"
         formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
@@ -2937,7 +2941,7 @@ function TxFeeInfo(props: IProps) {
     return (
       <XStack alignItems="center" gap="$1">
         <NumberSizeableText
-          size="$bodyMd"
+          size={valueSize}
           formatter="value"
           formatterOptions={{ currency: settings.currencyInfo.symbol }}
           fontVariant={ROW_TABULAR_NUMS}
@@ -2963,6 +2967,7 @@ function TxFeeInfo(props: IProps) {
     settings.currencyInfo.symbol,
     shouldShowFreeBadge,
     txFeeCommon?.nativeSymbol,
+    valueSize,
   ]);
 
   // The new page's fee row says what stands in the fee's way under it, in place of today's alerts over the page.
@@ -3298,11 +3303,11 @@ function TxFeeInfo(props: IProps) {
                 </NumberSizeableText>
               )}
             </SizableText>
-            <SizableText size="$bodyMd">
+            <SignatureConfirmValueText>
               {intl.formatMessage({
                 id: ETranslations.tx_confirm_fee_free__title,
               })}
-            </SizableText>
+            </SignatureConfirmValueText>
           </XStack>
           <SizableText size="$bodySm" color="$textSuccess">
             {sponsoredCouponSubtitle}

@@ -89,7 +89,7 @@ type IProps = {
 function MessageConfirmActions(props: IProps) {
   // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
-  // In the desktop modal the footer reports its height and its button runs across.
+  // In the desktop modal the footer's button sits at its right.
   const confirmModalFooterProps = useConfirmModalFooterProps(
     Boolean(props.isNewLayout),
   );

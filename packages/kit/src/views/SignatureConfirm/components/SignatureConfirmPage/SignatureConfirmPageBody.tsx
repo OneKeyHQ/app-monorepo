@@ -25,6 +25,10 @@ import {
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import {
+  CONFIRM_WIDE_LINE,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+import {
   useConfirmSheetFold,
   useConfirmSheetHairlineScale,
   useConfirmSheetReveal,
@@ -42,6 +46,7 @@ import {
   SignatureConfirmRow as Row,
   SignatureConfirmMoreToggle,
   SignatureConfirmSkeletonRow,
+  SignatureConfirmValueText,
 } from './SignatureConfirmRow';
 import {
   AddressText,
@@ -203,6 +208,10 @@ type IProps = {
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
 
+// The fold clips what it holds, and in the desktop modal a row's hover reaches 8 past its words: the fold reaches as far,
+// and its rows keep their place.
+const WIDE_FOLD_STYLE = { marginHorizontal: -8 };
+
 function MessageFields({
   fields,
 }: {
@@ -349,6 +358,7 @@ function SignatureConfirmPageBody(props: IProps) {
     onEditApproval,
   } = props;
   const intl = useIntl();
+  const isWide = useIsConfirmWide();
   // Show more's line answers a tap at once; its rows can stay a moment longer, while the page scrolls back before they fold.
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isMoreShown, setIsMoreShown] = useState(false);
@@ -731,9 +741,9 @@ function SignatureConfirmPageBody(props: IProps) {
               id: ETranslations.sig_account_rent_label,
             })}
           >
-            <SizableText size="$bodyMd">
+            <SignatureConfirmValueText>
               {assetAmountText(row.asset)}
-            </SizableText>
+            </SignatureConfirmValueText>
           </Row>
         );
       case 'address':
@@ -750,7 +760,7 @@ function SignatureConfirmPageBody(props: IProps) {
             key={index}
             label={time ? intl.formatMessage({ id: time.labelId }) : row.label}
           >
-            <SizableText size="$bodyMd">
+            <SignatureConfirmValueText>
               {time
                 ? formatSignatureTimeAsDate({
                     value: row.value,
@@ -758,7 +768,7 @@ function SignatureConfirmPageBody(props: IProps) {
                     neverId: time.neverId,
                   })
                 : formatSignatureDateTime({ component: row, intl })}
-            </SizableText>
+            </SignatureConfirmValueText>
           </Row>
         );
       }
@@ -768,21 +778,22 @@ function SignatureConfirmPageBody(props: IProps) {
             key={index}
             label={intl.formatMessage({ id: ETranslations.nft_token_id })}
           >
-            <SizableText size="$bodyMd">{row.value}</SizableText>
+            <SignatureConfirmValueText>{row.value}</SignatureConfirmValueText>
           </Row>
         );
       case 'operation': {
         const wordId = OPERATION_WORDS.get(row.value);
         return (
           <Row key={index} label={row.label}>
-            <SizableText
-              size="$bodyMd"
-              {...(CONTRACT_FUNCTION_NAME.test(row.value)
-                ? { fontFamily: '$monoRegular' as const }
-                : null)}
-            >
-              {wordId ? intl.formatMessage({ id: wordId }) : row.value}
-            </SizableText>
+            {CONTRACT_FUNCTION_NAME.test(row.value) ? (
+              <SizableText size="$bodyMd" fontFamily="$monoRegular">
+                {row.value}
+              </SizableText>
+            ) : (
+              <SignatureConfirmValueText>
+                {wordId ? intl.formatMessage({ id: wordId }) : row.value}
+              </SignatureConfirmValueText>
+            )}
           </Row>
         );
       }
@@ -897,8 +908,16 @@ function SignatureConfirmPageBody(props: IProps) {
             {moreRows}
           </YStack>
         ) : (
-          <HeightTransition hide={!isMoreShown} onHeightDidAnimate={revealMore}>
-            <YStack ref={moreRowsRef} pt="$1">
+          <HeightTransition
+            hide={!isMoreShown}
+            onHeightDidAnimate={revealMore}
+            style={isWide ? WIDE_FOLD_STYLE : undefined}
+          >
+            <YStack
+              ref={moreRowsRef}
+              pt="$1"
+              {...(isWide ? { px: '$2' as const } : null)}
+            >
               {moreRows}
             </YStack>
           </HeightTransition>
@@ -911,8 +930,12 @@ function SignatureConfirmPageBody(props: IProps) {
     <YStack>
       {hero}
       <YStack
-        borderTopWidth={StyleSheet.hairlineWidth}
-        borderTopColor="$borderSubdued"
+        {...(isWide
+          ? CONFIRM_WIDE_LINE
+          : ({
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: '$borderSubdued',
+            } as const))}
         pt="$1"
       >
         {rows}

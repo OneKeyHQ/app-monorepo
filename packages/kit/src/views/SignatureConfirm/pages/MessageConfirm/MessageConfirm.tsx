@@ -468,7 +468,6 @@ function MessageConfirm() {
     : '';
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
-    { requestId: sourceInfo?.id },
   );
   const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
@@ -705,7 +704,7 @@ function MessageConfirm() {
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
       <Page
         scrollEnabled
-        scrollProps={confirmSheetScrollProps ?? confirmModal.scrollProps}
+        scrollProps={confirmSheetScrollProps}
         onClose={handleOnClose}
         safeAreaEnabled
         testID={SignatureConfirmTestIDs.MessageConfirmPage}
@@ -722,11 +721,7 @@ function MessageConfirm() {
             : signGuardDetails.headerProps)}
           {...confirmModal.headerProps}
         />
-        <Page.Body
-          testID={SignatureConfirmTestIDs.MessageConfirmBody}
-          px="$5"
-          {...confirmModal.bodyProps}
-        >
+        <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
           {renderMessageConfirmContent()}
         </Page.Body>
         <MessageConfirmActions

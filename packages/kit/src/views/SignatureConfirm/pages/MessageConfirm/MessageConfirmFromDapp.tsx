@@ -144,7 +144,6 @@ function MessageConfirmFromDapp() {
         kind="message"
         accountId={accountId}
         networkId={networkId}
-        requestId={$sourceInfo?.id}
         onClose={handlePageClose}
         testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
       />

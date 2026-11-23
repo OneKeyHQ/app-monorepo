@@ -15,13 +15,18 @@ import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
-import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  useConfirmValueSize,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+
+import { SignatureConfirmValueText } from './SignatureConfirmRow';
 
 import type { ISignatureConfirmPageTag } from '../../pageModel/signatureConfirmPageModel';
 
 const ADDRESS_LINE_MAX = 22;
-// In a window already open, the value column holds 48 characters: an address reads on one line, and only a longer one
-// (a taproot address) breaks, into even lines.
+// In the desktop modal, a row has room for 48 characters: an address reads on one line, and only a longer one (a
+// taproot address) breaks, into even lines.
 const ADDRESS_LINE_MAX_WIDE = 48;
 const ADDRESS_TAIL = 6;
 
@@ -53,9 +58,7 @@ export function AddressText({
     ]);
   }
   return (
-    <YStack
-      alignItems={align === 'right' && !isWide ? 'flex-end' : 'flex-start'}
-    >
+    <YStack alignItems={align === 'right' ? 'flex-end' : 'flex-start'}>
       {lines.map(([lead, middle, trail], index) => (
         <SizableText
           key={index}
@@ -102,12 +105,13 @@ export function NativeAmountValue({
   value: string;
 }) {
   const { network } = useAccountData({ networkId });
+  const valueSize = useConfirmValueSize();
   if (!network) {
     return null;
   }
   return (
     <NumberSizeableText
-      size="$bodyMd"
+      size={valueSize}
       formatter="balance"
       formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
     >
@@ -125,7 +129,7 @@ export function NetworkValue({ networkId }: { networkId: string }) {
   return (
     <XStack gap="$2" alignItems="center">
       <NetworkAvatar size="$5" networkId={networkId} />
-      <SizableText size="$bodyMd">{name}</SizableText>
+      <SignatureConfirmValueText>{name}</SignatureConfirmValueText>
     </XStack>
   );
 }
@@ -137,7 +141,6 @@ export function FromValue({
   accountId: string;
   networkId: string;
 }) {
-  const isWide = useIsConfirmWide();
   const { account, wallet } = useAccountData({
     accountId,
     networkId,
@@ -148,9 +151,9 @@ export function FromValue({
     [wallet?.name, account?.name].filter(Boolean).join(' / '),
   );
   return (
-    <SizableText size="$bodyMd" textAlign={isWide ? 'left' : 'right'}>
+    <SignatureConfirmValueText textAlign="right">
       {name}
-    </SizableText>
+    </SignatureConfirmValueText>
   );
 }
 
@@ -168,16 +171,11 @@ export function SignatureConfirmTags({
   tags: ISignatureConfirmPageTag[];
   align?: 'flex-start' | 'flex-end';
 }) {
-  const isWide = useIsConfirmWide();
   if (!tags.length) {
     return null;
   }
   return (
-    <XStack
-      gap="$1"
-      flexWrap="wrap"
-      justifyContent={isWide ? 'flex-start' : align}
-    >
+    <XStack gap="$1" flexWrap="wrap" justifyContent={align}>
       {tags.map((tag) => (
         <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
           {tag.text}

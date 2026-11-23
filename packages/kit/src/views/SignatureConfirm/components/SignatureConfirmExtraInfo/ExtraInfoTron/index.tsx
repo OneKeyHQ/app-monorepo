@@ -21,6 +21,7 @@ import { SignatureConfirmItem } from '../../SignatureConfirmItem';
 import {
   SIGNATURE_CONFIRM_TRIGGER_PROPS,
   SignatureConfirmRow,
+  SignatureConfirmValueText,
 } from '../../SignatureConfirmPage/SignatureConfirmRow';
 
 import ResourceRental from './ResourceRental';
@@ -107,9 +108,9 @@ export function TxTronResourcesRow(props: ITronResourcesProps) {
           </XStack>
         }
       >
-        <SizableText size="$bodyMd" textAlign="right">
+        <SignatureConfirmValueText textAlign="right">
           {resources}
-        </SizableText>
+        </SignatureConfirmValueText>
       </SignatureConfirmRow>
       <ResourceRental isRowLayout />
     </YStack>

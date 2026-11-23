@@ -186,7 +186,7 @@ export function SignGuardClickGate({
     id: ETranslations.sign_guard_click_again_to_confirm__action,
   });
   const text = stage === 'ready' && !startsOnItsOwn ? readyText : restText;
-  // In a window already open, the gate is a pill as wide as its longer words, so it doesn't grow when they change.
+  // In the desktop modal, the gate is a pill as wide as its longer words, so it doesn't grow when they change.
   const isWide = useIsConfirmWide();
   const height = isWide ? CONFIRM_WIDE_BUTTON.h : '$14';
 

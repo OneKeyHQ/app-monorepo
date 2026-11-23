@@ -261,7 +261,7 @@ function CrossSlot({
     return undefined;
   }, [id, onGone, opacity, reduceMotion, role]);
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  // Its width in the footer, kept once it leaves: in a window already open the two buttons differ in width, and the one
+  // Its width in the footer, kept once it leaves: in the desktop modal the two buttons differ in width, and the one
   // leaving stays exactly where it stood, at the footer's right.
   const [width, setWidth] = useState<number>();
   const isLeaving = role === 'leaving';
@@ -492,7 +492,7 @@ export function SignGuardFindingFooter({
   useEffect(() => {
     setWasLookShown(isLookShown);
   }, [isLookShown]);
-  // A malicious finding's details: the way ahead over Reject; in a window already open, at Reject's left.
+  // A malicious finding's details: the way ahead over Reject; in the desktop modal, at Reject's left.
   const MaliciousStack = isWide ? XStack : YStack;
   const maliciousStackProps = isWide
     ? ({
@@ -605,7 +605,7 @@ export function SignGuardFindingFooter({
       </FindingCross>
     );
   }
-  // In a window already open, the button keeps its own width at the footer's right.
+  // In the desktop modal, the button keeps its own width at the footer's right.
   return isWide ? (
     <XStack flex={1} justifyContent="flex-end" alignItems="center">
       {content}

@@ -13,6 +13,7 @@ import { useFeeChoicesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signa
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmChoice,
   SignatureConfirmRowNote,
@@ -26,19 +27,24 @@ export function TxFeeAmount({
   native,
   nativeSymbol,
   fiat,
+  isRowValue,
 }: {
   native?: string;
   nativeSymbol?: string;
   fiat?: string;
+  // The value of one of the confirm page's rows.
+  isRowValue?: boolean;
 }) {
   const [settings] = useSettingsPersistAtom();
+  const rowValueSize = useConfirmValueSize();
+  const amountSize = isRowValue ? rowValueSize : '$bodyMd';
   // A fee worth nothing in money while it costs some coin has no price behind it: the coin alone, never "$0.00".
   const hasPrice =
     fiat !== undefined &&
     !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
   const nativeText = (
     <NumberSizeableText
-      size="$bodyMd"
+      size={hasPrice ? '$bodyMd' : amountSize}
       color={hasPrice ? '$textSubdued' : '$text'}
       formatter="balance"
       formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
@@ -53,7 +59,7 @@ export function TxFeeAmount({
   return (
     <XStack alignItems="center" gap="$1">
       <NumberSizeableText
-        size="$bodyMd"
+        size={amountSize}
         formatter="value"
         formatterOptions={{ currency: settings.currencyInfo.symbol }}
         fontVariant={TABULAR_NUMS}
