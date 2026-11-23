@@ -107,6 +107,8 @@ const OPERATION_WORDS = new Map<string, ETranslations>([
   ['CALL', ETranslations.tx_confirm_operation_call__title],
   ['DELEGATECALL', ETranslations.tx_confirm_operation_delegate_call__title],
 ]);
+// A contract's function name as its code spells it (exactInputSingle) reads like an address; a word (Login) stays a word.
+const CONTRACT_FUNCTION_NAME = /^[a-z_][A-Za-z0-9_]*$/;
 
 // The theme's greys carry their alpha in the hex (#rrggbbaa), which a gradient's stop drops on iOS and draws black; the
 // stop takes it as its own opacity instead.
@@ -773,7 +775,12 @@ function SignatureConfirmPageBody(props: IProps) {
         const wordId = OPERATION_WORDS.get(row.value);
         return (
           <Row key={index} label={row.label}>
-            <SizableText size="$bodyMd">
+            <SizableText
+              size="$bodyMd"
+              {...(CONTRACT_FUNCTION_NAME.test(row.value)
+                ? { fontFamily: '$monoRegular' as const }
+                : null)}
+            >
               {wordId ? intl.formatMessage({ id: wordId }) : row.value}
             </SizableText>
           </Row>
