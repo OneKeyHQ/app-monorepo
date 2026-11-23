@@ -528,6 +528,8 @@ export function buildSignatureConfirmPageModel(
   const orderTimes: ISignatureConfirmPageRow[] = [];
   const approvalTimes: ISignatureConfirmPageRow[] = [];
   const contracts: ISignatureConfirmPageRow[] = [];
+  // A contract flagged red isn't folded: with a clean site and request, its row can be the only warning on the page.
+  const flaggedContracts: ISignatureConfirmPageRow[] = [];
   const details: ISignatureConfirmPageRow[] = [];
   const nfts: IDisplayComponentNFT[] = [];
   let accountSeen = false;
@@ -596,7 +598,10 @@ export function buildSignatureConfirmPageModel(
             tags: row.tags,
           });
         } else if (placed.place === 'contract') {
-          contracts.push({ ...row, role: 'contract' });
+          (row.tags.some((tag) => tag.tone === 'risk')
+            ? flaggedContracts
+            : contracts
+          ).push({ ...row, role: 'contract' });
         } else if (placed.place === 'rows') {
           if (isBulkSend && placed.role === 'recipient') {
             recipients.push({
@@ -683,6 +688,7 @@ export function buildSignatureConfirmPageModel(
   if (
     isTransaction &&
     contracts.length === 0 &&
+    flaggedContracts.length === 0 &&
     input.toAddress &&
     !hero.some(
       (line) =>
@@ -740,6 +746,7 @@ export function buildSignatureConfirmPageModel(
     { kind: 'from' },
     ...counterparts,
     ...approvalTimes,
+    ...flaggedContracts,
   ];
   if (input.isDeviceSigned || DETAILS_ON_PAGE.has(parseType ?? '')) {
     rows.push(...more);

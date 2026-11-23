@@ -880,6 +880,60 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toBeUndefined();
   });
 
+  it('keeps a contract flagged red on the page instead of folding it', () => {
+    const tags = [
+      { value: 'Malicious address', displayType: 'critical' as const },
+      { value: 'Initial interact', displayType: 'warning' as const },
+    ];
+    const flaggedRow =
+      'contract 0x3C44… [Malicious address!, Initial interact]';
+    expect(page([addressComponent(CONTRACT, { tags })])).toMatchObject({
+      rows: ['network', 'fee', 'from', flaggedRow],
+      more: ['data'],
+    });
+    // It comes after what an approval is about.
+    expect(
+      page([addressComponent(OTHER), addressComponent(CONTRACT, { tags })], {
+        parseType: 'approveToken',
+      }).rows.slice(-2),
+    ).toEqual(['spender 0x7099…', flaggedRow]);
+    // The wallet's own send drops its other details, but not this.
+    expect(
+      page(
+        [
+          addressComponent(OTHER),
+          addressComponent(CONTRACT, {
+            tags,
+            role: 'contract' as unknown as EParseTxComponentRole,
+          }),
+        ],
+        { parseType: 'send', origin: undefined, toAddress: OTHER },
+      ),
+    ).toMatchObject({
+      rows: ['network', 'fee', 'from', 'recipient 0x7099…', flaggedRow],
+      more: [],
+    });
+  });
+
+  it('keeps folding a contract with no red tag', () => {
+    expect(
+      page([
+        addressComponent(CONTRACT, {
+          tags: [
+            {
+              value: 'Suspicious address',
+              displayType: 'warning',
+              isRiskReason: true,
+            },
+          ],
+        }),
+      ]),
+    ).toMatchObject({
+      rows: ['network', 'fee', 'from'],
+      more: ['contract 0x3C44… [Suspicious address?]', 'data'],
+    });
+  });
+
   it('keeps an account that comes back later as the other side', () => {
     expect(
       page([addressComponent(OWN), addressComponent(OWN)], {
