@@ -1,18 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 import Animated, {
+  Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 
-import { Page, YStack } from '@onekeyhq/components';
+import { Page, SizableText, YStack } from '@onekeyhq/components';
 import type { IButtonProps, IKeyOfIcons } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   CONFIRM_WIDE_BUTTON,
+  CONFIRM_WIDE_BUTTON_PX,
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
@@ -26,9 +37,23 @@ import {
 } from './SignGuardWords';
 
 import type { ISignGuardSurface, ISignGuardWords } from './SignGuardWords';
+import type { LayoutChangeEvent } from 'react-native';
 
 // "Checked" stays this long after SignGuard finds nothing, then the button reads as the action.
 const CHECKED_MS = 400;
+// In the desktop modal the button opens to the left to hold the check's words and closes back to the action once the
+// check has spoken. Open, it is as wide as the words, at least 60 wider than at rest so the change shows in any language,
+// and at most 280, past which the words take two lines.
+const OPEN_GROW = 60;
+const OPEN_MAX_WIDTH = 280;
+const OPEN_MS = 280;
+const OPEN_EASE = Easing.bezier(0.32, 0.72, 0, 1);
+// The glyph before the action's words: its 20 and the 8 after it (S4.1).
+const GLYPH_WIDTH = 28;
+// One check's opening is shared by the buttons that show it in turn (a site's placeholder page, then the confirmation in
+// its place): a button that takes over while another is open, or within 0.4 s of it closing, starts as wide as it was.
+const OPEN_HANDOVER_MS = 400;
+const openRun = { live: 0, width: 0, leftAt: -Infinity };
 // Pressed, the capsule sinks to 0.97 in 150 ms and comes back in 200 ms; a tap kept while checking holds it down.
 const PRESSED_SCALE = 0.97;
 const PRESS_IN_MS = 150;
@@ -152,6 +177,8 @@ export function useSignGuardButton({
   onPress: () => void;
   // SignGuard's light rides the button's edge while it checks; not while only the fee is estimated again.
   isBeamOn: boolean;
+  // The button speaks for SignGuard: its check is running, or it has just said "Checked".
+  isShowingCheck: boolean;
 } {
   const intl = useIntl();
   const { state, isTapKept, setIsTapKept } = useSignGuardState({
@@ -236,16 +263,156 @@ export function useSignGuardButton({
     isTapKept,
     onPress,
     isBeamOn: state === 'checking' && !isRefreshing,
+    isShowingCheck:
+      (state === 'checking' && !isRefreshing) || state === 'checked',
   };
+}
+
+function readWidth(
+  node: TamaguiElement | null,
+  onWidth: (width: number) => void,
+) {
+  if (!node) {
+    return;
+  }
+  if (platformEnv.isNative) {
+    node.measure((_x, _y, width) => onWidth(width));
+    return;
+  }
+  onWidth((node as HTMLElement).getBoundingClientRect().width);
+}
+
+// One line of the button's words, measured out of sight. Text doesn't report its size, so it sits in a view that does.
+function MeasuredWords({
+  text,
+  onWidth,
+}: {
+  text: string;
+  onWidth: (width: number) => void;
+}) {
+  const ref = useRef<TamaguiElement>(null);
+  // Read before the first frame, so the button never shows a width it then leaves.
+  useLayoutEffect(() => {
+    readWidth(ref.current, onWidth);
+  }, [onWidth, text]);
+  // A later change (the font arriving) comes as a layout.
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => onWidth(event.nativeEvent.layout.width),
+    [onWidth],
+  );
+  return (
+    <YStack ref={ref} alignSelf="flex-end" onLayout={handleLayout}>
+      <SizableText size="$bodyLgMedium" numberOfLines={1}>
+        {text}
+      </SizableText>
+    </YStack>
+  );
+}
+
+function useSignGuardOpening({
+  isEnabled,
+  isOpen,
+  openText,
+  restText,
+  hasGlyph,
+}: {
+  isEnabled: boolean;
+  isOpen: boolean;
+  openText: string;
+  restText: string;
+  hasGlyph: boolean;
+}) {
+  const reduceMotion = useReducedMotion();
+  const [openTextWidth, setOpenTextWidth] = useState(0);
+  const [restTextWidth, setRestTextWidth] = useState(0);
+  const onOpenTextWidth = useCallback(
+    (width: number) => setOpenTextWidth(Math.ceil(width)),
+    [],
+  );
+  const onRestTextWidth = useCallback(
+    (width: number) => setRestTextWidth(Math.ceil(width)),
+    [],
+  );
+  const padding = CONFIRM_WIDE_BUTTON_PX * 2;
+  const restWidth = Math.max(
+    CONFIRM_WIDE_BUTTON.minWidth,
+    restTextWidth + padding + (hasGlyph ? GLYPH_WIDTH : 0),
+  );
+  const openWidth = Math.min(
+    Math.max(openTextWidth + padding, restWidth + OPEN_GROW),
+    OPEN_MAX_WIDTH,
+  );
+  const isMeasured = isEnabled && openTextWidth > 0 && restTextWidth > 0;
+  const targetWidth = isOpen ? openWidth : restWidth;
+  const width = useSharedValue(0);
+  useLayoutEffect(() => {
+    if (!isMeasured) {
+      return;
+    }
+    if (width.value === 0) {
+      const isTakingOver =
+        isOpen &&
+        (openRun.live > 0 ||
+          performance.now() - openRun.leftAt <= OPEN_HANDOVER_MS);
+      width.value = isTakingOver ? openRun.width : restWidth;
+    }
+    width.value = withTiming(targetWidth, {
+      duration: reduceMotion ? 0 : OPEN_MS,
+      easing: OPEN_EASE,
+    });
+  }, [isMeasured, isOpen, reduceMotion, restWidth, targetWidth, width]);
+  useEffect(() => {
+    if (!isMeasured || !isOpen) {
+      return undefined;
+    }
+    openRun.live += 1;
+    openRun.width = openWidth;
+    return () => {
+      openRun.live = Math.max(openRun.live - 1, 0);
+      openRun.leftAt = performance.now();
+    };
+  }, [isMeasured, isOpen, openWidth]);
+  const style = useAnimatedStyle(() =>
+    width.value > 0 ? { width: width.value } : {},
+  );
+  const measures = isEnabled ? (
+    <YStack
+      position="absolute"
+      top={0}
+      right={0}
+      opacity={0}
+      pointerEvents="none"
+      aria-hidden
+    >
+      <MeasuredWords text={openText} onWidth={onOpenTextWidth} />
+      <MeasuredWords text={restText} onWidth={onRestTextWidth} />
+    </YStack>
+  ) : null;
+  return { style, measures };
 }
 
 export function SignGuardConfirmButton(
   props: Parameters<typeof useSignGuardButton>[0],
 ) {
-  const { buttonProps, words, surface, isTapKept, onPress, isBeamOn } =
-    useSignGuardButton(props);
+  const intl = useIntl();
+  const {
+    buttonProps,
+    words,
+    surface,
+    isTapKept,
+    onPress,
+    isBeamOn,
+    isShowingCheck,
+  } = useSignGuardButton(props);
   // In the desktop modal, the button is the window's own pill at the bottom right.
   const isWide = useIsConfirmWide();
+  const opening = useSignGuardOpening({
+    isEnabled: isWide,
+    isOpen: isShowingCheck,
+    openText: intl.formatMessage({ id: ETranslations.global_checking }),
+    restText: props.label,
+    hasGlyph: Boolean(props.glyph),
+  });
   const [isHovered, setIsHovered] = useState(false);
   const surfaceStyle = useSignGuardSurfaceStyle(
     surface,
@@ -270,7 +437,8 @@ export function SignGuardConfirmButton(
   }));
   return (
     <YStack {...(isWide ? null : { flexGrow: 1, flexBasis: 0 })}>
-      <Animated.View style={scaleStyle}>
+      {opening.measures}
+      <Animated.View style={[scaleStyle, opening.style]}>
         <Animated.View
           pointerEvents="none"
           style={[SIGN_GUARD_SURFACE_STYLE, surfaceStyle]}

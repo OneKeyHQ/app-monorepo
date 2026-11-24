@@ -10,7 +10,9 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 // The hook is under test; the drawing (Reanimated, the ring) is not.
-jest.mock('react-native-reanimated', () => ({}));
+jest.mock('react-native-reanimated', () => ({
+  Easing: { bezier: () => (t: number) => t },
+}));
 jest.mock('./SignGuardWords', () => ({
   SignGuardWords: () => null,
   useSignGuardSurfaceStyle: () => ({}),

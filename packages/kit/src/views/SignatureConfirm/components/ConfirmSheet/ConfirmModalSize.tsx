@@ -9,10 +9,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 // on to it. The rows scroll under the fixed button.
 
 // In the desktop modal, the footer's button is the window's own: a 38 pill (the medium button), at least 120 wide.
+export const CONFIRM_WIDE_BUTTON_PX = 14;
 export const CONFIRM_WIDE_BUTTON = {
   h: 38,
   minWidth: 120,
-  px: '$3.5',
+  px: CONFIRM_WIDE_BUTTON_PX,
 } as const;
 
 // In the desktop modal, the page's lines are one device pixel on any screen: a border under 1 px rounds up to one.
