@@ -12,6 +12,7 @@ import {
   YStack,
   useClipboard,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import type { IDecodedTxExtraSol } from '@onekeyhq/core/src/chains/sol/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -70,6 +71,7 @@ import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection
 import {
   ApprovalAmountChoices,
   ApprovalAmountCustom,
+  ApprovalAmountPanel,
 } from '../../components/ApproveEditor';
 import {
   ConfirmModalSizeProvider,
@@ -781,6 +783,21 @@ function TxConfirm() {
     () => setIsApprovalCustomOpen(false),
     [],
   );
+  // In the desktop modal, the amount's choices open in a panel anchored under it (the modal is the web's alone, so the
+  // amount is an element of the page); elsewhere they open in place.
+  const approvalPanelOpenerRef =
+    useRef<(anchor: HTMLElement) => void>(undefined);
+  const editApproval = useCallback(
+    (anchor: TamaguiElement | null) => {
+      const openPanel = approvalPanelOpenerRef.current;
+      if (isWide && anchor && openPanel) {
+        openPanel(anchor as HTMLElement);
+        return;
+      }
+      openApprovalChoices();
+    },
+    [isWide, openApprovalChoices],
+  );
   const isApprovalAmountShown = Boolean(
     isApprovalChoicesOpen && editedApproval,
   );
@@ -1072,6 +1089,17 @@ function TxConfirm() {
             onRetry={retryTransactionSecurityCheck}
           />
         )}
+        {isWide && editedApproval ? (
+          <ApprovalAmountPanel
+            // The next request in a row starts with the panel closed.
+            key={currentTxUuid}
+            openerRef={approvalPanelOpenerRef}
+            accountId={accountId}
+            networkId={networkId}
+            approval={editedApproval}
+            swapNeed={swapApprovalNeed}
+          />
+        ) : null}
         {isNewLayoutPage ? (
           <SignatureConfirmPageBody
             model={shownModel}
@@ -1084,7 +1112,7 @@ function TxConfirm() {
               nativeTokenTransferAmountToUpdate
             }
             onEditApproval={
-              sourceInfo || swapApprovalNeed ? openApprovalChoices : undefined
+              sourceInfo || swapApprovalNeed ? editApproval : undefined
             }
             renderNetworkNote={() => <TxCustomRpcNote />}
             renderFromNote={
@@ -1209,11 +1237,14 @@ function TxConfirm() {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     inPlaceDetails,
-    openApprovalChoices,
     openData,
     openFeeChoices,
     mevProtectionProvider,
     swapApprovalNeed,
+    editApproval,
+    editedApproval,
+    isWide,
+    currentTxUuid,
   ]);
 
   const renderTxQueueController = useCallback(() => {

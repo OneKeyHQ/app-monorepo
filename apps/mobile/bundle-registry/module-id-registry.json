@@ -26867,6 +26867,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardShieldTrace.native.tsx": 21791,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardWords.tsx": 10567,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle.tsx": 776,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmMenu.tsx": 19270,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage.tsx": 11072,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody.tsx": 2565,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow.tsx": 17189,

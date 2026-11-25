@@ -95,8 +95,9 @@ type IAssetsApproveProps = IAssetsCommonProps & {
   accountId: string;
   component: IDisplayComponentApprove;
   approveInfo?: IApproveInfo;
-  // The new page opens the amount's choices in place (T4.1) instead of today's dialog.
-  onEdit?: () => void;
+  // The new page opens the amount's choices in place (T4.1) instead of today's dialog; the desktop modal anchors them
+  // under the amount it gets.
+  onEdit?: (anchor: TamaguiElement | null) => void;
 };
 
 type IAssetsNFTProps = IAssetsCommonProps & {
@@ -166,7 +167,7 @@ function SignatureAssetDetailItem({
   isLoading?: boolean;
   tokenProps?: Omit<ITokenProps, 'size' | 'showNetworkIcon'>;
   textProps?: ISizableTextProps;
-  handleEdit?: () => void;
+  handleEdit?: (anchor: TamaguiElement | null) => void;
   hideLabel?: boolean;
   transferDirection?: ETransferDirection;
   NFTType?: ENFTType;
@@ -187,6 +188,7 @@ function SignatureAssetDetailItem({
   // lit under a pointer, reached with Tab. Its words take the room the pencil leaves rather than a share of the line.
   const isHeroEdit = Boolean(isHero && editable);
   const amountMaxWidth = editable && !isHeroEdit ? '80%' : '100%';
+  const heroEditRef = useRef<TamaguiElement | null>(null);
   const heroStep = isHero
     ? HERO_AMOUNT_STEPS[heroFit?.isSingle ? 'single' : 'several'][
         heroFit?.step ?? 0
@@ -508,7 +510,7 @@ function SignatureAssetDetailItem({
             {...(editable &&
               !isHeroEdit && {
                 onPress: () => {
-                  handleEdit?.();
+                  handleEdit?.(null);
                 },
                 p: '$1',
                 m: '$-1',
@@ -540,7 +542,10 @@ function SignatureAssetDetailItem({
                 my="$-1"
                 borderRadius="$2"
                 userSelect="none"
-                {...getSignatureConfirmPressProps(() => handleEdit?.())}
+                ref={heroEditRef}
+                {...getSignatureConfirmPressProps(() =>
+                  handleEdit?.(heroEditRef.current),
+                )}
               >
                 {renderDetails()}
               </XStack>
@@ -692,13 +697,13 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
         networkId: component.networkId ?? component.token.info.networkId,
       }}
       type="token"
-      handleEdit={() => {
+      handleEdit={(anchor) => {
         if (isNil(token.info.decimals)) {
           throw new OneKeyLocalError('token decimals is required.');
         }
         if (isBuildingDecodedTxs) return;
         if (onEdit) {
-          onEdit();
+          onEdit(anchor);
           return;
         }
         showApproveEditor({

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { RefObject } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isEmpty, isNil } from 'lodash';
@@ -29,6 +30,7 @@ import {
   useTheme,
   useThemeName,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import type { IEncodedTxAptos } from '@onekeyhq/core/src/chains/aptos/types';
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import type { IEncodedTxDot } from '@onekeyhq/core/src/chains/dot/types';
@@ -138,6 +140,7 @@ import {
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
+import { TxFeeMenu } from './TxFeeChoices';
 import { TxFeeEditor } from './TxFeeEditor';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
 
@@ -3521,41 +3524,53 @@ function TxFeeInfo(props: IProps) {
             },
           )
         : undefined;
+    // In the desktop modal, the fee's choices drop down under its value; elsewhere they are pushed in place.
+    const renderRow = (
+      rowOnPress: (() => void) | undefined,
+      valueRef?: RefObject<TamaguiElement | null>,
+    ) => (
+      <SignatureConfirmRow
+        label={
+          activationNote ? (
+            <DashText
+              size="$bodyMd"
+              color="$textSubdued"
+              dashOverlay
+              tooltip={activationNote}
+            >
+              {networkFeeLabel}
+            </DashText>
+          ) : (
+            networkFeeLabel
+          )
+        }
+        onPress={rowOnPress}
+        valueRef={valueRef}
+        trailingIcon="ChevronGrabberVerOutline"
+        // The label reads with the money, the fee's first line, as To's does with its address.
+        alignTop
+      >
+        {value}
+        {showExternalSponsorPromoHint ? (
+          <SizableText
+            size="$bodySm"
+            color="$textInteractive"
+            textAlign={valueAlign.text}
+          >
+            {intl.formatMessage({
+              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
+            })}
+          </SizableText>
+        ) : null}
+      </SignatureConfirmRow>
+    );
     return (
       <YStack>
-        <SignatureConfirmRow
-          label={
-            activationNote ? (
-              <DashText
-                size="$bodyMd"
-                color="$textSubdued"
-                dashOverlay
-                tooltip={activationNote}
-              >
-                {networkFeeLabel}
-              </DashText>
-            ) : (
-              networkFeeLabel
-            )
-          }
-          onPress={isRowEditable ? (onOpenChoices ?? handlePress) : undefined}
-          trailingIcon="ChevronGrabberVerOutline"
-          // The label reads with the money, the fee's first line, as To's does with its address.
-          alignTop
-        >
-          {value}
-          {showExternalSponsorPromoHint ? (
-            <SizableText
-              size="$bodySm"
-              color="$textInteractive"
-              textAlign={valueAlign.text}
-            >
-              {intl.formatMessage({
-                id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-              })}
-            </SizableText>
-          ) : null}
-        </SignatureConfirmRow>
+        {isRowEditable && onOpenChoices ? (
+          <TxFeeMenu onOpenPage={onOpenChoices}>{renderRow}</TxFeeMenu>
+        ) : (
+          renderRow(isRowEditable ? handlePress : undefined)
+        )}
         {note ? <YStack pb="$3">{note}</YStack> : null}
       </YStack>
     );

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
 
 import { useController } from 'react-hook-form';
 import { useIntl } from 'react-intl';
@@ -89,7 +89,7 @@ export function markInertOnWeb(element: unknown) {
 }
 
 // Keyboard focus on a row: a 2 px ring just inside it, as the app's list items.
-const ROW_FOCUS_RING = {
+export const ROW_FOCUS_RING = {
   outlineWidth: 2,
   outlineOffset: -2,
   outlineStyle: 'solid',
@@ -262,12 +262,15 @@ export function SignatureConfirmRow({
   alignTop,
   onPress,
   trailingIcon = 'ChevronRightSmallOutline',
+  valueRef,
   children,
 }: {
   label: ReactNode;
   alignTop?: boolean;
   onPress?: () => void;
   trailingIcon?: IKeyOfIcons;
+  // A row that opens something: its value and mark, for what it opens to anchor under.
+  valueRef?: Ref<TamaguiElement>;
   children: ReactNode;
 }) {
   const isWide = useIsConfirmWide();
@@ -330,7 +333,7 @@ export function SignatureConfirmRow({
       )}
       {onPress ? (
         // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack {...valueArea} alignItems="flex-start" gap="$1">
+        <XStack ref={valueRef} {...valueArea} alignItems="flex-start" gap="$1">
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>

@@ -205,8 +205,8 @@ type IProps = {
   renderNetworkNote?: () => ReactNode;
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
   renderFromNote?: () => ReactNode;
-  // A tap on an approval's amount opens its choices in place (T4.1).
-  onEditApproval?: () => void;
+  // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
+  onEditApproval?: (anchor: TamaguiElement | null) => void;
 };
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;

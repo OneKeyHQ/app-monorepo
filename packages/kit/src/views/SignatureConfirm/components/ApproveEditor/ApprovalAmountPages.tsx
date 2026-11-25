@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -9,6 +9,7 @@ import {
   Icon,
   Input,
   NumberSizeableText,
+  Popover,
   SizableText,
   Skeleton,
   XStack,
@@ -30,6 +31,11 @@ import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureC
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import {
+  SignatureConfirmMenu,
+  SignatureConfirmMenuSave,
+  useSignatureConfirmMenuPanelProps,
+} from '../SignatureConfirmPage/SignatureConfirmMenu';
 import { SignatureConfirmChoice } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 // From here on an amount is taken as unlimited, as today's editor takes it.
@@ -160,11 +166,25 @@ function useUpdateApprovalAmount({
 // The approval's amount, pushed in place of the request (T4.1), as cards like the network fee's choices: what the site
 // asked or Custom; a tap on the site's request picks it and goes back, Custom pushes its field over them (T4.2). A swap's
 // own approval offers Unlimited, the swap's amount, or Custom (18.1); an increase reads as what it adds.
-export function ApprovalAmountChoices({
+type IApprovalAmountRow = {
+  key: string;
+  isSelected: boolean;
+  isCustom?: boolean;
+  label: string;
+  value?: ReactNode;
+  onPress: () => void;
+};
+
+function useApprovalAmountRows({
   onClose,
   onOpenCustom,
+  valueSize,
   ...props
-}: IApprovalAmountProps & { onClose: () => void; onOpenCustom: () => void }) {
+}: IApprovalAmountProps & {
+  onClose: () => void;
+  onOpenCustom: () => void;
+  valueSize: ISizableTextProps['size'];
+}): IApprovalAmountRow[] {
   const intl = useIntl();
   const { approval, swapNeed } = props;
   const [{ originalAllowance, originalIsUnlimited }] =
@@ -184,20 +204,13 @@ export function ApprovalAmountChoices({
         isUnlimited={approval.isInfiniteAmount}
         isIncrease={isIncrease}
         symbol={symbol}
-        size="$bodyLg"
+        size={valueSize}
       />
     ) : null;
   const unlimitedLabel = intl.formatMessage({
     id: ETranslations.swap_page_provider_approve_amount_un_limit,
   });
-  let rows: {
-    key: string;
-    isSelected: boolean;
-    isCustom?: boolean;
-    label: string;
-    value?: ReactNode;
-    onPress: () => void;
-  }[];
+  let rows: IApprovalAmountRow[];
   if (swapNeed && !isIncrease) {
     const isSwapOnly =
       !isCurrentUnlimited &&
@@ -222,7 +235,7 @@ export function ApprovalAmountChoices({
           id: ETranslations.tx_confirm_approval_this_swap_only__title,
         }),
         value: (
-          <SizableText size="$bodyLg" fontVariant={TABULAR_NUMS}>
+          <SizableText size={valueSize} fontVariant={TABULAR_NUMS}>
             {formatTokenAmount(swapNeed, symbol)}
           </SizableText>
         ),
@@ -256,7 +269,7 @@ export function ApprovalAmountChoices({
             isUnlimited={originalIsUnlimited}
             isIncrease={isIncrease}
             symbol={symbol}
-            size="$bodyLg"
+            size={valueSize}
           />
         ),
         onPress: () => {
@@ -279,6 +292,21 @@ export function ApprovalAmountChoices({
       },
     ];
   }
+  return rows;
+}
+
+export function ApprovalAmountChoices({
+  onClose,
+  onOpenCustom,
+  ...props
+}: IApprovalAmountProps & { onClose: () => void; onOpenCustom: () => void }) {
+  const intl = useIntl();
+  const rows = useApprovalAmountRows({
+    ...props,
+    onClose,
+    onOpenCustom,
+    valueSize: '$bodyLg',
+  });
   return (
     <YStack
       role="radiogroup"
@@ -308,10 +336,13 @@ export function ApprovalAmountChoices({
 export function ApprovalAmountCustom({
   onSaved,
   onSaveChange,
+  isInMenu,
   ...props
 }: IApprovalAmountProps & {
   onSaved: () => void;
   onSaveChange: (save: ITxFeeCustomSave | undefined) => void;
+  // In the desktop menu: the library's medium field, and Enter saves.
+  isInMenu?: boolean;
 }) {
   const intl = useIntl();
   const { accountId, networkId, approval, swapNeed } = props;
@@ -423,8 +454,16 @@ export function ApprovalAmountCustom({
           : ETranslations.tx_confirm_approval_amount__title,
       })}
       autoFocus
-      // The library's large field as it is, the token's symbol its unit, as the custom fee's fields are.
-      size="large"
+      // The library's large field as it is, the token's symbol its unit, as the custom fee's fields are; in the desktop
+      // menu, its medium one.
+      size={isInMenu ? 'medium' : 'large'}
+      onSubmitEditing={
+        isInMenu
+          ? () => {
+              void saveRef.current();
+            }
+          : undefined
+      }
       error={isTooLow}
       aria-invalid={isTooLow}
       // Its digits keep one width as they are typed.
@@ -521,5 +560,110 @@ export function ApprovalAmountCustom({
         ) : null}
       </YStack>
     </YStack>
+  );
+}
+
+// The approval's amount as the desktop menu: the site's request (or a swap's own amounts) picked at once; Custom goes
+// forward to its field, with a Save of its own.
+function ApprovalAmountMenu({
+  onClose,
+  ...props
+}: IApprovalAmountProps & { onClose: () => void }) {
+  const intl = useIntl();
+  const [isCustomOpen, setIsCustomOpen] = useState(false);
+  const [customSave, setCustomSave] = useState<ITxFeeCustomSave>();
+  const rows = useApprovalAmountRows({
+    ...props,
+    onClose,
+    onOpenCustom: () => setIsCustomOpen(true),
+    valueSize: '$bodyMd',
+  });
+  return (
+    <SignatureConfirmMenu
+      label={intl.formatMessage({
+        id: ETranslations.tx_confirm_approval_amount__title,
+      })}
+      items={rows.map((row) => ({
+        key: row.key,
+        label: row.label,
+        isSelected: row.isSelected,
+        isCustom: row.isCustom,
+        value: row.value,
+        onPick: row.onPress,
+      }))}
+      page={
+        isCustomOpen
+          ? {
+              title: intl.formatMessage({ id: ETranslations.content__custom }),
+              content: (
+                <YStack pt="$2">
+                  <ApprovalAmountCustom
+                    {...props}
+                    isInMenu
+                    onSaved={onClose}
+                    onSaveChange={setCustomSave}
+                  />
+                  <SignatureConfirmMenuSave
+                    testID={SignatureConfirmTestIDs.ApprovalAmountCustomSave}
+                    isDisabled={!customSave || customSave.isDisabled}
+                    onSave={() => customSave?.onSave()}
+                  />
+                </YStack>
+              ),
+              onBack: () => setIsCustomOpen(false),
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+// The pressed amount's area reaches 8 past its words; the panel's edge lines up with the words.
+const APPROVAL_PANEL_OFFSET = { mainAxis: 8, crossAxis: 8 };
+
+// In the desktop modal, a tap on the approval's amount opens its choices in a panel anchored under the amount. The panel
+// keeps its own state, so opening it redraws the panel alone rather than the whole request: the page opens it through
+// `openerRef`, with the amount to anchor to.
+export function ApprovalAmountPanel({
+  openerRef,
+  ...props
+}: IApprovalAmountProps & {
+  openerRef: MutableRefObject<((anchor: HTMLElement) => void) | undefined>;
+}) {
+  const intl = useIntl();
+  const panelProps = useSignatureConfirmMenuPanelProps();
+  const [isOpen, setIsOpen] = useState(false);
+  const [anchor, setAnchor] = useState<HTMLElement>();
+  const open = useCallback((element: HTMLElement) => {
+    setAnchor(element);
+    setIsOpen(true);
+  }, []);
+  const close = useCallback(() => setIsOpen(false), []);
+  openerRef.current = open;
+  useEffect(
+    () => () => {
+      openerRef.current = undefined;
+    },
+    [openerRef],
+  );
+  return (
+    <Popover
+      title={intl.formatMessage({
+        id: ETranslations.tx_confirm_approval_amount__title,
+      })}
+      showHeader={false}
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) {
+          close();
+        }
+      }}
+      renderTrigger={null}
+      webAnchorElement={anchor}
+      placement="bottom-start"
+      offset={APPROVAL_PANEL_OFFSET}
+      floatingPanelProps={panelProps}
+      renderContent={<ApprovalAmountMenu {...props} onClose={close} />}
+    />
   );
 }

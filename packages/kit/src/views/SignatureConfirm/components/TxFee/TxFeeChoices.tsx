@@ -1,20 +1,37 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
   NumberSizeableText,
+  Popover,
   SizableText,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { useFeeChoicesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import {
+  useFeeChoicesAtom,
+  useFeeCustomSaveAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { ITxFeeChoices } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
-import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
+import { SignatureConfirmTestIDs } from '../../testIDs';
+import {
+  useConfirmValueSize,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+import {
+  SignatureConfirmMenu,
+  SignatureConfirmMenuSave,
+  signatureConfirmMenuPress,
+  useSignatureConfirmMenuPanelProps,
+} from '../SignatureConfirmPage/SignatureConfirmMenu';
 import {
   SignatureConfirmChoice,
   SignatureConfirmRowNote,
@@ -118,6 +135,21 @@ function TxFeeChoiceAmounts({
   );
 }
 
+// Two speeds can cost the same once the money is rounded ("< $0.01" each, on a cheap chain), and then the money can't
+// tell them apart: the coin, which still differs, leads on every choice and the money follows it.
+function useIsFeeCoinFirst(feeChoices: ITxFeeChoices | undefined) {
+  const [settings] = useSettingsPersistAtom();
+  const speedFiatTexts = (feeChoices?.choices ?? [])
+    .filter((choice) => !choice.isCustom && choice.totalFiat !== undefined)
+    .map((choice) =>
+      numberFormat(choice.totalFiat ?? '', {
+        formatter: 'value',
+        formatterOptions: { currency: settings.currencyInfo.symbol },
+      }),
+    );
+  return new Set(speedFiatTexts).size < speedFiatTexts.length;
+}
+
 // The network fee's choices, pushed in place of the request (T3.2): each speed a card, what it costs in money first and
 // in the coin under it, the picked one ringed. A tap picks one and goes back; Custom pushes its fields over them (T3.3).
 // Reviewing an unusually high fee, the reason leads (T3.10).
@@ -132,21 +164,10 @@ export function TxFeeChoices({
 }) {
   const intl = useIntl();
   const [feeChoices] = useFeeChoicesAtom();
-  const [settings] = useSettingsPersistAtom();
+  const isCoinFirst = useIsFeeCoinFirst(feeChoices);
   if (!feeChoices) {
     return null;
   }
-  // Two speeds can cost the same once the money is rounded ("< $0.01" each, on a cheap chain), and then the money can't
-  // tell them apart: the coin, which still differs, leads on every card and the money follows it.
-  const speedFiatTexts = feeChoices.choices
-    .filter((choice) => !choice.isCustom && choice.totalFiat !== undefined)
-    .map((choice) =>
-      numberFormat(choice.totalFiat ?? '', {
-        formatter: 'value',
-        formatterOptions: { currency: settings.currencyInfo.symbol },
-      }),
-    );
-  const isCoinFirst = new Set(speedFiatTexts).size < speedFiatTexts.length;
   return (
     <YStack>
       {isHighFeeReview ? (
@@ -217,4 +238,226 @@ export function TxFeeCustom({ onSaved }: { onSaved: () => void }) {
     setFields(feeChoices.renderCustom(() => onSavedRef.current()));
   }
   return fields ?? null;
+}
+
+// A choice's cost in the desktop menu, on one line as the fee row writes it: the money, the coin after it in brackets;
+// the other way round when the money can't tell the choices apart. With no price, the coin alone.
+function TxFeeMenuAmount({
+  native,
+  nativeSymbol,
+  fiat,
+  isCoinFirst,
+}: {
+  native?: string;
+  nativeSymbol: string;
+  fiat?: string;
+  isCoinFirst?: boolean;
+}) {
+  const [settings] = useSettingsPersistAtom();
+  const hasPrice =
+    fiat !== undefined &&
+    !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
+  const coin = (isLead: boolean) => (
+    <NumberSizeableText
+      size="$bodyMd"
+      color={isLead ? '$text' : '$textSubdued'}
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
+      fontVariant={TABULAR_NUMS}
+    >
+      {native ?? '-'}
+    </NumberSizeableText>
+  );
+  const money = (isLead: boolean) => (
+    <NumberSizeableText
+      size="$bodyMd"
+      color={isLead ? '$text' : '$textSubdued'}
+      formatter="value"
+      formatterOptions={{ currency: settings.currencyInfo.symbol }}
+      fontVariant={TABULAR_NUMS}
+    >
+      {fiat}
+    </NumberSizeableText>
+  );
+  if (!hasPrice) {
+    return coin(true);
+  }
+  return (
+    <XStack alignItems="center" gap="$1">
+      {isCoinFirst ? coin(true) : money(true)}
+      <SizableText size="$bodyMd" color="$textSubdued">
+        ({isCoinFirst ? money(false) : coin(false)})
+      </SizableText>
+    </XStack>
+  );
+}
+
+// Custom's page in the desktop menu: its fields with a Save of their own (the page's footer carries it when they are
+// pushed in place).
+function TxFeeMenuCustom({ onSaved }: { onSaved: () => void }) {
+  const [customSave] = useFeeCustomSaveAtom();
+  return (
+    <YStack>
+      <TxFeeCustom onSaved={onSaved} />
+      <SignatureConfirmMenuSave
+        testID={SignatureConfirmTestIDs.TxFeeCustomSave}
+        isDisabled={!customSave || customSave.isDisabled}
+        onSave={() => customSave?.onSave()}
+      />
+    </YStack>
+  );
+}
+
+// The network fee's choices as the desktop menu: a speed is picked at once; Custom goes forward to its fields.
+function TxFeeMenuChoices({ onClose }: { onClose: () => void }) {
+  const intl = useIntl();
+  const [feeChoices] = useFeeChoicesAtom();
+  const isCoinFirst = useIsFeeCoinFirst(feeChoices);
+  const [isCustomOpen, setIsCustomOpen] = useState(false);
+  if (!feeChoices) {
+    return null;
+  }
+  return (
+    <SignatureConfirmMenu
+      label={intl.formatMessage({
+        id: ETranslations.swap_history_detail_network_fee,
+      })}
+      items={feeChoices.choices.map((choice) => ({
+        key: choice.key,
+        label: choice.label,
+        isSelected: choice.isSelected,
+        isCustom: choice.isCustom,
+        value:
+          !choice.isCustom || choice.totalFiat !== undefined ? (
+            <TxFeeMenuAmount
+              native={choice.totalNative}
+              nativeSymbol={feeChoices.nativeSymbol}
+              fiat={choice.totalFiat}
+              isCoinFirst={isCoinFirst}
+            />
+          ) : null,
+        onPick: () => {
+          if (choice.isCustom) {
+            setIsCustomOpen(true);
+            return;
+          }
+          feeChoices.onPick(choice.key);
+          onClose();
+        },
+      }))}
+      page={
+        isCustomOpen
+          ? {
+              title:
+                feeChoices.choices.find((choice) => choice.isCustom)?.label ??
+                '',
+              content: <TxFeeMenuCustom onSaved={onClose} />,
+              onBack: () => setIsCustomOpen(false),
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+// The network fee's row in the desktop modal: its choices drop down under its value, as a desktop select's do. A mouse
+// button going down on the row opens them, so press, drag and release picks in one move; Enter, Space or ↓ with the row
+// focused opens them too. Everywhere else the row pushes the choices in place.
+export function TxFeeMenu({
+  onOpenPage,
+  children,
+}: {
+  onOpenPage: () => void;
+  children: (
+    onPress: () => void,
+    valueRef: RefObject<TamaguiElement | null>,
+  ) => ReactNode;
+}) {
+  const intl = useIntl();
+  const isWide = useIsConfirmWide();
+  const panelProps = useSignatureConfirmMenuPanelProps();
+  const [isOpen, setIsOpen] = useState(false);
+  const [anchor, setAnchor] = useState<HTMLElement>();
+  const rowRef = useRef<TamaguiElement | null>(null);
+  const valueRef = useRef<TamaguiElement | null>(null);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const open = useCallback(() => {
+    setAnchor((valueRef.current as HTMLElement | null) ?? undefined);
+    setIsOpen(true);
+  }, []);
+  const close = useCallback(() => setIsOpen(false), []);
+  useEffect(() => {
+    const row = rowRef.current as HTMLElement | null;
+    if (!isWide || !row) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.pointerType !== 'mouse' ||
+        event.button !== 0 ||
+        isOpenRef.current
+      ) {
+        return;
+      }
+      signatureConfirmMenuPress.current = {
+        x: event.clientX,
+        y: event.clientY,
+      };
+      // Cleared once the release has been seen by the menu and the row.
+      globalThis.addEventListener(
+        'pointerup',
+        () =>
+          setTimeout(() => {
+            signatureConfirmMenuPress.current = undefined;
+          }, 0),
+        { once: true },
+      );
+      open();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowDown' && !isOpenRef.current) {
+        event.preventDefault();
+        open();
+      }
+    };
+    row.addEventListener('pointerdown', onPointerDown);
+    row.addEventListener('keydown', onKeyDown);
+    return () => {
+      row.removeEventListener('pointerdown', onPointerDown);
+      row.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isWide, open]);
+  const handleRowPress = useCallback(() => {
+    // The press that opened it comes back as a click: it neither picks nor closes.
+    if (signatureConfirmMenuPress.current) {
+      return;
+    }
+    if (isOpenRef.current) {
+      close();
+    } else {
+      open();
+    }
+  }, [close, open]);
+  if (!isWide) {
+    return children(onOpenPage, valueRef);
+  }
+  return (
+    <>
+      <YStack ref={rowRef}>{children(handleRowPress, valueRef)}</YStack>
+      <Popover
+        title={intl.formatMessage({
+          id: ETranslations.swap_history_detail_network_fee,
+        })}
+        showHeader={false}
+        open={isOpen}
+        onOpenChange={(next) => (next ? open() : close())}
+        renderTrigger={null}
+        webAnchorElement={anchor}
+        placement="bottom-start"
+        floatingPanelProps={panelProps}
+        renderContent={<TxFeeMenuChoices onClose={close} />}
+      />
+    </>
+  );
 }
