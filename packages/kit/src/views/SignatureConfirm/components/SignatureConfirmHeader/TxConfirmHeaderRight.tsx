@@ -5,12 +5,11 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  DashText,
   HeaderButtonGroup,
-  Icon,
   Image,
   Popover,
   SizableText,
-  XStack,
   YStack,
   useMedia,
   useThemeName,
@@ -24,7 +23,6 @@ import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import {
-  SIGNATURE_CONFIRM_TRIGGER_PROPS,
   SignatureConfirmRow,
   SignatureConfirmValueText,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
@@ -235,10 +233,8 @@ const PROVIDER_LOGO_ROW_RATIO = 2.6;
 // ("Enabled") reads as a switch someone could turn off.
 function MevProtectionProviderLogo({
   provider,
-  isRowValue,
 }: {
   provider: IMevProtectionProvider;
-  isRowValue?: boolean;
 }) {
   const imageUri = useMevProtectionLogoUri(provider);
   const [ratio, setRatio] = useState(PROVIDER_LOGO_ROW_RATIO);
@@ -257,121 +253,40 @@ function MevProtectionProviderLogo({
         }
       }}
       fallback={
-        isRowValue ? (
-          <SignatureConfirmValueText>{provider.name}</SignatureConfirmValueText>
-        ) : (
-          <SizableText size="$bodyMd">{provider.name}</SizableText>
-        )
+        <SignatureConfirmValueText>{provider.name}</SignatureConfirmValueText>
       }
     />
   );
 }
 
-// The new page's words for MEV protection (T2.5): what it does, then who runs it, as one quiet line. The row only shows
-// when the send goes through the protected relay, so nothing here says when it doesn't. On a phone the row opens them in
-// place of the request, under its own title; a wider screen floats them by the row.
-export function TxMevProtectionInfo({
-  provider,
-  isInPlace,
-}: {
-  provider: IMevProtectionProvider;
-  isInPlace?: boolean;
-}) {
-  const intl = useIntl();
-  const { gtMd } = useMedia();
-  const isFloating = gtMd && !isInPlace;
-  const body = (
-    <YStack gap="$5">
-      <SizableText size={isFloating ? '$bodyMd' : '$bodyLg'}>
-        {intl.formatMessage({ id: ETranslations.mev_protection_desc })}
-      </SizableText>
-      <XStack alignItems="center" gap="$2">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_power_by })}
-        </SizableText>
-        <MevProtectionProviderLogo provider={provider} />
-      </XStack>
-    </YStack>
-  );
-  if (isInPlace) {
-    // No room of its own below: the sheet's footer leaves the same room under every page without a button.
-    return <YStack pt="$2">{body}</YStack>;
-  }
-  return (
-    <YStack p="$5" pt={gtMd ? '$5' : '$0'} gap="$2">
-      {gtMd ? (
-        <SizableText size="$headingMd">
-          {intl.formatMessage({ id: ETranslations.mev_protection_label })}
-        </SizableText>
-      ) : null}
-      {body}
-    </YStack>
-  );
-}
-
-// The new page's row (T2.5): MEV protection and who provides it, its ⓘ opening what it is. The header's shield is
+// The new page's row (T2.5): MEV protection and who provides it, the name dashed to say what it does. The row only
+// shows when the send goes through the protected relay, so nothing says when it doesn't. The header's shield is
 // SignGuard's now.
 export function TxMevProtectionRow({
   provider,
-  onOpenInfo,
 }: {
   provider: ReturnType<typeof getTxConfirmMevProtectionProvider>;
-  // Opens the words in place of the request, on a narrow screen (a phone's sheet); a wider one floats them by the row.
-  onOpenInfo?: () => void;
 }) {
   const intl = useIntl();
-  const { gtMd } = useMedia();
   if (!provider) {
     return null;
-  }
-  const label = intl.formatMessage({ id: ETranslations.mev_protection_label });
-  const triggerContent = (
-    <>
-      <SizableText size="$bodyMd" color="$textSubdued">
-        {label}
-      </SizableText>
-      <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-    </>
-  );
-  const triggerProps = {
-    ...SIGNATURE_CONFIRM_TRIGGER_PROPS,
-    'aria-label': label,
-    flexShrink: 0,
-    alignItems: 'center' as const,
-    gap: '$1' as const,
-    // As tall as the row, so the ⓘ is easy to tap.
-    my: '$-3' as const,
-    py: '$3' as const,
-  };
-  const value = <MevProtectionProviderLogo provider={provider} isRowValue />;
-  if (onOpenInfo && !gtMd) {
-    return (
-      <SignatureConfirmRow
-        label={
-          <XStack {...triggerProps} onPress={onOpenInfo}>
-            {triggerContent}
-          </XStack>
-        }
-      >
-        {value}
-      </SignatureConfirmRow>
-    );
   }
   return (
     <SignatureConfirmRow
       label={
-        <Popover
-          title={label}
-          placement="bottom-start"
-          renderTrigger={
-            // eslint-disable-next-line props-checker/validator -- Popover injects the trigger handlers.
-            <XStack {...triggerProps}>{triggerContent}</XStack>
-          }
-          renderContent={<TxMevProtectionInfo provider={provider} />}
-        />
+        <DashText
+          size="$bodyMd"
+          color="$textSubdued"
+          dashOverlay
+          tooltip={intl.formatMessage({
+            id: ETranslations.mev_protection_desc,
+          })}
+        >
+          {intl.formatMessage({ id: ETranslations.mev_protection_label })}
+        </DashText>
       }
     >
-      {value}
+      <MevProtectionProviderLogo provider={provider} />
     </SignatureConfirmRow>
   );
 }

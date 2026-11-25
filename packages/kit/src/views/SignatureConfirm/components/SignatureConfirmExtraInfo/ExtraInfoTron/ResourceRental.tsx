@@ -9,6 +9,7 @@ import {
   Accordion,
   Badge,
   Button,
+  DashText,
   Dialog,
   Icon,
   SizableText,
@@ -42,10 +43,7 @@ import {
 import { ETronResourceRentalPayType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmItem } from '../../SignatureConfirmItem';
-import {
-  SIGNATURE_CONFIRM_TRIGGER_PROPS,
-  SignatureConfirmRow,
-} from '../../SignatureConfirmPage/SignatureConfirmRow';
+import { SignatureConfirmRow } from '../../SignatureConfirmPage/SignatureConfirmRow';
 
 const showResourceRentalDetailsDialog = ({
   title,
@@ -346,32 +344,26 @@ function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
     return null;
   }
 
-  // The new page: one line like the others, its name and ⓘ (what renting is) at the left, its switch at the right. What it
-  // saves shows on the network fee under it.
+  // The new page: one line like the others, its name at the left, dashed to say what renting is, and its switch at the
+  // right. What it saves shows on the network fee under it.
   if (isRowLayout) {
-    const label = intl.formatMessage({
-      id: ETranslations.wallet_energy_rental_title,
-    });
     return (
       <YStack>
         <SignatureConfirmRow
           label={
-            <XStack
-              {...SIGNATURE_CONFIRM_TRIGGER_PROPS}
-              aria-label={label}
-              flexShrink={0}
-              alignItems="center"
-              gap="$1"
-              // As tall as the row, so the ⓘ is easy to tap.
-              my="$-3"
-              py="$3"
-              onPress={openRentalDetails}
+            <DashText
+              size="$bodyMd"
+              color="$textSubdued"
+              dashOverlay
+              tooltip={intl.formatMessage(
+                { id: ETranslations.wallet_energy_rental_description },
+                { price: resourcePrice.price, min: resourcePrice.minutes },
+              )}
             >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {label}
-              </SizableText>
-              <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-            </XStack>
+              {intl.formatMessage({
+                id: ETranslations.wallet_energy_rental_title,
+              })}
+            </DashText>
           }
         >
           <Switch

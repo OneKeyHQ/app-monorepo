@@ -105,7 +105,6 @@ import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
 import {
   TxConfirmHeaderRight,
-  TxMevProtectionInfo,
   TxMevProtectionRow,
   getTxConfirmMevProtectionProvider,
 } from '../../components/SignatureConfirmHeader';
@@ -818,10 +817,6 @@ function TxConfirm() {
       isSentOutsideRelay,
     ],
   );
-  const [isMevInfoOpen, setIsMevInfoOpen] = useState(false);
-  const openMevInfo = useCallback(() => setIsMevInfoOpen(true), []);
-  const closeMevInfo = useCallback(() => setIsMevInfoOpen(false), []);
-  const isMevInfoShown = Boolean(isMevInfoOpen && mevProtectionProvider);
   // Show more's Data › opens the raw data in place (S7.2), its copy in the header a frame ahead.
   const {
     isOpen: isDataOpen,
@@ -846,7 +841,6 @@ function TxConfirm() {
       setIsFeeCustomOpen(false);
       setIsApprovalChoicesOpen(false);
       setIsApprovalCustomOpen(false);
-      setIsMevInfoOpen(false);
       closeData();
     }
   }
@@ -858,17 +852,10 @@ function TxConfirm() {
     | 'approvalChoices'
     | 'approvalCustom'
     | 'data'
-    | 'mevInfo'
     | undefined;
   if (isDataOpen) {
     pushedPage = { title: dataTitle, onBack: closeData };
     inPlacePage = 'data';
-  } else if (isMevInfoShown) {
-    pushedPage = {
-      title: intl.formatMessage({ id: ETranslations.mev_protection_label }),
-      onBack: closeMevInfo,
-    };
-    inPlacePage = 'mevInfo';
   } else if (isApprovalAmountShown) {
     pushedPage = isApprovalCustomOpen
       ? { title: feeCustomTitle, onBack: closeApprovalCustom, depth: 2 }
@@ -914,9 +901,6 @@ function TxConfirm() {
           onShownDataChange={setShownTxData}
         />
       );
-    }
-    if (isMevInfoShown && mevProtectionProvider) {
-      return <TxMevProtectionInfo provider={mevProtectionProvider} isInPlace />;
     }
     if (isApprovalAmountShown && editedApproval) {
       return (
@@ -975,8 +959,6 @@ function TxConfirm() {
     isApprovalCustomOpen,
     isDataOpen,
     isFeeCustomOpen,
-    isMevInfoShown,
-    mevProtectionProvider,
     networkId,
     openApprovalCustom,
     openFeeCustom,
@@ -1140,10 +1122,7 @@ function TxConfirm() {
                   onOpenChoices={openFeeChoices}
                 />
                 {/* MEV protection is how the fee's transaction is sent, so it sits under the fee (T2.5). */}
-                <TxMevProtectionRow
-                  provider={mevProtectionProvider}
-                  onOpenInfo={openMevInfo}
-                />
+                <TxMevProtectionRow provider={mevProtectionProvider} />
               </>
             )}
           />
@@ -1234,7 +1213,6 @@ function TxConfirm() {
     openData,
     openFeeChoices,
     mevProtectionProvider,
-    openMevInfo,
     swapApprovalNeed,
   ]);
 

@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
+  DashText,
   Icon,
   Input,
   SizableText,
@@ -546,7 +547,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   name,
   rules,
   label,
-  labelAddon,
+  labelTooltip,
   description,
   unit,
   isInteger,
@@ -562,8 +563,8 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   name: Path<T>;
   rules: UseControllerProps<T>['rules'];
   label: string;
-  // Beside the label: a way to learn what the field is.
-  labelAddon?: ReactNode;
+  // What the field is, under its dashed label (as the page's other labels that explain themselves).
+  labelTooltip?: string;
   description?: string;
   unit?: string;
   isInteger?: boolean;
@@ -597,12 +598,20 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
       justifyContent="center"
       gap="$0.5"
     >
-      <XStack alignItems="center" gap="$1">
+      {labelTooltip ? (
+        <DashText
+          size="$bodyMd"
+          color="$textSubdued"
+          dashOverlay
+          tooltip={labelTooltip}
+        >
+          {label}
+        </DashText>
+      ) : (
         <SizableText size="$bodyMd" color="$textSubdued">
           {label}
         </SizableText>
-        {labelAddon}
-      </XStack>
+      )}
       {description ? (
         <SizableText
           size="$bodySm"

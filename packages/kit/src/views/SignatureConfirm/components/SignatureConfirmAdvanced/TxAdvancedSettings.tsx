@@ -9,7 +9,6 @@ import {
   Button,
   Dialog,
   Form,
-  Icon,
   Input,
   YStack,
   useScrollView,
@@ -31,7 +30,6 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 import { useIsInConfirmSheet } from '../ConfirmSheet/ConfirmSheetHeight';
 import { DataViewerPage, DataViewerTab } from '../SignatureConfirmDataViewer';
 import {
-  SIGNATURE_CONFIRM_TRIGGER_PROPS,
   SignatureConfirmFieldRow,
   SignatureConfirmRow,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
@@ -403,20 +401,9 @@ function TxNonceRow({ accountId, networkId }: IProps) {
       name="nonce"
       rules={nonceRules}
       label={intl.formatMessage({ id: ETranslations.global_nonce })}
-      labelAddon={
-        <YStack
-          {...SIGNATURE_CONFIRM_TRIGGER_PROPS}
-          aria-label={intl.formatMessage({
-            id: ETranslations.global_nonce_faq,
-          })}
-          // A 16 pt ⓘ in a 44 pt target.
-          p="$3.5"
-          m="$-3.5"
-          onPress={() => showNonceFaq(intl)}
-        >
-          <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-        </YStack>
-      }
+      labelTooltip={intl.formatMessage({
+        id: ETranslations.global_nonce_faq_desc,
+      })}
       description={intl.formatMessage(
         { id: ETranslations.global_nonce_desc },
         { amount: currentNonce },
