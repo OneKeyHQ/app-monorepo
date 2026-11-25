@@ -1,7 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 
-import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import {
+  EParseTxComponentType,
+  ETransferDirection,
+} from '@onekeyhq/shared/types/signatureConfirm';
 import type {
   EParseTxComponentRole,
   IDisplayComponent,
@@ -1179,6 +1182,67 @@ describe('buildSignatureConfirmPageModel', () => {
         }),
       ).rows,
     ).toEqual(['network', 'fee', 'recipient 0x7099… [Transferred]', 'nonce']);
+  });
+
+  it('lays out a send the app read itself to several addresses as a bulk send', () => {
+    const amount = (amountParsed: string): IDisplayComponent => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Litecoin',
+      icon: '',
+      symbol: 'LTC',
+      amount: '',
+      amountParsed,
+      networkId: 'ltc--0',
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+    });
+    const to = (address: string): IDisplayComponent => ({
+      type: EParseTxComponentType.Address,
+      label: 'To',
+      address,
+      tags: [],
+      highlight: true,
+    });
+    const local: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: true,
+      parseType: 'send',
+      networkId: 'ltc--0',
+      accountAddress: 'MOwnAccount',
+      origin: undefined,
+      toAddress: undefined,
+      hasTxData: false,
+    };
+    const account: IDisplayComponent = {
+      type: EParseTxComponentType.Address,
+      label: 'Account address',
+      address: 'MOwnAccount',
+      tags: [],
+    };
+    const { hero, rows, recipients, more } = page(
+      [
+        account,
+        amount('0.01'),
+        amount('0.02'),
+        to('ltc1qfirst'),
+        to('ltc1qsecond'),
+      ],
+      local,
+    );
+    expect({ hero, rows, recipients, more }).toEqual({
+      hero: ['−0.03 LTC'],
+      rows: ['network', 'fee', 'from'],
+      recipients: ['ltc1qf… 0.01 LTC', 'ltc1qs… 0.02 LTC'],
+      more: [],
+    });
+    // One address, or amounts that don't each have one, stay a plain send.
+    expect(
+      page([account, amount('0.01'), to('ltc1qfirst')], local).hero,
+    ).toEqual(['−0.01 LTC']);
+    expect(
+      page([account, amount('0.01'), amount('0.02'), to('ltc1qfirst')], local)
+        .hero,
+    ).toEqual(['−0.01 LTC', '−0.02 LTC']);
   });
 
   it('keeps the title of a display the app built itself', () => {

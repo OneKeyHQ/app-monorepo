@@ -522,6 +522,29 @@ export function buildSignatureConfirmPageModel(
       component.assets.length > 0,
   );
   const isBulkSend = parseType === 'batchTransfer';
+  // A send the app read itself to more than one address (a UTXO send to several, which the server doesn't read) lists
+  // every amount, then every address, each in its send's order. It reads as a bulk send: each amount by the address it
+  // goes to, their total above them.
+  const localSendAmounts =
+    input.isLocalParsed && parseType === 'send'
+      ? components.filter(
+          (component): component is IDisplayComponentInternalAssets =>
+            component.type === EParseTxComponentType.InternalAssets &&
+            component.transferDirection === ETransferDirection.Out &&
+            !component.isNFT,
+        )
+      : [];
+  const localRecipientCount = localSendAmounts.length
+    ? components.filter(
+        (component) =>
+          component.type === EParseTxComponentType.Address &&
+          !isSameAddress(component.address, input.accountAddress),
+      ).length
+    : 0;
+  const isLocalMultiSend =
+    localSendAmounts.length > 1 &&
+    localRecipientCount === localSendAmounts.length;
+  let localRecipientIndex = 0;
 
   const hero: ISignatureConfirmPageHero[] = [];
   const counterparts: ISignatureConfirmPageRow[] = [];
@@ -573,6 +596,8 @@ export function buildSignatureConfirmPageModel(
           } else if (isBulkSend) {
             // Each amount of a bulk send comes right before the address it goes to.
             pendingRecipientAsset = asset;
+          } else if (isLocalMultiSend) {
+            // Each joins its address below, and their total heads the page.
           } else if (!hasSimulation) {
             hero.push({ kind: 'asset', asset });
           }
@@ -612,6 +637,14 @@ export function buildSignatureConfirmPageModel(
               asset: pendingRecipientAsset,
             });
             pendingRecipientAsset = undefined;
+          } else if (isLocalMultiSend && placed.role === 'recipient') {
+            recipients.push({
+              label: row.label,
+              address: row.address,
+              tags: row.tags,
+              asset: localSendAmounts[localRecipientIndex],
+            });
+            localRecipientIndex += 1;
           } else {
             counterparts.push({ ...row, role: placed.role });
           }
@@ -679,6 +712,29 @@ export function buildSignatureConfirmPageModel(
       rents.push({ kind: 'rent', ...accountRent });
     } else if (!hero.some(isCoinOut)) {
       rents.push({ kind: 'rent', ...accountRent });
+    }
+  }
+
+  if (isLocalMultiSend) {
+    // The total of a local multi-send, one line per coin.
+    const totals = new Map<string, IDisplayComponentInternalAssets>();
+    for (const amount of localSendAmounts) {
+      const key = `${amount.networkId ?? ''}:${amount.symbol}`;
+      const total = totals.get(key);
+      totals.set(
+        key,
+        total
+          ? {
+              ...total,
+              amountParsed: new BigNumber(total.amountParsed)
+                .plus(amount.amountParsed)
+                .toFixed(),
+            }
+          : amount,
+      );
+    }
+    for (const asset of totals.values()) {
+      hero.push({ kind: 'asset', asset });
     }
   }
 
