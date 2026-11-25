@@ -610,6 +610,16 @@ function SignatureConfirmPageBody(props: IProps) {
                 networkId={networkId}
               />
             ) : null}
+            {/* An NFT shows its picture, as its approval does. */}
+            {line.asset.type === EParseTxComponentType.NFT ? (
+              <Token
+                size="lg"
+                isNFT
+                borderRadius="$2"
+                tokenImageUri={line.asset.nft.metadata?.image ?? ''}
+                networkId={line.asset.nft.networkId ?? networkId}
+              />
+            ) : null}
             <SizableText
               size="$heading3xl"
               color="$textSubdued"
