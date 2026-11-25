@@ -1599,10 +1599,26 @@ function TxConfirmActions(props: IProps) {
     () => !txFeeInfoInit || !decodedTxsInit || isBuildingDecodedTxs,
     [txFeeInfoInit, decodedTxsInit, isBuildingDecodedTxs],
   );
+  // A fee that couldn't be estimated names the button until an estimate lands, through the retries in between (T3.8).
+  const [isFeeUnavailable, setIsFeeUnavailable] = useState(false);
+  useEffect(() => {
+    if (sendFeeStatus.status === ESendFeeStatus.Error) {
+      setIsFeeUnavailable(true);
+    } else if (
+      sendFeeStatus.status === ESendFeeStatus.Success ||
+      sendFeeStatus.status === ESendFeeStatus.Idle
+    ) {
+      setIsFeeUnavailable(false);
+    }
+  }, [sendFeeStatus.status]);
   // The fee picked lands a moment after the request has loaded, and is only ever missing before it first does. The
-  // button waits for it too, so the check's Checked never follows a flash of the blocked look.
+  // button waits for it too, so the check's Checked never follows a flash of the blocked look. A fee that couldn't be
+  // estimated has landed as far as the button goes: the page estimates it again every few seconds, and the button stays
+  // on its words through those instead of going back to waiting each time.
   const isWaitingForPickedFee =
-    !sendSelectedFeeInfo && !sendFeeStatus.errMessage;
+    !sendSelectedFeeInfo &&
+    !sendFeeStatus.errMessage &&
+    !(isFeeUnavailable && txFeeInfoInit);
   // The network's own token can still be loading after both, and it blocks the button while it does; the button waits
   // for it as well, or the check's Checked passes behind the blocked look.
   const isButtonLoading =
@@ -1686,18 +1702,6 @@ function TxConfirmActions(props: IProps) {
     }
   });
 
-  // A fee that couldn't be estimated names the button until an estimate lands, through the retries in between (T3.8).
-  const [isFeeUnavailable, setIsFeeUnavailable] = useState(false);
-  useEffect(() => {
-    if (sendFeeStatus.status === ESendFeeStatus.Error) {
-      setIsFeeUnavailable(true);
-    } else if (
-      sendFeeStatus.status === ESendFeeStatus.Success ||
-      sendFeeStatus.status === ESendFeeStatus.Idle
-    ) {
-      setIsFeeUnavailable(false);
-    }
-  }, [sendFeeStatus.status]);
   // Once the fee has been on screen, estimating it again is an update of the fee, not the page loading (T3.6).
   const [hasHadFee, setHasHadFee] = useState(false);
   if (txFeeInfoInit && !hasHadFee) {
