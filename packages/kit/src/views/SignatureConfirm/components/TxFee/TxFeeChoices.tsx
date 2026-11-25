@@ -12,6 +12,7 @@ import {
 import { useFeeChoicesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
 import {
@@ -73,36 +74,46 @@ export function TxFeeAmount({
   );
 }
 
-// A choice's cost: in money first, in the coin under it.
+// A choice's cost: in money first, in the coin under it, or the other way round when the money can't tell the choices
+// apart.
 function TxFeeChoiceAmounts({
   native,
   nativeSymbol,
   fiat,
+  isCoinFirst,
 }: {
   native?: string;
   nativeSymbol: string;
   fiat?: string;
+  isCoinFirst?: boolean;
 }) {
   const [settings] = useSettingsPersistAtom();
+  const fiatText = (
+    <NumberSizeableText
+      size={isCoinFirst ? '$bodySm' : '$bodyLg'}
+      {...(isCoinFirst ? { color: '$textSubdued' as const } : null)}
+      formatter="value"
+      formatterOptions={{ currency: settings.currencyInfo.symbol }}
+      fontVariant={TABULAR_NUMS}
+    >
+      {fiat ?? '-'}
+    </NumberSizeableText>
+  );
+  const nativeText = (
+    <NumberSizeableText
+      size={isCoinFirst ? '$bodyLg' : '$bodySm'}
+      {...(isCoinFirst ? null : { color: '$textSubdued' as const })}
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
+      fontVariant={TABULAR_NUMS}
+    >
+      {native ?? '-'}
+    </NumberSizeableText>
+  );
   return (
     <YStack alignItems="flex-end">
-      <NumberSizeableText
-        size="$bodyLg"
-        formatter="value"
-        formatterOptions={{ currency: settings.currencyInfo.symbol }}
-        fontVariant={TABULAR_NUMS}
-      >
-        {fiat ?? '-'}
-      </NumberSizeableText>
-      <NumberSizeableText
-        size="$bodySm"
-        color="$textSubdued"
-        formatter="balance"
-        formatterOptions={{ tokenSymbol: nativeSymbol, keepLeadingZero: true }}
-        fontVariant={TABULAR_NUMS}
-      >
-        {native ?? '-'}
-      </NumberSizeableText>
+      {isCoinFirst ? nativeText : fiatText}
+      {isCoinFirst ? fiatText : nativeText}
     </YStack>
   );
 }
@@ -121,9 +132,21 @@ export function TxFeeChoices({
 }) {
   const intl = useIntl();
   const [feeChoices] = useFeeChoicesAtom();
+  const [settings] = useSettingsPersistAtom();
   if (!feeChoices) {
     return null;
   }
+  // Two speeds can cost the same once the money is rounded ("< $0.01" each, on a cheap chain), and then the money can't
+  // tell them apart: the coin, which still differs, leads on every card and the money follows it.
+  const speedFiatTexts = feeChoices.choices
+    .filter((choice) => !choice.isCustom && choice.totalFiat !== undefined)
+    .map((choice) =>
+      numberFormat(choice.totalFiat ?? '', {
+        formatter: 'value',
+        formatterOptions: { currency: settings.currencyInfo.symbol },
+      }),
+    );
+  const isCoinFirst = new Set(speedFiatTexts).size < speedFiatTexts.length;
   return (
     <YStack>
       {isHighFeeReview ? (
@@ -168,6 +191,7 @@ export function TxFeeChoices({
                     native={choice.totalNative}
                     nativeSymbol={feeChoices.nativeSymbol}
                     fiat={choice.totalFiat}
+                    isCoinFirst={isCoinFirst}
                   />
                 ) : null
               }
