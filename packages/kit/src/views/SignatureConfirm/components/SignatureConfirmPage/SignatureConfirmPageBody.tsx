@@ -42,6 +42,7 @@ import {
   formatSignatureDateTime,
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
+import { cleanHeroName } from '../SignatureConfirmComponents/heroAmountFit';
 
 import {
   SignatureConfirmRow as Row,
@@ -352,7 +353,9 @@ const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageLeadLine['kind']>([
 
 function assetAmountText(asset: ISignatureConfirmPageAsset) {
   if (asset.type === EParseTxComponentType.NFT) {
-    return asset.nft.metadata?.name || asset.nft.collectionName;
+    return cleanHeroName(
+      asset.nft.metadata?.name || asset.nft.collectionName || '',
+    );
   }
   if (asset.type === EParseTxComponentType.InternalAssets) {
     return `${asset.amountParsed} ${asset.symbol}`;

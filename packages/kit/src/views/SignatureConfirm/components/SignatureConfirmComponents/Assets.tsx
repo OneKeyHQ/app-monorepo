@@ -18,6 +18,7 @@ import {
   Icon,
   SizableText,
   Skeleton,
+  Tooltip,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -34,6 +35,7 @@ import {
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
@@ -49,11 +51,18 @@ import {
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { showApproveEditor } from '../ApproveEditor';
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
+import { SIGNATURE_CONFIRM_TRIGGER_PROPS } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import {
   HERO_AMOUNT_LAST_STEP,
   HERO_AMOUNT_STEPS,
+  HERO_NAME_MAX_LINES,
+  cleanHeroName,
+  cutHeroNameMiddle,
+  glueHeroNameDashes,
+  isBalancedHeroName,
   readHeroAmountHeight,
 } from './heroAmountFit';
 
@@ -108,6 +117,9 @@ function formatHeroAmount(value: string, isHero?: boolean) {
   }
   return numberFormat(value, { formatter: 'balance' });
 }
+
+// The fewest characters a cut name keeps.
+const MIN_NAME_KEEP = 8;
 
 export const HeroAmountFitContext = createContext<
   | {
@@ -180,6 +192,34 @@ function SignatureAssetDetailItem({
     setIsSymbolBelow(false);
   }
   const amountBlockRef = useRef<TamaguiElement>(null);
+  const isWide = useIsConfirmWide();
+  const hasAmount = type !== 'nft' || NFTType === ENFTType.ERC1155;
+  // The new page shows an NFT's name as its contract wrote it, less anything that could hide or reorder its words.
+  const heroName = useMemo(
+    () => (isHero && type === 'nft' && name ? cleanHeroName(name) : name),
+    [isHero, name, type],
+  );
+  // A lone NFT's name too long for its lines (HERO_NAME_MAX_LINES) keeps this many of its characters.
+  const isLoneName =
+    Boolean(heroStep) && type === 'nft' && !hasAmount && Boolean(heroName);
+  const [nameFit, setNameFit] = useState<{ name: string; keep: number }>();
+  const nameKeep =
+    isLoneName && nameFit && nameFit.name === heroName
+      ? nameFit.keep
+      : undefined;
+  const maxNameLines = isWide
+    ? HERO_NAME_MAX_LINES.wide
+    : HERO_NAME_MAX_LINES.narrow;
+  // On a phone, a tap shows the whole of a cut name, and another cuts it again.
+  const [openName, setOpenName] = useState<string>();
+  const isNameOpen = Boolean(heroName) && openName === heroName;
+  const nameCutKeep = isNameOpen ? undefined : nameKeep;
+  const isNameCut = nameCutKeep !== undefined;
+  const toggleName = useCallback(
+    () =>
+      setOpenName((current) => (current === heroName ? undefined : heroName)),
+    [heroName],
+  );
 
   const shownAmount =
     isSendNativeTokenOnly &&
@@ -198,16 +238,43 @@ function SignatureAssetDetailItem({
       }
       if (heroFit.step < HERO_AMOUNT_LAST_STEP) {
         heroFit.onWrap(heroFit.step);
+      } else if (isLoneName && heroName) {
+        const lineHeight = fs(heroStep.lineHeight);
+        if (isNameOpen || height <= lineHeight * (maxNameLines + 0.5)) {
+          return;
+        }
+        // First as many characters as its lines hold, then a tenth fewer each time until it fits.
+        const length = Array.from(heroName).length;
+        setNameFit((current) => {
+          const isRefit = current?.name === heroName;
+          const keep = Math.max(
+            isRefit
+              ? Math.floor(current.keep * 0.9)
+              : Math.floor((length * maxNameLines * lineHeight) / height) - 4,
+            MIN_NAME_KEEP,
+          );
+          return isRefit && current.keep === keep
+            ? current
+            : { name: heroName, keep };
+        });
       } else {
         setIsSymbolBelow(true);
       }
     },
-    [heroFit, heroStep],
+    [heroFit, heroName, heroStep, isLoneName, isNameOpen, maxNameLines],
   );
   // Each step, and new text, is measured before it is shown, so only the size that fits is ever seen.
   useLayoutEffect(() => {
     readHeroAmountHeight(amountBlockRef.current, fitToHeight);
-  }, [fitToHeight, isLoading, isSymbolBelow, shownAmount, symbol, name]);
+  }, [
+    fitToHeight,
+    isLoading,
+    isSymbolBelow,
+    shownAmount,
+    symbol,
+    name,
+    nameKeep,
+  ]);
   // A later change of width (a window resized) comes as a layout.
   const handleAmountLayout = useCallback(
     (event: LayoutChangeEvent) => fitToHeight(event.nativeEvent.layout.height),
@@ -241,14 +308,28 @@ function SignatureAssetDetailItem({
       transferDirection === ETransferDirection.In
         ? '$textSuccess'
         : '$textText';
-    const isLabelBelow = Boolean(heroStep) && isLastHeroStep && isSymbolBelow;
+    // A single NFT has no number before its name: the name stays on the sign's line, held to the sign, and wraps there.
+    const isLabelBelow =
+      Boolean(heroStep) && isLastHeroStep && isSymbolBelow && hasAmount;
     let labelText: string | undefined;
     if (type !== 'nft' && symbol) {
       labelText = symbol;
-    } else if (type === 'nft' && name) {
-      labelText = name;
+    } else if (type === 'nft' && heroName) {
+      if (!heroStep) {
+        labelText = heroName;
+      } else if (nameCutKeep !== undefined) {
+        labelText = cutHeroNameMiddle(heroName, nameCutKeep);
+      } else {
+        labelText = glueHeroNameDashes(heroName);
+      }
     }
-    const labelGap = heroStep ? ' ' : '  ';
+    // A lone NFT's name of words takes lines of even length, on the web and Android (iOS has no such break).
+    const isNameBalanced =
+      isLoneName && Boolean(heroName) && isBalancedHeroName(heroName ?? '');
+    let labelGap = '  ';
+    if (heroStep) {
+      labelGap = hasAmount ? ' ' : '\u00A0';
+    }
 
     const amountLine = (
       <SizableText
@@ -258,9 +339,15 @@ function SignatureAssetDetailItem({
         // a number too long for a line still breaks inside. Today's page is left as it was.
         style={
           heroStep
-            ? { overflowWrap: 'break-word' }
+            ? {
+                overflowWrap: 'break-word',
+                ...(isNameBalanced ? { textWrap: 'balance' } : null),
+              }
             : { wordBreak: 'break-all', overflowWrap: 'break-word' }
         }
+        {...(isNameBalanced && platformEnv.isNativeAndroid
+          ? { textBreakStrategy: 'balanced' as const }
+          : null)}
       >
         {isSigned && transferDirection === ETransferDirection.Out ? (
           <SizableText size={amountTextProps.size}>
@@ -272,7 +359,7 @@ function SignatureAssetDetailItem({
             +
           </SizableText>
         ) : null}
-        {type !== 'nft' || (type === 'nft' && NFTType === ENFTType.ERC1155) ? (
+        {hasAmount ? (
           <SizableText
             size={amountTextProps.size}
             color={textColor}
@@ -306,16 +393,43 @@ function SignatureAssetDetailItem({
         </YStack>
       );
     } else if (heroStep) {
+      // A cut name is whole in a tooltip in the desktop modal, reached with a pointer or Tab; on a phone a tap opens it
+      // in place.
+      let nameProps = null;
+      if (isWide && isNameCut) {
+        nameProps = {
+          tabIndex: 0 as const,
+          borderRadius: '$1' as const,
+          focusVisibleStyle: SIGNATURE_CONFIRM_TRIGGER_PROPS.focusVisibleStyle,
+        };
+      } else if (!isWide && (isNameCut || isNameOpen)) {
+        nameProps = {
+          ...SIGNATURE_CONFIRM_TRIGGER_PROPS,
+          'aria-expanded': isNameOpen,
+          onPress: toggleName,
+        };
+      }
       // Text doesn't report its size, so the line sits in a view that does.
       amountBlock = (
         <YStack
           ref={amountBlockRef}
           maxWidth={editable ? '80%' : '100%'}
           onLayout={handleAmountLayout}
+          {...nameProps}
         >
           {amountLine}
         </YStack>
       );
+      if (isWide && isNameCut) {
+        amountBlock = (
+          <Tooltip
+            triggerAsChild
+            placement="bottom-start"
+            renderTrigger={amountBlock}
+            renderContent={heroName}
+          />
+        );
+      }
     }
 
     return (
@@ -337,13 +451,19 @@ function SignatureAssetDetailItem({
     editable,
     transferDirection,
     type,
-    NFTType,
+    hasAmount,
     textProps,
     shownAmount,
     isSigned,
     handleAmountLayout,
     symbol,
-    name,
+    heroName,
+    nameCutKeep,
+    isNameCut,
+    isNameOpen,
+    isLoneName,
+    isWide,
+    toggleName,
   ]);
 
   const tokenSize = useMemo(() => {
