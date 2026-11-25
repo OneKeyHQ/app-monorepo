@@ -977,6 +977,75 @@ function SignatureConfirmPageBody(props: IProps) {
     );
   }
 
+  let recipientsBlock: ReactNode = null;
+  if (model?.recipients.length && isWide) {
+    // In the desktop modal the recipients are rows like the others: To at the labels' column, each address at the
+    // values' column and what it gets at the row's end, so the amounts line up to compare.
+    recipientsBlock = (
+      <YStack>
+        {model.recipients.map((recipient, index) => (
+          <Row
+            key={index}
+            label={
+              index === 0
+                ? intl.formatMessage({ id: ETranslations.global_to })
+                : ''
+            }
+            alignTop
+          >
+            <XStack
+              alignSelf="stretch"
+              justifyContent="space-between"
+              alignItems="flex-start"
+              gap="$4"
+            >
+              <YStack flexShrink={1} gap="$1">
+                <AddressText address={recipient.address} align="left" />
+                <SignatureConfirmTags
+                  tags={recipient.tags}
+                  align="flex-start"
+                />
+              </YStack>
+              {recipient.asset ? (
+                <SignatureConfirmValueText textAlign="right">
+                  {assetAmountText(recipient.asset)}
+                </SignatureConfirmValueText>
+              ) : null}
+            </XStack>
+          </Row>
+        ))}
+      </YStack>
+    );
+  } else if (model?.recipients.length) {
+    recipientsBlock = (
+      <YStack pt="$2">
+        {/* Labelled as the rows above it are. */}
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.global_to })}
+        </SizableText>
+        {model.recipients.map((recipient, index) => (
+          <XStack
+            key={index}
+            py="$3"
+            gap="$4"
+            justifyContent="space-between"
+            alignItems="flex-start"
+          >
+            <YStack flexShrink={1} gap="$1">
+              <AddressText address={recipient.address} align="left" />
+              <SignatureConfirmTags tags={recipient.tags} align="flex-start" />
+            </YStack>
+            {recipient.asset ? (
+              <SizableText size="$bodyMd">
+                {assetAmountText(recipient.asset)}
+              </SizableText>
+            ) : null}
+          </XStack>
+        ))}
+      </YStack>
+    );
+  }
+
   return (
     <SignatureConfirmLabelColumn isEnabled={isWide}>
       <YStack ref={bodyRef}>
@@ -992,35 +1061,7 @@ function SignatureConfirmPageBody(props: IProps) {
         >
           {rows}
         </YStack>
-        {model?.recipients.length ? (
-          <YStack pt="$2">
-            <SizableText size="$bodyMdMedium">
-              {intl.formatMessage({ id: ETranslations.global_to })}
-            </SizableText>
-            {model.recipients.map((recipient, index) => (
-              <XStack
-                key={index}
-                py="$3"
-                gap="$4"
-                justifyContent="space-between"
-                alignItems="flex-start"
-              >
-                <YStack flexShrink={1} gap="$1">
-                  <AddressText address={recipient.address} align="left" />
-                  <SignatureConfirmTags
-                    tags={recipient.tags}
-                    align="flex-start"
-                  />
-                </YStack>
-                {recipient.asset ? (
-                  <SizableText size="$bodyMd">
-                    {assetAmountText(recipient.asset)}
-                  </SizableText>
-                ) : null}
-              </XStack>
-            ))}
-          </YStack>
-        ) : null}
+        {recipientsBlock}
         {more}
       </YStack>
     </SignatureConfirmLabelColumn>
