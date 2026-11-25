@@ -33,6 +33,7 @@ import type { IEncodedTxAptos } from '@onekeyhq/core/src/chains/aptos/types';
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import type { IEncodedTxDot } from '@onekeyhq/core/src/chains/dot/types';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IDecodedTxExtraTron } from '@onekeyhq/core/src/chains/tron/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -3496,12 +3497,47 @@ function TxFeeInfo(props: IProps) {
       // The rest of the page is read; the fee fills in place (S1.2).
       value = <Skeleton width={120} height="$3" radius={8} />;
     }
+    const networkFeeLabel = intl.formatMessage({
+      id: ETranslations.swap_history_detail_network_fee,
+    });
+    // A TRX send to an address TRON has never seen: the whole fee is what activating it costs, said under the dashed
+    // label as the page's other words that explain themselves. Only for a fee paid in TRX as it stands.
+    const rowFeeNative = selectedFee?.totalNativeMinForDisplay;
+    const activationNote =
+      !isRowEditable &&
+      !stickyFeeError &&
+      !shouldShowFreeBadge &&
+      !isGasAccountSelected &&
+      !isPayerManagedByService &&
+      !(isResourceRentalNeeded && isResourceRentalEnabled) &&
+      decodedTxs.length === 1 &&
+      (decodedTxs[0]?.extraInfo as IDecodedTxExtraTron | null | undefined)
+        ?.isRecipientInactive &&
+      new BigNumber(rowFeeNative ?? 0).gt(0)
+        ? intl.formatMessage(
+            { id: ETranslations.tx_confirm_tron_activation_fee__desc },
+            {
+              amount: `${numberFormat(rowFeeNative ?? '0', { formatter: 'balance' })} ${nativeSymbol}`,
+            },
+          )
+        : undefined;
     return (
       <YStack>
         <SignatureConfirmRow
-          label={intl.formatMessage({
-            id: ETranslations.swap_history_detail_network_fee,
-          })}
+          label={
+            activationNote ? (
+              <DashText
+                size="$bodyMd"
+                color="$textSubdued"
+                dashOverlay
+                tooltip={activationNote}
+              >
+                {networkFeeLabel}
+              </DashText>
+            ) : (
+              networkFeeLabel
+            )
+          }
           onPress={isRowEditable ? (onOpenChoices ?? handlePress) : undefined}
           trailingIcon="ChevronGrabberVerOutline"
           // The label reads with the money, the fee's first line, as To's does with its address.

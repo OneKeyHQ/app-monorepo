@@ -52,6 +52,7 @@ import {
 import { type IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type { ITronAccountResourcesRaw } from '@onekeyhq/shared/types/tron';
 import {
   EDecodedTxActionType,
   EDecodedTxStatus,
@@ -743,6 +744,19 @@ export default class Vault extends VaultBase {
       });
     }
 
+    // A plain TRX transfer to an address the chain has never seen activates it, and its network fee is what that costs.
+    // Not with a memo, which TRON charges for on top.
+    const isRecipientInactive =
+      !swapInfo &&
+      Boolean(toAddress) &&
+      encodedTx.raw_data.contract.length === 1 &&
+      encodedTx.raw_data.contract[0].type === 'TransferContract' &&
+      !encodedTx.raw_data.data &&
+      (await this._isTronAddressUnseen(toAddress));
+    const extraInfo: IDecodedTxExtraTron | null = isRecipientInactive
+      ? { isRecipientInactive }
+      : null;
+
     const owner = await this.getAccountAddress();
     return {
       txid: encodedTx.txID,
@@ -755,9 +769,34 @@ export default class Vault extends VaultBase {
       networkId: this.networkId,
       accountId: this.accountId,
 
-      extraInfo: null,
+      extraInfo,
       encodedTx,
     };
+  }
+
+  // Every account the chain knows comes back with at least its free bandwidth; one it has never seen comes back empty.
+  // A lookup that fails says nothing either way.
+  async _isTronAddressUnseen(address: string): Promise<boolean> {
+    try {
+      const [resources] =
+        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<ITronAccountResourcesRaw>(
+          {
+            networkId: this.networkId,
+            body: [
+              {
+                route: 'tronweb',
+                params: {
+                  method: 'trx.getAccountResources',
+                  params: [address],
+                },
+              },
+            ],
+          },
+        );
+      return Boolean(resources) && isEmpty(resources);
+    } catch {
+      return false;
+    }
   }
 
   async _buildTxTransferNativeTokenAction({
