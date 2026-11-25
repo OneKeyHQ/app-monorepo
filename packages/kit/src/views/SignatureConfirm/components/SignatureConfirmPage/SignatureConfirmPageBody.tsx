@@ -1007,7 +1007,7 @@ function SignatureConfirmPageBody(props: IProps) {
                 />
               </YStack>
               {recipient.asset ? (
-                <SignatureConfirmValueText textAlign="right">
+                <SignatureConfirmValueText textAlign="right" flexShrink={0}>
                   {assetAmountText(recipient.asset)}
                 </SignatureConfirmValueText>
               ) : null}
@@ -1036,7 +1036,7 @@ function SignatureConfirmPageBody(props: IProps) {
               <SignatureConfirmTags tags={recipient.tags} align="flex-start" />
             </YStack>
             {recipient.asset ? (
-              <SizableText size="$bodyMd">
+              <SizableText size="$bodyMd" flexShrink={0}>
                 {assetAmountText(recipient.asset)}
               </SizableText>
             ) : null}

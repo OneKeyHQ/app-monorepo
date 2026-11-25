@@ -70,6 +70,11 @@ export function AddressText({
           size={size}
           fontFamily="$monoRegular"
           color="$text"
+          // In the desktop modal a line too long for its room (a recipient's, beside what it gets) breaks into even
+          // lines instead of running past it.
+          style={
+            isWide ? { wordBreak: 'break-all', textWrap: 'balance' } : undefined
+          }
         >
           {lead}
           {middle ? (
