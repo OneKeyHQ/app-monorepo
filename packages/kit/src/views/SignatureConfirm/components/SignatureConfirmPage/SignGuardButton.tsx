@@ -201,7 +201,9 @@ export function useSignGuardButton({
   } else if (state === 'checking') {
     // The light on the edge says it is SignGuard; the words say what it looks for.
     words = {
-      text: intl.formatMessage({ id: ETranslations.global_checking }),
+      text: intl.formatMessage({
+        id: ETranslations.sign_guard_checking_for_risks__title,
+      }),
       color: '$textSubdued',
     };
   } else if (state === 'checked') {
@@ -409,7 +411,9 @@ export function SignGuardConfirmButton(
   const opening = useSignGuardOpening({
     isEnabled: isWide,
     isOpen: isShowingCheck,
-    openText: intl.formatMessage({ id: ETranslations.global_checking }),
+    openText: intl.formatMessage({
+      id: ETranslations.sign_guard_checking_for_risks__title,
+    }),
     restText: props.label,
     hasGlyph: Boolean(props.glyph),
   });

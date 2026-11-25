@@ -74,7 +74,9 @@ describe('useSignGuardButton', () => {
   it('waits while the check runs', () => {
     const { result } = render({ ...READY, isChecking: true });
     expect(result.current.surface).toBe('waiting');
-    expect(result.current.buttonProps['aria-label']).toBe('global_checking');
+    expect(result.current.buttonProps['aria-label']).toBe(
+      'sign_guard_checking_for_risks__title',
+    );
   });
 
   it('keeps a tap made while checking and goes ahead at once when nothing is found', () => {
@@ -167,7 +169,9 @@ describe('useSignGuardButton', () => {
       isLoading: true,
       isPastCheckLimit: true,
     });
-    expect(result.current.buttonProps['aria-label']).toBe('global_checking');
+    expect(result.current.buttonProps['aria-label']).toBe(
+      'sign_guard_checking_for_risks__title',
+    );
   });
 
   it('does not say Checked when the check ends after the limit', () => {
@@ -212,7 +216,7 @@ describe('useSignGuardButton', () => {
     );
     rerender({ ...READY, isNothingFound: true });
     expect(committed).toEqual([
-      'global_checking|true',
+      'sign_guard_checking_for_risks__title|true',
       'security_check_checked__title|false',
     ]);
   });
