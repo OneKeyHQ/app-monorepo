@@ -54,6 +54,7 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmFieldRow,
   getSignatureConfirmPressProps,
@@ -243,6 +244,8 @@ function TxFeeEditor(props: IProps) {
   } = props;
   const isRowsLayout = layout === 'rows';
   const intl = useIntl();
+  // In the desktop modal, the switch is the library's small one, as its fields are.
+  const isConfirmWide = useIsConfirmWide();
   const dialog = useDialogInstance();
   const [defaultCustomFeeInfoEnabled, setDefaultCustomFeeInfoEnabled] =
     useState(false);
@@ -2551,6 +2554,7 @@ function TxFeeEditor(props: IProps) {
               <YStack ref={markInertOnWeb} pointerEvents="none" aria-hidden>
                 <Switch
                   testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
+                  size={isConfirmWide ? 'small' : undefined}
                   value={defaultCustomFeeInfoEnabled}
                   onChange={setDefaultCustomFeeInfoEnabled}
                 />

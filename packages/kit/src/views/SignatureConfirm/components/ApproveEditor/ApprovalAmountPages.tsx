@@ -341,7 +341,7 @@ export function ApprovalAmountCustom({
 }: IApprovalAmountProps & {
   onSaved: () => void;
   onSaveChange: (save: ITxFeeCustomSave | undefined) => void;
-  // In the desktop menu: the library's medium field, and Enter saves.
+  // In the desktop menu: the library's small field, and Enter saves.
   isInMenu?: boolean;
 }) {
   const intl = useIntl();
@@ -454,9 +454,9 @@ export function ApprovalAmountCustom({
           : ETranslations.tx_confirm_approval_amount__title,
       })}
       autoFocus
-      // The library's large field as it is, the token's symbol its unit, as the custom fee's fields are; in the desktop
-      // menu, its medium one.
-      size={isInMenu ? 'medium' : 'large'}
+      // The library's large field as it is, the token's symbol its unit; in the desktop menu, its small one, as the
+      // custom fee's fields there are.
+      size={isInMenu ? 'small' : 'large'}
       onSubmitEditing={
         isInMenu
           ? () => {

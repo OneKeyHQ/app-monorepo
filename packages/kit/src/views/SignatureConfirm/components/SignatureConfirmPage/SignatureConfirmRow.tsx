@@ -544,8 +544,8 @@ export function SignatureConfirmChoice({
 
 const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
-// The library's medium field.
-const FIELD_HEIGHT = 36;
+// The library's medium field; in the desktop modal, its small one.
+const FIELD_HEIGHT = { medium: 36, small: 28 } as const;
 
 // A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value at the right in the
 // library's own field, so it reads, takes focus and shows an error as every field in the app does. What stands in its
@@ -588,6 +588,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
 }) {
   const { field, fieldState } = useController({ control, name, rules });
   const inputRef = useRef<IInputRef | null>(null);
+  const fieldSize = useIsConfirmWide() ? 'small' : 'medium';
   const errorMessage = fieldState.error?.message;
   // Red only with words saying what the field takes; a field left empty just keeps Save off.
   const hasError = Boolean(errorMessage);
@@ -603,7 +604,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   const labelNode = (
     <YStack
       flexShrink={1}
-      minHeight={FIELD_HEIGHT}
+      minHeight={FIELD_HEIGHT[fieldSize]}
       justifyContent="center"
       gap="$0.5"
     >
@@ -654,9 +655,9 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
             inputRef.current = element;
             field.ref(element);
           }}
-          // The library's medium field everywhere: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it). The
-          // whole row is what a finger has to hit.
-          size="medium"
+          // On a phone, the library's medium field: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it), the
+          // whole row what a finger has to hit. Under a pointer in the desktop modal, its small one.
+          size={fieldSize}
           error={hasError}
           aria-invalid={hasError}
           // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
