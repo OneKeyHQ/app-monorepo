@@ -1691,6 +1691,27 @@ export default class Vault extends VaultBase {
     return instructions;
   }
 
+  // What opening the token accounts in this transaction costs, at the rent the chain charges today and reckoned as a swap
+  // reckons it: nothing for an account that is already there. A token the app can't size, or a node that doesn't answer,
+  // gets the rent a plain token account was long charged, so the balance check still counts one.
+  async _getCreateTokenAccountRent({
+    instructions,
+    client,
+  }: {
+    instructions: TransactionInstruction[];
+    client: ClientSol;
+  }) {
+    try {
+      return await getSolanaSwapRent({
+        instructions,
+        accountAddress: await this.getAccountAddress(),
+        client,
+      });
+    } catch {
+      return CREATE_TOKEN_ACCOUNT_RENT;
+    }
+  }
+
   override async buildDecodedTx(
     params: IBuildDecodedTxParams,
   ): Promise<IDecodedTx> {
@@ -1741,17 +1762,23 @@ export default class Vault extends VaultBase {
       hasCreateTokenAccountInstruction &&
       actions[0].assetTransfer
     ) {
-      const network = await this.getNetwork();
-      extraInfo = {
-        createTokenAccountFee: {
-          amount: CREATE_TOKEN_ACCOUNT_RENT,
-          amountValue: chainValueUtils.convertAmountToChainValue({
-            value: CREATE_TOKEN_ACCOUNT_RENT,
-            network: await this.getNetwork(),
-          }),
-          symbol: network.symbol,
-        },
-      };
+      const rent = await this._getCreateTokenAccountRent({
+        instructions,
+        client,
+      });
+      if (rent) {
+        const network = await this.getNetwork();
+        extraInfo = {
+          createTokenAccountFee: {
+            amount: rent,
+            amountValue: chainValueUtils.convertAmountToChainValue({
+              value: rent,
+              network,
+            }),
+            symbol: network.symbol,
+          },
+        };
+      }
     }
 
     const isVersionedTransaction = nativeTx instanceof VersionedTransaction;

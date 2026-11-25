@@ -165,7 +165,7 @@ function rowText(row: ISignatureConfirmPageRow) {
     case 'network':
       return 'network';
     case 'rent':
-      return `rent ${assetText(row.asset)}`;
+      return `rent ${row.amount} ${row.symbol}`;
     case 'address':
       return `${row.role} ${short(row.address)}${tagsText(row.tags)}`;
     case 'time':
@@ -542,7 +542,7 @@ const EXPECTED: Record<
   },
   // T2.2 SendRent · USDC to a new account
   sol_rent: {
-    input: { accountRent: '0.00148844' },
+    input: { accountRent: { amount: '0.00148844', symbol: 'SOL' } },
     title: 'send',
     hero: ['−0.005 USDC'],
     rows: [
@@ -940,6 +940,46 @@ describe('buildSignatureConfirmPageModel', () => {
         parseType: 'send',
       }).rows,
     ).toEqual(['network', 'fee', 'from', 'recipient 0xf39F…']);
+  });
+
+  it('says the rent once, whether or not the reading shows the coin going out', () => {
+    const fixture = fixtures.find(
+      (item) => item.name === 'sol_rent',
+    ) as IFixture;
+    const input = toInput(fixture);
+    // The reading with the coin going out by `amount`, or without that line.
+    const withCoin = (amount?: string) =>
+      summarize(
+        buildSignatureConfirmPageModel({
+          ...input,
+          accountRent: { amount: '0.00148844', symbol: 'SOL' },
+          display: input.display && {
+            ...input.display,
+            components: input.display.components.map((component) =>
+              component.type === EParseTxComponentType.Assets
+                ? {
+                    ...component,
+                    assets: component.assets.flatMap((asset) => {
+                      if (
+                        asset.type !== EParseTxComponentType.Token ||
+                        !asset.token.info.isNative
+                      ) {
+                        return [asset];
+                      }
+                      return amount ? [{ ...asset, amountParsed: amount }] : [];
+                    }),
+                  }
+                : component,
+            ),
+          },
+        }),
+      );
+    const without = withCoin();
+    expect(without.hero).toEqual(['−0.005 USDC']);
+    expect(without.rows).toContain('rent 0.00148844 SOL');
+    const other = withCoin('0.00203928');
+    expect(other.hero).toEqual(['−0.005 USDC', '−0.00203928 SOL']);
+    expect(other.rows.filter((row) => row.startsWith('rent'))).toEqual([]);
   });
 
   it('keeps only the nonce under the wallet’s own send, and only when it can change', () => {

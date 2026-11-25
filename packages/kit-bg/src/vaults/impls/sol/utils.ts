@@ -42,7 +42,9 @@ export const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 export const BASE_FEE = 5000; // lamports
 export const COMPUTE_UNIT_PRICE_DECIMALS = 6;
 
-export const CREATE_TOKEN_ACCOUNT_RENT = '0.00203928'; // sol
+// The rent a plain token account was charged before the chain lowered it, in SOL. Only for when the chain's own figure
+// can't be had: it never asks less than today's.
+export const CREATE_TOKEN_ACCOUNT_RENT = '0.00203928';
 
 export function isTxOverSize(encodedTx: string): boolean {
   const txBytes = bs58.decode(encodedTx);

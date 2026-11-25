@@ -108,7 +108,7 @@ export type ISignatureConfirmPageTimeRole =
 export type ISignatureConfirmPageRow =
   | { kind: 'network'; networkId: string }
   | { kind: 'fee' }
-  | { kind: 'rent'; asset: ISignatureConfirmPageAsset }
+  | { kind: 'rent'; amount: string; symbol: string }
   | { kind: 'from' }
   | {
       kind: 'address';
@@ -170,8 +170,9 @@ export type ISignatureConfirmPageInput = {
     message?: unknown;
   };
   messageFormat?: 'text' | 'hex' | 'typedData';
-  // A wallet send that opens the recipient's token account: the rent the wallet worked out, in the network's coin.
-  accountRent?: string;
+  // A transaction that opens the recipient's token account: the rent it costs as the chain charges it, in the network's
+  // coin.
+  accountRent?: { amount: string; symbol: string };
   // Transaction only: the custom nonce setting is on and this request's nonce can change.
   isNonceEditable?: boolean;
   // Transaction only: the network shows the transaction's raw data (Data ›).
@@ -654,24 +655,31 @@ export function buildSignatureConfirmPageModel(
     }
   }
 
-  // The wallet opened the recipient's token account, so the coin that pays for it is that rent, not an amount sent.
+  // Opening the recipient's token account costs rent in the network's coin, which the server shows as that coin going
+  // out: it reads as the rent, under the network fee, rather than an amount sent. A reading without that line still
+  // says the rent; one with the coin going out by another amount keeps its own line, so the page never gives two figures.
   const rents: ISignatureConfirmPageRow[] = [];
-  const rentIndex = input.accountRent
-    ? hero.findIndex(
-        (line) =>
-          line.kind === 'asset' &&
-          line.asset.type === EParseTxComponentType.Token &&
-          Boolean(line.asset.token.info.isNative) &&
-          line.asset.transferDirection === ETransferDirection.Out &&
-          new BigNumber(getAmountParsed(line.asset)).isEqualTo(
-            input.accountRent ?? '',
-          ),
-      )
-    : -1;
-  const rentLine = hero[rentIndex];
-  if (rentLine?.kind === 'asset') {
-    hero.splice(rentIndex, 1);
-    rents.push({ kind: 'rent', asset: rentLine.asset });
+  const { accountRent } = input;
+  if (accountRent) {
+    const isCoinOut = (line: ISignatureConfirmPageHero) =>
+      line.kind === 'asset' &&
+      line.asset.type === EParseTxComponentType.Token &&
+      Boolean(line.asset.token.info.isNative) &&
+      line.asset.transferDirection === ETransferDirection.Out;
+    const rentIndex = hero.findIndex(
+      (line) =>
+        isCoinOut(line) &&
+        line.kind === 'asset' &&
+        new BigNumber(getAmountParsed(line.asset)).isEqualTo(
+          accountRent.amount,
+        ),
+    );
+    if (rentIndex >= 0) {
+      hero.splice(rentIndex, 1);
+      rents.push({ kind: 'rent', ...accountRent });
+    } else if (!hero.some(isCoinOut)) {
+      rents.push({ kind: 'rent', ...accountRent });
+    }
   }
 
   if (!isTransaction && !isDescribedSignature) {

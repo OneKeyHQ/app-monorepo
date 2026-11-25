@@ -781,7 +781,7 @@ function SignatureConfirmPageBody(props: IProps) {
             })}
           >
             <SignatureConfirmValueText>
-              {assetAmountText(row.asset)}
+              {`${row.amount} ${row.symbol}`}
             </SignatureConfirmValueText>
           </Row>
         );

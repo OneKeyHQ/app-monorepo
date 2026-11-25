@@ -12,6 +12,7 @@ import {
   YStack,
   useClipboard,
 } from '@onekeyhq/components';
+import type { IDecodedTxExtraSol } from '@onekeyhq/core/src/chains/sol/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
@@ -528,9 +529,14 @@ function TxConfirm() {
     if (!isNewLayoutPage || !decodedTx) {
       return undefined;
     }
+    const rent = (decodedTx.extraInfo as IDecodedTxExtraSol | null | undefined)
+      ?.createTokenAccountFee;
     const model = buildSignatureConfirmPageModel({
       kind: 'transaction',
       display: decodedTx.txDisplay,
+      accountRent: rent
+        ? { amount: rent.amount, symbol: rent.symbol }
+        : undefined,
       parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
       isLocalParsed: decodedTx.isLocalParsed,
       networkId,
