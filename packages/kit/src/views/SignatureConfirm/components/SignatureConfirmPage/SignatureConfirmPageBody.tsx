@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -18,6 +18,7 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EParseTxComponentType,
   ETransferDirection,
@@ -44,6 +45,7 @@ import {
 
 import {
   SignatureConfirmRow as Row,
+  SignatureConfirmLabelColumn,
   SignatureConfirmMoreToggle,
   SignatureConfirmSkeletonRow,
   SignatureConfirmValueText,
@@ -211,6 +213,24 @@ const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
 // The fold clips what it holds, and in the desktop modal a row's hover reaches 8 past its words: the fold reaches as far,
 // and its rows keep their place.
 const WIDE_FOLD_STYLE = { marginHorizontal: -8 };
+
+// Whether the page scrolls in the desktop modal: the box it scrolls in holds more than it shows.
+function isPageScrolling(node: TamaguiElement | null) {
+  if (platformEnv.isNative || !node) {
+    return false;
+  }
+  for (
+    let box = (node as HTMLElement).parentElement;
+    box;
+    box = box.parentElement
+  ) {
+    const { overflowY } = globalThis.getComputedStyle(box);
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      return box.scrollHeight > box.clientHeight + 1;
+    }
+  }
+  return false;
+}
 
 function MessageFields({
   fields,
@@ -396,6 +416,22 @@ function SignatureConfirmPageBody(props: IProps) {
     isRevealPendingRef.current = true;
     setIsMoreShown(true);
   }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
+  // In the desktop modal, the details show with the rest, unless the page would then scroll: only then do they fold
+  // under Show more. Settled as the page first shows them, so they never fold away while read.
+  const bodyRef = useRef<TamaguiElement | null>(null);
+  const [isMoreCrowded, setIsMoreCrowded] = useState(false);
+  const isMoreFitSettledRef = useRef(false);
+  const hasMore = Boolean(model?.more.length);
+  useLayoutEffect(() => {
+    if (!isWide || !hasMore || isMoreFitSettledRef.current) {
+      return;
+    }
+    isMoreFitSettledRef.current = true;
+    if (isPageScrolling(bodyRef.current)) {
+      setIsMoreCrowded(true);
+    }
+  }, [hasMore, isWide]);
+  const hasMoreToggle = !isWide || isMoreCrowded;
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () =>
@@ -822,9 +858,12 @@ function SignatureConfirmPageBody(props: IProps) {
   // The skeleton keeps the page's own places (S1.1): a token and its amount, then two rows, the second where the fee
   // will be, so the fee's row is the same one before and after the request is read.
   let hero: ReactNode = null;
+  // In the desktop modal, the line under the amount has 24 on each side; the first row brings 12 of its own.
+  const heroPb = isWide ? '$6' : '$4';
+  const rowsPt = isWide ? '$3' : '$1';
   if (!model) {
     hero = (
-      <XStack gap="$3" alignItems="center" pb="$4">
+      <XStack gap="$3" alignItems="center" pb={heroPb}>
         <Skeleton width={40} height={40} radius="round" />
         <Skeleton width={160} height={24} radius={8} />
       </XStack>
@@ -842,13 +881,13 @@ function SignatureConfirmPageBody(props: IProps) {
     hero = (
       <HeroAmountFitContext.Provider value={heroFit}>
         {isSwapPair ? (
-          <YStack pb="$4">
+          <YStack pb={heroPb}>
             {renderHero(paid, 0)}
             <SwapArrow />
             {renderHero(got, 1)}
           </YStack>
         ) : (
-          <YStack gap="$3" pb="$4">
+          <YStack gap="$3" pb={heroPb}>
             {heroLines.map(renderHero)}
           </YStack>
         )}
@@ -857,7 +896,7 @@ function SignatureConfirmPageBody(props: IProps) {
   } else if (model.hero.some((line) => line.kind === 'unreadable')) {
     // Nothing the request moves could be read: the page says so where the result goes (result card 4).
     hero = (
-      <YStack pb="$4">
+      <YStack pb={heroPb}>
         <SizableText size="$heading2xl">
           {intl.formatMessage({
             id: ETranslations.tx_confirm_no_asset_changes__title,
@@ -883,12 +922,21 @@ function SignatureConfirmPageBody(props: IProps) {
   // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold (a revoke, a plain send)
   // never shows one that then goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
-  if (model?.more.length) {
+  // In the desktop modal, Show more keeps the rows' rhythm: as far from the row on each side as rows are from each other.
+  const moreGap = isWide ? '$3' : '$1';
+  if (model?.more.length && !hasMoreToggle) {
+    more = (
+      // Under a line of their own, as far from it on each side as rows are from each other.
+      <YStack mt="$3" pt="$3" {...CONFIRM_WIDE_LINE}>
+        {model.more.map(renderRow)}
+      </YStack>
+    );
+  } else if (model?.more.length) {
     const moreRows = model.more.map(renderRow);
     more = (
-      // Folded, Show more ends the page with a row's 12 under it, so it keeps with the rows above rather than the button
-      // under the page; open, its last row ends the page as any row does.
-      <YStack ref={moreRef} mt="$1" pb={isMoreShown ? '$0' : '$3'}>
+      // Folded, Show more ends the page with a row's padding under it, so it keeps with the rows above rather than the
+      // button under the page; open, its last row ends the page as any row does.
+      <YStack ref={moreRef} mt={moreGap} pb={isMoreShown ? '$0' : '$3'}>
         <SignatureConfirmMoreToggle
           isOpen={isMoreOpen}
           onPress={toggleMore}
@@ -915,7 +963,7 @@ function SignatureConfirmPageBody(props: IProps) {
           >
             <YStack
               ref={moreRowsRef}
-              pt="$1"
+              pt={moreGap}
               {...(isWide ? { px: '$2' as const } : null)}
             >
               {moreRows}
@@ -927,50 +975,52 @@ function SignatureConfirmPageBody(props: IProps) {
   }
 
   return (
-    <YStack>
-      {hero}
-      <YStack
-        {...(isWide
-          ? CONFIRM_WIDE_LINE
-          : ({
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: '$borderSubdued',
-            } as const))}
-        pt="$1"
-      >
-        {rows}
-      </YStack>
-      {model?.recipients.length ? (
-        <YStack pt="$2">
-          <SizableText size="$bodyMdMedium">
-            {intl.formatMessage({ id: ETranslations.global_to })}
-          </SizableText>
-          {model.recipients.map((recipient, index) => (
-            <XStack
-              key={index}
-              py="$3"
-              gap="$4"
-              justifyContent="space-between"
-              alignItems="flex-start"
-            >
-              <YStack flexShrink={1} gap="$1">
-                <AddressText address={recipient.address} align="left" />
-                <SignatureConfirmTags
-                  tags={recipient.tags}
-                  align="flex-start"
-                />
-              </YStack>
-              {recipient.asset ? (
-                <SizableText size="$bodyMd">
-                  {assetAmountText(recipient.asset)}
-                </SizableText>
-              ) : null}
-            </XStack>
-          ))}
+    <SignatureConfirmLabelColumn isEnabled={isWide}>
+      <YStack ref={bodyRef}>
+        {hero}
+        <YStack
+          {...(isWide
+            ? CONFIRM_WIDE_LINE
+            : ({
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: '$borderSubdued',
+              } as const))}
+          pt={rowsPt}
+        >
+          {rows}
         </YStack>
-      ) : null}
-      {more}
-    </YStack>
+        {model?.recipients.length ? (
+          <YStack pt="$2">
+            <SizableText size="$bodyMdMedium">
+              {intl.formatMessage({ id: ETranslations.global_to })}
+            </SizableText>
+            {model.recipients.map((recipient, index) => (
+              <XStack
+                key={index}
+                py="$3"
+                gap="$4"
+                justifyContent="space-between"
+                alignItems="flex-start"
+              >
+                <YStack flexShrink={1} gap="$1">
+                  <AddressText address={recipient.address} align="left" />
+                  <SignatureConfirmTags
+                    tags={recipient.tags}
+                    align="flex-start"
+                  />
+                </YStack>
+                {recipient.asset ? (
+                  <SizableText size="$bodyMd">
+                    {assetAmountText(recipient.asset)}
+                  </SizableText>
+                ) : null}
+              </XStack>
+            ))}
+          </YStack>
+        ) : null}
+        {more}
+      </YStack>
+    </SignatureConfirmLabelColumn>
   );
 }
 

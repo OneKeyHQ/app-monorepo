@@ -16,10 +16,11 @@ export const CONFIRM_WIDE_BUTTON = {
   px: CONFIRM_WIDE_BUTTON_PX,
 } as const;
 
-// In the desktop modal, the page's lines are one device pixel on any screen: a border under 1 px rounds up to one.
+// In the desktop modal, the page's lines are one device pixel on any screen: a border under 1 px rounds up to one. With
+// no lines between its rows, the two that part its groups (under the amount, above the details) read a step darker.
 export const CONFIRM_WIDE_LINE = {
   borderTopWidth: 0.5,
-  borderTopColor: '$neutral4',
+  borderTopColor: '$neutral5',
 } as const;
 
 const MODAL_HEADER_PROPS = {

@@ -20,7 +20,10 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
-import { SignatureConfirmValueText } from './SignatureConfirmRow';
+import {
+  SignatureConfirmValueText,
+  useSignatureConfirmValueAlign,
+} from './SignatureConfirmRow';
 
 import type { ISignatureConfirmPageTag } from '../../pageModel/signatureConfirmPageModel';
 
@@ -31,17 +34,19 @@ const ADDRESS_LINE_MAX_WIDE = 48;
 const ADDRESS_TAIL = 6;
 
 // Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
-// "verified". Long addresses break into even lines of at most 22 characters.
+// "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
 export function AddressText({
   address,
   size = '$bodyMd',
-  align = 'right',
+  align,
 }: {
   address: string;
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
 }) {
   const isWide = useIsConfirmWide();
+  const valueAlign = useSignatureConfirmValueAlign();
+  const isLeft = (align ?? valueAlign.text) === 'left';
   const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
   const head = address.startsWith('0x') ? 8 : 6;
   const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
@@ -58,7 +63,7 @@ export function AddressText({
     ]);
   }
   return (
-    <YStack alignItems={align === 'right' ? 'flex-end' : 'flex-start'}>
+    <YStack alignItems={isLeft ? 'flex-start' : 'flex-end'}>
       {lines.map(([lead, middle, trail], index) => (
         <SizableText
           key={index}
@@ -150,8 +155,9 @@ export function FromValue({
     `account:${accountId}`,
     [wallet?.name, account?.name].filter(Boolean).join(' / '),
   );
+  const valueAlign = useSignatureConfirmValueAlign();
   return (
-    <SignatureConfirmValueText textAlign="right">
+    <SignatureConfirmValueText textAlign={valueAlign.text}>
       {name}
     </SignatureConfirmValueText>
   );
@@ -166,16 +172,17 @@ const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
 // An address's tags, under it.
 export function SignatureConfirmTags({
   tags,
-  align = 'flex-end',
+  align,
 }: {
   tags: ISignatureConfirmPageTag[];
   align?: 'flex-start' | 'flex-end';
 }) {
+  const valueAlign = useSignatureConfirmValueAlign();
   if (!tags.length) {
     return null;
   }
   return (
-    <XStack gap="$1" flexWrap="wrap" justifyContent={align}>
+    <XStack gap="$1" flexWrap="wrap" justifyContent={align ?? valueAlign.items}>
       {tags.map((tag) => (
         <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
           {tag.text}

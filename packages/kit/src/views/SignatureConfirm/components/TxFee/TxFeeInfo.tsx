@@ -133,6 +133,7 @@ import {
   SignatureConfirmRowNote,
   SignatureConfirmSkeletonRow,
   SignatureConfirmValueText,
+  useSignatureConfirmValueAlign,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
@@ -196,6 +197,7 @@ function TxFeeInfo(props: IProps) {
     isGasAccountDisabledScenario(gasAccountScenario);
   const intl = useIntl();
   const valueSize = useConfirmValueSize();
+  const valueAlign = useSignatureConfirmValueAlign();
   const theme = useTheme();
   const themeName = useThemeName();
   const feeInTxUpdated = useRef(false);
@@ -3270,7 +3272,7 @@ function TxFeeInfo(props: IProps) {
       const sponsoredFiat =
         selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay;
       value = (
-        <YStack alignItems="flex-end" gap="$0.5">
+        <YStack alignItems={valueAlign.items} gap="$0.5">
           <XStack alignItems="baseline" gap="$1.5">
             <SizableText
               size="$bodyMd"
@@ -3364,7 +3366,7 @@ function TxFeeInfo(props: IProps) {
           </NumberSizeableText>
         );
         feeCut = (
-          <YStack alignItems="flex-end" gap="$0.5">
+          <YStack alignItems={valueAlign.items} gap="$0.5">
             <XStack alignItems="center" gap="$1.5">
               {discount > 0 ? (
                 // Solid green with white words, not the pale tint: the saving is the news on this line. In capitals, as a
@@ -3439,7 +3441,11 @@ function TxFeeInfo(props: IProps) {
           ) : null}
           {/* Not sponsored after all: the fee to pay, and why (T3.7). */}
           {sendTxStatus.sponsorFallbackReason ? (
-            <SizableText size="$bodySm" color="$textSubdued" textAlign="right">
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              textAlign={valueAlign.text}
+            >
               {sendTxStatus.sponsorFallbackReason}
             </SizableText>
           ) : null}
@@ -3481,7 +3487,7 @@ function TxFeeInfo(props: IProps) {
     } else if (wasSponsored) {
       // A sponsored fee refreshing in place (T3.6).
       value = (
-        <YStack alignItems="flex-end" gap="$2.5" pt="$1" pb="$0.5">
+        <YStack alignItems={valueAlign.items} gap="$2.5" pt="$1" pb="$0.5">
           <Skeleton width={120} height="$3" radius={8} />
           <Skeleton width={96} height={10} radius={8} />
         </YStack>
@@ -3506,7 +3512,7 @@ function TxFeeInfo(props: IProps) {
             <SizableText
               size="$bodySm"
               color="$textInteractive"
-              textAlign="right"
+              textAlign={valueAlign.text}
             >
               {intl.formatMessage({
                 id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,

@@ -1,4 +1,12 @@
-import { useRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { useController } from 'react-hook-form';
@@ -19,6 +27,7 @@ import type {
   IKeyOfIcons,
   ISizableTextProps,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -35,6 +44,7 @@ import type {
   Path,
   UseControllerProps,
 } from 'react-hook-form';
+import type { LayoutChangeEvent } from 'react-native';
 
 // With a keyboard, a focused button acts as a real one does: Enter when it goes down, Space when it comes up. A key held
 // down never repeats the press, so holding Enter can't wait out a fill and confirm.
@@ -140,9 +150,112 @@ export function getSignatureConfirmPressProps(onPress: () => void) {
   };
 }
 
-// A line of the confirm page: what it is on the left, its value on the right. A row that opens something ends in ›, or
-// in ⇕ when it opens choices (the network fee). In the desktop modal a row is 40 tall: a mouse needs less room than a
-// finger.
+// In the desktop modal, the page's labels share one column, as wide as the longest of them and 32 past it in steps of 8,
+// so every value starts on one line.
+const LABEL_COLUMN_GAP = 32;
+const LABEL_COLUMN_STEP = 8;
+
+type ILabelColumn = {
+  // Unknown until a label is laid out.
+  width: number | undefined;
+  report: (key: object, width: number) => void;
+  remove: (key: object) => void;
+};
+
+const LabelColumnContext = createContext<ILabelColumn | undefined>(undefined);
+
+export function SignatureConfirmLabelColumn({
+  isEnabled,
+  children,
+}: {
+  isEnabled: boolean;
+  children: ReactNode;
+}) {
+  const widthsRef = useRef(new Map<object, number>());
+  const [width, setWidth] = useState<number>();
+  const update = useCallback(() => {
+    const widest = Math.max(0, ...widthsRef.current.values());
+    setWidth(
+      widest
+        ? Math.ceil((widest + LABEL_COLUMN_GAP) / LABEL_COLUMN_STEP) *
+            LABEL_COLUMN_STEP
+        : undefined,
+    );
+  }, []);
+  const report = useCallback(
+    (key: object, labelWidth: number) => {
+      if (widthsRef.current.get(key) === labelWidth) {
+        return;
+      }
+      widthsRef.current.set(key, labelWidth);
+      update();
+    },
+    [update],
+  );
+  const remove = useCallback(
+    (key: object) => {
+      if (widthsRef.current.delete(key)) {
+        update();
+      }
+    },
+    [update],
+  );
+  const value = useMemo(
+    () => (isEnabled ? { width, report, remove } : undefined),
+    [isEnabled, remove, report, width],
+  );
+  return (
+    <LabelColumnContext.Provider value={value}>
+      {children}
+    </LabelColumnContext.Provider>
+  );
+}
+
+const VALUE_AT_END = { items: 'flex-end', text: 'right' } as const;
+const VALUE_AT_START = { items: 'flex-start', text: 'left' } as const;
+
+// Where a row's value lines up: at the row's right end, or at the labels' column in the desktop modal.
+export function useSignatureConfirmValueAlign() {
+  return useContext(LabelColumnContext) ? VALUE_AT_START : VALUE_AT_END;
+}
+
+// A label in the labels' column: it gives its own width, and takes the column's.
+function ColumnLabel({
+  column,
+  children,
+}: {
+  column: ILabelColumn;
+  children: ReactNode;
+}) {
+  const ref = useRef<TamaguiElement | null>(null);
+  const keyRef = useRef({});
+  const { report, remove } = column;
+  // Read before the first frame, so no value shows where it then leaves. The column is the desktop modal's alone.
+  useLayoutEffect(() => {
+    const key = keyRef.current;
+    if (!platformEnv.isNative && ref.current) {
+      report(key, (ref.current as HTMLElement).getBoundingClientRect().width);
+    }
+    return () => remove(key);
+  }, [remove, report]);
+  // A later change (the font arriving) comes as a layout.
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) =>
+      report(keyRef.current, event.nativeEvent.layout.width),
+    [report],
+  );
+  return (
+    <YStack minWidth={column.width} flexShrink={0} alignItems="flex-start">
+      <YStack ref={ref} onLayout={handleLayout}>
+        {children}
+      </YStack>
+    </YStack>
+  );
+}
+
+// A line of the confirm page: what it is on the left, its value on the right, or in the desktop modal at the labels'
+// column. A row that opens something ends in ›, or in ⇕ when it opens choices (the network fee). A row is 44 tall, in
+// the desktop modal as on the phone.
 export function SignatureConfirmRow({
   label,
   alignTop,
@@ -157,8 +270,17 @@ export function SignatureConfirmRow({
   children: ReactNode;
 }) {
   const isWide = useIsConfirmWide();
+  const column = useContext(LabelColumnContext);
+  // At the column, the value runs on to the row's end, and a row's mark follows its value.
+  const valueArea = column
+    ? ({ flex: 1, minWidth: 0 } as const)
+    : ({ flexShrink: 1 } as const);
   const value = (
-    <YStack flexShrink={1} alignItems="flex-end" gap="$1">
+    <YStack
+      {...(onPress ? { flexShrink: 1 } : valueArea)}
+      alignItems={column ? 'flex-start' : 'flex-end'}
+      gap="$1"
+    >
       {children}
     </YStack>
   );
@@ -172,9 +294,9 @@ export function SignatureConfirmRow({
     );
   return (
     <XStack
-      py={isWide ? '$2.5' : '$3'}
+      py="$3"
       gap="$4"
-      justifyContent="space-between"
+      justifyContent={column ? 'flex-start' : 'space-between'}
       alignItems={alignTop ? 'flex-start' : 'center'}
       {...(onPress
         ? {
@@ -183,7 +305,7 @@ export function SignatureConfirmRow({
             mx: '$-2',
             px: '$2',
             // In the desktop modal, it keeps clear of the rows around it.
-            ...(isWide ? { my: '$1' as const, py: '$1.5' as const } : null),
+            ...(isWide ? { my: '$1' as const, py: '$2' as const } : null),
             borderRadius: '$2',
             borderCurve: 'continuous' as const,
             // One element for a screen reader, its label and value read together; a label with controls of its own
@@ -194,10 +316,14 @@ export function SignatureConfirmRow({
           }
         : null)}
     >
-      {labelNode}
+      {column ? (
+        <ColumnLabel column={column}>{labelNode}</ColumnLabel>
+      ) : (
+        labelNode
+      )}
       {onPress ? (
         // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack flexShrink={1} alignItems="flex-start" gap="$1">
+        <XStack {...valueArea} alignItems="flex-start" gap="$1">
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>
@@ -283,15 +409,16 @@ export function SignatureConfirmSkeletonRow({
   labelWidth: number;
   valueWidth: number;
 }) {
-  const isWide = useIsConfirmWide();
+  const column = useContext(LabelColumnContext);
+  const label = <Skeleton width={labelWidth} height="$3" radius={8} />;
   return (
     <XStack
-      py={isWide ? '$3.5' : '$4'}
+      py="$4"
       gap="$4"
-      justifyContent="space-between"
+      justifyContent={column ? 'flex-start' : 'space-between'}
       alignItems="center"
     >
-      <Skeleton width={labelWidth} height="$3" radius={8} />
+      {column ? <ColumnLabel column={column}>{label}</ColumnLabel> : label}
       <Skeleton width={valueWidth} height="$3" radius={8} />
     </XStack>
   );
@@ -461,40 +588,48 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   }
   // An error's red is the library's own; a warning's amber is this row's.
   const edgeColor = !hasError && alert ? '$borderCaution' : undefined;
+  const column = useContext(LabelColumnContext);
+  // The label stays level with the field however far the words under the field run.
+  const labelNode = (
+    <YStack
+      flexShrink={1}
+      minHeight={FIELD_HEIGHT}
+      justifyContent="center"
+      gap="$0.5"
+    >
+      <XStack alignItems="center" gap="$1">
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {label}
+        </SizableText>
+        {labelAddon}
+      </XStack>
+      {description ? (
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          fontVariant={FIELD_TABULAR_NUMS}
+        >
+          {description}
+        </SizableText>
+      ) : null}
+    </YStack>
+  );
   return (
     // A tap anywhere on the row reaches its field, the unit inside it and the words under it included. Not an element of
     // its own for a screen reader: the field already says what it is.
     <XStack
       py="$3"
       alignItems="flex-start"
-      justifyContent="space-between"
+      justifyContent={column ? 'flex-start' : 'space-between'}
       gap="$4"
       onPress={() => inputRef.current?.focus()}
       accessible={false}
     >
-      {/* The label stays level with the field however far the words under the field run. */}
-      <YStack
-        flexShrink={1}
-        minHeight={FIELD_HEIGHT}
-        justifyContent="center"
-        gap="$0.5"
-      >
-        <XStack alignItems="center" gap="$1">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {label}
-          </SizableText>
-          {labelAddon}
-        </XStack>
-        {description ? (
-          <SizableText
-            size="$bodySm"
-            color="$textSubdued"
-            fontVariant={FIELD_TABULAR_NUMS}
-          >
-            {description}
-          </SizableText>
-        ) : null}
-      </YStack>
+      {column ? (
+        <ColumnLabel column={column}>{labelNode}</ColumnLabel>
+      ) : (
+        labelNode
+      )}
       <YStack gap="$1.5" width={width}>
         <Input
           ref={(element: IInputRef | null) => {
