@@ -138,9 +138,11 @@ function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
 function Line({
   words,
   isArriving,
+  isOneLine,
 }: {
   words: ISignGuardWords;
   isArriving: boolean;
+  isOneLine?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const iconScale = useSharedValue(isArriving && !reduceMotion ? 0.9 : 1);
@@ -176,15 +178,20 @@ function Line({
   }, []);
   // Measured before they are shown, so only the size that fits is ever seen.
   useLayoutEffect(() => {
-    if (!fit.isTwoLines) {
+    if (!fit.isTwoLines && !isOneLine) {
       readHeroAmountHeight(textRef.current, fitToHeight);
     }
-  }, [fit, fitToHeight]);
+  }, [fit, fitToHeight, isOneLine]);
   // A later change of width (a window resized) comes as a layout.
   const handleTextLayout = useCallback(
-    (event: LayoutChangeEvent) => fitToHeight(event.nativeEvent.layout.height),
-    [fitToHeight],
+    (event: LayoutChangeEvent) => {
+      if (!isOneLine) {
+        fitToHeight(event.nativeEvent.layout.height);
+      }
+    },
+    [fitToHeight, isOneLine],
   );
+  const isTwoLines = fit.isTwoLines && !isOneLine;
   if (words.isBusy) {
     return (
       <XStack alignItems="center" justifyContent="center">
@@ -197,7 +204,7 @@ function Line({
       gap="$2"
       alignItems="center"
       justifyContent="center"
-      {...(fit.isTwoLines ? { px: '$3' } : null)}
+      {...(isTwoLines ? { px: '$3' } : null)}
     >
       {words.icon ? (
         <Animated.View style={iconStyle}>
@@ -212,12 +219,12 @@ function Line({
       {/* Text doesn't report its size, so the words sit in a view that does. */}
       <YStack ref={textRef} flexShrink={1} onLayout={handleTextLayout}>
         <SizableText
-          size={fit.isTwoLines ? '$bodyMdMedium' : '$bodyLgMedium'}
-          {...(fit.isTwoLines
+          size={isTwoLines ? '$bodyMdMedium' : '$bodyLgMedium'}
+          {...(isTwoLines
             ? { lineHeight: fs(TWO_LINE_HEIGHT), textAlign: 'center' as const }
             : null)}
           color={words.color}
-          numberOfLines={2}
+          numberOfLines={isOneLine ? 1 : 2}
         >
           {words.text}
         </SizableText>
@@ -229,7 +236,15 @@ function Line({
   );
 }
 
-function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
+function Slot({
+  slot,
+  onGone,
+  isOneLine,
+}: {
+  slot: ISlot;
+  onGone: (id: number) => void;
+  isOneLine?: boolean;
+}) {
   const reduceMotion = useReducedMotion();
   const isEntering = slot.role === 'entering';
   const opacity = useSharedValue(isEntering ? 0 : 1);
@@ -289,6 +304,7 @@ function Slot({ slot, onGone }: { slot: ISlot; onGone: (id: number) => void }) {
       <Line
         words={slot.words}
         isArriving={Boolean(slot.words.isIconArriving)}
+        isOneLine={isOneLine}
       />
     </Animated.View>
   );
@@ -301,10 +317,13 @@ export function SignGuardWords({
   words,
   isEntering,
   rollFrom,
+  isOneLine,
 }: {
   words: ISignGuardWords;
   isEntering?: boolean;
   rollFrom?: ISignGuardWords;
+  // The desktop pill grows to hold its words, so they never take a second line there.
+  isOneLine?: boolean;
 }) {
   const key = wordsKey(words);
   const [slots, setSlots] = useState<ISlot[]>(() =>
@@ -342,7 +361,12 @@ export function SignGuardWords({
   return (
     <XStack flex={1} alignItems="center" justifyContent="center">
       {slots.map((slot) => (
-        <Slot key={slot.id} slot={slot} onGone={removeSlot} />
+        <Slot
+          key={slot.id}
+          slot={slot}
+          onGone={removeSlot}
+          isOneLine={isOneLine}
+        />
       ))}
     </XStack>
   );

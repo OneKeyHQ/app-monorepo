@@ -43,13 +43,15 @@ import type { LayoutChangeEvent } from 'react-native';
 const CHECKED_MS = 400;
 // In the desktop modal the button opens to the left to hold the check's words and closes back to the action once the
 // check has spoken. Open, it is as wide as the words, at least 60 wider than at rest so the change shows in any language,
-// and at most 280, past which the words take two lines.
+// and at most 280 (the longest language's words take about 175).
 const OPEN_GROW = 60;
 const OPEN_MAX_WIDTH = 280;
 const OPEN_MS = 280;
 const OPEN_EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // The glyph before the action's words: its 20 and the 8 after it (S4.1).
 const GLYPH_WIDTH = 28;
+// The button's own border, 1 on each side: inside its width, as its padding is.
+const BUTTON_BORDER = 1;
 // One check's opening is shared by the buttons that show it in turn (a site's placeholder page, then the confirmation in
 // its place): a button that takes over while another is open, or within 0.4 s of it closing, starts as wide as it was.
 const OPEN_HANDOVER_MS = 400;
@@ -316,17 +318,23 @@ function useSignGuardOpening({
   isOpen,
   openText,
   restText,
+  wordsText,
+  hasWordsIcon,
   hasGlyph,
 }: {
   isEnabled: boolean;
   isOpen: boolean;
   openText: string;
   restText: string;
+  // What the button says right now, when it is neither the label nor the check's words (the fee updating).
+  wordsText: string;
+  hasWordsIcon: boolean;
   hasGlyph: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const [openTextWidth, setOpenTextWidth] = useState(0);
   const [restTextWidth, setRestTextWidth] = useState(0);
+  const [wordsTextWidth, setWordsTextWidth] = useState(0);
   const onOpenTextWidth = useCallback(
     (width: number) => setOpenTextWidth(Math.ceil(width)),
     [],
@@ -335,7 +343,11 @@ function useSignGuardOpening({
     (width: number) => setRestTextWidth(Math.ceil(width)),
     [],
   );
-  const padding = CONFIRM_WIDE_BUTTON_PX * 2;
+  const onWordsTextWidth = useCallback(
+    (width: number) => setWordsTextWidth(Math.ceil(width)),
+    [],
+  );
+  const padding = (CONFIRM_WIDE_BUTTON_PX + BUTTON_BORDER) * 2;
   const restWidth = Math.max(
     CONFIRM_WIDE_BUTTON.minWidth,
     restTextWidth + padding + (hasGlyph ? GLYPH_WIDTH : 0),
@@ -345,7 +357,14 @@ function useSignGuardOpening({
     OPEN_MAX_WIDTH,
   );
   const isMeasured = isEnabled && openTextWidth > 0 && restTextWidth > 0;
-  const targetWidth = isOpen ? openWidth : restWidth;
+  // The words sit on one line in the pill, so whatever it says widens it as far as it needs.
+  const wordsWidth =
+    wordsText && wordsTextWidth > 0
+      ? wordsTextWidth + padding + (hasWordsIcon ? GLYPH_WIDTH : 0)
+      : 0;
+  const targetWidth = isOpen
+    ? Math.max(openWidth, Math.min(wordsWidth, OPEN_MAX_WIDTH))
+    : Math.max(restWidth, wordsWidth);
   const width = useSharedValue(0);
   useLayoutEffect(() => {
     if (!isMeasured) {
@@ -388,6 +407,9 @@ function useSignGuardOpening({
     >
       <MeasuredWords text={openText} onWidth={onOpenTextWidth} />
       <MeasuredWords text={restText} onWidth={onRestTextWidth} />
+      {wordsText ? (
+        <MeasuredWords text={wordsText} onWidth={onWordsTextWidth} />
+      ) : null}
     </YStack>
   ) : null;
   return { style, measures };
@@ -415,6 +437,8 @@ export function SignGuardConfirmButton(
       id: ETranslations.sign_guard_checking_for_risks__title,
     }),
     restText: props.label,
+    wordsText: words.isBusy ? '' : words.text,
+    hasWordsIcon: Boolean(words.icon),
     hasGlyph: Boolean(props.glyph),
   });
   const [isHovered, setIsHovered] = useState(false);
@@ -459,7 +483,7 @@ export function SignGuardConfirmButton(
           {...buttonProps}
           {...(isWide ? CONFIRM_WIDE_BUTTON : null)}
         >
-          <SignGuardWords words={words} />
+          <SignGuardWords words={words} isOneLine={isWide} />
         </Page.ConfirmButton>
       </Animated.View>
     </YStack>
