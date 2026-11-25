@@ -1184,6 +1184,29 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toEqual(['network', 'fee', 'recipient 0x7099… [Transferred]', 'nonce']);
   });
 
+  it('adds up a bulk send at the top when the server gives no simulation', () => {
+    const input = toInput(
+      fixtures.find((fixture) => fixture.name === 'bulk_send') as IFixture,
+    );
+    const withoutSimulation = {
+      ...input,
+      display: input.display
+        ? {
+            ...input.display,
+            components: input.display.components.filter(
+              (component) =>
+                component.type !== EParseTxComponentType.Simulation,
+            ),
+          }
+        : input.display,
+    };
+    const { hero, recipients } = summarize(
+      buildSignatureConfirmPageModel(withoutSimulation),
+    );
+    expect(hero).toEqual(['−0.00005 ETH']);
+    expect(recipients).toEqual(EXPECTED.bulk_send.recipients);
+  });
+
   it('lays out a send the app read itself to several addresses as a bulk send', () => {
     const amount = (amountParsed: string): IDisplayComponent => ({
       type: EParseTxComponentType.InternalAssets,

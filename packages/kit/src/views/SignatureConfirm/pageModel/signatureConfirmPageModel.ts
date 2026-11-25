@@ -498,6 +498,40 @@ function getAssets(component: IDisplayComponent): ISignatureConfirmPageAsset[] {
   }
 }
 
+// What adds up with what: the same coin on the same network. NFTs don't add up.
+function getCoinKey(asset: ISignatureConfirmPageAsset) {
+  if (asset.type === EParseTxComponentType.Token) {
+    return `${asset.networkId}:${asset.token.info.address}:${asset.token.info.symbol}`;
+  }
+  if (asset.type === EParseTxComponentType.InternalAssets && !asset.isNFT) {
+    return `${asset.networkId ?? ''}:${asset.symbol}`;
+  }
+  return undefined;
+}
+
+function addCoinAmount(
+  total: ISignatureConfirmPageAsset,
+  asset: ISignatureConfirmPageAsset,
+): ISignatureConfirmPageAsset {
+  if (
+    total.type === EParseTxComponentType.NFT ||
+    asset.type === EParseTxComponentType.NFT
+  ) {
+    return total;
+  }
+  const isRaw = (value: string) => /^\d+$/.test(value);
+  return {
+    ...total,
+    amountParsed: new BigNumber(total.amountParsed)
+      .plus(asset.amountParsed)
+      .toFixed(),
+    amount:
+      isRaw(total.amount) && isRaw(asset.amount)
+        ? new BigNumber(total.amount).plus(asset.amount).toFixed()
+        : total.amount,
+  };
+}
+
 function getAmountParsed(asset: ISignatureConfirmPageAsset) {
   return asset.type === EParseTxComponentType.NFT
     ? asset.amount
@@ -715,26 +749,23 @@ export function buildSignatureConfirmPageModel(
     }
   }
 
-  if (isLocalMultiSend) {
-    // The total of a local multi-send, one line per coin.
-    const totals = new Map<string, IDisplayComponentInternalAssets>();
-    for (const amount of localSendAmounts) {
-      const key = `${amount.networkId ?? ''}:${amount.symbol}`;
+  // A send to several addresses says at the top what it sends in all: a bulk send's simulation when the server gives one,
+  // otherwise what its addresses get added up, one line per coin. NFTs don't add up, so a send of them says none.
+  if ((isBulkSend || isLocalMultiSend) && !hasSimulation && recipients.length) {
+    const totals = new Map<string, ISignatureConfirmPageAsset>();
+    const isSummable = recipients.every(({ asset }) => {
+      const key = asset ? getCoinKey(asset) : undefined;
+      if (!asset || !key) {
+        return false;
+      }
       const total = totals.get(key);
-      totals.set(
-        key,
-        total
-          ? {
-              ...total,
-              amountParsed: new BigNumber(total.amountParsed)
-                .plus(amount.amountParsed)
-                .toFixed(),
-            }
-          : amount,
-      );
-    }
-    for (const asset of totals.values()) {
-      hero.push({ kind: 'asset', asset });
+      totals.set(key, total ? addCoinAmount(total, asset) : asset);
+      return true;
+    });
+    if (isSummable) {
+      for (const asset of totals.values()) {
+        hero.push({ kind: 'asset', asset });
+      }
     }
   }
 
