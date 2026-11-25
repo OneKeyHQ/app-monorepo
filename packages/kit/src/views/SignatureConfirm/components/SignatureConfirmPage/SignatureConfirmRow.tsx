@@ -276,9 +276,15 @@ export function SignatureConfirmRow({
   const valueArea = column
     ? ({ flex: 1, minWidth: 0 } as const)
     : ({ flexShrink: 1 } as const);
+  // A row that opens something and has no value of its own (Data) ends in its mark, as on the phone, rather than leaving
+  // it where a value would start.
+  const pressedValueArea =
+    children === null || children === undefined
+      ? ({ flex: 1 } as const)
+      : ({ flexShrink: 1 } as const);
   const value = (
     <YStack
-      {...(onPress ? { flexShrink: 1 } : valueArea)}
+      {...(onPress ? pressedValueArea : valueArea)}
       alignItems={column ? 'flex-start' : 'flex-end'}
       gap="$1"
     >
