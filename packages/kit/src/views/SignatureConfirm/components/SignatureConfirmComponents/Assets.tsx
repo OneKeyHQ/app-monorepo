@@ -53,7 +53,10 @@ import { EApproveType } from '@onekeyhq/shared/types/tx';
 import { showApproveEditor } from '../ApproveEditor';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
-import { SIGNATURE_CONFIRM_TRIGGER_PROPS } from '../SignatureConfirmPage/SignatureConfirmRow';
+import {
+  SIGNATURE_CONFIRM_TRIGGER_PROPS,
+  getSignatureConfirmPressProps,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
 import {
   HERO_AMOUNT_LAST_STEP,
@@ -180,6 +183,10 @@ function SignatureAssetDetailItem({
     networkId: tokenProps?.networkId,
   });
   const heroFit = useContext(HeroAmountFitContext);
+  // The new page's amount, when it can be edited, is pressed as the page's other lines are: only the words and the pencil,
+  // lit under a pointer, reached with Tab. Its words take the room the pencil leaves rather than a share of the line.
+  const isHeroEdit = Boolean(isHero && editable);
+  const amountMaxWidth = editable && !isHeroEdit ? '80%' : '100%';
   const heroStep = isHero
     ? HERO_AMOUNT_STEPS[heroFit?.isSingle ? 'single' : 'several'][
         heroFit?.step ?? 0
@@ -413,7 +420,8 @@ function SignatureAssetDetailItem({
       amountBlock = (
         <YStack
           ref={amountBlockRef}
-          maxWidth={editable ? '80%' : '100%'}
+          maxWidth={amountMaxWidth}
+          flexShrink={isHeroEdit ? 1 : undefined}
           onLayout={handleAmountLayout}
           {...nameProps}
         >
@@ -464,6 +472,8 @@ function SignatureAssetDetailItem({
     isLoneName,
     isWide,
     toggleName,
+    amountMaxWidth,
+    isHeroEdit,
   ]);
 
   const tokenSize = useMemo(() => {
@@ -495,30 +505,48 @@ function SignatureAssetDetailItem({
             gap="$1"
             alignItems="center"
             flex={1}
-            {...(editable && {
-              onPress: () => {
-                handleEdit?.();
-              },
-              p: '$1',
-              m: '$-1',
-              borderRadius: '$2',
-              userSelect: 'none',
-              hoverStyle: {
-                bg: '$bgSubdued',
-              },
-              pressStyle: {
-                bg: '$bgActive',
-              },
-              focusable: true,
-              focusVisibleStyle: {
-                outlineColor: '$focusRing',
-                outlineWidth: 2,
-                outlineStyle: 'solid',
-                outlineOffset: 0,
-              },
-            })}
+            {...(editable &&
+              !isHeroEdit && {
+                onPress: () => {
+                  handleEdit?.();
+                },
+                p: '$1',
+                m: '$-1',
+                borderRadius: '$2',
+                userSelect: 'none',
+                hoverStyle: {
+                  bg: '$bgSubdued',
+                },
+                pressStyle: {
+                  bg: '$bgActive',
+                },
+                focusable: true,
+                focusVisibleStyle: {
+                  outlineColor: '$focusRing',
+                  outlineWidth: 2,
+                  outlineStyle: 'solid',
+                  outlineOffset: 0,
+                },
+              })}
           >
-            {renderDetails()}
+            {isHeroEdit ? (
+              <XStack
+                gap="$1"
+                alignItems="center"
+                maxWidth="100%"
+                px="$2"
+                py="$1"
+                mx="$-2"
+                my="$-1"
+                borderRadius="$2"
+                userSelect="none"
+                {...getSignatureConfirmPressProps(() => handleEdit?.())}
+              >
+                {renderDetails()}
+              </XStack>
+            ) : (
+              renderDetails()
+            )}
           </XStack>
           {showNetwork ? (
             <SizableText size="$bodyMd">{network?.name}</SizableText>
