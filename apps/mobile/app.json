@@ -79,16 +79,7 @@
           "initialOrientation": "PORTRAIT_UP"
         }
       ],
-      "expo-font",
-      "expo-secure-store",
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "Use Camera to scan QR Code.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
-        }
-      ]
+      "expo-secure-store"
     ]
   }
 }

@@ -23,6 +23,8 @@ import {
   hasUnsafeUrlChars,
 } from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -35,9 +37,13 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { parseMarketWidgetLinkUrl } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
 import { dismissNativeInAppBrowser } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
@@ -78,6 +84,40 @@ function getStringQueryParam(value: unknown): string | undefined {
 
 let pendingRedeemBitcoinVoucherInitialCode: string | undefined;
 let redeemBitcoinVoucherOpenTask: Promise<void> | undefined;
+let swapActivityOpenSequence = 0;
+
+async function openSwapActivityOrder(orderKey: unknown) {
+  if (typeof orderKey !== 'string' || !orderKey || orderKey.length > 256)
+    return;
+  swapActivityOpenSequence += 1;
+  const sequence = swapActivityOpenSequence;
+  await whenAppUnlocked();
+  const order =
+    await backgroundApiProxy.serviceLiveActivity.resolveOrderForDeepLink({
+      orderKey,
+    });
+  if (sequence !== swapActivityOpenSequence) return;
+  if (!order) {
+    errorToastUtils.showToastOfError(
+      new OneKeyLocalError({ key: ETranslations.global_no_results }),
+    );
+    return;
+  }
+  if (order.source === 'mock') {
+    const { showSwapLiveActivityMockDetail } =
+      await import('../../../views/Setting/pages/Tab/DevSettingsSection/SwapLiveActivityPanel');
+    showSwapLiveActivityMockDetail(order.snapshot);
+    return;
+  }
+  appGlobals.$rootAppNavigation?.pushModal(EModalRoutes.SwapModal, {
+    screen: EModalSwapRoutes.SwapHistoryDetail,
+    params: {
+      liveActivityOrderKey: orderKey,
+      txHistoryOrderId: order.history.swapInfo.orderId,
+      txHistoryList: [order.history],
+    },
+  });
+}
 
 async function openRedeemBitcoinVoucherDialog(initialCode?: string) {
   pendingRedeemBitcoinVoucherInitialCode = initialCode;
@@ -168,6 +208,7 @@ type IOneKeyAppLinkTarget =
       symbol: string;
       provider: string;
       vault?: string;
+      utm?: IEarnUtmParams;
     };
 
 const ONEKEY_WEB_APP_UNIVERSAL_LINK_HOSTS = new Set<string>([
@@ -283,6 +324,7 @@ function parseOneKeyAppLinkTarget({
         symbol,
         provider,
         vault: getStringQueryParam(queryParams?.vault),
+        utm: earnUtils.normalizeEarnUtmParams(queryParams),
       };
     }
   }
@@ -386,6 +428,7 @@ async function processOneKeyAppUniversalLink(
       symbol: target.symbol,
       provider: target.provider,
       vault: target.vault,
+      ...target.utm,
     });
     return true;
   }
@@ -455,6 +498,17 @@ async function processDeepLinkUrlAccount(
         return;
       }
       switch (getOneKeyDeepLinkPath(parsedUrl)) {
+        case EOneKeyDeepLinkPath.swap_activity: {
+          if (platformEnv.isDev && queryParams?.mockPanel === '1') {
+            await whenAppUnlocked();
+            const { showSwapLiveActivityPanel } =
+              await import('../../../views/Setting/pages/Tab/DevSettingsSection/SwapLiveActivityPanel');
+            showSwapLiveActivityPanel();
+            break;
+          }
+          await openSwapActivityOrder(queryParams?.orderKey);
+          break;
+        }
         case EOneKeyDeepLinkPath.url_account: {
           const query =
             queryParams as IEOneKeyDeepLinkParams[EOneKeyDeepLinkPath.url_account];
@@ -750,6 +804,8 @@ export const tryHandleOneKeyUniversalLink = async (
   }
 };
 
+let latestDeepLinkRequest = 0;
+
 export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
   // Prefer the validated `data.url` from the main process; only fall back to
   // `data.argv` if `data.url` is absent, and deduplicate to avoid double execution.
@@ -766,6 +822,29 @@ export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
     ),
   );
   urls.forEach((url) => {
+    latestDeepLinkRequest += 1;
+    const request = latestDeepLinkRequest;
+    if (platformEnv.isNative) {
+      const widgetLink = parseMarketWidgetLinkUrl(url);
+      if (widgetLink.matches) {
+        const { target } = widgetLink;
+        if (target) {
+          void import('./marketWidgetLink')
+            .then(({ handleMarketWidgetLink }) =>
+              handleMarketWidgetLink({
+                target,
+                shouldContinue: () => request === latestDeepLinkRequest,
+              }),
+            )
+            .catch(() => {
+              defaultLogger.app.error.log(
+                'Market widget deep link handler unavailable',
+              );
+            });
+        }
+        return;
+      }
+    }
     void processDeepLinkUrl(url);
   });
 };

@@ -1,6 +1,10 @@
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  isPrimeUserBannedError,
+  primeUserBannedMessage,
+} from '@onekeyhq/shared/src/prime/primeUserBanned';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import type {
   IPrimeFreeTrialAtomData,
@@ -48,8 +52,9 @@ export function getPrimeEntitlementSource(
     : 'freeTrial';
 }
 
-// Features used while browsing (translate): a rejection never leaves the
-// page (a toast with "Get Prime", no dashboard), and no remaining hint.
+// Features used while browsing (translate): a used-up quota never leaves the
+// page (a toast with "Get Prime", no dashboard), and no remaining hint. A
+// trial that is not open still opens the dashboard.
 export function isPrimeFreeTrialStayOnPageFeature(
   featureId: IPrimeFreeTrialFeatureId,
 ) {
@@ -149,6 +154,9 @@ export function getPrimeFreeTrialErrorToastTitle({
   error: unknown;
   intl: IntlShape;
 }) {
+  if (isPrimeUserBannedError(error)) {
+    return intl.formatMessage(primeUserBannedMessage);
+  }
   const { message, code } =
     (error as { message?: unknown; code?: unknown } | undefined) ?? {};
   if (

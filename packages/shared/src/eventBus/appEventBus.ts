@@ -166,6 +166,7 @@ export interface IAppEventBusPayload {
     othersWalletAccountId?: string;
   };
   [EAppEventBusNames.LocalSystemTimeInvalid]: undefined;
+  [EAppEventBusNames.IpTableConfigChanged]: undefined;
   [EAppEventBusNames.LocalSystemTimeStatusChanged]: {
     status: 'VALID' | 'INVALID' | 'UNKNOWN';
     isTimeErrorConfirmed: boolean;
@@ -494,6 +495,8 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.LocalWalletAccountsChanged]: {
     networkId: string;
     accountIds: string[];
+    // Only pause/resume preserves the current display; absent means invalidate.
+    change?: 'syncState';
   };
   // A display read gave up and showed a saved balance; the live one is in.
   [EAppEventBusNames.LocalWalletBalanceLanded]: {
@@ -675,6 +678,7 @@ export interface IAppEventBusPayload {
     showWatchlistOnly: boolean;
   };
   [EAppEventBusNames.ClearStorageOnExtension]: undefined;
+  [EAppEventBusNames.AppResetIsolating]: undefined;
   [EAppEventBusNames.SupabaseStorageCacheCleared]: {
     sourceId: string;
   };
@@ -697,6 +701,10 @@ export interface IAppEventBusPayload {
     data: unknown;
   };
   [EAppEventBusNames.PerpsReferralBound]: { userAddress: string };
+  [EAppEventBusNames.HyperliquidPublicTradesStatus]: {
+    status: 'connected' | 'disconnected' | 'failed';
+    coin: string;
+  };
   [EAppEventBusNames.PerpsWebSocketRecovered]: undefined;
   [EAppEventBusNames.PerpsTvPriceScaleRefreshed]: {
     symbol: string;
@@ -778,6 +786,9 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ClientLogUploadProgress]: {
     stage: ELogUploadStage;
+    requestId?: string;
+    bytesSent?: number;
+    totalBytes?: number;
     progressPercent?: number;
     retry?: number;
     message?: string;
@@ -791,6 +802,15 @@ export interface IAppEventBusPayload {
     shouldConsumePendingUrl?: boolean;
     showWebPage?: boolean;
     switchType?: 'default' | 'tap' | 'swipe';
+  };
+  [EAppEventBusNames.EarnServerOrderSettled]: {
+    accountId: string;
+    indexedAccountId?: string;
+    networkId: string;
+    provider: string;
+    vault?: string;
+    orderId: string;
+    status: 'success' | 'failed';
   };
   [EAppEventBusNames.SwitchEarnMode]: {
     mode: 'earn' | 'borrow';
@@ -820,6 +840,9 @@ export interface IAppEventBusPayload {
     description: string;
     icon: string | undefined;
     remotePushMessageInfo: INotificationPushMessageInfo;
+  };
+  [EAppEventBusNames.SupportConversationUpdated]: {
+    conversationId?: string;
   };
   [EAppEventBusNames.ExecuteNotificationCommand]: {
     action: string;

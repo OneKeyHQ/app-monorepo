@@ -546,9 +546,8 @@ export function createBaseConfig({
           type: 'asset/resource',
           generator: { filename: 'static/canvaskit/[name][ext]' },
         },
-        // The barcode-detector polyfill used by expo-camera's web scanner
-        // instantiates this wasm itself. Ship it with the app so ScanCamera can
-        // hand it over instead of the polyfill downloading it from jsDelivr.
+        // The QR scanner SDK's zxing fallback reads this wasm through
+        // webQrScanner.ts; ship it with the app (the SDK never downloads it).
         {
           test: ZXING_READER_WASM_TEST,
           type: 'asset/resource',
@@ -718,6 +717,19 @@ export function createBaseConfig({
                   // the webpack babel chain (babelTools.js, !isJest). Runs while
                   // JSX is still intact (babel-loader precedes swc here). Builds
                   // are never jest, so no isJest guard is needed.
+                  // Absolute checkout paths otherwise change emitted sizes and
+                  // can push CI past a splitChunks boundary compared to local.
+                  ...(!isDev && platform === 'web'
+                    ? [
+                        [
+                          path.join(
+                            __dirname,
+                            '../babel-plugins/sentry-relative-source-path',
+                          ),
+                          { rootDir: path.resolve(__dirname, '../..') },
+                        ],
+                      ]
+                    : []),
                   ['@sentry/babel-plugin-component-annotate'],
                   // Function-level perf instrumentation (parity with webpack
                   // babelTools.js, gated on PERF_MONITOR_ENABLED=1). Must run

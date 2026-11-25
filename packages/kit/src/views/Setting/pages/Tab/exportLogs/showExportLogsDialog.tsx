@@ -7,7 +7,7 @@ import {
   uploadLogBundle,
 } from '.';
 
-import pRetry from 'p-retry';
+import pRetry, { AbortError } from 'p-retry';
 import { useIntl } from 'react-intl';
 
 import {
@@ -17,18 +17,21 @@ import {
   Progress,
   Radio,
   SizableText,
+  Spinner,
   Stack,
   Toast,
   XStack,
   useClipboard,
   useDialogInstance,
 } from '@onekeyhq/components';
+import { Progress as ImmediateProgress } from '@onekeyhq/components/src/content/Progress/Progress';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { HyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { inAppStateLockDialogProps } from '@onekeyhq/kit/src/views/Setting/hooks';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   BROWSER_LOG_MAX_BYTES,
   ELogUploadStage,
@@ -39,10 +42,20 @@ import type {
   ILogExportScope,
 } from '@onekeyhq/shared/src/logger/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { sanitizeSniDiagnosticText } from '@onekeyhq/shared/src/request/helpers/sniLogRedaction';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { downloadLogDigest } from './downloadLogDigest';
+import {
+  LOG_UPLOAD_MAX_RETRIES,
+  invalidateUploadTokenCacheAfterError,
+  isRetryableLogUploadError,
+  isUploadTokenReusable,
+  normalizeTokenExpiresAtMs,
+} from './logUploadUtils';
 
-const MAX_RETRIES = 3;
+import type { ILogUploadTokenCache } from './logUploadUtils';
+
 const usesBrowserLogExport = platformEnv.isExtension || platformEnv.isWeb;
 
 // Internal UI states (combining backend stages for better UX)
@@ -63,12 +76,13 @@ function UploadLogsDialogContent({
   const dialog = useDialogInstance();
   const { copyText } = useClipboard();
   const [dialogStage, setDialogStage] = useState<IDialogStage>('idle');
-  const [progressPercent, setProgressPercent] = useState<number>(0);
+  const [progressPercent, setProgressPercent] = useState<number | undefined>();
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
   const [instanceId, setInstanceId] = useState<string | undefined>();
   const [instanceIdCopied, setInstanceIdCopied] = useState(false);
   const [exportScope, setExportScope] = useState<ILogExportScope>('recent');
   const isActiveRef = useRef(false);
+  const activeRequestIdRef = useRef<string | undefined>(undefined);
   const fileBaseNameRef = useRef<string>('');
 
   const handleEmailPress = useCallback(() => {
@@ -87,19 +101,38 @@ function UploadLogsDialogContent({
     const handleProgressUpdate = ({
       stage: incomingStage,
       progressPercent: incomingPercent,
+      requestId,
+      bytesSent,
+      totalBytes,
     }: {
       stage: ELogUploadStage;
       progressPercent?: number;
+      requestId?: string;
+      bytesSent?: number;
+      totalBytes?: number;
     }) => {
-      if (!isActiveRef.current) {
+      if (
+        !isActiveRef.current ||
+        !activeRequestIdRef.current ||
+        requestId !== activeRequestIdRef.current
+      ) {
         return;
       }
 
       // Map backend stages to unified "uploading_in_progress" for UX
       // Only update progress, don't expose error states
       if (incomingStage === ELogUploadStage.Uploading) {
-        if (typeof incomingPercent === 'number') {
-          setProgressPercent(Math.min(100, Math.max(0, incomingPercent)));
+        if (bytesSent === 0) return;
+        const percent =
+          typeof bytesSent === 'number' &&
+          typeof totalBytes === 'number' &&
+          totalBytes > 0
+            ? Math.floor((bytesSent / totalBytes) * 100)
+            : incomingPercent;
+        if (typeof percent === 'number' && Number.isFinite(percent)) {
+          setProgressPercent((current) =>
+            Math.max(current ?? 0, Math.min(99, Math.max(0, percent))),
+          );
         }
       }
     };
@@ -165,6 +198,7 @@ function UploadLogsDialogContent({
     async ({ preventClose }: { preventClose: () => void }) => {
       preventClose();
       if (
+        isActiveRef.current ||
         dialogStage === 'uploading_in_progress' ||
         dialogStage === 'fallback_exporting'
       ) {
@@ -173,50 +207,102 @@ function UploadLogsDialogContent({
 
       isActiveRef.current = true;
       setDialogStage('uploading_in_progress');
-      setProgressPercent(0);
+      setProgressPercent(undefined);
       setErrorMessage(undefined);
       setInstanceId(undefined);
       setInstanceIdCopied(false);
 
       const fileBaseName = generateFileBaseName();
       fileBaseNameRef.current = fileBaseName;
-      let browserDigest: ILogDigest | undefined;
+      // One archive per upload on every platform: a fresh archive changes
+      // sha256, which would force a new token on each retry and trip the
+      // token endpoint's rate limit.
+      let digest: ILogDigest | undefined;
+      let tokenCache: ILogUploadTokenCache | undefined;
+      let attempt = 0;
+      let tokenReused = false;
+
+      const getUploadToken = async (currentDigest: ILogDigest) => {
+        if (isUploadTokenReusable(tokenCache, currentDigest, Date.now())) {
+          tokenReused = true;
+          return tokenCache.uploadToken;
+        }
+        tokenReused = false;
+        const issuedAtMs = Date.now();
+        const token = await backgroundApiProxy.serviceLogger.requestUploadToken(
+          {
+            sizeBytes: currentDigest.sizeBytes,
+            sha256: currentDigest.sha256,
+          },
+        );
+        tokenCache = {
+          uploadToken: token.uploadToken,
+          expiresAtMs: normalizeTokenExpiresAtMs(token.expiresAt, issuedAtMs),
+          sha256: currentDigest.sha256,
+          sizeBytes: currentDigest.sizeBytes,
+          consumed: false,
+        };
+        return token.uploadToken;
+      };
 
       const attemptUpload = async () => {
-        if (usesBrowserLogExport && !browserDigest) {
-          browserDigest = await collectLogDigest(fileBaseName, exportScope);
-        }
-        const digest = browserDigest ?? (await collectLogDigest(fileBaseName));
+        attempt += 1;
+        const requestId = generateUUID();
+        activeRequestIdRef.current = requestId;
+        setProgressPercent(undefined);
+        let uploadDispatched = false;
         try {
-          const token =
-            await backgroundApiProxy.serviceLogger.requestUploadToken({
-              sizeBytes: digest.sizeBytes,
-              sha256: digest.sha256,
-            });
+          digest ??= usesBrowserLogExport
+            ? await collectLogDigest(fileBaseName, exportScope)
+            : await collectLogDigest(fileBaseName);
+          const uploadToken = await getUploadToken(digest);
+          uploadDispatched = true;
           const { result } = await uploadLogBundle({
-            uploadToken: token.uploadToken,
+            uploadToken,
             digest,
+            requestId,
           });
           return result.objectKey;
+        } catch (error) {
+          if (uploadDispatched) {
+            tokenCache = invalidateUploadTokenCacheAfterError(
+              tokenCache,
+              error,
+            );
+          }
+          const retryable = isRetryableLogUploadError(error);
+          const resolvedError = resolveError(error);
+          defaultLogger.setting.logUpload.attemptFailed({
+            attempt,
+            tokenReused,
+            retryable,
+            errorCode: (
+              error as { code?: unknown } | undefined
+            )?.code?.toString(),
+            errorMessage: sanitizeSniDiagnosticText(resolvedError.message),
+          });
+          if (!retryable) {
+            throw new AbortError(resolvedError);
+          }
+          throw error;
         } finally {
-          if (!usesBrowserLogExport) await disposeLogDigest(digest);
+          if (activeRequestIdRef.current === requestId) {
+            activeRequestIdRef.current = undefined;
+          }
         }
       };
 
       try {
-        // Try upload with silent retry (no error display during retry)
-        await pRetry(() => attemptUpload(), {
-          retries: MAX_RETRIES,
-          onFailedAttempt: (error) => {
-            // Log retry attempts for debugging (not shown to user)
-            console.log(
-              `[Log Upload] Retry attempt ${error.attemptNumber}/${
-                MAX_RETRIES + 1
-              } failed:`,
-              error.message,
-            );
-          },
-        });
+        // Silent retry (no error display during retry) for transient errors.
+        try {
+          await pRetry(() => attemptUpload(), {
+            retries: LOG_UPLOAD_MAX_RETRIES,
+          });
+        } finally {
+          if (digest && !usesBrowserLogExport) {
+            await disposeLogDigest(digest);
+          }
+        }
 
         // Upload succeeded
         console.log('[Log Upload] Upload succeeded');
@@ -249,10 +335,10 @@ function UploadLogsDialogContent({
           '[Log Upload] All upload attempts failed, falling back to export',
         );
         setDialogStage('fallback_exporting');
-        setProgressPercent(0);
+        setProgressPercent(undefined);
 
         try {
-          if (browserDigest) downloadLogDigest(browserDigest);
+          if (usesBrowserLogExport && digest) downloadLogDigest(digest);
           else await exportLogs(fileBaseName, exportScope);
 
           // Export succeeded
@@ -273,8 +359,9 @@ function UploadLogsDialogContent({
           );
         }
       } finally {
-        if (browserDigest) await disposeLogDigest(browserDigest);
+        if (usesBrowserLogExport && digest) await disposeLogDigest(digest);
         isActiveRef.current = false;
+        activeRequestIdRef.current = undefined;
       }
     },
     [
@@ -352,22 +439,45 @@ function UploadLogsDialogContent({
           </Stack>
         );
 
-      case 'uploading_in_progress':
+      case 'uploading_in_progress': {
+        let progressIndicator = <Spinner size="small" />;
+        if (typeof progressPercent === 'number') {
+          if (platformEnv.isDesktop) {
+            progressIndicator = (
+              <ImmediateProgress
+                h="$0.5"
+                backgroundColor="$neutral5"
+                value={progressPercent}
+                max={100}
+              >
+                <ImmediateProgress.Indicator
+                  backgroundColor="$bgPrimary"
+                  borderRadius="$full"
+                />
+              </ImmediateProgress>
+            );
+          } else {
+            progressIndicator = <Progress value={progressPercent} />;
+          }
+        }
         return (
           <Stack gap="$3">
-            <Progress value={progressPercent} />
+            {progressIndicator}
             <SizableText size="$bodyMd">
-              {intl.formatMessage(
-                {
-                  id: ETranslations.settings_uploading_logs_progress,
-                },
-                {
-                  progress: Math.min(100, Math.max(0, progressPercent)),
-                },
-              )}
+              {typeof progressPercent === 'number'
+                ? intl.formatMessage(
+                    {
+                      id: ETranslations.settings_uploading_logs_progress,
+                    },
+                    {
+                      progress: Math.min(100, Math.max(0, progressPercent)),
+                    },
+                  )
+                : `${intl.formatMessage({ id: ETranslations.global_upload })}…`}
             </SizableText>
           </Stack>
         );
+      }
 
       case 'success_show_instance_id':
         return (

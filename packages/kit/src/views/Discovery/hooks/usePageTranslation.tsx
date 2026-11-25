@@ -4,7 +4,6 @@ import type { ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Button,
   IconButton,
   Popover,
@@ -29,9 +28,12 @@ import {
 import { getPrimeFreeTrialErrorToastTitle } from '@onekeyhq/kit/src/views/Prime/utils/primeFreeTrialAccess';
 import { useTranslateSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 // import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { OneKeyErrorPrimeUserBanned } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations, LOCALES_OPTION } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isPrimeUserBannedError } from '@onekeyhq/shared/src/prime/primeUserBanned';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import {
   createPrimeFreeTrialAttempt,
@@ -65,7 +67,7 @@ function TranslateSettings({
         segmentControlItemStyleProps: {
           h: '100%',
           py: '$0',
-          px: '$5',
+          px: '$2',
           justifyContent: 'center',
         },
       } as const)
@@ -295,7 +297,7 @@ export function TranslatePopoverContent({
   const { isPrimeActive, isPrimeSubscriptionActive, isLoggedIn } =
     useOneKeyAuth();
   const isPrimeUser = Boolean(isPrimeSubscriptionActive);
-  const showPrimeBadge = !isTranslated && !isPrimeUser;
+  const showPrimeIcon = !isTranslated && !isPrimeUser;
 
   // Mounted only while the popover is open (on every platform): refresh the
   // free quota so the "Translate" press below can judge an exhausted quota.
@@ -387,7 +389,13 @@ export function TranslatePopoverContent({
   }
 
   return (
-    <YStack gap="$5" p="$5">
+    <YStack
+      testID="discovery-translate-content"
+      gap="$5"
+      px="$5"
+      pb="$5"
+      pt={isNative ? '$2' : '$5'}
+    >
       <XStack alignItems="center" justifyContent="space-between">
         <SizableText size={titleSize}>
           {intl.formatMessage({
@@ -412,7 +420,7 @@ export function TranslatePopoverContent({
             size={actionButtonSize}
             onPress={handleAction}
             testID="discovery-btn"
-            // The Prime badge sits inline after the label.
+            iconAfter={showPrimeIcon ? 'PrimeOutline' : undefined}
             childrenAsText={false}
           >
             <SizableText size="$bodyLgMedium" color="$textInverse">
@@ -422,23 +430,6 @@ export function TranslatePopoverContent({
                   : ETranslations.browser_translate_start,
               })}
             </SizableText>
-            {showPrimeBadge ? (
-              <Badge
-                testID="discovery-translate-prime-badge"
-                badgeSize="sm"
-                ml="$2"
-                // Translucent inverse tones read on the primary button in both
-                // themes.
-                bg="$bgInverseHover"
-                borderRadius="$full"
-              >
-                <Badge.Text color="$textInverseSubdued">
-                  {intl.formatMessage({
-                    id: ETranslations.prime_status_prime,
-                  })}
-                </Badge.Text>
-              </Badge>
-            ) : null}
           </Button>
           {isTranslated && onRetranslate ? (
             <IconButton
@@ -566,7 +557,16 @@ export function usePageTranslation(tabId: string) {
     }
   }, []);
 
-  const { isPrimeSubscriptionActive } = useOneKeyAuth();
+  const { isPrimeSubscriptionActive, user } = useOneKeyAuth();
+  const userRef = useRef(user);
+  userRef.current = user;
+  const showAccountBanned = useCallback(() => {
+    errorToastUtils.showToastOfError(new OneKeyErrorPrimeUserBanned());
+  }, []);
+  const handleAccountBanned = useCallback(() => {
+    setIsTranslated(false);
+    showAccountBanned();
+  }, [showAccountBanned]);
   const { showFreeTrialNoticeToast } = usePrimeFeatureAccess();
   // A running session hit the free-trial limit (or the trial was closed):
   // the session was already stopped with the billed translations kept. No
@@ -612,6 +612,7 @@ export function usePageTranslation(tabId: string) {
       currentTargetLang: resolvedTargetLang,
       entitlementSource: isPrimeSubscriptionActive ? 'prime' : 'freeTrial',
       onFreeTrialUnavailable: handleFreeTrialUnavailable,
+      onAccountBanned: handleAccountBanned,
       onAITranslateUnavailable: ({ targetLang }) => {
         setIsTranslated(false);
 
@@ -628,12 +629,13 @@ export function usePageTranslation(tabId: string) {
           }),
           actionsAlign: 'left',
           actions: [
-            <Button
-              key="switch"
-              testID={DiscoveryTestIDs.pageTranslationSwitchEngineBtn}
-              variant="primary"
-              size="small"
-              onPressIn={() => {
+            {
+              testID: DiscoveryTestIDs.pageTranslationSwitchEngineBtn,
+              variant: 'primary',
+              label: intl.formatMessage({
+                id: ETranslations.prime_ai_translate_unavailable_toast_action,
+              }),
+              onPress: () => {
                 const isOriginalPageStillActive =
                   pageContextVersionRef.current === failedPageContextVersion &&
                   activeTabIdRef.current === tabId &&
@@ -660,16 +662,28 @@ export function usePageTranslation(tabId: string) {
                     url: tab?.url ?? '',
                   }),
                 });
-              }}
-            >
-              {intl.formatMessage({
-                id: ETranslations.prime_ai_translate_unavailable_toast_action,
-              })}
-            </Button>,
+              },
+            },
           ],
         });
       },
     });
+
+  const previousUserIdRef = useRef(user?.onekeyUserId);
+  useEffect(() => {
+    const previousUserId = previousUserIdRef.current;
+    const identityChanged = previousUserId !== user?.onekeyUserId;
+    previousUserIdRef.current = user?.onekeyUserId;
+    if (identityChanged) {
+      // A login opened by this press may create the first identity. Only an
+      // existing identity/session is invalidated by switching accounts.
+      if (previousUserId || translatingRef.current || isTranslatedRef.current) {
+        pageContextVersionRef.current += 1;
+        restoreOriginal();
+        setIsTranslated(false);
+      }
+    }
+  }, [user?.onekeyUserId, restoreOriginal, translatingRef]);
 
   const logToggle = useCallback(
     (action: 'enable' | 'disable') => {
@@ -690,6 +704,10 @@ export function usePageTranslation(tabId: string) {
     showActiveRejectedFeedback,
     openPrimeDashboard,
   } = usePrimeFeatureAccess();
+  // The button may hold a callback from before the popover's quota refresh
+  // landed: judge on the snapshot of the latest render.
+  const getCachedAccessRef = useRef(getCachedAccess);
+  getCachedAccessRef.current = getCachedAccess;
   // Free-trial gate of a "Translate" press by a non-Prime user. Active
   // exhaustion is judged at press time on the quota refreshed when the
   // popover opened; a session that hits the limit later only gets a toast.
@@ -706,13 +724,25 @@ export function usePageTranslation(tabId: string) {
       stage: 'access',
     });
     try {
+      const userIdAtPress = userRef.current?.onekeyUserId;
+      const pageContextVersionAtPress = pageContextVersionRef.current;
+      const pageUrlAtPress = currentTabUrlRef.current;
+      const isPageOfPress = () =>
+        !isUnmountedRef.current &&
+        pageContextVersionRef.current === pageContextVersionAtPress &&
+        activeTabIdRef.current === tabId &&
+        currentTabUrlRef.current === pageUrlAtPress;
+      // A stale press must not translate, or open the dashboard over
+      // another tab.
+      const isPressContextValid = () =>
+        isPageOfPress() && userIdAtPress === userRef.current?.onekeyUserId;
       const loggedIn = await backgroundApiProxy.servicePrime.isLoggedIn();
-      if (isUnmountedRef.current) {
+      if (!isPressContextValid()) {
         attempt.finish('contextChanged');
         return false;
       }
       if (loggedIn) {
-        const access = getCachedAccess(EPrimeFeatures.DAppTranslate);
+        const access = getCachedAccessRef.current(EPrimeFeatures.DAppTranslate);
         if (access.status === 'exhausted' || access.status === 'notOpen') {
           attempt.finish(access.status, 'client');
           showActiveRejectedFeedback({
@@ -725,8 +755,6 @@ export function usePageTranslation(tabId: string) {
         attempt.finish('granted');
         return true;
       }
-      const pageContextVersionAtPress = pageContextVersionRef.current;
-      const pageUrlAtPress = currentTabUrlRef.current;
       const access = await ensureFeatureAccess({
         featureId: EPrimeFeatures.DAppTranslate,
         trackAttempt: false,
@@ -737,12 +765,9 @@ export function usePageTranslation(tabId: string) {
               ? 'client'
               : undefined,
           ),
-        // Same tab and page after the login, or the translate is dropped.
-        isContextValid: () =>
-          !isUnmountedRef.current &&
-          pageContextVersionRef.current === pageContextVersionAtPress &&
-          activeTabIdRef.current === tabId &&
-          currentTabUrlRef.current === pageUrlAtPress,
+        // Same tab and page after the login (which may create the first
+        // account), or the translate is dropped.
+        isContextValid: isPageOfPress,
       });
       if (access.granted)
         attempt.finish(
@@ -758,19 +783,23 @@ export function usePageTranslation(tabId: string) {
         reason: (error as Error | undefined)?.message,
       });
       if (!(error as { autoToast?: boolean } | undefined)?.autoToast) {
-        Toast.error({
-          title: getPrimeFreeTrialErrorToastTitle({ error, intl }),
-        });
+        if (isPrimeUserBannedError(error)) {
+          showAccountBanned();
+        } else {
+          Toast.error({
+            title: getPrimeFreeTrialErrorToastTitle({ error, intl }),
+          });
+        }
       }
       return false;
     }
   }, [
     ensureFeatureAccess,
-    getCachedAccess,
     intl,
     isPrimeSubscriptionActive,
     openPrimeDashboard,
     showActiveRejectedFeedback,
+    showAccountBanned,
     tabId,
   ]);
 

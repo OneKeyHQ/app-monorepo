@@ -443,6 +443,8 @@ export enum EUSMarketStatusVariant {
   /** Inter-session gap: the venue is switching session state (1–5 min). */
   AwaitingOpen = 'awaitingOpen',
   Halted = 'halted',
+  /** The selected token can trade now (token price mode only). */
+  TokenTradable = 'tokenTradable',
 }
 
 /**
@@ -612,6 +614,82 @@ export function resolveUSMarketStatusVariant({
   return sessionKeyToVariant(tradingHours.currentSessionKey);
 }
 
+const ALWAYS_OPEN_TRADING_DAYS_PATTERN = /^7\s*[x×]\s*24$/i;
+
+/** Backend sends the always-open window as "7 × 24". */
+export function isAlwaysOpenTradingDays(days: string | undefined): boolean {
+  return ALWAYS_OPEN_TRADING_DAYS_PATTERN.test(days?.trim() ?? '');
+}
+
+export type IStockTokenTradingHours = {
+  days?: string;
+  isMarketOpen?: boolean;
+  isPaused?: boolean;
+};
+
+/**
+ * Status of the selected token itself, used when the detail page shows the
+ * token price. A single selected token follows a single rule, so unlike the
+ * market chip this states whether that token trades now:
+ *   - paused or otherwise not tradable (disabled, inactive) → Halted;
+ *   - an explicit `isMarketOpen: false` → Closed, whatever the schedule says;
+ *   - 7×24 → TokenTradable;
+ *   - otherwise (Ondo 24/5) the token's own `isMarketOpen` decides, since it
+ *     describes this token rather than the listing;
+ *   - only without that flag does the token fall back to the US sessions: a
+ *     market-wide closure → Closed. Session gaps keep token trading available
+ *     (see the session table above), so every open session and gap reads
+ *     TokenTradable.
+ * Returns undefined without token trading hours, so the caller can fall back
+ * to the underlying market status.
+ */
+export function resolveStockTokenStatusVariant({
+  tradingHours,
+  isPaused,
+  isTradingDisabled,
+  status,
+  now = new Date(),
+}: {
+  tradingHours?: IStockTokenTradingHours;
+  isPaused?: boolean;
+  /** The token is disabled or inactive, so it cannot trade on any schedule. */
+  isTradingDisabled?: boolean;
+  status?: IFetchUSMarketStatusResult;
+  now?: Date;
+}): EUSMarketStatusVariant | undefined {
+  if (!tradingHours) {
+    return undefined;
+  }
+  if (isPaused || isTradingDisabled || tradingHours.isPaused) {
+    return EUSMarketStatusVariant.Halted;
+  }
+  if (tradingHours.isMarketOpen === false) {
+    return EUSMarketStatusVariant.Closed;
+  }
+  if (isAlwaysOpenTradingDays(tradingHours.days)) {
+    return EUSMarketStatusVariant.TokenTradable;
+  }
+  if (tradingHours.isMarketOpen === true) {
+    return EUSMarketStatusVariant.TokenTradable;
+  }
+  const marketVariant = resolveUSMarketStatusVariant({
+    // A 24/5 token is closed whenever the US market is, so it reads like a
+    // US listing: a market-wide closure is Closed, never Open247.
+    isUSListing: true,
+    isOpen: true,
+    status,
+    now,
+  });
+  switch (marketVariant) {
+    case EUSMarketStatusVariant.Closed:
+    case EUSMarketStatusVariant.Halted:
+    case undefined:
+      return marketVariant;
+    default:
+      return EUSMarketStatusVariant.TokenTradable;
+  }
+}
+
 /** Rows of the trading-hours panel: the four sessions plus closed/halts. */
 export type IUSTradingHoursRow = EUSMarketSessionKey | 'closed' | 'halts';
 
@@ -747,4 +825,131 @@ export function getUSMarketNextOpenCountdown({
     minutes: totalMinutes % 60,
     totalMinutes,
   };
+}
+
+export type IUSTradingHoursCountdownKind =
+  | 'sessionStarts'
+  | 'sessionEnds'
+  | 'marketCloses';
+
+export interface IUSTradingHoursCountdown {
+  kind: IUSTradingHoursCountdownKind;
+  /** UTC ms the countdown runs to. */
+  targetInstant: number;
+  /**
+   * The session that starts (`sessionStarts`) or ends (`sessionEnds`) at the
+   * target. Absent for `marketCloses`, which ends the trading week.
+   */
+  segment?: IUSMarketSessionSegment;
+}
+
+/** The cycle following the one `tradingHours` describes. */
+function getNextUSMarketCycle(
+  tradingHours: IUSMarketTradingHours,
+): IUSMarketTradingHours {
+  // The next cycle opens 5 minutes after this one closes (03:56 → 04:01 ET);
+  // 10 minutes lands safely inside it on DST transition days too.
+  return getUSMarketTradingHours(
+    new Date(tradingHours.cycleEndInstant + 10 * MINUTE_MS),
+  );
+}
+
+/**
+ * What the trading-hours panel counts down to, by intent:
+ *   - regular session → when it ENDS (the one boundary most users plan around);
+ *   - any other session → when the NEXT session starts, except when that start
+ *     falls inside the weekend closure (Friday post-market): the market closes;
+ *   - inter-session gap → when the upcoming session starts;
+ *   - closed → the backend reopen time when known (covers holidays), else the
+ *     end of a clock-detectable weekend;
+ *   - halted, or closed with no known reopen time → undefined.
+ * Returns undefined once the target has passed (a stale backend session) so
+ * callers render no countdown instead of a negative one.
+ */
+export function getUSTradingHoursCountdown({
+  activeRow,
+  tradingHours,
+  nextOpenTime,
+  now = new Date(),
+}: {
+  activeRow: IUSTradingHoursRow;
+  /** From `getUSMarketTradingHours(now)` */
+  tradingHours: IUSMarketTradingHours;
+  /** Backend reopen time (ISO), authoritative while closed. */
+  nextOpenTime?: string;
+  now?: Date;
+}): IUSTradingHoursCountdown | undefined {
+  const nowMs = now.getTime();
+  const sessionStarts = (
+    segment: IUSMarketSessionSegment | undefined,
+    targetInstant = segment?.startInstant,
+  ): IUSTradingHoursCountdown | undefined =>
+    segment && targetInstant !== undefined && targetInstant > nowMs
+      ? { kind: 'sessionStarts', targetInstant, segment }
+      : undefined;
+
+  if (activeRow === 'halts') {
+    return undefined;
+  }
+
+  if (activeRow === 'closed') {
+    const openAt = nextOpenTime ? new Date(nextOpenTime).getTime() : NaN;
+    if (Number.isFinite(openAt) && openAt > nowMs) {
+      const reopenHours = getUSMarketTradingHours(new Date(openAt));
+      return sessionStarts(
+        reopenHours.segments.find(
+          (s) => s.key === reopenHours.currentSessionKey,
+        ),
+        openAt,
+      );
+    }
+    const { weekendStartInstant, weekendEndInstant } = tradingHours;
+    if (nowMs >= weekendStartInstant) {
+      // Runs to the overnight open itself (20:05 ET), not to the 20:00 end
+      // of the closure window — the backend can still report CLOSED for the
+      // minutes in between. `sessionStarts` drops it once that has passed.
+      return sessionStarts(
+        getUSMarketTradingHours(new Date(weekendEndInstant)).segments.find(
+          (s) => s.startInstant >= weekendEndInstant,
+        ),
+      );
+    }
+    return undefined;
+  }
+
+  const index = tradingHours.segments.findIndex((s) => s.key === activeRow);
+  const current = tradingHours.segments[index];
+  if (!current) {
+    return undefined;
+  }
+  // Inter-session gap: the active row IS the upcoming session.
+  if (tradingHours.isNowInSessionGap) {
+    return sessionStarts(
+      nowMs >= tradingHours.cycleEndInstant
+        ? getNextUSMarketCycle(tradingHours).segments[0]
+        : current,
+    );
+  }
+  // A stale status can name a session that has ended, or — once the cycle
+  // has rolled over — one that has not started yet. Neither is running.
+  if (nowMs < current.startInstant || nowMs >= current.endInstant) {
+    return undefined;
+  }
+  if (activeRow === EUSMarketSessionKey.Regular) {
+    return {
+      kind: 'sessionEnds',
+      targetInstant: current.endInstant,
+      segment: current,
+    };
+  }
+  const next =
+    tradingHours.segments[index + 1] ??
+    getNextUSMarketCycle(tradingHours).segments[0];
+  if (
+    next.startInstant >= tradingHours.weekendStartInstant &&
+    next.startInstant < tradingHours.weekendEndInstant
+  ) {
+    return { kind: 'marketCloses', targetInstant: current.endInstant };
+  }
+  return sessionStarts(next);
 }

@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-import { useRoute } from '@react-navigation/core';
+import { useNavigation, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
@@ -17,8 +17,10 @@ import {
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { NavCloseButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import HeaderIconButton from '@onekeyhq/components/src/layouts/Navigation/Header/HeaderIconButton';
 import type { IKeyOfIcons } from '@onekeyhq/components/src/primitives';
+import { glassBarItem } from '@onekeyhq/components/src/primitives/Button/GlassHeaderContext';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -37,6 +39,7 @@ import { ScanQrCode } from '../components';
 import { ScanQrCodeTestIDs } from '../testIDs';
 import { scanFromURLAsync } from '../utils/scanFromURLAsync';
 
+import type { IScanCameraRef } from '../components/ScanCamera';
 import type { RouteProp } from '@react-navigation/core';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -45,7 +48,13 @@ appGlobals.$$scanNavigation = undefined;
 // Width kept for the hints beside the camera in the landscape layout.
 const LANDSCAPE_HINTS_MIN_WIDTH = 260;
 
-function DebugInput({ onText }: { onText: (text: string) => void }) {
+function DebugInput({
+  onText,
+  onClose,
+}: {
+  onText: (text: string) => void;
+  onClose?: () => void;
+}) {
   const navigation = useAppNavigation();
   const { bottom } = useSafeAreaInsets();
   appGlobals.$$scanNavigation = navigation;
@@ -62,7 +71,7 @@ function DebugInput({ onText }: { onText: (text: string) => void }) {
       <YStack pb={bottom}>
         <XStack>
           <IconButton
-            onPress={() => navigation.popStack()}
+            onPress={onClose ?? (() => navigation.popStack())}
             icon="CrossedLargeOutline"
             variant="destructive"
             testID={ScanQrCodeTestIDs.debugCloseBtn}
@@ -205,6 +214,8 @@ function ScanQrCodeModalFooter({
 
 export default function ScanQrCodeModal() {
   const intl = useIntl();
+  const navigation = useAppNavigation();
+  const scannerRef = useRef<IScanCameraRef>(null);
   const route =
     useRoute<
       RouteProp<
@@ -214,32 +225,85 @@ export default function ScanQrCodeModal() {
     >();
   const {
     callback: routeCallback,
+    onCancel,
     qrWalletScene,
     showProTutorial,
   } = route.params;
 
+  const routeNavigation = useNavigation();
+  const scan = useRef<{
+    mounted: boolean;
+    phase: 'open' | 'result' | 'cancelled';
+  }>({ mounted: false, phase: 'open' });
+  const cancelScan = useCallback(() => {
+    if (scan.current.phase !== 'open') return;
+    scan.current.phase = 'cancelled';
+    onCancel();
+  }, [onCancel]);
+
+  useLayoutEffect(() => {
+    const session = scan.current;
+    session.mounted = true;
+    const unsubscribe = routeNavigation.addListener('beforeRemove', cancelScan);
+    return () => {
+      session.mounted = false;
+      unsubscribe();
+      // Also handle teardown outside a navigation action, after effect replay.
+      queueMicrotask(() => {
+        if (!session.mounted) cancelScan();
+      });
+    };
+  }, [cancelScan, routeNavigation]);
+
+  const closeScanner = useCallback(() => {
+    scannerRef.current?.dispose();
+    cancelScan();
+    navigation.popStack();
+  }, [cancelScan, navigation]);
+
   const callback = useCallback(
     async (value: string) => {
+      const session = scan.current;
+      if (!value || session.phase !== 'open' || !session.mounted) return {};
       if (process.env.NODE_ENV !== 'production') {
-        if (value) {
-          await appStorage.syncStorage.set(
-            EAppSyncStorageKeys.last_scan_qr_code_text,
-            value,
-          );
-        }
+        await appStorage.syncStorage.set(
+          EAppSyncStorageKeys.last_scan_qr_code_text,
+          value,
+        );
+        if (session.phase !== 'open' || !session.mounted) return {};
       }
 
-      return routeCallback({ value, popNavigation: true });
+      return routeCallback({
+        value,
+        popNavigation: true,
+        routeKey: route.key,
+        onResultDismiss: () => {
+          if (session.phase !== 'open' || !session.mounted) return false;
+          session.phase = 'result';
+          return true;
+        },
+      });
     },
-    [routeCallback],
+    [route.key, routeCallback],
   );
 
-  const isPickedImage = useRef(false);
+  const isPhotoScanInProgress = useRef(false);
 
   const pickImage = useCallback(async () => {
-    const result = await PhotoLibrary.pickImage();
+    if (isPhotoScanInProgress.current) return;
 
-    if (!result.canceled) {
+    isPhotoScanInProgress.current = true;
+    try {
+      const result = await PhotoLibrary.pickImage().catch(() => {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          }),
+        });
+        return { canceled: true } as const;
+      });
+      if (result.canceled) return;
+
       const uri = result.uri;
       let data: string | null = null;
       try {
@@ -249,8 +313,7 @@ export default function ScanQrCodeModal() {
       } finally {
         await PhotoLibrary.releasePickedImage(uri).catch(() => {});
       }
-      if (data && data.length > 0) {
-        isPickedImage.current = true;
+      if (data) {
         await callback(data);
       } else {
         Toast.error({
@@ -259,13 +322,15 @@ export default function ScanQrCodeModal() {
           }),
         });
       }
+    } finally {
+      isPhotoScanInProgress.current = false;
     }
   }, [callback, intl]);
 
   const onCameraScanned = useCallback(
     async (value: string) => {
-      if (isPickedImage.current) {
-        return {};
+      if (isPhotoScanInProgress.current) {
+        return { retry: true };
       }
       defaultLogger.scanQrCode.readQrCode.readFromCamera(value);
       const result = await callback(value);
@@ -302,6 +367,8 @@ export default function ScanQrCodeModal() {
       qrWalletScene ? null : (
         <HeaderIconButton
           onPress={pickImage}
+          // A leading web press keeps the picker in the browser's user gesture.
+          onPressDebounce={platformEnv.isNative ? undefined : 1}
           icon="ImageSquareMountainOutline"
           testID={ScanQrCodeTestIDs.openPhotoBtn}
           title={intl.formatMessage({ id: ETranslations.scan_select_a_photo })}
@@ -310,10 +377,23 @@ export default function ScanQrCodeModal() {
     [intl, pickImage, qrWalletScene],
   );
 
+  const headerLeftCall = useCallback(
+    () => <NavCloseButton onPress={closeScanner} />,
+    [closeScanner],
+  );
+  const glassHeaderLeftItems = useCallback(
+    () => [glassBarItem(<NavCloseButton onPress={closeScanner} />)],
+    [closeScanner],
+  );
+
   return (
     <Page safeAreaEnabled={false}>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.scan_scan_qr_code })}
+        headerLeft={platformEnv.isNative ? headerLeftCall : undefined}
+        unstable_headerLeftItems={
+          platformEnv.isNativeIOS26Plus ? glassHeaderLeftItems : undefined
+        }
         headerRight={headerRightCall}
       />
       <Page.Body
@@ -347,6 +427,7 @@ export default function ScanQrCodeModal() {
                 }}
               >
                 <ScanQrCode
+                  ref={scannerRef}
                   handleBarCodeScanned={onCameraScanned}
                   qrWalletScene={qrWalletScene}
                 />
@@ -362,7 +443,10 @@ export default function ScanQrCodeModal() {
         </Stack>
       </Page.Body>
       <Page.Footer safeAreaBottomMode="content">
-        <DebugInput onText={(value) => callback(value)} />
+        <DebugInput
+          onText={(value) => callback(value)}
+          onClose={platformEnv.isNative ? closeScanner : undefined}
+        />
       </Page.Footer>
     </Page>
   );

@@ -601,6 +601,120 @@ export function normalizeNotificationMode(
   return undefined;
 }
 
+type INotificationCommandPayload = {
+  action?: string;
+  data?: Record<string, unknown>;
+  conversationId?: unknown;
+};
+
+// Throws on malformed JSON; callers decide how to fall back.
+function parseNotificationCommandPayload(
+  payload: string | undefined,
+): INotificationCommandPayload {
+  const parsed = JSON.parse(payload || '{}') as INotificationCommandPayload;
+  return {
+    ...parsed,
+    action:
+      typeof parsed.action === 'string' ? parsed.action.trim() : parsed.action,
+  };
+}
+
+export function isSupportReplyPushMessage(
+  messageInfo: INotificationPushMessageInfo,
+): boolean {
+  const { extras } = messageInfo;
+  if (
+    normalizeNotificationMode(extras?.mode) !==
+    ENotificationPushMessageMode.command
+  ) {
+    return false;
+  }
+  try {
+    return (
+      parseNotificationCommandPayload(extras?.payload).action ===
+      ENotificationCommand.openSupportConversation
+    );
+  } catch {
+    return false;
+  }
+}
+
+function toSupportConversationId(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value.trim() || undefined;
+  }
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function parseSupportConversationCommand(
+  payload: { data?: Record<string, unknown>; conversationId?: unknown },
+  params?: Record<string, unknown>,
+) {
+  // Keep receive-time refresh and click routing on the same backend contract.
+  // Prefer params, data, then the top-level id; empty values do not hide a
+  // usable fallback, while a present invalid value must still be rejected.
+  const candidates: {
+    source: 'extras.params' | 'data' | 'payload';
+    value: unknown;
+  }[] = [
+    { source: 'extras.params', value: params?.conversationId },
+    { source: 'data', value: payload.data?.conversationId },
+    { source: 'payload', value: payload.conversationId },
+  ];
+  const selected = candidates.find(
+    ({ value }) =>
+      value !== undefined &&
+      value !== null &&
+      !(typeof value === 'string' && value.trim() === ''),
+  );
+  const conversationId = toSupportConversationId(selected?.value);
+  return {
+    conversationId,
+    conversationIdSource: selected?.source,
+    hasUnusableConversationId:
+      selected !== undefined && conversationId === undefined,
+  };
+}
+
+export function getSupportConversationFromNotification({
+  extras,
+}: {
+  extras?: {
+    mode?: ENotificationPushMessageMode | string | number;
+    payload?: string;
+    params?: Record<string, unknown>;
+  };
+}) {
+  if (
+    extras?.mode === undefined ||
+    normalizeNotificationMode(extras.mode) !==
+      ENotificationPushMessageMode.command
+  )
+    return;
+  try {
+    const command: unknown = JSON.parse(extras.payload || '{}');
+    if (!command || typeof command !== 'object') return;
+    const payload = command as {
+      action?: unknown;
+      data?: Record<string, unknown>;
+      conversationId?: unknown;
+    };
+    if (
+      typeof payload.action !== 'string' ||
+      payload.action.trim() !== ENotificationCommand.openSupportConversation
+    )
+      return;
+    const { conversationId, hasUnusableConversationId } =
+      parseSupportConversationCommand(payload, extras.params);
+    if (!hasUnusableConversationId) return { conversationId };
+  } catch {
+    // Receiving a malformed push must not interrupt other notifications.
+  }
+}
+
 export function parseNotificationPayload(
   mode: ENotificationPushMessageMode | string | number,
   payload: string | undefined,
@@ -767,10 +881,8 @@ export function parseNotificationPayload(
       return true;
     case ENotificationPushMessageMode.command:
       try {
-        const { action, data } = JSON.parse(payload || '{}') as {
-          action?: string;
-          data?: Record<string, unknown>;
-        };
+        const parsedPayload = parseNotificationCommandPayload(payload);
+        const { action, data } = parsedPayload;
         if (!action) {
           fallbackHandler();
           return false;
@@ -778,12 +890,25 @@ export function parseNotificationPayload(
         // Merge extras.params with data, extras.params takes precedence for orderId etc.
         const mergedData = { ...data, ...extras?.params };
         if (action === ENotificationCommand.openSupportConversation) {
-          const { conversationId } = mergedData;
-          if (
-            conversationId !== undefined &&
-            conversationId !== null &&
-            typeof conversationId !== 'string'
-          ) {
+          const {
+            conversationId,
+            conversationIdSource,
+            hasUnusableConversationId,
+          } = parseSupportConversationCommand(parsedPayload, extras?.params);
+          defaultLogger.notification.support.supportReplyReceived({
+            mode:
+              typeof mode === 'string' || typeof mode === 'number'
+                ? mode
+                : undefined,
+            action,
+            conversationId,
+            conversationIdSource,
+            msgId:
+              typeof extras?.params?.msgId === 'string'
+                ? extras.params.msgId
+                : undefined,
+          });
+          if (hasUnusableConversationId) {
             fallbackHandler();
             return false;
           }
@@ -792,10 +917,7 @@ export function parseNotificationPayload(
               sourceNodeId: platformEnv.isExtensionUi
                 ? appEventBus.nodeId
                 : undefined,
-              conversationId:
-                typeof conversationId === 'string'
-                  ? conversationId.trim() || undefined
-                  : undefined,
+              conversationId,
             })
             .catch(fallbackHandler);
           return true;
@@ -838,6 +960,22 @@ async function navigateToNotificationDetail({
       );
     });
   }
+
+  // OK-66809: record the clicked notification routing inputs before mode
+  // handling. This funnel sees both system-push and message-center clicks, so
+  // an old-version payload (mode != command) or a missing payload is still
+  // diagnosable even when no support command log follows.
+  // JPush extras deliver mode as a STRING (e.g. "6"); the in-app message
+  // center delivers it as a NUMBER. Keep both values verbatim for diagnosis.
+  const rawClickedMode = mode as unknown;
+  defaultLogger.notification.support.supportReplyClicked({
+    mode:
+      typeof rawClickedMode === 'string' || typeof rawClickedMode === 'number'
+        ? rawClickedMode
+        : undefined,
+    hasPayload: !!payload,
+    isFromNotificationClick: !!isFromNotificationClick,
+  });
 
   if (isFromNotificationClick) {
     // `$navigationRef` only exists in the foreground runtime. On native this

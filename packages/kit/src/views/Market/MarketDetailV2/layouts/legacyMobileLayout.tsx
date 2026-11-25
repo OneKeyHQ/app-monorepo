@@ -29,7 +29,6 @@ import {
   Skeleton,
   Spinner,
   Stack,
-  Tabs,
   XStack,
   YStack,
   useInPageDialog,
@@ -37,6 +36,7 @@ import {
   usePageWidth,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
@@ -608,7 +608,10 @@ export function MobileLayout({
   // the measured viewport while a keyboard is up; its overlays already hide
   // the main tab bar, so they use the actual page viewport.
   const usesMeasuredPageViewport =
-    platformEnv.isNativeIOS || (platformEnv.isNativeAndroid && isModalPage);
+    platformEnv.isNativeIOS ||
+    (platformEnv.isNativeAndroid && isModalPage) ||
+    // The extension's read-only chart modal does not have a trade footer.
+    (platformEnv.isExtension && disableTrade);
   const layoutHeight =
     usesMeasuredPageViewport && pageViewportHeight > 0
       ? pageViewportHeight
@@ -1231,7 +1234,7 @@ export function MobileLayout({
       bg="$bgApp"
       onLayout={handleContainerLayout}
     >
-      <Tabs.TabBar
+      <TabBar
         divider={false}
         onTabPress={handleTabChange}
         tabNames={tabNames}

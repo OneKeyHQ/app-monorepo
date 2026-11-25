@@ -140,7 +140,7 @@ import {
   parseMplCoreAssetAccount,
   parseMplCoreCollectionAccount,
 } from './sdkSol/mplCore';
-import { getSolanaSwapRent } from './solanaRentUtils';
+import { getSolanaSwapRent, getSolanaTransferRent } from './solanaRentUtils';
 import {
   inspectSolTxDiagnostic,
   withSolTxDiagnosticBlockhash,
@@ -1691,27 +1691,6 @@ export default class Vault extends VaultBase {
     return instructions;
   }
 
-  // What opening the token accounts in this transaction costs, at the rent the chain charges today and reckoned as a swap
-  // reckons it: nothing for an account that is already there. A token the app can't size, or a node that doesn't answer,
-  // gets the rent a plain token account was long charged, so the balance check still counts one.
-  async _getCreateTokenAccountRent({
-    instructions,
-    client,
-  }: {
-    instructions: TransactionInstruction[];
-    client: ClientSol;
-  }) {
-    try {
-      return await getSolanaSwapRent({
-        instructions,
-        accountAddress: await this.getAccountAddress(),
-        client,
-      });
-    } catch {
-      return CREATE_TOKEN_ACCOUNT_RENT;
-    }
-  }
-
   override async buildDecodedTx(
     params: IBuildDecodedTxParams,
   ): Promise<IDecodedTx> {
@@ -1762,11 +1741,12 @@ export default class Vault extends VaultBase {
       hasCreateTokenAccountInstruction &&
       actions[0].assetTransfer
     ) {
-      const rent = await this._getCreateTokenAccountRent({
-        instructions,
-        client,
-      });
-      if (rent) {
+      // Read from the chain when the tx was built: the rent depends on the
+      // current rate and on the token account size (Token-2022 accounts are
+      // larger). The constant only covers a failed lookup.
+      const rent =
+        unsignedTx.solanaCreateTokenAccountRent ?? CREATE_TOKEN_ACCOUNT_RENT;
+      if (new BigNumber(rent).gt(0)) {
         const network = await this.getNetwork();
         extraInfo = {
           createTokenAccountFee: {
@@ -2397,10 +2377,17 @@ export default class Vault extends VaultBase {
     });
     const ataDetails =
       await this._extractATADetailsFromInstructions(instructions);
-    const solanaRent =
-      swapInfo && swapInfo.protocol !== EProtocolOfExchange.PRIVATE_SEND
-        ? await getSolanaSwapRent({ instructions, accountAddress, client })
-        : undefined;
+    const isSwap =
+      !!swapInfo && swapInfo.protocol !== EProtocolOfExchange.PRIVATE_SEND;
+    const solanaRent = isSwap
+      ? await getSolanaSwapRent({ instructions, accountAddress, client })
+      : undefined;
+    // Transfers and Private Send display this as the account rent. It is
+    // captured here, before broadcast, because the token account exists once
+    // the tx lands and a later lookup would report no rent.
+    const solanaCreateTokenAccountRent = isSwap
+      ? undefined
+      : await getSolanaTransferRent({ instructions, accountAddress, client });
 
     return {
       payload: {
@@ -2409,6 +2396,7 @@ export default class Vault extends VaultBase {
       },
       encodedTx: newEncodedTx,
       solanaRent,
+      solanaCreateTokenAccountRent,
     };
   }
 

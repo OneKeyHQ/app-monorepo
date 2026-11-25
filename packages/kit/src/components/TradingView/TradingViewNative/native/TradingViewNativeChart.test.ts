@@ -75,6 +75,7 @@ jest.mock('react-native', () => ({
   Image: { resolveAssetSource: () => ({ uri: 'test-font' }) },
 }));
 jest.mock('react-native-gesture-handler', () => ({
+  Gesture: { Simultaneous: jest.fn() },
   GestureDetector: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -102,6 +103,12 @@ jest.mock('./chartSkiaRenderer', () => ({
   getTradingViewNativeSkiaLegendText: () => '',
 }));
 jest.mock('./chartSkiaText', () => ({}));
+jest.mock('./useSkiaDerivedValue', () => ({
+  useSkiaDerivedValue: () =>
+    jest
+      .requireActual<typeof import('react')>('react')
+      .useRef(mockSharedValue(0)).current,
+}));
 jest.mock('./NativeDrawingToolbar', () => ({
   NativeDrawingToolbar: () => null,
 }));
@@ -119,6 +126,14 @@ jest.mock('./useNativeChartDrawings', () => ({
 }));
 jest.mock('./useTradingViewNativeChartGestures', () => ({
   useTradingViewNativeChartGestures: () => null,
+}));
+jest.mock('./useTradingViewNativeNavigationVisibility', () => ({
+  useTradingViewNativeNavigationVisibility: () => ({
+    handleChartDragStart: jest.fn(),
+    handleControlPress: jest.fn(),
+    isVisible: false,
+    tapGesture: null,
+  }),
 }));
 jest.mock('./useTradingViewNativePriceScale', () => ({
   useTradingViewNativePriceScale: () => ({ priceAxisControlWidth: 0 }),

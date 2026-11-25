@@ -23,7 +23,6 @@ import {
   cancelAnimation,
   makeMutable,
   useAnimatedReaction,
-  useDerivedValue,
   useSharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -113,7 +112,9 @@ import { NativeDrawingToolbar } from './NativeDrawingToolbar';
 import { TradingViewNativeNavigationControls } from './TradingViewNativeNavigationControls';
 import { TradingViewNativePriceScaleControls } from './TradingViewNativePriceScaleControls';
 import { useNativeChartDrawings } from './useNativeChartDrawings';
+import { useSkiaDerivedValue } from './useSkiaDerivedValue';
 import { useTradingViewNativeChartGestures } from './useTradingViewNativeChartGestures';
+import { useTradingViewNativeNavigationVisibility } from './useTradingViewNativeNavigationVisibility';
 import { useTradingViewNativePriceScale } from './useTradingViewNativePriceScale';
 
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
@@ -191,6 +192,7 @@ const EMPTY_SUB_INDICATOR_PANES: readonly ITradingViewNativeSubIndicatorRenderPa
 export const TradingViewNativeChart = memo(
   ({
     drawingStorageKey,
+    indicatorPanesStorageKey,
     loadDrawingHistory,
     enableDrawings = false,
     enableNavigationControls = true,
@@ -199,6 +201,7 @@ export const TradingViewNativeChart = memo(
     candleTimeMode = 'calendar',
     chartComponents,
     onInteractionChange,
+    onSkiaError,
     chartSettings,
     chartType,
     chartPictureVersion,
@@ -217,6 +220,7 @@ export const TradingViewNativeChart = memo(
     priceAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     priceAxisTickCount,
     showLegend = true,
+    showPriceLegend = true,
     timeAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     timeAxisHeight = TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
     timeAxisBorderWidth,
@@ -230,11 +234,11 @@ export const TradingViewNativeChart = memo(
     testID,
     viewportRequest,
     runtimeRef,
-  }: ITradingViewNativeChartProps) => {
+  }: ITradingViewNativeChartProps & { onSkiaError?: () => void }) => {
     const dateFormatTemplate = getDateFormatTemplate(locale);
     const indicatorPanes = useIndicatorPanes(
       inputSubIndicatorPanes,
-      drawingStorageKey,
+      indicatorPanesStorageKey ?? drawingStorageKey,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const [chartSize, setChartSize] = useState<ITradingViewNativeChartSize>({
@@ -355,9 +359,21 @@ export const TradingViewNativeChart = memo(
       (active: boolean) => reportInteraction('drawings', active),
       [reportInteraction],
     );
+    const showNavigationControls =
+      enableNavigationControls && chartSettings.options.navigationButtons;
+    const {
+      handleChartDragStart: handleNavigationChartDragStart,
+      handleControlPress: handleNavigationControlPress,
+      isVisible: isNavigationVisible,
+      tapGesture: navigationTapGesture,
+    } = useTradingViewNativeNavigationVisibility(showNavigationControls);
     const handlePriceScaleInteraction = useCallback(
-      (active: boolean) => reportInteraction('priceScale', active),
-      [reportInteraction],
+      (active: boolean) => {
+        // Dragging the price axis rescales the chart like a content drag.
+        if (active) handleNavigationChartDragStart();
+        reportInteraction('priceScale', active);
+      },
+      [handleNavigationChartDragStart, reportInteraction],
     );
     useAnimatedReaction(
       () => drawingPointerId.value !== null,
@@ -515,9 +531,10 @@ export const TradingViewNativeChart = memo(
         }),
       [legendText, locale],
     );
-    const resources = useDerivedValue(
-      () =>
-        createTradingViewNativeSkiaResources({
+    const resources = useSkiaDerivedValue(
+      () => {
+        'worklet';
+        return createTradingViewNativeSkiaResources({
           colors: scenePalette.value.colors,
           fontFamily: SYSTEM_FONT_FAMILY,
           legendFont,
@@ -527,7 +544,9 @@ export const TradingViewNativeChart = memo(
           timeAxisBorderWidth,
           tradingLineLabelFont,
           watermarkSvg,
-        }),
+        });
+      },
+      [scenePalette],
       [
         legendFont,
         priceAxisTypeface,
@@ -538,164 +557,196 @@ export const TradingViewNativeChart = memo(
         tradingLineLabelFont,
         watermarkSvg,
       ],
+      onSkiaError,
     );
-    const priceAxisDigitMetrics = useDerivedValue(() =>
-      getTradingViewNativeSkiaDigitMetrics(resources.value.fonts.priceAxis),
-    );
-    const priceAxisWidth = useDerivedValue(() => {
-      if (!chartSettings.options.yAxis) {
-        return 0;
-      }
-      const measuredPriceAxisFont = resources.value.fonts.priceAxis;
-      const measureCandidateLabel = (label: string) => {
+    const priceAxisDigitMetrics = useSkiaDerivedValue(
+      () => {
         'worklet';
-
-        return getTradingViewNativeSkiaPriceAxisLabelWidth(
-          label,
-          measuredPriceAxisFont,
-          priceAxisDigitMetrics.value,
+        return getTradingViewNativeSkiaDigitMetrics(
+          resources.value.fonts.priceAxis,
         );
-      };
-      const priceRange = chartRuntime.value.pinnedPriceRange ?? autoPriceRange;
-      const scaledPriceLabelWidth = measureCandidateLabel(
-        priceRange
-          ? getTradingViewNativeScaledPriceAxisLabel({
-              autoPriceRange: priceRange,
-              baseLabel: widestPriceLabel,
-              priceDecimalPlaces: axisLabelDecimalPlaces,
-              priceRangeScale: chartRuntime.value.priceRangeScale,
-              priceScaleMode: chartRuntime.value.priceScaleMode,
-            })
-          : widestPriceLabel,
-      );
-      const scaledSubIndicatorLabelWidth = measureCandidateLabel(
-        getTradingViewNativeScaledSubIndicatorAxisLabel(
-          chartRuntime.value.subIndicatorPanes,
-          chartRuntime.value.subIndicatorPriceScales,
-        ),
-      );
-      return getTradingViewNativePriceAxisWidth({
-        currentPriceLabelWidth: measureCandidateLabel(
-          chartSettings.options.latestPrice
-            ? getTradingViewNativeCurrentPriceAxisLabel(
-                currentPriceLabel,
-                axisLabelDecimalPlaces,
-              )
-            : '',
-        ),
-        minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
-          PRICE_SCALE_CONTROL_NATIVE_SIZING,
-        ),
-        widestPriceLabelWidth: Math.max(
-          measureCandidateLabel(widestPriceLabel),
-          measureCandidateLabel(widestChartComponentPriceLabel),
-          scaledPriceLabelWidth,
-          measureCandidateLabel(widestIndicatorPriceLabel),
-          measureCandidateLabel(widestSubIndicatorLabel),
-          scaledSubIndicatorLabelWidth,
-          0,
-        ),
-        widestVolumeLabelWidth: measureCandidateLabel(widestVolumeLabel),
-      });
-    }, [
-      autoPriceRange,
-      axisLabelDecimalPlaces,
-      chartRuntime,
-      chartSettings.options.latestPrice,
-      chartSettings.options.yAxis,
-      currentPriceLabel,
-      priceAxisDigitMetrics,
-      resources,
-      widestChartComponentPriceLabel,
-      widestIndicatorPriceLabel,
-      widestPriceLabel,
-      widestSubIndicatorLabel,
-      widestVolumeLabel,
-    ]);
+      },
+      [resources],
+      [],
+      onSkiaError,
+    );
+    const priceAxisWidth = useSkiaDerivedValue(
+      () => {
+        'worklet';
+        if (!chartSettings.options.yAxis) {
+          return 0;
+        }
+        const measuredPriceAxisFont = resources.value.fonts.priceAxis;
+        const measureCandidateLabel = (label: string) => {
+          'worklet';
 
-    const picture = useDerivedValue(() => {
-      // Draw against this frame's canvas bounds, before the gesture runtime's
-      // resize reaction catches up. Otherwise rotation exposes an old-sized scene.
-      // A pane-sized mismatch keeps the runtime size until its panes arrive.
-      const canvasBounds = {
-        width: Math.round(canvasSize.value.width),
-        height: Math.round(canvasSize.value.height),
-      };
-      const runtime = shouldHoldTradingViewNativeSubIndicatorResize({
-        canvasSize: canvasBounds,
-        enabled: resizesWithSubIndicatorPanesValue.value,
-        runtimeSize: chartRuntime.value.size,
-      })
-        ? chartRuntime.value
-        : resizeTradingViewNativeChartRuntime(
-            chartRuntime.value,
-            canvasBounds,
-            priceAxisWidth.value,
+          return getTradingViewNativeSkiaPriceAxisLabelWidth(
+            label,
+            measuredPriceAxisFont,
+            priceAxisDigitMetrics.value,
           );
-      return createTradingViewNativeSkiaPicture({
+        };
+        const priceRange =
+          chartRuntime.value.pinnedPriceRange ?? autoPriceRange;
+        const scaledPriceLabelWidth = measureCandidateLabel(
+          priceRange
+            ? getTradingViewNativeScaledPriceAxisLabel({
+                autoPriceRange: priceRange,
+                baseLabel: widestPriceLabel,
+                priceDecimalPlaces: axisLabelDecimalPlaces,
+                priceRangeScale: chartRuntime.value.priceRangeScale,
+                priceScaleMode: chartRuntime.value.priceScaleMode,
+              })
+            : widestPriceLabel,
+        );
+        const scaledSubIndicatorLabelWidth = measureCandidateLabel(
+          getTradingViewNativeScaledSubIndicatorAxisLabel(
+            chartRuntime.value.subIndicatorPanes,
+            chartRuntime.value.subIndicatorPriceScales,
+          ),
+        );
+        return getTradingViewNativePriceAxisWidth({
+          currentPriceLabelWidth: measureCandidateLabel(
+            chartSettings.options.latestPrice
+              ? getTradingViewNativeCurrentPriceAxisLabel(
+                  currentPriceLabel,
+                  axisLabelDecimalPlaces,
+                )
+              : '',
+          ),
+          minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
+            PRICE_SCALE_CONTROL_NATIVE_SIZING,
+          ),
+          widestPriceLabelWidth: Math.max(
+            measureCandidateLabel(widestPriceLabel),
+            measureCandidateLabel(widestChartComponentPriceLabel),
+            scaledPriceLabelWidth,
+            measureCandidateLabel(widestIndicatorPriceLabel),
+            measureCandidateLabel(widestSubIndicatorLabel),
+            scaledSubIndicatorLabelWidth,
+            0,
+          ),
+          widestVolumeLabelWidth: measureCandidateLabel(widestVolumeLabel),
+        });
+      },
+      [chartRuntime, priceAxisDigitMetrics, resources],
+      [
+        autoPriceRange,
+        axisLabelDecimalPlaces,
+        chartRuntime,
+        chartSettings.options.latestPrice,
+        chartSettings.options.yAxis,
+        currentPriceLabel,
+        priceAxisDigitMetrics,
+        resources,
+        widestChartComponentPriceLabel,
+        widestIndicatorPriceLabel,
+        widestPriceLabel,
+        widestSubIndicatorLabel,
+        widestVolumeLabel,
+      ],
+      onSkiaError,
+    );
+
+    const picture = useSkiaDerivedValue(
+      () => {
+        'worklet';
+        // Draw against this frame's canvas bounds, before the gesture runtime's
+        // resize reaction catches up. Otherwise rotation exposes an old-sized scene.
+        // A pane-sized mismatch keeps the runtime size until its panes arrive.
+        const canvasBounds = {
+          width: Math.round(canvasSize.value.width),
+          height: Math.round(canvasSize.value.height),
+        };
+        const runtime = shouldHoldTradingViewNativeSubIndicatorResize({
+          canvasSize: canvasBounds,
+          enabled: resizesWithSubIndicatorPanesValue.value,
+          runtimeSize: chartRuntime.value.size,
+        })
+          ? chartRuntime.value
+          : resizeTradingViewNativeChartRuntime(
+              chartRuntime.value,
+              canvasBounds,
+              priceAxisWidth.value,
+            );
+        return createTradingViewNativeSkiaPicture({
+          dateFormatTemplate,
+          drawings: enableDrawings ? drawings.value : undefined,
+          drawingText,
+          onScene: (scene) => {
+            if (!enableDrawings) return;
+            drawingProjection.value = {
+              layout: scene.layout ?? null,
+              viewport: scene.viewport,
+              pointIndex: scene.crosshairPointIndex,
+            };
+          },
+          candleIntervalSeconds: runtime.candleIntervalSeconds,
+          candleTimeMode: runtime.candleTimeMode,
+          chartComponents: runtime.chartComponents,
+          chartSettings: runtime.chartSettings,
+          chartType: runtime.chartType,
+          crosshair: runtime.crosshair,
+          extendTimeAxisBorderToCanvasEdge,
+          currentPriceLabel: runtime.currentPriceLabel,
+          priceAxisDecimalPlaces,
+          priceDecimalPlaces,
+          hasVolume: runtime.hasVolume,
+          height: runtime.size.height,
+          candleLabels,
+          indicatorSeries: runtime.indicatorSeries,
+          isMobileLayout,
+          pinnedPriceRange: runtime.pinnedPriceRange,
+          points: runtime.points,
+          priceAxisWidth: priceAxisWidth.value,
+          priceAxisTickCount,
+          priceAxisFontSize,
+          priceRangeScale: runtime.priceRangeScale,
+          priceScaleMode: runtime.priceScaleMode,
+          resources: resources.value,
+          showLegend,
+          showPriceLegend,
+          subIndicatorPanes: applyTradingViewNativeSubIndicatorPriceScales(
+            runtime.subIndicatorPanes,
+            runtime.subIndicatorPriceScales,
+          ),
+          timeAxisFontSize,
+          timeAxisHeight,
+          viewport: runtime.viewport,
+          watermarkOpacity: scenePalette.value.watermarkOpacity,
+          width: runtime.size.width,
+        });
+      },
+      [
+        canvasSize,
+        chartRuntime,
+        drawings,
+        priceAxisWidth,
+        resources,
+        resizesWithSubIndicatorPanesValue,
+        scenePalette,
+      ],
+      [
+        candleLabels,
         dateFormatTemplate,
-        drawings: enableDrawings ? drawings.value : undefined,
-        drawingText,
-        onScene: (scene) => {
-          if (!enableDrawings) return;
-          drawingProjection.value = {
-            layout: scene.layout ?? null,
-            viewport: scene.viewport,
-            pointIndex: scene.crosshairPointIndex,
-          };
-        },
-        candleIntervalSeconds: runtime.candleIntervalSeconds,
-        candleTimeMode: runtime.candleTimeMode,
-        chartComponents: runtime.chartComponents,
-        chartSettings: runtime.chartSettings,
-        chartType: runtime.chartType,
-        crosshair: runtime.crosshair,
-        extendTimeAxisBorderToCanvasEdge,
-        currentPriceLabel: runtime.currentPriceLabel,
         priceAxisDecimalPlaces,
         priceDecimalPlaces,
-        hasVolume: runtime.hasVolume,
-        height: runtime.size.height,
-        candleLabels,
-        indicatorSeries: runtime.indicatorSeries,
+        enableDrawings,
+        drawingText,
+        extendTimeAxisBorderToCanvasEdge,
         isMobileLayout,
-        pinnedPriceRange: runtime.pinnedPriceRange,
-        points: runtime.points,
-        priceAxisWidth: priceAxisWidth.value,
-        priceAxisTickCount,
         priceAxisFontSize,
-        priceRangeScale: runtime.priceRangeScale,
-        priceScaleMode: runtime.priceScaleMode,
-        resources: resources.value,
+        priceAxisTickCount,
+        priceAxisWidth,
+        resources,
+        scenePalette,
         showLegend,
-        subIndicatorPanes: applyTradingViewNativeSubIndicatorPriceScales(
-          runtime.subIndicatorPanes,
-          runtime.subIndicatorPriceScales,
-        ),
+        showPriceLegend,
         timeAxisFontSize,
         timeAxisHeight,
-        viewport: runtime.viewport,
-        watermarkOpacity: scenePalette.value.watermarkOpacity,
-        width: runtime.size.width,
-      });
-    }, [
-      candleLabels,
-      dateFormatTemplate,
-      priceAxisDecimalPlaces,
-      priceDecimalPlaces,
-      enableDrawings,
-      drawingText,
-      extendTimeAxisBorderToCanvasEdge,
-      isMobileLayout,
-      priceAxisFontSize,
-      priceAxisTickCount,
-      priceAxisWidth,
-      resources,
-      scenePalette,
-      showLegend,
-      timeAxisFontSize,
-      timeAxisHeight,
-    ]);
+      ],
+      onSkiaError,
+    );
 
     useAnimatedReaction(
       () =>
@@ -1235,9 +1286,7 @@ export const TradingViewNativeChart = memo(
       decayOffset,
       isEnabled: chartSettings.options.yAxis,
       isLogScaleAvailable,
-      onInteractionChange: onInteractionChange
-        ? handlePriceScaleInteraction
-        : undefined,
+      onInteractionChange: handlePriceScaleInteraction,
       priceAxisWidth,
       subIndicatorPanes,
       timeAxisHeight,
@@ -1245,6 +1294,7 @@ export const TradingViewNativeChart = memo(
 
     const handleNavigationAction = useCallback(
       (action: ITradingViewNativeNavigationAction) => {
+        handleNavigationControlPress();
         if (action === 'reset') handleMainPriceScaleReset();
         scheduleOnUI(() => {
           'worklet';
@@ -1259,10 +1309,14 @@ export const TradingViewNativeChart = memo(
           chartRuntime.value = nextRuntime;
         });
       },
-      [chartRuntime, decayOffset, handleMainPriceScaleReset, priceAxisWidth],
+      [
+        chartRuntime,
+        decayOffset,
+        handleMainPriceScaleReset,
+        handleNavigationControlPress,
+        priceAxisWidth,
+      ],
     );
-    const showNavigationControls =
-      enableNavigationControls && chartSettings.options.navigationButtons;
     const [isNavigationResetVisible, setIsNavigationResetVisible] =
       useState(false);
     useAnimatedReaction(
@@ -1292,6 +1346,7 @@ export const TradingViewNativeChart = memo(
       decayOffset,
       isClickInteractionEnabled: chartSettings.options.clickInteraction,
       isCrosshairEnabled: chartSettings.options.crossLine,
+      onChartDragStart: handleNavigationChartDragStart,
       onInteractionChange: onInteractionChange
         ? handleGestureInteraction
         : undefined,
@@ -1304,10 +1359,13 @@ export const TradingViewNativeChart = memo(
     });
     const combinedGestures = useMemo(
       () =>
-        enableDrawings
-          ? Gesture.Exclusive(drawingGesture, chartGestures)
-          : chartGestures,
-      [enableDrawings, drawingGesture, chartGestures],
+        Gesture.Simultaneous(
+          enableDrawings
+            ? Gesture.Exclusive(drawingGesture, chartGestures)
+            : chartGestures,
+          navigationTapGesture,
+        ),
+      [enableDrawings, drawingGesture, chartGestures, navigationTapGesture],
     );
     useAnimatedReaction(
       () => ({
@@ -1383,6 +1441,7 @@ export const TradingViewNativeChart = memo(
               backgroundColor={background}
               chartWidth={chartWidth}
               isResetVisible={isNavigationResetVisible}
+              isVisible={isNavigationVisible}
               onAction={handleNavigationAction}
               timeAxisHeight={timeAxisHeight}
               testID={testID}
