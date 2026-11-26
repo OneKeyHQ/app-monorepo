@@ -93,6 +93,9 @@ type ISignGuardButtonStatus = {
   glyph?: IKeyOfIcons;
   // Set while the label only counts on (a retry's countdown): it changes in place rather than rolling each second.
   labelRollKey?: string;
+  // A request the wallet makes itself has no site: SignGuard has nothing to wait for, so while the request loads the
+  // button only waits for it, as the action's words greyed, without the light, the check's words or "Checked".
+  isInternalRequest?: boolean;
 };
 
 function useSignGuardState({
@@ -185,6 +188,8 @@ export function useSignGuardButton({
   const intl = useIntl();
   const { state, isTapKept, setIsTapKept } = useSignGuardState({
     ...status,
+    // No check ran, so nothing says Checked.
+    isNothingFound: status.isInternalRequest ? false : status.isNothingFound,
     onNothingFoundWhileKept: onConfirm,
   });
 
@@ -200,6 +205,13 @@ export function useSignGuardButton({
     : { text: label, rollKey: status.labelRollKey, color: '$textInverse' };
   if (isRefreshing) {
     words = { text: status.refreshingLabel ?? '', color: '$textSubdued' };
+  } else if (state === 'checking' && status.isInternalRequest) {
+    // The page shows what it is still loading (the fee's placeholder); the button only isn't ready yet.
+    words = {
+      text: label,
+      rollKey: status.labelRollKey,
+      color: '$textSubdued',
+    };
   } else if (state === 'checking') {
     // The light on the edge says it is SignGuard; the words say what it looks for.
     words = {
@@ -238,13 +250,14 @@ export function useSignGuardButton({
 
   const onPress = useCallback(() => {
     if (state === 'checking') {
-      if (!isRefreshing) {
+      // A tap kept on a request that is still loading would send it before its fee is on screen.
+      if (!isRefreshing && !status.isInternalRequest) {
         setIsTapKept(true);
       }
       return;
     }
     onConfirm();
-  }, [isRefreshing, onConfirm, setIsTapKept, state]);
+  }, [isRefreshing, onConfirm, setIsTapKept, state, status.isInternalRequest]);
 
   return {
     buttonProps: {
@@ -254,7 +267,9 @@ export function useSignGuardButton({
       py: '$0',
       childrenAsText: false,
       disabled: state === 'sending' || state === 'blocked',
-      'aria-busy': state === 'sending',
+      'aria-busy':
+        state === 'sending' ||
+        (state === 'checking' && Boolean(status.isInternalRequest)),
       // The surface is drawn behind the button so it can ease; the button itself stays clear, never faded.
       bg: '$transparent',
       hoverStyle: { bg: '$transparent' },
@@ -266,9 +281,11 @@ export function useSignGuardButton({
     surface: SURFACE[state],
     isTapKept,
     onPress,
-    isBeamOn: state === 'checking' && !isRefreshing,
+    isBeamOn:
+      state === 'checking' && !isRefreshing && !status.isInternalRequest,
     isShowingCheck:
-      (state === 'checking' && !isRefreshing) || state === 'checked',
+      ((state === 'checking' && !isRefreshing) || state === 'checked') &&
+      !status.isInternalRequest,
   };
 }
 

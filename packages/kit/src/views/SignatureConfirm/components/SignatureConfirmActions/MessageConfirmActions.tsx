@@ -496,6 +496,7 @@ function MessageConfirmActions(props: IProps) {
         glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
         isLoading={Boolean(isPageLoading)}
+        isInternalRequest={!sourceInfo?.origin}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={securityCheckStatus === 'success'}
         isSending={isGuardSending}

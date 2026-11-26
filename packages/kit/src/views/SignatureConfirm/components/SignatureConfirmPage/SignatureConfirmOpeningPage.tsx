@@ -23,7 +23,7 @@ import type { ISignatureConfirmPageKind } from '../../pageModel/signatureConfirm
 
 const noop = () => {};
 
-function OpeningFooter() {
+function OpeningFooter({ isInternalRequest }: { isInternalRequest?: boolean }) {
   const intl = useIntl();
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
@@ -36,6 +36,7 @@ function OpeningFooter() {
             label={intl.formatMessage({ id: ETranslations.global_confirm })}
             isChecking
             isLoading
+            isInternalRequest={isInternalRequest}
             isPastCheckLimit={false}
             isNothingFound={false}
             isSending={false}
@@ -61,12 +62,15 @@ export function SignatureConfirmOpeningPage({
   networkId,
   onClose,
   testID,
+  isInternalRequest,
 }: {
   kind: ISignatureConfirmPageKind;
   accountId: string;
   networkId: string;
   onClose: () => void;
   testID?: string;
+  // The wallet's own request (a swap) has no site to check: its button only waits for it to load.
+  isInternalRequest?: boolean;
 }) {
   const confirmSheetScrollProps = useConfirmSheetScrollProps();
   useConfirmSheetHardwareCap(accountId);
@@ -91,7 +95,7 @@ export function SignatureConfirmOpeningPage({
             networkId={networkId}
           />
         </Page.Body>
-        <OpeningFooter />
+        <OpeningFooter isInternalRequest={isInternalRequest} />
       </Page>
     </ConfirmModalSizeProvider>
   );

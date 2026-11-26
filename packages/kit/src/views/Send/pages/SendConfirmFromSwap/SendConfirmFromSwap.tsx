@@ -206,6 +206,7 @@ function SendConfirmFromSwap() {
         accountId={accountId}
         networkId={networkId}
         onClose={handleOnClose}
+        isInternalRequest
       />
     );
   }

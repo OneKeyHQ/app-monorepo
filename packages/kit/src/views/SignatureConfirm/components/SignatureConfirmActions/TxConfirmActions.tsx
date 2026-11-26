@@ -1945,6 +1945,7 @@ function TxConfirmActions(props: IProps) {
         glyph={confirmGlyph}
         isChecking={isSecurityCheckPending}
         isLoading={isButtonLoading}
+        isInternalRequest={!sourceInfo?.origin}
         isPastCheckLimit={Boolean(isSignGuardPastLimit)}
         isNothingFound={Boolean(isSecurityCheckNothingFound)}
         isSending={isGuardSending}

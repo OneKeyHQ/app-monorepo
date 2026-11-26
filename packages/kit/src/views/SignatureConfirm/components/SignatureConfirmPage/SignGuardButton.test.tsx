@@ -184,6 +184,51 @@ describe('useSignGuardButton', () => {
     expect(result.current.buttonProps['aria-label']).toBe('Confirm');
   });
 
+  it('loads a request the wallet makes itself as loading: the action greyed, no light, no check words', () => {
+    const { result } = render({
+      ...READY,
+      isChecking: true,
+      isLoading: true,
+      isInternalRequest: true,
+    });
+    expect(result.current.surface).toBe('waiting');
+    expect(result.current.words).toMatchObject({
+      text: 'Confirm',
+      color: '$textSubdued',
+    });
+    expect(result.current.buttonProps['aria-label']).toBe('Confirm');
+    expect(result.current.buttonProps['aria-busy']).toBe(true);
+    expect(result.current.isBeamOn).toBe(false);
+    expect(result.current.isShowingCheck).toBe(false);
+  });
+
+  it("keeps no tap while the wallet's own request loads, and never says Checked after", () => {
+    const onConfirm = jest.fn();
+    const { result, rerender } = render({
+      ...READY,
+      isLoading: true,
+      isInternalRequest: true,
+      onConfirm,
+    });
+    act(() => {
+      result.current.onPress();
+    });
+    expect(result.current.isTapKept).toBe(false);
+    rerender({
+      ...READY,
+      isNothingFound: true,
+      isInternalRequest: true,
+      onConfirm,
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(result.current.buttonProps['aria-label']).toBe('Confirm');
+    expect(result.current.surface).toBe('action');
+    act(() => {
+      result.current.onPress();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
   it('says Checked for a moment when nothing is found, then reads as the action', () => {
     const { result, rerender } = render({ ...READY, isChecking: true });
     rerender({ ...READY, isNothingFound: true });
