@@ -33,6 +33,20 @@ const ADDRESS_LINE_MAX = 22;
 const ADDRESS_LINE_MAX_WIDE = 48;
 const ADDRESS_TAIL = 6;
 
+// The ends of an address people compare, which the page darkens: past an 0x, six characters each.
+function getAddressHead(address: string) {
+  return address.startsWith('0x') ? 8 : 6;
+}
+
+// An address cut to the ends the page darkens in it, so a short mention reads against its full row at a glance.
+export function shortenComparedAddress(address: string) {
+  const head = getAddressHead(address);
+  if (address.length <= head + ADDRESS_TAIL + 1) {
+    return address;
+  }
+  return `${address.slice(0, head)}…${address.slice(-ADDRESS_TAIL)}`;
+}
+
 // Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
 // "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
 export function AddressText({
@@ -48,7 +62,7 @@ export function AddressText({
   const valueAlign = useSignatureConfirmValueAlign();
   const isLeft = (align ?? valueAlign.text) === 'left';
   const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
-  const head = address.startsWith('0x') ? 8 : 6;
+  const head = getAddressHead(address);
   const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
   const lineSize = Math.ceil(
     address.length / Math.ceil(address.length / lineMax),

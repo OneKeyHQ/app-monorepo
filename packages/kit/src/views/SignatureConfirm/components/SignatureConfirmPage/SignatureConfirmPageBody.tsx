@@ -15,7 +15,9 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -57,6 +59,7 @@ import {
   NativeAmountValue,
   NetworkValue,
   SignatureConfirmTags,
+  shortenComparedAddress,
 } from './SignatureConfirmValues';
 
 import type {
@@ -344,6 +347,38 @@ export function SignatureConfirmMessage({
   );
 }
 
+// Under what an order buys when it pays out to another address (S7.4): where it goes, said where the amount is read.
+// Only once the address is known to be none of the wallet's accounts, so it never calls one of them someone else's.
+function OrderPaidToNote({
+  address,
+  networkId,
+}: {
+  address: string;
+  networkId: string;
+}) {
+  const intl = useIntl();
+  const { result: ownNames } = usePromiseResult(
+    () =>
+      backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
+        networkId,
+        address,
+      }),
+    [address, networkId],
+  );
+  if (!ownNames || ownNames.length) {
+    return null;
+  }
+  return (
+    // At the amount's words, past the token's picture and the gap after it.
+    <SizableText size="$bodyMd" color="$textSubdued" pl={52}>
+      {intl.formatMessage(
+        { id: ETranslations.tx_confirm_order_paid_to_other__desc },
+        { address: shortenComparedAddress(address) },
+      )}
+    </SizableText>
+  );
+}
+
 const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageLeadLine['kind']>([
   'asset',
   'orderSide',
@@ -532,6 +567,9 @@ function SignatureConfirmPageBody(props: IProps) {
               {intl.formatMessage({ id: sideLabelId })}
             </SizableText>
             {renderAsset({ ...line.asset, transferDirection: undefined }, 0)}
+            {line.side === 'buyAtLeast' && line.paidTo ? (
+              <OrderPaidToNote address={line.paidTo} networkId={networkId} />
+            ) : null}
           </YStack>
         );
       }

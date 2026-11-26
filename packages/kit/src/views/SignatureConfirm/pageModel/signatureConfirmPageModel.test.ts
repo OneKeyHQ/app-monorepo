@@ -133,7 +133,9 @@ function heroText(line: ISignatureConfirmPageHero) {
       return `${sign}${assetText(line.asset)}`;
     }
     case 'orderSide':
-      return `${line.side} ${assetText(line.asset)}`;
+      return `${line.side} ${assetText(line.asset)}${
+        line.paidTo ? ` to ${short(line.paidTo)}` : ''
+      }`;
     case 'approval':
       return `approve ${
         line.approval.isInfiniteAmount
@@ -387,7 +389,7 @@ const EXPECTED: Record<
   // (3) order paid to another address
   order_other: {
     title: 'order',
-    hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH'],
+    hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH to 0x7099…'],
     rows: ['network', 'orderExpiry', 'from', 'recipient 0x7099…'],
     more: ['contract 0x9008… [CoW Protocol, Initial interact]', 'message'],
   },

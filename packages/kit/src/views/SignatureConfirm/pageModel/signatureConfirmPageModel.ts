@@ -70,6 +70,8 @@ export type ISignatureConfirmPageHero =
       kind: 'orderSide';
       side: 'sell' | 'buyAtLeast';
       asset: ISignatureConfirmPageAsset;
+      // What an order buys, paid out to an address that isn't the one signing (S7.4).
+      paidTo?: string;
     }
   | { kind: 'approval'; approval: IDisplayComponentApprove }
   | { kind: 'approvalNft'; asset: IDisplayComponentNFT }
@@ -592,6 +594,7 @@ export function buildSignatureConfirmPageModel(
   const nfts: IDisplayComponentNFT[] = [];
   let accountSeen = false;
   let pendingRecipientAsset: ISignatureConfirmPageAsset | undefined;
+  let orderPaidTo: string | undefined;
 
   for (const component of components) {
     switch (component.type) {
@@ -644,6 +647,12 @@ export function buildSignatureConfirmPageModel(
           isSameAddress(component.address, input.accountAddress);
         accountSeen = accountSeen || isAccount;
         const placed = placeAddress(component, input, isAccount);
+        if (
+          component.role === EParseTxComponentRole.SwapReceiver &&
+          placed.place === 'rows'
+        ) {
+          orderPaidTo = component.address;
+        }
         const row = {
           kind: 'address' as const,
           label: component.label,
@@ -719,6 +728,14 @@ export function buildSignatureConfirmPageModel(
         break;
       default:
         break;
+    }
+  }
+
+  if (parseType === 'order' && orderPaidTo) {
+    for (const line of hero) {
+      if (line.kind === 'orderSide' && line.side === 'buyAtLeast') {
+        line.paidTo = orderPaidTo;
+      }
     }
   }
 
