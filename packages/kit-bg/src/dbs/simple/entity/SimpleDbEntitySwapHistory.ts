@@ -94,8 +94,11 @@ function findSwapHistoryItemIndex(
   oldTxId?: string,
 ) {
   if (oldTxId) {
-    return histories.findIndex((history) =>
-      isSwapHistoryItemMatchedById(history, oldTxId),
+    return histories.findIndex(
+      (history) =>
+        history.baseInfo.fromToken.networkId ===
+          item.baseInfo.fromToken.networkId &&
+        isSwapHistoryItemMatchedById(history, oldTxId),
     );
   }
   return histories.findIndex((history) => isSameSwapHistoryItem(history, item));
@@ -246,7 +249,7 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
 
   @backgroundMethod()
   async stagePendingSwapHistoryItem(item: ISwapTxHistory) {
-    await this.setRawData((currentData) => {
+    const saved = await this.setRawData((currentData) => {
       const histories = currentData?.histories ?? [];
       const previousPending = (currentData?.pendingWrites ?? []).find(
         (history) => isSameSwapHistoryItem(history, item),
@@ -298,11 +301,12 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
         pendingWrites: bounded,
       };
     });
+    return saved !== undefined;
   }
 
   @backgroundMethod()
   async commitPendingSwapHistoryItem(item: ISwapTxHistory) {
-    await this.setRawData((currentData) => {
+    const saved = await this.setRawData((currentData) => {
       const pendingWrites = currentData?.pendingWrites ?? [];
       const index = findSwapHistoryItemIndex(pendingWrites, item);
       if (index === -1) {
@@ -329,6 +333,9 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
         ),
       };
     });
+    return !!saved?.histories.some((history) =>
+      isSameSwapHistoryItem(history, item),
+    );
   }
 
   @backgroundMethod()
@@ -369,10 +376,11 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
 
   @backgroundMethod()
   async addSwapHistoryItem(item: ISwapTxHistory) {
-    await this.setRawData((currentData) => ({
+    const saved = await this.setRawData((currentData) => ({
       ...currentData,
       histories: addSwapHistoryToList(currentData?.histories ?? [], item),
     }));
+    return saved !== undefined;
   }
 
   @backgroundMethod()
@@ -393,57 +401,99 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
 
     let updatedItem: ISwapTxHistory | undefined;
     await this.setRawData((currentData) => {
-      let histories = [...(currentData?.histories ?? [])];
-      const pendingWrites = [...(currentData?.pendingWrites ?? [])];
-      const historyIndex = findSwapHistoryItemIndex(histories, item, oldTxId);
-      const pendingIndex = findSwapHistoryItemIndex(
-        pendingWrites,
+      const result = this.buildHistoryUpdate(
+        currentData,
         item,
         oldTxId,
+        feeUpdate,
       );
-      if (
-        historyIndex !== -1 &&
-        pendingIndex !== -1 &&
-        pendingWrites[pendingIndex].sourceTxFailed
-      ) {
-        const pending = pendingWrites[pendingIndex];
-        const merged = addSwapHistoryToList(histories, pending);
-        const preserved = merged.find(
-          (history) =>
-            isSameSwapHistoryItem(history, pending) && history.sourceTxFailed,
+      updatedItem = result.updatedItem;
+      return result.data;
+    });
+    return updatedItem;
+  }
+
+  // This callback is used only within the background runtime; it must not be
+  // exposed as a cross-runtime RPC argument.
+  async updateSwapHistoryItemIfCurrent(
+    item: ISwapTxHistory,
+    shouldCommit: () => boolean,
+    feeUpdate?: ISwapHistoryFeeUpdate,
+    sourceTxId?: string,
+  ): Promise<ISwapTxHistory | undefined> {
+    let updatedItem: ISwapTxHistory | undefined;
+    const result = await this.setRawDataTransaction({
+      build: (currentData) => {
+        const update = this.buildHistoryUpdate(
+          currentData,
+          item,
+          sourceTxId,
+          feeUpdate,
         );
-        if (!preserved) {
-          if (hasSameSourceIdentity(pending, item)) updatedItem = pending;
-          return currentData ?? { histories: [] };
-        }
-        histories = merged;
-        updatedItem = preserved;
-        pendingWrites.splice(pendingIndex, 1);
-        return { ...currentData, histories, pendingWrites };
+        updatedItem = update.updatedItem;
+        return updatedItem ? { data: update.data } : undefined;
+      },
+      shouldCommit,
+    });
+    return result.committed ? updatedItem : undefined;
+  }
+
+  private buildHistoryUpdate(
+    currentData: ISwapTxHistoryPersistList | null | undefined,
+    item: ISwapTxHistory,
+    oldTxId?: string,
+    feeUpdate?: ISwapHistoryFeeUpdate,
+  ) {
+    let updatedItem: ISwapTxHistory | undefined;
+    let histories = [...(currentData?.histories ?? [])];
+    const pendingWrites = [...(currentData?.pendingWrites ?? [])];
+    const historyIndex = findSwapHistoryItemIndex(histories, item, oldTxId);
+    const pendingIndex = findSwapHistoryItemIndex(pendingWrites, item, oldTxId);
+    if (
+      historyIndex !== -1 &&
+      pendingIndex !== -1 &&
+      pendingWrites[pendingIndex].sourceTxFailed
+    ) {
+      const pending = pendingWrites[pendingIndex];
+      const merged = addSwapHistoryToList(histories, pending);
+      const preserved = merged.find(
+        (history) =>
+          isSameSwapHistoryItem(history, pending) && history.sourceTxFailed,
+      );
+      if (!preserved) {
+        if (hasSameSourceIdentity(pending, item)) updatedItem = pending;
+        return { updatedItem, data: currentData ?? { histories: [] } };
       }
-      if (historyIndex !== -1) {
-        const existing = histories[historyIndex];
-        updatedItem = existing.sourceTxFailed
-          ? existing
-          : mergePrivateSendHistoryFees(existing, item, feeUpdate);
-        histories[historyIndex] = updatedItem;
-      } else if (pendingIndex !== -1) {
-        const existing = pendingWrites[pendingIndex];
-        updatedItem = existing.sourceTxFailed
-          ? existing
-          : mergePrivateSendHistoryFees(existing, item, feeUpdate);
-        histories = addSwapHistoryToList(histories, updatedItem);
-      }
-      if (pendingIndex !== -1) {
-        pendingWrites.splice(pendingIndex, 1);
-      }
+      pendingWrites.splice(pendingIndex, 1);
       return {
+        updatedItem: preserved,
+        data: { ...currentData, histories: merged, pendingWrites },
+      };
+    }
+    if (historyIndex !== -1) {
+      const existing = histories[historyIndex];
+      updatedItem = existing.sourceTxFailed
+        ? existing
+        : mergePrivateSendHistoryFees(existing, item, feeUpdate);
+      histories[historyIndex] = updatedItem;
+    } else if (pendingIndex !== -1) {
+      const existing = pendingWrites[pendingIndex];
+      updatedItem = existing.sourceTxFailed
+        ? existing
+        : mergePrivateSendHistoryFees(existing, item, feeUpdate);
+      histories = addSwapHistoryToList(histories, updatedItem);
+    }
+    if (pendingIndex !== -1) {
+      pendingWrites.splice(pendingIndex, 1);
+    }
+    return {
+      updatedItem,
+      data: {
         ...currentData,
         histories,
         pendingWrites,
-      };
-    });
-    return updatedItem;
+      },
+    };
   }
 
   @backgroundMethod()
@@ -509,15 +559,20 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
     statuses?: ESwapTxHistoryStatus[],
     options?: ISwapHistoryClearOptions,
   ) {
-    const shouldKeepHistory = (history: ISwapTxHistory) =>
-      !shouldDeleteSwapHistoryItem(history, statuses, options);
-    await this.setRawData((currentData) => ({
+    const removed: ISwapTxHistory[] = [];
+    const shouldKeepHistory = (history: ISwapTxHistory) => {
+      if (!shouldDeleteSwapHistoryItem(history, statuses, options)) return true;
+      removed.push(history);
+      return false;
+    };
+    const saved = await this.setRawData((currentData) => ({
       ...currentData,
       histories: (currentData?.histories ?? []).filter(shouldKeepHistory),
       pendingWrites: (currentData?.pendingWrites ?? []).filter(
         shouldKeepHistory,
       ),
     }));
+    return saved ? removed : [];
   }
 
   @backgroundMethod()
@@ -564,8 +619,11 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
   }
 
   @backgroundMethod()
-  async getSwapHistoryList() {
+  async getSwapHistoryList(options?: { includePendingWrites?: boolean }) {
     const data = await this.getRawData();
+    if (options?.includePendingWrites) {
+      return [...(data?.histories ?? []), ...(data?.pendingWrites ?? [])];
+    }
     return data?.histories ?? [];
   }
 

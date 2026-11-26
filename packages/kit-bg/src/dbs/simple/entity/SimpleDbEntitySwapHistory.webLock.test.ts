@@ -131,9 +131,12 @@ it('preserves ordinary storage access without Web Locks', async () => {
   Reflect.set(historyEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(broadcastEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(fundingEntity, 'appStorage', createMemoryStorage(null));
-  await expect(
-    historyEntity.addSwapHistoryItem(history('tx')),
-  ).resolves.toBeUndefined();
+  await expect(historyEntity.addSwapHistoryItem(history('tx'))).resolves.toBe(
+    true,
+  );
+  await expect(historyEntity.getSwapHistoryList()).resolves.toMatchObject([
+    { txInfo: { txId: 'tx' } },
+  ]);
   await expect(broadcastEntity.getRecord('uuid')).resolves.toBeUndefined();
   await expect(
     fundingEntity.changeFunding('scope', {

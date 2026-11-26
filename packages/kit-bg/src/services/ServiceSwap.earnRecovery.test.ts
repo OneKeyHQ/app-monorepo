@@ -83,6 +83,7 @@ function setup() {
   const stagePendingSwapHistoryItem = jest.fn(
     async (history: ISwapTxHistory) => {
       histories = [...histories, history];
+      return true;
     },
   );
   const commitPendingSwapHistoryItem = jest.fn(async () => undefined);
@@ -111,6 +112,7 @@ function setup() {
       serviceApp: { showToast },
       simpleDb: {
         swapHistory: {
+          addSwapHistoryItem: jest.fn(async () => false),
           recoverPendingSwapHistoryItems: jest.fn(async () => 0),
           getSwapHistoryList,
           repairSwapHistoryNetworkInfo: jest.fn(async () => ({
@@ -130,6 +132,7 @@ function setup() {
     getEarnFunding,
     getAccountAddressForApi,
     stagePendingSwapHistoryItem,
+    commitPendingSwapHistoryItem,
     markEarnSwapSourceFailed,
     updateSwapHistoryItem,
     showToast,
@@ -230,6 +233,53 @@ describe('Earn swap history recovery', () => {
       }),
     );
   });
+
+  it('does not publish a restored order when storage rejects staging', async () => {
+    const {
+      service,
+      stagePendingSwapHistoryItem,
+      commitPendingSwapHistoryItem,
+    } = setup();
+    stagePendingSwapHistoryItem.mockResolvedValueOnce(false);
+
+    await expect(
+      service.restoreEarnSwapHistory({ scope, txId: 'tx' }),
+    ).resolves.toBe(false);
+    expect(commitPendingSwapHistoryItem).not.toHaveBeenCalled();
+    expect((await inAppNotificationAtom.get()).swapHistoryPendingList).toEqual(
+      [],
+    );
+  });
+
+  it.each([false, true])(
+    'discards an older broadcast retry after a verified source failure (existing row: %s)',
+    async (hasExistingRow) => {
+      const { service, setFunding, setHistories, stagePendingSwapHistoryItem } =
+        setup();
+      const pending = buildRecoveredEarnSwapHistory(recovery, 'tx');
+      stagePendingSwapHistoryItem.mockResolvedValueOnce(false);
+      await expect(service.addSwapHistoryItem(pending)).resolves.toEqual({
+        durable: false,
+      });
+      if (hasExistingRow) setHistories([pending]);
+      setFunding({ ...initial, sourceTxFailed: true });
+
+      await expect(
+        service.restoreEarnSwapHistory({ scope, txId: 'tx' }),
+      ).resolves.toBe(true);
+      const stageCallsBeforeRefresh =
+        stagePendingSwapHistoryItem.mock.calls.length;
+      await service.refreshSwapHistoryPendingStatusOnce();
+
+      expect(stageCallsBeforeRefresh).toBe(hasExistingRow ? 1 : 2);
+      expect(stagePendingSwapHistoryItem).toHaveBeenCalledTimes(
+        stageCallsBeforeRefresh,
+      );
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList,
+      ).toEqual([]);
+    },
+  );
 
   it('persists the chain-proven failure for an existing history before releasing funding', async () => {
     const { service, setFunding, setHistories, markEarnSwapSourceFailed } =
@@ -359,6 +409,7 @@ describe('Earn swap history recovery', () => {
     stagePendingSwapHistoryItem.mockImplementationOnce(async () => {
       started();
       await delayed;
+      return true;
     });
     const restoring = service.restoreEarnSwapHistory({ scope, txId: 'tx' });
     await stageStarted;

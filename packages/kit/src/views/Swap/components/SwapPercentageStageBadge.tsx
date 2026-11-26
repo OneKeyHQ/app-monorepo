@@ -6,6 +6,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 const SwapPercentageStageBadge = ({
   stage,
+  disabled,
   onSelectStage,
   badgeSize,
   isActive,
@@ -23,19 +24,30 @@ const SwapPercentageStageBadge = ({
       role="button"
       aria-pressed={isActive}
       badgeSize={badgeSize ?? 'sm'}
+      disabled={disabled}
+      aria-disabled={disabled ? true : undefined}
+      disabledStyle={{ opacity: 0.5 }}
       onPress={() => {
-        onSelectStage?.(stage);
+        if (!disabled) onSelectStage?.(stage);
       }}
       px="$1.5"
       bg={isActive ? '$bgActive' : '$bgSubdued'}
       borderRadius="$2"
       userSelect="none"
-      hoverStyle={{
-        bg: '$bgStrongHover',
-      }}
-      pressStyle={{
-        bg: '$bgStrongActive',
-      }}
+      hoverStyle={
+        disabled
+          ? undefined
+          : {
+              bg: '$bgStrongHover',
+            }
+      }
+      pressStyle={
+        disabled
+          ? undefined
+          : {
+              bg: '$bgStrongActive',
+            }
+      }
       {...props}
     >
       <Badge.Text

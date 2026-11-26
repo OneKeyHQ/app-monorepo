@@ -73,7 +73,7 @@ export function warmManagePageData(params: IWarmManagePageParams) {
     });
     const [managePageData, protocolList] = await Promise.all([
       backgroundApiProxy.serviceStaking.getManagePage({
-        accountId,
+        accountId: earnAccount.accountId,
         networkId,
         symbol,
         provider,
@@ -85,7 +85,7 @@ export function warmManagePageData(params: IWarmManagePageParams) {
       }),
       backgroundApiProxy.serviceStaking.getProtocolList({
         symbol,
-        accountId,
+        accountId: earnAccount.accountId,
         networkId,
         filterNetworkId: networkId,
         includeWithdrawOnly: true,
@@ -205,10 +205,12 @@ export const useManagePage = ({
           };
         }
 
+        // The protocol list needs the resolved account to include matured positions.
+        const networkAccountId = earnAccount.accountId;
         const [managePageData, protocolList, stakingConfig] = await Promise.all(
           [
             backgroundApiProxy.serviceStaking.getManagePage({
-              accountId,
+              accountId: networkAccountId,
               networkId,
               symbol,
               provider,
@@ -220,7 +222,7 @@ export const useManagePage = ({
             }),
             backgroundApiProxy.serviceStaking.getProtocolList({
               symbol,
-              accountId,
+              accountId: networkAccountId,
               networkId,
               filterNetworkId: networkId,
               includeWithdrawOnly: true,
