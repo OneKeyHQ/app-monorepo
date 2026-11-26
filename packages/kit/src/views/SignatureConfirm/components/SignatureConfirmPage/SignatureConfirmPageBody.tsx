@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -20,7 +20,6 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EParseTxComponentType,
   ETransferDirection,
@@ -213,28 +212,6 @@ type IProps = {
 };
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
-
-// The fold clips what it holds, and in the desktop modal a row's hover reaches 8 past its words: the fold reaches as far,
-// and its rows keep their place.
-const WIDE_FOLD_STYLE = { marginHorizontal: -8 };
-
-// Whether the page scrolls in the desktop modal: the box it scrolls in holds more than it shows.
-function isPageScrolling(node: TamaguiElement | null) {
-  if (platformEnv.isNative || !node) {
-    return false;
-  }
-  for (
-    let box = (node as HTMLElement).parentElement;
-    box;
-    box = box.parentElement
-  ) {
-    const { overflowY } = globalThis.getComputedStyle(box);
-    if (overflowY === 'auto' || overflowY === 'scroll') {
-      return box.scrollHeight > box.clientHeight + 1;
-    }
-  }
-  return false;
-}
 
 function MessageFields({
   fields,
@@ -454,22 +431,6 @@ function SignatureConfirmPageBody(props: IProps) {
     isRevealPendingRef.current = true;
     setIsMoreShown(true);
   }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
-  // In the desktop modal, the details show with the rest, unless the page would then scroll: only then do they fold
-  // under Show more. Settled as the page first shows them, so they never fold away while read.
-  const bodyRef = useRef<TamaguiElement | null>(null);
-  const [isMoreCrowded, setIsMoreCrowded] = useState(false);
-  const isMoreFitSettledRef = useRef(false);
-  const hasMore = Boolean(model?.more.length);
-  useLayoutEffect(() => {
-    if (!isWide || !hasMore || isMoreFitSettledRef.current) {
-      return;
-    }
-    isMoreFitSettledRef.current = true;
-    if (isPageScrolling(bodyRef.current)) {
-      setIsMoreCrowded(true);
-    }
-  }, [hasMore, isWide]);
-  const hasMoreToggle = !isWide || isMoreCrowded;
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () =>
@@ -979,11 +940,10 @@ function SignatureConfirmPageBody(props: IProps) {
   // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold (a revoke, a plain send)
   // never shows one that then goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
-  // In the desktop modal, Show more keeps the rows' rhythm: as far from the row on each side as rows are from each other.
-  const moreGap = isWide ? '$3' : '$1';
-  if (model?.more.length && !hasMoreToggle) {
+  if (model?.more.length && isWide) {
     more = (
-      // Under a line of their own, as far from it on each side as rows are from each other.
+      // In the desktop modal the details always show, every request keeping them in one place: under a line of their
+      // own, as far from it on each side as rows are from each other. A long page scrolls under its fixed button.
       <YStack mt="$3" pt="$3" {...CONFIRM_WIDE_LINE}>
         {model.more.map(renderRow)}
       </YStack>
@@ -993,7 +953,7 @@ function SignatureConfirmPageBody(props: IProps) {
     more = (
       // Folded, Show more ends the page with a row's padding under it, so it keeps with the rows above rather than the
       // button under the page; open, its last row ends the page as any row does.
-      <YStack ref={moreRef} mt={moreGap} pb={isMoreShown ? '$0' : '$3'}>
+      <YStack ref={moreRef} mt="$1" pb={isMoreShown ? '$0' : '$3'}>
         <SignatureConfirmMoreToggle
           isOpen={isMoreOpen}
           onPress={toggleMore}
@@ -1013,16 +973,8 @@ function SignatureConfirmPageBody(props: IProps) {
             {moreRows}
           </YStack>
         ) : (
-          <HeightTransition
-            hide={!isMoreShown}
-            onHeightDidAnimate={revealMore}
-            style={isWide ? WIDE_FOLD_STYLE : undefined}
-          >
-            <YStack
-              ref={moreRowsRef}
-              pt={moreGap}
-              {...(isWide ? { px: '$2' as const } : null)}
-            >
+          <HeightTransition hide={!isMoreShown} onHeightDidAnimate={revealMore}>
+            <YStack ref={moreRowsRef} pt="$1">
               {moreRows}
             </YStack>
           </HeightTransition>
@@ -1102,7 +1054,7 @@ function SignatureConfirmPageBody(props: IProps) {
 
   return (
     <SignatureConfirmLabelColumn isEnabled={isWide}>
-      <YStack ref={bodyRef}>
+      <YStack>
         {hero}
         <YStack
           {...(isWide
