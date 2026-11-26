@@ -900,7 +900,13 @@ function SignatureConfirmPageBody(props: IProps) {
             {renderHero(got, 1)}
           </YStack>
         ) : (
-          <YStack gap="$3" pb={heroPb}>
+          // An order's two sides are each a label over its amount, so they stand further apart than plain lines.
+          <YStack
+            gap={
+              heroLines.some((line) => line.kind === 'orderSide') ? '$6' : '$3'
+            }
+            pb={heroPb}
+          >
             {heroLines.map(renderHero)}
           </YStack>
         )}
