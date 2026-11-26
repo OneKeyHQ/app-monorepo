@@ -80,6 +80,7 @@ import {
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP,
 } from '@onekeyhq/shared/src/consts/walletConsts';
 import { IMPL_APTOS, IMPL_SOL } from '@onekeyhq/shared/src/engine/engineConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IOneKeyError,
   IOneKeyRpcError,
@@ -171,6 +172,18 @@ const SPONSORED_COUPON_CUTOUT_SIZE = 18;
 const SPONSORED_COUPON_CUTOUT_OFFSET = SPONSORED_COUPON_CUTOUT_SIZE / 2;
 const SPONSORED_FEES_HELP_CENTER_URL =
   'https://help.onekey.so/articles/14994693';
+
+// A fee is read in its decimals: an estimate without them can't be shown or totalled. It fails as an estimate does (the
+// fee row says so and offers Retry, the button waits) rather than throwing while the row renders, which takes the whole
+// app down.
+function hasFeeDecimals(
+  common: { feeDecimals?: number; nativeDecimals?: number } | undefined,
+) {
+  return (
+    typeof common?.feeDecimals === 'number' &&
+    typeof common?.nativeDecimals === 'number'
+  );
+}
 
 function buildGasAccountIdempotencyKey(quoteId?: string) {
   return quoteId ? `gas-account:${quoteId}` : '';
@@ -519,6 +532,13 @@ function TxFeeInfo(props: IProps) {
               if (getStaleResult()) {
                 return staleResult;
               }
+              if (!hasFeeDecimals(multiTxsFeeResult?.common)) {
+                throw new OneKeyLocalError(
+                  intl.formatMessage({
+                    id: ETranslations.send_estimated_gas_failure,
+                  }),
+                );
+              }
               updateSendFeeStatus({
                 status: ESendFeeStatus.Success,
                 errMessage: '',
@@ -560,6 +580,13 @@ function TxFeeInfo(props: IProps) {
           if (getStaleResult()) {
             return staleResult;
           }
+          if (!hasFeeDecimals(r?.common)) {
+            throw new OneKeyLocalError(
+              intl.formatMessage({
+                id: ETranslations.send_estimated_gas_failure,
+              }),
+            );
+          }
           updateSendFeeStatus({
             status: ESendFeeStatus.Success,
             errMessage: '',
@@ -580,6 +607,13 @@ function TxFeeInfo(props: IProps) {
           const r = unsignedTxs[0].feeInfo;
           if (getStaleResult()) {
             return staleResult;
+          }
+          if (!hasFeeDecimals(r.common)) {
+            throw new OneKeyLocalError(
+              intl.formatMessage({
+                id: ETranslations.send_estimated_gas_failure,
+              }),
+            );
           }
           updateSendFeeStatus({
             status: ESendFeeStatus.Success,
@@ -681,6 +715,13 @@ function TxFeeInfo(props: IProps) {
         }
         if (getStaleResult()) {
           return staleResult;
+        }
+        if (!hasFeeDecimals(r?.common)) {
+          throw new OneKeyLocalError(
+            intl.formatMessage({
+              id: ETranslations.send_estimated_gas_failure,
+            }),
+          );
         }
 
         const customRpcInfo =
