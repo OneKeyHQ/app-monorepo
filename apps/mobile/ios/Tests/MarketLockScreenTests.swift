@@ -123,8 +123,8 @@ struct MarketLockScreenTests {
     let parameters = URLComponents(url: chartRequest.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
     let from = parameters.first { $0.name == "timeFrom" }.flatMap { Int($0.value ?? "") }
     let to = parameters.first { $0.name == "timeTo" }.flatMap { Int($0.value ?? "") }
-    expect(from != nil && to != nil && to! - from! == 86400,
-           "The lock-screen chart requests one day of history")
+    expect(from != nil && to != nil && to! - from! == 86100,
+           "The lock-screen asset chart requests the simple-day history window")
 
     let reopened = MarketWidgetStore(directory: fixture.directory)
     let anotherService = MarketWidgetService(store: reopened, session: fixture.session)
@@ -182,7 +182,7 @@ struct MarketLockScreenTests {
     try fixture.configure([], masked: true)
     expect(published.entries.allSatisfy { !$0.canDisplayOnLockScreen(store: fixture.store) },
       "Views archived after a privacy change hide quotes from an already generated timeline")
-    expect(MarketLockScreenTimeline.preview(isWatchlist: false).canDisplayOnLockScreen(store: fixture.store),
+    expect(MarketWidgetEntry.preview(isWatchlist: false).canDisplayOnLockScreen(store: fixture.store),
       "The Widget gallery can still archive synthetic placeholder data")
 
     let masked = await MarketLockScreenTimeline.timeline(assets: [asset], isWatchlist: false,
@@ -403,9 +403,12 @@ struct MarketLockScreenTests {
       throw URLError(.badURL)
     }
     if url.path.hasSuffix("/kline") {
-      let now = Date().timeIntervalSince1970
+      guard let end = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+        .first(where: { $0.name == "timeTo" })?.value.flatMap(Double.init) else {
+        throw URLError(.badURL)
+      }
       let points = (0..<24).map { index in
-        ["t": now - Double(23 - index) * 3600, "c": 70000 + Double(index)]
+        ["t": end - Double(23 - index) * 3600, "c": 70000 + Double(index)]
       }
       return try JSONSerialization.data(withJSONObject: ["code": 0, "data": ["points": points]])
     }
