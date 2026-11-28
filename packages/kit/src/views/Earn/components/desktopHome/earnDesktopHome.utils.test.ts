@@ -1031,6 +1031,54 @@ describe('collectTileRows', () => {
     expect(withdrawals.totalFiatValue).toBeCloseTo(6.26);
   });
 
+  it('does not offer a claim when a reward has no button', () => {
+    const sampleInvestment = investments[0];
+    const asset = sampleInvestment.assets[0];
+    const reward = asset.rewardAssets[0];
+    const { rewards, withdrawals } = collectTileRows([
+      {
+        ...sampleInvestment,
+        assets: [
+          {
+            ...asset,
+            rewardAssets: [
+              { ...reward, kind: 'reward', amount: '3', button: undefined },
+              { ...reward, kind: 'reward', amount: '4' },
+              {
+                ...reward,
+                kind: 'claimablePrincipal',
+                amount: '5',
+                button: undefined,
+              },
+              {
+                ...reward,
+                kind: 'pendingReward',
+                amount: '0',
+                button: undefined,
+              },
+              { ...reward, kind: undefined, amount: '6', button: undefined },
+            ],
+            assetsStatus: [],
+          },
+        ],
+        airdropAssets: [],
+      },
+    ]);
+
+    const pending = rewards.rows.find((row) => row.amount === '3');
+    const claimable = rewards.rows.find((row) => row.amount === '4');
+    expect(pending?.isPending).toBe(true);
+    expect(pending?.action).toBeUndefined();
+    expect(claimable?.action?.reward.button).toBe(reward.button);
+    expect(rewards.rows.map((row) => row.amount).toSorted()).toEqual([
+      '3',
+      '4',
+    ]);
+    expect(withdrawals.rows).toHaveLength(1);
+    expect(withdrawals.rows[0].amount).toBe('5');
+    expect(withdrawals.rows[0].action).toBeUndefined();
+  });
+
   it('keeps the claim on claimable rows only', () => {
     const { rewards, withdrawals } = collectTileRows(investments);
     expect(rewards.rows[0].action?.source).toBe('airdrop');

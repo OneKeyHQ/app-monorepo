@@ -735,7 +735,9 @@ export type IEarnDesktopRowAction =
       source: 'asset';
       asset: IPortfolioAsset;
       reward:
-        | IPortfolioRewardRow
+        | (IPortfolioRewardRow & {
+            button: NonNullable<IPortfolioRewardRow['button']>;
+          })
         | (IPortfolioStatusRow & {
             button: NonNullable<IPortfolioStatusRow['button']>;
           });
@@ -872,20 +874,23 @@ export function collectTileRows(investments: IEarnPortfolioInvestment[]): {
       const keyPrefix = identityOf(asset);
       // The server omits empty row lists, whatever the type says
       (asset.rewardAssets ?? []).forEach((row, rowIndex) => {
-        const token = getButtonTokenInfo(row.button);
+        const { button } = row;
+        const token = getButtonTokenInfo(button);
         place({
           row,
           key: `reward-${keyPrefix}-${rowIndex}`,
           symbol: token?.symbol || asset.token.info.symbol,
           logoURI: token?.logoURI || asset.token.info.logoURI,
           networkId,
-          action: {
-            source: 'asset',
-            asset,
-            reward: row,
-            rewardSymbol: token?.symbol,
-          },
-          isLegacyReward: Boolean(row.button),
+          action: button
+            ? {
+                source: 'asset',
+                asset,
+                reward: { ...row, button },
+                rewardSymbol: token?.symbol,
+              }
+            : undefined,
+          isLegacyReward: Boolean(button),
         });
       });
       (asset.assetsStatus ?? []).forEach((row, rowIndex) => {
