@@ -1950,6 +1950,18 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       const socket = event.target as WebSocket | undefined;
       const readyState = socket?.readyState;
       this._lastReadyState = readyState;
+      const { currentUser } = this._currentState;
+      // Short or muted reconnects can also miss account fills, even when
+      // they do not publish a network recovery event.
+      if (
+        currentUser &&
+        this._lastMessageAt !== null &&
+        this._client?.transport?.socket?.readyState === WebSocket.OPEN
+      ) {
+        this.backgroundApi.serviceHyperliquid.markTradesHistoryStale(
+          currentUser,
+        );
+      }
       // Grace for the stale-stream resume check: a just-opened socket has no
       // messages yet but must not be judged dead.
       this._socketOpenedAt = Date.now();

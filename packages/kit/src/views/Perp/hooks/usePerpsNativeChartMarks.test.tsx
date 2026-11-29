@@ -5,13 +5,21 @@ import { act, renderHook } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { hyperLiquidApiClients } from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients';
+import ServiceHyperliquid from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquid';
+import ServiceHyperliquidSubscription from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidSubscription';
+import {
+  perpsActiveAccountAtom,
+  perpsNetworkStatusAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
-import type { IFill } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IFill, IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import {
   EPerpsSubscriptionCategory,
   ESubscriptionType,
@@ -19,7 +27,39 @@ import {
 
 import { usePerpsNativeChartMarks } from './usePerpsNativeChartMarks';
 
-const mockAccountAddress = '0x0000000000000000000000000000000000000001';
+jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/background/backgroundDecorators')
+  >('@onekeyhq/shared/src/background/backgroundDecorators'),
+  backgroundClass: () => (target: unknown) => target,
+  backgroundMethod:
+    () => (_target: object, _key: string, descriptor: PropertyDescriptor) =>
+      descriptor,
+}));
+jest.mock('p-timeout', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('@nktkas/hyperliquid', () => ({}));
+jest.mock(
+  '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients',
+  () => ({
+    hyperLiquidApiClients: { infoClient: { userFillsByTime: jest.fn() } },
+  }),
+);
+
+const firstAccount = '0x0000000000000000000000000000000000000001';
+const secondAccount = '0x0000000000000000000000000000000000000002';
+beforeAll(() => globalJotaiStorageReadyHandler.resolveReady(true));
+
+beforeEach(async () => {
+  jest.resetAllMocks();
+  await perpsActiveAccountAtom.set({
+    accountAddress: firstAccount,
+    accountId: null,
+    indexedAccountId: null,
+    deriveType: 'default',
+  });
+});
+
+afterEach(() => jest.restoreAllMocks());
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -35,7 +75,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpsActiveAccountAtom: () => [{ accountAddress: mockAccountAddress }],
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms'),
   usePerpsCustomSettingsAtom: () => [{ showTradeMarks: true }],
   usePerpsTradesHistoryRefreshHookAtom: () => [{ refreshHook: 0 }],
 }));
@@ -48,6 +90,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => {
     EAppEventBusNames: {
       HyperliquidDataUpdate: 'HyperliquidDataUpdate',
       PerpsWebSocketRecovered: 'PerpsWebSocketRecovered',
+      MemoryPressureWarning: 'MemoryPressureWarning',
     },
   };
 });
@@ -135,7 +178,7 @@ it('relocalizes loaded and live fills immediately without reloading history', as
     appEventBus.emit(EAppEventBusNames.HyperliquidDataUpdate, {
       type: EPerpsSubscriptionCategory.ACCOUNT,
       subType: ESubscriptionType.USER_FILLS,
-      data: { user: mockAccountAddress, fills: [fills[3], ...liveFills] },
+      data: { user: firstAccount, fills: [fills[3], ...liveFills] },
     });
   });
   expect(result.current[0].props.marks).toHaveLength(11);
@@ -194,10 +237,293 @@ it('pauses a hidden chart and only restores fills from its account and contract'
   expect(labels()).toEqual(['B']);
   rerender(false);
   act(() => {
-    emitSell(mockAccountAddress);
+    emitSell(firstAccount);
   });
   expect(labels()).toEqual(['B']);
   loadHistory.mockResolvedValue([buy, sell]);
   await act(async () => rerender(true));
   expect(labels()).toEqual(['B', 'S']);
+});
+
+function MarksProvider({ children }: { children: ReactNode }) {
+  const messages: Record<string, string> = enMessages;
+  return (
+    <IntlProvider locale="en-US" messages={messages}>
+      <>{children}</>
+    </IntlProvider>
+  );
+}
+
+async function setupAccountHistory() {
+  const service = new ServiceHyperliquid({
+    backgroundApi: { simpleDb: { perp: { getPerpData: async () => ({}) } } },
+  });
+  service.backgroundApi.serviceHyperliquid = service;
+  const socket = new ServiceHyperliquidSubscription({
+    backgroundApi: service.backgroundApi,
+  });
+  const internals = socket as unknown as {
+    _client: { transport: { socket: { readyState: number } } };
+    _currentState: { currentUser: IHex | null };
+    _lastMessageAt: number | null;
+    _armNetworkTimeout: () => void;
+    _startPingLoop: () => void;
+    _watchSubscriptionAtoms: () => void;
+  };
+  jest.spyOn(internals, '_armNetworkTimeout').mockImplementation(() => {});
+  jest.spyOn(internals, '_startPingLoop').mockImplementation(() => {});
+  jest.spyOn(internals, '_watchSubscriptionAtoms').mockImplementation(() => {});
+  jest.spyOn(socket, 'updateSubscriptions').mockResolvedValue(undefined);
+  jest
+    .spyOn(backgroundApiProxy.serviceHyperliquid, 'loadTradesHistory')
+    .mockImplementation((address, options) =>
+      service.loadTradesHistory(address, options),
+    );
+  await service.resetTradesHistory();
+  const reconnect = async ({
+    connected = false,
+    muted = false,
+    initial = false,
+  } = {}) => {
+    const previousMessageAt = initial ? null : 1;
+    await perpsNetworkStatusAtom.set({
+      connected: initial ? undefined : connected,
+      lastMessageAt: previousMessageAt,
+    });
+    socket.subscriptionsHandlerDisabled = muted;
+    if (!initial) {
+      socket.socketCloseHandler({
+        target: { readyState: WebSocket.CLOSED },
+      } as unknown as WebSocketEventMap['close']);
+    }
+    internals._client = {
+      transport: { socket: { readyState: WebSocket.OPEN } },
+    };
+    internals._currentState.currentUser = (
+      await perpsActiveAccountAtom.get()
+    ).accountAddress;
+    internals._lastMessageAt = previousMessageAt;
+    await Promise.resolve(
+      socket.socketOpenHandler({
+        target: internals._client.transport.socket,
+      } as unknown as WebSocketEventMap['open']),
+    );
+  };
+  return {
+    reconnect,
+    service,
+    requestHistory: jest.spyOn(
+      hyperLiquidApiClients.infoClient,
+      'userFillsByTime',
+    ),
+  };
+}
+
+it.each([
+  { connected: false, muted: false },
+  { connected: true, muted: false },
+  { connected: true, muted: true },
+])(
+  'refreshes once when hidden split panels return (connected=$connected, muted=$muted)',
+  async ({ connected, muted }) => {
+    const buy = fill('Open Long', 'B', 1);
+    const sell = fill('Close Long', 'A', 2);
+    const ethBuy = { ...buy, coin: 'ETH', tid: 3 };
+    const ethSell = { ...sell, coin: 'ETH', tid: 4 };
+    const { reconnect, requestHistory, service } = await setupAccountHistory();
+    jest.spyOn(Date, 'now').mockReturnValue(1_800_000_010_000);
+    requestHistory.mockResolvedValue([buy, ethBuy]);
+    const { result, rerender } = renderHook(
+      ({ sol, eth }) => ({
+        sol: usePerpsNativeChartMarks(sol, { coin: 'SOL', mode: 'perp' }),
+        eth: usePerpsNativeChartMarks(eth, { coin: 'ETH', mode: 'perp' }),
+      }),
+      { initialProps: { sol: true, eth: false }, wrapper: MarksProvider },
+    );
+    await act(() => Promise.resolve());
+    expect(result.current.sol[0]?.props.marks.map(({ id }) => id)).toEqual([
+      'SOL:1:1800000001000',
+    ]);
+
+    requestHistory.mockClear();
+    rerender({ sol: false, eth: false });
+    await act(() => reconnect({ initial: true }));
+    await act(async () => rerender({ sol: true, eth: true }));
+    expect(requestHistory).not.toHaveBeenCalled();
+    rerender({ sol: false, eth: false });
+    await act(async () => rerender({ sol: true, eth: true }));
+    expect(requestHistory).not.toHaveBeenCalled();
+    rerender({ sol: false, eth: false });
+
+    const recovered = Promise.withResolvers<IFill[]>();
+    requestHistory.mockReturnValueOnce(recovered.promise);
+    await act(() => reconnect({ connected, muted }));
+    expect((await perpsNetworkStatusAtom.get()).connected).toBe(connected);
+    expect(requestHistory).not.toHaveBeenCalled();
+    await act(async () => rerender({ sol: true, eth: true }));
+    rerender({ sol: false, eth: false });
+    await act(async () => rerender({ sol: true, eth: true }));
+    await act(async () => recovered.resolve([buy, sell, ethBuy, ethSell]));
+    expect(result.current.sol[0]?.props.marks.map(({ id }) => id)).toEqual([
+      'SOL:1:1800000001000',
+      'SOL:2:1800000002000',
+    ]);
+    expect(result.current.eth[0]?.props.marks.map(({ id }) => id)).toEqual([
+      'ETH:3:1800000001000',
+      'ETH:4:1800000002000',
+    ]);
+    expect(requestHistory).toHaveBeenCalledTimes(1);
+    expect(requestHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ user: firstAccount }),
+    );
+
+    rerender({ sol: true, eth: false });
+    const nextSell = fill('Close Long', 'A', 5);
+    requestHistory.mockResolvedValue([buy, sell, nextSell, ethBuy, ethSell]);
+    await act(reconnect);
+    expect(result.current.sol[0]?.props.marks.at(-1)?.id).toBe(
+      'SOL:5:1800000005000',
+    );
+    await act(async () => rerender({ sol: true, eth: true }));
+    expect(requestHistory).toHaveBeenCalledTimes(2);
+
+    await service.resetTradesHistory();
+    await expect(
+      service.loadTradesHistory(firstAccount),
+    ).resolves.toContainEqual(nextSell);
+    expect(requestHistory).toHaveBeenCalledTimes(3);
+  },
+);
+
+it('keeps recovery scoped to the account that was hidden', async () => {
+  const buy = fill('Open Long', 'B', 1);
+  const otherBuy = fill('Open Long', 'B', 5);
+  const { reconnect, requestHistory } = await setupAccountHistory();
+  requestHistory.mockResolvedValueOnce([buy]);
+  const { result, rerender } = renderHook(
+    (active) => usePerpsNativeChartMarks(active),
+    { initialProps: true, wrapper: MarksProvider },
+  );
+  await act(() => Promise.resolve());
+  rerender(false);
+  await act(reconnect);
+
+  const oldAccountRecovery = Promise.withResolvers<IFill[]>();
+  requestHistory.mockReturnValueOnce(oldAccountRecovery.promise);
+  await act(async () => rerender(true));
+  requestHistory.mockClear();
+  requestHistory.mockResolvedValue([otherBuy]);
+  await act(async () =>
+    perpsActiveAccountAtom.set({
+      accountAddress: secondAccount,
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    }),
+  );
+  await act(async () => oldAccountRecovery.resolve([buy]));
+  expect(result.current[0]?.props.marks.map(({ id }) => id)).toEqual([
+    'SOL:5:1800000005000',
+  ]);
+  rerender(false);
+  await act(async () => rerender(true));
+  expect(requestHistory).toHaveBeenCalledTimes(1);
+  expect(requestHistory).toHaveBeenCalledWith(
+    expect.objectContaining({ user: secondAccount }),
+  );
+});
+
+it('retries a failed hidden recovery the next time the chart is shown', async () => {
+  const buy = fill('Open Long', 'B', 1);
+  const sell = fill('Close Long', 'A', 2);
+  const { reconnect, requestHistory } = await setupAccountHistory();
+  requestHistory.mockResolvedValueOnce([buy]);
+  const { result, rerender } = renderHook(
+    (active) => usePerpsNativeChartMarks(active),
+    { initialProps: true, wrapper: MarksProvider },
+  );
+  await act(() => Promise.resolve());
+  rerender(false);
+  await act(reconnect);
+  requestHistory
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([buy, sell]);
+  await act(async () => rerender(true));
+  expect(result.current[0]?.props.marks.map(({ label }) => label)).toEqual([
+    'B',
+  ]);
+  rerender(false);
+  await act(async () => rerender(true));
+  expect(result.current[0]?.props.marks.map(({ label }) => label)).toEqual([
+    'B',
+    'S',
+  ]);
+  expect(requestHistory).toHaveBeenCalledTimes(3);
+});
+
+it.each(['initial load', 'first recovery'])(
+  'preserves the latest recovery result when the %s settles last',
+  async (earlierRequest) => {
+    const buy = fill('Open Long', 'B', 1);
+    const sell = fill('Close Long', 'A', 2);
+    const nextSell = fill('Close Long', 'A', 3);
+    const { reconnect, requestHistory, service } = await setupAccountHistory();
+    const earlier = Promise.withResolvers<IFill[]>();
+    const later = Promise.withResolvers<IFill[]>();
+    const hasEarlierRecovery = earlierRequest === 'first recovery';
+    if (hasEarlierRecovery) requestHistory.mockResolvedValueOnce([buy]);
+    requestHistory
+      .mockReturnValueOnce(earlier.promise)
+      .mockReturnValueOnce(later.promise);
+    const { result } = renderHook(() => usePerpsNativeChartMarks(), {
+      wrapper: MarksProvider,
+    });
+    await act(() => Promise.resolve());
+    if (hasEarlierRecovery) await act(reconnect);
+    await act(reconnect);
+    const expectedCalls = hasEarlierRecovery ? 3 : 2;
+    expect(requestHistory).toHaveBeenCalledTimes(expectedCalls);
+
+    await act(async () => {
+      later.resolve([buy, sell, nextSell]);
+      if (hasEarlierRecovery) earlier.resolve([buy, sell]);
+    });
+    if (!hasEarlierRecovery) {
+      await act(async () => earlier.resolve([buy, sell]));
+    }
+    expect(result.current[0]?.props.marks.map(({ id }) => id)).toEqual([
+      'SOL:1:1800000001000',
+      'SOL:2:1800000002000',
+      'SOL:3:1800000003000',
+    ]);
+    await expect(service.loadTradesHistory(firstAccount)).resolves.toEqual([
+      nextSell,
+      sell,
+      buy,
+    ]);
+    expect(requestHistory).toHaveBeenCalledTimes(expectedCalls);
+  },
+);
+
+it('keeps both a recovered fill and an overlapping live fill in history', async () => {
+  const buy = fill('Open Long', 'B', 1);
+  const recovered = fill('Close Long', 'A', 2);
+  const live = fill('Close Long', 'A', 3);
+  const { reconnect, requestHistory, service } = await setupAccountHistory();
+  requestHistory.mockResolvedValueOnce([buy]);
+  renderHook(() => usePerpsNativeChartMarks(), { wrapper: MarksProvider });
+  await act(() => Promise.resolve());
+
+  const history = Promise.withResolvers<IFill[]>();
+  requestHistory.mockReturnValueOnce(history.promise);
+  await act(reconnect);
+  await act(async () => {
+    history.resolve([buy, recovered]);
+    await service.appendTradesHistory([live], firstAccount);
+  });
+  await expect(service.loadTradesHistory(firstAccount)).resolves.toEqual([
+    live,
+    recovered,
+    buy,
+  ]);
 });

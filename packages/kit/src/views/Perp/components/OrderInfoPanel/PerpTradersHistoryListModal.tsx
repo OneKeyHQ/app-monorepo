@@ -19,7 +19,6 @@ import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NotificationEnableAlert } from '@onekeyhq/kit/src/components/NotificationEnableAlert';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
-import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsNavigation } from '@onekeyhq/kit/src/views/Market/hooks/usePerpsNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -28,8 +27,8 @@ import {
   type IModalPerpParamList,
   type IPerpHistoryTab,
 } from '@onekeyhq/shared/src/routes/perp';
-import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { usePerpGoToTrade } from '../../hooks/usePerpGoToTrade';
 import {
   usePerpFundingHistoryViewAllUrl,
   usePerpTradesHistoryViewAllUrl,
@@ -134,31 +133,31 @@ function TabHeader({
   );
 }
 
+function returnToProTrade() {
+  void switchTabAsync(ETabRoutes.Perp);
+}
+
 export function PerpTradersHistoryListModal() {
   const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const { perpTabShowWeb } = usePerpTabConfig();
-  const actions = useHyperliquidActions();
-  const { navigateToPerps } = usePerpsNavigation();
-  const handleSwitchInstrument = useCallback(
-    (coin: string) => {
-      if (perpTabShowWeb) {
-        navigateToPerps(coin, { dismissOverlays: true });
-        return;
-      }
-      void switchTabAsync(ETabRoutes.Perp);
-      void actions.current.switchTradeInstrument({
-        mode: isSpotInstrument(coin) ? 'spot' : 'perp',
-        coin,
-      });
-    },
-    [actions, navigateToPerps, perpTabShowWeb],
-  );
   const navigation = useNavigation<IPageNavigationProp<IModalPerpParamList>>();
   const route =
     useRoute<
       RouteProp<IModalPerpParamList, EModalPerpRoutes.PerpTradersHistoryList>
     >();
+  const { goToTrade } = usePerpGoToTrade(
+    route.params?.sourceSimpleMarketCoin,
+    returnToProTrade,
+  );
+  const { navigateToPerps } = usePerpsNavigation();
+  const handleSwitchInstrument = useCallback(
+    (coin: string) => {
+      if (perpTabShowWeb) navigateToPerps(coin, { dismissOverlays: true });
+      else void goToTrade(coin);
+    },
+    [goToTrade, navigateToPerps, perpTabShowWeb],
+  );
   const initialTab = route.params?.initialTab ?? 'Trades';
   const { onViewAllUrl } = usePerpTradesHistoryViewAllUrl();
   const { onViewAllUrl: onViewAllTwapUrl } = usePerpTwapHistoryViewAllUrl();

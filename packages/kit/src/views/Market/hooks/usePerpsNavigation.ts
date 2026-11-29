@@ -10,6 +10,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { EModalMarketRoutes } from '../router/types';
 
@@ -21,67 +22,71 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const { gtMd } = useMedia();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
 
-  const navigateToPerps = useCallback(
-    (coin: string, options?: { dismissOverlays?: boolean }) => {
-      if (!coin.trim() || perpDisabled) return;
+  const navigateToPerpsAsync = useCallback(
+    async (
+      coin: string | undefined,
+      options?: { dismissOverlays?: boolean },
+    ) => {
+      if (perpDisabled || (coin !== undefined && !coin.trim())) return;
       const requestId = generateUUID();
       latestPerpsNavigationRequestId = requestId;
       const entryRoute = rootNavigationRef.current?.getCurrentRoute();
-      const entryState =
-        entryRoute?.name === EModalMarketRoutes.MobileTokenSelector
-          ? rootNavigationRef.current?.getRootState()
-          : undefined;
+      const closingSelector =
+        !options?.dismissOverlays &&
+        entryRoute?.name === EModalMarketRoutes.MobileTokenSelector;
+      const entryState = closingSelector
+        ? rootNavigationRef.current?.getRootState()
+        : undefined;
       const routeBelowSelector = entryState?.routes[entryState.index - 1];
       const entryRouteKey = routeBelowSelector?.state
         ? findFocusedRoute(routeBelowSelector.state)?.key
         : (routeBelowSelector?.key ?? entryRoute?.key);
-      if (
-        entryRoute?.name === EModalMarketRoutes.MobileTokenSelector &&
-        entryRouteKey === entryRoute.key
-      )
-        return;
+      if (closingSelector && entryRouteKey === entryRoute.key) return;
       const isCurrentRequest = () =>
         latestPerpsNavigationRequestId === requestId;
       const isCurrentNavigation = () =>
         isCurrentRequest() &&
         (!entryRouteKey ||
           rootNavigationRef.current?.getCurrentRoute()?.key === entryRouteKey);
-      setTimeout(async () => {
-        try {
-          const { navigateToPerps: navigate } =
-            await import('../utils/navigateToPerps');
-          await navigate({
-            coin,
-            dismissOverlays: options?.dismissOverlays,
-            requestId,
-            entryRouteKey,
-            closingSelectorKey:
-              entryRoute?.name === EModalMarketRoutes.MobileTokenSelector
-                ? entryRoute.key
-                : undefined,
-            isCurrentRequest,
-            isCurrentNavigation,
-            navigation,
-            source,
-            perpTabShowWeb,
-            gtMd,
-            intl,
-          });
-        } catch (error) {
-          if (!isCurrentNavigation()) return;
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.global_unknown_error_retry_message,
-            }),
-          });
-          defaultLogger.app.error.log(
-            `Failed to load Perps navigation: ${String(error)}`,
-          );
-        }
-      }, 80);
+      await timerUtils.wait(80);
+      try {
+        const { navigateToPerps: navigate } =
+          await import('../utils/navigateToPerps');
+        return await navigate({
+          coin,
+          dismissOverlays: options?.dismissOverlays,
+          requestId,
+          entryRouteKey,
+          closingSelectorKey: closingSelector ? entryRoute.key : undefined,
+          isCurrentRequest,
+          isCurrentNavigation,
+          navigation,
+          source,
+          perpTabShowWeb,
+          gtMd,
+          intl,
+        });
+      } catch (error) {
+        if (!isCurrentNavigation()) return;
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.global_unknown_error_retry_message,
+          }),
+        });
+        defaultLogger.app.error.log(
+          `Failed to load Perps navigation: ${String(error)}`,
+        );
+      }
     },
     [intl, navigation, source, perpDisabled, perpTabShowWeb, gtMd],
   );
 
-  return { navigateToPerps };
+  const navigateToPerps = useCallback(
+    (coin: string, options?: { dismissOverlays?: boolean }) => {
+      void navigateToPerpsAsync(coin, options);
+    },
+    [navigateToPerpsAsync],
+  );
+
+  return { navigateToPerps, navigateToPerpsAsync };
 }

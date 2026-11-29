@@ -18,10 +18,7 @@ import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/const
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  normalizePerpsAccountAddress,
-  resolveBboOrderPrice,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
+import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
   type IServerTimeBounds,
   getLocalMonotonicTimeMs,
@@ -32,67 +29,17 @@ import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/typ
 import { useEnsureTradingEnabled } from '../../../hooks/useEnableTradingWithDepositFallback';
 import { getCurrentPerpsMarketDataFreshness } from '../../../hooks/usePerpsMarketDataFreshness';
 import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
-import { isPerpsL2BookInteractive } from '../../../utils/l2BookFreshness';
+import { showChaseOrderConfirmDialog } from '../ChaseOrderConfirmModal';
 import {
   type IChaseOrderQuote,
+  canChasePerpsOrder,
+  getChaseQueuePrice,
   resolveLiveChaseOrderQuote,
-  showChaseOrderConfirmDialog,
-} from '../ChaseOrderConfirmModal';
-import { canChasePerpsOrder } from '../utils';
+} from '../utils';
 
 import { useChasingOrderTask } from './useChasingOrderTask';
 
 import type { IntlShape } from 'react-intl';
-
-function getDeliveryElapsedBounds({
-  sampledAt,
-  requestedAt,
-  receivedAt,
-  workerTiming,
-}: {
-  sampledAt: number | undefined;
-  requestedAt: number;
-  receivedAt: number;
-  workerTiming: IPerpsL2BookWorkerTiming | undefined;
-}) {
-  if (receivedAt < requestedAt) {
-    return undefined;
-  }
-
-  if (platformEnv.isExtension) {
-    if (!workerTiming) {
-      return undefined;
-    }
-    // The worker's processing is nested within this RPC. Durations from this
-    // reply bound delivery without treating separate worker and UI origins alike.
-    const { beforeSampleMs, afterSampleMs } = workerTiming;
-    const longestElapsed = receivedAt - requestedAt - beforeSampleMs;
-    if (
-      !Number.isFinite(beforeSampleMs) ||
-      !Number.isFinite(afterSampleMs) ||
-      beforeSampleMs < 0 ||
-      afterSampleMs < 0 ||
-      longestElapsed < afterSampleMs - 1
-    ) {
-      return undefined;
-    }
-    return {
-      min: afterSampleMs,
-      max: Math.max(afterSampleMs, longestElapsed),
-    };
-  }
-
-  if (
-    sampledAt === undefined ||
-    !Number.isFinite(sampledAt) ||
-    sampledAt < requestedAt - 1 ||
-    sampledAt > receivedAt + 1
-  ) {
-    return undefined;
-  }
-  const elapsed = receivedAt - sampledAt;
-  return { min: elapsed, max: elapsed };
-}
 
 function getRestChaseQuoteAgeAtReceipt({
   bookTime,
@@ -109,7 +56,7 @@ function getRestChaseQuoteAgeAtReceipt({
   receivedAt: number;
   receivedAtWallTime: number;
 }): number | undefined {
-  if (!clock) {
+  if (!clock || receivedAt < requestedAt) {
     return undefined;
   }
 
@@ -128,30 +75,49 @@ function getRestChaseQuoteAgeAtReceipt({
 
   // Compare both clocks over the same segment. Time before the sample is
   // outside the quote window and cannot cancel a discontinuity after it.
-  const elapsedBounds = getDeliveryElapsedBounds({
-    sampledAt: localMonotonicTimeMs,
-    requestedAt,
-    receivedAt,
-    workerTiming,
-  });
+  let minDelivery: number;
+  let maxDelivery: number;
+  if (platformEnv.isExtension) {
+    if (!workerTiming) return undefined;
+    // Worker and UI origins can change independently. Only durations within
+    // this reply constrain how much of the UI round trip followed the sample.
+    const { beforeSampleMs, afterSampleMs } = workerTiming;
+    const remaining = receivedAt - requestedAt - beforeSampleMs;
+    if (
+      !Number.isFinite(beforeSampleMs) ||
+      !Number.isFinite(afterSampleMs) ||
+      beforeSampleMs < 0 ||
+      afterSampleMs < 0 ||
+      remaining < afterSampleMs - 1
+    )
+      return undefined;
+    minDelivery = afterSampleMs;
+    maxDelivery = Math.max(afterSampleMs, remaining);
+  } else {
+    if (
+      localMonotonicTimeMs === undefined ||
+      !Number.isFinite(localMonotonicTimeMs) ||
+      localMonotonicTimeMs < requestedAt - 1 ||
+      localMonotonicTimeMs > receivedAt + 1
+    )
+      return undefined;
+    minDelivery = receivedAt - localMonotonicTimeMs;
+    maxDelivery = minDelivery;
+  }
   const wallElapsed = receivedAtWallTime - localTimeMs;
   if (
-    !elapsedBounds ||
-    !(
-      wallElapsed >= elapsedBounds.min - 1000 &&
-      wallElapsed <= elapsedBounds.max + 1000
-    )
+    !(wallElapsed >= minDelivery - 1000 && wallElapsed <= maxDelivery + 1000)
   ) {
     return undefined;
   }
   // Round outwards to allow for millisecond clock precision at either end.
   const longestElapsed = Math.max(
     0,
-    Math.ceil(Math.max(elapsedBounds.max, wallElapsed) + 1),
+    Math.ceil(Math.max(maxDelivery, wallElapsed) + 1),
   );
   const shortestElapsed = Math.max(
     0,
-    Math.floor(Math.min(elapsedBounds.min, wallElapsed) - 1),
+    Math.floor(Math.min(minDelivery, wallElapsed) - 1),
   );
   const latestAtReceipt = latestMs + longestElapsed;
   const oldestAge = latestAtReceipt - bookTime;
@@ -168,25 +134,17 @@ function getRestChaseQuoteAgeAtReceipt({
 }
 
 function isChaseOrderQuoteFresh(quote: IChaseOrderQuote) {
-  if (quote.source === 'rest') {
-    const now = getLocalMonotonicTimeMs();
-    if (now === undefined) {
-      return false;
-    }
-    const elapsedMs = Math.max(
-      now - quote.receivedAt,
-      Date.now() - quote.receivedAtWallTime,
-    );
-    return (
-      elapsedMs >= 0 &&
-      quote.ageAtReceiptMs + elapsedMs <= PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS
-    );
-  }
+  const wallElapsed = Date.now() - quote.receivedAtWallTime;
+  const monotonicElapsed =
+    quote.receivedAtMonotonic === undefined
+      ? wallElapsed
+      : (getLocalMonotonicTimeMs() ?? NaN) - quote.receivedAtMonotonic;
+  // Sleep can pause the monotonic clock; a wall-clock rollback cannot renew a quote.
+  const elapsed = Math.max(wallElapsed, monotonicElapsed);
   return (
-    isPerpsL2BookInteractive({
-      bookTime: quote.time,
-      bookReceivedAt: quote.localReceivedAt,
-    }) && getCurrentPerpsMarketDataFreshness().isReady
+    elapsed >= 0 &&
+    quote.ageAtReceiptMs + elapsed <= PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS &&
+    (quote.source === 'rest' || getCurrentPerpsMarketDataFreshness().isReady)
   );
 }
 
@@ -208,34 +166,25 @@ export function useOpenOrderActions(
   const actions = useHyperliquidActions();
   const getBbo = useGetBboForOrderPrice();
   const ensureTradingEnabled = useEnsureTradingEnabled();
-  const { chasingOrderIds, isChasingOrder, runChasingOrderTask } =
-    useChasingOrderTask();
-  const activeAccountAddressRef = useRef(currentUser?.accountAddress);
-  const scopedAccountAddressRef = useRef(accountScopedAddress);
-  activeAccountAddressRef.current = currentUser?.accountAddress;
-  scopedAccountAddressRef.current = accountScopedAddress;
+  const { chasingOrderIds, runChasingOrderTask } = useChasingOrderTask();
   const canMutateScopedOrders = isPerpsAccountAddressMatched({
     activeAccountAddress: currentUser?.accountAddress,
     dataAccountAddress: accountScopedAddress,
   });
+  const expectedAddress = normalizePerpsAccountAddress(accountScopedAddress);
+  const activeAddress = canMutateScopedOrders ? expectedAddress : undefined;
+  const activeAddressRef = useRef(activeAddress);
+  activeAddressRef.current = activeAddress;
   const assertCurrentAccount = useCallback(() => {
-    if (
-      !isPerpsAccountAddressMatched({
-        activeAccountAddress: activeAccountAddressRef.current,
-        dataAccountAddress: accountScopedAddress,
-      }) ||
-      !isPerpsAccountAddressMatched({
-        activeAccountAddress: scopedAccountAddressRef.current,
-        dataAccountAddress: accountScopedAddress,
-      })
-    ) {
+    if (!expectedAddress || activeAddressRef.current !== expectedAddress) {
       throw new OneKeyLocalError(
         intl.formatMessage({
           id: ETranslations.active_trading_account_changed__msg,
         }),
       );
     }
-  }, [accountScopedAddress, intl]);
+    return expectedAddress;
+  }, [expectedAddress, intl]);
 
   const handleCancelOrder = useCallback(
     async (order: IPerpsFrontendOrder) => {
@@ -337,30 +286,18 @@ export function useOpenOrderActions(
   const resolveChaseTargetQuote = useCallback(
     async (
       order: IPerpsFrontendOrder,
-      previousQuote?: IChaseOrderQuote,
-    ): Promise<{ quote: IChaseOrderQuote; szDecimals: number }> => {
-      const symbolMeta =
-        await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
-          coin: order.coin,
-        });
-      const szDecimals = symbolMeta?.universe?.szDecimals;
-      if (!symbolMeta || symbolMeta.isSpot || szDecimals === undefined) {
-        throw new OneKeyLocalError(
-          intl.formatMessage({
-            id: ETranslations.perp_token_info_not_found__msg,
-          }),
-        );
-      }
-
+      szDecimals: number,
+      after?: number,
+    ): Promise<IChaseOrderQuote> => {
       if (getCurrentPerpsMarketDataFreshness().isReady) {
         const quote = resolveLiveChaseOrderQuote({
           bbo: getBbo(),
           order,
           szDecimals,
-          minBboTime: previousQuote?.time,
+          minBboTime: after,
         });
-        if (quote && (!previousQuote || quote.time > previousQuote.time)) {
-          return { quote, szDecimals };
+        if (quote && (after === undefined || quote.time > after)) {
+          return quote;
         }
       }
 
@@ -384,210 +321,129 @@ export function useOpenOrderActions(
               receivedAtWallTime,
             })
           : undefined;
-      const bid = book?.levels[0]?.[0]?.px;
-      const ask = book?.levels[1]?.[0]?.px;
-      const nextPrice =
-        bid && ask
-          ? resolveBboOrderPrice({
-              bid,
-              ask,
-              side: order.side === 'B' ? 'long' : 'short',
-              type: 'queue',
-              offsetTicks: 0,
-              szDecimals,
-            })
-          : null;
+      const price = getChaseQueuePrice(
+        order,
+        szDecimals,
+        book?.levels[0]?.[0]?.px,
+        book?.levels[1]?.[0]?.px,
+      );
       if (
         !book ||
-        !nextPrice ||
+        book.coin !== order.coin ||
+        !price ||
         receivedAt === undefined ||
         ageAtReceiptMs === undefined ||
-        (previousQuote && book.time <= previousQuote.time)
+        (after !== undefined && book.time <= after)
       ) {
         throw getChasePriceUnavailableError(intl);
       }
-
       return {
-        quote: {
-          price: nextPrice.toFixed(),
-          time: book.time,
-          source: 'rest',
-          receivedAt,
-          receivedAtWallTime,
-          ageAtReceiptMs,
-        },
-        szDecimals,
+        price,
+        time: book.time,
+        source: 'rest',
+        ageAtReceiptMs,
+        receivedAtWallTime,
+        receivedAtMonotonic: receivedAt,
       };
     },
     [getBbo, intl],
   );
 
-  const handleChaseOrder = useCallback(
-    async (
-      order: IPerpsFrontendOrder,
-      confirmation?: {
-        quote: IChaseOrderQuote;
-        updateQuote: (quote: IChaseOrderQuote) => void;
-      },
-    ) => {
-      if (
-        !canMutateScopedOrders ||
-        !canChasePerpsOrder(order) ||
-        isChasingOrder(order.oid)
-      ) {
-        return false;
-      }
+  const handleChaseOrderPress = useCallback(
+    async (order: IPerpsFrontendOrder) => {
+      if (!canMutateScopedOrders || !canChasePerpsOrder(order)) return;
 
-      const requestAccountAddress = normalizePerpsAccountAddress(
-        currentUser?.accountAddress,
-      );
-      const requestScopedAddress =
-        normalizePerpsAccountAddress(accountScopedAddress);
-      if (
-        !requestAccountAddress ||
-        requestAccountAddress !== requestScopedAddress
-      ) {
-        return false;
-      }
-
-      let keepConfirmOpen = false;
-      const started = await runChasingOrderTask(order.oid, async () => {
-        try {
-          assertCurrentAccount();
-          const quote =
-            confirmation?.quote ?? (await resolveChaseTargetQuote(order)).quote;
-          const needsRefresh = !isChaseOrderQuoteFresh(quote);
-          if (!needsRefresh) {
+      // Opening, bypass and confirmation share one single-flight guard per order.
+      const runTask = (task: () => Promise<void>) =>
+        runChasingOrderTask(order.oid, async () => {
+          try {
             assertCurrentAccount();
-            await ensureTradingEnabled();
-            assertCurrentAccount();
+            await task();
+          } catch (error) {
+            Toast.error({
+              title:
+                error instanceof Error
+                  ? error.message
+                  : intl.formatMessage({
+                      id: ETranslations.perp_toast_modifying_order,
+                    }),
+            });
           }
+        });
 
-          if (needsRefresh || !isChaseOrderQuoteFresh(quote)) {
-            if (!confirmation) {
-              throw getChasePriceUnavailableError(intl);
-            }
-            keepConfirmOpen = true;
-            const refreshed = await resolveChaseTargetQuote(order, quote);
-            assertCurrentAccount();
-            confirmation.updateQuote(refreshed.quote);
-            return;
-          }
+      await runTask(async () => {
+        const { coin, oid } = order;
+        const meta = await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
+          coin,
+        });
+        const szDecimals = meta?.universe?.szDecimals;
+        if (!meta || meta.isSpot || szDecimals === undefined) {
+          throw new OneKeyLocalError(
+            intl.formatMessage({
+              id: ETranslations.perp_token_info_not_found__msg,
+            }),
+          );
+        }
+        const resolveQuote = (after?: number) =>
+          resolveChaseTargetQuote(order, szDecimals, after);
+        const quote = await resolveQuote();
+        assertCurrentAccount();
 
+        const submitIfFresh = async (
+          target: IChaseOrderQuote,
+          isOpen?: () => boolean,
+        ) => {
+          if (!isChaseOrderQuoteFresh(target)) return false;
+          await ensureTradingEnabled();
+          const expectedAccountAddress = assertCurrentAccount();
+          if (isOpen && !isOpen()) return true;
+          if (!isChaseOrderQuoteFresh(target)) return false;
           await actions.current
             .chaseOrder({
               tradingUiMode,
-              coin: order.coin,
-              oid: order.oid,
-              newPrice: quote.price,
-              expectedAccountAddress: requestAccountAddress,
+              coin,
+              oid,
+              newPrice: target.price,
+              expectedAccountAddress,
             })
             .catch(() => undefined);
-        } catch (error) {
-          Toast.error({
-            title:
-              error instanceof Error
-                ? error.message
-                : intl.formatMessage({
-                    id: ETranslations.perp_toast_modifying_order,
-                  }),
-          });
+          return true;
+        };
+
+        if (perpsCustomSettings.skipOrderConfirm) {
+          if (!(await submitIfFresh(quote)))
+            throw getChasePriceUnavailableError(intl);
+          return;
         }
+        showChaseOrderConfirmDialog({
+          order,
+          targetQuote: quote,
+          szDecimals,
+          intl,
+          onConfirm: async (rendered, updateQuote, isOpen) => {
+            let expired = false;
+            const started = await runTask(async () => {
+              if (await submitIfFresh(rendered, isOpen)) return;
+              expired = true;
+              const replacement = await resolveQuote(rendered.time);
+              assertCurrentAccount();
+              updateQuote(replacement);
+            });
+            return started && !expired;
+          },
+        });
       });
-      return started && !keepConfirmOpen;
     },
     [
-      tradingUiMode,
-      accountScopedAddress,
       actions,
       assertCurrentAccount,
       canMutateScopedOrders,
-      currentUser?.accountAddress,
       ensureTradingEnabled,
       intl,
-      isChasingOrder,
-      resolveChaseTargetQuote,
-      runChasingOrderTask,
-    ],
-  );
-
-  const handleChaseOrderPress = useCallback(
-    async (order: IPerpsFrontendOrder) => {
-      if (perpsCustomSettings.skipOrderConfirm) {
-        await handleChaseOrder(order);
-        return;
-      }
-
-      if (
-        !canMutateScopedOrders ||
-        !canChasePerpsOrder(order) ||
-        isChasingOrder(order.oid)
-      ) {
-        return;
-      }
-
-      const requestAccountAddress = normalizePerpsAccountAddress(
-        currentUser?.accountAddress,
-      );
-      const requestScopedAddress =
-        normalizePerpsAccountAddress(accountScopedAddress);
-      if (
-        !requestAccountAddress ||
-        requestAccountAddress !== requestScopedAddress
-      ) {
-        return;
-      }
-
-      await runChasingOrderTask(order.oid, async () => {
-        try {
-          const { quote, szDecimals } = await resolveChaseTargetQuote(order);
-          const latestAccountAddress = normalizePerpsAccountAddress(
-            activeAccountAddressRef.current,
-          );
-          const latestScopedAddress = normalizePerpsAccountAddress(
-            scopedAccountAddressRef.current,
-          );
-          if (
-            latestAccountAddress !== requestAccountAddress ||
-            latestScopedAddress !== requestScopedAddress ||
-            latestAccountAddress !== latestScopedAddress
-          ) {
-            throw new OneKeyLocalError(
-              intl.formatMessage({
-                id: ETranslations.active_trading_account_changed__msg,
-              }),
-            );
-          }
-          showChaseOrderConfirmDialog({
-            order,
-            targetQuote: quote,
-            szDecimals,
-            intl,
-            onConfirm: (renderedQuote, updateQuote) =>
-              handleChaseOrder(order, { quote: renderedQuote, updateQuote }),
-          });
-        } catch (error) {
-          Toast.error({
-            title:
-              error instanceof Error
-                ? error.message
-                : intl.formatMessage({
-                    id: ETranslations.perp_toast_modifying_order,
-                  }),
-          });
-        }
-      });
-    },
-    [
-      accountScopedAddress,
-      canMutateScopedOrders,
-      currentUser?.accountAddress,
-      handleChaseOrder,
-      intl,
-      isChasingOrder,
       perpsCustomSettings.skipOrderConfirm,
       resolveChaseTargetQuote,
       runChasingOrderTask,
+      tradingUiMode,
     ],
   );
 

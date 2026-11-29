@@ -125,7 +125,7 @@ export function usePerpsNativeChartMarks(
           // Keep same-account marks; refresh and network recovery can retry history.
         });
     };
-    const onRecovery = () => loadHistory(true);
+    const onRecovery = () => loadHistory(false);
     appEventBus.on(EAppEventBusNames.PerpsWebSocketRecovered, onRecovery);
     loadHistory(
       previousRefresh.accountAddress === accountAddress &&

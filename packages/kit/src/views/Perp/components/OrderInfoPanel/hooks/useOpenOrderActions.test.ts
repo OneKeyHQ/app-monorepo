@@ -28,6 +28,7 @@ const dialogInstance = {
 };
 const mockFetchBook = jest.fn<
   Promise<{
+    coin?: string;
     levels: { px: string }[][];
     time: number;
     serverTimeBounds?: IServerTimeBounds;
@@ -72,7 +73,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchL2BookByCoin: (params: {
         coin: string;
         includeServerTime?: boolean;
-      }) => mockFetchBook(params),
+      }) =>
+        mockFetchBook(params).then((book) => ({ coin: params.coin, ...book })),
     },
   },
 }));
@@ -306,6 +308,52 @@ describe.each(['simple', 'pro'] as const)('%s Chase', (tradingUiMode) => {
       expect(mockFetchBook).not.toHaveBeenCalled();
     },
   );
+});
+
+it('rejects a REST book for another coin before trading setup', async () => {
+  mockFetchBook.mockResolvedValueOnce({
+    coin: 'ETH',
+    levels: [[{ px: '200' }], [{ px: '201' }]],
+    time: Date.now(),
+    serverTimeBounds: clockBounds(),
+  });
+  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
+  await act(async () => result.current.handleChaseOrderPress(order));
+  expect(mockEnsure).not.toHaveBeenCalled();
+  expect(mockChase).not.toHaveBeenCalled();
+  expect(Toast.error).toHaveBeenCalledWith({
+    title: 'current_best_price_unavailable__msg',
+  });
+});
+
+it('does not submit when dismissal starts during trading setup, even before the dialog unmounts', async () => {
+  mockSkipOrderConfirm = false;
+  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
+  await act(async () => result.current.handleChaseOrderPress(order));
+  const [{ renderContent, onConfirm, onCloseStart }] = jest.mocked(Dialog.show)
+    .mock.calls[0];
+  render(renderContent);
+  mockEnsure.mockImplementationOnce(async () => onCloseStart?.());
+  await act(async () => onConfirm?.(dialogInstance));
+  expect(mockEnsure).toHaveBeenCalledTimes(1);
+  expect(mockChase).not.toHaveBeenCalled();
+});
+
+it('does not renew a displayed WS quote when the wall clock rolls back', async () => {
+  jest.useFakeTimers();
+  mockSkipOrderConfirm = false;
+  mockConnected = true;
+  setBbo('100', '101');
+  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
+  await act(async () => result.current.handleChaseOrderPress(order));
+  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
+  render(renderContent);
+  jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+  jest.setSystemTime(Date.now() - 31_000);
+  await act(async () => onConfirm?.(dialogInstance));
+  expect(mockEnsure).not.toHaveBeenCalled();
+  expect(mockChase).not.toHaveBeenCalled();
+  expect(dialogInstance.preventClose).toHaveBeenCalled();
 });
 
 it('uses REST for bypass when the connected BBO has expired', async () => {

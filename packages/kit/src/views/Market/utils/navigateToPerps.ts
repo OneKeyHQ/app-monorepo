@@ -2,8 +2,7 @@ import { Semaphore } from 'async-mutex';
 
 import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
 import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { isPerpsSimpleModeAvailable } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
-import { perpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import { WEBVIEW_PERP_TRADE_INITIAL_WAIT_MS } from '@onekeyhq/shared/src/consts/perp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -89,7 +88,7 @@ export async function navigateToPerps({
   gtMd,
   intl,
 }: {
-  coin: string;
+  coin: string | undefined;
   dismissOverlays?: boolean;
   requestId: string;
   entryRouteKey?: string;
@@ -110,8 +109,16 @@ export async function navigateToPerps({
     });
     if (!ready) return;
   }
-  await perpsNavigationMutex.runExclusive(async () => {
+  return perpsNavigationMutex.runExclusive(async () => {
     if (!isCurrentNavigation()) return;
+    const targetTab = perpTabShowWeb
+      ? ETabRoutes.WebviewPerpTrade
+      : ETabRoutes.Perp;
+    if (!coin) {
+      setPerpPageEnterSource(source ?? EPerpPageEnterSource.MarketList);
+      await switchTabAsync(targetTab, { shouldContinue: isCurrentRequest });
+      return isCurrentRequest();
+    }
     // Prepare the target before mounting the tab. Web Perps requires this
     // target; native Perps can fall back to changing the active asset below.
     let proxy:
@@ -172,9 +179,6 @@ export async function navigateToPerps({
       await clearPreparedTarget();
       return;
     }
-    const targetTab = perpTabShowWeb
-      ? ETabRoutes.WebviewPerpTrade
-      : ETabRoutes.Perp;
     const webTradeParams: NavigatorScreenParams<IWebviewPerpTradeParamList> = {
       screen: ETabRoutes.WebviewPerpTrade,
       params: {
@@ -214,7 +218,7 @@ export async function navigateToPerps({
           throw new OneKeyLocalError('Web Perps target was not committed');
         }
         navigationCommitted = true;
-        return;
+        return true;
       }
       if (dismissOverlays) {
         await switchTabAsync(targetTab, {
@@ -273,17 +277,23 @@ export async function navigateToPerps({
           coin,
         });
         if (!isCurrentTarget()) return;
-        if (isPerpsSimpleModeAvailable(gtMd)) {
-          await perpsCustomSettingsAtom.ready();
-          const settings = await perpsCustomSettingsAtom.get();
+        if (await isPerpsSimpleModeEnabled(gtMd)) {
           if (!isCurrentTarget() || !isInstrumentCurrent()) return;
-          if (settings.mobileTradingMode === 'simple') {
-            navigation.pushModal(EModalRoutes.PerpModal, {
-              screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-              params: { coin },
+          const details = {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin },
+          } as const;
+          if (dismissOverlays) {
+            // Search and notification overlays have already left the stack.
+            rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
+              screen: EModalRoutes.PerpModal,
+              params: details,
             });
+          } else {
+            navigation.pushModal(EModalRoutes.PerpModal, details);
           }
         }
+        return true;
       } catch (error) {
         console.error('Failed to change active asset:', error);
       }

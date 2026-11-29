@@ -225,6 +225,24 @@ it('routes historical spot trades to professional mode', async () => {
   expect(mockNavigation.replace).not.toHaveBeenCalled();
 });
 
+it.each(['simple', 'pro'])(
+  'returns a spot slice from nested history to the Pro tab (preference %s)',
+  async (mode) => {
+    mockSettings.mobileTradingMode = mode;
+    const returnToPerps = jest.fn();
+    const { result } = renderHook(() =>
+      usePerpGoToTrade(undefined, returnToPerps),
+    );
+    await act(async () => result.current.goToTrade('@107'));
+    expect(mockActions.switchTradeInstrument).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'spot', coin: '@107' }),
+    );
+    expect(returnToPerps).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.popStack).not.toHaveBeenCalled();
+    expect(mockNavigation.replace).not.toHaveBeenCalled();
+  },
+);
+
 it('opens the selector for a simple portfolio entry without a specified contract', async () => {
   const { result } = renderHook(usePerpGoToTrade);
   await act(async () => {

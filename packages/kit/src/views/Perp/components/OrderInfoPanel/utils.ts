@@ -1,9 +1,6 @@
 import BigNumber from 'bignumber.js';
 
-import {
-  type IPerpsBboWithLocalReceivedAt,
-  getPerpsMarketDataLocalReceivedAt,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
+import type { IPerpsBboWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -17,6 +14,7 @@ import {
   parseDexCoin,
   resolveBboOrderPrice,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { getLocalMonotonicTimeMs } from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type {
   IPerpsFrontendOrder,
   ITwapState,
@@ -432,7 +430,33 @@ export function canChasePerpsOrder(order: IPerpsFrontendOrder): boolean {
   );
 }
 
-export function resolveLiveChaseOrderPrice({
+export type IChaseOrderQuote = {
+  price: string;
+  time: number;
+  source: 'live' | 'rest';
+  ageAtReceiptMs: number;
+  receivedAtWallTime: number;
+  receivedAtMonotonic?: number;
+};
+
+export function getChaseQueuePrice(
+  order: IPerpsFrontendOrder,
+  szDecimals: number,
+  bid?: string,
+  ask?: string,
+) {
+  if (!bid || !ask) return undefined;
+  return resolveBboOrderPrice({
+    bid,
+    ask,
+    side: order.side === 'B' ? 'long' : 'short',
+    type: 'queue',
+    offsetTicks: 0,
+    szDecimals,
+  })?.toFixed();
+}
+
+export function resolveLiveChaseOrderQuote({
   bbo,
   order,
   szDecimals,
@@ -442,27 +466,35 @@ export function resolveLiveChaseOrderPrice({
   order: IPerpsFrontendOrder;
   szDecimals: number;
   minBboTime?: number;
-}) {
+}): IChaseOrderQuote | undefined {
+  const now = Date.now();
   if (
     bbo?.coin !== order.coin ||
     (minBboTime !== undefined && bbo.time < minBboTime) ||
-    !bbo.bbo[0] ||
-    !bbo.bbo[1] ||
+    (bbo.localReceivedAt !== undefined && bbo.localReceivedAt > now) ||
     !isPerpsBboInteractive({
       bboTime: bbo.time,
-      bboReceivedAt: getPerpsMarketDataLocalReceivedAt(bbo),
+      bboReceivedAt: bbo.localReceivedAt,
+      now,
     })
-  ) {
+  )
     return undefined;
-  }
-  return resolveBboOrderPrice({
-    bid: bbo.bbo[0].px,
-    ask: bbo.bbo[1].px,
-    side: order.side === 'B' ? 'long' : 'short',
-    type: 'queue',
-    offsetTicks: 0,
+
+  const price = getChaseQueuePrice(
+    order,
     szDecimals,
-  })?.toFixed();
+    bbo.bbo[0]?.px,
+    bbo.bbo[1]?.px,
+  );
+  if (!price) return undefined;
+  return {
+    price,
+    time: bbo.time,
+    source: 'live',
+    ageAtReceiptMs: Math.max(0, now - (bbo.localReceivedAt ?? bbo.time)),
+    receivedAtWallTime: now,
+    receivedAtMonotonic: getLocalMonotonicTimeMs(),
+  };
 }
 
 export function formatSpotHoldingPnlText(

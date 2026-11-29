@@ -171,6 +171,7 @@ import {
   spotTokenFavoritesPersistAtom,
   tradingModeAtom,
 } from '../../states/jotai/atoms';
+import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 import ServiceBase from '../ServiceBase';
 import { resolvePerpsDepositSelectedToken } from '../ServiceWebviewPerp/utils/depositTokenListUtils';
 
@@ -227,6 +228,7 @@ import type {
   IPerpsDepositNetworksAtom,
   IPerpsDepositToken,
   IPerpsDepositTokensAtom,
+  IPerpsTradesHistoryDataAtom,
   ISpotBalanceItem,
   ITradingMode,
 } from '../../states/jotai/atoms';
@@ -255,6 +257,10 @@ export type IPerpsL2BookWorkerTiming = {
 
 type ILoadTradesHistoryOptions = {
   force?: boolean;
+};
+
+type ITradesHistoryRecovery = {
+  request?: Promise<IFill[]>;
 };
 
 type IChangeActiveAssetResult = {
@@ -1741,22 +1747,48 @@ export default class ServiceHyperliquid extends ServiceBase {
     );
   }
 
+  private readonly _tradesHistoryRecoveries = new Map<
+    string,
+    ITradesHistoryRecovery
+  >();
+
+  markTradesHistoryStale(accountAddress: IHex) {
+    this._tradesHistoryRecoveries.set(accountAddress.toLowerCase(), {});
+  }
+
   @backgroundMethod()
   async loadTradesHistory(
     accountAddress: IHex,
     options: ILoadTradesHistoryOptions = {},
   ): Promise<IFill[]> {
-    const normalizedAccountAddress = accountAddress.toLowerCase();
+    const recovery = this._tradesHistoryRecoveries.get(
+      accountAddress.toLowerCase(),
+    );
+    if (!recovery) {
+      return this._loadTradesHistory(accountAddress, options);
+    }
+    recovery.request ??= this._loadTradesHistory(
+      accountAddress,
+      options,
+      recovery,
+    ).finally(() => {
+      recovery.request = undefined;
+    });
+    return recovery.request;
+  }
+
+  private async _loadTradesHistory(
+    accountAddress: IHex,
+    options: ILoadTradesHistoryOptions,
+    recovery?: ITradesHistoryRecovery,
+  ): Promise<IFill[]> {
+    const normalizedAccountAddress = accountAddress.toLowerCase() as IHex;
     const current = await perpsTradesHistoryDataAtom.get();
     const isSameAccount =
       current.accountAddress?.toLowerCase() === normalizedAccountAddress;
 
-    if (!options.force && current.isLoaded && isSameAccount) {
+    if (!options.force && !recovery && current.isLoaded && isSameAccount) {
       return current.fills;
-    }
-
-    if (options.force) {
-      this._getUserFillsByTimeMemo.clear();
     }
 
     // Quantize to 10-second boundary so near-simultaneous callers
@@ -1767,7 +1799,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     const twoYearsAgo = now - historyDuration;
 
     const params = {
-      user: accountAddress,
+      user: normalizedAccountAddress,
       startTime: twoYearsAgo,
       endTime: now,
       aggregateByTime: true,
@@ -1775,43 +1807,57 @@ export default class ServiceHyperliquid extends ServiceBase {
       reversed: true,
     };
 
-    const fillsRaw = options.force
-      ? await this.getUserFillsByTime(params)
-      : await this._getUserFillsByTimeMemo(params);
+    if (options.force) {
+      this._getUserFillsByTimeMemo.clear();
+    } else if (recovery) {
+      void this._getUserFillsByTimeMemo.delete(params);
+    }
+    const fillsRaw =
+      options.force || recovery
+        ? await this.getUserFillsByTime(params)
+        : await this._getUserFillsByTimeMemo(params);
     const fills = filterSupportedTradeHistoryFills(fillsRaw);
 
-    const activeAccount = await perpsActiveAccountAtom.get();
-    if (
-      activeAccount?.accountAddress?.toLowerCase() !== normalizedAccountAddress
-    ) {
-      return this._sortAndDedupeFills(fills);
-    }
-
-    // Merge with the latest atom after the request returns so WS appends or
-    // concurrent refreshes that landed during the REST call are preserved.
-    const latestCurrent = await perpsTradesHistoryDataAtom.get();
-    const shouldMergeLatest =
-      latestCurrent.accountAddress?.toLowerCase() === normalizedAccountAddress;
-    const sorted = this._sortAndDedupeFills(
-      shouldMergeLatest ? [...latestCurrent.fills, ...fills] : fills,
+    let storedFills: IFill[] | undefined;
+    await perpsTradesHistoryDataAtom.set(
+      (latest: IPerpsTradesHistoryDataAtom) => {
+        const activeAccount: IPerpsActiveAccountAtom = jotaiDefaultStore.get(
+          perpsActiveAccountAtom.atom(),
+        );
+        // The active account or recovery can change during the request.
+        if (
+          activeAccount.accountAddress?.toLowerCase() !==
+            normalizedAccountAddress ||
+          this._tradesHistoryRecoveries.get(normalizedAccountAddress) !==
+            recovery
+        ) {
+          return latest;
+        }
+        const sameAccount =
+          latest.accountAddress?.toLowerCase() === normalizedAccountAddress;
+        // Keep WebSocket fills that arrived while the history request was running.
+        const sorted = this._sortAndDedupeFills(
+          sameAccount ? [...latest.fills, ...fills] : fills,
+        );
+        storedFills = sorted;
+        return {
+          fills: sorted,
+          isLoaded: true,
+          latestTime: sorted[0]?.time ?? 0,
+          accountAddress: normalizedAccountAddress,
+        };
+      },
     );
 
-    const latestActiveAccount = await perpsActiveAccountAtom.get();
     if (
-      latestActiveAccount?.accountAddress?.toLowerCase() !==
-      normalizedAccountAddress
+      recovery &&
+      storedFills &&
+      this._tradesHistoryRecoveries.get(normalizedAccountAddress) === recovery
     ) {
-      return sorted;
+      this._tradesHistoryRecoveries.delete(normalizedAccountAddress);
     }
 
-    await perpsTradesHistoryDataAtom.set({
-      fills: sorted,
-      isLoaded: true,
-      latestTime: sorted[0]?.time ?? 0,
-      accountAddress: normalizedAccountAddress,
-    });
-
-    return sorted;
+    return storedFills ?? this._sortAndDedupeFills(fills);
   }
 
   @backgroundMethod()
@@ -1819,43 +1865,49 @@ export default class ServiceHyperliquid extends ServiceBase {
     newFills: IFill[],
     userAddress?: string,
   ): Promise<void> {
-    const current = await perpsTradesHistoryDataAtom.get();
-    if (!current.isLoaded || newFills.length === 0) {
-      return;
-    }
+    if (!newFills.length) return;
 
-    if (
-      userAddress &&
-      current.accountAddress &&
-      userAddress.toLowerCase() !== current.accountAddress.toLowerCase()
-    ) {
-      return;
-    }
+    await perpsTradesHistoryDataAtom.set(
+      (current: IPerpsTradesHistoryDataAtom) => {
+        if (
+          !current.isLoaded ||
+          (userAddress &&
+            current.accountAddress &&
+            userAddress.toLowerCase() !== current.accountAddress.toLowerCase())
+        ) {
+          return current;
+        }
 
-    const currentFillKeys = new Set(
-      current.fills.map((fill) => this._getFillKey(fill)),
+        const currentFillKeys = new Set(
+          current.fills.map((fill) => this._getFillKey(fill)),
+        );
+        const hasNewFill = newFills.some(
+          (fill) => !currentFillKeys.has(this._getFillKey(fill)),
+        );
+        if (!hasNewFill) {
+          return current;
+        }
+
+        const fills = this._sortAndDedupeFills([
+          ...filterSupportedTradeHistoryFills(newFills),
+          ...current.fills,
+        ]);
+
+        return {
+          ...current,
+          fills,
+          latestTime: fills[0]?.time ?? current.latestTime,
+        };
+      },
     );
-    const hasNewFill = newFills.some(
-      (fill) => !currentFillKeys.has(this._getFillKey(fill)),
-    );
-    if (!hasNewFill) {
-      return;
-    }
-
-    const fills = this._sortAndDedupeFills([
-      ...filterSupportedTradeHistoryFills(newFills),
-      ...current.fills,
-    ]);
-
-    await perpsTradesHistoryDataAtom.set({
-      ...current,
-      fills,
-      latestTime: fills[0]?.time ?? current.latestTime,
-    });
   }
 
   @backgroundMethod()
   async resetTradesHistory(): Promise<void> {
+    if (this._tradesHistoryRecoveries.size) {
+      this._tradesHistoryRecoveries.clear();
+      this._getUserFillsByTimeMemo.clear();
+    }
     await perpsTradesHistoryDataAtom.set({
       fills: [],
       isLoaded: false,

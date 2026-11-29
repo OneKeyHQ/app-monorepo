@@ -25,7 +25,11 @@ import { usePerpsMarketDataFreshness } from '../../hooks/usePerpsMarketDataFresh
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { getTifLabel } from '../../utils/timeInForce';
 
-import { getOrderAssetDisplayName, resolveLiveChaseOrderPrice } from './utils';
+import {
+  type IChaseOrderQuote,
+  getOrderAssetDisplayName,
+  resolveLiveChaseOrderQuote,
+} from './utils';
 
 import type { IntlShape } from 'react-intl';
 
@@ -33,34 +37,6 @@ interface IChaseOrderConfirmContentProps {
   order: IPerpsFrontendOrder;
   targetQuote: IChaseOrderQuote;
   szDecimals: number;
-}
-
-export type IChaseOrderQuote = {
-  price: string;
-  time: number;
-} & (
-  | { source: 'live'; localReceivedAt?: number }
-  | {
-      source: 'rest';
-      receivedAt: number;
-      receivedAtWallTime: number;
-      ageAtReceiptMs: number;
-    }
-);
-
-export function resolveLiveChaseOrderQuote(
-  params: Parameters<typeof resolveLiveChaseOrderPrice>[0],
-): IChaseOrderQuote | undefined {
-  const price = resolveLiveChaseOrderPrice(params);
-  if (!params.bbo || !price) {
-    return undefined;
-  }
-  return {
-    price,
-    time: params.bbo.time,
-    localReceivedAt: params.bbo.localReceivedAt,
-    source: 'live',
-  };
 }
 
 function ChaseOrderConfirmRow({
@@ -241,6 +217,7 @@ export function showChaseOrderConfirmDialog({
   onConfirm: (
     quote: IChaseOrderQuote,
     updateQuote: (quote: IChaseOrderQuote) => void,
+    isOpen: () => boolean,
   ) => Promise<boolean>;
 }) {
   let rendered:
@@ -249,8 +226,11 @@ export function showChaseOrderConfirmDialog({
         updateQuote: (quote: IChaseOrderQuote) => void;
       }
     | undefined;
-  let confirming = false;
+  let closing = false;
   return Dialog.show({
+    onCloseStart: () => {
+      closing = true;
+    },
     title: intl.formatMessage({
       id: ETranslations.confirm_chase_order__title,
     }),
@@ -276,15 +256,16 @@ export function showChaseOrderConfirmDialog({
     showConfirmButton: true,
     showCancelButton: true,
     onConfirm: async ({ preventClose, isExist }) => {
-      if (!rendered || confirming) {
+      const isOpen = () => !closing && isExist();
+      if (!rendered || !isOpen()) {
         preventClose();
         return;
       }
       const { quote, updateQuote } = rendered;
-      confirming = true;
-      try {
-        const shouldClose = await onConfirm(quote, (replacement) => {
-          if (isExist()) {
+      const shouldClose = await onConfirm(
+        quote,
+        (replacement) => {
+          if (isOpen()) {
             // Wait for the replacement to render before accepting another tap.
             rendered = undefined;
             updateQuote(replacement);
@@ -294,13 +275,10 @@ export function showChaseOrderConfirmDialog({
               }),
             });
           }
-        });
-        if (!shouldClose) {
-          preventClose();
-        }
-      } finally {
-        confirming = false;
-      }
+        },
+        isOpen,
+      );
+      if (!shouldClose) preventClose();
     },
   });
 }

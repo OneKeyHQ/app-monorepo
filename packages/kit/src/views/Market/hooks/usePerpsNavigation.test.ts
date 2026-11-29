@@ -14,6 +14,7 @@ import { usePerpsNavigation } from './usePerpsNavigation';
 
 const mockNavigation = {
   switchTab: jest.fn(),
+  rootNavigate: jest.fn<void, unknown[]>(),
   pushModal: jest.fn(),
 };
 let mockRouteKey: string | undefined;
@@ -67,8 +68,13 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Toast: { error: jest.fn() },
   useMedia: () => mockMedia,
+  switchTabAsync: async (tab: ETabRoutes) => {
+    mockRootName = ERootRoutes.Main;
+    mockNavigation.switchTab(tab);
+  },
   rootNavigationRef: {
     current: {
+      navigate: (...args: unknown[]) => mockNavigation.rootNavigate(...args),
       getCurrentRoute: () => (mockRouteKey ? { key: mockRouteKey } : undefined),
       getRootState: () => ({
         index: 0,
@@ -177,6 +183,56 @@ describe('market entry into Perps', () => {
     expect(
       mockService.changeActiveAsset.mock.invocationCallOrder[0],
     ).toBeLessThan(mockNavigation.pushModal.mock.invocationCallOrder[0]);
+  });
+
+  it.each([ETabRoutes.Perp, ETabRoutes.Home])(
+    'dismisses the overlay and opens its requested contract exactly once from %s',
+    async (tab) => {
+      mockRootName = ERootRoutes.Modal;
+      mockActiveTab = tab;
+      const { result } = renderHook(() => usePerpsNavigation());
+      await act(async () => {
+        result.current.navigateToPerps('BTC', { dismissOverlays: true });
+        result.current.navigateToPerps('para:STX', { dismissOverlays: true });
+        await jest.runAllTimersAsync();
+      });
+      expect(
+        mockService.setPendingInitialTradeInstrument,
+      ).toHaveBeenCalledTimes(1);
+      expect(mockEmit).toHaveBeenCalledWith(expect.any(String), {
+        mode: 'perp',
+        coin: 'para:STX',
+      });
+      expect(mockNavigation.switchTab).toHaveBeenCalledTimes(1);
+      expect(mockNavigation.rootNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigation.rootNavigate).toHaveBeenCalledWith(
+        ERootRoutes.Modal,
+        {
+          screen: EModalRoutes.PerpModal,
+          params: {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin: 'para:STX' },
+          },
+        },
+      );
+      expect(mockNavigation.pushModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lets a tokenless notification supersede a pending coin and land on the Easy list', async () => {
+    const { result } = renderHook(() => usePerpsNavigation());
+    await act(async () => {
+      result.current.navigateToPerps('ETH', { dismissOverlays: true });
+      const landing = result.current.navigateToPerpsAsync(undefined, {
+        dismissOverlays: true,
+      });
+      await jest.runAllTimersAsync();
+      expect(await landing).toBe(true);
+    });
+    expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Perp);
+    expect(mockService.changeActiveAsset).not.toHaveBeenCalled();
+    expect(mockNavigation.rootNavigate).not.toHaveBeenCalled();
+    expect(mockNavigation.pushModal).not.toHaveBeenCalled();
   });
 
   it('aligns the committed asset without opening details after leaving during asset selection', async () => {

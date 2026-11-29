@@ -1,24 +1,37 @@
 import { useEffect, useMemo, useRef } from 'react';
 
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 
+import { useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebouncedCallback } from '@onekeyhq/kit/src/hooks/useDebounce';
 import {
   useActiveTradeInstrumentAtom,
   useHyperliquidActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { capturePerpsInstrumentChangeGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions';
+import { perpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useSpotActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { PERPS_ROUTE_PATH } from '@onekeyhq/shared/src/consts/perp';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getDocumentTitle,
   setDocumentTitle,
 } from '@onekeyhq/shared/src/utils/documentTitleUtils';
-import { isPerpsUniverseCacheComplete } from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import {
+  getDexIndexByCoin,
+  isPerpsUniverseCacheComplete,
+} from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
+import { isPerpsSimpleModeEnabled } from '../hooks/usePerpsTradingUiMode';
 
 import {
   decodeCoinFromUrl,
@@ -26,40 +39,50 @@ import {
   findSpotUniverseByUrlToken,
 } from './usePerpTokenUrlSync.utils';
 
-async function readCompleteUniverses() {
-  const { universesByDex } =
-    await backgroundApiProxy.serviceHyperliquid.getTradingUniverse();
-  return isPerpsUniverseCacheComplete(universesByDex)
-    ? universesByDex
+// React Navigation replaces history.state with { id } on route changes.
+// Keep one synchronized URL per recent browser entry, scoped to this page load.
+const syncedUrls = new LRUCache<string, string>({ max: 100 });
+
+function getHistoryEntryId(): string {
+  const state = globalThis.history.state as { id?: string } | null;
+  if (state?.id) return state.id;
+  // On first paint the navigator may not have recorded this entry yet.
+  const id = generateUUID();
+  globalThis.history.replaceState({ ...state, id }, '');
+  return id;
+}
+
+function currentPerpsUrl() {
+  const { pathname, search } = globalThis.location;
+  return pathname.replace(/\/$/, '') === PERPS_ROUTE_PATH
+    ? pathname + search
     : undefined;
 }
 
-// A guessed prefix is only trustworthy once the coin is known to exist.
 async function resolvePerpCoinFromUrl(urlToken: string): Promise<string> {
   const { coin, isAmbiguousLegacyGuess, unverifiedFallbackCoin } =
     decodeCoinFromUrl(urlToken);
-  if (!isAmbiguousLegacyGuess) {
-    return coin;
-  }
+  const service = backgroundApiProxy.serviceHyperliquid;
   try {
-    let universesByDex = await readCompleteUniverses();
-    if (!universesByDex) {
-      // URL resolution runs once, so an incomplete cache would freeze an
-      // unverified guess for the whole session. The refresh is single-flight and
-      // cold start already starts one, so this joins it instead of adding a
-      // request.
-      await backgroundApiProxy.serviceHyperliquid.refreshTradingMeta();
-      universesByDex = await readCompleteUniverses();
+    let { universesByDex } = await service.getTradingUniverse();
+    if (!isAmbiguousLegacyGuess) {
+      // A fresh install has no contract metadata yet. Join cold start's
+      // single-flight refresh before asking the UI to switch to the contract.
+      if (!universesByDex[getDexIndexByCoin(coin)]?.length)
+        await service.refreshTradingMeta();
+      return coin;
     }
-    // Still incomplete, and URL resolution runs once, so no later refresh gets
-    // to settle it: take whichever reading is likelier for this prefix.
-    if (!universesByDex) {
+    if (!isPerpsUniverseCacheComplete(universesByDex)) {
+      await service.refreshTradingMeta();
+      ({ universesByDex } = await service.getTradingUniverse());
+    }
+    if (!isPerpsUniverseCacheComplete(universesByDex))
       return unverifiedFallbackCoin;
-    }
-    const exists = universesByDex.some((assets) =>
+    return universesByDex.some((assets) =>
       assets?.some((asset) => asset.name === coin),
-    );
-    return exists ? coin : urlToken.toUpperCase();
+    )
+      ? coin
+      : urlToken.toUpperCase();
   } catch {
     return unverifiedFallbackCoin;
   }
@@ -83,17 +106,15 @@ async function resolveSpotInstrumentFromUrl(urlToken: string): Promise<{
   return match ? { coin: match.name, spotUniverse: match } : null;
 }
 
-async function getInstrumentFromUrl(): Promise<{
+async function getInstrumentFromUrl(
+  urlToken: string,
+  mode: 'perp' | 'spot',
+): Promise<{
   coin: string;
   mode: 'perp' | 'spot';
   spotUniverse?: ISpotUniverse;
 } | null> {
   try {
-    const searchParams = new URLSearchParams(globalThis.location.search);
-    const urlToken = searchParams.get('token')?.trim();
-    if (!urlToken) return null;
-    const mode = searchParams.get('mode') === 'spot' ? 'spot' : 'perp';
-
     if (mode === 'spot') {
       const resolved = await resolveSpotInstrumentFromUrl(urlToken);
       return resolved ? { ...resolved, mode } : null;
@@ -108,11 +129,11 @@ async function getInstrumentFromUrl(): Promise<{
   }
 }
 
-function updateUrlWithoutNavigation(params: {
+function buildPerpsUrl(params: {
   coin: string;
   mode: 'perp' | 'spot';
   spotUniverse?: ISpotUniverse;
-}): void {
+}): string | undefined {
   try {
     const encoded = encodeCoinForUrl(params);
     if (!encoded) return;
@@ -121,14 +142,7 @@ function updateUrlWithoutNavigation(params: {
       searchParams.set('mode', 'spot');
     }
     searchParams.set('token', encoded);
-    const newUrl = `${PERPS_ROUTE_PATH}?${searchParams.toString()}`;
-    setTimeout(() => {
-      try {
-        globalThis.history.replaceState(null, '', newUrl);
-      } catch {
-        // ignore
-      }
-    }, 0);
+    return `${PERPS_ROUTE_PATH}?${searchParams.toString()}`;
   } catch {
     // ignore
   }
@@ -142,6 +156,9 @@ function isValidPrice(price: string): boolean {
 
 export function usePerpTokenUrlSync(): void {
   const isFocused = useIsFocused();
+  const { isFocused: isRouteFocused } = useNavigation();
+  const { pushModal } = useAppNavigation();
+  const { gtMd } = useMedia();
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const { displayName } = useActiveTradeDisplay();
@@ -150,8 +167,8 @@ export function usePerpTokenUrlSync(): void {
   );
   const [activeSpotAssetCtx] = useSpotActiveAssetCtxAtom();
   const isInitializedRef = useRef(false);
+  const pendingBrowserVisit = useRef(true);
   const originalTitleRef = useRef<string>('');
-
   const symbolDisplay = useMemo(() => displayName || '', [displayName]);
 
   const markPrice = useMemo(() => {
@@ -183,20 +200,85 @@ export function usePerpTokenUrlSync(): void {
   const debouncedUpdateTitle = useDebouncedCallback(updateTitle, 200);
 
   useEffect(() => {
-    if (isInitializedRef.current || !isFocused) return;
-
-    originalTitleRef.current = getDocumentTitle();
-
-    void (async () => {
-      const urlInstrument = await getInstrumentFromUrl();
-      if (urlInstrument) {
-        await actions.current.switchTradeInstrument(urlInstrument);
+    let generation = 0;
+    const applyUrl = async () => {
+      generation += 1;
+      const request = generation;
+      if (!pendingBrowserVisit.current || !isRouteFocused()) return;
+      const url = currentPerpsUrl();
+      const query = new URLSearchParams(globalThis.location.search);
+      const token = query.get('token')?.trim();
+      const isCurrent = () =>
+        request === generation && isRouteFocused() && currentPerpsUrl() === url;
+      if (!url || !token || syncedUrls.get(getHistoryEntryId()) === url) {
+        pendingBrowserVisit.current = false;
+        isInitializedRef.current = true;
+        return;
       }
-      isInitializedRef.current = true;
-    })();
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFocused]);
+      isInitializedRef.current = false;
+      try {
+        const instrument = await getInstrumentFromUrl(
+          token,
+          query.get('mode') === 'spot' ? 'spot' : 'perp',
+        );
+        if (!instrument || !isCurrent()) return;
+        const isInstrumentCurrent =
+          capturePerpsInstrumentChangeGuard(instrument);
+        const switched =
+          await actions.current.switchTradeInstrument(instrument);
+        if (!switched || !isCurrent() || !isInstrumentCurrent()) return;
+        const simple = await isPerpsSimpleModeEnabled(gtMd);
+        if (!isCurrent() || !isInstrumentCurrent()) return;
+        pendingBrowserVisit.current = false;
+        syncedUrls.set(getHistoryEntryId(), url);
+        if (!simple) return;
+        if (instrument.mode === 'spot') {
+          defaultLogger.perp.common.perpTradingModeSwitch({
+            fromMode: 'simple',
+            toMode: 'pro',
+            source: 'spotEntry',
+          });
+          await perpsCustomSettingsAtom.set((previous) => ({
+            ...previous,
+            mobileTradingMode: 'pro',
+          }));
+        } else {
+          pushModal(EModalRoutes.PerpModal, {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin: instrument.coin },
+          });
+        }
+      } finally {
+        if (request === generation) {
+          pendingBrowserVisit.current = false;
+          isInitializedRef.current = true;
+        }
+      }
+    };
+    const handleUrl = () => {
+      void applyUrl().catch((error) => {
+        defaultLogger.app.error.log(
+          `Failed to open Perps URL: ${String(error)}`,
+        );
+      });
+    };
+    // Closing a modal focuses this page before history.go() has restored its
+    // entry. Only a first visit or a real browser traversal supplies a URL.
+    if (isFocused) {
+      originalTitleRef.current ||= getDocumentTitle();
+      handleUrl();
+    }
+    const onPopState = () => {
+      pendingBrowserVisit.current = true;
+      handleUrl();
+    };
+    globalThis.addEventListener('popstate', onPopState);
+    return () => {
+      generation += 1;
+      globalThis.removeEventListener('popstate', onPopState);
+    };
+  }, [isFocused, isRouteFocused, actions, gtMd, pushModal]);
 
   useEffect(() => {
     if (!isInitializedRef.current || !isFocused) return;
@@ -213,7 +295,7 @@ export function usePerpTokenUrlSync(): void {
       return;
     }
 
-    updateUrlWithoutNavigation({
+    const url = buildPerpsUrl({
       coin: currentToken,
       mode: activeTradeInstrument.mode,
       spotUniverse:
@@ -221,7 +303,26 @@ export function usePerpTokenUrlSync(): void {
           ? activeTradeInstrument.universe
           : undefined,
     });
-  }, [activeTradeInstrument, isFocused]);
+    if (!url) return;
+    const previousUrl = currentPerpsUrl();
+    if (!previousUrl) return;
+    const timeout = setTimeout(() => {
+      if (
+        !isRouteFocused() ||
+        !isInitializedRef.current ||
+        currentPerpsUrl() !== previousUrl
+      )
+        return;
+      try {
+        const entryId = getHistoryEntryId();
+        globalThis.history.replaceState(globalThis.history.state, '', url);
+        syncedUrls.set(entryId, url);
+      } catch {
+        // The address bar is optional when browser history writes are restricted.
+      }
+    }, 0);
+    return () => clearTimeout(timeout);
+  }, [activeTradeInstrument, isFocused, isRouteFocused]);
 
   useEffect(() => {
     if (!isInitializedRef.current || !isFocused) return;

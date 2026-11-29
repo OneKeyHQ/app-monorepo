@@ -14,8 +14,12 @@ import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { isPerpsSimpleModeAvailable } from './usePerpsTradingUiMode';
 
 // For modal entry points that return to the trading page in professional mode.
-export function usePerpGoToTrade(sourceSimpleMarketCoin?: string) {
+export function usePerpGoToTrade(
+  sourceSimpleMarketCoin?: string,
+  returnToProTrade?: () => void,
+) {
   const navigation = useAppNavigation();
+  const closeToPro = returnToProTrade ?? navigation.popStack;
   const { isFocused } = useNavigation();
   const actions = useHyperliquidActions();
   const [settings, setSettings] = usePerpsCustomSettingsAtom();
@@ -43,7 +47,7 @@ export function usePerpGoToTrade(sourceSimpleMarketCoin?: string) {
             source: 'trade-history-details',
           });
         if (!isFocused()) return;
-        if (!simple) navigation.popStack();
+        if (!simple) closeToPro();
         const isSpot = isSpotInstrument(coin);
         const switched = await actions.current.switchTradeInstrument({
           mode: isSpot ? 'spot' : 'perp',
@@ -62,7 +66,7 @@ export function usePerpGoToTrade(sourceSimpleMarketCoin?: string) {
             ...previous,
             mobileTradingMode: 'pro',
           }));
-          navigation.popStack();
+          closeToPro();
         } else if (sourceSimpleMarketCoin === coin) {
           navigation.popStack();
         } else {
@@ -77,6 +81,7 @@ export function usePerpGoToTrade(sourceSimpleMarketCoin?: string) {
     },
     [
       actions,
+      closeToPro,
       isFocused,
       navigation,
       setSettings,
