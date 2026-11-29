@@ -216,7 +216,7 @@ it.each([
   } else if (scenario === 'restored') {
     hasMetadata = true;
   } else if (scenario === 'still offline') {
-    mockSwitch.mockResolvedValueOnce(false);
+    mockSwitch.mockResolvedValue(false);
   }
   // Restoration can publish a new active instrument object for the old BTC.
   hook.rerender();
@@ -233,12 +233,70 @@ it.each([
     });
     await settle();
   }
-  expect(mockSwitch).toHaveBeenCalledTimes(
-    scenario === 'restored' || scenario === 'still offline' ? 2 : 1,
-  );
+  const switchCounts: Record<string, number> = {
+    restored: 2,
+    'still offline': 3,
+  };
+  expect(mockSwitch).toHaveBeenCalledTimes(switchCounts[scenario] ?? 1);
   expect(mockNavigation.pushModal).toHaveBeenCalledTimes(
     scenario === 'restored' ? 1 : 0,
   );
+});
+
+it.each([false, true])(
+  'recovers the same URL after resizing (ends wide: %s)',
+  async (endsWide) => {
+    let hasMetadata = false;
+    mockUniverse.mockImplementation(async () => ({
+      universesByDex: hasMetadata ? [[{ name: 'ETH' }]] : [],
+    }));
+    mockSwitch.mockImplementation(async () => hasMetadata);
+    const url = '/perps?token=ETH';
+    globalThis.history.replaceState({ id: `resize-${endsWide}` }, '', url);
+    const hook = renderHook(usePerpTokenUrlSync);
+    await settle();
+    mockMedia.gtMd = true;
+    hook.rerender();
+    await settle();
+    mockMedia.gtMd = endsWide;
+    hook.rerender();
+    await settle();
+    expect(mockSwitch).toHaveBeenCalledTimes(1);
+    act(() => {
+      globalThis.dispatchEvent(new Event('online'));
+    });
+    await settle();
+    // The endpoint is still unavailable on the first browser reconnection.
+    expect(mockSwitch).toHaveBeenCalledTimes(2);
+    expect(mockNavigation.pushModal).not.toHaveBeenCalled();
+    expect(globalThis.location.search).toBe('?token=ETH');
+    hasMetadata = true;
+    act(() => {
+      globalThis.dispatchEvent(new Event('online'));
+    });
+    await settle();
+    expect(mockSwitch).toHaveBeenCalledTimes(3);
+    expect(mockSwitch).toHaveBeenLastCalledWith({ coin: 'ETH', mode: 'perp' });
+    expect(mockNavigation.pushModal).toHaveBeenCalledTimes(endsWide ? 0 : 1);
+  },
+);
+
+it('uses the current width when trading preferences finish loading', async () => {
+  let finish!: () => void;
+  mockSettings.ready.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  globalThis.history.replaceState(null, '', '/perps?token=ETH');
+  const hook = renderHook(usePerpTokenUrlSync);
+  await settle();
+  mockMedia.gtMd = true;
+  hook.rerender();
+  await act(async () => finish());
+  expect(mockSwitch).toHaveBeenCalledTimes(1);
+  expect(mockNavigation.pushModal).not.toHaveBeenCalled();
 });
 
 it('cancels the online retry if another selection lands while metadata loads', async () => {

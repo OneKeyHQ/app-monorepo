@@ -31,7 +31,7 @@ import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
-import { isPerpsSimpleModeEnabled } from '../hooks/usePerpsTradingUiMode';
+import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 
 import {
   decodeCoinFromUrl,
@@ -171,6 +171,9 @@ export function usePerpTokenUrlSync(): void {
   const { isFocused: isRouteFocused } = useNavigation();
   const { pushModal } = useAppNavigation();
   const { gtMd } = useMedia();
+  // A responsive layout can change while the same browser visit is waiting for metadata.
+  const layoutRef = useRef({ gtMd, pushModal });
+  layoutRef.current = { gtMd, pushModal };
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const { displayName } = useActiveTradeDisplay();
@@ -261,18 +264,20 @@ export function usePerpTokenUrlSync(): void {
           );
           if (hasMetadata || !isCurrent() || !isInstrumentCurrent()) return;
           preserveUrl = true;
-          if (!retryGuard) {
-            retryOnOnline = () => {
-              retryOnOnline = undefined;
-              if (!isCurrent() || !isInstrumentCurrent()) return;
-              pendingBrowserVisit.current = true;
-              handleUrl(isInstrumentCurrent);
-            };
-            if (onlineEvents !== onlineAtStart) retryOnOnline();
-          }
+          retryOnOnline = () => {
+            retryOnOnline = undefined;
+            if (!isCurrent() || !isInstrumentCurrent()) return;
+            pendingBrowserVisit.current = true;
+            handleUrl(isInstrumentCurrent);
+          };
+          if (onlineEvents !== onlineAtStart) retryOnOnline();
           return;
         }
-        const simple = await isPerpsSimpleModeEnabled(gtMd);
+        await perpsCustomSettingsAtom.ready();
+        const { mobileTradingMode } = await perpsCustomSettingsAtom.get();
+        const simple =
+          mobileTradingMode === 'simple' &&
+          isPerpsSimpleModeAvailable(layoutRef.current.gtMd);
         if (!isCurrent() || !isInstrumentCurrent()) return;
         const entryId = getHistoryEntryId();
         pendingBrowserVisit.current = false;
@@ -287,7 +292,7 @@ export function usePerpTokenUrlSync(): void {
             mobileTradingMode: 'pro',
           }));
         } else if (simple) {
-          pushModal(EModalRoutes.PerpModal, {
+          layoutRef.current.pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
             params: { coin: instrument.coin },
           });
@@ -329,7 +334,7 @@ export function usePerpTokenUrlSync(): void {
       globalThis.removeEventListener('popstate', onPopState);
       globalThis.removeEventListener('online', onOnline);
     };
-  }, [isFocused, isRouteFocused, actions, gtMd, pushModal]);
+  }, [isFocused, isRouteFocused, actions]);
 
   useEffect(() => {
     if (!canSyncUrl.current() || !isFocused) return;
