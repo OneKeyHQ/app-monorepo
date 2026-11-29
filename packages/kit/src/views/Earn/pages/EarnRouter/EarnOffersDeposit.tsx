@@ -1069,12 +1069,67 @@ function EarnOffersDepositContent({
   // form over after it opened. The best anywhere, a bridge or a swap first
   // where it needs one (11-05, the user's A), so the home row's rate is the
   // card picked here
-  const selected = useMemo(() => {
-    if (!isLoaded) {
-      return undefined;
-    }
-    return offers.find((offer) => offer.key === pickedKey) ?? offers[0];
-  }, [isLoaded, offers, pickedKey]);
+  const { selectedAccount: completionSelection } = useSelectedAccount({
+    num: 0,
+  });
+  const pickScope = JSON.stringify([
+    pickId,
+    scopeNetworkId,
+    networkId,
+    completionSelection.walletId,
+    completionSelection.indexedAccountId,
+    completionSelection.othersWalletAccountId,
+    activeAccountId,
+    activeAccount.account?.address,
+  ]);
+  const openingAsset = useRef({ pickId, scopeNetworkId });
+  const committedOffer = useRef<
+    { scope: string; offer: IEarnDesktopHoldOffer } | undefined
+  >(undefined);
+  const match = offers.find((offer) => offer.key === pickedKey);
+  const heldOffer =
+    platformEnv.isDesktop &&
+    committedOffer.current?.scope === pickScope &&
+    committedOffer.current.offer.key === pickedKey
+      ? committedOffer.current.offer
+      : undefined;
+  const needsFirstChoice = Boolean(
+    platformEnv.isDesktop &&
+    isLoaded &&
+    offers.length &&
+    !match &&
+    !heldOffer &&
+    offerKey &&
+    pickedKey === offerKey &&
+    openingAsset.current.pickId === pickId &&
+    openingAsset.current.scopeNetworkId === scopeNetworkId,
+  );
+  // A refresh can remove a listed offer while its confirmation is open. Keep
+  // that form mounted so its receipt still belongs to the original protocol.
+  const missingOpenOffer = Boolean(heldOffer && (!isLoaded || !match));
+  const selected =
+    isLoaded && !needsFirstChoice
+      ? (match ?? heldOffer ?? offers[0])
+      : heldOffer;
+  useLayoutEffect(() => {
+    committedOffer.current = selected
+      ? { scope: pickScope, offer: selected }
+      : undefined;
+  }, [pickScope, selected]);
+  const unavailableAction = useMemo<IManagePositionFooterAction | undefined>(
+    () =>
+      missingOpenOffer
+        ? {
+            text: intl.formatMessage({
+              id: ETranslations.global_not_available,
+            }),
+            disabled: true,
+            onPress: () => {},
+            allowStatusQuery: true,
+          }
+        : undefined,
+    [intl, missingOpenOffer],
+  );
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
@@ -1116,9 +1171,6 @@ function EarnOffersDepositContent({
   // result the form showed for it
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const { selectedAccount: completionSelection } = useSelectedAccount({
-    num: 0,
-  });
   const selectedReceiptTarget = selected ? getOfferTarget(selected) : undefined;
   const selectedReceiptLogo = selected ? getOfferLogo(selected) : undefined;
   const selectedReceiptSymbol = selected
@@ -1217,7 +1269,7 @@ function EarnOffersDepositContent({
   const applyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  useEffect(() => () => clearTimeout(applyTimerRef.current), []);
+  useLayoutEffect(() => () => clearTimeout(applyTimerRef.current), [pickScope]);
   const handleListOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
@@ -1243,6 +1295,7 @@ function EarnOffersDepositContent({
 
   // Every offer in view: a pick goes to the form at once, with what was typed
   const handleRoutePick = useCallback((offer: IEarnDesktopHoldOffer) => {
+    clearTimeout(applyTimerRef.current);
     if (offer.key === selectedRef.current?.key) {
       return;
     }
@@ -1494,11 +1547,13 @@ function EarnOffersDepositContent({
   const { gtLg } = useMedia();
   // The full router lists its offers whatever their number
   const listsRoutes =
-    offersLayout === 'routes' &&
-    (offers.length > 1 || Boolean(classHint) || routesBeside);
+    needsFirstChoice ||
+    (missingOpenOffer && offers.length > 0) ||
+    (offersLayout === 'routes' &&
+      (offers.length > 1 || Boolean(classHint) || routesBeside));
   // Beside the form only where the modal is wide and the window holds it;
   // under the amount box otherwise
-  const isRoutesBeside = listsRoutes && routesBeside && gtLg;
+  const isRoutesBeside = offersLayout === 'routes' && routesBeside && gtLg;
   // Past 1024 px the form moves beside the offers or under them and is built
   // anew there: it starts on what was typed, as for another token's form
   const [shownBeside, setShownBeside] = useState(isRoutesBeside);
@@ -1553,7 +1608,7 @@ function EarnOffersDepositContent({
     );
   }
 
-  const hasNoOffers = isLoaded && !offers.length;
+  const hasNoOffers = isLoaded && !offers.length && !heldOffer;
   // The pick heads the form, over the amount it is paid with. The wide
   // window keeps it in its header instead and hands none here
   const pickRow = pickPill ? (
@@ -1617,6 +1672,23 @@ function EarnOffersDepositContent({
         </SizableText>
       </YStack>,
     );
+  }
+  if (needsFirstChoice) {
+    const prompt = (
+      <YStack px="$5" py="$5" ai="center">
+        <SizableText size="$bodyLg" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.defi_select_protocol })}
+        </SizableText>
+      </YStack>
+    );
+    return isRoutesBeside
+      ? besideForm(prompt, routes)
+      : withPick(
+          <YStack>
+            {prompt}
+            {routes}
+          </YStack>,
+        );
   }
   if (!selected) {
     const shell =
@@ -1714,7 +1786,7 @@ function EarnOffersDepositContent({
           onHeaderRightChange={onHeaderRightChange}
           onDeposited={handleDeposited}
           onGuideDepositSubmitted={onGuideDepositSubmitted}
-          footerActionOverride={footerActionOverride}
+          footerActionOverride={unavailableAction ?? footerActionOverride}
         />
       </EarnOutcomeCarryContext.Provider>
     </EarnFormSwitchingContext.Provider>

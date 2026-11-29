@@ -62,6 +62,7 @@ import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStat
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
 import { ProtocolListContent } from '@onekeyhq/kit/src/views/Earn/components/showProtocolListDialog';
+import { useEarnSelectorRevision } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnSelectorRevision';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import {
   getTaskAccountAddress,
@@ -3307,12 +3308,13 @@ export function UniversalStake({
     [submitStake],
   );
 
+  const { isCurrent: isAccountSelectionCurrent } = useEarnSelectorRevision();
   const startDirectDepositTask = useCallback(
     async (resumeTaskState?: IDepositTaskState) => {
       // Suspense reconnects the same desktop form. A different committed scope
       // has its own guard even when the user later returns to this account.
       const isCurrent = platformEnv.isDesktop
-        ? approvalScopeGuard.isCurrent
+        ? () => approvalScopeGuard.isCurrent() && isAccountSelectionCurrent()
         : approvalScopeGuard.capture();
       const isPrecisionCurrent = platformEnv.isDesktop
         ? precisionScope.isCurrent
@@ -3470,6 +3472,7 @@ export function UniversalStake({
     },
     [
       approvalScopeGuard,
+      isAccountSelectionCurrent,
       precisionScope,
       approveTarget,
       onConfirm,
@@ -4971,7 +4974,10 @@ export function UniversalStake({
       ),
     },
     override:
-      isRecoveryOnly || depositRecordingCanRetry || depositRecordingCanFinish
+      isRecoveryOnly ||
+      depositRecordingCanRetry ||
+      depositRecordingCanFinish ||
+      (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
         ? undefined
         : footerActionOverride,
     guard:

@@ -58,6 +58,13 @@ type IConfirm = {
     }[],
   ) => void;
 };
+let mockSelectorEpoch = 0;
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnSelectorRevision', () => ({
+  useEarnSelectorRevision: () => {
+    const captured = mockSelectorEpoch;
+    return { isCurrent: () => captured === mockSelectorEpoch };
+  },
+}));
 const mockAmountInputChange: { current?: (value: string) => void } = {};
 const mockEmptyGlobalError = { enabled: false };
 const mockDelayedAlertAction: {
@@ -6157,69 +6164,86 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  it('continues an active funded task when the form is revealed during approval', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
-    try {
-      const validation = deferred<unknown>();
-      const valid = { code: 0, message: '', data: { alerts: [] } };
-      mockCheck
-        .mockResolvedValueOnce(valid)
-        .mockReturnValueOnce(validation.promise)
-        .mockResolvedValue(valid);
-      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
-      const overrides = directApprovalOverrides(async () => true);
-      const never = new Promise<never>(() => undefined);
-      const Block = ({ hidden }: { hidden: boolean }) => {
-        if (hidden) throw never;
-        return null;
-      };
-      const Harness = () => {
-        const [hidden, setHidden] = useState(false);
-        return (
-          <>
-            <button type="button" onClick={() => setHidden(true)}>
-              Hide form
-            </button>
-            <button type="button" onClick={() => setHidden(false)}>
-              Show form
-            </button>
-            <Suspense fallback={<span>Form hidden</span>}>
-              <StakeTaskHarness
-                {...overrides}
-                initialAmount="2"
-                autoSubmitKey={1}
-                isAutoSubmitCurrent={() => false}
-              />
-              <Block hidden={hidden} />
-            </Suspense>
-          </>
+  it.each([false, true])(
+    'rechecks a revealed funded approval against its original selector revision (changed=%s)',
+    async (changed) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const validation = deferred<unknown>();
+        const valid = { code: 0, message: '', data: { alerts: [] } };
+        mockCheck
+          .mockResolvedValueOnce(valid)
+          .mockReturnValueOnce(validation.promise)
+          .mockResolvedValue(valid);
+        mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+        const overrides = directApprovalOverrides(async () => true);
+        const never = new Promise<never>(() => undefined);
+        const Block = ({ hidden }: { hidden: boolean }) => {
+          if (hidden) throw never;
+          return null;
+        };
+        const Harness = () => {
+          const [hidden, setHidden] = useState(false);
+          return (
+            <>
+              <button type="button" onClick={() => setHidden(true)}>
+                Hide form
+              </button>
+              <button type="button" onClick={() => setHidden(false)}>
+                Show form
+              </button>
+              <Suspense fallback={<span>Form hidden</span>}>
+                <StakeTaskHarness
+                  {...overrides}
+                  initialAmount="2"
+                  autoSubmitKey={1}
+                  isAutoSubmitCurrent={() => false}
+                />
+                <Block hidden={hidden} />
+              </Suspense>
+            </>
+          );
+        };
+        const screen = render(<Harness />);
+        const approve = await screen.findByRole('button', {
+          name: 'global.approve',
+        });
+        await waitFor(() =>
+          expect(approve.hasAttribute('disabled')).toBe(false),
         );
-      };
-      const screen = render(<Harness />);
-      const approve = await screen.findByRole('button', {
-        name: 'global.approve',
-      });
-      await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
-      fireEvent.click(approve);
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
-      fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
-      expect(screen.getByText('Form hidden')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      });
-      expect(mockCheck).toHaveBeenCalledTimes(1);
-      await submitConfirmation(0, 'approval-tx');
-      // Preparing the deposit must run a fresh amount check after approval.
-      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
-      expect(mockNavigate).toHaveBeenCalledTimes(1);
-      await act(async () => validation.resolve(valid));
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
-  });
+        fireEvent.click(approve);
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+        fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+        expect(screen.getByText('Form hidden')).toBeTruthy();
+        if (changed) {
+          // The selector advanced away and back before the hidden form rendered.
+          mockSelectorEpoch += 2;
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        });
+        expect(mockCheck).toHaveBeenCalledTimes(1);
+        if (changed) {
+          expect(() => mockNavigate.mock.calls[0][0].onBeforeSend?.()).toThrow(
+            'privacy_error_review_expired__msg',
+          );
+          expect(mockNavigate).toHaveBeenCalledTimes(1);
+          expect(mockBuildStake).not.toHaveBeenCalled();
+          return;
+        }
+        await submitConfirmation(0, 'approval-tx');
+        // Preparing the deposit must run a fresh amount check after approval.
+        await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+        expect(mockNavigate).toHaveBeenCalledTimes(1);
+        await act(async () => validation.resolve(valid));
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
 
   it('does not start a form amount check while revealing an active funded task', async () => {
     const wasDesktop = platformEnv.isDesktop;
@@ -7467,7 +7491,7 @@ describe('EtherFi USDT approval reset', () => {
     });
     const verify = jest.fn().mockResolvedValue(true);
     const guardAction = jest.fn();
-    const form = (blocked: boolean) => (
+    const form = (blocked: boolean, unavailable = false) => (
       <UniversalStake
         {...props}
         tokenSymbol="ETH"
@@ -7488,6 +7512,16 @@ describe('EtherFi USDT approval reset', () => {
         }}
         stakeType="wrap"
         onConfirm={onConfirm}
+        footerActionOverride={
+          unavailable
+            ? {
+                text: 'Unavailable',
+                disabled: true,
+                onPress: guardAction,
+                allowStatusQuery: true,
+              }
+            : undefined
+        }
         actionGuard={{
           loading: false,
           blocked,
@@ -7510,7 +7544,7 @@ describe('EtherFi USDT approval reset', () => {
     fireEvent.click(start);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     verify.mockClear();
-    screen.rerender(form(true));
+    screen.rerender(form(true, true));
 
     const query = await screen.findByRole('button', { name: 'global.retry' });
     fireEvent.click(query);
@@ -7518,6 +7552,12 @@ describe('EtherFi USDT approval reset', () => {
     expect(verify).not.toHaveBeenCalled();
     expect(guardAction).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
+    expect(
+      (await screen.findByRole('button', { name: 'Unavailable' })).hasAttribute(
+        'disabled',
+      ),
+    ).toBe(true);
+    screen.rerender(form(true));
     expect(await screen.findByRole('button', { name: 'revoke' })).toBeTruthy();
 
     verify.mockResolvedValue(false);

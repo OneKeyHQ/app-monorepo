@@ -34,6 +34,7 @@ const mockOnDeposited = jest.fn<
 >();
 const mockSelectorStore = createStore();
 let mockCurrentForm: {
+  footerActionOverride?: { disabled?: boolean; allowStatusQuery?: boolean };
   onDeposited?: (
     amount?: string,
     info?: { amount?: string; symbol?: string },
@@ -82,6 +83,8 @@ const mockOffers = [
     },
   },
 ];
+
+let mockVisibleOffers = mockOffers;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -204,7 +207,7 @@ jest.mock(
     ) => {
       mockCarry = useContext(EarnOutcomeCarryContext);
       mockCurrentForm = props;
-      return <div>{props.offerSwitch}</div>;
+      return <div data-testid="deposit-form">{props.offerSwitch}</div>;
     },
     ManageSectionShell: () => null,
   }),
@@ -297,7 +300,7 @@ jest.mock('./EarnRouterOffer', () => ({
   getOfferTarget: (offer: (typeof mockOffers)[number]) =>
     `${offer.item.provider.name} ${offer.item.provider.vaultName}`,
   getOfferLogo: (offer: (typeof mockOffers)[number]) => `${offer.key}.png`,
-  useEarnRouterOffers: () => ({ offers: mockOffers, isLoaded: true }),
+  useEarnRouterOffers: () => ({ offers: mockVisibleOffers, isLoaded: true }),
 }));
 jest.mock('./useEarnNetworkAssets', () => ({
   getOfferNetwork: () => ({}),
@@ -316,6 +319,7 @@ beforeEach(() => {
   mockExternalOwnerToken = undefined;
   mockUseExternalActive = false;
   mockCarry = null;
+  mockVisibleOffers = mockOffers;
   platformEnv.isDesktop = true;
   mockSelectorStore.set(selectedAccountsAtom(), {
     0: {
@@ -328,6 +332,79 @@ beforeEach(() => {
     0: { ...defaultActiveAccountInfo(), ready: true },
   });
   mockSelectorStore.set(activeAccountEpochAtom(), { 0: 1 });
+});
+
+it.each(['switcher', 'routes'] as const)(
+  'asks for an explicit first choice when the linked desktop offer is missing in %s',
+  (offersLayout) => {
+    mockVisibleOffers = [mockOffers[1]];
+    const onOfferChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        offersLayout={offersLayout}
+        onOfferChange={onOfferChange}
+      />,
+    );
+    expect(screen.getByText('defi.select_protocol')).toBeTruthy();
+    expect(onOfferChange).not.toHaveBeenCalled();
+    expect(mockCurrentForm.onAmountChange).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(onOfferChange).toHaveBeenCalledWith('b');
+    expect(mockCurrentForm.onAmountChange).toBeDefined();
+  },
+);
+
+it('opens the originally requested offer if it arrives before the user chooses', () => {
+  mockVisibleOffers = [mockOffers[1]];
+  const onOfferChange = jest.fn();
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+  };
+  const view = render(<EarnOffersDeposit {...props} />);
+  mockVisibleOffers = mockOffers;
+  view.rerender(<EarnOffersDeposit {...props} />);
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+});
+
+it('keeps the mounted form and receipt owner when the open offer disappears, and blocks a fresh deposit', () => {
+  const onOfferChange = jest.fn();
+  const options = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+    onDeposited: mockOnDeposited,
+  };
+  const view = render(<EarnOffersDeposit {...options} />);
+  const finish = mockCurrentForm.onDeposited;
+  const form = screen.getByTestId('deposit-form');
+  mockVisibleOffers = [mockOffers[1]];
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(screen.getByTestId('deposit-form')).toBe(form);
+  expect(mockCurrentForm.footerActionOverride).toEqual(
+    expect.objectContaining({ disabled: true, allowStatusQuery: true }),
+  );
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+  act(() => finish?.('2'));
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '2',
+    expect.objectContaining({ target: 'A Alpha' }),
+    expect.any(Function),
+  );
+  mockVisibleOffers = [];
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(screen.getByTestId('deposit-form')).toBe(form);
+  expect(mockCurrentForm.footerActionOverride?.disabled).toBe(true);
+  mockVisibleOffers = mockOffers;
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
 });
 
 it('invalidates a captured selector when only the external account selection changes', () => {
