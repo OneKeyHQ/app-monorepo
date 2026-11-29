@@ -112,6 +112,7 @@ export function reserveEarnFundingContinuation({
   if (!reservation) return undefined;
 
   let cancelled = false;
+  let uncertain = false;
   let acceptedTxId: string | undefined;
   let claim: Promise<void> | undefined;
   let release: Promise<void> | undefined;
@@ -156,8 +157,12 @@ export function reserveEarnFundingContinuation({
         throw new OneKeyLocalError('Earn funding continuation was cancelled');
     },
     onSafeCancel,
-    onUncertain: () => startClaim(),
-    onNotStarted: () => (claim ? Promise.resolve() : onSafeCancel()),
+    onUncertain: () => {
+      uncertain = true;
+      return startClaim();
+    },
+    onNotStarted: () =>
+      claim || uncertain ? Promise.resolve() : onSafeCancel(),
     onAccepted: (txId: string) => {
       const id = txId.trim();
       if (!id)

@@ -137,6 +137,14 @@ export function useDepositTask(
   const handleScopeRef = useRef<typeof scope | undefined>(undefined);
   const handleOwnerRef = useRef<typeof owner | undefined>(undefined);
   const eventsActiveRef = useRef(false);
+  const clearingHandleRef = useRef<IDepositTaskHandle | undefined>(undefined);
+  const taskReadyTransitionRef = useRef<
+    | {
+        incoming: IDepositTaskHandle;
+        previous?: IDepositTaskHandle;
+      }
+    | undefined
+  >(undefined);
 
   useEffect(() => {
     if (externalRecovery !== undefined) return undefined;
@@ -220,7 +228,15 @@ export function useDepositTask(
     const trackedTasks = trackedTasksRef.current;
     committedOwnerRef.current = owner;
     const current = handleRef.current?.getTask();
-    if (handleOwnerRef.current === owner && hasUnresolvedTask(current)) {
+    const currentStep = current?.steps[current.currentStepIndex];
+    const cancelledInSameScope =
+      handleScopeRef.current === committedScopeRef.current &&
+      taskSnapshotRef.current?.taskId === current?.taskId &&
+      currentStep?.status.type === 'cancelled';
+    if (
+      handleOwnerRef.current === owner &&
+      (hasUnresolvedTask(current) || cancelledInSameScope)
+    ) {
       detachedBlockers.delete(owner.ownerKey);
       taskSnapshotRef.current = current;
       setTask(current);
@@ -296,15 +312,29 @@ export function useDepositTask(
   }, [cancelOnExit, owner]);
 
   const getCurrentHandle = useCallback(() => {
+    const handle = handleRef.current;
     if (
       scope !== committedScopeRef.current ||
       handleScopeRef.current !== scope ||
       owner !== committedOwnerRef.current ||
       handleOwnerRef.current !== owner ||
-      !(handleRef.current?.isExecutionCurrent?.() ?? true)
+      !handle ||
+      !(handle.isExecutionCurrent?.() ?? true)
     )
       return undefined;
-    return handleRef.current;
+    const reservation = trackedTasksRef.current.get(handle)?.reservation;
+    if (reservation) {
+      const entry = depositTaskRegistry.find(reservation.ownerKey);
+      if (
+        !entry ||
+        entry.token !== reservation.token ||
+        entry.state !== handle.taskState ||
+        entry.detached ||
+        (supportsRecovery(handle) && entry.recordingHandle !== handle)
+      )
+        return undefined;
+    }
+    return handle;
   }, [owner, scope]);
 
   const getRecordingHandle = useCallback(() => {
@@ -315,6 +345,32 @@ export function useDepositTask(
     const handle = detached?.handle ?? handleRef.current ?? retainedHandle;
     const current = handle?.getTask();
     const deposit = current?.steps.at(-1);
+    const reservation = handle
+      ? trackedTasksRef.current.get(handle)?.reservation
+      : undefined;
+    let reservationEntry = retainedHandle ? retained : undefined;
+    if (!retainedHandle && reservation) {
+      reservationEntry = depositTaskRegistry.find(reservation.ownerKey);
+    }
+    const reservationToken = retainedHandle
+      ? retained?.token
+      : reservation?.token;
+    const detachedAtStart = reservationEntry?.detached;
+    const isReservationCurrent = () => {
+      if (!reservationToken) return true;
+      const entry = depositTaskRegistry.find(
+        reservation?.ownerKey ?? owner.ownerKey,
+      );
+      return (
+        entry === reservationEntry &&
+        entry?.token === reservationToken &&
+        entry.state === handle?.taskState &&
+        entry.detached === detachedAtStart &&
+        (handle && supportsRecovery(handle)
+          ? entry.recordingHandle === handle
+          : !entry.recordingHandle || entry.recordingHandle === handle)
+      );
+    };
     if (
       owner !== committedOwnerRef.current ||
       (!detached && !retainedHandle && handleOwnerRef.current !== owner) ||
@@ -325,6 +381,7 @@ export function useDepositTask(
               externalRecovery.token !== retained.token)))) ||
       !handle ||
       (detached && !supportsRecovery(handle)) ||
+      !isReservationCurrent() ||
       !current ||
       !hasRecording(current) ||
       !deposit?.attemptId ||
@@ -359,6 +416,7 @@ export function useDepositTask(
           !accountMatches ||
           owner !== committedOwnerRef.current ||
           !handleIsCurrent ||
+          !isReservationCurrent() ||
           latest?.taskId !== taskId ||
           latestDeposit?.attemptId !== attemptId ||
           latest.recording?.txid !== txid ||
@@ -369,6 +427,7 @@ export function useDepositTask(
           await handle.retryDetachedRecording(
             () =>
               owner === committedOwnerRef.current &&
+              isReservationCurrent() &&
               (retainedHandle
                 ? depositTaskRegistry.find(owner.ownerKey) === retained
                 : detachedBlockersRef.current.get(owner.ownerKey) ===
@@ -385,106 +444,349 @@ export function useDepositTask(
     };
   }, [externalRecovery, owner]);
 
-  const onTaskReady = useCallback(
-    (handle: IDepositTaskHandle) => {
-      if (
-        !eventsActiveRef.current ||
-        scope !== committedScopeRef.current ||
-        owner !== committedOwnerRef.current
-      ) {
-        handle.dispose();
-        return false;
-      }
-      if (handleRef.current === handle) return true;
-      const detached = detachedBlockersRef.current.get(owner.ownerKey);
-      const reattachingDetached = Boolean(
-        handle.taskState && detached?.handle.taskState === handle.taskState,
-      );
-      if (detached && !reattachingDetached) {
-        handle.dispose();
-        return false;
-      }
-      if (detached && reattachingDetached) {
-        detachedBlockersRef.current.delete(owner.ownerKey);
-        if (detached.handle !== handleRef.current) {
-          detached.unsubscribe?.();
-          trackedTasksRef.current.delete(detached.handle);
-          detached.handle.dispose();
-        }
-      }
-      if (
-        handleOwnerRef.current === owner &&
-        owner === committedOwnerRef.current &&
-        hasUnresolvedTask(handleRef.current?.getTask()) &&
-        (!handle.taskState || handle.taskState !== handleRef.current?.taskState)
-      ) {
-        handle.dispose();
-        return false;
-      }
-      const previous = handleRef.current;
-      if (
-        previous &&
-        ![...detachedBlockersRef.current.values()].some(
-          (entry) => entry.handle === previous,
-        )
-      ) {
-        const previousTracked = trackedTasksRef.current.get(previous);
-        previousTracked?.unsubscribe?.();
-        trackedTasksRef.current.delete(previous);
-        previous.dispose();
-        handleRef.current = undefined;
-        handleScopeRef.current = undefined;
-        handleOwnerRef.current = undefined;
-        if (
-          previousTracked?.reservation &&
-          !hasUnresolvedTask(previous.getTask())
-        ) {
-          depositTaskRegistry.release(
-            previousTracked.reservation.ownerKey,
-            previousTracked.reservation.token,
-          );
-        }
-      }
-      const token = handle.taskState
-        ? depositTaskRegistry.reserve(owner.ownerKey, handle.taskState)
+  const retainDetachedTask = useCallback(
+    (tracked: ITrackedTask) => {
+      const { handle, reservation } = tracked;
+      const blockerOwnerKey = reservation?.ownerKey ?? owner.ownerKey;
+      const entry = reservation
+        ? depositTaskRegistry.find(reservation.ownerKey)
         : undefined;
-      if (handle.taskState && !token) {
-        handle.dispose();
-        throw new OneKeyLocalError('Another deposit task is still pending');
-      }
-      if (token && supportsRecovery(handle)) {
-        depositTaskRegistry.retainRecordingHandle(
-          owner.ownerKey,
-          token,
+      if (
+        reservation &&
+        (!entry ||
+          entry.token !== reservation.token ||
+          entry.state !== handle.taskState)
+      )
+        return false;
+      if (
+        reservation &&
+        supportsRecovery(handle) &&
+        !depositTaskRegistry.detach(
+          reservation.ownerKey,
+          reservation.token,
           handle,
-        );
-      }
-      handleRef.current = handle;
-      handleScopeRef.current = scope;
-      handleOwnerRef.current = owner;
-      const tracked: ITrackedTask = {
-        handle,
-        task: handle.getTask(),
-        reservation: token ? { ownerKey: owner.ownerKey, token } : undefined,
-      };
+        )
+      )
+        return false;
+      if (
+        (reservation &&
+          (depositTaskRegistry.find(reservation.ownerKey) !== entry ||
+            (supportsRecovery(handle) &&
+              (entry?.detached !== true ||
+                entry.recordingHandle !== handle)))) ||
+        (detachedBlockersRef.current.has(blockerOwnerKey) &&
+          detachedBlockersRef.current.get(blockerOwnerKey) !== tracked)
+      )
+        return false;
+      detachedBlockersRef.current.set(blockerOwnerKey, tracked);
       trackedTasksRef.current.set(handle, tracked);
-      if (supportsRecovery(handle)) {
-        tracked.unsubscribe = handle.subscribeRecovery(() => {
-          tracked.task = handle.getTask();
-          if (
-            eventsActiveRef.current &&
-            committedOwnerRef.current?.ownerKey === owner.ownerKey &&
-            detachedBlockersRef.current.get(owner.ownerKey) === tracked
-          ) {
-            setTask(tracked.task);
-          }
-        });
+      const syncBlocker = () => {
+        if (
+          (reservation &&
+            (depositTaskRegistry.find(reservation.ownerKey) !== entry ||
+              (supportsRecovery(handle) &&
+                (entry?.detached !== true ||
+                  entry.recordingHandle !== handle)))) ||
+          detachedBlockersRef.current.get(blockerOwnerKey) !== tracked
+        )
+          return;
+        tracked.task = handle.getTask();
+        if (
+          eventsActiveRef.current &&
+          committedOwnerRef.current?.ownerKey === blockerOwnerKey &&
+          (!handleRef.current ||
+            handleOwnerRef.current !== committedOwnerRef.current)
+        )
+          setTask(tracked.task);
+      };
+      if (handle.taskState) {
+        tracked.unsubscribe = handle.taskState.subscribe(syncBlocker);
+      } else if (supportsRecovery(handle)) {
+        tracked.unsubscribe = handle.subscribeRecovery(syncBlocker);
       }
-      taskSnapshotRef.current = handle.getTask();
-      if (eventsActiveRef.current) setTask(taskSnapshotRef.current);
+      syncBlocker();
       return true;
     },
-    [owner, scope],
+    [owner],
+  );
+
+  const onTaskReady = useCallback(
+    (handle: IDepositTaskHandle) => {
+      if (clearingHandleRef.current === handle) return false;
+      const activeTransition = taskReadyTransitionRef.current;
+      if (activeTransition) {
+        if (
+          handle !== activeTransition.incoming &&
+          handle !== activeTransition.previous
+        )
+          handle.dispose();
+        return false;
+      }
+      const transition = { incoming: handle, previous: handleRef.current };
+      taskReadyTransitionRef.current = transition;
+      try {
+        const isHandleCurrent = () => handle.isExecutionCurrent?.() !== false;
+        if (!isHandleCurrent()) {
+          handle.dispose();
+          return false;
+        }
+        if (
+          !eventsActiveRef.current ||
+          scope !== committedScopeRef.current ||
+          owner !== committedOwnerRef.current
+        ) {
+          handle.dispose();
+          return false;
+        }
+        if (handleRef.current === handle) return getCurrentHandle() === handle;
+        const detached = detachedBlockersRef.current.get(owner.ownerKey);
+        let displacedDetached: ITrackedTask | undefined;
+        const reattachingDetached = Boolean(
+          handle.taskState && detached?.handle.taskState === handle.taskState,
+        );
+        if (detached && !reattachingDetached) {
+          handle.dispose();
+          return false;
+        }
+        if (detached && reattachingDetached) {
+          displacedDetached = detached;
+          detachedBlockersRef.current.delete(owner.ownerKey);
+          if (detached.handle !== handleRef.current) {
+            detached.unsubscribe?.();
+            trackedTasksRef.current.delete(detached.handle);
+            detached.handle.dispose();
+          }
+        }
+        if (
+          handleOwnerRef.current === owner &&
+          owner === committedOwnerRef.current &&
+          hasUnresolvedTask(handleRef.current?.getTask()) &&
+          (!handle.taskState ||
+            handle.taskState !== handleRef.current?.taskState)
+        ) {
+          handle.dispose();
+          return false;
+        }
+        const previous = handleRef.current;
+        if (
+          previous &&
+          ![...detachedBlockersRef.current.values()].some(
+            (entry) => entry.handle === previous,
+          )
+        ) {
+          const previousTracked = trackedTasksRef.current.get(previous);
+          previousTracked?.unsubscribe?.();
+          trackedTasksRef.current.delete(previous);
+          handleRef.current = undefined;
+          handleScopeRef.current = undefined;
+          handleOwnerRef.current = undefined;
+          previous.dispose();
+          if (
+            hasUnresolvedTask(previous.getTask()) &&
+            (!handle.taskState || handle.taskState !== previous.taskState)
+          ) {
+            if (previousTracked) retainDetachedTask(previousTracked);
+            handle.dispose();
+            return false;
+          }
+          if (
+            !eventsActiveRef.current ||
+            scope !== committedScopeRef.current ||
+            owner !== committedOwnerRef.current ||
+            !isHandleCurrent() ||
+            handleRef.current
+          ) {
+            if (
+              previousTracked &&
+              (hasUnresolvedTask(previous.getTask()) ||
+                previousTracked === displacedDetached)
+            )
+              retainDetachedTask(previousTracked);
+            handle.dispose();
+            return false;
+          }
+          if (
+            previousTracked?.reservation &&
+            handle.taskState !== previous.taskState &&
+            !hasUnresolvedTask(previous.getTask())
+          ) {
+            const reservation = previousTracked.reservation;
+            const entry = depositTaskRegistry.find(reservation.ownerKey);
+            if (
+              !entry ||
+              entry.token !== reservation.token ||
+              entry.state !== previous.taskState ||
+              (entry.recordingHandle && entry.recordingHandle !== previous) ||
+              !depositTaskRegistry.release(
+                reservation.ownerKey,
+                reservation.token,
+              )
+            ) {
+              handle.dispose();
+              return false;
+            }
+          }
+        }
+        if (
+          !eventsActiveRef.current ||
+          scope !== committedScopeRef.current ||
+          owner !== committedOwnerRef.current ||
+          !isHandleCurrent()
+        ) {
+          if (displacedDetached) retainDetachedTask(displacedDetached);
+          handle.dispose();
+          return false;
+        }
+        const entryBeforeReserve = depositTaskRegistry.find(owner.ownerKey);
+        const wasDetachedBeforeReserve = entryBeforeReserve?.detached === true;
+        const previousRecordingHandle = entryBeforeReserve?.recordingHandle;
+        const token = handle.taskState
+          ? depositTaskRegistry.reserve(owner.ownerKey, handle.taskState)
+          : undefined;
+        if (handle.taskState && !token) {
+          handle.dispose();
+          throw new OneKeyLocalError('Another deposit task is still pending');
+        }
+        const reservedEntry = token
+          ? depositTaskRegistry.find(owner.ownerKey)
+          : undefined;
+        const abortRegistration = () => {
+          handle.dispose();
+          if (
+            !token ||
+            !reservedEntry ||
+            depositTaskRegistry.find(owner.ownerKey) !== reservedEntry ||
+            reservedEntry.token !== token ||
+            reservedEntry.state !== handle.taskState
+          )
+            return;
+          if (!entryBeforeReserve) {
+            if (
+              reservedEntry.recordingHandle &&
+              reservedEntry.recordingHandle !== handle
+            )
+              return;
+            if (hasUnresolvedTask(handle.getTask())) {
+              if (
+                supportsRecovery(handle) &&
+                depositTaskRegistry.retainRecordingHandle(
+                  owner.ownerKey,
+                  token,
+                  handle,
+                )
+              ) {
+                retainDetachedTask({
+                  handle,
+                  task: handle.getTask(),
+                  reservation: { ownerKey: owner.ownerKey, token },
+                });
+              }
+            } else {
+              depositTaskRegistry.release(owner.ownerKey, token);
+            }
+          } else if (
+            wasDetachedBeforeReserve &&
+            previousRecordingHandle &&
+            (!reservedEntry.recordingHandle ||
+              reservedEntry.recordingHandle === previousRecordingHandle ||
+              reservedEntry.recordingHandle === handle)
+          ) {
+            if (reservedEntry.recordingHandle === handle)
+              depositTaskRegistry.retainRecordingHandle(
+                owner.ownerKey,
+                token,
+                previousRecordingHandle,
+              );
+            depositTaskRegistry.detach(
+              owner.ownerKey,
+              token,
+              previousRecordingHandle,
+            );
+            if (displacedDetached) retainDetachedTask(displacedDetached);
+          }
+        };
+        if (
+          !eventsActiveRef.current ||
+          scope !== committedScopeRef.current ||
+          owner !== committedOwnerRef.current ||
+          !isHandleCurrent() ||
+          (token &&
+            (!reservedEntry ||
+              reservedEntry.token !== token ||
+              reservedEntry.state !== handle.taskState ||
+              (reservedEntry.recordingHandle &&
+                reservedEntry.recordingHandle !== handle &&
+                reservedEntry.recordingHandle !== previous &&
+                !(
+                  reservedEntry.recordingHandle === clearingHandleRef.current &&
+                  clearingHandleRef.current?.taskState === handle.taskState
+                ) &&
+                !(
+                  wasDetachedBeforeReserve &&
+                  reservedEntry.recordingHandle === previousRecordingHandle
+                ))))
+        ) {
+          abortRegistration();
+          return false;
+        }
+        if (token && supportsRecovery(handle)) {
+          if (
+            !depositTaskRegistry.retainRecordingHandle(
+              owner.ownerKey,
+              token,
+              handle,
+            )
+          ) {
+            abortRegistration();
+            return false;
+          }
+        }
+        if (
+          !eventsActiveRef.current ||
+          scope !== committedScopeRef.current ||
+          owner !== committedOwnerRef.current ||
+          !isHandleCurrent() ||
+          (token &&
+            (depositTaskRegistry.find(owner.ownerKey)?.token !== token ||
+              depositTaskRegistry.find(owner.ownerKey)?.state !==
+                handle.taskState ||
+              (supportsRecovery(handle) &&
+                depositTaskRegistry.find(owner.ownerKey)?.recordingHandle !==
+                  handle)))
+        ) {
+          abortRegistration();
+          return false;
+        }
+        handleRef.current = handle;
+        handleScopeRef.current = scope;
+        handleOwnerRef.current = owner;
+        const tracked: ITrackedTask = {
+          handle,
+          task: handle.getTask(),
+          reservation: token ? { ownerKey: owner.ownerKey, token } : undefined,
+        };
+        trackedTasksRef.current.set(handle, tracked);
+        if (supportsRecovery(handle)) {
+          tracked.unsubscribe = handle.subscribeRecovery(() => {
+            tracked.task = handle.getTask();
+            if (
+              eventsActiveRef.current &&
+              committedOwnerRef.current?.ownerKey === owner.ownerKey &&
+              detachedBlockersRef.current.get(owner.ownerKey) === tracked
+            ) {
+              setTask(tracked.task);
+            }
+          });
+        }
+        taskSnapshotRef.current = handle.getTask();
+        if (eventsActiveRef.current) setTask(taskSnapshotRef.current);
+        return true;
+      } finally {
+        if (taskReadyTransitionRef.current === transition)
+          taskReadyTransitionRef.current = undefined;
+      }
+    },
+    [getCurrentHandle, owner, scope, retainDetachedTask],
   );
 
   const onTaskChange = useCallback(
@@ -509,21 +811,39 @@ export function useDepositTask(
   const clearTask = useCallback(
     (expectedHandle?: IDepositTaskHandle) => {
       const handle = getCurrentHandle();
-      if (!handle || (expectedHandle && expectedHandle !== handle)) return;
+      if (!handle || (expectedHandle && expectedHandle !== handle))
+        return false;
+      const wasUncertain = hasUncertainTransaction(handle.getTask());
       handleRef.current = undefined;
       taskSnapshotRef.current = undefined;
       const tracked = trackedTasksRef.current.get(handle);
       tracked?.unsubscribe?.();
       trackedTasksRef.current.delete(handle);
-      handle.dispose();
+      const previousClearingHandle = clearingHandleRef.current;
+      clearingHandleRef.current = handle;
+      try {
+        handle.dispose();
+      } finally {
+        clearingHandleRef.current = previousClearingHandle;
+      }
+      const latest = handle.getTask();
+      if (!wasUncertain && hasUncertainTransaction(latest)) {
+        if (tracked) retainDetachedTask(tracked);
+        return false;
+      }
       const entry = tracked?.reservation
         ? depositTaskRegistry.find(tracked.reservation.ownerKey)
         : undefined;
       if (
         tracked?.reservation &&
-        (!cancelOnExit ||
-          !entry?.recordingHandle ||
-          entry.recordingHandle === handle) &&
+        (!entry ||
+          entry.token !== tracked.reservation.token ||
+          entry.state !== handle.taskState ||
+          (entry.recordingHandle && entry.recordingHandle !== handle))
+      )
+        return false;
+      if (
+        tracked?.reservation &&
         (cancelOnExit || !hasUnresolvedTask(handle.getTask()))
       ) {
         depositTaskRegistry.release(
@@ -531,9 +851,16 @@ export function useDepositTask(
           tracked.reservation.token,
         );
       }
-      if (eventsActiveRef.current) setTask(undefined);
+      if (
+        eventsActiveRef.current &&
+        committedOwnerRef.current === owner &&
+        !handleRef.current &&
+        !detachedBlockersRef.current.has(owner.ownerKey)
+      )
+        setTask(undefined);
+      return true;
     },
-    [cancelOnExit, getCurrentHandle],
+    [cancelOnExit, getCurrentHandle, owner, retainDetachedTask],
   );
 
   const clearTaskAfterCancel = useCallback(
@@ -559,8 +886,7 @@ export function useDepositTask(
         )
       )
         return false;
-      clearTask(handle);
-      return true;
+      return clearTask(handle);
     },
     [cancelOnExit, clearTask, getCurrentHandle],
   );
@@ -570,27 +896,36 @@ export function useDepositTask(
       const detached = detachedBlockersRef.current.get(owner.ownerKey);
       const handle = detached?.handle ?? handleRef.current;
       const current = handle?.getTask();
+      const tracked = handle && trackedTasksRef.current.get(handle);
+      const reservation = tracked?.reservation;
+      const ownsReservation = () => {
+        if (!reservation) return true;
+        const entry = depositTaskRegistry.find(reservation.ownerKey);
+        return (
+          entry?.token === reservation.token &&
+          entry.state === handle?.taskState &&
+          (!entry.recordingHandle || entry.recordingHandle === handle)
+        );
+      };
       if (
         owner !== committedOwnerRef.current ||
         (!detached && handleOwnerRef.current !== owner) ||
         !handle ||
         current?.taskId !== taskId ||
         current.recording?.txid !== txid ||
-        !hasRecording(current)
+        !hasRecording(current) ||
+        !ownsReservation()
       )
         return false;
       if (detached) detachedBlockersRef.current.delete(owner.ownerKey);
       if (handleRef.current === handle) handleRef.current = undefined;
-      const tracked = trackedTasksRef.current.get(handle);
       tracked?.unsubscribe?.();
       trackedTasksRef.current.delete(handle);
       taskSnapshotRef.current = undefined;
       handle.dispose();
-      if (tracked?.reservation) {
-        depositTaskRegistry.release(
-          tracked.reservation.ownerKey,
-          tracked.reservation.token,
-        );
+      if (reservation && !ownsReservation()) return false;
+      if (reservation && ownsReservation()) {
+        depositTaskRegistry.release(reservation.ownerKey, reservation.token);
       }
       if (eventsActiveRef.current) setTask(undefined);
       return true;
@@ -612,6 +947,8 @@ export function useDepositTask(
           const entry = depositTaskRegistry.find(owner.ownerKey);
           const current = entry?.state.getTask();
           const deposit = current?.steps.at(-1);
+          const detachedAtStart = entry?.detached;
+          const recordingHandleAtStart = entry?.recordingHandle;
           if (
             !entry ||
             !current ||
@@ -641,6 +978,8 @@ export function useDepositTask(
             owner !== committedOwnerRef.current ||
             (canFinish && !canFinish()) ||
             depositTaskRegistry.find(owner.ownerKey) !== entry ||
+            entry.detached !== detachedAtStart ||
+            entry.recordingHandle !== recordingHandleAtStart ||
             latest.taskId !== taskId ||
             latest.steps.at(-1)?.attemptId !== deposit.attemptId ||
             latest.recording?.txid !== txid ||
@@ -732,26 +1071,30 @@ export function useDepositTask(
     [clearRecordingTask, owner],
   );
 
-  const clearTaskBeforeAnySend = useCallback(() => {
-    const handle = getCurrentHandle();
-    const currentTask = handle?.getTask();
-    const current = currentTask?.steps[currentTask.currentStepIndex];
-    const safeToEdit =
-      (current?.status.type === 'cancelled' ||
-        (current?.status.type === 'failed' &&
-          current.status.stage === 'beforeSend')) &&
-      currentTask?.steps.every(
-        (step) =>
-          step.status.type === 'waiting' ||
-          step.status.type === 'ready' ||
-          step.status.type === 'skipped' ||
-          step.status.type === 'cancelled' ||
-          (step.status.type === 'failed' && step.status.stage === 'beforeSend'),
-      );
-    if (!handle || !safeToEdit) return false;
-    clearTask();
-    return true;
-  }, [clearTask, getCurrentHandle]);
+  const clearTaskBeforeAnySend = useCallback(
+    (expectedHandle?: IDepositTaskHandle) => {
+      const handle = getCurrentHandle();
+      if (expectedHandle && handle !== expectedHandle) return false;
+      const currentTask = handle?.getTask();
+      const current = currentTask?.steps[currentTask.currentStepIndex];
+      const safeToEdit =
+        (current?.status.type === 'cancelled' ||
+          (current?.status.type === 'failed' &&
+            current.status.stage === 'beforeSend')) &&
+        currentTask?.steps.every(
+          (step) =>
+            step.status.type === 'waiting' ||
+            step.status.type === 'ready' ||
+            step.status.type === 'skipped' ||
+            step.status.type === 'cancelled' ||
+            (step.status.type === 'failed' &&
+              step.status.stage === 'beforeSend'),
+        );
+      if (!handle || !safeToEdit) return false;
+      return clearTask(handle);
+    },
+    [clearTask, getCurrentHandle],
+  );
 
   useEffect(() => {
     const trackedTasks = trackedTasksRef.current;
@@ -761,9 +1104,17 @@ export function useDepositTask(
       trackedTasks.forEach(({ handle, unsubscribe, reservation }) => {
         unsubscribe?.();
         handle.dispose();
-        if (reservation && !hasUnresolvedTask(handle.getTask())) {
+        const entry = reservation
+          ? depositTaskRegistry.find(reservation.ownerKey)
+          : undefined;
+        const ownsReservation =
+          reservation &&
+          entry?.token === reservation.token &&
+          entry.state === handle.taskState &&
+          (!entry.recordingHandle || entry.recordingHandle === handle);
+        if (ownsReservation && !hasUnresolvedTask(handle.getTask())) {
           depositTaskRegistry.release(reservation.ownerKey, reservation.token);
-        } else if (reservation && supportsRecovery(handle)) {
+        } else if (ownsReservation && supportsRecovery(handle)) {
           depositTaskRegistry.detach(
             reservation.ownerKey,
             reservation.token,

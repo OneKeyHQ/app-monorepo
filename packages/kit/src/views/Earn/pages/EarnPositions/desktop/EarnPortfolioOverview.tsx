@@ -85,7 +85,11 @@ export function EarnPortfolioOverview({
   }
   return (
     <YStack px="$5" userSelect="none">
-      <ProtocolSplit shares={shares} onOpenProtocols={onOpenSplitProtocols} />
+      <ProtocolSplit
+        shares={shares}
+        onOpenProtocols={onOpenSplitProtocols}
+        portfolio
+      />
     </YStack>
   );
 }

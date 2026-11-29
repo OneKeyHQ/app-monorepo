@@ -206,19 +206,28 @@ export async function getBorrowEModeStatus(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{ data: IBorrowEModeStatus }>(
     '/earn/v1/borrow/e-mode/status',
     { params: { ...rest, accountAddress } },
   );
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }
 
@@ -638,15 +647,18 @@ export async function getBorrowManagePage(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     type: 'supply' | 'withdraw' | 'borrow' | 'repay';
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     data: IBorrowManagePage;
@@ -656,6 +668,12 @@ export async function getBorrowManagePage(
       accountAddress,
     },
   });
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }
 

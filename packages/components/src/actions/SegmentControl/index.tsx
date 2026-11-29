@@ -63,6 +63,7 @@ export interface ISegmentControlProps extends Omit<IXStackProps, 'onChange'> {
   activeBackgroundColor?: GetProps<typeof YStack>['bg'];
   activeTextColor?: string;
   inactiveTextColor?: string;
+  exposePressedState?: boolean;
 }
 
 function isSameLayout(a: LayoutRectangle | undefined, b: LayoutRectangle) {
@@ -86,6 +87,7 @@ function SegmentControlItem({
   disabled,
   activeTextColor,
   inactiveTextColor,
+  exposePressedState,
   testID,
   onLayout,
   ...rest
@@ -100,6 +102,7 @@ function SegmentControlItem({
   onItemLayout: (index: number, layout: LayoutRectangle) => void;
   activeTextColor?: string;
   inactiveTextColor?: string;
+  exposePressedState?: boolean;
 } & IItemStyleProps) {
   const ref = useRef<TamaguiElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -195,7 +198,7 @@ function SegmentControlItem({
       py={floating ? '$1' : '$1.5'}
       px={floating ? '$3' : '$3.5'}
       $gtMd={gtMdStyle}
-      onPress={handleChange}
+      onPress={exposePressedState && disabled ? undefined : handleChange}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       borderRadius="$full"
@@ -204,6 +207,13 @@ function SegmentControlItem({
       focusable={!disabled}
       focusVisibleStyle={focusVisibleStyleConst}
       {...keyboardProps}
+      {...(exposePressedState
+        ? ({
+            role: 'button',
+            'aria-pressed': active,
+            'aria-disabled': Boolean(disabled),
+          } as const)
+        : undefined)}
       testID={testID}
       {...(!active &&
         !floating && {
@@ -232,6 +242,7 @@ function SegmentControlFrame(
     activeBackgroundColor,
     activeTextColor,
     inactiveTextColor,
+    exposePressedState,
     ...rest
   }: ISegmentControlProps,
   ref: React.ForwardedRef<TamaguiElement>,
@@ -315,6 +326,7 @@ function SegmentControlFrame(
           onItemLayout={handleItemLayout}
           activeTextColor={activeTextColor}
           inactiveTextColor={inactiveTextColor}
+          exposePressedState={exposePressedState}
           // The thumb is positioned from a measured layout. Until that layout
           // arrives the active item paints the highlight itself, so the
           // control never renders a frame without a selection.

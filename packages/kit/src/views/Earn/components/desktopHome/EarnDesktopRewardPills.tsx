@@ -3,17 +3,21 @@ import type { ReactNode } from 'react';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
+  Icon,
   SizableText,
   Skeleton,
   Spinner,
+  Stack,
   XStack,
   useMedia,
 } from '@onekeyhq/components';
 import { getSharedButtonStyles } from '@onekeyhq/components/src/primitives/Button';
+import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { WrappedActionButton } from '../PortfolioTabContent';
 
@@ -53,15 +57,17 @@ function PillFrame({
   const media = useMedia();
   const reduceMotion = useReducedMotion();
   const press = disabled ? undefined : onPress;
+  const textPadding = platformEnv.isDesktop && media.gtMd ? '$4' : '$3.5';
   return (
     <XStack
       testID={testID}
       role="button"
+      aria-disabled={platformEnv.isDesktop && disabled ? true : undefined}
       ai="center"
       gap="$2"
       h={getRewardPillHeight(media.gtMd)}
-      pl={isText ? '$3.5' : '$1.5'}
-      pr="$3.5"
+      pl={isText ? textPadding : '$1.5'}
+      pr={isText ? textPadding : '$3.5'}
       borderRadius="$full"
       borderCurve="continuous"
       bg={SECONDARY_STYLES.bg}
@@ -93,9 +99,73 @@ export function EarnDesktopRewardPillsSkeleton() {
   );
 }
 
+function RewardPillToken({
+  row,
+  isDesktopWide,
+}: {
+  row: IEarnDesktopTileRow;
+  isDesktopWide: boolean;
+}) {
+  if (!isDesktopWide) {
+    return (
+      <Token
+        size="sm"
+        tokenImageUri={row.logoURI}
+        showNetworkIcon
+        networkId={row.networkId}
+      />
+    );
+  }
+  return (
+    <Stack w={22} h={22} position="relative" flexShrink={0}>
+      <Token
+        size="sm"
+        tokenImageUri={row.logoURI}
+        w={22}
+        h={22}
+        resizeWidth={22}
+        fallback={
+          <Stack
+            w={22}
+            h={22}
+            bg="$gray5"
+            ai="center"
+            jc="center"
+            borderRadius="$full"
+          >
+            <Icon
+              size="$5"
+              w={22}
+              h={22}
+              name="CryptoCoinOutline"
+              color="$iconSubdued"
+            />
+          </Stack>
+        }
+      />
+      {row.networkId ? (
+        <Stack
+          position="absolute"
+          right={-3.5}
+          bottom={-3.5}
+          bg="$bgApp"
+          borderRadius="$full"
+        >
+          {/* Composite the translucent pill color before it overlaps artwork. */}
+          <Stack p={1.5} bg="$bgStrong" borderRadius="$full">
+            <NetworkAvatar networkId={row.networkId} size="$3" />
+          </Stack>
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}
+
 // "Claim 0.52 MORPHO": the reward's own button, with what it pays
 function RewardPill({ row }: { row: IEarnDesktopTileRow }) {
   const [{ hideValue }] = useSettingsValuePersistAtom();
+  const media = useMedia();
+  const isDesktopWide = Boolean(platformEnv.isDesktop && media.gtMd);
   const { action } = row;
   if (!action) {
     return null;
@@ -113,20 +183,20 @@ function RewardPill({ row }: { row: IEarnDesktopTileRow }) {
   }) => (
     <PillFrame
       testID={`earn-desktop-reward-pill-${row.key}`}
-      disabled={disabled}
+      disabled={disabled || (platformEnv.isDesktop && loading)}
       onPress={onPress}
     >
       {loading ? (
-        <XStack w="$6" h="$6" ai="center" jc="center">
-          <Spinner size="small" />
+        <XStack
+          w={isDesktopWide ? 22 : '$6'}
+          h={isDesktopWide ? 22 : '$6'}
+          ai="center"
+          jc="center"
+        >
+          <Spinner size="small" scale={isDesktopWide ? 1.1 : undefined} />
         </XStack>
       ) : (
-        <Token
-          size="sm"
-          tokenImageUri={row.logoURI}
-          showNetworkIcon
-          networkId={row.networkId}
-        />
+        <RewardPillToken row={row} isDesktopWide={isDesktopWide} />
       )}
       <EarnText text={text} size="$bodyMdMedium" />
       {row.amount === undefined ? (

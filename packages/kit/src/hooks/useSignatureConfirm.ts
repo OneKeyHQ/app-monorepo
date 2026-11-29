@@ -21,6 +21,7 @@ import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -73,6 +74,7 @@ type IBuildUnsignedTxParams = {
   }) => void | Promise<void>;
   preserveBatchTxIds?: boolean;
   onBeforePreActions?: () => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   isNavigationCurrent?: () => boolean;
   broadcastDeadline?: number;
@@ -170,6 +172,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         onBeforeSend,
         preserveBatchTxIds,
         onBeforePreActions,
+        onPreActionsLifecycle,
         reviewQuoteValidUntil,
         isNavigationCurrent,
         broadcastDeadline,
@@ -405,6 +408,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             onBeforeSend,
             preserveBatchTxIds,
             onBeforePreActions,
+            onPreActionsLifecycle,
             reviewQuoteValidUntil,
             broadcastDeadline,
             beforeBroadcastAction,
@@ -431,6 +435,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
               onBeforeSend,
               preserveBatchTxIds,
               onBeforePreActions,
+              onPreActionsLifecycle,
               reviewQuoteValidUntil,
               broadcastDeadline,
               beforeBroadcastAction,

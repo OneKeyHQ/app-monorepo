@@ -15,6 +15,7 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Alert,
+  Button,
   Dialog,
   HeightTransition,
   Icon,
@@ -291,12 +292,103 @@ function WithdrawPathCards({
   selectedIndex,
   onSelect,
   disabled,
+  renderInlineClaim,
 }: {
   boxes: IWithdrawPathBox[];
   selectedIndex: number;
   onSelect: (index: number) => void;
   disabled?: boolean;
+  renderInlineClaim?: (box: IWithdrawPathBox, index: number) => ReactNode;
 }) {
+  if (platformEnv.isDesktop) {
+    return (
+      <YStack role="radiogroup" gap="$2">
+        {boxes.map((box, index) => {
+          const isSelected = index === selectedIndex;
+          const isDisabled = Boolean(box.disabled) || Boolean(disabled);
+          const claim = renderInlineClaim?.(box, index);
+          const handlePress = () => {
+            if (!isDisabled) onSelect(index);
+          };
+          return (
+            <XStack
+              key={`${box.withdrawType ?? ''}-${index}`}
+              ai="center"
+              bg={isSelected ? '$bgActive' : '$bgSubdued'}
+              borderRadius="$3"
+              borderCurve="continuous"
+            >
+              <YStack
+                testID={`earn-withdraw-path-${box.withdrawType ?? index}`}
+                role="radio"
+                aria-checked={isSelected}
+                aria-disabled={isDisabled}
+                flex={1}
+                minWidth={0}
+                minHeight={64}
+                jc="center"
+                pl="$4"
+                pr="$3"
+                py="$3"
+                userSelect="none"
+                cursor={isDisabled ? 'not-allowed' : 'pointer'}
+                opacity={box.disabled ? 0.5 : 1}
+                hoverStyle={
+                  !isDisabled && !isSelected ? { bg: '$bgHover' } : undefined
+                }
+                pressStyle={!isDisabled ? { bg: '$bgActive' } : undefined}
+                onPress={isDisabled ? undefined : handlePress}
+                {...(isDisabled
+                  ? undefined
+                  : buildKeyboardPressProps(handlePress))}
+              >
+                <XStack ai="center" gap="$3">
+                  <YStack flex={1} minWidth={0} gap="$1">
+                    <SizableText size="$bodyMdMedium">
+                      {box.title.text}
+                    </SizableText>
+                    {box.subtitle?.text ? (
+                      <SizableText size="$bodySm" color="$textSubdued">
+                        {box.subtitle.text}
+                      </SizableText>
+                    ) : null}
+                  </YStack>
+                  {box.subtitleDescription?.text ? (
+                    <SizableText
+                      size="$bodySm"
+                      color={box.subtitleDescription.color || '$textSubdued'}
+                      flexShrink={1}
+                      maxWidth="50%"
+                      textAlign="right"
+                    >
+                      {box.subtitleDescription.text}
+                    </SizableText>
+                  ) : null}
+                  {!claim || !box.disabled ? (
+                    <Icon
+                      name={
+                        isSelected
+                          ? 'CheckRadioSolid'
+                          : 'CirclePlaceholderOnOutline'
+                      }
+                      color={isSelected ? '$iconSuccess' : '$iconSubdued'}
+                      size="$5"
+                      flexShrink={0}
+                    />
+                  ) : null}
+                </XStack>
+              </YStack>
+              {claim ? (
+                <XStack pr="$3" flexShrink={0}>
+                  {claim}
+                </XStack>
+              ) : null}
+            </XStack>
+          );
+        })}
+      </YStack>
+    );
+  }
   return (
     <XStack role="radiogroup" gap="$2" flexWrap="wrap">
       {boxes.map((box, index) => {
@@ -376,34 +468,67 @@ function WithdrawPathCardsPlaceholder({
   boxes: IWithdrawPathBox[];
 }) {
   return (
-    <XStack gap="$2" flexWrap="wrap" aria-hidden>
+    <XStack
+      gap="$2"
+      flexWrap={platformEnv.isDesktop ? undefined : 'wrap'}
+      flexDirection={platformEnv.isDesktop ? 'column' : 'row'}
+      aria-hidden
+    >
       {boxes.map((box, index) => (
         <YStack
           key={index}
-          flexGrow={1}
-          flexBasis={0}
-          minWidth="$36"
+          flexGrow={platformEnv.isDesktop ? undefined : 1}
+          flexBasis={platformEnv.isDesktop ? undefined : 0}
+          minWidth={platformEnv.isDesktop ? undefined : '$36'}
+          minHeight={platformEnv.isDesktop ? 64 : undefined}
+          jc={platformEnv.isDesktop ? 'center' : undefined}
           gap="$1"
-          pl="$3"
-          pr="$2"
+          pl={platformEnv.isDesktop ? '$4' : '$3'}
+          pr={platformEnv.isDesktop ? '$3' : '$2'}
           py="$3"
           bg="$bgSubdued"
           borderRadius="$3"
           borderCurve="continuous"
         >
-          <YStack h="$5" jc="center">
-            <Skeleton w={96} h="$3" borderRadius="$1" />
-          </YStack>
-          {box.subtitle?.text ? (
-            <YStack h="$4" jc="center">
-              <Skeleton w={72} h="$2.5" borderRadius="$1" />
-            </YStack>
-          ) : null}
-          {box.subtitleDescription?.text ? (
-            <YStack h="$4" jc="center">
-              <Skeleton w={112} h="$2.5" borderRadius="$1" />
-            </YStack>
-          ) : null}
+          {platformEnv.isDesktop ? (
+            <XStack ai="center" gap="$3">
+              <YStack flex={1} minWidth={0} gap="$1">
+                <YStack h="$5" jc="center">
+                  <Skeleton w={96} maxWidth="100%" h="$3" borderRadius="$1" />
+                </YStack>
+                {box.subtitle?.text ? (
+                  <YStack h="$4" jc="center">
+                    <Skeleton
+                      w={72}
+                      maxWidth="100%"
+                      h="$2.5"
+                      borderRadius="$1"
+                    />
+                  </YStack>
+                ) : null}
+              </YStack>
+              {box.subtitleDescription?.text ? (
+                <Skeleton w={112} maxWidth="50%" h="$2.5" borderRadius="$1" />
+              ) : null}
+              <Stack w="$5" h="$5" />
+            </XStack>
+          ) : (
+            <>
+              <YStack h="$5" jc="center">
+                <Skeleton w={96} h="$3" borderRadius="$1" />
+              </YStack>
+              {box.subtitle?.text ? (
+                <YStack h="$4" jc="center">
+                  <Skeleton w={72} h="$2.5" borderRadius="$1" />
+                </YStack>
+              ) : null}
+              {box.subtitleDescription?.text ? (
+                <YStack h="$4" jc="center">
+                  <Skeleton w={112} h="$2.5" borderRadius="$1" />
+                </YStack>
+              ) : null}
+            </>
+          )}
         </YStack>
       ))}
     </XStack>
@@ -3151,6 +3276,20 @@ export function UniversalWithdraw({
     }
     return rows;
   })();
+  const canInlinePathClaim = (box: IWithdrawPathBox) =>
+    Boolean(
+      platformEnv.isDesktop &&
+      isTransactionConfirmationCurrent &&
+      showWithdrawPathSummary &&
+      withdrawPathConfirmBoxes.length > 1 &&
+      !showWithdrawPathPlaceholder &&
+      box.tip?.text &&
+      box.tip.button?.type === EClaimType.Claim &&
+      box.tip.button.data &&
+      protocolInfo &&
+      tokenInfo,
+    );
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
@@ -3251,6 +3390,44 @@ export function UniversalWithdraw({
           selectedIndex={effectiveSelectedWithdrawPathIndex}
           onSelect={handleSelectWithdrawPath}
           disabled={Boolean(isDisabled) || showWithdrawPathPlaceholder}
+          renderInlineClaim={(box, index) => {
+            const claimButton = box.tip?.button;
+            if (
+              !canInlinePathClaim(box) ||
+              claimButton?.type !== EClaimType.Claim ||
+              !claimButton.data ||
+              !protocolInfo ||
+              !tokenInfo
+            )
+              return null;
+            const claimData = claimButton.data;
+            return (
+              <EarnActionIcon
+                key={`claim-${box.withdrawType ?? index}`}
+                actionIcon={claimButton}
+                protocolInfo={{ ...protocolInfo, claimable: claimData.balance }}
+                tokenInfo={tokenInfo}
+                token={claimData.token.info}
+                onActionSuccess={() => setClaimRefreshKey((key) => key + 1)}
+                trigger={({
+                  onPress: onClaimPress,
+                  disabled: claimDisabled,
+                  loading: claimLoading,
+                }) => (
+                  <Button
+                    testID={`earn-withdraw-path-claim-${box.withdrawType ?? index}`}
+                    size="small"
+                    variant="tertiary"
+                    disabled={claimDisabled}
+                    loading={claimLoading}
+                    onPress={onClaimPress}
+                  >
+                    {claimButton.text.text}
+                  </Button>
+                )}
+              />
+            );
+          }}
         />
       ) : null}
       {isTransactionConfirmationCurrent
@@ -3264,6 +3441,27 @@ export function UniversalWithdraw({
               !tokenInfo
             )
               return null;
+            if (canInlinePathClaim(box)) {
+              return (
+                <Alert
+                  key={`claim-tip-${box.withdrawType ?? index}`}
+                  icon="InfoCircleOutline"
+                  type={resolveEarnAlertType(box.tip.type)}
+                  renderTitle={() => (
+                    <EarnText text={box.tip?.text} size="$bodyMdMedium" />
+                  )}
+                  descriptionComponent={
+                    box.tip.description ? (
+                      <EarnText
+                        text={box.tip.description}
+                        size="$bodyMd"
+                        color="$textSubdued"
+                      />
+                    ) : undefined
+                  }
+                />
+              );
+            }
             const claimData = claimButton.data;
             return (
               <EarnActionIcon

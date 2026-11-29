@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ReactNode } from 'react';
 
+import { useNavigation } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
   ActionList,
+  Button,
   Icon,
   Input,
   Page,
@@ -208,13 +217,23 @@ function NetworkLogos({ token }: { token: IEarnAssetSelectToken }) {
 }
 
 // A row's menu place (its button's width), where the row has none
-function MenuPlace() {
-  return <Stack w="$6" flexShrink={0} />;
+function MenuPlace({ isDesktopWide }: { isDesktopWide: boolean }) {
+  return isDesktopWide ? (
+    <Stack w={38} h={38} ml={-8} mr={-4} flexShrink={0} />
+  ) : (
+    <Stack w="$6" flexShrink={0} />
+  );
 }
 
 // Where the token has one contract to name: a network's own coin has none,
 // a token across several networks has one on each
-function TokenMenu({ token }: { token: IEarnAssetSelectToken }) {
+function TokenMenu({
+  token,
+  isDesktopWide,
+}: {
+  token: IEarnAssetSelectToken;
+  isDesktopWide: boolean;
+}) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const contract =
@@ -222,14 +241,32 @@ function TokenMenu({ token }: { token: IEarnAssetSelectToken }) {
       ? token.addresses[0]
       : undefined;
   if (!contract) {
-    return <MenuPlace />;
+    return <MenuPlace isDesktopWide={isDesktopWide} />;
   }
   return (
-    <Stack alignSelf="center">
+    <Stack
+      alignSelf="center"
+      {...(isDesktopWide
+        ? {
+            w: 38,
+            h: 38,
+            ml: -8,
+            mr: -4,
+            flexShrink: 0,
+            ai: 'center',
+            jc: 'center',
+          }
+        : undefined)}
+    >
       <ActionList
         title={token.symbol}
         renderTrigger={
-          <ListItem.IconButton icon="DotVerSolid" variant="tertiary" />
+          <ListItem.IconButton
+            testID={`earn-asset-select-menu-${token.symbol}`}
+            icon="DotVerSolid"
+            variant="tertiary"
+            {...(isDesktopWide ? { m: 0 } : undefined)}
+          />
         }
         items={[
           {
@@ -341,7 +378,10 @@ function TokenRow({
         fiatValue={token.fiatValue}
       />
       <RowCheck isSelected={isSelected} />
-      <TokenMenu token={token} />
+      <TokenMenu
+        token={token}
+        isDesktopWide={Boolean(platformEnv.isDesktop && isWide)}
+      />
     </ListItem>
   );
 }
@@ -354,6 +394,7 @@ function ClassRow({
   networkId,
   isSelected,
   isWide,
+  isSearching,
   onPick,
 }: {
   row: IEarnAssetSelectClassRow;
@@ -361,6 +402,7 @@ function ClassRow({
   networkId?: string;
   isSelected: boolean;
   isWide: boolean;
+  isSearching: boolean;
   onPick: (pick: IEarnAssetPick) => void;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
@@ -394,7 +436,14 @@ function ClassRow({
           getEarnAssetClassLabel(intl, row.assetClass),
         )}
         primaryTextProps={{ numberOfLines: 1 }}
-        secondary={earnCopy.classMembers(shown, rest)}
+        secondary={
+          platformEnv.isDesktop &&
+          isWide &&
+          isSearching &&
+          purpose === 'loanSupply'
+            ? undefined
+            : earnCopy.classMembers(shown, rest)
+        }
         secondaryTextProps={{ numberOfLines: 1 }}
       />
       <RowFigure
@@ -404,7 +453,7 @@ function ClassRow({
         isKind
       />
       <RowCheck isSelected={isSelected} />
-      <MenuPlace />
+      <MenuPlace isDesktopWide={Boolean(platformEnv.isDesktop && isWide)} />
     </ListItem>
   );
 }
@@ -494,16 +543,48 @@ function SearchEmpty({
   );
 }
 
+const subscribeNoOwner = () => () => undefined;
+const isNoOwnerCurrent = () => true;
+
 function EarnRouterAssetSelectPage() {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const screenNavigation = useNavigation();
   const route = useAppRoute<
     IModalStakingParamList,
     EModalStakingRoutes.EarnRouterAssetSelect
   >();
-  const { purpose, title, tokens, selected, networks, modalHeight, onSelect } =
-    route.params;
+  const {
+    purpose,
+    title,
+    tokens,
+    selected,
+    networks,
+    modalHeight,
+    externalOwner,
+    onSelect,
+  } = route.params;
+  const isCapturedOwnerCurrent = useSyncExternalStore(
+    externalOwner?.subscribe ?? subscribeNoOwner,
+    externalOwner?.isCurrent ?? isNoOwnerCurrent,
+    externalOwner?.isCurrent ?? isNoOwnerCurrent,
+  );
+  const ownerSelectionPending = useRef(false);
+  const ownerSelectionRevision = useRef(0);
+  const ownerPickerMounted = useRef(false);
+  useEffect(() => {
+    ownerPickerMounted.current = true;
+    const unsubscribe = screenNavigation.addListener('blur', () => {
+      ownerSelectionRevision.current += 1;
+      ownerSelectionPending.current = false;
+    });
+    return () => {
+      ownerPickerMounted.current = false;
+      ownerSelectionRevision.current += 1;
+      unsubscribe();
+    };
+  }, [screenNavigation]);
   const { gtMd } = useMedia();
   const isWide = Boolean((platformEnv.isDesktop || platformEnv.isWeb) && gtMd);
   const { getClipboard } = useClipboard();
@@ -555,10 +636,36 @@ function EarnRouterAssetSelectPage() {
 
   const handlePick = useCallback(
     (pick: IEarnAssetPick) => {
+      if (externalOwner) {
+        if (ownerSelectionPending.current || !screenNavigation.isFocused())
+          return;
+        ownerSelectionPending.current = true;
+        ownerSelectionRevision.current += 1;
+        const revision = ownerSelectionRevision.current;
+        void (async () => {
+          try {
+            if (
+              !externalOwner.isCurrent() ||
+              !(await externalOwner.verifyCurrent()) ||
+              !externalOwner.isCurrent() ||
+              !ownerPickerMounted.current ||
+              revision !== ownerSelectionRevision.current ||
+              !screenNavigation.isFocused()
+            )
+              return;
+            navigation.popStack();
+            onSelect(pick);
+          } finally {
+            if (revision === ownerSelectionRevision.current)
+              ownerSelectionPending.current = false;
+          }
+        })();
+        return;
+      }
       navigation.popStack();
       onSelect(pick);
     },
-    [navigation, onSelect],
+    [externalOwner, navigation, onSelect, screenNavigation],
   );
   const isPicked = (pick: IEarnAssetPick) =>
     Boolean(selected && isSameAssetPick(selected, pick));
@@ -697,13 +804,21 @@ function EarnRouterAssetSelectPage() {
     figureLabel = intl.formatMessage({ id: ETranslations.defi_borrow_apy });
   }
 
+  const isDesktopLoanSupplyAddressEmpty =
+    platformEnv.isDesktop &&
+    isWide &&
+    purpose === 'loanSupply' &&
+    isAddressKeyword(keyword);
   let emptyDescription: string | undefined;
-  if (isSearching) {
+  if (
+    isSearching &&
+    !(platformEnv.isDesktop && isWide && purpose === 'loanSupply')
+  ) {
     emptyDescription = intl.formatMessage({
       id: ETranslations.description_check_spelling_or_paste_contract_address,
     });
   }
-  if (isAddressKeyword(keyword)) {
+  if (isAddressKeyword(keyword) && !isDesktopLoanSupplyAddressEmpty) {
     if (purpose !== 'earn') {
       emptyDescription = earnCopy.assetSelectNoLoan;
     } else if (network) {
@@ -727,6 +842,7 @@ function EarnRouterAssetSelectPage() {
             networkId,
           })}
           isWide={isWide}
+          isSearching={isSearching}
           onPick={handlePick}
         />
       ) : (
@@ -748,7 +864,11 @@ function EarnRouterAssetSelectPage() {
     )
   ) : (
     <SearchEmpty
-      title={intl.formatMessage({ id: ETranslations.empty_no_tokens_found })}
+      title={
+        isDesktopLoanSupplyAddressEmpty
+          ? earnCopy.assetSelectNoLoan
+          : intl.formatMessage({ id: ETranslations.empty_no_tokens_found })
+      }
       description={emptyDescription}
     />
   );
@@ -812,6 +932,26 @@ function EarnRouterAssetSelectPage() {
     </ScrollView>
   );
 
+  if (externalOwner && !isCapturedOwnerCurrent) {
+    return (
+      <Page safeAreaEnabled={false}>
+        <Page.Header title={title} />
+        <Page.Body>
+          <YStack p="$5" gap="$3">
+            <SizableText color="$textSubdued">
+              {intl.formatMessage({ id: ETranslations.global_failed })}
+            </SizableText>
+            <Button
+              testID="earn-asset-owner-back"
+              onPress={() => navigation.popStack()}
+            >
+              {intl.formatMessage({ id: ETranslations.global_back })}
+            </Button>
+          </YStack>
+        </Page.Body>
+      </Page>
+    );
+  }
   return (
     <Page safeAreaEnabled={false}>
       <Page.Header

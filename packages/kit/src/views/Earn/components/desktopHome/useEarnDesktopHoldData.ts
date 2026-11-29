@@ -1,9 +1,14 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../../earnUtils';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import {
   collectLendingOffers,
@@ -18,6 +23,7 @@ import {
 } from './useEarnDesktopHomeData';
 
 import type { IEarnDesktopHoldRow } from './earnDesktopHome.utils';
+import type { IEarnDesktopHoldOwner } from './useEarnDesktopHoldRows';
 import type { IUseEarnPortfolioReturn } from '../../hooks/useEarnPortfolio';
 
 /**
@@ -45,13 +51,32 @@ export function useEarnDesktopHoldData({
     isListReady,
     markets,
     isLoaded: isMarketsLoaded,
-  } = useEarnDesktopMarkets({ isActive });
+    listGeneration,
+    isListGenerationCurrent,
+    hasListError,
+    retryList,
+  } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
   // Asked from the market list itself, not after the public reserves
-  const accountMarkets = useEarnDesktopAccountMarkets({
+  const accountResult = useEarnDesktopAccountMarkets({
     markets: marketList,
     isListReady,
     isActive,
+    listGeneration,
+    isListGenerationCurrent,
   });
+  const refreshAccount = accountResult.refresh;
+  const refresh = useCallback(async () => {
+    if (hasListError) await retryList();
+    else await refreshAccount();
+  }, [hasListError, refreshAccount, retryList]);
+  const accountMarkets = useMemo(
+    () => ({
+      ...accountResult,
+      hasError: hasListError || accountResult.hasError,
+      refresh,
+    }),
+    [accountResult, hasListError, refresh],
+  );
   // The networks Earn offers on, where the wallet's balances are fetched
   // fresh rather than read from the wallet home's cache alone
   const earnNetworkIds = useMemo(
@@ -86,11 +111,14 @@ export function useEarnDesktopHoldData({
     lendingOffers,
     isActive,
     isReady: wallet.isLoaded && !isAssetsLoading && isMarketsLoaded,
+    owner: wallet,
   });
   return {
     marketList,
     markets,
     isMarketsLoaded,
+    hasListError,
+    retryList,
     accountMarkets,
     wallet,
     lending,
@@ -104,20 +132,118 @@ export function useEarnDesktopHoldData({
  * every way to earn on it there, and the offer whose rate the row showed
  * chosen, on its network
  */
-export function useEarnDesktopOpenHoldRow() {
+export function useEarnDesktopOpenHoldRow(
+  owner: IEarnDesktopHoldOwner,
+  hold: { rows: IEarnDesktopHoldRow[]; isLoaded: boolean },
+) {
   const navigation = useAppNavigation();
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const {
+    version: selectorVersion,
+    isAligned,
+    isCurrent: isSelectorCurrent,
+  } = useEarnSelectorRevision();
+  const isDesktop = Boolean(platformEnv.isDesktop);
+  const {
+    isExternalOwner,
+    ownerToken,
+    ownerRevision,
+    isOwnerCurrent,
+    verifyOwnerCurrent,
+  } = owner;
+  const scope = useCommittedEarnScopeGuard(
+    isDesktop
+      ? JSON.stringify([
+          earnPortfolioAccountScope({
+            account: activeAccount.account,
+            indexedAccountId:
+              activeAccount.account?.indexedAccountId ||
+              activeAccount.indexedAccount?.id,
+          }),
+          activeAccount.network?.id,
+          selectorVersion,
+          isExternalOwner,
+          ownerToken,
+          ownerRevision,
+        ])
+      : 'shared',
+  );
+  const sequenceRef = useRef(0);
+  const holdRef = useRef(hold);
+  useLayoutEffect(() => {
+    holdRef.current = hold;
+  }, [hold]);
   return useCallback(
     (row: IEarnDesktopHoldRow) => {
       const { networkId, offerKey } = getHoldRowTarget(row);
-      EarnNavigation.pushToEarnOffersDeposit(navigation, {
-        symbol: row.asset.symbol,
-        networkId,
-        logoURI: row.asset.logoURI || row.token.logoURI,
-        offerKey,
-        wide: row.offers.length > 1,
-        allNetworks: true,
-      });
+      const getCurrentRow = () => {
+        if (!holdRef.current.isLoaded) return undefined;
+        const latest = holdRef.current.rows.find(
+          (item) => item.key === row.key,
+        );
+        if (!latest || latest.asset.symbol !== row.asset.symbol)
+          return undefined;
+        const target = getHoldRowTarget(latest);
+        return target.networkId === networkId && target.offerKey === offerKey
+          ? latest
+          : undefined;
+      };
+      const open = (current: IEarnDesktopHoldRow) =>
+        EarnNavigation.pushToEarnOffersDeposit(navigation, {
+          symbol: current.asset.symbol,
+          networkId,
+          logoURI: current.asset.logoURI || current.token.logoURI,
+          offerKey,
+          wide: current.offers.length > 1,
+          allNetworks: true,
+        });
+      if (!isDesktop) {
+        open(row);
+        return;
+      }
+      const isScopeCurrent = scope.capture();
+      sequenceRef.current += 1;
+      const sequence = sequenceRef.current;
+      if (
+        !isScopeCurrent() ||
+        !isAligned ||
+        !isSelectorCurrent() ||
+        !getCurrentRow()
+      )
+        return;
+      if (!isExternalOwner) {
+        const latest = getCurrentRow();
+        if (latest) open(latest);
+        return;
+      }
+      if (!ownerToken || !isOwnerCurrent()) return;
+      void (async () => {
+        try {
+          if (
+            (await verifyOwnerCurrent()) &&
+            isScopeCurrent() &&
+            isSelectorCurrent() &&
+            sequenceRef.current === sequence &&
+            isOwnerCurrent()
+          ) {
+            const latest = getCurrentRow();
+            if (latest) open(latest);
+          }
+        } catch {
+          // A failed owner check cannot authorize navigation.
+        }
+      })();
     },
-    [navigation],
+    [
+      navigation,
+      isDesktop,
+      scope,
+      isExternalOwner,
+      ownerToken,
+      isOwnerCurrent,
+      verifyOwnerCurrent,
+      isAligned,
+      isSelectorCurrent,
+    ],
   );
 }

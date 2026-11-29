@@ -1,0 +1,491 @@
+/** @jest-environment jsdom */
+
+import { StrictMode, Suspense } from 'react';
+
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
+import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
+import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
+
+import { useEarnDesktopHoldRows } from './useEarnDesktopHoldRows';
+
+import type { IEarnDesktopWalletNetworkGroup } from './earnDesktopHome.utils';
+
+let mockNetworkId = 'evm--1';
+let mockFocused = true;
+const mockReads: Array<{ resolve: (items: IStakeProtocolListItem[]) => void }> =
+  [];
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceStaking: {
+      getProtocolList: () =>
+        new Promise((resolve) => mockReads.push({ resolve })),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: {
+      account: { id: 'account' },
+      network: { id: mockNetworkId },
+    },
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => mockFocused,
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isDesktop: true, isNative: false },
+}));
+jest.mock('@onekeyhq/components', () => {
+  const deferred = jest.requireActual<
+    typeof import('../../../../../../components/src/hooks/useDeferredPromise')
+  >('../../../../../../components/src/hooks/useDeferredPromise');
+  return {
+    getCurrentVisibilityState: () => true,
+    onVisibilityStateChange: () => () => undefined,
+    useDeferredPromise: deferred.useDeferredPromise,
+    useNetInfo: () => ({ isRawInternetReachable: true }),
+  };
+});
+
+const assets: IEarnAvailableAsset[] = [
+  {
+    name: 'USDC',
+    symbol: 'USDC',
+    logoURI: '',
+    apr: '5',
+    aprWithoutFee: '5',
+    tags: [],
+    rewardUnit: 'APR',
+    protocols: [],
+  },
+];
+const groups: IEarnDesktopWalletNetworkGroup[] = [
+  {
+    accountId: 'account',
+    networkId: 'evm--1',
+    tokens: [
+      {
+        $key: 'usdc',
+        symbol: 'USDC',
+        name: 'USDC',
+        address: 'usdc',
+        decimals: 6,
+        isNative: false,
+      },
+    ],
+    map: {
+      usdc: {
+        balance: '20',
+        balanceParsed: '20',
+        fiatValue: '20',
+        price: 1,
+        currency: 'usd',
+      },
+    },
+  },
+];
+const networks = ['evm--1', 'evm--10'];
+const lendingOffers = new Map();
+const owner: {
+  isExternalOwner: boolean;
+  ownerToken?: string;
+  ownerRevision: string;
+  isOwnerCurrent: () => boolean;
+  verifyOwnerCurrent: () => Promise<boolean>;
+  subscribeOwner: (listener: () => void) => () => void;
+} = {
+  isExternalOwner: false,
+  ownerToken: undefined,
+  ownerRevision: '0',
+  isOwnerCurrent: () => true,
+  verifyOwnerCurrent: async () => true,
+  subscribeOwner: () => () => undefined,
+};
+const props = {
+  networkGroups: groups,
+  accountNetworkIds: networks,
+  trendingAssets: assets,
+  fixedRateAssets: [],
+  lendingOffers,
+  isActive: true,
+  isReady: true,
+  owner,
+};
+const protocol = (name: string): IStakeProtocolListItem => ({
+  provider: {
+    name,
+    logoURI: '',
+    website: '',
+    poolFee: '0',
+    totalStaked: '0',
+    totalStakedFiatValue: '0',
+    totalFiatValue: '0',
+    minStakeAmount: '0',
+    maxStakeAmount: '0',
+    buttonStake: true,
+    buttonUnstake: true,
+    alerts: [],
+    rewardUnit: 'APR',
+    group: EStakeProtocolGroupEnum.Available,
+    aprWithoutFee: '5',
+  },
+  network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+  isEarning: false,
+});
+
+beforeEach(() => {
+  mockNetworkId = 'evm--1';
+  mockFocused = true;
+  mockReads.length = 0;
+  platformEnv.isDesktop = true;
+});
+
+it('hides previously loaded rows immediately when the account network changes', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('old');
+  mockNetworkId = 'evm--10';
+  view.rerender(props);
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
+});
+
+it('does not let a late A request replace the current A cache after A–B–A', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  mockNetworkId = 'evm--10';
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  mockNetworkId = 'evm--1';
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(3));
+  await act(async () => mockReads[2].resolve([protocol('latest')]));
+  await act(async () => mockReads[0].resolve([protocol('stale')]));
+  view.rerender({ ...props, isActive: false });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('latest');
+  await act(async () => mockReads[1].resolve([]));
+});
+
+it('hides old offers when the verified external owner changes under the same account ID', async () => {
+  const external = {
+    ...owner,
+    isExternalOwner: true,
+    ownerToken: 'owner-a',
+    ownerRevision: '1',
+  };
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: { ...props, owner: external },
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(true);
+  view.rerender({
+    ...props,
+    owner: { ...external, ownerToken: 'owner-b', ownerRevision: '2' },
+  });
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
+});
+
+it('refreshes local-account offers when the selector revision changes', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  view.rerender({ ...props, owner: { ...owner, ownerRevision: '1' } });
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
+});
+
+it('hides offers as soon as the owner capability invalidates without a prop change', async () => {
+  let current = true;
+  const listeners = new Set<() => void>();
+  const external = {
+    ...owner,
+    isExternalOwner: true,
+    ownerToken: 'owner-a',
+    ownerRevision: '1',
+    isOwnerCurrent: () => current,
+    verifyOwnerCurrent: async () => current,
+    subscribeOwner: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const view = renderHook(() =>
+    useEarnDesktopHoldRows({ ...props, owner: external }),
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(true);
+  act(() => {
+    current = false;
+    listeners.forEach((listener) => listener());
+  });
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+});
+
+it('does not publish a request when its external owner becomes invalid in flight', async () => {
+  let current = true;
+  const listeners = new Set<() => void>();
+  const external = {
+    ...owner,
+    isExternalOwner: true,
+    ownerToken: 'owner-a',
+    ownerRevision: '1',
+    isOwnerCurrent: () => current,
+    verifyOwnerCurrent: async () => current,
+    subscribeOwner: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const view = renderHook(() =>
+    useEarnDesktopHoldRows({ ...props, owner: external }),
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  act(() => {
+    current = false;
+    listeners.forEach((listener) => listener());
+  });
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+});
+
+it('does not reuse a cached external result if owner verification fails in the background', async () => {
+  const verify = jest
+    .fn<Promise<boolean>, []>()
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error('offline'));
+  const external = {
+    ...owner,
+    isExternalOwner: true,
+    ownerToken: 'owner-a',
+    ownerRevision: '1',
+    verifyOwnerCurrent: verify,
+  };
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: { ...props, owner: external },
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(true);
+  view.rerender({ ...props, owner: external, isActive: false });
+  await waitFor(() => expect(verify).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(view.result.current.isLoaded).toBe(false));
+  expect(view.result.current.rows).toEqual([]);
+  expect(mockReads).toHaveLength(1);
+});
+
+it('treats a completed empty set of held symbols as loaded', async () => {
+  const view = renderHook(() =>
+    useEarnDesktopHoldRows({ ...props, networkGroups: [] }),
+  );
+  await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+  expect(view.result.current.rows).toEqual([]);
+  expect(mockReads).toHaveLength(0);
+});
+
+it('does not reuse or refetch an old scope while the page is inactive', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  view.rerender({ ...props, isActive: false });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  mockNetworkId = 'evm--10';
+  view.rerender({ ...props, isActive: false });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+  expect(mockReads).toHaveLength(1);
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
+});
+
+it('retries a request discarded while the desktop component is suspended', async () => {
+  const never = new Promise<never>(() => undefined);
+  function Holdings({ hidden }: { hidden: boolean }) {
+    const result = useEarnDesktopHoldRows(props);
+    if (hidden) throw never;
+    return <span>{result.isLoaded ? 'loaded' : 'loading'}</span>;
+  }
+  const view = render(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden />
+    </Suspense>,
+  );
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(screen.getByText('loaded')).toBeTruthy();
+});
+
+it('starts only one fresh request when the network changes while suspended', async () => {
+  const never = new Promise<never>(() => undefined);
+  function Holdings({ hidden }: { hidden: boolean }) {
+    const result = useEarnDesktopHoldRows(props);
+    if (hidden) throw never;
+    return <span>{result.isLoaded ? 'loaded' : 'loading'}</span>;
+  }
+  const view = render(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden />
+    </Suspense>,
+  );
+  mockNetworkId = 'evm--10';
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden />
+    </Suspense>,
+  );
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads.length).toBeGreaterThanOrEqual(2));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockReads).toHaveLength(2);
+  await act(async () => {
+    mockReads[0].resolve([]);
+    mockReads[1].resolve([protocol('new')]);
+  });
+  expect(screen.getByText('loaded')).toBeTruthy();
+});
+
+it('retries after a suspended view is revealed while unfocused and later focused', async () => {
+  const never = new Promise<never>(() => undefined);
+  function Holdings({ hidden }: { hidden: boolean }) {
+    const result = useEarnDesktopHoldRows(props);
+    if (hidden) throw never;
+    return <span>{result.isLoaded ? 'loaded' : 'loading'}</span>;
+  }
+  const view = render(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden />
+    </Suspense>,
+  );
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  mockFocused = false;
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockReads).toHaveLength(1);
+  mockFocused = true;
+  view.rerender(
+    <Suspense fallback={<span>hidden</span>}>
+      <Holdings hidden={false} />
+    </Suspense>,
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(screen.getByText('loaded')).toBeTruthy();
+});
+
+it('continues reading after Strict Mode effects reconnect', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+    wrapper: StrictMode,
+  });
+  await waitFor(() => expect(mockReads.length).toBeGreaterThan(0));
+  await act(async () => mockReads.at(-1)?.resolve([protocol('old')]));
+  await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+  const count = mockReads.length;
+  mockNetworkId = 'evm--10';
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(count + 1));
+  await act(async () => mockReads.at(-1)?.resolve([protocol('new')]));
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
+});
+
+it('retains the previous non-desktop behavior while a network refresh is pending', async () => {
+  platformEnv.isDesktop = false;
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  mockNetworkId = 'evm--10';
+  view.rerender(props);
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('old');
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+});

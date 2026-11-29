@@ -379,6 +379,39 @@ describe('useSignatureConfirm', () => {
   );
 
   it.each([false, true])(
+    'passes the pre-action lifecycle observer to confirmation (sameModal=%s)',
+    async (sameModal) => {
+      const onPreActionsLifecycle = jest.fn();
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        await result.current.navigationToTxConfirm({
+          unsignedTx,
+          sameModal,
+          onPreActionsLifecycle,
+        });
+      });
+      if (sameModal) {
+        expect(mockPush).toHaveBeenCalledWith(
+          EModalSignatureConfirmRoutes.TxConfirm,
+          expect.objectContaining({ onPreActionsLifecycle }),
+        );
+      } else {
+        expect(mockPushModal).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            params: expect.objectContaining({ onPreActionsLifecycle }),
+          }),
+        );
+      }
+    },
+  );
+
+  it.each([false, true])(
     'preserves setup error semantics (onFail present=%s)',
     async (hasOnFail) => {
       const error = new Error('prepare failed');

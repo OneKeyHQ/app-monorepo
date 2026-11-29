@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -8,6 +15,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { isTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import {
   useSettingsPersistAtom,
@@ -48,6 +56,7 @@ import {
 import {
   refreshPickedPayToken,
   rememberPickedPayToken,
+  rememberPickedPayTokenIfMissing,
   usePayTokens,
 } from '../EarnRouter/EarnRouterPayWith';
 import {
@@ -113,6 +122,25 @@ export type ILoanSwapQuote = {
 
 const NO_QUOTE: ILoanSwapQuote = { amount: '', isLoading: false };
 
+// Keep a Loan window's zero-balance fallback when its route is reopened,
+// without changing the shared picker balance used by other Earn views.
+let loanPinnedPayers = new Map<string, IEarnRouterPayToken>();
+const loanPinnedPayerListeners = new Set<() => void>();
+const pinnedPayerKey = (walletKey: string, tokenKey: string) =>
+  JSON.stringify([walletKey, tokenKey]);
+function updatePinnedPayer(key: string, payer?: IEarnRouterPayToken) {
+  const next = new Map(loanPinnedPayers);
+  if (payer) next.set(key, payer);
+  else next.delete(key);
+  loanPinnedPayers = next;
+  loanPinnedPayerListeners.forEach((listener) => listener());
+}
+function subscribePinnedPayers(listener: () => void) {
+  loanPinnedPayerListeners.add(listener);
+  return () => loanPinnedPayerListeners.delete(listener);
+}
+const readPinnedPayers = () => loanPinnedPayers;
+
 export type ILoanSwapPhase = 'idle' | 'preparing' | 'confirming' | 'landing';
 
 // The pay token's own token, as the swap service takes it
@@ -126,16 +154,21 @@ const toSwapToken = (networkId: string, item: IEarnRouterPayToken) =>
 export function useLoanPayWith({
   route,
   networkAccountId,
+  expectedAccountAddress,
+  areFactsCurrent = true,
   loanAccount,
   typedAmount,
   isLocked,
   startKey,
+  startWalletKey,
   markets,
 }: {
   route?: ILoanRoute;
   // The account on the market's network: where the collateral lands and is
   // supplied from
   networkAccountId?: string;
+  expectedAccountAddress?: string;
+  areFactsCurrent?: boolean;
   // The wallet's account, for its account on a network it holds nothing on
   loanAccount: ILoanRouterAccount;
   // What the box holds: an amount of the pay token
@@ -143,6 +176,7 @@ export function useLoanPayWith({
   isLocked: boolean;
   // The token to start on (the window opened again as it was left)
   startKey?: string;
+  startWalletKey?: string;
   markets: IEarnDesktopMarketReserves[];
 }) {
   const intl = useIntl();
@@ -150,7 +184,7 @@ export function useLoanPayWith({
   const networkId = route?.market.networkId ?? '';
   const accountId = networkAccountId ?? '';
   const collateral = route?.collateral;
-  const walletKey = JSON.stringify([
+  const legacyWalletKey = JSON.stringify([
     loanAccount.accountId,
     loanAccount.indexedAccountId,
   ]);
@@ -161,18 +195,82 @@ export function useLoanPayWith({
     enabled: Boolean(route),
     acrossNetworks: true,
   });
+  const ownerReady = Boolean(
+    !pay.isExternalOwner || (pay.owner && pay.owner.isCurrent()),
+  );
+  const isPayBalanceCurrent = useCallback(
+    () =>
+      !pay.isExternalOwner || Boolean(pay.isLoaded && pay.owner?.isCurrent()),
+    [pay.isExternalOwner, pay.isLoaded, pay.owner],
+  );
+  const walletKey = pay.isExternalOwner
+    ? JSON.stringify([legacyWalletKey, pay.owner?.token ?? null])
+    : legacyWalletKey;
+  const requestScope = pay.isExternalOwner
+    ? JSON.stringify([walletKey, pay.owner?.revision ?? null])
+    : walletKey;
   // A token picked in the picker, kept on every market: one on another
   // network than the market's is bridged there
-  const [pickedKey, setPickedKey] = useState<string | undefined>(startKey);
+  const [pickedKeys, setPickedKeys] = useState(
+    () =>
+      new Map<string, string | undefined>([
+        [startWalletKey ?? walletKey, startKey],
+      ]),
+  );
+  useEffect(() => {
+    if (
+      !startKey ||
+      !startWalletKey ||
+      startWalletKey !== walletKey ||
+      !ownerReady ||
+      (pay.owner && !pay.owner.isCurrent())
+    )
+      return;
+    setPickedKeys((current) =>
+      current.has(walletKey)
+        ? current
+        : new Map(current).set(walletKey, startKey),
+    );
+  }, [ownerReady, pay.owner, startKey, startWalletKey, walletKey]);
+  const pickRevisionRef = useRef(0);
+  const pinnedPayers = useSyncExternalStore(
+    subscribePinnedPayers,
+    readPinnedPayers,
+  );
+  const pickedKey = ownerReady ? pickedKeys.get(walletKey) : undefined;
+  const setPickedKey = useCallback(
+    (key: string | undefined) => {
+      pickRevisionRef.current += 1;
+      setPickedKeys((current) => new Map(current).set(walletKey, key));
+      if (key) updatePinnedPayer(pinnedPayerKey(walletKey, key));
+    },
+    [walletKey],
+  );
+  const pinPayer = useCallback(
+    (payer: IEarnRouterPayToken) => {
+      if (!ownerReady || (pay.owner && !pay.owner.isCurrent())) return;
+      setPickedKey(payer.key);
+      updatePinnedPayer(pinnedPayerKey(walletKey, payer.key), payer);
+      rememberPickedPayTokenIfMissing(payer.networkId, payer, pay.owner);
+    },
+    [ownerReady, pay.owner, setPickedKey, walletKey],
+  );
   const [keptWrappedPick, setKeptWrappedPick] = useState<{
+    walletKey: string;
     key: string;
     token: IEarnRouterPayToken;
   }>();
   const [swapPhase, setSwapPhase] = useState<ILoanSwapPhase>('idle');
   const isFrozen = isLocked || swapPhase !== 'idle';
+  const pinnedPayer = pickedKey
+    ? pinnedPayers.get(pinnedPayerKey(walletKey, pickedKey))
+    : undefined;
   const picked =
-    findPayToken(pay.tokens, pickedKey) ??
+    (pinnedPayer?.key === pickedKey
+      ? (findPayToken(pay.heldTokens, pickedKey) ?? pinnedPayer)
+      : findPayToken(pay.tokens, pickedKey)) ??
     (keptWrappedPick &&
+    keptWrappedPick.walletKey === walletKey &&
     keptWrappedPick.key === pickedKey &&
     keptWrappedPick.token.accountId === accountId &&
     keptWrappedPick.token.networkId === networkId
@@ -195,9 +293,9 @@ export function useLoanPayWith({
   const keepWrappedPick = useCallback(() => {
     // The wallet omits zero-balance holdings after a full supply.
     if (wrappedFundingToken && picked && pickedKey) {
-      setKeptWrappedPick({ key: pickedKey, token: picked });
+      setKeptWrappedPick({ walletKey, key: pickedKey, token: picked });
     }
-  }, [picked, pickedKey, wrappedFundingToken]);
+  }, [picked, pickedKey, walletKey, wrappedFundingToken]);
   const path = route
     ? getLoanPayPathForToken({ route, payToken, wrappedFundingToken })
     : 'direct';
@@ -215,15 +313,56 @@ export function useLoanPayWith({
   // the one that pays a swap there
   const { result: marketAccount } = usePromiseResult(async () => {
     if (!accountId || !networkId) return undefined;
+    if (
+      pay.isExternalOwner &&
+      (!pay.owner ||
+        !pay.owner.isCurrent() ||
+        !(await pay.owner.verifyCurrent()) ||
+        !pay.owner.isCurrent())
+    )
+      return undefined;
     const address = await backgroundApiProxy.serviceAccount
       .getAccountAddressForApi({ accountId, networkId })
       .catch(() => undefined);
-    return address ? { accountId, networkId, address } : undefined;
-  }, [accountId, networkId]);
+    if (
+      pay.isExternalOwner &&
+      (!pay.owner ||
+        !pay.owner.isCurrent() ||
+        !(await pay.owner.verifyCurrent()) ||
+        !pay.owner.isCurrent())
+    )
+      return undefined;
+    if (
+      address &&
+      expectedAccountAddress &&
+      !isTaskAccountAddress(
+        { accountAddress: expectedAccountAddress, networkId },
+        address,
+      )
+    )
+      return undefined;
+    return address
+      ? { account: { accountId, networkId, address }, requestScope }
+      : undefined;
+  }, [
+    accountId,
+    networkId,
+    expectedAccountAddress,
+    pay.isExternalOwner,
+    pay.owner,
+    requestScope,
+  ]);
   const account =
-    marketAccount?.accountId === accountId &&
-    marketAccount.networkId === networkId
-      ? marketAccount
+    marketAccount?.account.accountId === accountId &&
+    marketAccount.account.networkId === networkId &&
+    marketAccount.requestScope === requestScope &&
+    (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())) &&
+    (!expectedAccountAddress ||
+      isTaskAccountAddress(
+        { accountAddress: expectedAccountAddress, networkId },
+        marketAccount.account.address,
+      ))
+      ? marketAccount.account
       : undefined;
   // Picker entries can outlive a wallet switch. Bind the payer to the
   // current wallet before using the pick for a quote or a transaction.
@@ -238,12 +377,28 @@ export function useLoanPayWith({
     ) {
       return undefined;
     }
+    if (
+      pay.isExternalOwner &&
+      (!pay.owner ||
+        !pay.owner.isCurrent() ||
+        !(await pay.owner.verifyCurrent()) ||
+        !pay.owner.isCurrent())
+    )
+      return undefined;
     const payer = await backgroundApiProxy.serviceAccount
       .getAccountAddressInfoForApi({
         accountId: payTokenAccountId,
         networkId: payNetworkId,
       })
       .catch(() => undefined);
+    if (
+      pay.isExternalOwner &&
+      (!pay.owner ||
+        !pay.owner.isCurrent() ||
+        !(await pay.owner.verifyCurrent()) ||
+        !pay.owner.isCurrent())
+    )
+      return undefined;
     const matchesWallet = loanAccount.accountId
       ? payTokenAccountId === loanAccount.accountId
       : Boolean(
@@ -258,7 +413,7 @@ export function useLoanPayWith({
       return undefined;
     }
     return {
-      walletKey,
+      walletKey: requestScope,
       revision: bridgePayerRetry,
       account: {
         accountId: payTokenAccountId,
@@ -272,12 +427,15 @@ export function useLoanPayWith({
     loanAccount,
     payNetworkId,
     payTokenAccountId,
-    walletKey,
+    pay.isExternalOwner,
+    pay.owner,
+    requestScope,
   ]);
   let fromAccount = account;
   if (isBridging) {
     fromAccount =
-      bridgePayer?.walletKey === walletKey &&
+      bridgePayer?.walletKey === requestScope &&
+      (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())) &&
       bridgePayer.revision === bridgePayerRetry &&
       bridgePayer.account.networkId === payNetworkId &&
       bridgePayer.account.accountId === payTokenAccountId
@@ -285,26 +443,37 @@ export function useLoanPayWith({
         : undefined;
   }
   const toAccount = isBridging ? account : undefined;
+  const isPayerBound = Boolean(
+    payToken &&
+    fromAccount &&
+    payToken.networkId === fromAccount.networkId &&
+    (!payToken.accountId || payToken.accountId === fromAccount.accountId),
+  );
   // What the pay token's network's coin keeps back for fees, as the Swap
   // page's Max does
   const isNativePay = Boolean(payToken?.token.isNative);
-  const { result: nativeConfig } = usePromiseResult(
-    async () =>
-      isNativePay && payNetworkId
-        ? backgroundApiProxy.serviceSwap
-            .fetchSwapNativeTokenConfig({ networkId: payNetworkId })
-            .catch(() => undefined)
-        : undefined,
-    [isNativePay, payNetworkId],
-  );
-  const payMax = payToken
-    ? getEarnSwapPayMax({
-        balance: payToken.amount,
-        isNative: payToken.token.isNative,
-        reserveGas: nativeConfig?.reserveGas,
-        decimals: Math.min(payToken.token.decimals, 8),
-      })
-    : undefined;
+  const { result: nativeConfig } = usePromiseResult(async () => {
+    if (!isNativePay || !payNetworkId) return undefined;
+    const config = await backgroundApiProxy.serviceSwap
+      .fetchSwapNativeTokenConfig({ networkId: payNetworkId })
+      .catch(() => undefined);
+    return { networkId: payNetworkId, config };
+  }, [isNativePay, payNetworkId]);
+  let payMax: string | undefined;
+  if (payToken && isNativePay && new BigNumber(payToken.amount).isZero()) {
+    payMax = '0';
+  } else if (
+    payToken &&
+    (!isNativePay ||
+      (nativeConfig?.networkId === payNetworkId && nativeConfig.config))
+  ) {
+    payMax = getEarnSwapPayMax({
+      balance: payToken.amount,
+      isNative: payToken.token.isNative,
+      reserveGas: nativeConfig?.config?.reserveGas,
+      decimals: Math.min(payToken.token.decimals, 8),
+    });
+  }
 
   // The swap's two tokens, each on its own network
   const fromToken = useMemo(
@@ -426,8 +595,12 @@ export function useLoanPayWith({
     )
     .join('>');
   const canQuote =
+    areFactsCurrent &&
+    ownerReady &&
+    (!pay.isExternalOwner || pay.isLoaded) &&
     isSwapping &&
     canSpendPayToken &&
+    isPayerBound &&
     Boolean(amountKey && toToken && fromAccount && account);
   useEffect(() => {
     // While the press runs the estimate stays as it went to the wallet
@@ -439,6 +612,9 @@ export function useLoanPayWith({
       return undefined;
     }
     const controller = new AbortController();
+    const isQuoteCurrent = () =>
+      !controller.signal.aborted &&
+      (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
     setQuoteState((prev) => ({
       amount: amountKey,
       // Another amount's quote stays (dimmed) while this one's is asked for
@@ -446,6 +622,7 @@ export function useLoanPayWith({
       isLoading: true,
     }));
     const timer = setTimeout(() => {
+      if (!isQuoteCurrent()) return;
       const tokens = tokensRef.current;
       if (!tokens.fromToken || !tokens.toToken) {
         return;
@@ -458,16 +635,16 @@ export function useLoanPayWith({
         toAccount,
         signal: controller.signal,
         onBest: (quote) => {
-          if (!controller.signal.aborted)
+          if (isQuoteCurrent())
             setQuoteState({ amount: amountKey, quote, isLoading: true });
         },
       })
         .then((quote) => {
-          if (!controller.signal.aborted)
+          if (isQuoteCurrent())
             setQuoteState({ amount: amountKey, quote, isLoading: false });
         })
         .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
+          if (isQuoteCurrent()) {
             setQuoteState({
               amount: amountKey,
               isLoading: false,
@@ -480,10 +657,21 @@ export function useLoanPayWith({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [amountKey, canQuote, fromAccount, isFrozen, toAccount, tokensKey]);
+  }, [
+    amountKey,
+    canQuote,
+    fromAccount,
+    isFrozen,
+    pay.isExternalOwner,
+    pay.owner,
+    toAccount,
+    tokensKey,
+  ]);
   // The collateral the amount brings, once quoted for exactly this amount
   const quoteFor = (value: string) =>
-    quoteState.amount === value && quoteState.quote?.toAmount
+    (!pay.isExternalOwner || pay.owner?.isCurrent()) &&
+    quoteState.amount === value &&
+    quoteState.quote?.toAmount
       ? quoteState.quote.toAmount
       : undefined;
   const estimatedSupply = canQuote ? quoteFor(amountKey) : undefined;
@@ -523,6 +711,7 @@ export function useLoanPayWith({
     }
     void preloadEarnPayWithTokenSelect();
     void readPayWithPickerNetwork(networkId);
+    if (pay.isExternalOwner) return;
     if (accountId) {
       void readPayWithPickerAccountAddress({ accountId, networkId });
     }
@@ -538,12 +727,12 @@ export function useLoanPayWith({
     });
     // Read once per network and account: the picker reads its own after
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, networkId]);
+  }, [accountId, networkId, pay.isExternalOwner]);
 
   // Picking another token starts the amount over, as an amount of the last
   // token means nothing in this one: `onPicked` hears whether it changed
   const pickerScope = useCommittedEarnScopeGuard(
-    JSON.stringify([walletKey, accountId, networkId, route?.key]),
+    JSON.stringify([requestScope, accountId, networkId, route?.key]),
   );
   const pickerRevisionRef = useRef(0);
   const openPicker = useCallback(
@@ -554,6 +743,7 @@ export function useLoanPayWith({
       if (!networkId) {
         return;
       }
+      if (!ownerReady || (pay.owner && !pay.owner.isCurrent())) return;
       pickerRevisionRef.current += 1;
       const pickerRevision = pickerRevisionRef.current;
       const isPickerCurrent = pickerScope.capture();
@@ -588,6 +778,7 @@ export function useLoanPayWith({
           // tokens and the column sums them, as the deposit modal's picker
           acrossNetworks: true,
           preservePayWithAccount: true,
+          externalOwner: pay.owner,
           heldTokens: heldTokens.map((item) => ({
             ...toPayTokenSwapToken(item),
             payWithAccountId: item.accountId,
@@ -598,83 +789,147 @@ export function useLoanPayWith({
             ),
           ),
           onSelect: (token: IEarnPayWithToken) => {
-            if (
-              pickerRevision !== pickerRevisionRef.current ||
-              !isPickerCurrent()
-            ) {
-              return;
-            }
-            pickerScope.invalidate();
-            const isSelectionCurrent = pickerScope.capture();
-            const tokenAccountId =
-              token.payWithAccountId ??
-              (token.networkId === networkId
-                ? accountId
-                : heldTokens.find((held) => held.networkId === token.networkId)
-                    ?.accountId);
-            const pickOptions = {
-              depositToken: collateral
-                ? { address: collateral.address, isNative: !collateral.address }
-                : undefined,
-              depositSymbol: collateral?.symbol ?? '',
-              depositNetworkId: networkId,
-              accountId: tokenAccountId,
-            };
-            const item = toPickedPayToken({
-              ...pickOptions,
-              token,
-              tokens: heldTokens,
-            });
-            const isCachedPick = !heldTokens.includes(item);
-            // Keep the exact source when a refreshed list drops its zero balance.
-            const selection =
-              !isCachedPick && token.payWithAccountId
-                ? {
-                    ...toPickedPayToken({
-                      ...pickOptions,
-                      token: { ...token, balanceParsed: '0', fiatValue: '0' },
-                      tokens: [],
-                    }),
-                    isHoldingFallback: true,
-                  }
-                : item;
-            if (isCachedPick || selection !== item) {
-              rememberPickedPayToken(token.networkId, selection);
-            }
-            setPickedKey(selection.key);
-            onPicked(item.key !== payToken?.key);
-            if (item.accountId) {
-              if (isCachedPick) {
-                void refreshPickedPayToken({
-                  accountId: item.accountId,
-                  networkId: token.networkId,
-                  item,
-                });
-              }
+            void (async () => {
               if (
-                isBridging &&
-                !fromAccount &&
-                item.networkId === payNetworkId &&
-                item.accountId === payTokenAccountId
+                pickerRevision !== pickerRevisionRef.current ||
+                !isPickerCurrent() ||
+                (pay.owner && !pay.owner.isCurrent())
               ) {
-                setBridgePayerRetry((revision) => revision + 1);
+                return;
               }
-            } else if (isCachedPick) {
-              void getLoanNetworkAccountId({
-                account: loanAccount,
-                networkId: token.networkId,
-              }).then((sourceAccountId) => {
-                if (!sourceAccountId || !isSelectionCurrent()) return;
-                const boundItem = { ...item, accountId: sourceAccountId };
-                if (rememberPickedPayToken(token.networkId, boundItem, item)) {
+              pickerScope.invalidate();
+              const isSelectionCurrent = pickerScope.capture();
+              let tokenAccountId =
+                token.payWithAccountId ??
+                (token.networkId === networkId
+                  ? accountId
+                  : heldTokens.find(
+                      (held) => held.networkId === token.networkId,
+                    )?.accountId);
+              if (pay.isExternalOwner && !tokenAccountId) {
+                const owner = pay.owner;
+                if (
+                  !owner ||
+                  !owner.isCurrent() ||
+                  !(await owner.verifyCurrent()) ||
+                  !owner.isCurrent() ||
+                  !isSelectionCurrent()
+                )
+                  return;
+                const source = await getLoanNetworkAccountId({
+                  account: loanAccount,
+                  networkId: token.networkId,
+                });
+                if (
+                  !owner.isCurrent() ||
+                  !(await owner.verifyCurrent()) ||
+                  !owner.isCurrent() ||
+                  !isSelectionCurrent()
+                )
+                  return;
+                if (
+                  !source ||
+                  (loanAccount.accountId && source !== loanAccount.accountId)
+                ) {
+                  Toast.error({
+                    title: intl.formatMessage({
+                      id: ETranslations.global_failed,
+                    }),
+                  });
+                  return;
+                }
+                tokenAccountId = source;
+              }
+              const pickOptions = {
+                depositToken: collateral
+                  ? {
+                      address: collateral.address,
+                      isNative: !collateral.address,
+                    }
+                  : undefined,
+                depositSymbol: collateral?.symbol ?? '',
+                depositNetworkId: networkId,
+                accountId: tokenAccountId,
+              };
+              const item = toPickedPayToken({
+                ...pickOptions,
+                token,
+                tokens: heldTokens,
+              });
+              const isCachedPick = !heldTokens.includes(item);
+              // Keep the exact source when a refreshed list drops its zero balance.
+              const selection =
+                !isCachedPick && token.payWithAccountId
+                  ? {
+                      ...toPickedPayToken({
+                        ...pickOptions,
+                        token: { ...token, balanceParsed: '0', fiatValue: '0' },
+                        tokens: [],
+                      }),
+                      isHoldingFallback: true,
+                    }
+                  : item;
+              if (selection !== item) {
+                pinPayer(selection);
+              } else {
+                if (isCachedPick) {
+                  rememberPickedPayToken(
+                    token.networkId,
+                    selection,
+                    undefined,
+                    pay.owner,
+                  );
+                }
+                setPickedKey(selection.key);
+              }
+              onPicked(item.key !== payToken?.key);
+              if (item.accountId) {
+                if (isCachedPick) {
                   void refreshPickedPayToken({
-                    accountId: sourceAccountId,
+                    accountId: item.accountId,
                     networkId: token.networkId,
-                    item: boundItem,
+                    item,
+                    owner: pay.owner,
                   });
                 }
-              });
-            }
+                if (
+                  isBridging &&
+                  !fromAccount &&
+                  item.networkId === payNetworkId &&
+                  item.accountId === payTokenAccountId
+                ) {
+                  setBridgePayerRetry((revision) => revision + 1);
+                }
+              } else if (isCachedPick) {
+                void getLoanNetworkAccountId({
+                  account: loanAccount,
+                  networkId: token.networkId,
+                }).then((sourceAccountId) => {
+                  if (
+                    !sourceAccountId ||
+                    !isSelectionCurrent() ||
+                    (pay.owner && !pay.owner.isCurrent())
+                  )
+                    return;
+                  const boundItem = { ...item, accountId: sourceAccountId };
+                  if (
+                    rememberPickedPayToken(
+                      token.networkId,
+                      boundItem,
+                      item,
+                      pay.owner,
+                    )
+                  ) {
+                    void refreshPickedPayToken({
+                      accountId: sourceAccountId,
+                      networkId: token.networkId,
+                      item: boundItem,
+                      owner: pay.owner,
+                    });
+                  }
+                });
+              }
+            })();
           },
         },
       });
@@ -685,14 +940,20 @@ export function useLoanPayWith({
       fromAccount,
       heldTokens,
       isBridging,
+      intl,
       loanAccount,
       navigation,
       networkId,
+      ownerReady,
+      pay.owner,
+      pay.isExternalOwner,
       payNetworkId,
       payToken,
       payTokenAccountId,
       payTokenAddressesKey,
+      pinPayer,
       pickerScope,
+      setPickedKey,
       wrappedFundingToken,
     ],
   );
@@ -737,8 +998,10 @@ export function useLoanPayWith({
   const swap = useCallback(
     async ({
       payAmount,
+      isSendCurrent,
     }: {
       payAmount: string;
+      isSendCurrent?: () => boolean;
     }): Promise<
       | {
           amount: string;
@@ -753,12 +1016,50 @@ export function useLoanPayWith({
         !account ||
         !fromToken ||
         !toToken ||
-        !collateral
+        !collateral ||
+        !payToken ||
+        !isPayerBound
       ) {
         return undefined;
       }
       if (!fundingKey) return undefined;
       const isCurrent = scope.capture();
+      if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
+      const wasDefaultPayer = pickedKey === undefined;
+      if (heldTokens.includes(payToken)) {
+        const payer = {
+          ...toPickedPayToken({
+            token: {
+              ...toPayTokenSwapToken(payToken),
+              payWithAccountId: fromAccount.accountId,
+              balanceParsed: '0',
+              fiatValue: '0',
+            },
+            tokens: [],
+            depositToken: {
+              address: collateral.address,
+              isNative: !collateral.address,
+            },
+            depositSymbol: collateral.symbol,
+            depositNetworkId: networkId,
+            accountId: fromAccount.accountId,
+          }),
+          isHoldingFallback: true,
+        };
+        pinPayer(payer);
+      } else {
+        setPickedKey(payToken.key);
+      }
+      const pinnedRevision = pickRevisionRef.current;
+      const restoreDefaultPayer = () => {
+        if (
+          wasDefaultPayer &&
+          isCurrent() &&
+          pickRevisionRef.current === pinnedRevision
+        ) {
+          setPickedKey(undefined);
+        }
+      };
       let retained: Awaited<ReturnType<typeof refreshEarnFunding>>;
       try {
         const priorSupply = await refreshEarnFunding(
@@ -771,16 +1072,23 @@ export function useLoanPayWith({
             'supply',
           ),
         );
-        if (!isCurrent() || priorSupply) return undefined;
+        if (!isCurrent() || (isSendCurrent && !isSendCurrent()))
+          return undefined;
+        if (priorSupply) {
+          restoreDefaultPayer();
+          return undefined;
+        }
         retained = await refreshEarnFunding(fundingKey);
       } catch {
-        if (isCurrent())
+        if (isCurrent()) {
+          restoreDefaultPayer();
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_failed }),
           });
+        }
         return undefined;
       }
-      if (!isCurrent()) return undefined;
+      if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
       if (retained?.status === 'funded') {
         try {
           const balance = await readEarnSwapBalance({
@@ -817,7 +1125,10 @@ export function useLoanPayWith({
         });
         return undefined;
       }
-      if (retained || !canSpendPayToken) return undefined;
+      if (retained || !canSpendPayToken) {
+        if (!retained) restoreDefaultPayer();
+        return undefined;
+      }
       const group = loanFundingGroup({
         accountId: account.accountId,
         networkId: account.networkId,
@@ -847,7 +1158,11 @@ export function useLoanPayWith({
           toAccount,
           signal,
         });
-        if (!isCurrent() || signal.aborted)
+        if (
+          !isCurrent() ||
+          signal.aborted ||
+          (isSendCurrent && !isSendCurrent())
+        )
           throw new EarnSwapError('cancelled');
         setQuoteState({
           amount: payAmount,
@@ -862,7 +1177,11 @@ export function useLoanPayWith({
           account: fromAccount,
           toAccount,
         });
-        if (signal.aborted || !isCurrent()) {
+        if (
+          signal.aborted ||
+          !isCurrent() ||
+          (isSendCurrent && !isSendCurrent())
+        ) {
           throw new EarnSwapError('cancelled');
         }
         setSwapPhase('confirming');
@@ -873,6 +1192,7 @@ export function useLoanPayWith({
           reservation,
           fundingKey,
           isCurrent,
+          isSendCurrent,
           signal,
           navigateToConfirm: navigationToTxConfirm,
           swapRecovery,
@@ -972,12 +1292,19 @@ export function useLoanPayWith({
       fromAccount,
       fromToken,
       fundingKey,
+      heldTokens,
       intl,
+      isPayerBound,
       navigationToTxConfirm,
+      networkId,
       pay,
+      payToken,
+      pickedKey,
+      pinPayer,
       recordSwap,
       route,
       scope,
+      setPickedKey,
       toAccount,
       toToken,
     ],
@@ -1005,9 +1332,9 @@ export function useLoanPayWith({
     shownQuote,
     isQuoting,
     hasNoRoute,
-    hasFundedSwap: retainedFunding?.status === 'funded',
+    hasFundedSwap: areFactsCurrent && retainedFunding?.status === 'funded',
     fundedReceipt:
-      retainedFunding?.status === 'funded'
+      areFactsCurrent && retainedFunding?.status === 'funded'
         ? { scope: fundingKey, txId: retainedFunding.txId }
         : undefined,
     canReconcileFunding:
@@ -1032,13 +1359,19 @@ export function useLoanPayWith({
     fundingKey,
     releaseFundedSwap,
     canSwap: Boolean(
+      areFactsCurrent &&
+      ownerReady &&
+      (!pay.isExternalOwner || pay.isLoaded) &&
       canSpendPayToken &&
+      isPayerBound &&
       fromAccount &&
       fromToken &&
       toToken &&
       (!isBridging || toAccount),
     ),
     isLoaded: pay.isLoaded,
+    hasError: pay.hasError,
+    isPayBalanceCurrent,
     refresh: pay.refresh,
   };
 }

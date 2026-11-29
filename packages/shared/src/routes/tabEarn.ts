@@ -2,8 +2,18 @@ import type { IEarnUtmParams } from '../../types/staking';
 // The sides of a lending market reserve's form (demo 11-03)
 export type IBorrowReserveFormTab = 'supply' | 'withdraw' | 'borrow' | 'repay';
 
+export type IEarnExternalDraftOwner = {
+  accountId: string;
+  ownerToken: string;
+};
+
 export type IEarnWindowScope =
-  | { accountId: string; networkId: string }
+  | {
+      accountId: string;
+      networkId: string;
+      ownerToken?: string;
+      ownerRevision?: string;
+    }
   | { anonymous: true; networkId: string };
 
 export enum ETabEarnRoutes {
@@ -96,6 +106,7 @@ export type ITabEarnParamList = {
     // token Pay with paid with, for the page's own form (demo 10-30)
     amount?: string;
     payKey?: string;
+    draftOwner?: IEarnExternalDraftOwner;
   };
   // utm*: campaign attribution from the link, forwarded to the stake request
   [ETabEarnRoutes.EarnProtocolDetailsShare]: IEarnUtmParams & {
@@ -119,6 +130,7 @@ export type ITabEarnParamList = {
     // token Pay with paid with, for the page's own form (demo 10-30)
     amount?: string;
     payKey?: string;
+    draftOwner?: IEarnExternalDraftOwner;
   };
   [ETabEarnRoutes.BorrowReserveDetails]: {
     networkId: string;

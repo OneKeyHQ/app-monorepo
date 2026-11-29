@@ -10,6 +10,8 @@ import {
   buildManagePageFirstFrameKey,
   warmFirstFrame,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
@@ -28,8 +30,23 @@ import {
   buildManagePageApproveInfo,
   buildManagePageRequestKey,
 } from './useManagePage.utils';
+import { isVerifiedEarnBalance } from './verifiedBalance';
 
 export { EManagePositionType };
+
+export type IManagePageExternalOwner = {
+  ownerToken?: string;
+  validationRevision: string;
+  isReady: boolean;
+  hasError: boolean;
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+  retry: () => Promise<boolean>;
+};
+
+const alwaysCurrent = () => true;
+const alwaysVerified = async () => true;
+const noRetry = async () => false;
 
 type IWarmManagePageParams = {
   accountId: string;
@@ -44,6 +61,12 @@ type IWarmManagePageParams = {
 };
 
 export function warmManagePageData(params: IWarmManagePageParams) {
+  if (
+    platformEnv.isDesktop &&
+    accountUtils.isExternalAccount({ accountId: params.accountId })
+  ) {
+    return Promise.resolve(undefined);
+  }
   const type = params.type ?? EManagePositionType.Staking;
   const requestKey = buildManagePageRequestKey({ ...params, type });
   return warmFirstFrame(buildManagePageFirstFrameKey(requestKey), async () => {
@@ -123,6 +146,7 @@ export const useManagePage = ({
   marketAddress,
   revalidateOnFocus = true,
   undefinedResultIfReRun = false,
+  externalOwner,
 }: {
   accountId: string;
   indexedAccountId: string | undefined;
@@ -135,6 +159,7 @@ export const useManagePage = ({
   marketAddress?: string;
   revalidateOnFocus?: boolean;
   undefinedResultIfReRun?: boolean;
+  externalOwner?: IManagePageExternalOwner;
 }) => {
   const { locale } = useIntl();
   const { id: currencyId } = useCurrency();
@@ -144,7 +169,7 @@ export const useManagePage = ({
   // protocol switch: child effects (e.g. allowance fetch) run before this
   // hook's own reload effect flips isLoading, so isLoading alone can't guard
   // the first render where fresh params meet stale data.
-  const requestKey = buildManagePageRequestKey({
+  const baseRequestKey = buildManagePageRequestKey({
     accountId,
     indexedAccountId,
     networkId,
@@ -155,6 +180,23 @@ export const useManagePage = ({
     reserveAddress,
     marketAddress,
   });
+  const isExternal = Boolean(
+    externalOwner &&
+    platformEnv.isDesktop &&
+    accountUtils.isExternalAccount({ accountId }),
+  );
+  const ownerCurrent = isExternal ? externalOwner?.isCurrent : alwaysCurrent;
+  const verifyOwner = isExternal
+    ? externalOwner?.verifyCurrent
+    : alwaysVerified;
+  const ownerReady = !isExternal || Boolean(externalOwner?.isReady);
+  const requestKey = isExternal
+    ? JSON.stringify([
+        baseRequestKey,
+        externalOwner?.ownerToken,
+        externalOwner?.validationRevision,
+      ])
+    : baseRequestKey;
   const needsVerifiedProtocol =
     type === EManagePositionType.Staking &&
     earnUtils.shouldSendEarnProtocolVault({ providerName: provider });
@@ -165,7 +207,20 @@ export const useManagePage = ({
     run,
   } = usePromiseResult(
     async () => {
+      const ownerErrorResult = () => ({
+        managePageData: undefined,
+        protocolList: undefined,
+        earnAccount: undefined,
+        withdrawApprove: undefined,
+        withdrawApprovalUnavailable: undefined,
+        ownerError: true,
+        requestKey,
+      });
       try {
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        if (isExternal && !(await verifyOwner?.())) {
+          return ownerCurrent?.() ? ownerErrorResult() : undefined;
+        }
         const isBorrowType = [
           EManagePositionType.Supply,
           EManagePositionType.Borrow,
@@ -182,7 +237,29 @@ export const useManagePage = ({
           });
 
         if (!earnAccount || !earnAccount.accountAddress) {
-          return undefined;
+          return isExternal && ownerCurrent?.()
+            ? ownerErrorResult()
+            : undefined;
+        }
+
+        if (isExternal) {
+          if (!ownerCurrent?.()) return undefined;
+          const currentAddress =
+            await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
+              accountId: earnAccount.accountId,
+              networkId,
+            });
+          if (!ownerCurrent?.()) return undefined;
+          if (!(await verifyOwner?.())) {
+            return ownerCurrent?.() ? ownerErrorResult() : undefined;
+          }
+          if (!currentAddress) return ownerErrorResult();
+          const addressesMatch = networkUtils.isEvmNetwork({ networkId })
+            ? currentAddress.toLowerCase() ===
+              earnAccount.accountAddress.toLowerCase()
+            : currentAddress === earnAccount.accountAddress;
+          if (!ownerCurrent?.()) return undefined;
+          if (!addressesMatch) return ownerErrorResult();
         }
 
         if (isBorrowType) {
@@ -193,8 +270,17 @@ export const useManagePage = ({
               provider,
               marketAddress: marketAddress || '',
               reserveAddress: reserveAddress || '',
+              ...(isExternal
+                ? { expectedAccountAddress: earnAccount.accountAddress }
+                : {}),
               type: type as 'supply' | 'withdraw' | 'borrow' | 'repay',
             });
+
+          if (isExternal && !ownerCurrent?.()) return undefined;
+          if (isExternal && !(await verifyOwner?.())) {
+            return ownerCurrent?.() ? ownerErrorResult() : undefined;
+          }
+          if (isExternal && !ownerCurrent?.()) return undefined;
 
           return {
             managePageData,
@@ -248,6 +334,12 @@ export const useManagePage = ({
             protocolList,
           });
 
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        if (isExternal && !(await verifyOwner?.())) {
+          return ownerCurrent?.() ? ownerErrorResult() : undefined;
+        }
+        if (isExternal && !ownerCurrent?.()) return undefined;
+
         return {
           managePageData,
           protocolList,
@@ -258,6 +350,9 @@ export const useManagePage = ({
           withdrawApprovalUnavailable,
         };
       } catch {
+        if (isExternal) {
+          return ownerCurrent?.() ? ownerErrorResult() : undefined;
+        }
         // Settle the result with the CURRENT requestKey on failure. Otherwise a
         // rejected switch would keep the previous protocol's requestKey around,
         // leaving isStaleData (and the switch-loading confirm button) stuck
@@ -286,11 +381,24 @@ export const useManagePage = ({
       needsVerifiedProtocol,
       locale,
       currencyId,
+      isExternal,
+      ownerCurrent,
+      verifyOwner,
     ],
     { watchLoading: true, revalidateOnFocus, undefinedResultIfReRun },
   );
 
-  const isCurrentResult = result?.requestKey === requestKey;
+  const isCurrentResult =
+    result?.requestKey === requestKey &&
+    (!isExternal || Boolean(ownerCurrent?.()));
+  const ownerError = Boolean(
+    isExternal &&
+    (externalOwner?.hasError ||
+      (isCurrentResult &&
+        result &&
+        'ownerError' in result &&
+        result.ownerError)),
+  );
   const protocolList = isCurrentResult ? result.protocolList : undefined;
   const earnAccount = isCurrentResult ? result.earnAccount : undefined;
   const matchingProtocol = earnUtils.findEarnProtocol({
@@ -308,11 +416,15 @@ export const useManagePage = ({
     managePageData && result?.withdrawApprovalUnavailable,
   );
   const depositsEnabled =
-    result && 'depositsEnabled' in result ? result.depositsEnabled : undefined;
+    isCurrentResult && result && 'depositsEnabled' in result
+      ? result.depositsEnabled
+      : undefined;
 
   // True while the data on screen was fetched for different params (protocol
   // switch in flight). Computed during render — no effect-timing dependence.
-  const isStaleData = !!result && result.requestKey !== requestKey;
+  const isStaleData = isExternal
+    ? !isCurrentResult
+    : !!result && result.requestKey !== requestKey;
 
   const resolvedProtocolVault = useMemo(() => {
     if (!needsVerifiedProtocol) {
@@ -368,17 +480,22 @@ export const useManagePage = ({
       return undefined;
     }
 
-    const balanceBN = new BigNumber(actionData.data.balance || '0');
+    const rawBalance = actionData.data.balance;
+    const balanceBN = new BigNumber(rawBalance || '0');
     const balanceParsed = balanceBN.isNaN() ? '0' : balanceBN.toFixed();
+    const balanceVerified = isVerifiedEarnBalance(rawBalance);
 
     return {
       balanceParsed,
+      balanceVerified,
       token: actionData.data.token.info,
       price: actionData.data.token.price,
       networkId,
       provider,
       vault: resolvedProtocolVault,
-      accountId,
+      accountId: platformEnv.isDesktop
+        ? (earnAccount?.accountId ?? accountId)
+        : accountId,
     };
   }, [
     managePageData,
@@ -386,6 +503,7 @@ export const useManagePage = ({
     provider,
     resolvedProtocolVault,
     accountId,
+    earnAccount?.accountId,
     type,
   ]);
 
@@ -472,6 +590,9 @@ export const useManagePage = ({
   ]);
 
   const depositDisabled = useMemo(() => {
+    if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
+      return true;
+    }
     if (!managePageData) {
       return false;
     }
@@ -520,9 +641,15 @@ export const useManagePage = ({
     needsVerifiedProtocol,
     depositsEnabled,
     matchingProtocol,
+    isExternal,
+    ownerReady,
+    isCurrentResult,
   ]);
 
   const withdrawDisabled = useMemo(() => {
+    if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
+      return true;
+    }
     if (withdrawApprovalUnavailable) {
       return true;
     }
@@ -556,7 +683,14 @@ export const useManagePage = ({
       managePageData.sell?.payButton?.disabled ??
       false
     );
-  }, [managePageData, type, withdrawApprovalUnavailable]);
+  }, [
+    managePageData,
+    type,
+    withdrawApprovalUnavailable,
+    isExternal,
+    ownerReady,
+    isCurrentResult,
+  ]);
 
   const alerts = useMemo(
     () => managePageData?.alerts || [],
@@ -582,8 +716,12 @@ export const useManagePage = ({
 
   return {
     managePageData,
-    isLoading,
+    isLoading:
+      isLoading ||
+      (isExternal && (!ownerReady || !isCurrentResult) && !ownerError),
     isStaleData,
+    ownerError,
+    retryOwner: externalOwner?.retry ?? noRetry,
     run,
     tokenInfo,
     earnAccount,

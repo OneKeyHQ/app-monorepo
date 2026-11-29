@@ -1,5 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import {
+  cloneElement,
+  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,7 +13,7 @@ import {
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Alert, Spinner, Toast, useMedia } from '@onekeyhq/components';
+import { Alert, Spinner, Toast, YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -33,8 +35,10 @@ import {
   useUniversalBorrowBorrow,
   useUniversalBorrowSupply,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
+import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
+import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import {
   reconcileEarnFundingContinuation,
   reserveEarnFundingContinuation,
@@ -53,6 +57,7 @@ import {
   findOffer,
   findPayToken,
   getPayTokenAddress,
+  normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
   resolvePayMode,
   toPayTokenSwapToken,
@@ -70,6 +75,8 @@ import { EarnRouterSwapDepositForm } from '@onekeyhq/kit/src/views/Earn/pages/Ea
 import type { IEarnRouterSummaryRequest } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterSwapDepositForm';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import { buildEarnDepositSubmitted } from '@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted';
+import type { IEarnDepositSubmitted } from '@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted';
 import type { IEarnStakeConfirmParams } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/types';
 import {
   useSettingsPersistAtom,
@@ -80,6 +87,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IFeeUTXO } from '@onekeyhq/shared/types/fee';
@@ -95,7 +104,6 @@ import type {
   IEarnUtmParams,
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { RetainedTaskFallback } from '../../../components/EarnProtocolForms/RetainedTaskFallback';
@@ -132,7 +140,9 @@ import {
   resolveSelectedStakeAsset,
   resolveStakeTokenAddress,
 } from '../../../utils/utils';
+import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
+import { ExternalOwnerRetainedView } from './ExternalOwnerRetainedView';
 import { resolveStakeInitialAllowanceTarget } from './StakeSection.utils';
 
 import type {
@@ -151,6 +161,32 @@ function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
   );
 }
 
+function disableRetainedStakeForm(content: ReactElement): ReactElement {
+  if (
+    content.type === EarnBalanceNoteContext.Provider &&
+    isValidElement<{ children?: ReactNode }>(content)
+  ) {
+    const form = content.props.children;
+    if (
+      isValidElement<{ isDisabled?: boolean }>(form) &&
+      (form.type === ManagePosition || form.type === EarnStakeForm)
+    ) {
+      return cloneElement(
+        content,
+        {},
+        cloneElement(form, { isDisabled: true }),
+      );
+    }
+  }
+  if (
+    content.type === EarnRouterSwapDepositForm &&
+    isValidElement<{ isDisabled?: boolean }>(content)
+  ) {
+    return cloneElement(content, { isDisabled: true });
+  }
+  return content;
+}
+
 const StakeSectionContent = ({
   accountId,
   networkId,
@@ -158,6 +194,7 @@ const StakeSectionContent = ({
   protocolInfo,
   isDisabled,
   onSuccess,
+  onGuideDepositSubmitted,
   onTaskRecoveryComplete,
   onLegacyApprovalCleared,
   isLegacyApprovalBlocked,
@@ -194,6 +231,7 @@ const StakeSectionContent = ({
   protocolInfo?: IProtocolInfo;
   isDisabled?: boolean;
   onSuccess?: (info?: IWithdrawSuccessInfo) => void;
+  onGuideDepositSubmitted?: (event: IEarnDepositSubmitted) => void;
   onTaskRecoveryComplete?: () => void;
   onLegacyApprovalCleared?: () => void;
   isLegacyApprovalBlocked?: boolean;
@@ -235,6 +273,24 @@ const StakeSectionContent = ({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const navigation = useAppNavigation();
+  const isExternalForm = Boolean(
+    platformEnv.isDesktop &&
+    accountId &&
+    accountUtils.isExternalAccount({ accountId }),
+  );
+  const formOwner = useVerifiedExternalWalletOwner(
+    isExternalForm ? accountId : undefined,
+  );
+  const formOwnerCapability = useMemo(
+    () =>
+      isExternalForm
+        ? {
+            isCurrent: formOwner.isCurrent,
+            verifyCurrent: formOwner.verifyCurrent,
+          }
+        : undefined,
+    [isExternalForm, formOwner.isCurrent, formOwner.verifyCurrent],
+  );
   const hasRequiredData = tokenInfo && protocolInfo;
   const providerName = useMemo(
     () => protocolInfo?.provider ?? '',
@@ -424,6 +480,16 @@ const StakeSectionContent = ({
     enabled: canPayWith && Boolean(depositSymbol),
     acrossNetworks: isPayAcrossNetworks,
   });
+  const payPickerScope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      accountId,
+      networkId,
+      providerName,
+      pay.owner?.token,
+      pay.owner?.revision,
+    ]),
+  );
+  const payPickerRevision = useRef(0);
   // An account with nothing at all on this network: Pay with's balance says
   // so and names the network, where a 0 would speak of one token only. The
   // form stays open; an amount typed gets the usual message (demo 10-30)
@@ -446,8 +512,13 @@ const StakeSectionContent = ({
   // Swap files them under DeFi tokens. Joined, so a balance refresh that
   // keeps the same tokens changes nothing
   const payTokenAddressesKey = useMemo(
-    () => pay.heldTokens.map(getPayTokenAddress).filter(Boolean).join(','),
-    [pay.heldTokens],
+    () =>
+      pay.heldTokens
+        .filter((item) => item.networkId === networkId)
+        .map(getPayTokenAddress)
+        .filter(Boolean)
+        .join(','),
+    [networkId, pay.heldTokens],
   );
   useEffect(() => {
     if (!canPayWith) {
@@ -455,6 +526,7 @@ const StakeSectionContent = ({
     }
     void preloadEarnPayWithTokenSelect();
     void readPayWithPickerNetwork(networkId);
+    if (pay.isExternalOwner) return;
     void readPayWithPickerAccountAddress({ accountId, networkId });
     void warmPayWithPickerTokens({
       accountId,
@@ -464,7 +536,13 @@ const StakeSectionContent = ({
         ? payTokenAddressesKey.split(',')
         : [],
     });
-  }, [accountId, canPayWith, networkId, payTokenAddressesKey]);
+  }, [
+    accountId,
+    canPayWith,
+    networkId,
+    pay.isExternalOwner,
+    payTokenAddressesKey,
+  ]);
   // The start amount goes to the first form shown. One opened by picking
   // another token in Pay with starts empty, as before
   const [startAmount, setStartAmount] = useState(initialAmount);
@@ -473,10 +551,24 @@ const StakeSectionContent = ({
   const typedAmountRef = useRef(initialAmount);
   const handleAmountChange = useCallback(
     (value: string) => {
+      if (
+        platformEnv.isDesktop &&
+        ((isExternalForm && !formOwnerCapability?.isCurrent()) ||
+          (canPayWith && pay.isExternalOwner && !pay.owner?.isCurrent()))
+      ) {
+        return;
+      }
       typedAmountRef.current = value;
       onAmountChange?.(value);
     },
-    [onAmountChange],
+    [
+      canPayWith,
+      formOwnerCapability,
+      isExternalForm,
+      onAmountChange,
+      pay.isExternalOwner,
+      pay.owner,
+    ],
   );
   const inputStartAmount = offerSwitch ? typedAmountRef.current : startAmount;
   const [ownPayKey, setOwnPayKey] = useState<string>();
@@ -570,7 +662,13 @@ const StakeSectionContent = ({
     normalizeTaskAccountAddress(networkId, tokenInfo?.token.address),
     Boolean(tokenInfo?.token.isNative),
   ]);
-  const handoffScope = useCommittedEarnScopeGuard(handoffTarget);
+  const handoffOwnerScope = pay.isExternalOwner ? pay.owner?.token : 'legacy';
+  const handoffOwnerRevision = pay.isExternalOwner
+    ? pay.owner?.revision
+    : undefined;
+  const handoffScope = useCommittedEarnScopeGuard(
+    JSON.stringify([handoffTarget, handoffOwnerScope, handoffOwnerRevision]),
+  );
   const earnAccount = protocolInfo?.earnAccount;
   const destinationAccountAddress =
     earnAccount?.accountId === accountId && earnAccount.networkId === networkId
@@ -581,22 +679,51 @@ const StakeSectionContent = ({
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
   const destination = useEarnFunding(destinationKey);
-  const [handoff, setHandoff] = useState<{
+  const [storedHandoff, setHandoff] = useState<{
     amount: string;
     balance?: string;
     target: string;
     autoSubmitKey?: number;
     fundingKey: string;
     fundingTxId: string;
+    ownerScope?: string;
+    ownerRevision?: string;
   }>();
+  const [consumedHandoffs, setConsumedHandoffs] = useState<
+    Set<NonNullable<typeof storedHandoff>>
+  >(() => new Set());
+  const handoffSequenceRef = useRef(0);
+  const handoff = useMemo(() => {
+    if (
+      !storedHandoff ||
+      storedHandoff.target !== handoffTarget ||
+      storedHandoff.ownerScope !== handoffOwnerScope ||
+      (pay.isExternalOwner && !pay.owner?.isCurrent())
+    )
+      return undefined;
+    return storedHandoff.ownerRevision === handoffOwnerRevision
+      ? storedHandoff
+      : { ...storedHandoff, autoSubmitKey: undefined };
+  }, [
+    handoffOwnerRevision,
+    handoffOwnerScope,
+    handoffTarget,
+    pay.isExternalOwner,
+    pay.owner,
+    storedHandoff,
+  ]);
   useEffect(() => {
     setHandoff((prev) =>
       prev && prev.target !== handoffTarget ? undefined : prev,
     );
   }, [handoffTarget]);
   const handleAutoSubmit = useCallback(() => {
-    setHandoff((prev) => (prev ? { ...prev, autoSubmitKey: undefined } : prev));
-  }, []);
+    if (!storedHandoff) return;
+    setConsumedHandoffs((previous) => {
+      if (previous.has(storedHandoff)) return previous;
+      return new Set(previous).add(storedHandoff);
+    });
+  }, [storedHandoff]);
   const [isCheckingDestination, setIsCheckingDestination] = useState(false);
   const destinationCheckRef = useRef<{ key: string } | undefined>(undefined);
   const reconcileDestination = useCallback(async () => {
@@ -605,12 +732,17 @@ const StakeSectionContent = ({
       destinationKey,
       accountId,
       networkId,
+      handoffOwnerScope,
+      handoffOwnerRevision,
       normalizeTaskAccountAddress(networkId, destinationAccountAddress),
     ]);
     if (destinationCheckRef.current?.key === checkKey) return;
     const request = { key: checkKey };
     destinationCheckRef.current = request;
-    const isCurrent = handoffScope.capture();
+    const scopeIsCurrent = handoffScope.capture();
+    const isCurrent = () =>
+      scopeIsCurrent() &&
+      (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
     setIsCheckingDestination(true);
     try {
       await reconcileEarnFundingContinuation({
@@ -636,10 +768,17 @@ const StakeSectionContent = ({
     destinationAccountAddress,
     destinationKey,
     handoffScope,
+    handoffOwnerScope,
+    handoffOwnerRevision,
     intl,
     networkId,
+    pay.isExternalOwner,
+    pay.owner,
   ]);
-  useEffect(() => setIsCheckingDestination(false), [destinationKey]);
+  useEffect(
+    () => setIsCheckingDestination(false),
+    [destinationKey, handoffOwnerScope, handoffOwnerRevision],
+  );
   const trackedDestinationTxId =
     (destination && 'txId' in destination ? destination.txId : undefined) ??
     (destination?.status === 'unknown'
@@ -684,7 +823,8 @@ const StakeSectionContent = ({
   // side's (USDC for PT-sUSDe), not the page's, so the swap path names it by
   // itself and the hand-off pays with it
   const swapTokenAddress = tokenInfo?.token
-    ? normalizeStakeTokenAddress({
+    ? normalizeEarnPayTokenAddress({
+        networkId,
         address: tokenInfo.token.address,
         isNative: tokenInfo.token.isNative,
       })
@@ -692,19 +832,42 @@ const StakeSectionContent = ({
   // Pay with moves to the token the swap brought once the wallet lists it
   const handoffPayKey = pay.heldTokens.find((item) =>
     isPendleProvider
-      ? getPayTokenAddress(item) === swapTokenAddress
+      ? item.networkId === networkId &&
+        getPayTokenAddress(item) === swapTokenAddress
       : item.isDepositToken,
   )?.key;
+  const isFormOwnerReady =
+    !isExternalForm || Boolean(formOwnerCapability?.isCurrent());
   useEffect(() => {
-    if (handoff && handoffPayKey && payKey !== handoffPayKey) {
+    if (
+      handoff &&
+      handoffPayKey &&
+      payKey !== handoffPayKey &&
+      isFormOwnerReady &&
+      (!isExternalForm || formOwnerCapability?.isCurrent())
+    ) {
       setPayKey(handoffPayKey);
     }
-  }, [handoff, handoffPayKey, payKey, setPayKey]);
+  }, [
+    formOwnerCapability,
+    handoff,
+    handoffPayKey,
+    isExternalForm,
+    isFormOwnerReady,
+    payKey,
+    setPayKey,
+  ]);
   // Pay with's picker: Swap's, kept to this network, in a modal over the
   // form. Picking another token starts the amount over, as an amount of the
   // last token means nothing in this one
   const handlePickPayToken = useCallback(
-    (token: ISwapToken) => {
+    async (token: IEarnPayWithToken, isSelectionCurrent: () => boolean) => {
+      const isPickCurrent = () =>
+        isSelectionCurrent() &&
+        (!isExternalForm || Boolean(formOwnerCapability?.isCurrent())) &&
+        (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())) &&
+        (!pay.owner || pay.owner.isCurrent());
+      if (!isPickCurrent()) return;
       const depositToken =
         tokenInfo?.token &&
         tokenInfo.token.symbol.toLowerCase() === depositSymbol.toLowerCase()
@@ -712,46 +875,90 @@ const StakeSectionContent = ({
           : undefined;
       // A pick on another network pays from the wallet's account there
       const pickNetworkId = token.networkId || networkId;
+      let sourceAccountId =
+        token.payWithAccountId ??
+        (pickNetworkId === networkId
+          ? accountId
+          : pay.heldTokens.find(
+              (held) => held.networkId === pickNetworkId && held.accountId,
+            )?.accountId);
+      if (
+        pay.isExternalOwner &&
+        pickNetworkId !== networkId &&
+        !sourceAccountId
+      ) {
+        const owner = pay.owner;
+        if (
+          !owner ||
+          !owner.isCurrent() ||
+          !(await owner.verifyCurrent()) ||
+          !owner.isCurrent() ||
+          !isPickCurrent()
+        )
+          return;
+        const source = await backgroundApiProxy.serviceStaking
+          .getEarnAccount({ accountId, networkId: pickNetworkId })
+          .catch(() => undefined);
+        if (
+          !owner.isCurrent() ||
+          !(await owner.verifyCurrent()) ||
+          !owner.isCurrent() ||
+          !isPickCurrent()
+        )
+          return;
+        if (!source?.accountId || source.accountId !== accountId) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.global_failed }),
+          });
+          return;
+        }
+        sourceAccountId = source.accountId;
+      }
+      if (!isPickCurrent()) return;
       const item = toPickedPayToken({
         token,
         tokens: pay.heldTokens,
         depositToken,
         depositSymbol,
         depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
-        accountId:
-          pickNetworkId === networkId
-            ? accountId
-            : pay.heldTokens.find(
-                (held) => held.networkId === pickNetworkId && held.accountId,
-              )?.accountId,
+        accountId: sourceAccountId,
       });
       if (!pay.heldTokens.some((held) => held.key === item.key)) {
-        rememberPickedPayToken(pickNetworkId, item);
+        rememberPickedPayToken(pickNetworkId, item, undefined, pay.owner);
+        if (!isPickCurrent()) return;
         void refreshPickedPayToken({
           accountId: item.accountId || accountId,
           networkId: pickNetworkId,
           item,
+          owner: pay.owner,
         });
       }
+      if (!isPickCurrent()) return;
       if (item.key === payToken?.key) {
         return;
       }
       // The form is built again for the new token (another path, its own
       // rows): the modal's height eases through it, as for another protocol
+      onAmountChange?.('');
+      if (!isPickCurrent()) return;
       easeModalHeightChanges();
       setStartAmount(undefined);
       typedAmountRef.current = undefined;
-      onAmountChange?.('');
       setHandoff(undefined);
       setPayKey(item.key);
     },
     [
       accountId,
       depositSymbol,
+      formOwnerCapability,
       isPayAcrossNetworks,
+      isExternalForm,
+      intl,
       networkId,
       onAmountChange,
       pay.heldTokens,
+      pay.isExternalOwner,
+      pay.owner,
       payToken?.key,
       setPayKey,
       tokenInfo?.token,
@@ -759,6 +966,10 @@ const StakeSectionContent = ({
   );
   const pickerHeight = payWith?.pickerHeight;
   const handleOpenPayWith = useCallback(() => {
+    if (pay.isExternalOwner && (!pay.owner || !pay.owner.isCurrent())) return;
+    payPickerRevision.current += 1;
+    const pickerRevision = payPickerRevision.current;
+    const isPickerCurrent = payPickerScope.capture();
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.EarnPayWithTokenSelect,
       params: {
@@ -773,12 +984,24 @@ const StakeSectionContent = ({
               address: payToken.token.address,
               isNative: Boolean(payToken.token.isNative),
               networkId: payToken.networkId || networkId,
+              ...(platformEnv.isDesktop && isPayAcrossNetworks
+                ? { payWithAccountId: payToken.accountId }
+                : undefined),
             }
           : undefined,
         acrossNetworks: isPayAcrossNetworks,
+        externalOwner: pay.owner,
+        preservePayWithAccount: Boolean(
+          platformEnv.isDesktop && isPayAcrossNetworks,
+        ),
         ...(isPayAcrossNetworks
           ? {
-              heldTokens: pay.heldTokens.map(toPayTokenSwapToken),
+              heldTokens: pay.heldTokens.map((item) => ({
+                ...toPayTokenSwapToken(item),
+                ...(platformEnv.isDesktop
+                  ? { payWithAccountId: item.accountId }
+                  : undefined),
+              })),
               accountIdByNetwork: Object.fromEntries(
                 pay.heldTokens.flatMap((item) =>
                   item.accountId ? [[item.networkId, item.accountId]] : [],
@@ -786,7 +1009,21 @@ const StakeSectionContent = ({
               ),
             }
           : {}),
-        onSelect: handlePickPayToken,
+        onSelect: (token: IEarnPayWithToken) => {
+          if (
+            payPickerRevision.current !== pickerRevision ||
+            !isPickerCurrent()
+          )
+            return;
+          payPickerRevision.current += 1;
+          const selectionRevision = payPickerRevision.current;
+          void handlePickPayToken(
+            token,
+            () =>
+              payPickerRevision.current === selectionRevision &&
+              isPickerCurrent(),
+          );
+        },
       },
     });
   }, [
@@ -796,6 +1033,9 @@ const StakeSectionContent = ({
     navigation,
     networkId,
     pay.heldTokens,
+    pay.isExternalOwner,
+    pay.owner,
+    payPickerScope,
     payToken,
     payTokenAddressesKey,
     pickerHeight,
@@ -853,16 +1093,26 @@ const StakeSectionContent = ({
       fundingKey: string;
       fundingTxId: string;
     }) => {
+      if (pay.isExternalOwner && !pay.owner?.isCurrent()) return;
+      handoffSequenceRef.current += 1;
+      const sequence = handoffSequenceRef.current;
+      onAmountChange?.(amount);
+      if (
+        handoffSequenceRef.current !== sequence ||
+        (pay.isExternalOwner && !pay.owner?.isCurrent())
+      )
+        return;
       setStartAmount(amount);
       typedAmountRef.current = amount;
-      onAmountChange?.(amount);
       setHandoff({
         amount,
         balance,
         target: handoffTarget,
         fundingKey,
         fundingTxId,
-        autoSubmitKey: amount ? Date.now() : undefined,
+        ownerScope: handoffOwnerScope,
+        ownerRevision: handoffOwnerRevision,
+        autoSubmitKey: amount ? sequence : undefined,
       });
       // The page's balance and Pay with's list, as the swap moved both; a
       // bridge moved its own network's too
@@ -873,11 +1123,15 @@ const StakeSectionContent = ({
     },
     [
       handoffTarget,
+      handoffOwnerScope,
+      handoffOwnerRevision,
       networkId,
       onAmountChange,
       onRefreshTokenInfo,
       payTokenNetworkId,
       refreshPayTokens,
+      pay.isExternalOwner,
+      pay.owner,
     ],
   );
   // The rate the swap path estimates with: this provider's among the
@@ -944,7 +1198,8 @@ const StakeSectionContent = ({
     (payToken.networkId || networkId) === networkId &&
     stakeAssetPolicy.selection !== 'fixed'
   ) {
-    const selectedPayAddress = normalizeStakeTokenAddress({
+    const selectedPayAddress = normalizeEarnPayTokenAddress({
+      networkId,
       address: payToken.token.address,
       isNative: payToken.token.isNative,
     });
@@ -952,7 +1207,8 @@ const StakeSectionContent = ({
       (asset) =>
         Boolean(asset.info.isNative) === Boolean(payToken.token.isNative) &&
         (Boolean(payToken.token.isNative) || Boolean(selectedPayAddress)) &&
-        normalizeStakeTokenAddress({
+        normalizeEarnPayTokenAddress({
+          networkId,
           address: asset.info.address,
           isNative: asset.info.isNative,
         }) === selectedPayAddress,
@@ -1475,7 +1731,10 @@ const StakeSectionContent = ({
     ) => {
       if (!destinationKey || !destinationAccountAddress)
         return handoff ? false : undefined;
-      const isCurrent = handoffScope.capture();
+      const scopeIsCurrent = handoffScope.capture();
+      const isCurrent = () =>
+        scopeIsCurrent() &&
+        (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
       const existing = await refreshEarnFunding(destinationKey);
       if (!isCurrent()) return false;
       if (existing) {
@@ -1492,7 +1751,8 @@ const StakeSectionContent = ({
         intended.lte(0) ||
         !received.isFinite() ||
         intended.gt(received) ||
-        normalizeStakeTokenAddress(token) !== swapTokenAddress ||
+        normalizeEarnPayTokenAddress({ ...token, networkId }) !==
+          swapTokenAddress ||
         (expectedAddress &&
           normalizeTaskAccountAddress(networkId, expectedAddress) !==
             normalizeTaskAccountAddress(networkId, destinationAccountAddress))
@@ -1560,6 +1820,8 @@ const StakeSectionContent = ({
       handoffScope,
       handoffTarget,
       networkId,
+      pay.isExternalOwner,
+      pay.owner,
       reconcileDestination,
       swapTokenAddress,
     ],
@@ -1579,6 +1841,7 @@ const StakeSectionContent = ({
         taskMode,
         taskAccountAddress,
         isSendCurrent,
+        isReviewPrecisionCurrent,
         stakefishSignTask,
         workflowHandoff,
         workflowSpenderAddress,
@@ -1603,6 +1866,9 @@ const StakeSectionContent = ({
       const effectiveStakeType = confirmStakeType ?? stakeType;
 
       if (borrowApiCtx.isBorrow || !token) return false;
+      const isGuideSubmissionCurrent = handoffScope.capture();
+      const depositToken =
+        effectiveStakeType === 'wrap' ? wrappedStakeAsset?.info : token;
       const fundingGuard = await prepareFundingContinuation(
         amount,
         token,
@@ -1630,6 +1896,7 @@ const StakeSectionContent = ({
           taskMode,
           taskAccountAddress,
           isSendCurrent,
+          isReviewPrecisionCurrent,
           stakefishSignTask,
           workflowHandoff,
           workflowSpenderAddress,
@@ -1710,8 +1977,37 @@ const StakeSectionContent = ({
               });
             }
           },
-          onSuccess: () => {
+          onSuccess: (data) => {
             if (!(isSendCurrent?.() ?? true)) return;
+            if (
+              onGuideDepositSubmitted &&
+              isGuideSubmissionCurrent() &&
+              depositToken
+            ) {
+              const submitted = buildEarnDepositSubmitted({
+                data,
+                accountId,
+                accountAddress: taskAccountAddress ?? '',
+                networkId,
+                provider: providerName,
+                vault: earnUtils.shouldSendEarnProtocolVault({
+                  providerName,
+                })
+                  ? protocolInfo?.vault
+                  : undefined,
+                tokenAddress: depositToken.address ?? '',
+                tokenIsNative: Boolean(depositToken.isNative),
+                symbol: depositToken.symbol,
+                amount,
+              });
+              if (submitted) {
+                try {
+                  onGuideDepositSubmitted(submitted);
+                } catch {
+                  console.error('Unable to record Earn guide progress');
+                }
+              }
+            }
             onSuccess?.({
               amount,
               symbol: token?.symbol,
@@ -1740,6 +2036,8 @@ const StakeSectionContent = ({
       protocolInfo?.vault,
       btcFeeRate,
       onSuccess,
+      onGuideDepositSubmitted,
+      handoffScope,
       removePermitCache,
       accountId,
       networkId,
@@ -1788,6 +2086,11 @@ const StakeSectionContent = ({
         return false;
       }
       let message: string | undefined;
+      let blocked = false;
+      const failureMessage = (value: unknown) =>
+        typeof value === 'string' && value.trim()
+          ? value
+          : intl.formatMessage({ id: ETranslations.global_network_error });
       try {
         if (isBorrowStake) {
           const { provider, marketAddress, reserveAddress } =
@@ -1802,12 +2105,25 @@ const StakeSectionContent = ({
               action: 'supply',
               amount: expectedAmount,
             });
-          if (Number(response.code) !== 0) {
-            message = response.message;
-          } else if (response.data?.result === false) {
-            message =
-              response.data.alerts?.[0]?.text.text ||
-              intl.formatMessage({ id: ETranslations.global_network_error });
+          const code: unknown = response.code;
+          const success = platformEnv.isDesktop
+            ? code === 0 || code === '0'
+            : Number(code) === 0;
+          if (!success) {
+            blocked = Boolean(platformEnv.isDesktop);
+            message = platformEnv.isDesktop
+              ? failureMessage(response.message)
+              : response.message;
+          } else if (
+            platformEnv.isDesktop
+              ? response.data?.result !== true
+              : response.data?.result === false
+          ) {
+            blocked = Boolean(platformEnv.isDesktop);
+            message = platformEnv.isDesktop
+              ? failureMessage(response.data?.alerts?.[0]?.text?.text)
+              : response.data?.alerts?.[0]?.text.text ||
+                intl.formatMessage({ id: ETranslations.global_network_error });
           }
         } else {
           const response = await backgroundApiProxy.serviceStaking.checkAmount({
@@ -1838,18 +2154,35 @@ const StakeSectionContent = ({
               : {}),
           });
           // The deposit form holds its button on an alert as on an error
-          message =
-            Number(response.code) === 0
-              ? response.data?.alerts?.[0]?.text.text
-              : response.message;
+          if (platformEnv.isDesktop) {
+            const code: unknown = response.code;
+            const success = code === 0 || code === '0';
+            const alerts = response.data?.alerts;
+            if (!success) {
+              blocked = true;
+              message = failureMessage(response.message);
+            } else if (alerts !== undefined && !Array.isArray(alerts)) {
+              blocked = true;
+              message = failureMessage(undefined);
+            } else if (alerts?.length) {
+              blocked = true;
+              message = failureMessage(alerts[0]?.text?.text);
+            }
+          } else {
+            message =
+              Number(response.code) === 0
+                ? response.data?.alerts?.[0]?.text.text
+                : response.message;
+          }
         }
       } catch {
+        blocked = Boolean(platformEnv.isDesktop);
         message = intl.formatMessage({
           id: ETranslations.global_network_error,
         });
       }
-      if (message) {
-        Toast.error({ title: message });
+      if (blocked || message) {
+        Toast.error({ title: message ?? '' });
         return false;
       }
       return true;
@@ -1892,14 +2225,42 @@ const StakeSectionContent = ({
   // never on another token it takes
   const isOnSwappedToken =
     !isPendleProvider ||
-    normalizeStakeTokenAddress({
+    normalizeEarnPayTokenAddress({
+      networkId,
       address: effectiveStakeTokenInfo?.token.address,
       isNative: effectiveStakeTokenInfo?.token.isNative,
     }) === swapTokenAddress;
   const handoffSubmitKey =
-    handoff?.target === handoffTarget && isOnSwappedToken
+    handoff?.target === handoffTarget &&
+    isOnSwappedToken &&
+    storedHandoff &&
+    !consumedHandoffs.has(storedHandoff)
       ? handoff.autoSubmitKey
       : undefined;
+  const isHandoffAutoSubmitCurrent = useCallback(
+    () =>
+      (!platformEnv.isDesktop ||
+        Boolean(
+          storedHandoff &&
+          storedHandoff.autoSubmitKey === handoffSequenceRef.current &&
+          storedHandoff.target === handoffTarget &&
+          storedHandoff.ownerScope === handoffOwnerScope &&
+          storedHandoff.ownerRevision === handoffOwnerRevision,
+        )) &&
+      handoffScope.isCurrent() &&
+      (!formOwnerCapability || formOwnerCapability.isCurrent()) &&
+      (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())),
+    [
+      formOwnerCapability,
+      handoffOwnerRevision,
+      handoffOwnerScope,
+      handoffScope,
+      handoffTarget,
+      pay.isExternalOwner,
+      pay.owner,
+      storedHandoff,
+    ],
+  );
 
   // Determine the effective max balance for supply
   const effectiveMaxBalance = useMemo(() => {
@@ -1929,6 +2290,7 @@ const StakeSectionContent = ({
         amount,
         accountAddress: approvalAccountAddress,
         workflowHandoff,
+        isSubmitCurrent,
       } = params;
       if (
         !hasRequiredData ||
@@ -1969,6 +2331,15 @@ const StakeSectionContent = ({
       }
 
       if (handoff && action !== 'supply') return false;
+      const isGuideSubmissionCurrent = handoffScope.capture();
+      const suppliedAccountAddress =
+        approvalAccountAddress ?? borrowAccountAddress;
+      let handedOff = false;
+      const isActionCurrent = formOwnerCapability
+        ? () =>
+            formOwnerCapability.isCurrent() &&
+            (handedOff || !isSubmitCurrent || isSubmitCurrent())
+        : undefined;
       const fundingGuard =
         action === 'supply' && token
           ? await prepareFundingContinuation(
@@ -1984,6 +2355,8 @@ const StakeSectionContent = ({
         )({
           amount,
           fundingGuard,
+          isActionCurrent,
+          verifyActionCurrent: formOwnerCapability?.verifyCurrent,
           accountAddress: approvalAccountAddress,
           workflowHandoff,
           provider,
@@ -2002,7 +2375,36 @@ const StakeSectionContent = ({
                 tags,
               }
             : undefined,
-          onSuccess: async () => {
+          onSuccess: async (data) => {
+            if (
+              action === 'supply' &&
+              onGuideDepositSubmitted &&
+              isGuideSubmissionCurrent() &&
+              token &&
+              marketAddress &&
+              reserveAddress
+            ) {
+              const submitted = buildEarnDepositSubmitted({
+                data,
+                accountId,
+                accountAddress: suppliedAccountAddress ?? '',
+                networkId,
+                provider,
+                marketAddress,
+                reserveAddress,
+                tokenAddress: token.address ?? '',
+                tokenIsNative: Boolean(token.isNative),
+                symbol: token.symbol,
+                amount,
+              });
+              if (submitted) {
+                try {
+                  onGuideDepositSubmitted(submitted);
+                } catch {
+                  console.error('Unable to record Earn guide progress');
+                }
+              }
+            }
             onSuccess?.({
               amount,
               symbol: token?.symbol,
@@ -2011,6 +2413,7 @@ const StakeSectionContent = ({
           },
         });
         if (!started) await fundingGuard?.onNotStarted();
+        else handedOff = true;
         return started;
       } catch (error) {
         await fundingGuard?.onNotStarted();
@@ -2020,6 +2423,7 @@ const StakeSectionContent = ({
     [
       borrowApiCtx,
       borrowProviderDisplayName,
+      formOwnerCapability,
       handoff,
       handoffTarget,
       handleBorrowBorrow,
@@ -2027,6 +2431,10 @@ const StakeSectionContent = ({
       hasRequiredData,
       networkId,
       onSuccess,
+      onGuideDepositSubmitted,
+      handoffScope,
+      accountId,
+      borrowAccountAddress,
       prepareFundingContinuation,
       protocolInfo?.providerDetail.logoURI,
       protocolInfo?.stakeTag,
@@ -2036,6 +2444,28 @@ const StakeSectionContent = ({
     ],
   );
 
+  const renderPayForm = (content: ReactElement) => {
+    if (!canPayWith || !pay.isExternalOwner) return content;
+    return (
+      <ExternalOwnerRetainedView
+        scopeKey={JSON.stringify([
+          accountId,
+          networkId,
+          providerName,
+          protocolInfo?.vault,
+          borrowMarketAddress,
+          borrowReserveAddress,
+        ])}
+        ownerToken={pay.owner?.token}
+        pending={!pay.isLoaded || !pay.owner?.isCurrent()}
+        pendingContent={pay.hasError ? content : <Spinner />}
+        disableRetainedContent={disableRetainedStakeForm}
+      >
+        {content}
+      </ExternalOwnerRetainedView>
+    );
+  };
+
   // If no required data, render placeholder to maintain layout. With Pay
   // with it also waits for the wallet, so the form doesn't change kind once
   // the token it starts on is known; and where the form buys with one of
@@ -2043,6 +2473,17 @@ const StakeSectionContent = ({
   // form is keyed by that token, so starting on its own token and changing
   // a moment later would build it again, restarting what it shows
   const isStakeAssetComing = isWaitingForStakeAsset;
+  if (canPayWith && pay.hasError) {
+    return renderPayForm(
+      <YStack>
+        <EarnAccountMarketsError
+          testID="earn-deposit-wallet-retry"
+          onRetry={() => pay.refresh()}
+        />
+        {stakeBeforeFooter}
+      </YStack>,
+    );
+  }
   if (
     !hasRequiredData ||
     (canPayWith &&
@@ -2054,9 +2495,11 @@ const StakeSectionContent = ({
       borrowReserveAddress !== undefined &&
       (borrowAction === 'supply' || borrowAction === 'borrow')
     ) {
-      return (
+      return renderPayForm(
         <ManagePosition
           accountId={accountId}
+          accountAddress={isExternalForm ? borrowAccountAddress : undefined}
+          ownerCapability={formOwnerCapability}
           networkId={networkId}
           providerName=""
           action={borrowAction}
@@ -2074,7 +2517,7 @@ const StakeSectionContent = ({
           offerSwitch={offerSwitch}
           isInModalContext={isInModalContext}
           isEarnForm
-        />
+        />,
       );
     }
     // Once the protocol is known, the protocol's own layout (Pendle's line,
@@ -2098,7 +2541,7 @@ const StakeSectionContent = ({
     if (!standInImage && !standInToken && !isPendleProvider) {
       standInImage = fallbackTokenImageUri;
     }
-    return (
+    return renderPayForm(
       <EarnStakeForm
         onLegacyApprovalCleared={onLegacyApprovalCleared}
         isLegacyApprovalBlocked={isLegacyApprovalBlocked}
@@ -2131,7 +2574,7 @@ const StakeSectionContent = ({
         tokenSelectorTriggerProps={
           hasRequiredData ? stakeTokenSelectorTriggerProps : undefined
         }
-      />
+      />,
     );
   }
 
@@ -2198,7 +2641,8 @@ const StakeSectionContent = ({
     // The wallet's entry for the token the swap buys, for its price
     const heldSwapToken = pay.tokens.find((item) =>
       isPendleProvider
-        ? getPayTokenAddress(item) === swapTokenAddress
+        ? item.networkId === networkId &&
+          getPayTokenAddress(item) === swapTokenAddress
         : item.isDepositToken,
     );
     // The deposit form's own word for it: Supply on a lending market, Buy
@@ -2217,12 +2661,14 @@ const StakeSectionContent = ({
         id: ETranslations.swap_review_you_receive,
       });
     }
-    return (
+    return renderPayForm(
       <EarnRouterSwapDepositForm
         // Another provider or token starts the form over
         key={`${providerName}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
         accountId={accountId}
         networkId={networkId}
+        externalOwner={pay.owner}
+        requiresExternalOwner={pay.isExternalOwner}
         // A bridge pays from the token's own network and account
         payNetworkId={
           payMode === 'bridgeThenDeposit' ? payToken.networkId : undefined
@@ -2234,7 +2680,9 @@ const StakeSectionContent = ({
         }
         actionLabel={actionLabel}
         depositLineLabel={depositLineLabel}
-        isDisabled={isDisabled}
+        isDisabled={
+          isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
+        }
         apr={payOfferApr}
         payToken={payToken}
         depositToken={{
@@ -2274,15 +2722,17 @@ const StakeSectionContent = ({
           ) : undefined
         }
         offerSwitch={offerSwitch}
-      />
+      />,
     );
   }
 
-  return (
+  return renderPayForm(
     <EarnBalanceNoteContext.Provider value={payBalanceNote}>
       {isBorrowStake ? (
         <ManagePosition
           accountId={accountId}
+          accountAddress={isExternalForm ? borrowAccountAddress : undefined}
+          ownerCapability={formOwnerCapability}
           networkId={networkId}
           providerName={providerName}
           action={borrowApiCtx.borrowApiParams.action as 'supply' | 'borrow'}
@@ -2292,7 +2742,10 @@ const StakeSectionContent = ({
           balance={handoffBalance ?? tokenInfo?.balanceParsed ?? ''}
           maxBalance={effectiveMaxBalance}
           initialAmount={inputStartAmount}
+          preserveSubmittedAmount={Boolean(handoff)}
           autoSubmitKey={handoffSubmitKey}
+          autoSubmitAmount={handoff?.amount}
+          isAutoSubmitCurrent={isHandoffAutoSubmitCurrent}
           onAutoSubmit={handleAutoSubmit}
           offerSwitch={offerSwitch}
           onAmountChange={handleAmountChange}
@@ -2326,7 +2779,11 @@ const StakeSectionContent = ({
           }
           tokenInfo={tokenInfo}
           isDisabled={
-            isDisabled || unsupportedAaveNativeReserve || isRecoveryBlocked
+            isDisabled ||
+            unsupportedAaveNativeReserve ||
+            isRecoveryBlocked ||
+            (isExternalForm &&
+              (!formOwnerCapability?.isCurrent() || !borrowAccountAddress))
           }
           borrowDelegationApproveTarget={borrowDelegationApproveTarget}
           borrowMarketAddress={
@@ -2362,8 +2819,52 @@ const StakeSectionContent = ({
             balance={
               handoffBalance ?? effectiveStakeTokenInfo?.balanceParsed ?? ''
             }
+            isBalanceVerified={Boolean(
+              platformEnv.isDesktop &&
+              stakeAssetPolicy.selection === 'fixed' &&
+              !activeStakeAsset &&
+              handoffBalance === undefined &&
+              !isWaitingForStakeAsset &&
+              !isStakeAssetRefreshing &&
+              tokenInfo?.balanceVerified &&
+              isVerifiedEarnBalance(tokenInfo.balanceParsed) &&
+              tokenInfo.accountId === accountId &&
+              tokenInfo.networkId === networkId &&
+              tokenInfo.token.networkId === networkId &&
+              (tokenInfo.token.isNative ||
+                normalizeEarnPayTokenAddress({
+                  networkId,
+                  address: tokenInfo.token.address,
+                })) &&
+              protocolInfo?.earnAccount?.accountId === accountId &&
+              protocolInfo.earnAccount.networkId === networkId &&
+              protocolInfo.earnAccount.accountAddress &&
+              (!canPayWith ||
+                (payToken &&
+                  !isSwapPath &&
+                  payToken.networkId === networkId &&
+                  payToken.accountId === accountId &&
+                  Boolean(payToken.token.isNative) ===
+                    Boolean(tokenInfo.token.isNative) &&
+                  (tokenInfo.token.isNative ||
+                    normalizeEarnPayTokenAddress({
+                      networkId,
+                      address: payToken.token.address,
+                    }) ===
+                      normalizeEarnPayTokenAddress({
+                        networkId,
+                        address: tokenInfo.token.address,
+                      })) &&
+                  (!pay.isExternalOwner || pay.owner?.isCurrent()))) &&
+              (!isExternalForm || formOwnerCapability?.isCurrent()),
+            )}
             initialAmount={inputStartAmount}
             autoSubmitKey={handoffSubmitKey}
+            isAutoSubmitCurrent={
+              platformEnv.isDesktop && handoff
+                ? isHandoffAutoSubmitCurrent
+                : undefined
+            }
             preserveSubmittedAmount={Boolean(handoff)}
             onAutoSubmit={handleAutoSubmit}
             onAmountChange={handleAmountChange}
@@ -2401,7 +2902,12 @@ const StakeSectionContent = ({
             onFeeRateChange={onFeeRateChange}
             tokenInfo={effectiveStakeTokenInfo}
             protocolInfo={protocolInfo}
-            isDisabled={isDisabled || !isStakeAssetReady || isRecoveryBlocked}
+            isDisabled={
+              isDisabled ||
+              !isStakeAssetReady ||
+              isRecoveryBlocked ||
+              (isExternalForm && !formOwnerCapability?.isCurrent())
+            }
             approveTarget={{
               accountId,
               networkId,
@@ -2480,7 +2986,7 @@ const StakeSectionContent = ({
           />
         )
       )}
-    </EarnBalanceNoteContext.Provider>
+    </EarnBalanceNoteContext.Provider>,
   );
 };
 

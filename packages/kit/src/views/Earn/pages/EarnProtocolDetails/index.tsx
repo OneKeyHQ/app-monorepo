@@ -30,6 +30,7 @@ import { CountDownCalendarAlert } from '@onekeyhq/kit/src/components/CountDownCa
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
+import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
 import {
   useActiveAccount,
   useSelectedAccount,
@@ -97,6 +98,7 @@ import {
   ManagePositionContent,
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { FAQSection } from '../../../Staking/pages/ProtocolDetailsV2/FAQSection';
+import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { EasedSection } from '../../components/desktopHome/EarnEasedSection';
 import { EarnPageContainer } from '../../components/EarnPageContainer';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
@@ -116,6 +118,8 @@ import {
 import { ActivityBanner } from './components/ActivityBanner';
 import { ApyChart } from './components/ApyChart';
 import { DesktopInvestmentSection } from './components/DesktopInvestmentSection';
+import { DesktopProtocolDetailFrame } from './components/DesktopProtocolDetailFrame';
+import { getDesktopYieldPresentation } from './components/desktopYieldPresentation';
 import {
   ProtocolIntroSection,
   hasProtocolIntroContent,
@@ -146,6 +150,7 @@ import {
   isYieldSheetAvailable,
 } from './mobile/yieldSegments.utils';
 
+import type { IDesktopApyRange } from './components/ApyChart.utils';
 import type { IEarnApyHistory } from './hooks/useEarnApyHistory';
 import type { IEarnHoldingRedeem } from '../EarnPositions/mobile/EarnHoldingSections';
 import type { IEarnPositionCardHandlers } from '../EarnPositions/mobile/EarnPositionCard';
@@ -196,6 +201,8 @@ const ProtocolHeader = ({
   yieldSheetData,
   apyFigureSize = '$heading2xl',
   portfolioProtocol,
+  isDesktopDetail = false,
+  networkId,
 }: {
   symbol: string;
   apyDetail: IStakeEarnDetail['apyDetail'];
@@ -213,10 +220,22 @@ const ProtocolHeader = ({
   apyFigureSize?: ISizableTextProps['size'];
   // My portfolio opens at this protocol's cards
   portfolioProtocol?: string;
+  isDesktopDetail?: boolean;
+  networkId?: string;
 }) => {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
   const navigation = useAppNavigation();
+  const yieldTriggerRef = useRef<ViewInstance>(null);
+  const activateYieldTrigger = useCallback(() => {
+    const trigger = yieldTriggerRef.current;
+    if (typeof HTMLElement !== 'undefined' && trigger instanceof HTMLElement) {
+      trigger.click();
+    }
+  }, []);
+  const networkLogoUri = useNetworkLogoUri({
+    networkId: isDesktopDetail ? networkId : undefined,
+  });
 
   const handleMyPortfolio = useCallback(() => {
     if (platformEnv.isNative) {
@@ -261,9 +280,55 @@ const ProtocolHeader = ({
     () => buildHeadlineApyParts(yieldSheetData?.items, totalApyText),
     [yieldSheetData?.items, totalApyText],
   );
+  const desktopYield = isDesktopDetail
+    ? getDesktopYieldPresentation({
+        parts: headlineApyParts,
+        description: apyDetail?.description,
+        title: apyDetail?.title,
+      })
+    : undefined;
+  let desktopTriggerLabel: string | undefined;
+  if (isDesktopDetail && headlineApyParts?.unit) {
+    desktopTriggerLabel = `${headlineApyParts.base}${headlineApyParts.bonus ?? ''} ${headlineApyParts.unit}`;
+  } else if (
+    isDesktopDetail &&
+    !headlineApyParts &&
+    desktopYield?.description?.text !== apyDetail?.description?.text
+  ) {
+    desktopTriggerLabel = apyDetail?.description?.text;
+  }
+  const portfolioEntry = (
+    <XStack
+      testID={platformEnv.isDesktop ? 'earn-protocol-my-portfolio' : undefined}
+      role={platformEnv.isDesktop ? 'button' : undefined}
+      ml="auto"
+      flexShrink={isDesktopDetail ? 1 : undefined}
+      minWidth={isDesktopDetail ? 0 : undefined}
+      cursor="pointer"
+      ai="center"
+      onPress={handleMyPortfolio}
+      {...(platformEnv.isDesktop
+        ? buildKeyboardPressProps(handleMyPortfolio, 2)
+        : undefined)}
+    >
+      <SizableText
+        size="$bodyMdMedium"
+        color="$textSubdued"
+        flexShrink={isDesktopDetail ? 1 : undefined}
+      >
+        {intl.formatMessage({ id: ETranslations.earn_my_portfolio__title })}
+      </SizableText>
+      <Icon
+        size="$bodySmMedium"
+        name="ChevronRightSmallOutline"
+        color="$iconSubdued"
+        flexShrink={isDesktopDetail ? 0 : undefined}
+      />
+    </XStack>
+  );
 
   return (
-    <YStack gap="$2.5">
+    <YStack gap={isDesktopDetail ? '$2' : '$2.5'}>
       <XStack jc="space-between" ai="center">
         {/* Vault symbols can be as long as
             "Morpho-cbBTC-USDC-wrapper". The name group used to be
@@ -273,7 +338,11 @@ const ProtocolHeader = ({
             the name truncates into whatever is left. */}
         <XStack gap="$3" ai="center" minWidth={0} flex={1}>
           <XStack gap="$2" ai="center" flexShrink={1} minWidth={0}>
-            <Token size="xs" tokenImageUri={tokenInfo?.token.logoURI} />
+            <Token
+              size={isDesktopDetail ? 'lg' : 'xs'}
+              tokenImageUri={tokenInfo?.token.logoURI}
+              networkImageUri={isDesktopDetail ? networkLogoUri : undefined}
+            />
             {providerSubtitle ? (
               <YStack flexShrink={1} minWidth={0}>
                 <SizableText
@@ -297,7 +366,7 @@ const ProtocolHeader = ({
               </YStack>
             ) : (
               <SizableText
-                size="$bodyLgMedium"
+                size={isDesktopDetail ? '$headingXl' : '$bodyLgMedium'}
                 numberOfLines={1}
                 flexShrink={1}
               >
@@ -322,8 +391,34 @@ const ProtocolHeader = ({
             </>
           ) : null}
         </XStack>
+        {platformEnv.isDesktop && onShare ? (
+          <XStack w={30} h={30} ai="center" jc="center" flexShrink={0}>
+            <IconButton
+              testID="earn-icon-btn"
+              hotKey
+              aria-label={intl.formatMessage({
+                id: ETranslations.explore_share,
+              })}
+              icon="ShareOutline"
+              size="small"
+              variant="tertiary"
+              iconColor="$iconSubdued"
+              onPress={onShare}
+            />
+          </XStack>
+        ) : null}
       </XStack>
 
+      {isDesktopDetail ? (
+        <XStack ai="center" gap="$2" minWidth={0}>
+          {desktopYield?.label ? (
+            <SizableText size="$bodyLg" color="$textSubdued" flexShrink={1}>
+              {desktopYield.label}
+            </SizableText>
+          ) : null}
+          {portfolioEntry}
+        </XStack>
+      ) : null}
       <XStack gap="$2" ai="center">
         {yieldSheetData ? (
           // The whole APY figure is the trigger, matching the phone design;
@@ -339,7 +434,17 @@ const ProtocolHeader = ({
               // disappeared. Same approach as SwapRateDifferenceText, and
               // $borderStrong instead of $borderSubdued so the dots read on a
               // high-DPI screen (OK-62392).
-              <XStack ai="baseline" alignSelf="flex-start" cursor="pointer">
+              <XStack
+                ref={isDesktopDetail ? yieldTriggerRef : undefined}
+                ai="baseline"
+                alignSelf="flex-start"
+                cursor="pointer"
+                aria-label={desktopTriggerLabel}
+                role={isDesktopDetail ? 'button' : undefined}
+                {...(isDesktopDetail
+                  ? buildKeyboardPressProps(activateYieldTrigger, 2)
+                  : undefined)}
+              >
                 {headlineApyParts ? (
                   <>
                     <YStack>
@@ -365,7 +470,7 @@ const ProtocolHeader = ({
                       </XStack>
                       {platformEnv.isNativeAndroid ? <ApyDottedRule /> : null}
                     </YStack>
-                    {headlineApyParts.unit ? (
+                    {headlineApyParts.unit && !desktopYield?.omitPartsUnit ? (
                       <SizableText size={apyFigureSize} color="$success10">
                         {` ${headlineApyParts.unit}`}
                       </SizableText>
@@ -374,6 +479,7 @@ const ProtocolHeader = ({
                 ) : (
                   <EarnText
                     text={
+                      desktopYield?.description ||
                       apyDetail?.description || {
                         text: intl.formatMessage({
                           id: ETranslations.earn_earn_points,
@@ -396,6 +502,7 @@ const ProtocolHeader = ({
                 market's, where it gives none (Pendle's) */}
             <EarnText
               text={
+                desktopYield?.description ||
                 apyDetail?.description || {
                   text: intl.formatMessage({
                     id: ETranslations.earn_earn_points,
@@ -403,8 +510,9 @@ const ProtocolHeader = ({
                   color: '$textDisabled',
                 }
               }
-              size="$heading3xl"
+              size={isDesktopDetail ? '$heading5xl' : '$heading3xl'}
               color="$textSuccess"
+              aria-label={desktopTriggerLabel}
             />
             <EarnActionIcon
               title={apyDetail?.title?.text}
@@ -412,7 +520,7 @@ const ProtocolHeader = ({
             />
           </>
         )}
-        {onShare ? (
+        {!platformEnv.isDesktop && onShare ? (
           <IconButton
             testID="earn-icon-btn"
             icon="ShareOutline"
@@ -422,21 +530,7 @@ const ProtocolHeader = ({
             onPress={onShare}
           />
         ) : null}
-        <XStack
-          ml="auto"
-          cursor="pointer"
-          ai="center"
-          onPress={handleMyPortfolio}
-        >
-          <SizableText size="$bodyMdMedium" color="$textSubdued">
-            {intl.formatMessage({ id: ETranslations.earn_my_portfolio__title })}
-          </SizableText>
-          <Icon
-            size="$bodySmMedium"
-            name="ChevronRightSmallOutline"
-            color="$iconSubdued"
-          />
-        </XStack>
+        {isDesktopDetail ? null : portfolioEntry}
       </XStack>
     </YStack>
   );
@@ -448,6 +542,10 @@ function ChartSection({
   isChartLoading,
   showTimeRangeControls,
   apyBreakdownItems,
+  desktopRange,
+  onDesktopRangeChange,
+  isChartError,
+  onRetryChart,
 }: {
   provider: string;
   // Loaded once for the page: the Pendle rules chart draws the same history.
@@ -457,6 +555,10 @@ function ChartSection({
   // filters to whatever data falls in the window, so a sparse history simply
   // draws fewer points rather than needing its own guard.
   showTimeRangeControls?: boolean;
+  desktopRange?: IDesktopApyRange;
+  onDesktopRangeChange?: (range: IDesktopApyRange) => void;
+  isChartError?: boolean;
+  onRetryChart?: () => void;
   // The APY popup's breakdown rows, used to name the two lines. Taking the
   // names from the same payload the Yield sheet renders means the chart and the
   // sheet can never disagree about what the orange line is.
@@ -466,6 +568,11 @@ function ChartSection({
   const { gtMd } = useMedia();
   const chartPresentation =
     getEarnProtocol(provider).getApyHistoryPresentation().chart;
+  const useDesktopRange = Boolean(
+    platformEnv.isDesktop &&
+    desktopRange &&
+    chartPresentation !== 'fixed-income',
+  );
 
   const {
     impliedApyHistory,
@@ -543,6 +650,12 @@ function ChartSection({
     >
       <ApyChart
         apyHistory={impliedApyHistory}
+        desktopRange={useDesktopRange ? desktopRange : undefined}
+        onDesktopRangeChange={
+          useDesktopRange ? onDesktopRangeChange : undefined
+        }
+        isError={platformEnv.isDesktop && isChartError}
+        onRetry={platformEnv.isDesktop ? onRetryChart : undefined}
         underlyingApyHistory={secondaryHistory}
         secondaryLineColor={secondaryLineColor}
         controlsPlacement={showTimeRangeControls ? 'bottom' : 'top'}
@@ -791,6 +904,7 @@ const DetailsPartComponent = ({
   symbol,
   provider,
   vault,
+  logoURI,
   onShare,
   isMobileLayout,
   providerSubtitle,
@@ -816,6 +930,7 @@ const DetailsPartComponent = ({
   symbol: string;
   provider: string;
   vault?: string;
+  logoURI?: string;
   onShare?: () => void;
   isMobileLayout?: boolean;
   providerSubtitle?: string;
@@ -838,17 +953,37 @@ const DetailsPartComponent = ({
   campaignBonusCard?: ReactNode;
 }) => {
   const now = useMemo(() => Date.now(), []);
+  const chartIdentity = JSON.stringify([networkId, symbol, provider, vault]);
+  const [rangeSelection, setRangeSelection] = useState<{
+    identity: string;
+    range: IDesktopApyRange;
+  }>(() => ({ identity: chartIdentity, range: '1y' }));
+  if (rangeSelection.identity !== chartIdentity) {
+    setRangeSelection({ identity: chartIdentity, range: '1y' });
+  }
+  const currentDesktopRange =
+    rangeSelection.identity === chartIdentity ? rangeSelection.range : '1y';
+  const handleDesktopRangeChange = useCallback(
+    (range: IDesktopApyRange) =>
+      setRangeSelection({ identity: chartIdentity, range }),
+    [chartIdentity],
+  );
   const rulesPresentation =
     getEarnProtocol(provider).getApyHistoryPresentation().rules;
-  const { chartData, isChartLoading } = useEarnApyHistory({
-    networkId,
-    symbol,
-    provider,
-    vault,
-    // After the details, as when the APY chart fetched its own: a page that
-    // failed to load requests the history once Refresh brings them in.
-    enabled: detailInfo !== undefined,
-  });
+  const { chartData, isChartLoading, isChartError, retryChart } =
+    useEarnApyHistory({
+      networkId,
+      symbol,
+      provider,
+      vault,
+      // After the details, as when the APY chart fetched its own: a page that
+      // failed to load requests the history once Refresh brings them in.
+      enabled: detailInfo !== undefined,
+      reportChartErrors:
+        platformEnv.isDesktop &&
+        getEarnProtocol(provider).getApyHistoryPresentation().chart !==
+          'fixed-income',
+    });
   // The rules chart waits for the history once, then draws with or without it.
   const isApyHistoryLoading = isChartLoading !== false && !chartData;
   const bonusProgress = detailInfo?.bonusProgress;
@@ -965,6 +1100,8 @@ const DetailsPartComponent = ({
                   provider={provider}
                   chartData={chartData}
                   isChartLoading={isChartLoading}
+                  isChartError={isChartError}
+                  onRetryChart={() => void retryChart()}
                   showTimeRangeControls
                   apyBreakdownItems={popupData?.items}
                 />
@@ -1043,14 +1180,16 @@ const DetailsPartComponent = ({
 
   return (
     <YStack flex={6} gap="$5" px="$pagePadding">
-      <PageFrame
-        LoadingSkeleton={OverviewSkeleton}
+      <DesktopProtocolDetailFrame
         loading={
           isLoadingState({ result: detailInfo, isLoading }) ||
           keepSkeletonVisible
         }
         error={isError}
         onRefresh={onRefresh}
+        symbol={symbol}
+        logoURI={logoURI}
+        networkId={networkId}
       >
         {detailInfo ? (
           <YStack gap="$8">
@@ -1064,13 +1203,21 @@ const DetailsPartComponent = ({
                   maturityText={detailInfo.nums?.maturity}
                   onShare={onShare}
                   yieldSheetData={yieldSheetData}
-                  apyFigureSize="$heading3xl"
+                  apyFigureSize={
+                    platformEnv.isDesktop ? '$heading5xl' : '$heading3xl'
+                  }
                   portfolioProtocol={provider}
+                  isDesktopDetail={Boolean(platformEnv.isDesktop)}
+                  networkId={networkId}
                 />
                 <ChartSection
                   provider={provider}
                   chartData={chartData}
                   isChartLoading={isChartLoading}
+                  desktopRange={currentDesktopRange}
+                  onDesktopRangeChange={handleDesktopRangeChange}
+                  isChartError={isChartError}
+                  onRetryChart={() => void retryChart()}
                   apyBreakdownItems={popupData?.items}
                 />
                 {/* Protocol Tips (OK-58972)：图表下方浅灰卡片，dashboard 配置 */}
@@ -1119,10 +1266,14 @@ const DetailsPartComponent = ({
             <GridSection data={detailInfo.performance} />
             <ProtectionSection protection={detailInfo.protection} />
             <RiskSection risk={detailInfo.risk} />
-            <FAQSection faqs={detailInfo.faqs} tokenInfo={tokenInfo} />
+            <FAQSection
+              faqs={detailInfo.faqs}
+              tokenInfo={tokenInfo}
+              desktopEarnLayout
+            />
           </YStack>
         ) : null}
-      </PageFrame>
+      </DesktopProtocolDetailFrame>
     </YStack>
   );
 };
@@ -1972,6 +2123,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
             symbol={symbol}
             provider={provider}
             vault={vault}
+            logoURI={logoURI}
             onShare={gtMd ? handleShare : undefined}
             isMobileLayout={isMobileLayout}
             providerSubtitle={providerSubtitle}

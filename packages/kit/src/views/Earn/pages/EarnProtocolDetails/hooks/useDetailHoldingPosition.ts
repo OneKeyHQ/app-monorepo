@@ -120,6 +120,10 @@ export function useDetailHoldingPosition({
             ...prev,
             [earnAccountKey]: {
               accountScope,
+              failures:
+                bucket?.accountScope === accountScope
+                  ? bucket.failures
+                  : undefined,
               scopes: {
                 ...(bucket?.accountScope === accountScope ? bucket.scopes : {}),
                 [scopeKey]: response,

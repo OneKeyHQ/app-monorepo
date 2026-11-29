@@ -20,6 +20,7 @@ function deferred<T>(): IDeferred<T> {
 // settles them in whatever order the scenario needs.
 const reads: IDeferred<IEarnRewardsPortfolioResponse>[] = [];
 let mockSelectedAddress = 0;
+let mockHasAccount = true;
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -36,15 +37,17 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
-    activeAccount: {
-      account: {
-        id: 'acc-1',
-        indexedAccountId: 'idx-1',
-        connectedAddresses: { evm: '0xaaa,0xbbb' },
-        selectedAddress: { evm: mockSelectedAddress },
-      },
-      indexedAccount: { id: 'idx-1' },
-    },
+    activeAccount: mockHasAccount
+      ? {
+          account: {
+            id: 'acc-1',
+            indexedAccountId: 'idx-1',
+            connectedAddresses: { evm: '0xaaa,0xbbb' },
+            selectedAddress: { evm: mockSelectedAddress },
+          },
+          indexedAccount: { id: 'idx-1' },
+        }
+      : {},
   }),
 }));
 
@@ -103,6 +106,82 @@ describe('useRewardsPortfolio last read', () => {
   beforeEach(() => {
     reads.length = 0;
     mockSelectedAddress = 0;
+    mockHasAccount = true;
+  });
+
+  it('does not wait for a first ledger read when there is no account or the page is inactive', async () => {
+    mockHasAccount = false;
+    const { result, rerender } = renderHook(
+      ({ active }: { active: boolean }) =>
+        useRewardsPortfolio({
+          stage: 'claimable',
+          networkIds: [],
+          isActive: active,
+        }),
+      { initialProps: { active: true } },
+    );
+    await act(flush);
+    expect(result.current.isWaitingForFirstRead).toBe(false);
+    expect(reads).toHaveLength(0);
+    mockHasAccount = true;
+    rerender({ active: false });
+    await act(flush);
+    expect(result.current.isWaitingForFirstRead).toBe(false);
+    expect(reads).toHaveLength(0);
+  });
+
+  it('distinguishes the first failed ledger read from successful empty rewards and retries', async () => {
+    const { result } = renderHook(() =>
+      useRewardsPortfolio({
+        stage: 'claimable',
+        networkIds: [],
+        isActive: true,
+      }),
+    );
+    expect(result.current.isWaitingForFirstRead).toBe(true);
+    await act(flush);
+    await act(async () => {
+      reads[0].reject(new Error('offline'));
+      await flush();
+    });
+    expect(result.current.hasError).toBe(true);
+    expect(result.current.isWaitingForFirstRead).toBe(false);
+    expect(result.current.rewards).toBeUndefined();
+    await act(async () => {
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      reads[1].resolve({ ...response('unused'), groups: [] });
+      await flush();
+    });
+    expect(result.current.hasError).toBe(false);
+    expect(result.current.rewards?.groups).toEqual([]);
+  });
+
+  it('retains cached rewards and marks a failed refresh as incomplete', async () => {
+    const { result } = renderHook(() =>
+      useRewardsPortfolio({
+        stage: 'claimable',
+        networkIds: [],
+        isActive: true,
+      }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('cached'));
+      await flush();
+    });
+    await act(async () => {
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      reads[1].reject(new Error('offline'));
+      await flush();
+    });
+    expect(groupIdsOf(result.current.rewards)).toEqual(['cached']);
+    expect(result.current.hasError).toBe(true);
   });
 
   it('does not show rewards from a previously selected external address', async () => {

@@ -5,8 +5,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export function EarnAccountMarketsError({
   onRetry,
+  testID = 'earn-account-markets-retry',
 }: {
   onRetry: () => Promise<void>;
+  testID?: string;
 }) {
   const intl = useIntl();
   return (
@@ -15,7 +17,7 @@ export function EarnAccountMarketsError({
         {intl.formatMessage({ id: ETranslations.global_failed })}
       </SizableText>
       <Button
-        testID="earn-account-markets-retry"
+        testID={testID}
         size="small"
         variant="secondary"
         onPress={() => void onRetry()}

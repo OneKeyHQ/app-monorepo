@@ -187,6 +187,7 @@ function BasicEarnDesktopHero({
   onOpenProtocols,
   hidesSplit,
   onHeightChange,
+  useDesktopHomeHint,
 }: {
   totalFiatValue: string;
   earnings24h: string;
@@ -220,6 +221,7 @@ function BasicEarnDesktopHero({
   /** The phone layout leaves the split by protocol out */
   hidesSplit?: boolean;
   onHeightChange?: (height: number) => void;
+  useDesktopHomeHint?: boolean;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -316,6 +318,7 @@ function BasicEarnDesktopHero({
         earnings24h={earnings24h}
         currency={currency}
         isHidden={isHidden}
+        useDesktopHomeHint={useDesktopHomeHint}
       />
     );
   }

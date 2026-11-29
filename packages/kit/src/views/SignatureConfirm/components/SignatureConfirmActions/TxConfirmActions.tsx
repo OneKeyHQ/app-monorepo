@@ -63,6 +63,7 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
@@ -84,6 +85,7 @@ import type {
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsEmptyData } from '@onekeyhq/shared/src/utils/evmUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -139,6 +141,7 @@ type IProps = {
   }) => void | Promise<void>;
   preserveBatchTxIds?: boolean;
   onBeforePreActions?: () => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -180,6 +183,7 @@ function TxConfirmActions(props: IProps) {
     onBeforeSend,
     preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,
@@ -586,7 +590,9 @@ function TxConfirmActions(props: IProps) {
 
     let preSendTx: { txid: string; orderId?: string } | undefined;
     if (gasAccountSubmitIdRef.current !== submitId) return;
-    let hadPreSendTx = false;
+    let preActionsMayHaveAffectedSend = false;
+    let preActionsStarted = false;
+    let preActionsInFlight = false;
     try {
       if (onSafePreSendFail && preActionsMayHaveSideEffects.current) {
         throw new OneKeyLocalError(
@@ -595,6 +601,34 @@ function TxConfirmActions(props: IProps) {
       }
       await onBeforePreActions?.();
       if (gasAccountSubmitIdRef.current !== submitId) return;
+      try {
+        onPreActionsLifecycle?.({ attemptId: submitId, status: 'started' });
+      } catch {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch {
+          console.error('Unable to report pre-action outcome');
+        }
+        throw new SafePreActionsGuardError(
+          'Unable to begin pre-action tracking',
+        );
+      }
+      if (gasAccountSubmitIdRef.current !== submitId) {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch {
+          console.error('Unable to report pre-action outcome');
+        }
+        return;
+      }
+      preActionsStarted = true;
+      preActionsInFlight = true;
       const resp =
         await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending(
           {
@@ -612,10 +646,19 @@ function TxConfirmActions(props: IProps) {
         );
 
       preSendTx = resp?.preSendTx;
+      preActionsInFlight = false;
+      const preActionsOutcome = preSendTx
+        ? 'sideEffect'
+        : (resp?.preActionsOutcome ?? 'noSideEffect');
+      preActionsMayHaveAffectedSend = preActionsOutcome !== 'noSideEffect';
+      if (preActionsMayHaveAffectedSend)
+        preActionsMayHaveSideEffects.current = true;
+      onPreActionsLifecycle?.({
+        attemptId: submitId,
+        status: preActionsOutcome,
+      });
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
-      hadPreSendTx = Boolean(resp?.preSendTx);
-      if (hadPreSendTx) preActionsMayHaveSideEffects.current = true;
       if (resp?.reviewQuoteExpiredBeforeSubmit) {
         await onBeforePreActions?.();
         throw new OneKeyLocalError(
@@ -633,12 +676,26 @@ function TxConfirmActions(props: IProps) {
         navigation.popStack();
       }
     } catch (e: any) {
+      if (preActionsInFlight) {
+        try {
+          onPreActionsLifecycle?.({ attemptId: submitId, status: 'unknown' });
+        } catch {
+          console.error('Unable to report pre-action outcome');
+        }
+      }
       if (handleInfiniFailureExit(e)) return;
-      if (onSafePreSendFail) preActionsMayHaveSideEffects.current = true;
+      const isSafeGuardFailure =
+        e instanceof SafePreActionsGuardError &&
+        !preActionsStarted &&
+        !preActionsMayHaveSideEffects.current;
+      if (onSafePreSendFail && !isSafeGuardFailure)
+        preActionsMayHaveSideEffects.current = true;
       if (handleBeforeSendAbort(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      onFail?.(e as Error);
+      (isSafeGuardFailure ? (onSafePreSendFail ?? onFail) : onFail)?.(
+        e as Error,
+      );
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -681,7 +738,9 @@ function TxConfirmActions(props: IProps) {
       if (handleInfiniFailureExit(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(e as Error);
+      (preActionsMayHaveAffectedSend
+        ? onFail
+        : (onSafePreSendFail ?? onFail))?.(e as Error);
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -768,7 +827,9 @@ function TxConfirmActions(props: IProps) {
         const sendError = error as Error;
         updateSendTxStatus({ isSubmitting: false });
         if (handleBeforeSendAbort(sendError)) return;
-        (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(sendError);
+        (preActionsMayHaveAffectedSend
+          ? onFail
+          : (onSafePreSendFail ?? onFail))?.(sendError);
         isSubmitted.current = false;
         gasAccountSubmitIdRef.current = null;
         void dappApprove.reject({ error: sendError });
@@ -1126,7 +1187,7 @@ function TxConfirmActions(props: IProps) {
       // batch or pre-send transaction may already have produced side effects.
       const cancelledBeforeBroadcast =
         !transactionSubmitted &&
-        !hadPreSendTx &&
+        !preActionsMayHaveAffectedSend &&
         newUnsignedTxs.length === 1 &&
         !accountUtils.isExternalAccount({ accountId }) &&
         ((e as IOneKeyError)?.className ===
@@ -1167,6 +1228,7 @@ function TxConfirmActions(props: IProps) {
     onBeforeSend,
     preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,

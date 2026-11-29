@@ -60,6 +60,7 @@ export function LoanLegendLabel({
     <Tooltip
       ref={tooltipRef}
       hovering
+      dismissOnBackPress={platformEnv.isDesktop}
       // Above the label: what it explains sits right under the label and
       // stays in view next to its picture
       placement="top-start"
@@ -249,8 +250,10 @@ export function LoanHealthLegend() {
     <YStack w={LEGEND_WIDTH} gap="$3">
       <XStack
         h={SAMPLE_TRACK_HEIGHT}
-        my={(SAMPLE_HEIGHT - SAMPLE_TRACK_HEIGHT) / 2}
-        gap={2}
+        my={
+          platformEnv.isDesktop ? 4 : (SAMPLE_HEIGHT - SAMPLE_TRACK_HEIGHT) / 2
+        }
+        gap={platformEnv.isDesktop ? 4 : 2}
         aria-hidden
       >
         {HEALTH_TIERS.map((tier) => (

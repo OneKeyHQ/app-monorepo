@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { YStack, useMedia } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import {
@@ -37,6 +38,10 @@ export function ChartSection({
 }: IChartSectionProps) {
   const intl = useIntl();
   const { gtMd } = useMedia();
+  const titleTextProps =
+    platformEnv.isDesktop && gtMd
+      ? ({ size: '$headingXl', color: '$text' } as const)
+      : undefined;
   const [supplyTimePeriod, setSupplyTimePeriod] = useState<ITimePeriod>('week');
   const [borrowTimePeriod, setBorrowTimePeriod] = useState<ITimePeriod>('week');
 
@@ -68,6 +73,7 @@ export function ChartSection({
       <DetailsSectionContainer
         title={intl.formatMessage({ id: ETranslations.defi_supply_info })}
         titleAfter={supplyBadge}
+        titleTextProps={titleTextProps}
         showDivider={gtMd}
       >
         <ApyChartSection
@@ -103,6 +109,7 @@ export function ChartSection({
       <DetailsSectionContainer
         title={intl.formatMessage({ id: ETranslations.defi_borrow_info })}
         titleAfter={borrowBadge}
+        titleTextProps={titleTextProps}
         showDivider={gtMd}
       >
         <ApyChartSection

@@ -2,10 +2,19 @@ import { memo, useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Empty, Spinner, Stack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Empty,
+  SizableText,
+  Spinner,
+  Stack,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolValueCell';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnTestIDs } from '../../../testIDs';
 import { GroupRow, useGroupExpansion } from '../mobile/GroupRow';
@@ -20,6 +29,87 @@ import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
+function EmptyDesktopPortfolio({ onClear }: { onClear?: () => void }) {
+  const intl = useIntl();
+  return (
+    <YStack testID="earn-desktop-portfolio-empty" mt="$4">
+      <Stack h={22} jc="center" aria-hidden pointerEvents="none">
+        <Stack h={10} borderRadius="$full" bg="$bgStrong" />
+      </Stack>
+      <YStack
+        testID="earn-desktop-portfolio-empty-cards"
+        mt="$4"
+        gap="$3"
+        pointerEvents="none"
+        aria-hidden
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(180deg, #000 10%, transparent 100%)',
+          maskImage: 'linear-gradient(180deg, #000 10%, transparent 100%)',
+        }}
+      >
+        {[0, 1].map((index) => (
+          <YStack
+            key={index}
+            testID={`earn-desktop-portfolio-empty-card-${index}`}
+            bg="$bgSubdued"
+            borderRadius="$4"
+            px="$5"
+            py="$4"
+          >
+            <XStack ai="center" gap="$3">
+              <Stack w={32} h={32} borderRadius="$full" bg="$bgStrong" />
+              <YStack flex={1} gap="$2">
+                <Stack
+                  w={index === 0 ? 72 : 60}
+                  h={14}
+                  borderRadius={6}
+                  bg="$bgStrong"
+                />
+                <Stack
+                  w={index === 0 ? 96 : 84}
+                  h={10}
+                  borderRadius={6}
+                  bg="$bgStrong"
+                />
+              </YStack>
+              <Stack
+                w={index === 0 ? 64 : 56}
+                h={14}
+                borderRadius={6}
+                bg="$bgStrong"
+              />
+            </XStack>
+            <XStack mt="$4" jc="space-between">
+              <Stack w={120} h={12} borderRadius={6} bg="$bgStrong" />
+              <Stack w={72} h={12} borderRadius={6} bg="$bgStrong" />
+            </XStack>
+            <XStack mt="$4" jc="space-between">
+              <Stack w={96} h={12} borderRadius={6} bg="$bgStrong" />
+              <Stack w={56} h={12} borderRadius={6} bg="$bgStrong" />
+            </XStack>
+          </YStack>
+        ))}
+      </YStack>
+      <SizableText mt="$2" size="$headingMd" textAlign="center">
+        {intl.formatMessage({ id: ETranslations.market_no_positions })}
+      </SizableText>
+      {onClear ? (
+        <Button
+          testID="earn-desktop-portfolio-clear-network"
+          alignSelf="center"
+          mt="$3"
+          size="small"
+          variant="secondary"
+          onPress={onClear}
+        >
+          {intl.formatMessage({ id: ETranslations.global_clear })}
+        </Button>
+      ) : null}
+    </YStack>
+  );
+}
+
 /**
  * DeFi Assets in the wide layout, the way the wallet DeFi Portfolio reads on
  * desktop: the allocation overview, then one open card per protocol per
@@ -33,6 +123,8 @@ function BasicDeFiAssetsDesktopTab({
   protocols,
   isLoading,
   isUnavailable = false,
+  isNetworkFiltered = false,
+  onClearNetworkFilter,
   pendingCountByProvider,
   onManage,
   onRedeem,
@@ -45,6 +137,8 @@ function BasicDeFiAssetsDesktopTab({
   protocols: IEarnProtocolView[];
   isLoading: boolean;
   isUnavailable?: boolean;
+  isNetworkFiltered?: boolean;
+  onClearNetworkFilter?: () => void;
   pendingCountByProvider: Record<string, number>;
 } & IEarnPositionCardHandlers) {
   const intl = useIntl();
@@ -96,18 +190,28 @@ function BasicDeFiAssetsDesktopTab({
 
   let placeholder: React.ReactNode = null;
   if (protocols.length === 0 && (isLoading || !isUnavailable)) {
-    placeholder = isLoading ? (
-      <Stack ai="center" py="$8">
-        <Spinner size="large" />
-      </Stack>
-    ) : (
-      <Empty
-        illustration="BlockPercentage"
-        title={intl.formatMessage({
-          id: ETranslations.earn_no_assets_deposited,
-        })}
-      />
-    );
+    if (isLoading) {
+      placeholder = (
+        <Stack ai="center" pt={platformEnv.isDesktop ? 28 : '$8'} pb="$8">
+          <Spinner size="large" />
+        </Stack>
+      );
+    } else if (platformEnv.isDesktop) {
+      placeholder = (
+        <EmptyDesktopPortfolio
+          onClear={isNetworkFiltered ? onClearNetworkFilter : undefined}
+        />
+      );
+    } else {
+      placeholder = (
+        <Empty
+          illustration="BlockPercentage"
+          title={intl.formatMessage({
+            id: ETranslations.earn_no_assets_deposited,
+          })}
+        />
+      );
+    }
   }
 
   return (

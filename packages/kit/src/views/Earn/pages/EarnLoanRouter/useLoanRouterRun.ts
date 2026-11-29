@@ -14,6 +14,7 @@ import {
   getTaskAccountAddress,
   isTaskAccountAddress,
   isTaskAccountCurrent,
+  normalizeTaskAccountAddress,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -94,6 +95,7 @@ export type ILoanRunPlan = {
   // The route stays native for position accounting and recovery.
   supplyToken?: ILoanRouterToken;
   networkAccountId: string;
+  accountAddress: string;
   collateralAmount: string;
   borrowAmount: string;
   // The market's logo, for the confirm screens
@@ -108,13 +110,17 @@ export type ILoanRunDone = {
 };
 
 type ILoanExecutionPlan = ILoanRunPlan & {
-  accountAddress: string;
   isCurrent: () => boolean;
+  isSendCurrent?: () => boolean;
 };
 
 type ILoanReservation = NonNullable<ReturnType<typeof reserveEarnFunding>>;
 
 const LOAN_STOPPED = new OneKeyLocalError('Loan operation stopped');
+const alwaysVerified = () => true;
+function assertLoanSendCurrent(plan: ILoanExecutionPlan) {
+  if (plan.isSendCurrent && !plan.isSendCurrent()) throw LOAN_STOPPED;
+}
 const LOAN_UNKNOWN = new OneKeyLocalError(
   'Loan transaction outcome is unknown',
 );
@@ -199,10 +205,14 @@ async function assertLoanAccount(plan: ILoanExecutionPlan) {
 export function useLoanRouterRun({
   route,
   networkAccountId,
+  expectedAccountAddress,
+  isOwnerVerified = alwaysVerified,
   onDone,
 }: {
   route?: ILoanRoute;
   networkAccountId?: string;
+  expectedAccountAddress?: string;
+  isOwnerVerified?: () => boolean;
   onDone: (done: ILoanRunDone) => void;
 }) {
   const intl = useIntl();
@@ -220,12 +230,18 @@ export function useLoanRouterRun({
   useEffect(() => () => abortRef.current?.abort(), []);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
+  const isOwnerVerifiedRef = useRef(isOwnerVerified);
+  isOwnerVerifiedRef.current = isOwnerVerified;
 
   const networkId = route?.market.networkId ?? '';
+  const expectedOwnerKey = expectedAccountAddress
+    ? normalizeTaskAccountAddress(networkId, expectedAccountAddress)
+    : undefined;
   const scope = useCommittedEarnScopeGuard(
     JSON.stringify([
       networkAccountId,
       networkId,
+      expectedOwnerKey,
       route?.market.provider,
       route?.market.marketAddress,
       route?.collateral.reserveAddress,
@@ -238,11 +254,24 @@ export function useLoanRouterRun({
       accountId: networkAccountId,
       networkId,
     });
+    if (
+      expectedAccountAddress &&
+      !isTaskAccountAddress(
+        { networkId, accountAddress: expectedAccountAddress },
+        address,
+      )
+    )
+      return undefined;
     return { accountId: networkAccountId, networkId, address };
-  }, [networkAccountId, networkId]);
+  }, [networkAccountId, networkId, expectedAccountAddress]);
   const ownerMatches =
     resolvedOwner?.accountId === networkAccountId &&
-    resolvedOwner?.networkId === networkId;
+    resolvedOwner?.networkId === networkId &&
+    (!expectedAccountAddress ||
+      isTaskAccountAddress(
+        { networkId, accountAddress: expectedAccountAddress },
+        resolvedOwner.address,
+      ));
   const ownerPlan = useMemo(
     () =>
       route && networkAccountId && ownerMatches && resolvedOwner
@@ -286,6 +315,7 @@ export function useLoanRouterRun({
   }, [
     networkAccountId,
     networkId,
+    expectedOwnerKey,
     route?.market.provider,
     route?.market.marketAddress,
     route?.collateral.reserveAddress,
@@ -324,9 +354,30 @@ export function useLoanRouterRun({
         let sendObserved = false;
         let confirmationClosed = false;
         let confirmationOutcomeObserved = false;
+        let preActionGuardAttempts = 0;
+        let preActionsMayHaveStarted = false;
+        let firstPreActionGuardFailed = false;
+        let preActionGuardPending = false;
+        let duplicatePreActionGuard = false;
         let destinationUuid: string | undefined;
         let destinationGuardPending = false;
         let duplicateDestinationGuard = false;
+        let claimInFlight: Promise<void> | undefined;
+        let releaseInFlight: Promise<void> | undefined;
+        const retainUnknown = () => {
+          claimInFlight ??= reservation.markUnknown();
+          return claimInFlight;
+        };
+        const releaseBeforeSend = () => {
+          releaseInFlight ??= (async () => {
+            try {
+              await claimInFlight;
+            } finally {
+              await reservation.release();
+            }
+          })();
+          return releaseInFlight;
+        };
         const recoverableInternal = !accountUtils.isExternalAccount({
           accountId: plan.networkAccountId,
         });
@@ -348,7 +399,7 @@ export function useLoanRouterRun({
             uncertain();
             return;
           }
-          void reservation.release().then(() => {
+          void releaseBeforeSend().then(() => {
             if (!isSettled) {
               isSettled = true;
               reject(error);
@@ -360,22 +411,69 @@ export function useLoanRouterRun({
           approvesInfo,
           stakingInfo,
           preserveBatchTxIds: recoverableInternal,
-          isNavigationCurrent: plan.isCurrent,
+          isNavigationCurrent: () =>
+            plan.isCurrent() && (plan.isSendCurrent?.() ?? true),
+          onBeforePreActions: async () => {
+            preActionGuardAttempts += 1;
+            if (preActionGuardPending) {
+              duplicatePreActionGuard = true;
+              throw LOAN_UNKNOWN;
+            }
+            preActionGuardPending = true;
+            try {
+              if (
+                confirmationClosed ||
+                isSettled ||
+                confirmationOutcomeObserved ||
+                sendObserved
+              )
+                throw LOAN_STOPPED;
+              assertLoanSendCurrent(plan);
+              await assertLoanAccount(plan);
+              assertLoanSendCurrent(plan);
+              if (duplicatePreActionGuard) throw LOAN_UNKNOWN;
+              if (duplicateDestinationGuard) throw LOAN_UNKNOWN;
+              if (
+                confirmationClosed ||
+                isSettled ||
+                confirmationOutcomeObserved ||
+                sendObserved
+              )
+                throw LOAN_STOPPED;
+            } catch (error) {
+              if (
+                preActionGuardAttempts === 1 &&
+                !preActionsMayHaveStarted &&
+                !sendObserved
+              )
+                firstPreActionGuardFailed = true;
+              throw error;
+            } finally {
+              preActionGuardPending = false;
+            }
+            preActionsMayHaveStarted = true;
+          },
           onBeforeSend: async (params) => {
             if (isSettled || confirmationOutcomeObserved || sendObserved) {
               duplicateDestinationGuard = true;
               throw LOAN_UNKNOWN;
             }
-            if (recoverableInternal) {
-              if (destinationGuardPending) {
+            if (destinationGuardPending) {
+              duplicateDestinationGuard = true;
+              throw LOAN_UNKNOWN;
+            }
+            destinationGuardPending = true;
+            if (params && !params.preSendTx) preActionsMayHaveStarted = false;
+            try {
+              assertLoanSendCurrent(plan);
+              await assertLoanAccount(plan);
+              assertLoanSendCurrent(plan);
+              if (duplicateDestinationGuard) throw LOAN_UNKNOWN;
+              if (confirmationClosed) throw LOAN_STOPPED;
+              if (isSettled || confirmationOutcomeObserved || sendObserved) {
                 duplicateDestinationGuard = true;
                 throw LOAN_UNKNOWN;
               }
-              destinationGuardPending = true;
-            }
-            try {
-              await assertLoanAccount(plan);
-              if (confirmationClosed) throw LOAN_STOPPED;
               if (recoverableInternal) {
                 const tx =
                   params?.unsignedTxs?.length === 1
@@ -401,28 +499,48 @@ export function useLoanRouterRun({
                   throw LOAN_UNKNOWN;
                 }
                 if (tx?.uuid?.trim()) {
-                  await reservation.markUnknown(undefined, undefined, {
-                    uuid: tx.uuid,
-                    accountId: plan.networkAccountId,
-                    networkId: plan.route.market.networkId,
-                    accountAddress: plan.accountAddress,
-                  });
+                  claimInFlight = reservation.markUnknown(
+                    undefined,
+                    undefined,
+                    {
+                      uuid: tx.uuid,
+                      accountId: plan.networkAccountId,
+                      networkId: plan.route.market.networkId,
+                      accountAddress: plan.accountAddress,
+                    },
+                  );
+                  await claimInFlight;
                   destinationUuid = tx.uuid;
                 } else {
-                  await reservation.markUnknown();
+                  claimInFlight = reservation.markUnknown();
+                  await claimInFlight;
                 }
               } else {
-                await reservation.markUnknown();
+                claimInFlight = reservation.markUnknown();
+                await claimInFlight;
               }
+              assertLoanSendCurrent(plan);
               await assertLoanAccount(plan);
+              assertLoanSendCurrent(plan);
+              if (
+                !confirmationClosed &&
+                (isSettled || confirmationOutcomeObserved || sendObserved)
+              ) {
+                duplicateDestinationGuard = true;
+                throw LOAN_UNKNOWN;
+              }
               if (confirmationClosed) {
-                if (!sendObserved && !duplicateDestinationGuard)
-                  await reservation.release();
+                if (
+                  !sendObserved &&
+                  !duplicateDestinationGuard &&
+                  !preActionsMayHaveStarted
+                )
+                  await releaseBeforeSend();
                 throw LOAN_STOPPED;
               }
               sendObserved = true;
             } finally {
-              if (recoverableInternal) destinationGuardPending = false;
+              destinationGuardPending = false;
             }
           },
           onSuccess: (data) => {
@@ -433,7 +551,7 @@ export function useLoanRouterRun({
                 .markSubmitted(txid)
                 .then(() => settle(txid), uncertain);
             } else {
-              void reservation.markUnknown().then(uncertain, uncertain);
+              void retainUnknown().then(uncertain, uncertain);
             }
             if (encodedTx && stakingInfo) {
               void handleBorrowSuccess({
@@ -478,9 +596,18 @@ export function useLoanRouterRun({
           },
           onFail: failBeforeSend,
           onConfirmationFail: () => {
+            if (
+              firstPreActionGuardFailed &&
+              preActionGuardAttempts === 1 &&
+              !preActionsMayHaveStarted &&
+              !sendObserved
+            ) {
+              failBeforeSend(LOAN_STOPPED);
+              return;
+            }
             confirmationOutcomeObserved = true;
             sendObserved = true;
-            void reservation.markUnknown().then(uncertain, uncertain);
+            void retainUnknown().then(uncertain, uncertain);
           },
           onSafePreSendFail: () => {
             confirmationClosed = true;
@@ -488,23 +615,26 @@ export function useLoanRouterRun({
               uncertain();
               return;
             }
-            void reservation.release().then(() => settle(undefined), uncertain);
+            void releaseBeforeSend().then(() => settle(undefined), uncertain);
           },
           onCancel: () => {
             confirmationClosed = true;
             if (sendObserved || duplicateDestinationGuard) uncertain();
-            else
-              void reservation
-                .release()
-                .then(() => settle(undefined), uncertain);
+            else if (preActionsMayHaveStarted) {
+              void retainUnknown().then(uncertain, uncertain);
+            } else
+              void releaseBeforeSend().then(() => settle(undefined), uncertain);
           },
         })
           .then(() => {
-            if (!plan.isCurrent() && !sendObserved) {
+            if (
+              (!plan.isCurrent() || !(plan.isSendCurrent?.() ?? true)) &&
+              !sendObserved &&
+              !preActionsMayHaveStarted &&
+              !destinationGuardPending
+            ) {
               confirmationClosed = true;
-              void reservation
-                .release()
-                .then(() => settle(undefined), uncertain);
+              void releaseBeforeSend().then(() => settle(undefined), uncertain);
             }
           })
           .catch((error: unknown) => {
@@ -762,6 +892,7 @@ export function useLoanRouterRun({
       const before = await readLoanRoutePosition({
         route: planRoute,
         networkAccountId: plan.networkAccountId,
+        expectedAccountAddress: plan.accountAddress,
       });
       if (before?.collateralSupplied === undefined) {
         throw new OneKeyLocalError('Unable to verify the collateral position');
@@ -821,6 +952,7 @@ export function useLoanRouterRun({
         const position = await readLoanRoutePosition({
           route: planRoute,
           networkAccountId: plan.networkAccountId,
+          expectedAccountAddress: plan.accountAddress,
         });
         if (
           hasLoanSupplySettled({
@@ -894,6 +1026,10 @@ export function useLoanRouterRun({
       )
         throw LOAN_UNKNOWN;
       if (!plan.isCurrent()) return;
+      if (!isOwnerVerifiedRef.current()) {
+        setPhase('idle');
+        return;
+      }
       completedRef.current = {
         scope: operationScope,
         txId: record.txId,
@@ -958,19 +1094,29 @@ export function useLoanRouterRun({
   useEffect(() => {
     if (
       !ownerPlan ||
+      !isOwnerVerified() ||
       phase !== 'idle' ||
       startingRef.current ||
       completedRef.current ||
       borrowFunding?.status !== 'funded'
     )
       return;
-    const isCurrent = scope.capture();
+    const isScopeCurrent = scope.capture();
+    const isCurrent = () => isScopeCurrent() && isOwnerVerifiedRef.current();
     void restoreBorrow({ ...ownerPlan, isCurrent }, borrowFunding).catch(
       (error: unknown) => {
         if (isCurrent()) showError(error);
       },
     );
-  }, [borrowFunding, ownerPlan, phase, restoreBorrow, scope, showError]);
+  }, [
+    borrowFunding,
+    isOwnerVerified,
+    ownerPlan,
+    phase,
+    restoreBorrow,
+    scope,
+    showError,
+  ]);
 
   const borrowAlone = useCallback(
     async (plan: ILoanExecutionPlan, supplied: boolean) => {
@@ -983,11 +1129,13 @@ export function useLoanRouterRun({
         const supply = supplied
           ? await refreshEarnFunding(supplyScope)
           : undefined;
+        assertLoanSendCurrent(plan);
         if (supplied && supply?.status !== 'funded') throw LOAN_UNKNOWN;
         if (supply?.status === 'funded' && supply.source) {
           await completeEarnFunding(supplyScope, supply.txId, {
             keepDestination: true,
           });
+          assertLoanSendCurrent(plan);
         }
         const source =
           supply?.status === 'funded'
@@ -1022,7 +1170,10 @@ export function useLoanRouterRun({
   );
 
   const start = useCallback(
-    async (plan: ILoanRunPlan) => {
+    async (
+      plan: ILoanRunPlan,
+      isSendCurrent: () => boolean = alwaysVerified,
+    ) => {
       if (phase !== 'idle' || startingRef.current || closingSupplyRef.current) {
         return;
       }
@@ -1030,11 +1181,8 @@ export function useLoanRouterRun({
       const isCurrent = scope.capture();
       let securedPlan: ILoanExecutionPlan;
       try {
-        const accountAddress = await getTaskAccountAddress({
-          accountId: plan.networkAccountId,
-          networkId: plan.route.market.networkId,
-        });
-        securedPlan = { ...plan, accountAddress, isCurrent };
+        securedPlan = { ...plan, isCurrent, isSendCurrent };
+        assertLoanSendCurrent(securedPlan);
         if (
           securedPlan.supplyToken &&
           (securedPlan.fundingSource ||
@@ -1046,6 +1194,7 @@ export function useLoanRouterRun({
           throw new OneKeyLocalError('Invalid wrapped supply token');
         }
         await assertLoanAccount(securedPlan);
+        assertLoanSendCurrent(securedPlan);
       } catch (error) {
         startingRef.current = false;
         if (isCurrent()) showError(error);
@@ -1063,6 +1212,7 @@ export function useLoanRouterRun({
           networkId: securedPlan.route.market.networkId,
         });
         await assertLoanAccount(securedPlan);
+        assertLoanSendCurrent(securedPlan);
       } catch (error) {
         startingRef.current = false;
         if (isCurrent()) showError(error);
@@ -1080,6 +1230,7 @@ export function useLoanRouterRun({
           ),
         );
         await assertLoanAccount(securedPlan);
+        assertLoanSendCurrent(securedPlan);
         if (states[3]?.status === 'funded') {
           await restoreBorrow(securedPlan, states[3]);
           startingRef.current = false;
@@ -1107,17 +1258,20 @@ export function useLoanRouterRun({
           const priorSupply = await refreshEarnFunding(
             loanOperationKey(securedPlan, 'supply'),
           );
+          assertLoanSendCurrent(securedPlan);
           if (priorSupply && priorSupply.status !== 'funded') {
             pendingPlanRef.current = securedPlan;
             setPhase('landing');
             return;
           }
-          if (priorSupply?.status === 'funded')
+          if (priorSupply?.status === 'funded') {
             await completeEarnFunding(
               loanOperationKey(securedPlan, 'supply'),
               priorSupply.txId,
               { keepDestination: true },
             );
+            assertLoanSendCurrent(securedPlan);
+          }
           await borrowAlone(securedPlan, priorSupply?.status === 'funded');
         } catch (error) {
           if (isCurrent()) showError(error);
@@ -1274,6 +1428,7 @@ export function useLoanRouterRun({
         const position = await readLoanRoutePosition({
           route: plan.route,
           networkAccountId: plan.networkAccountId,
+          expectedAccountAddress: plan.accountAddress,
         });
         await assertLoanAccount(plan);
         if (
@@ -1307,13 +1462,16 @@ export function useLoanRouterRun({
   }, [ownerPlan, restoreBorrow, scope, showError, waitForFinal]);
 
   // The loan left over from a press whose supply went in
-  const borrowPending = useCallback(async () => {
-    const plan = pendingPlanRef.current;
-    if (!plan || phase !== 'borrowReady') {
-      return;
-    }
-    await borrowAlone(plan, true);
-  }, [borrowAlone, phase]);
+  const borrowPending = useCallback(
+    async (isSendCurrent?: () => boolean) => {
+      const plan = pendingPlanRef.current;
+      if (!plan || phase !== 'borrowReady' || !isSendCurrent?.()) {
+        return;
+      }
+      await borrowAlone({ ...plan, isSendCurrent }, true);
+    },
+    [borrowAlone, phase],
+  );
 
   const acknowledgeFundedSupply = useCallback(async () => {
     if (
@@ -1384,23 +1542,26 @@ export function useLoanRouterRun({
     setPhase('idle');
   }, []);
 
+  const canExposeOwner = isOwnerVerified();
   return {
     phase,
     hasApprovalStep,
     fundedSupplyAmount:
-      supplyFunding?.status === 'funded'
+      canExposeOwner && supplyFunding?.status === 'funded'
         ? supplyFunding.receivedAmount
         : undefined,
     canReconcile:
-      (phase === 'landing' && borrowFunding?.status === 'funded') ||
-      [approvalFunding, supplyFunding, delegationFunding, borrowFunding].some(
-        (item) =>
-          item?.status === 'submitted' ||
-          (item?.status === 'unknown' && Boolean(item.destinationRecovery)),
-      ),
+      canExposeOwner &&
+      ((phase === 'landing' && borrowFunding?.status === 'funded') ||
+        [approvalFunding, supplyFunding, delegationFunding, borrowFunding].some(
+          (item) =>
+            item?.status === 'submitted' ||
+            (item?.status === 'unknown' && Boolean(item.destinationRecovery)),
+        )),
     isRechecking,
     isClosingSupply,
     canAcknowledgeSupply: Boolean(
+      canExposeOwner &&
       ownerPlan &&
       phase === 'idle' &&
       supplyFunding?.status === 'funded' &&
@@ -1411,7 +1572,10 @@ export function useLoanRouterRun({
     acknowledgeFundedSupply,
     acknowledgeDone,
     reconcile,
-    pendingPlan: phase === 'borrowReady' ? pendingPlanRef.current : undefined,
+    pendingPlan:
+      canExposeOwner && phase === 'borrowReady'
+        ? pendingPlanRef.current
+        : undefined,
     isRunning:
       isClosingSupply ||
       phase === 'preparing' ||
@@ -1419,7 +1583,7 @@ export function useLoanRouterRun({
       phase === 'supplying' ||
       phase === 'landing' ||
       phase === 'borrowing' ||
-      borrowFunding?.status === 'funded' ||
+      (canExposeOwner && borrowFunding?.status === 'funded') ||
       [approvalFunding, supplyFunding, delegationFunding, borrowFunding].some(
         (item) => item && item.status !== 'funded',
       ),

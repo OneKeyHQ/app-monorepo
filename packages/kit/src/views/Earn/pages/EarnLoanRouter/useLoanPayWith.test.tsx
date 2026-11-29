@@ -5,6 +5,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { fetchEarnSwapQuote } from '../EarnRouter/earnRouterSwap';
+
 import { useLoanPayWith } from './useLoanPayWith';
 import { getLoanNetworkAccountId } from './useLoanRouterFacts';
 
@@ -33,7 +35,23 @@ const oldPick: IEarnRouterPayToken = {
 };
 let mockHeldTokens: IEarnRouterPayToken[] = [];
 let mockPickedTokens = [oldPick];
+let mockMarketAddressOverride: string | undefined;
+let mockExternalOwner = false;
+let mockPayOwner:
+  | {
+      token: string;
+      revision: string;
+      isCurrent: () => boolean;
+      verifyCurrent: () => Promise<boolean>;
+      subscribe: (listener: () => void) => () => void;
+    }
+  | undefined;
 const mockPickerListeners = new Set<() => void>();
+const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
+const mockNativeConfig = jest.fn<
+  Promise<{ reserveGas: string } | undefined>,
+  [unknown]
+>();
 const mockPushModal = jest.fn<
   void,
   [
@@ -72,12 +90,14 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceAccount: {
       getAccountAddressForApi: async ({ accountId }: { accountId: string }) =>
-        `0x${accountId}`,
+        mockMarketAddressOverride ?? `0x${accountId}`,
       getAccountAddressInfoForApi: (
         params: Parameters<typeof mockGetAccountAddressInfo>[0],
       ) => mockGetAccountAddressInfo(params),
     },
-    serviceSwap: { fetchSwapNativeTokenConfig: jest.fn(async () => undefined) },
+    serviceSwap: {
+      fetchSwapNativeTokenConfig: (args: unknown) => mockNativeConfig(args),
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -117,6 +137,7 @@ jest.mock('../../../Staking/router', () => ({
 }));
 jest.mock('../EarnRouter/earnFundingRegistry', () => ({
   useEarnFunding: jest.fn(),
+  refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
 }));
 jest.mock('../EarnRouter/earnPayWithPickerData', () => ({
   readPayWithPickerAccountAddress: jest.fn(),
@@ -135,6 +156,15 @@ jest.mock('../EarnRouter/EarnRouterPayWith', () => {
   };
   return {
     refreshPickedPayToken: jest.fn(),
+    rememberPickedPayTokenIfMissing: (
+      _networkId: string,
+      item: IEarnRouterPayToken,
+    ) => {
+      if (!mockPickedTokens.some((pick) => pick.key === item.key)) {
+        mockPickedTokens = [...mockPickedTokens, item];
+        mockPickerListeners.forEach((listener) => listener());
+      }
+    },
     rememberPickedPayToken: (
       _networkId: string,
       item: IEarnRouterPayToken,
@@ -160,6 +190,8 @@ jest.mock('../EarnRouter/EarnRouterPayWith', () => {
         useSyncExternalStore(subscribe, () => mockPickedTokens),
       ),
       isLoaded: true,
+      isExternalOwner: mockExternalOwner,
+      owner: mockPayOwner,
     }),
   };
 });
@@ -242,11 +274,568 @@ const alternateBtc: IEarnRouterPayToken = {
   },
 };
 beforeEach(() => {
+  mockMarketAddressOverride = undefined;
+  mockExternalOwner = false;
+  mockPayOwner = undefined;
   mockHeldTokens = [];
   mockPickedTokens = [oldPick];
   mockPushModal.mockClear();
   mockGetAccountAddressInfo.mockClear();
+  mockRefreshFunding.mockReset();
+  mockNativeConfig.mockReset().mockResolvedValue(undefined);
+  jest.mocked(fetchEarnSwapQuote).mockClear();
   jest.mocked(getLoanNetworkAccountId).mockReset();
+});
+
+it('does not use the previous network reserve while a native token changes networks', async () => {
+  const later = Promise.withResolvers<{ reserveGas: string } | undefined>();
+  mockNativeConfig
+    .mockResolvedValueOnce({ reserveGas: '1' })
+    .mockReturnValueOnce(later.promise);
+  const nativeA = { ...alternateBtc, amount: '10' };
+  const nativeB = {
+    ...nativeA,
+    key: 'btc-other-network',
+    networkId: 'btc--1',
+    token: { ...nativeA.token, networkId: 'btc--1' },
+  };
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const markets: [] = [];
+  mockHeldTokens = [nativeA];
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '1',
+      isLocked: false,
+      markets,
+    }),
+  );
+  await waitFor(() => expect(view.result.current.payMax).toBe('8'));
+  mockHeldTokens = [nativeB];
+  view.rerender();
+  expect(view.result.current.payMax).toBeUndefined();
+  await act(async () => {
+    later.resolve({ reserveGas: '2' });
+    await later.promise;
+  });
+  await waitFor(() => expect(view.result.current.payMax).toBe('6'));
+});
+
+it('does not quote or swap while an external wallet owner is unverified', async () => {
+  mockExternalOwner = true;
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const markets: [] = [];
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '1',
+      isLocked: false,
+      startKey: oldPick.key,
+      markets,
+    }),
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(view.result.current.canSwap).toBe(false);
+  expect(fetchEarnSwapQuote).not.toHaveBeenCalled();
+});
+
+it('restores a fresh pay key only when it is bound to the verified owner scope', async () => {
+  mockExternalOwner = true;
+  const loanAccount = {
+    accountId: 'external--wc--test--0',
+    indexedAccountId: undefined,
+  };
+  const markets: [] = [];
+  const view = renderHook(
+    ({ startWalletKey }: { startWalletKey?: string }) =>
+      useLoanPayWith({
+        route,
+        loanAccount,
+        networkAccountId: loanAccount.accountId,
+        typedAmount: '',
+        isLocked: false,
+        startKey: oldPick.key,
+        startWalletKey,
+        markets,
+      }),
+    { initialProps: { startWalletKey: undefined as string | undefined } },
+  );
+  expect(view.result.current.pickedKey).toBeUndefined();
+  mockPayOwner = {
+    token: 'owner-a',
+    revision: '0|0',
+    isCurrent: () => true,
+    verifyCurrent: async () => true,
+    subscribe: () => () => undefined,
+  };
+  const scope = JSON.stringify([
+    JSON.stringify([loanAccount.accountId, undefined]),
+    'owner-a',
+  ]);
+  view.rerender({ startWalletKey: scope });
+  await waitFor(() => expect(view.result.current.pickedKey).toBe(oldPick.key));
+});
+
+it('does not quote using the previous destination address while the new one resolves', async () => {
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const view = renderHook(
+    ({ expectedAccountAddress }: { expectedAccountAddress: string }) =>
+      useLoanPayWith({
+        route,
+        loanAccount,
+        networkAccountId: 'receiver-a',
+        expectedAccountAddress,
+        typedAmount: '1',
+        isLocked: false,
+        startKey: oldPick.key,
+        markets: [],
+      }),
+    { initialProps: { expectedAccountAddress: '0xreceiver-a' } },
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  mockMarketAddressOverride = '0xnew-owner';
+  view.rerender({ expectedAccountAddress: '0xnew-owner' });
+  expect(view.result.current.canSwap).toBe(false);
+  expect(view.result.current.fundingKey).toBe('');
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  expect(view.result.current.fundingKey).toContain('0xnew-owner');
+});
+
+it('restores a returned payer key only for the matching wallet', async () => {
+  const accounts = {
+    empty: { accountId: '', indexedAccountId: undefined },
+    a: { accountId: '', indexedAccountId: 'wallet-a' },
+    b: { accountId: '', indexedAccountId: 'wallet-b' },
+  };
+  const accountByIndex: Record<string, typeof accounts.a> = {
+    'wallet-a': accounts.a,
+    'wallet-b': accounts.b,
+  };
+  const initialProps: { accountId: string; indexedAccountId?: string } = {
+    accountId: '',
+  };
+  const view = renderHook(
+    ({
+      accountId,
+      indexedAccountId,
+    }: {
+      accountId: string;
+      indexedAccountId?: string;
+    }) =>
+      useLoanPayWith({
+        route,
+        loanAccount:
+          (indexedAccountId && accountByIndex[indexedAccountId]) ||
+          accounts.empty,
+        networkAccountId: accountId || undefined,
+        typedAmount: '',
+        isLocked: false,
+        startKey: oldPick.key,
+        startWalletKey: JSON.stringify(['', 'wallet-a']),
+        markets: [],
+      }),
+    { initialProps },
+  );
+  expect(view.result.current.pickedKey).toBeUndefined();
+  view.rerender({ accountId: '', indexedAccountId: 'wallet-b' });
+  expect(view.result.current.pickedKey).toBeUndefined();
+  view.rerender({ accountId: '', indexedAccountId: 'wallet-a' });
+  expect(view.result.current.pickedKey).toBe(oldPick.key);
+  view.unmount();
+});
+
+it('retains the default payer identity if its balance disappears during a swap', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const holding: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'dai-holding',
+    networkId: marketNetworkId,
+    accountId: 'receiver-a',
+    token: {
+      ...oldPick.token,
+      $key: 'dai-holding',
+      networkId: marketNetworkId,
+      address: '0xdai',
+      symbol: 'DAI',
+    },
+  };
+  mockHeldTokens = [holding];
+  mockPickedTokens = [];
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount: { accountId: 'receiver-a' },
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  const originalKey = view.result.current.fundingKey;
+  let swapResult: Promise<unknown> | undefined;
+  act(() => {
+    swapResult = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  mockHeldTokens = [];
+  view.rerender();
+  expect(view.result.current.payToken?.token.address).toBe('0xdai');
+  expect(view.result.current.payToken?.amount).toBe('0');
+  expect(view.result.current.fundingKey).toBe(originalKey);
+  expect(view.result.current.canSwap).toBe(false);
+  mockHeldTokens = [holding];
+  view.rerender();
+  expect(view.result.current.payToken?.amount).toBe('5');
+  expect(view.result.current.fundingKey).toBe(originalKey);
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await swapResult;
+  });
+  view.unmount();
+});
+
+it('restores default payer selection after a confirmed preflight stop', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const holding: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'dai-holding',
+    networkId: marketNetworkId,
+    accountId: 'receiver-a',
+    token: {
+      ...oldPick.token,
+      networkId: marketNetworkId,
+      address: '0xdai',
+      symbol: 'DAI',
+    },
+  };
+  const replacement = {
+    ...holding,
+    key: 'other-holding',
+    token: { ...holding.token, $key: 'other-holding', address: '0xother' },
+    fiatValueUsd: '20',
+  };
+  mockHeldTokens = [holding];
+  mockPickedTokens = [];
+  const loanAccount = { accountId: 'receiver-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  let swapResult: Promise<unknown> | undefined;
+  act(() => {
+    swapResult = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await swapResult;
+  });
+  expect(view.result.current.pickedKey).toBeUndefined();
+  mockHeldTokens = [replacement];
+  view.rerender();
+  expect(view.result.current.payToken?.token.address).toBe('0xother');
+  view.unmount();
+});
+
+it('keeps another view’s cached payer balance while this swap uses a zero-balance fallback', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const holding: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'dai-holding',
+    networkId: marketNetworkId,
+    accountId: 'receiver-a',
+    token: {
+      ...oldPick.token,
+      networkId: marketNetworkId,
+      address: '0xdai',
+      symbol: 'DAI',
+    },
+  };
+  const cached: IEarnRouterPayToken = {
+    ...holding,
+    key: 'earn-pay-picked|evm--1|0xdai|receiver-a',
+    amount: '9',
+  };
+  mockHeldTokens = [holding];
+  mockPickedTokens = [cached];
+  const loanAccount = { accountId: 'receiver-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  let swapResult: Promise<unknown> | undefined;
+  act(() => {
+    swapResult = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  expect(mockPickedTokens.find((item) => item.key === cached.key)).toBe(cached);
+  mockHeldTokens = [];
+  view.rerender();
+  expect(view.result.current.payToken?.amount).toBe('0');
+  expect(view.result.current.canSwap).toBe(false);
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await swapResult;
+  });
+  view.unmount();
+});
+
+it('does not restore a stale shared payer balance when the loan window reopens', async () => {
+  const holding: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'reopen-dai-holding',
+    networkId: marketNetworkId,
+    accountId: 'reopen-receiver',
+    token: {
+      ...oldPick.token,
+      networkId: marketNetworkId,
+      address: '0xreopen',
+      symbol: 'DAI',
+    },
+  };
+  const cached = {
+    ...holding,
+    key: 'earn-pay-picked|evm--1|0xreopen|reopen-receiver',
+    amount: '9',
+  };
+  mockHeldTokens = [holding];
+  mockPickedTokens = [cached];
+  const loanAccount = { accountId: 'reopen-receiver' };
+  const useTestPay = ({ startKey }: { startKey?: string }) =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'reopen-receiver',
+      typedAmount: '5',
+      isLocked: false,
+      startKey,
+      markets: [],
+    });
+  const initialProps: { startKey?: string } = {};
+  const view = renderHook(useTestPay, { initialProps });
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  act(() => view.result.current.openPicker(jest.fn()));
+  const picker = mockPushModal.mock.calls.at(-1)?.[1].params;
+  const row = picker?.heldTokens?.[0];
+  await act(async () => {
+    if (row) picker?.onSelect(row);
+  });
+  const startKey = view.result.current.pickedKey;
+  expect(mockPickedTokens.find((item) => item.key === cached.key)).toBe(cached);
+  mockHeldTokens = [];
+  view.rerender({ startKey });
+  expect(view.result.current.payToken?.amount).toBe('0');
+  view.unmount();
+  const reopened = renderHook(useTestPay, { initialProps: { startKey } });
+  expect(reopened.result.current.payToken?.amount).toBe('0');
+  expect(reopened.result.current.canSwap).toBe(false);
+  reopened.unmount();
+});
+
+it('does not undo a newer payer choice after an older preflight stops', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const holding: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'dai-holding',
+    networkId: marketNetworkId,
+    accountId: 'receiver-a',
+    token: {
+      ...oldPick.token,
+      networkId: marketNetworkId,
+      address: '0xdai',
+      symbol: 'DAI',
+    },
+  };
+  mockHeldTokens = [holding];
+  mockPickedTokens = [];
+  const loanAccount = { accountId: 'receiver-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  let swapResult: Promise<unknown> | undefined;
+  act(() => {
+    swapResult = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  act(() => view.result.current.setPickedKey('new-choice'));
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await swapResult;
+  });
+  expect(view.result.current.pickedKey).toBe('new-choice');
+  view.unmount();
+});
+
+it('does not use another account holding as the same-network payer', async () => {
+  mockHeldTokens = [
+    {
+      ...oldPick,
+      key: 'other-account-holding',
+      networkId: marketNetworkId,
+      accountId: 'other-account',
+      token: {
+        ...oldPick.token,
+        networkId: marketNetworkId,
+        address: '0xdai',
+        symbol: 'DAI',
+      },
+    },
+  ];
+  mockPickedTokens = [];
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount: { accountId: 'receiver-a' },
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      markets: [],
+    }),
+  );
+  await waitFor(() =>
+    expect(view.result.current.payToken?.accountId).toBe('other-account'),
+  );
+  await waitFor(() => expect(view.result.current.fundingKey).not.toBe(''));
+  expect(view.result.current.canSwap).toBe(false);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550));
+  });
+  expect(fetchEarnSwapQuote).not.toHaveBeenCalled();
+  await act(async () =>
+    expect(await view.result.current.swap({ payAmount: '5' })).toBeUndefined(),
+  );
+  expect(mockRefreshFunding).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it('keeps a cached payer balance when a swap stops before confirmation', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockHeldTokens = [];
+  mockPickedTokens = [oldPick];
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '5',
+      isLocked: false,
+      startKey: oldPick.key,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  let swapResult: Promise<unknown> | undefined;
+  act(() => {
+    swapResult = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  expect(view.result.current.payToken?.amount).toBe('5');
+  expect(view.result.current.payToken?.isHoldingFallback).not.toBe(true);
+  expect(view.result.current.canSwap).toBe(true);
+  const completed = jest.fn();
+  void swapResult?.then(completed);
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await pending.promise;
+  });
+  await waitFor(() => expect(completed).toHaveBeenCalledTimes(1));
+  view.unmount();
+});
+
+it('does not carry a pinned default payer into another wallet', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockRefreshFunding.mockReturnValueOnce(pending.promise);
+  const holdingA: IEarnRouterPayToken = {
+    ...oldPick,
+    key: 'holding-a',
+    accountId: 'receiver-a',
+    networkId: marketNetworkId,
+    token: {
+      ...oldPick.token,
+      networkId: marketNetworkId,
+      address: '0xdai',
+      symbol: 'DAI',
+    },
+  };
+  const holdingB: IEarnRouterPayToken = {
+    ...holdingA,
+    key: 'holding-b',
+    accountId: 'receiver-b',
+    token: { ...holdingA.token, $key: 'holding-b', address: '0xother' },
+  };
+  mockHeldTokens = [holdingA];
+  mockPickedTokens = [];
+  const view = renderHook(
+    ({ accountId }) =>
+      useLoanPayWith({
+        route,
+        loanAccount: { accountId },
+        networkAccountId: accountId,
+        typedAmount: '5',
+        isLocked: false,
+        markets: [],
+      }),
+    { initialProps: { accountId: 'receiver-a' } },
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  let result: Promise<unknown> | undefined;
+  act(() => {
+    result = view.result.current.swap({ payAmount: '5' });
+  });
+  await waitFor(() => expect(mockRefreshFunding).toHaveBeenCalledTimes(1));
+  mockHeldTokens = [holdingB];
+  view.rerender({ accountId: 'receiver-b' });
+  await waitFor(() =>
+    expect(view.result.current.payToken?.token.address).toBe('0xother'),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  mockHeldTokens = [];
+  view.rerender({ accountId: 'receiver-a' });
+  await waitFor(() =>
+    expect(view.result.current.payToken?.token.address).toBe('0xdai'),
+  );
+  expect(view.result.current.payToken?.accountId).toBe('receiver-a');
+  await act(async () => {
+    pending.resolve({ status: 'funded' });
+    await result;
+  });
+  view.unmount();
 });
 
 it('disables bridge funding when a cached choice belongs to the previous wallet', async () => {
@@ -290,7 +879,7 @@ it('disables bridge funding when a cached choice belongs to the previous wallet'
     });
   });
   expect(onPicked).not.toHaveBeenCalled();
-  expect(view.result.current.pickedKey).toBe(oldPick.key);
+  expect(view.result.current.pickedKey).toBeUndefined();
 
   mockHeldTokens = [
     { ...oldPick, key: 'current-holding', accountId: 'source-b' },

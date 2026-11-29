@@ -39,6 +39,7 @@ function NetworkMenuRow({
   figureColor,
   isSelected,
   onPress,
+  desktopEarn,
 }: {
   testID: string;
   name: string;
@@ -48,6 +49,7 @@ function NetworkMenuRow({
   figureColor?: ColorTokens;
   isSelected: boolean;
   onPress: () => void;
+  desktopEarn?: boolean;
 }) {
   return (
     <XStack
@@ -57,7 +59,8 @@ function NetworkMenuRow({
       ai="center"
       gap="$2.5"
       h={44}
-      px="$2"
+      pl="$2"
+      pr="$2"
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"
@@ -75,27 +78,35 @@ function NetworkMenuRow({
       <SizableText size="$bodyMdMedium" flex={1} minWidth={0} numberOfLines={1}>
         {name}
       </SizableText>
-      {figure ? (
-        <SizableText
-          size="$bodyMd"
-          color={figureColor ?? '$textSubdued'}
-          fontVariant={TABULAR_NUMS}
-          flexShrink={0}
-        >
-          {figure}
-        </SizableText>
-      ) : null}
-      {/* The check's place is kept, so the figures end on one line */}
-      {isSelected ? (
-        <Icon
-          name="CheckLargeOutline"
-          size="$4"
-          color="$iconActive"
-          flexShrink={0}
-        />
-      ) : (
-        <Stack w="$4" h="$4" flexShrink={0} />
-      )}
+      <XStack ai="center" gap={desktopEarn ? '$2' : '$2.5'} flexShrink={0}>
+        {figure ? (
+          <SizableText
+            size="$bodyMd"
+            color={figureColor ?? '$textSubdued'}
+            fontVariant={TABULAR_NUMS}
+            flexShrink={0}
+          >
+            {figure}
+          </SizableText>
+        ) : null}
+        {/* The check's place is kept, so the figures end on one line */}
+        {isSelected ? (
+          <Icon
+            testID={`${testID}-check`}
+            name="CheckLargeOutline"
+            size={desktopEarn ? '$5' : '$4'}
+            color="$iconActive"
+            flexShrink={0}
+          />
+        ) : (
+          <Stack
+            testID={`${testID}-check-placeholder`}
+            w={desktopEarn ? '$5' : '$4'}
+            h={desktopEarn ? '$5' : '$4'}
+            flexShrink={0}
+          />
+        )}
+      </XStack>
     </XStack>
   );
 }
@@ -113,6 +124,8 @@ export function EarnHeaderNetworkMenu({
   allFigure,
   figureColor,
   onSelect,
+  showLabel = true,
+  desktopEarn = false,
 }: {
   testID: string;
   // None, every network
@@ -123,6 +136,8 @@ export function EarnHeaderNetworkMenu({
   allFigure?: string;
   figureColor?: ColorTokens;
   onSelect: (networkId?: string) => void;
+  showLabel?: boolean;
+  desktopEarn?: boolean;
 }) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
@@ -152,6 +167,7 @@ export function EarnHeaderNetworkMenu({
         <EarnHeaderPickCell
           testID={testID}
           label={label}
+          showLabel={showLabel}
           logo={
             <NetworkAvatarBase
               logoURI={current?.logoURI ?? selected?.logoURI ?? ''}
@@ -177,6 +193,7 @@ export function EarnHeaderNetworkMenu({
             figureColor={figureColor}
             isSelected={!selectedId}
             onPress={() => pick(undefined)}
+            desktopEarn={desktopEarn}
           />
           {networks.map((item) => (
             <NetworkMenuRow
@@ -188,6 +205,7 @@ export function EarnHeaderNetworkMenu({
               figureColor={figureColor}
               isSelected={item.id === selectedId}
               onPress={() => pick(item.id)}
+              desktopEarn={desktopEarn}
             />
           ))}
         </YStack>

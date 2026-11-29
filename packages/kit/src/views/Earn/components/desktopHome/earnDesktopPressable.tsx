@@ -113,32 +113,43 @@ export function SurfaceNetworkLogos({
   networkIds,
   size = '$5',
   testID,
+  spread = false,
 }: {
   networkIds: string[];
   size?: keyof typeof NETWORK_LOGO_OVERLAP;
   testID?: string;
+  spread?: boolean;
 }) {
   const surfaces = useEarnDesktopSurfaces();
   const reduceMotion = useReducedMotion();
   const ringColor = useContext(SurfaceContext) ?? surfaces.rest;
   const shown = networkIds.slice(0, NETWORK_LOGOS_SHOWN);
   return (
-    <XStack testID={testID} ai="center" flexShrink={0}>
+    <XStack
+      testID={testID}
+      ai="center"
+      flexShrink={0}
+      gap={spread ? '$1' : undefined}
+    >
       {shown.map((networkId, index) => (
         <Stack
           key={networkId}
-          p="$0.5"
-          ml={index ? NETWORK_LOGO_OVERLAP[size] : undefined}
+          p={spread ? 0 : '$0.5'}
+          ml={!spread && index ? NETWORK_LOGO_OVERLAP[size] : undefined}
           zIndex={shown.length - index}
-          bg={ringColor}
+          bg={spread ? undefined : ringColor}
           borderRadius="$full"
-          {...(reduceMotion ? undefined : RING_MOTION)}
+          {...(reduceMotion || spread ? undefined : RING_MOTION)}
         >
           <NetworkAvatar networkId={networkId} size={size} />
         </Stack>
       ))}
       {networkIds.length > shown.length ? (
-        <SizableText size="$bodySm" color="$textSubdued" ml="$1">
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          ml={spread ? undefined : '$1'}
+        >
           {`+${networkIds.length - shown.length}`}
         </SizableText>
       ) : null}

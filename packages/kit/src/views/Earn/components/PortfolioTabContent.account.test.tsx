@@ -4,18 +4,34 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { EStakingActionType } from '@onekeyhq/shared/types/staking';
+import {
+  EEarnLabels,
+  EStakingActionType,
+} from '@onekeyhq/shared/types/staking';
 
+import { EarnDesktopRewardPills } from './desktopHome/EarnDesktopRewardPills';
 import {
   PortfolioPendingTxsProvider,
   WrappedActionButton,
 } from './PortfolioTabContent';
 
+import type { IEarnDesktopTileRow } from './desktopHome/earnDesktopHome.utils';
+
 const mockRetryAccount = jest.fn();
 const mockHandleAction = jest.fn();
 let mockDesktopLayout = false;
+let mockInitialAccountResolutionFailed = true;
 let mockAccountId = 'account';
 let mockPendingOnRefresh: (() => void | Promise<void>) | undefined;
+type IMockPendingCandidate = {
+  id: string;
+  stakingInfo: {
+    label: EEarnLabels;
+    tags: string[];
+    receive?: { token?: { symbol?: string } };
+  };
+};
+let mockPendingCandidates: IMockPendingCandidate[] | undefined;
 let mockPendingResult: {
   filteredTxs: Array<{ id: string }>;
   isPendingHistoryVerified: boolean;
@@ -37,6 +53,8 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => {
   const ReactModule = jest.requireActual<typeof import('react')>('react');
   const Placeholder = () => null;
+  const Box = ({ children }: { children?: React.ReactNode }) =>
+    ReactModule.createElement('div', null, children);
   return {
     Button: ({
       children,
@@ -56,21 +74,75 @@ jest.mock('@onekeyhq/components', () => {
       ),
     Divider: Placeholder,
     Empty: Placeholder,
-    SizableText: Placeholder,
+    SizableText: Box,
     Skeleton: Placeholder,
-    Stack: Placeholder,
-    XStack: Placeholder,
-    YStack: Placeholder,
-    useMedia: () => ({ gtSm: mockDesktopLayout }),
+    Spinner: () =>
+      ReactModule.createElement('span', { 'data-testid': 'spinner' }),
+    Stack: Box,
+    XStack: ({
+      children,
+      role,
+      testID,
+      onPress,
+      onKeyDown,
+      tabIndex,
+      'aria-disabled': ariaDisabled,
+    }: {
+      children?: React.ReactNode;
+      role?: string;
+      testID?: string;
+      onPress?: () => void;
+      onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+      tabIndex?: number;
+      'aria-disabled'?: boolean;
+    }) =>
+      ReactModule.createElement(
+        'div',
+        {
+          role,
+          'data-testid': testID,
+          'aria-disabled': ariaDisabled,
+          onClick: onPress,
+          onKeyDown,
+          tabIndex,
+        },
+        children,
+      ),
+    YStack: Box,
+    useMedia: () => ({ gtSm: mockDesktopLayout, gtMd: true }),
+    getSharedButtonStyles: () => ({ sharedFrameStyles: { bg: '$bg' } }),
   };
 });
 
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsValuePersistAtom: () => [{ hideValue: false }],
+}));
+jest.mock('@onekeyhq/kit/src/components/NumberSizeableTextWrapper', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => (
+    <span>{children}</span>
+  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
+  NetworkAvatar: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/Token/tokenSize', () => ({
+  TOKEN_SIZE_MAP: {},
+}));
+jest.mock('./desktopHome/useEarnDesktopSurfaces', () => ({
+  useEarnDesktopSurfaces: () => ({}),
+}));
+jest.mock('./desktopHome/earnDesktopWarm', () => ({
+  warmEarnPositions: jest.fn(),
+}));
+
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false },
+  default: { isNative: false, isDesktop: true, isRuntimeBrowser: true },
 }));
 jest.mock('@onekeyhq/kit/src/components/ListView/TableList', () => ({}));
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -102,7 +174,7 @@ jest.mock('../hooks/usePortfolioAction', () => {
   return {
     usePortfolioAction: () => {
       const [accountResolutionFailed, setAccountResolutionFailed] =
-        ReactModule.useState(true);
+        ReactModule.useState(mockInitialAccountResolutionFailed);
       return {
         loading: false,
         accountResolutionFailed,
@@ -118,12 +190,19 @@ jest.mock('../hooks/usePortfolioAction', () => {
 });
 jest.mock('../hooks/useStakingPendingTxs', () => ({
   useStakingPendingTxsByInfo: ({
+    filter,
     onRefresh,
   }: {
+    filter: (tx: IMockPendingCandidate) => boolean;
     onRefresh?: () => void | Promise<void>;
   }) => {
     mockPendingOnRefresh = onRefresh;
-    return mockPendingResult;
+    return mockPendingCandidates
+      ? {
+          ...mockPendingResult,
+          filteredTxs: mockPendingCandidates.filter(filter),
+        }
+      : mockPendingResult;
   },
 }));
 jest.mock('../utils/portfolioClaimUtils', () => ({
@@ -160,12 +239,89 @@ const reward = {
   },
 } satisfies React.ComponentProps<typeof WrappedActionButton>['reward'];
 
+const claimReward = {
+  ...reward,
+  button: {
+    type: EStakingActionType.Receive,
+    disabled: false,
+    text: { text: 'Claim' },
+  },
+} satisfies React.ComponentProps<typeof WrappedActionButton>['reward'];
+const makeRewardRow = (symbol: string): IEarnDesktopTileRow => ({
+  key: symbol,
+  symbol,
+  networkId: 'evm--1',
+  fiatValue: 1,
+  title: { text: symbol },
+  isPending: false,
+  action: {
+    source: 'asset',
+    asset,
+    reward: { ...claimReward },
+    rewardSymbol: symbol,
+  },
+});
+
 describe('portfolio action account resolution', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAccountId = 'account';
+    mockInitialAccountResolutionFailed = true;
     mockPendingOnRefresh = undefined;
+    mockPendingCandidates = undefined;
     mockPendingResult = { filteredTxs: [], isPendingHistoryVerified: true };
+  });
+
+  it('blocks only the desktop reward matching a pending claim until it settles', () => {
+    mockInitialAccountResolutionFailed = false;
+    mockPendingCandidates = [
+      {
+        id: 'pending-eth',
+        stakingInfo: {
+          label: EEarnLabels.Claim,
+          tags: ['tag'],
+          receive: { token: { symbol: 'ETH' } },
+        },
+      },
+    ];
+    const renderPills = () => (
+      <EarnDesktopRewardPills
+        rows={[makeRewardRow('ETH'), makeRewardRow('MORPHO')]}
+        onOpenMore={jest.fn()}
+      />
+    );
+    const view = render(renderPills());
+    const pending = screen.getByTestId('earn-desktop-reward-pill-ETH');
+    const available = screen.getByTestId('earn-desktop-reward-pill-MORPHO');
+    expect(screen.getByTestId('spinner')).toBeTruthy();
+    fireEvent.click(pending);
+    fireEvent.keyDown(pending, { key: 'Enter' });
+    fireEvent.keyDown(pending, { key: ' ' });
+    expect(mockHandleAction).not.toHaveBeenCalled();
+    expect(pending.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(available);
+    expect(mockHandleAction).toHaveBeenCalledTimes(1);
+
+    mockPendingCandidates = [];
+    view.rerender(renderPills());
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    fireEvent.click(screen.getByTestId('earn-desktop-reward-pill-ETH'));
+    expect(mockHandleAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the desktop reward account retry available when no claim is pending', () => {
+    render(
+      <EarnDesktopRewardPills
+        rows={[makeRewardRow('ETH')]}
+        onOpenMore={jest.fn()}
+      />,
+    );
+    const pill = screen.getByTestId('earn-desktop-reward-pill-ETH');
+    fireEvent.click(pill);
+    expect(mockRetryAccount).toHaveBeenCalledTimes(1);
+    expect(mockHandleAction).not.toHaveBeenCalled();
+    fireEvent.click(pill);
+    expect(mockHandleAction).toHaveBeenCalledTimes(1);
   });
 
   it.each([false, true])(

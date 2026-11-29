@@ -15,10 +15,12 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 export function EarnListEmptyState({
   isFiltered,
   onReset,
+  resetTestID,
 }: {
   isFiltered: boolean;
   /** Clears the filters a miss came from, where a list sets some itself */
   onReset?: () => void;
+  resetTestID?: string;
 }) {
   const intl = useIntl();
 
@@ -37,6 +39,7 @@ export function EarnListEmptyState({
                   id: ETranslations.global_reset,
                 }),
                 onPress: onReset,
+                testID: resetTestID,
               }
             : undefined
         }

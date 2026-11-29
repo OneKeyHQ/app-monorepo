@@ -15,6 +15,7 @@ import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discov
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from '../ManagePositionContext';
 
@@ -215,16 +216,14 @@ export function AmountInputSection({
       {isEarnForm ? (
         <YStack>
           {amountBox}
-          {afterInput ? null : amountErrorLine}
+          {!afterInput || platformEnv.isDesktop ? amountErrorLine : null}
         </YStack>
       ) : (
         amountBox
       )}
       {afterInput}
-      {/* Under the card (a phone's list of protocols), so the red line
-          coming and going doesn't move it; where the protocols are beside
-          the form, right under the box */}
-      {isEarnForm && afterInput ? (
+      {/* Keep the phone's protocol list in place when the error changes. */}
+      {isEarnForm && afterInput && !platformEnv.isDesktop ? (
         <YStack mt="$-4">{amountErrorLine}</YStack>
       ) : null}
 

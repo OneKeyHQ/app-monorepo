@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, SetStateAction } from 'react';
 import {
   useCallback,
   useContext,
@@ -38,6 +38,7 @@ import {
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { formatSwapQuoteDuration } from '@onekeyhq/shared/src/utils/swapQuoteDurationUtils';
@@ -127,11 +128,13 @@ import {
   createEarnSwapRecovery,
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
+import { readEarnSwapAccountAddress } from './earnSwapAccountAddress';
 
 import type {
   IEarnRouterPayToken,
   IEarnRouterSwapState,
 } from './earnRouter.utils';
+import type { IPickedPayOwner } from './EarnRouterPayWith';
 import type {
   IEarnSwapAccount,
   IEarnSwapPrepared,
@@ -210,8 +213,11 @@ type IPendleRowLabel = { title: string; tooltip?: IEarnTooltip };
 
 // The labels of Pendle's result and rows as last answered, holding their
 // places before the next answer
-let lastPendleSwapLabels:
-  | { outcome?: IPendleRowLabel; rows: IPendleRowLabel[] }
+let cachedPendleSwapLabels:
+  | {
+      key: string;
+      labels: { outcome?: IPendleRowLabel; rows: IPendleRowLabel[] };
+    }
   | undefined;
 
 // The provider form's rows for what reaches the provider, asked the way that
@@ -222,17 +228,26 @@ function useDepositSummary({
   request,
   amount,
   isDisabled,
+  scopeKey,
+  isOwnerCurrent,
+  allowSharedCache,
 }: {
   networkId: string;
   request?: IEarnRouterSummaryRequest;
   amount: string;
   isDisabled?: boolean;
+  scopeKey: string;
+  isOwnerCurrent: () => boolean;
+  allowSharedCache: boolean;
 }) {
   // The rows for an empty amount, as the provider's own form last read them,
   // so they are in place from the first frame
-  const [summary, setSummary] = useState<IDepositSummary>(() => {
-    if (request?.kind !== 'staking' || isDisabled) {
-      return NO_SUMMARY;
+  const [summaryRecord, setSummaryRecord] = useState<{
+    scopeKey: string;
+    value: IDepositSummary;
+  }>(() => {
+    if (request?.kind !== 'staking' || isDisabled || !allowSharedCache) {
+      return { scopeKey, value: NO_SUMMARY };
     }
     const staking = readFirstFrame<IStakeTransactionConfirmation>(
       buildEmptyAmountFirstFrameKey({
@@ -243,10 +258,26 @@ function useDepositSummary({
       }),
       { orOlder: true },
     );
-    return staking
+    const value = staking
       ? { staking, stakingAmount: '0', lendingLoading: false }
       : NO_SUMMARY;
+    return { scopeKey, value };
   });
+  const summary =
+    summaryRecord.scopeKey === scopeKey ? summaryRecord.value : NO_SUMMARY;
+  const setSummary = useCallback(
+    (update: SetStateAction<IDepositSummary>) => {
+      setSummaryRecord((prev) => ({
+        scopeKey,
+        value:
+          typeof update === 'function'
+            ? update(prev.scopeKey === scopeKey ? prev.value : NO_SUMMARY)
+            : update,
+      }));
+    },
+    [scopeKey],
+  );
+  const summaryScope = useCommittedEarnScopeGuard(scopeKey);
   const summaryRef = useRef(summary);
   summaryRef.current = summary;
   // The answers on screen as the estimate moved off their amounts (a digit
@@ -256,14 +287,14 @@ function useDepositSummary({
   const leftSummariesRef = useRef(
     new Map<string, { summary: IDepositSummary; at: number }>(),
   );
-  const requestKey = JSON.stringify(request ?? null);
+  const requestKey = JSON.stringify([scopeKey, request ?? null]);
   const lastRequestKeyRef = useRef(requestKey);
   if (lastRequestKeyRef.current !== requestKey) {
     lastRequestKeyRef.current = requestKey;
     leftSummariesRef.current.clear();
   }
   useDeepCompareEffect(() => {
-    if (!request || isDisabled) {
+    if (!request || isDisabled || !isOwnerCurrent()) {
       setSummary(NO_SUMMARY);
       return;
     }
@@ -315,6 +346,8 @@ function useDepositSummary({
       setSummary((prev) => ({ ...prev, lendingLoading: true }));
     }
     let isCurrent = true;
+    const scopeIsCurrent = summaryScope.capture();
+    const canPublish = () => isCurrent && scopeIsCurrent() && isOwnerCurrent();
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -331,7 +364,7 @@ function useDepositSummary({
                   amount: requestAmount,
                 },
               );
-            if (requestAmount === '0') {
+            if (requestAmount === '0' && allowSharedCache && canPublish()) {
               keepFirstFrame(
                 buildSupplyEmptyFirstFrameKey({
                   accountId: request.accountId,
@@ -343,7 +376,7 @@ function useDepositSummary({
                 lending,
               );
             }
-            if (isCurrent) {
+            if (canPublish()) {
               setSummary({
                 lending,
                 lendingAmount: requestAmount,
@@ -366,7 +399,7 @@ function useDepositSummary({
               slippage:
                 request.kind === 'pendle' ? request.slippage : undefined,
             });
-          if (requestAmount === '0') {
+          if (requestAmount === '0' && allowSharedCache && canPublish()) {
             keepFirstFrame(
               buildEmptyAmountFirstFrameKey({
                 networkId,
@@ -377,7 +410,7 @@ function useDepositSummary({
               staking,
             );
           }
-          if (isCurrent) {
+          if (canPublish()) {
             setSummary({
               staking,
               stakingAmount: requestAmount,
@@ -388,7 +421,7 @@ function useDepositSummary({
           // Dashes rather than another amount's figures, as the provider's
           // own form shows: a vault's rows keep the labels they had, the
           // market's and Pendle's keep theirs on their own
-          if (isCurrent) {
+          if (canPublish()) {
             setSummary((prev) => ({
               ...prev,
               staking: request.kind === 'pendle' ? undefined : prev.staking,
@@ -407,7 +440,17 @@ function useDepositSummary({
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [networkId, request, amount, isDisabled]);
+  }, [
+    networkId,
+    request,
+    amount,
+    isDisabled,
+    scopeKey,
+    isOwnerCurrent,
+    allowSharedCache,
+    summaryScope,
+    setSummary,
+  ]);
   // An answer moved off, taken back from the frame its estimate is in again
   if (request && !isDisabled && new BigNumber(amount).gt(0)) {
     const answeredAmount =
@@ -426,7 +469,12 @@ function useDepositSummary({
   // Before its own answer, the rows for an empty amount as the provider's
   // own form last read them: the request can come a moment after the form,
   // and a form built again for another Pay with token keeps its rows
-  if (request && !isDisabled && !new BigNumber(amount).gt(0)) {
+  if (
+    allowSharedCache &&
+    request &&
+    !isDisabled &&
+    !new BigNumber(amount).gt(0)
+  ) {
     if (request.kind === 'lending' && !summary.lending) {
       const lending = readFirstFrame<IBorrowTransactionConfirmation>(
         buildSupplyEmptyFirstFrameKey({
@@ -467,6 +515,7 @@ const getProgressStep = (flow: IEarnRouterSwapState) =>
     : EStakeProgressStep.approve;
 
 type IQuoteState = {
+  scope?: string;
   amount: string;
   quote?: IFetchQuoteResult;
   isLoading: boolean;
@@ -528,9 +577,13 @@ export function EarnRouterSwapDepositForm({
   amountBoxTestID,
   onRefreshBalance,
   revealsDepositLine,
+  externalOwner,
+  requiresExternalOwner,
 }: {
   // The deposit's account and network: where the swap's tokens land
   accountId: string;
+  externalOwner?: IPickedPayOwner;
+  requiresExternalOwner?: boolean;
   networkId: string;
   // Where Pay with's token is, when that is another network: the swap is a
   // bridge from there (11-05). Unset, the deposit's own
@@ -604,6 +657,22 @@ export function EarnRouterSwapDepositForm({
   const fromNetworkId = payNetworkId || networkId;
   const fromAccountId = payAccountId || accountId;
   const isBridge = fromNetworkId !== networkId;
+  const ownerReady =
+    !requiresExternalOwner || Boolean(externalOwner?.isCurrent());
+  const ownerScope = requiresExternalOwner
+    ? JSON.stringify([externalOwner?.token, externalOwner?.revision])
+    : 'legacy';
+  const fromAddressKey = JSON.stringify([
+    ownerScope,
+    fromAccountId,
+    fromNetworkId,
+  ]);
+  const toAddressKey = JSON.stringify([
+    ownerScope,
+    accountId,
+    networkId,
+    isBridge,
+  ]);
   const { result: network } = usePromiseResult(
     () =>
       backgroundApiProxy.serviceNetwork.getNetwork({
@@ -611,16 +680,27 @@ export function EarnRouterSwapDepositForm({
       }),
     [fromNetworkId],
   );
-  const { result: address } = usePromiseResult(
-    async () =>
-      fromAccountId
-        ? backgroundApiProxy.serviceAccount.getAccountAddressForApi({
-            accountId: fromAccountId,
-            networkId: fromNetworkId,
-          })
-        : undefined,
-    [fromAccountId, fromNetworkId],
-  );
+  const { result: fromAddressResult } = usePromiseResult(async () => {
+    if (!fromAccountId || !ownerReady) return undefined;
+    const resolvedAddress = await readEarnSwapAccountAddress({
+      accountId: fromAccountId,
+      networkId: fromNetworkId,
+      requiresExternalOwner,
+      owner: externalOwner,
+    });
+    return { key: fromAddressKey, address: resolvedAddress };
+  }, [
+    fromAccountId,
+    fromNetworkId,
+    fromAddressKey,
+    ownerReady,
+    requiresExternalOwner,
+    externalOwner,
+  ]);
+  const address =
+    ownerReady && fromAddressResult?.key === fromAddressKey
+      ? fromAddressResult.address
+      : undefined;
   const account = useMemo<IEarnSwapAccount | undefined>(
     () =>
       fromAccountId && address
@@ -629,16 +709,28 @@ export function EarnRouterSwapDepositForm({
     [address, fromAccountId, fromNetworkId],
   );
   // Where a bridge's tokens land: the deposit's account there
-  const { result: toAddress } = usePromiseResult(
-    async () =>
-      isBridge && accountId
-        ? backgroundApiProxy.serviceAccount.getAccountAddressForApi({
-            accountId,
-            networkId,
-          })
-        : undefined,
-    [accountId, isBridge, networkId],
-  );
+  const { result: toAddressResult } = usePromiseResult(async () => {
+    if (!isBridge || !accountId || !ownerReady) return undefined;
+    const resolvedAddress = await readEarnSwapAccountAddress({
+      accountId,
+      networkId,
+      requiresExternalOwner,
+      owner: externalOwner,
+    });
+    return { key: toAddressKey, address: resolvedAddress };
+  }, [
+    accountId,
+    isBridge,
+    networkId,
+    toAddressKey,
+    ownerReady,
+    requiresExternalOwner,
+    externalOwner,
+  ]);
+  const toAddress =
+    ownerReady && toAddressResult?.key === toAddressKey
+      ? toAddressResult.address
+      : undefined;
   const toAccount = useMemo<IEarnSwapAccount | undefined>(
     () =>
       isBridge && accountId && toAddress
@@ -649,15 +741,32 @@ export function EarnRouterSwapDepositForm({
   // The account the deposit token's balance is read on
   const landingAccount = isBridge ? toAccount : account;
   // What the network's coin keeps back for fees, as the Swap page's Max does
-  const { result: nativeConfig } = usePromiseResult(
+  const { result: nativeConfigResult } = usePromiseResult(
     async () =>
       payToken.token.isNative
-        ? backgroundApiProxy.serviceSwap.fetchSwapNativeTokenConfig({
+        ? {
             networkId: fromNetworkId,
-          })
+            config:
+              await backgroundApiProxy.serviceSwap.fetchSwapNativeTokenConfig({
+                networkId: fromNetworkId,
+                throwOnError: true,
+              }),
+          }
         : undefined,
     [fromNetworkId, payToken.token.isNative],
   );
+  const nativeConfig =
+    nativeConfigResult?.networkId === fromNetworkId &&
+    nativeConfigResult.config.networkId === fromNetworkId
+      ? nativeConfigResult.config
+      : undefined;
+  const canUseMax =
+    !payToken.token.isNative ||
+    Boolean(
+      nativeConfig &&
+      Number.isFinite(nativeConfig.reserveGas) &&
+      nativeConfig.reserveGas >= 0,
+    );
   const [typedAmount, setAmount] = useState(initialAmount ?? '');
   // "1." and "1.0" on the way to "1.05" are the amount 1: quoted, checked
   // and swapped as 1, while the box keeps what was typed
@@ -758,7 +867,9 @@ export function EarnRouterSwapDepositForm({
     toToken.contractAddress,
     toToken.networkId,
   ]);
-  const fundingScope = useCommittedEarnScopeGuard(fundingKey);
+  const fundingScope = useCommittedEarnScopeGuard(
+    JSON.stringify([fundingKey, ownerScope]),
+  );
   const retainedFunding = useEarnFunding(fundingKey);
   // Swap carries no rebasing token's scaled balance
   const isSwappable = !tokenRebaseUtils.isScalingBalanceMultiplier(
@@ -786,9 +897,9 @@ export function EarnRouterSwapDepositForm({
   // More than the balance is quoted too, as the Swap page and the Pendle
   // form do: the line says what it would bring, the alert why it can't, and
   // a dash keeps meaning no route
-  const [quoteState, setQuoteState] = useState<IQuoteState>(NO_QUOTE);
-  const quoteStateRef = useRef(quoteState);
-  quoteStateRef.current = quoteState;
+  const [rawQuoteState, setQuoteState] = useState<IQuoteState>(NO_QUOTE);
+  const quoteStateRef = useRef(rawQuoteState);
+  quoteStateRef.current = rawQuoteState;
   // The quotes on screen as the box moved off their amounts (emptied, or a
   // digit deleted), each kept a moment: the same amount typed again takes
   // its quote back as it was, so every figure returns at once, also through
@@ -797,7 +908,11 @@ export function EarnRouterSwapDepositForm({
   const leftQuotesRef = useRef(
     new Map<string, { quote: IFetchQuoteResult; at: number }>(),
   );
-  const canQuote = hasAmount && isSwappable;
+  const canQuote =
+    hasAmount &&
+    isSwappable &&
+    ownerReady &&
+    (!requiresExternalOwner || Boolean(account && landingAccount));
   // Asked for the tokens and the amount, not for the token objects: a
   // refresh of the market's data (a new price) builds them again but asks
   // nothing new, so the figures don't dim on their own (the press asks for
@@ -814,6 +929,19 @@ export function EarnRouterSwapDepositForm({
       ].join(':'),
     )
     .join('>');
+  const quoteScope = JSON.stringify([
+    ownerScope,
+    account,
+    toAccount,
+    quoteTokensKey,
+  ]);
+  const quoteScopeGuard = useCommittedEarnScopeGuard(quoteScope);
+  const quoteState =
+    rawQuoteState.scope === quoteScope && ownerReady ? rawQuoteState : NO_QUOTE;
+  const quoteCacheKey = useCallback(
+    (quoteAmount: string) => JSON.stringify([quoteScope, quoteAmount]),
+    [quoteScope],
+  );
   useEffect(() => {
     // While the swap runs the estimate stays as it went to the wallet
     if (!isIdle) {
@@ -827,23 +955,45 @@ export function EarnRouterSwapDepositForm({
       }
     });
     const shown = quoteStateRef.current;
-    if (shown.quote && shown.amount && shown.amount !== amount) {
-      leftQuotes.set(shown.amount, { quote: shown.quote, at: now });
+    if (
+      shown.scope === quoteScope &&
+      shown.quote &&
+      shown.amount &&
+      shown.amount !== amount
+    ) {
+      leftQuotes.set(quoteCacheKey(shown.amount), {
+        quote: shown.quote,
+        at: now,
+      });
     }
     if (!canQuote) {
       setQuoteState(NO_QUOTE);
       return;
     }
-    const left = leftQuotes.get(amount);
+    const left = leftQuotes.get(quoteCacheKey(amount));
     if (left) {
-      leftQuotes.delete(amount);
-      setQuoteState({ amount, quote: left.quote, isLoading: false });
+      leftQuotes.delete(quoteCacheKey(amount));
+      setQuoteState({
+        scope: quoteScope,
+        amount,
+        quote: left.quote,
+        isLoading: false,
+      });
       return;
     }
     const controller = new AbortController();
+    const scopeIsCurrent = quoteScopeGuard.capture();
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      scopeIsCurrent() &&
+      (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
     setQuoteState((prev) => ({
+      scope: quoteScope,
       amount,
-      quote: prev.amount === amount ? prev.quote : undefined,
+      quote:
+        prev.scope === quoteScope && prev.amount === amount
+          ? prev.quote
+          : undefined,
       isLoading: true,
     }));
     const timer = setTimeout(() => {
@@ -853,15 +1003,36 @@ export function EarnRouterSwapDepositForm({
         account,
         toAccount,
         signal: controller.signal,
-        onBest: (quote) => setQuoteState({ amount, quote, isLoading: true }),
-      })
-        .then((quote) => setQuoteState({ amount, quote, isLoading: false }))
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
+        distinguishQuoteErrors: platformEnv.isDesktop,
+        onBest: (quote) => {
+          if (isCurrent())
             setQuoteState({
+              scope: quoteScope,
+              amount,
+              quote,
+              isLoading: true,
+            });
+        },
+      })
+        .then((quote) => {
+          if (isCurrent())
+            setQuoteState({
+              scope: quoteScope,
+              amount,
+              quote,
+              isLoading: false,
+            });
+        })
+        .catch((error: unknown) => {
+          if (isCurrent()) {
+            let reason: IEarnSwapReason = 'noRoute';
+            if (error instanceof EarnSwapError) reason = error.reason;
+            else if (platformEnv.isDesktop) reason = 'unknown';
+            setQuoteState({
+              scope: quoteScope,
               amount,
               isLoading: false,
-              reason: error instanceof EarnSwapError ? error.reason : 'noRoute',
+              reason,
             });
           }
         });
@@ -870,9 +1041,22 @@ export function EarnRouterSwapDepositForm({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [account, amount, canQuote, isIdle, quoteTokensKey, toAccount]);
+  }, [
+    account,
+    amount,
+    canQuote,
+    externalOwner,
+    isIdle,
+    quoteScope,
+    quoteCacheKey,
+    quoteScopeGuard,
+    requiresExternalOwner,
+    toAccount,
+  ]);
   // A quote moved off, taken back from the frame its amount is typed again
-  const leftQuote = leftQuotesRef.current.get(amount);
+  const leftQuote = ownerReady
+    ? leftQuotesRef.current.get(quoteCacheKey(amount))
+    : undefined;
   const takenBackQuote =
     hasAmount && leftQuote && Date.now() - leftQuote.at <= TAKE_BACK_MS
       ? leftQuote.quote
@@ -911,6 +1095,8 @@ export function EarnRouterSwapDepositForm({
   const shownLendingAmountRef = useRef<string | undefined>(undefined);
   // The provider's answer whose figures are on screen
   const shownSummaryRef = useRef<IDepositSummary | undefined>(undefined);
+  const summarySettledRef = useRef(false);
+  const lendingShowedDashesRef = useRef(false);
   // Emptied: what was on screen stays a moment (the figures dimmed, or the
   // placeholders of an estimate on its way), so a digit deleted and typed
   // again is a change rather than a blink or a restart; left empty, dashes
@@ -919,6 +1105,26 @@ export function EarnRouterSwapDepositForm({
   const wasAmountRef = useRef(hasAmount);
   const wasNoRouteRef = useRef(false);
   const isEmptiedRef = useRef(false);
+  const displayedScopeRef = useRef(quoteScope);
+  if (displayedScopeRef.current !== quoteScope) {
+    displayedScopeRef.current = quoteScope;
+    lastDepositRef.current = '';
+    lineShownDepositRef.current = '';
+    wasAmountRef.current = hasAmount;
+    wasNoRouteRef.current = false;
+    isEmptiedRef.current = false;
+  }
+  const summaryScopeKey = JSON.stringify([quoteScope, summaryRequest ?? null]);
+  const displayedSummaryScopeRef = useRef(summaryScopeKey);
+  if (displayedSummaryScopeRef.current !== summaryScopeKey) {
+    displayedSummaryScopeRef.current = summaryScopeKey;
+    lineShownSummaryAmountRef.current = undefined;
+    shownSummaryAmountRef.current = undefined;
+    shownLendingAmountRef.current = undefined;
+    shownSummaryRef.current = undefined;
+    summarySettledRef.current = false;
+    lendingShowedDashesRef.current = false;
+  }
   if (wasAmountRef.current !== hasAmount) {
     wasAmountRef.current = hasAmount;
     isEmptiedRef.current = !hasAmount && !wasNoRouteRef.current;
@@ -965,11 +1171,18 @@ export function EarnRouterSwapDepositForm({
   const payFiat = hasAmount
     ? toFiat(amountValue.times(payToken.priceUsd).toFixed())
     : '';
+  const isQuoteOwnerCurrent = useCallback(
+    () => !requiresExternalOwner || Boolean(externalOwner?.isCurrent()),
+    [externalOwner, requiresExternalOwner],
+  );
   const answeredSummary = useDepositSummary({
     networkId,
     request: summaryRequest,
     amount: shownDeposit,
     isDisabled,
+    scopeKey: summaryScopeKey,
+    isOwnerCurrent: isQuoteOwnerCurrent,
+    allowSharedCache: !requiresExternalOwner,
   });
   // A lending market's name, for the line that says the supply backs its
   // loans
@@ -1080,7 +1293,10 @@ export function EarnRouterSwapDepositForm({
     }
     const run = new AbortController();
     runRef.current = run;
-    const isCurrent = fundingScope.capture();
+    const fundingIsCurrent = fundingScope.capture();
+    const isCurrent = () =>
+      fundingIsCurrent() &&
+      (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
     let existing: Awaited<ReturnType<typeof refreshEarnFunding>>;
     try {
       existing = await refreshEarnFunding(fundingKey);
@@ -1167,7 +1383,12 @@ export function EarnRouterSwapDepositForm({
         signal,
       });
       assertCurrent();
-      setQuoteState({ amount, quote: freshQuote, isLoading: false });
+      setQuoteState({
+        scope: quoteScope,
+        amount,
+        quote: freshQuote,
+        isLoading: false,
+      });
       const mayProceed =
         !beforeSwap ||
         (await beforeSwap(
@@ -1318,9 +1539,12 @@ export function EarnRouterSwapDepositForm({
     fromToken,
     fundingKey,
     fundingScope,
+    externalOwner,
+    requiresExternalOwner,
     intl,
     landingAccount,
     recordSwap,
+    quoteScope,
     toAccount,
     toToken,
   ]);
@@ -1417,6 +1641,7 @@ export function EarnRouterSwapDepositForm({
 
   const handleSelectPercentage = useCallback(
     (percent: number) => {
+      if (percent >= 100 && !canUseMax) return;
       const max = getEarnSwapPayMax({
         balance: payToken.amount,
         isNative: payToken.token.isNative,
@@ -1434,6 +1659,7 @@ export function EarnRouterSwapDepositForm({
       );
     },
     [
+      canUseMax,
       nativeConfig?.reserveGas,
       payToken.amount,
       payToken.token.decimals,
@@ -1441,6 +1667,7 @@ export function EarnRouterSwapDepositForm({
     ],
   );
   const handleMax = useCallback(() => {
+    if (!canUseMax) return;
     setAmount(
       new BigNumber(
         getEarnSwapPayMax({
@@ -1457,6 +1684,7 @@ export function EarnRouterSwapDepositForm({
         .toFixed(),
     );
   }, [
+    canUseMax,
     nativeConfig?.reserveGas,
     payToken.amount,
     payToken.token.decimals,
@@ -1568,7 +1796,6 @@ export function EarnRouterSwapDepositForm({
   // figures or without): through an emptied box's moment they stay as they
   // were, the figures dimmed and the dashes dashes, nothing being on its way.
   // Rows still waiting for their answer keep their placeholders
-  const summarySettledRef = useRef(false);
   const isHoldingSettledSummary = isEmptySettling && summarySettledRef.current;
   const isSummaryLoading =
     isQuoting ||
@@ -1610,6 +1837,21 @@ export function EarnRouterSwapDepositForm({
     isPendleLikeLayout: isPendle,
     placeholder: isSummaryPlaceholder,
   });
+  const pendleLabelsKey =
+    summaryRequest?.kind === 'pendle'
+      ? JSON.stringify([
+          networkId,
+          summaryRequest.provider,
+          summaryRequest.symbol,
+          summaryRequest.vault,
+          summaryRequest.inputTokenAddress,
+          summaryRequest.outputTokenAddress,
+        ])
+      : undefined;
+  let lastPendleSwapLabels =
+    cachedPendleSwapLabels && cachedPendleSwapLabels.key === pendleLabelsKey
+      ? cachedPendleSwapLabels.labels
+      : undefined;
   if (pendleQuote) {
     const { outcomeRow, detailRows } = pendleRewardRows;
     lastPendleSwapLabels = {
@@ -1626,6 +1868,11 @@ export function EarnRouterSwapDepositForm({
         ).map((row) => ({ title: row.title.text, tooltip: row.tooltip })),
       ],
     };
+    if (pendleLabelsKey)
+      cachedPendleSwapLabels = {
+        key: pendleLabelsKey,
+        labels: lastPendleSwapLabels,
+      };
   }
   // From the swap's new estimate until the market's answer for it
   const isLendingLoading =
@@ -1633,7 +1880,6 @@ export function EarnRouterSwapDepositForm({
     (Boolean(shownDeposit) && depositSummary.lendingAmount !== shownDeposit);
   // The market's answer for this estimate failed: through an emptied box's
   // moment its dashes stay, and the figures there dim
-  const lendingShowedDashesRef = useRef(false);
   if (hasAmount) {
     lendingShowedDashesRef.current =
       !isQuoting &&
@@ -1658,15 +1904,19 @@ export function EarnRouterSwapDepositForm({
         // Until the market's first answer here (it comes after the swap's
         // estimate): its rows for an empty amount, as last read, so the
         // rows are in place from the first frame
-        rowsStandIn={readFirstFrame<IBorrowTransactionConfirmation>(
-          buildSupplyEmptyFirstFrameKey({
-            accountId: summaryRequest.accountId,
-            networkId,
-            provider: summaryRequest.provider,
-            marketAddress: summaryRequest.marketAddress,
-            reserveAddress: summaryRequest.reserveAddress,
-          }),
-        )}
+        rowsStandIn={
+          !requiresExternalOwner
+            ? readFirstFrame<IBorrowTransactionConfirmation>(
+                buildSupplyEmptyFirstFrameKey({
+                  accountId: summaryRequest.accountId,
+                  networkId,
+                  provider: summaryRequest.provider,
+                  marketAddress: summaryRequest.marketAddress,
+                  reserveAddress: summaryRequest.reserveAddress,
+                }),
+              )
+            : undefined
+        }
         transactionConfirmationLoading={isLendingLoading}
         // The amount supplied comes with the swap's estimate: until then
         // the figures wait (dimmed, or placeholders), as the line does
@@ -1846,8 +2096,20 @@ export function EarnRouterSwapDepositForm({
   // and opening it again) and closes once a quote comes; emptied, it stays
   // its moment as figures do (keys while the box has no amount keep it)
   const routeAlertShownRef = useRef(false);
+  const routeAlertMessageRef = useRef(
+    ETranslations.swap_page_alert_no_provider_supports_trade,
+  );
   const isRouteAlertEmptiedRef = useRef(false);
   const routeAlertHadAmountRef = useRef(hasAmount);
+  const routeAlertScopeRef = useRef(quoteScope);
+  if (routeAlertScopeRef.current !== quoteScope) {
+    routeAlertScopeRef.current = quoteScope;
+    routeAlertShownRef.current = false;
+    routeAlertMessageRef.current =
+      ETranslations.swap_page_alert_no_provider_supports_trade;
+    isRouteAlertEmptiedRef.current = false;
+    routeAlertHadAmountRef.current = hasAmount;
+  }
   if (routeAlertHadAmountRef.current !== hasAmount) {
     routeAlertHadAmountRef.current = hasAmount;
     isRouteAlertEmptiedRef.current = !hasAmount && routeAlertShownRef.current;
@@ -1876,6 +2138,12 @@ export function EarnRouterSwapDepositForm({
       (hasAmount && !isSwappable) ||
       (routeAlertShownRef.current &&
         (isNextQuoteComing || isRouteAlertEmptiedRef.current)));
+  if (hasNoRoute || (hasAmount && !isSwappable)) {
+    routeAlertMessageRef.current =
+      platformEnv.isDesktop && quoteState.reason === 'unknown'
+        ? ETranslations.global_an_error_occurred
+        : ETranslations.swap_page_alert_no_provider_supports_trade;
+  }
   routeAlertShownRef.current = showsRouteAlert;
   // There as the form mounts, it shows at once (decided once: the height
   // transition lays its content out by it)
@@ -1885,7 +2153,7 @@ export function EarnRouterSwapDepositForm({
       icon="InfoCircleOutline"
       type="warning"
       title={intl.formatMessage({
-        id: ETranslations.swap_page_alert_no_provider_supports_trade,
+        id: routeAlertMessageRef.current,
       })}
     />
   );
@@ -1996,7 +2264,7 @@ export function EarnRouterSwapDepositForm({
           }}
           balanceProps={{
             value: payToken.amount,
-            onPress: isLocked ? undefined : handleMax,
+            onPress: isLocked || !canUseMax ? undefined : handleMax,
           }}
           inputProps={{ placeholder: '0', autoFocus: !isLocked }}
           valueProps={{
@@ -2004,7 +2272,7 @@ export function EarnRouterSwapDepositForm({
             // "$0.00" before an amount, as on the Swap page
             currency: currencyInfo.symbol,
           }}
-          enableMaxAmount
+          enableMaxAmount={canUseMax}
           onSelectPercentageStage={handleSelectPercentage}
           bottomContent={amountBoxBottom}
           boxTestID={amountBoxTestID}

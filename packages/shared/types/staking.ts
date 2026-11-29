@@ -669,6 +669,7 @@ export interface IEarnTokenInfo {
   indexedAccountId?: string;
   nativeToken?: IFetchTokenDetailItem;
   balanceParsed: string;
+  balanceVerified?: boolean;
   token: IEarnToken;
   price: string;
 }
@@ -2746,7 +2747,8 @@ export interface IBorrowMarketItem {
   name: string;
   logoURI: string;
   marketAddress: string;
-  network: IBorrowNetwork;
+  network: Pick<IBorrowNetwork, 'networkId' | 'name' | 'logoURI'> &
+    Record<string, unknown>;
 }
 
 export interface IBorrowReserveRequestParams {

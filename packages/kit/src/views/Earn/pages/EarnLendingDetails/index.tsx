@@ -53,10 +53,7 @@ import { ApyDetailPopoverContent } from '../../../Borrow/components/BorrowTableL
 import { useBorrowMarkets } from '../../../Borrow/hooks/useBorrowMarkets';
 import { PlatformBonusSection } from '../../../Borrow/pages/ReserveDetails/components/PlatformBonusSection';
 import { RiskSection } from '../../../Borrow/pages/ReserveDetails/components/RiskSection';
-import {
-  useBorrowApyHistory,
-  useBorrowBadges,
-} from '../../../Borrow/pages/ReserveDetails/hooks/useBorrowChartData';
+import { useBorrowBadges } from '../../../Borrow/pages/ReserveDetails/hooks/useBorrowChartData';
 import { useBorrowReserveDetailData } from '../../../Borrow/pages/ReserveDetails/hooks/useBorrowReserveDetailData';
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import {
@@ -87,11 +84,11 @@ import {
   useEarnWindowReturn,
   useEarnWindowScope,
 } from '../../earnWindowReturn';
-import { ApyChart } from '../EarnProtocolDetails/components/ApyChart';
 import { DesktopInvestmentSection } from '../EarnProtocolDetails/components/DesktopInvestmentSection';
 import { NarrowInvestmentSection } from '../EarnProtocolDetails/components/NarrowInvestmentSection';
 import { StickyFormColumn } from '../EarnProtocolDetails/components/StickyFormColumn';
 
+import { LendingChart } from './LendingChart';
 import { buildLendingHeadlineApyParts } from './lendingHeadlineApy.utils';
 import { useLendingSupplyHolding } from './useLendingSupplyHolding';
 
@@ -104,9 +101,6 @@ import type { IEarnPositionView } from '../EarnPositions/mobile/earnPositionMode
 // so the reserve's borrow side isn't here
 
 type IRouteParams = ITabEarnParamList[ETabEarnRoutes.EarnLendingDetails];
-
-// The supply rate's history, as far back as a vault page's chart reaches
-const CHART_PERIOD = 'year';
 
 function ManagersRow({
   managers,
@@ -257,48 +251,6 @@ function LendingHeader({
           />
         </XStack>
       </XStack>
-    </YStack>
-  );
-}
-
-// The supply rate drawn as a vault page draws its rate
-function LendingChart({
-  networkId,
-  provider,
-  marketAddress,
-  reserveAddress,
-}: {
-  networkId: string;
-  provider: string;
-  marketAddress: string;
-  reserveAddress: string;
-}) {
-  const intl = useIntl();
-  const { gtMd } = useMedia();
-  const { history, isLoading } = useBorrowApyHistory({
-    networkId,
-    provider,
-    marketAddress,
-    reserveAddress,
-    action: 'supply',
-    timePeriod: CHART_PERIOD,
-  });
-
-  // Nothing to draw once the answer is in and empty: no axis, no frame
-  if (!isLoading && !history.length) {
-    return null;
-  }
-
-  return (
-    // Wide, the chart keeps the room the High and Low figures had above it,
-    // as on a vault's page (demo 10-29)
-    <YStack gap="$3" pt={gtMd ? '$6' : undefined}>
-      <ApyChart
-        apyHistory={isLoading ? undefined : history}
-        primaryApyLabel={intl.formatMessage({
-          id: ETranslations.defi_supply_apy,
-        })}
-      />
     </YStack>
   );
 }
@@ -600,6 +552,7 @@ function LendingDetailsPartComponent({
               provider={provider}
               marketAddress={marketAddress}
               reserveAddress={reserveAddress}
+              desktopEarnLayout={Boolean(platformEnv.isDesktop && gtMd)}
             />
           </YStack>
         ) : null}
@@ -616,11 +569,13 @@ function LendingFAQSection({
   provider,
   marketAddress,
   reserveAddress,
+  desktopEarnLayout,
 }: {
   networkId: string;
   provider: string;
   marketAddress: string;
   reserveAddress: string;
+  desktopEarnLayout?: boolean;
 }) {
   const intl = useIntl();
   const { result: faqData } = usePromiseResult(
@@ -650,7 +605,7 @@ function LendingFAQSection({
         : undefined,
     [faqData?.list, intl],
   );
-  return <FAQSection faqs={faqs} />;
+  return <FAQSection faqs={faqs} desktopEarnLayout={desktopEarnLayout} />;
 }
 
 // A supplied balance the reserve shows as text ("2.903633 USDC")

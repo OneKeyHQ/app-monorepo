@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnRewardsPortfolioResponse,
   IEarnRewardsPortfolioStage,
@@ -32,6 +33,7 @@ type IRewardsRead = {
   generation: number;
   readSequence?: number;
   response?: IEarnRewardsPortfolioResponse;
+  failed?: boolean;
 };
 
 const EMPTY_PAGES: IEarnRewardsPortfolioResponse[] = [];
@@ -115,13 +117,12 @@ export function useRewardsPortfolio({
         }
         return read;
       } catch {
-        // A failed read of the scope in hand keeps what it showed; a failed
-        // read of a new scope shows that scope empty rather than the
-        // previous scope's rewards, or a spinner for good.
+        // Preserve this scope's last page on failure and mark it incomplete;
+        // never substitute a previous account or filter's rewards.
         const last = lastReadRef.current;
         return last?.scopeKey === scopeKey && last.generation === generation
-          ? last
-          : { scopeKey, generation };
+          ? { ...last, failed: true }
+          : { scopeKey, generation, failed: true };
       }
     },
     [
@@ -137,6 +138,7 @@ export function useRewardsPortfolio({
     {
       watchLoading: true,
       revalidateOnFocus: true,
+      resumeOnEffectReconnect: platformEnv.isDesktop,
     },
   );
 
@@ -236,6 +238,8 @@ export function useRewardsPortfolio({
   return {
     rewards,
     isLoading: Boolean(isLoading) || isScopeStale,
+    isWaitingForFirstRead: Boolean(isActive && hasAccount && !read),
+    hasError: Boolean(read?.failed),
     isLoadingMore: Boolean(baseKey && loadingMoreKey === baseKey),
     hasMore: Boolean(rewards?.cursor),
     loadMore,

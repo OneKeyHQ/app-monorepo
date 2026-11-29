@@ -5,16 +5,19 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/core';
+import { useNavigation } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
   ActionList,
   Alert,
+  Button,
   Divider,
   Empty,
   Icon,
@@ -79,6 +82,7 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import {
   buildPayWithPickerHeldDeFiKey,
@@ -92,12 +96,19 @@ import {
   readPayWithPickerHeldDeFiTokens,
   readPayWithPickerNetwork,
   readPayWithPickerTokens,
+  readVerifiedPayWithPickerAccountAddress,
 } from '../EarnRouter/earnPayWithPickerData';
 import {
+  getPayTokenAddressesForNetwork,
+  isPayWithTokenSelected,
   listWithPayTokens,
   matchesPayTokenKeyword,
+  normalizeEarnPayTokenAddress,
 } from '../EarnRouter/earnRouter.utils';
-import { EARN_PAY_WITH_PICKER_SIZE } from '../EarnRouter/earnRouterModalSize';
+import {
+  EARN_PAY_WITH_PICKER_ACROSS_WIDTH,
+  EARN_PAY_WITH_PICKER_SIZE,
+} from '../EarnRouter/earnRouterModalSize';
 import { PAY_WITH_TRIGGER_TEST_ID } from '../EarnRouter/EarnRouterPayWith';
 
 import type { FlatList } from 'react-native';
@@ -125,8 +136,8 @@ const NO_TOKENS: IEarnPayWithToken[] = [];
 const NO_NETWORK_IDS: string[] = [];
 const NO_ASSET_NETWORKS: [] = [];
 const noop = () => {};
-// Across networks: Swap's picker's width, for its network column
-const EARN_PAY_WITH_PICKER_ACROSS_WIDTH = 880;
+const subscribeNoOwner = () => () => undefined;
+const isNoOwnerCurrent = () => true;
 // The phone's row of network icons before the one that opens them all
 const PHONE_VISIBLE_NETWORKS = 5;
 
@@ -204,6 +215,7 @@ function EarnPayWithTokenSelectPage() {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const screenNavigation = useNavigation();
   const route = useAppRoute<
     IModalStakingParamList,
     EModalStakingRoutes.EarnPayWithTokenSelect
@@ -219,8 +231,38 @@ function EarnPayWithTokenSelectPage() {
     heldTokens,
     accountIdByNetwork,
     preservePayWithAccount = false,
+    externalOwner,
     onSelect,
   } = route.params;
+  const isCapturedOwnerCurrent = useSyncExternalStore(
+    externalOwner?.subscribe ?? subscribeNoOwner,
+    externalOwner?.isCurrent ?? isNoOwnerCurrent,
+    externalOwner?.isCurrent ?? isNoOwnerCurrent,
+  );
+  const ownerPickerMounted = useRef(false);
+  const ownerSelectionRevision = useRef(0);
+  const ownerSelectionPending = useRef(false);
+  const ownerCommitPending = useRef(false);
+  const ownerRiskTransition = useRef(false);
+  useEffect(() => {
+    ownerPickerMounted.current = true;
+    const unsubscribe = screenNavigation.addListener('blur', () => {
+      if (ownerRiskTransition.current) {
+        ownerRiskTransition.current = false;
+      } else {
+        ownerSelectionRevision.current += 1;
+        ownerSelectionPending.current = false;
+      }
+    });
+    return () => {
+      ownerPickerMounted.current = false;
+      ownerSelectionRevision.current += 1;
+      unsubscribe();
+    };
+  }, [screenNavigation]);
+  const ownerScope = externalOwner
+    ? JSON.stringify([externalOwner.token, externalOwner.revision])
+    : undefined;
   const { gtMd, md } = useMedia();
   const { bottom } = useSafeAreaInsets();
   const { copyText, getClipboard } = useClipboard();
@@ -283,6 +325,13 @@ function EarnPayWithTokenSelectPage() {
     acrossNetworks &&
     Boolean(allNetwork) &&
     networkId === allNetwork?.networkId;
+  const scopedPayTokenAddresses = useMemo(
+    () =>
+      acrossNetworks
+        ? getPayTokenAddressesForNetwork(heldTokens ?? [], networkId)
+        : (payTokenAddresses ?? []),
+    [acrossNetworks, heldTokens, networkId, payTokenAddresses],
+  );
   // The wallet's account on the network listed, for its balances there
   const selectedListAccountId =
     preservePayWithAccount && selectedToken?.networkId === networkId
@@ -307,6 +356,7 @@ function EarnPayWithTokenSelectPage() {
     depositNetworkId,
     accountId,
     networkId,
+    ownerScope,
   ]);
   const handleSelectNetwork = useCallback((item: ISwapNetwork) => {
     setListNetworkId(item.networkId);
@@ -379,21 +429,35 @@ function EarnPayWithTokenSelectPage() {
   }, [getClipboard]);
 
   // The wallet's address on the network, so the list carries its balances
-  const { result: readAccount } = usePromiseResult(
-    async () => ({
-      scope: selectorScopeKey,
-      address: accountId
-        ? await readPayWithPickerAccountAddress({ accountId, networkId })
-        : undefined,
-    }),
-    [accountId, networkId, selectorScopeKey],
-  );
-  const accountAddress = accountId
-    ? ((readAccount?.scope === selectorScopeKey
+  const { result: readAccount, run: retryAccount } =
+    usePromiseResult(async () => {
+      if (externalOwner) {
+        const address = await readVerifiedPayWithPickerAccountAddress({
+          accountId,
+          networkId,
+          owner: externalOwner,
+        });
+        return { scope: selectorScopeKey, address };
+      }
+      return {
+        scope: selectorScopeKey,
+        address: accountId
+          ? await readPayWithPickerAccountAddress({ accountId, networkId })
+          : undefined,
+      };
+    }, [accountId, networkId, selectorScopeKey, externalOwner]);
+  let accountAddress: string | undefined;
+  if (isCapturedOwnerCurrent && !accountId && externalOwner) {
+    accountAddress = '';
+  } else if (isCapturedOwnerCurrent && accountId) {
+    accountAddress =
+      (readAccount?.scope === selectorScopeKey
         ? readAccount.address
         : undefined) ??
-      getPayWithPickerAccountAddress({ accountId, networkId }))
-    : undefined;
+      (externalOwner
+        ? undefined
+        : getPayWithPickerAccountAddress({ accountId, networkId }));
+  }
   // The request the list on screen has to answer, once the network says
   // whether the DeFi tokens filter goes with it
   const currencyId = settingsPersist.currencyInfo.id;
@@ -408,6 +472,13 @@ function EarnPayWithTokenSelectPage() {
             lpToken: requestLpToken,
             currencyId,
             keyword,
+            ...(externalOwner
+              ? {
+                  ownerScope,
+                  isOwnerCurrent: externalOwner.isCurrent,
+                  verifyOwnerCurrent: externalOwner.verifyCurrent,
+                }
+              : undefined),
           },
     [
       accountAddress,
@@ -418,6 +489,8 @@ function EarnPayWithTokenSelectPage() {
       network,
       networkId,
       requestLpToken,
+      externalOwner,
+      ownerScope,
     ],
   );
   const requestKey = request
@@ -425,8 +498,12 @@ function EarnPayWithTokenSelectPage() {
     : undefined;
   const lastRequestKeyRef = useRef(requestKey);
   lastRequestKeyRef.current = requestKey;
-  const { result } = usePromiseResult(async () => {
-    if (!request || requestKey === undefined) {
+  const { result, run: retryTokens } = usePromiseResult(async () => {
+    if (
+      !request ||
+      requestKey === undefined ||
+      (externalOwner && !externalOwner.isCurrent())
+    ) {
       return undefined;
     }
     const fetchTokens = () => readPayWithPickerTokens(request);
@@ -450,11 +527,19 @@ function EarnPayWithTokenSelectPage() {
         return {
           requestKey,
           tokens: (!keyword && payWithPickerTokenLists.get(requestKey)) || [],
+          hasError: Boolean(externalOwner),
         };
       }
     }
+    if (
+      externalOwner &&
+      (!externalOwner.isCurrent() ||
+        !(await externalOwner.verifyCurrent()) ||
+        !externalOwner.isCurrent())
+    )
+      return undefined;
     return { requestKey, tokens };
-  }, [keyword, request, requestKey]);
+  }, [externalOwner, keyword, request, requestKey]);
   // The answer to this request; before it, the last full list of the network
   // shows at once, as Swap shows its last complete list
   // The wallet's tokens on every network, in the currency the app shows,
@@ -469,8 +554,14 @@ function EarnPayWithTokenSelectPage() {
           token.payWithAccountId !== depositAccountId) ||
         token.isNative ||
         token.networkId !== depositNetworkId ||
-        token.contractAddress.toLowerCase() !==
-          verifiedBalance.address.toLowerCase()
+        normalizeEarnPayTokenAddress({
+          networkId: token.networkId,
+          address: token.contractAddress,
+        }) !==
+          normalizeEarnPayTokenAddress({
+            networkId: token.networkId,
+            address: verifiedBalance.address,
+          })
       ) {
         return token;
       }
@@ -486,7 +577,7 @@ function EarnPayWithTokenSelectPage() {
     [depositAccountId, depositNetworkId, verifiedBalance],
   );
   const heldSwapTokens = useMemo(() => {
-    if (!acrossNetworks || !heldTokens?.length) {
+    if (!isCapturedOwnerCurrent || !acrossNetworks || !heldTokens?.length) {
       return NO_TOKENS;
     }
     const logoById = new Map(
@@ -509,6 +600,7 @@ function EarnPayWithTokenSelectPage() {
     currencyId,
     currencyMap,
     heldTokens,
+    isCapturedOwnerCurrent,
     withVerifiedBalance,
   ]);
   const assetNetworks = useMemo(
@@ -536,14 +628,26 @@ function EarnPayWithTokenSelectPage() {
   // With DeFi tokens off, the wallet's tokens Swap files there, read beside
   // the list: the ones Pay with offers (sUSDe, sUSD3) show in it, in a search
   // too, so the token on Pay with's chip is always there
-  const hasPayTokens = Boolean(payTokenAddresses?.length);
+  const hasPayTokens = Boolean(scopedPayTokenAddresses.length);
   const heldDeFiRequest = useMemo(
     () =>
       requestLpToken === false &&
       accountAddress &&
       hasPayTokens &&
       !isAllNetworksView
-        ? { accountId, networkId, accountAddress, currencyId }
+        ? {
+            accountId,
+            networkId,
+            accountAddress,
+            currencyId,
+            ...(externalOwner
+              ? {
+                  ownerScope,
+                  isOwnerCurrent: externalOwner.isCurrent,
+                  verifyOwnerCurrent: externalOwner.verifyCurrent,
+                }
+              : undefined),
+          }
         : undefined,
     [
       accountAddress,
@@ -553,20 +657,34 @@ function EarnPayWithTokenSelectPage() {
       isAllNetworksView,
       networkId,
       requestLpToken,
+      externalOwner,
+      ownerScope,
     ],
   );
   const heldDeFiKey = heldDeFiRequest
     ? buildPayWithPickerHeldDeFiKey(heldDeFiRequest)
     : undefined;
-  const { result: heldDeFiResult } = usePromiseResult(async () => {
-    if (!heldDeFiRequest || heldDeFiKey === undefined) {
-      return undefined;
-    }
-    const tokens = await readPayWithPickerHeldDeFiTokens(heldDeFiRequest).catch(
-      () => payWithPickerHeldDeFiLists.get(heldDeFiKey) ?? NO_TOKENS,
-    );
-    return { heldDeFiKey, tokens };
-  }, [heldDeFiKey, heldDeFiRequest]);
+  const { result: heldDeFiResult, run: retryHeldDeFi } =
+    usePromiseResult(async () => {
+      if (!heldDeFiRequest || heldDeFiKey === undefined) {
+        return undefined;
+      }
+      let hasError = false;
+      const tokens = await readPayWithPickerHeldDeFiTokens(
+        heldDeFiRequest,
+      ).catch(() => {
+        hasError = Boolean(externalOwner);
+        return payWithPickerHeldDeFiLists.get(heldDeFiKey) ?? NO_TOKENS;
+      });
+      if (
+        externalOwner &&
+        (!externalOwner.isCurrent() ||
+          !(await externalOwner.verifyCurrent()) ||
+          !externalOwner.isCurrent())
+      )
+        return undefined;
+      return { heldDeFiKey, tokens, hasError };
+    }, [externalOwner, heldDeFiKey, heldDeFiRequest]);
   let heldDeFiTokens: ISwapToken[] | undefined = NO_TOKENS;
   if (heldDeFiKey !== undefined) {
     heldDeFiTokens =
@@ -574,13 +692,28 @@ function EarnPayWithTokenSelectPage() {
         ? heldDeFiResult.tokens
         : payWithPickerHeldDeFiLists.get(heldDeFiKey);
   }
+  const hasAddressError = Boolean(
+    externalOwner &&
+    !isAllNetworksView &&
+    accountId &&
+    readAccount?.scope === selectorScopeKey &&
+    !readAccount.address,
+  );
+  const hasTokenReadError = Boolean(
+    externalOwner &&
+    ((requestKey && result?.requestKey === requestKey && result.hasError) ||
+      (heldDeFiKey &&
+        heldDeFiResult?.heldDeFiKey === heldDeFiKey &&
+        heldDeFiResult.hasError)),
+  );
   // The rows show once both are in: Pay with's tokens go in among the
   // wallet's, and coming later they would push the rows under them down
   const shownTokens = useMemo(() => {
+    if (hasAddressError || hasTokenReadError) return NO_TOKENS;
     if (!listTokens || !heldDeFiTokens) {
       return undefined;
     }
-    if (!heldDeFiTokens.length || !payTokenAddresses?.length) {
+    if (!heldDeFiTokens.length || !scopedPayTokenAddresses.length) {
       return listTokens;
     }
     return listWithPayTokens({
@@ -590,9 +723,16 @@ function EarnPayWithTokenSelectPage() {
             matchesPayTokenKeyword(token, keyword),
           )
         : heldDeFiTokens,
-      payTokenAddresses,
+      payTokenAddresses: scopedPayTokenAddresses,
     });
-  }, [heldDeFiTokens, keyword, listTokens, payTokenAddresses]);
+  }, [
+    hasAddressError,
+    hasTokenReadError,
+    heldDeFiTokens,
+    keyword,
+    listTokens,
+    scopedPayTokenAddresses,
+  ]);
   // Each row's network badge, which Swap takes from the network it shows:
   // the list itself doesn't carry it
   const networkLogoURI = network?.logoURI;
@@ -640,7 +780,11 @@ function EarnPayWithTokenSelectPage() {
       : (swapPopularTokens[networkId] ?? []);
     return payWithAccountId ? tokens.map(withPayWithAccount) : tokens;
   }, [isAllNetworksView, networkId, payWithAccountId, withPayWithAccount]);
-  const showPopularTokens = popularTokens.length > 0 && !keyword;
+  const showPopularTokens =
+    popularTokens.length > 0 &&
+    !keyword &&
+    !hasAddressError &&
+    !hasTokenReadError;
   // One note above the first token with no price, as Swap has it
   const alertIndex = useMemo(
     () =>
@@ -791,33 +935,96 @@ function EarnPayWithTokenSelectPage() {
   const handleSelectToken = useCallback(
     async (token: IEarnPayWithToken) => {
       if (
-        tokenRebaseUtils.isScalingBalanceMultiplier(token.balanceMultiplier)
-      ) {
-        Toast.message({
-          title: intl.formatMessage({
-            id: ETranslations.earn_unsupported_token,
-          }),
-        });
+        externalOwner &&
+        (ownerSelectionPending.current || !screenNavigation.isFocused())
+      )
         return;
+      if (externalOwner) ownerSelectionPending.current = true;
+      ownerSelectionRevision.current += 1;
+      const selectionRevision = ownerSelectionRevision.current;
+      const isSelectionCurrent = () =>
+        !externalOwner ||
+        (ownerPickerMounted.current &&
+          selectionRevision === ownerSelectionRevision.current &&
+          externalOwner.isCurrent());
+      try {
+        if (
+          externalOwner &&
+          (!isSelectionCurrent() ||
+            !(await externalOwner.verifyCurrent()) ||
+            !isSelectionCurrent() ||
+            !screenNavigation.isFocused())
+        )
+          return;
+        if (
+          tokenRebaseUtils.isScalingBalanceMultiplier(token.balanceMultiplier)
+        ) {
+          Toast.message({
+            title: intl.formatMessage({
+              id: ETranslations.earn_unsupported_token,
+            }),
+          });
+          return;
+        }
+        const commit = async (fromRisk: boolean) => {
+          if (externalOwner && ownerCommitPending.current) return;
+          if (externalOwner) ownerCommitPending.current = true;
+          try {
+            const isRiskFocused = () => {
+              const state = screenNavigation.getState();
+              return (
+                state?.routes[state.index]?.name ===
+                EModalStakingRoutes.EarnPayWithTokenRisk
+              );
+            };
+            if (
+              externalOwner &&
+              (!isSelectionCurrent() ||
+                !(await externalOwner.verifyCurrent()) ||
+                !isSelectionCurrent() ||
+                (fromRisk ? !isRiskFocused() : !screenNavigation.isFocused()))
+            )
+              return;
+            ownerSelectionRevision.current += 1;
+            navigation.popStack();
+            onSelect(token);
+          } finally {
+            if (externalOwner) ownerCommitPending.current = false;
+          }
+        };
+        // Swap's risk reminder, in this modal as in Swap's: its OK closes the
+        // two together, its Cancel goes back to the list
+        if (await checkRiskToken(token)) {
+          if (
+            externalOwner &&
+            (!isSelectionCurrent() || !screenNavigation.isFocused())
+          )
+            return;
+          if (externalOwner) ownerRiskTransition.current = true;
+          navigation.push(EModalStakingRoutes.EarnPayWithTokenRisk, {
+            storeName: EJotaiContextStoreNames.swap,
+            token,
+            onConfirm: () => void commit(true),
+            modalHeight,
+            wideDesktopPicker: platformEnv.isDesktop && acrossNetworks,
+          });
+          return;
+        }
+        await commit(false);
+      } finally {
+        if (externalOwner) ownerSelectionPending.current = false;
       }
-      const commit = () => {
-        navigation.popStack();
-        onSelect(token);
-      };
-      // Swap's risk reminder, in this modal as in Swap's: its OK closes the
-      // two together, its Cancel goes back to the list
-      if (await checkRiskToken(token)) {
-        navigation.push(EModalStakingRoutes.EarnPayWithTokenRisk, {
-          storeName: EJotaiContextStoreNames.swap,
-          token,
-          onConfirm: commit,
-          modalHeight,
-        });
-        return;
-      }
-      commit();
     },
-    [checkRiskToken, intl, modalHeight, navigation, onSelect],
+    [
+      acrossNetworks,
+      checkRiskToken,
+      externalOwner,
+      intl,
+      modalHeight,
+      navigation,
+      onSelect,
+      screenNavigation,
+    ],
   );
 
   const renderItem = useCallback(
@@ -830,19 +1037,11 @@ function EarnPayWithTokenSelectPage() {
         : raw.contractAddress;
       // The token paying now: the row lit and checked, as the Deposit
       // picker marks its pick
-      const isSelected = Boolean(
-        selectedToken &&
-        (!acrossNetworks ||
-          !selectedToken.networkId ||
-          raw.networkId === selectedToken.networkId) &&
-        (!selectedToken.payWithAccountId ||
-          raw.payWithAccountId === selectedToken.payWithAccountId) &&
-        (selectedToken.isNative
-          ? raw.isNative
-          : !raw.isNative &&
-            raw.contractAddress?.toLowerCase() ===
-              selectedToken.address.toLowerCase()),
-      );
+      const isSelected = isPayWithTokenSelected({
+        token: raw,
+        selectedToken,
+        acrossNetworks,
+      });
       const tokenItem: ITokenListItemProps = {
         isSearch: Boolean(keyword),
         tokenImageSrc: raw.logoURI,
@@ -1014,6 +1213,27 @@ function EarnPayWithTokenSelectPage() {
   ]);
 
   const tokenListEmptyComponent = useMemo(() => {
+    if (hasAddressError) {
+      return (
+        <EarnAccountMarketsError
+          testID="earn-pay-with-address-retry"
+          onRetry={() => retryAccount({ alwaysSetState: true })}
+        />
+      );
+    }
+    if (hasTokenReadError) {
+      return (
+        <EarnAccountMarketsError
+          testID="earn-pay-with-tokens-retry"
+          onRetry={async () => {
+            await Promise.all([
+              retryTokens({ alwaysSetState: true }),
+              retryHeldDeFi({ alwaysSetState: true }),
+            ]);
+          }}
+        />
+      );
+    }
     if (listLoading) {
       return <ListSkeleton />;
     }
@@ -1026,7 +1246,15 @@ function EarnPayWithTokenSelectPage() {
         })}
       />
     );
-  }, [intl, listLoading]);
+  }, [
+    hasAddressError,
+    hasTokenReadError,
+    intl,
+    listLoading,
+    retryAccount,
+    retryHeldDeFi,
+    retryTokens,
+  ]);
 
   const searchPlaceholder = intl.formatMessage({
     id: ETranslations.token_selector_search_placeholder,
@@ -1039,6 +1267,26 @@ function EarnPayWithTokenSelectPage() {
       : EARN_PAY_WITH_PICKER_SIZE.width;
   }
 
+  if (externalOwner && !isCapturedOwnerCurrent) {
+    return (
+      <Page safeAreaEnabled={false}>
+        <Page.Header title={earnCopy.payWith} />
+        <Page.Body>
+          <YStack p="$5" gap="$3">
+            <SizableText color="$textSubdued">
+              {intl.formatMessage({ id: ETranslations.global_failed })}
+            </SizableText>
+            <Button
+              testID="earn-pay-with-owner-back"
+              onPress={() => navigation.popStack()}
+            >
+              {intl.formatMessage({ id: ETranslations.global_back })}
+            </Button>
+          </YStack>
+        </Page.Body>
+      </Page>
+    );
+  }
   return (
     <Page safeAreaEnabled={false}>
       <Page.Header
@@ -1103,6 +1351,7 @@ function EarnPayWithTokenSelectPage() {
             listViewRef={listViewRef}
             popularTokens={popularTokens}
             showPopularTokens={showPopularTokens}
+            earnDesktopPopularTokens={platformEnv.isDesktop}
             // The wallet's own list on every network: nothing to filter
             showLpTokenFilterSwitch={
               showLpTokenFilterSwitch && !isAllNetworksView

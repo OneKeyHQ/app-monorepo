@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -997,6 +998,7 @@ function EarnFormRowEntry({
 
 function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
   const intl = useIntl();
+  const detailsContentId = useId();
   // Opened at the bottom of a modal at its full height (Pendle's route), the
   // rows it folds would go under the edge: the form scrolls with them as they
   // unfold, each frame the least that keeps their drawn bottom (the edge of
@@ -1109,6 +1111,9 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         {/* A row like the others, quieter than the figures it hides */}
         <Accordion.Trigger
           unstyled
+          {...(platformEnv.isDesktop
+            ? { 'aria-controls': detailsContentId }
+            : undefined)}
           flexDirection="row"
           alignItems="center"
           width="100%"
@@ -1138,7 +1143,11 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
             </>
           )}
         </Accordion.Trigger>
-        <Accordion.HeightAnimator ref={animatorRef} transition="fast">
+        <Accordion.HeightAnimator
+          ref={animatorRef}
+          transition="fast"
+          {...(platformEnv.isDesktop ? { id: detailsContentId } : undefined)}
+        >
           <Accordion.Content
             transition="fast"
             animateOnly={ANIMATE_ONLY_OPACITY}

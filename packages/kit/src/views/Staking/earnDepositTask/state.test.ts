@@ -87,6 +87,145 @@ function dispatch(
   });
 }
 
+it('only resolves a matching pre-action-only unknown without recording or broadcast', () => {
+  let task = createDepositTask({
+    taskId: 'task-1',
+    identity,
+    steps: [{ id: 'deposit', kind: 'deposit' }],
+  });
+  const current = {
+    taskId: task.taskId,
+    stepId: 'deposit',
+    attemptId: 'attempt',
+  };
+  task = reduceDepositTask(task, { ...current, type: 'start' });
+  task = reduceDepositTask(task, { ...current, type: 'confirmationOpened' });
+  expect(
+    reduceDepositTask(task, {
+      ...current,
+      type: 'preActionsOutcomeUnknown',
+      resolutionToken: '',
+    }),
+  ).toBe(task);
+  task = reduceDepositTask(task, {
+    ...current,
+    type: 'preActionsOutcomeUnknown',
+    resolutionToken: 'resolution-a',
+  });
+  expect(task.steps[0].status).toEqual({
+    type: 'unknown',
+    chainConfirmed: false,
+    preActionsResolutionToken: 'resolution-a',
+  });
+  const resolve = {
+    ...current,
+    type: 'preActionsResolvedSafe' as const,
+    resolutionToken: 'resolution-a',
+  };
+  expect(
+    reduceDepositTask(task, { ...resolve, resolutionToken: 'other' }),
+  ).toBe(task);
+  expect(reduceDepositTask(task, { ...resolve, attemptId: 'other' })).toBe(
+    task,
+  );
+  expect(reduceDepositTask(task, { ...resolve, taskId: 'other' })).toBe(task);
+  expect(reduceDepositTask(task, { ...resolve, stepId: 'other' })).toBe(task);
+  expect(reduceDepositTask(task, { ...current, type: 'sendBlocked' })).toBe(
+    task,
+  );
+  const recorded = {
+    ...task,
+    recording: { txid: 'deposit-tx', status: 'pending' as const },
+  };
+  expect(reduceDepositTask(recorded, resolve)).toBe(recorded);
+  const accepted = reduceDepositTask(task, {
+    ...current,
+    type: 'lateBroadcastAccepted',
+    txid: 'deposit-tx',
+  });
+  expect(reduceDepositTask(accepted, resolve)).toBe(accepted);
+  const emptySubmission = reduceDepositTask(task, {
+    ...current,
+    type: 'submitted',
+    txid: '',
+  });
+  expect(reduceDepositTask(emptySubmission, resolve)).toBe(emptySubmission);
+  for (const extra of [
+    { txid: 'deposit-tx' },
+    { txidConflict: ['first-tx', 'second-tx'] },
+    { chainConfirmed: true },
+  ]) {
+    const strongerEvidence: IDepositTask = {
+      ...task,
+      steps: task.steps.map((step) => ({
+        ...step,
+        status: {
+          type: 'unknown',
+          chainConfirmed: false,
+          preActionsResolutionToken: 'resolution-a',
+          ...extra,
+        },
+      })),
+    };
+    expect(reduceDepositTask(strongerEvidence, resolve)).toBe(strongerEvidence);
+  }
+  const otherUnknown = reduceDepositTask(task, {
+    ...current,
+    type: 'outcomeUnknown',
+  });
+  expect(otherUnknown.steps[0].status).toEqual({
+    type: 'unknown',
+    chainConfirmed: false,
+  });
+  expect(reduceDepositTask(otherUnknown, resolve)).toBe(otherUnknown);
+  const lateSend = reduceDepositTask(task, { ...current, type: 'sendStarted' });
+  expect(lateSend.steps[0].status).toEqual({
+    type: 'unknown',
+    chainConfirmed: false,
+  });
+  expect(reduceDepositTask(lateSend, resolve)).toBe(lateSend);
+  const cancelled = reduceDepositTask(task, resolve);
+  expect(cancelled.steps[0].status.type).toBe('cancelled');
+  const nextAttempt = reduceDepositTask(cancelled, {
+    ...current,
+    attemptId: 'next-attempt',
+    type: 'retry',
+  });
+  expect(reduceDepositTask(nextAttempt, resolve)).toBe(nextAttempt);
+});
+
+it('never marks a task recoverable by pre-action evidence after send start', () => {
+  let task = createDepositTask({
+    taskId: 'task-1',
+    identity,
+    steps: [{ id: 'deposit', kind: 'deposit' }],
+  });
+  const current = {
+    taskId: task.taskId,
+    stepId: 'deposit',
+    attemptId: 'attempt',
+  };
+  task = reduceDepositTask(task, { ...current, type: 'start' });
+  task = reduceDepositTask(task, { ...current, type: 'confirmationOpened' });
+  task = reduceDepositTask(task, { ...current, type: 'sendStarted' });
+  task = reduceDepositTask(task, {
+    ...current,
+    type: 'preActionsOutcomeUnknown',
+    resolutionToken: 'resolution-a',
+  });
+  expect(task.steps[0].status).toEqual({
+    type: 'unknown',
+    chainConfirmed: false,
+  });
+  expect(
+    reduceDepositTask(task, {
+      ...current,
+      type: 'preActionsResolvedSafe',
+      resolutionToken: 'resolution-a',
+    }),
+  ).toBe(task);
+});
+
 it('marks a reset as required only for the current preparing attempt', () => {
   let task = createDepositTask({
     taskId: 'task-1',

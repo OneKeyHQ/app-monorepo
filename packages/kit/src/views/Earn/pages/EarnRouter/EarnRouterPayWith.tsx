@@ -5,6 +5,8 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
 
@@ -23,22 +25,56 @@ import type { IEarnRouterPayToken } from './earnRouter.utils';
 // Tokens picked in Pay with's picker that the wallet's list lacks (none
 // held, or one Pay with's own list leaves out), by network: a form drawn
 // again (another protocol, the details page's tabs) still finds the pick
-const pickedPayTokens = new Map<string, IEarnRouterPayToken[]>();
+const LEGACY_OWNER = 'legacy';
+const pickedPayTokens = new Map<string, Map<string, IEarnRouterPayToken[]>>();
 const pickedPayTokenListeners = new Set<() => void>();
 const NO_PICKED_PAY_TOKENS: IEarnRouterPayToken[] = [];
 const pickedPayTokenRefreshes = new WeakMap<IEarnRouterPayToken, symbol>();
+
+export type IPickedPayOwner = {
+  token: string;
+  revision: string;
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+  subscribe: (listener: () => void) => () => void;
+};
+
+const ownerKey = (owner?: IPickedPayOwner) => owner?.token ?? LEGACY_OWNER;
 
 export function rememberPickedPayToken(
   networkId: string,
   item: IEarnRouterPayToken,
   expectedItem?: IEarnRouterPayToken,
+  owner?: IPickedPayOwner,
 ) {
-  const picks = pickedPayTokens.get(networkId) ?? NO_PICKED_PAY_TOKENS;
+  if (owner && !owner.isCurrent()) return false;
+  const key = ownerKey(owner);
+  const networks =
+    pickedPayTokens.get(key) ?? new Map<string, IEarnRouterPayToken[]>();
+  const picks = networks.get(networkId) ?? NO_PICKED_PAY_TOKENS;
   if (expectedItem && !picks.includes(expectedItem)) return false;
   const others = picks.filter((picked) => picked.key !== item.key);
-  pickedPayTokens.set(networkId, [...others, item]);
+  networks.set(networkId, [...others, item]);
+  pickedPayTokens.set(key, networks);
   pickedPayTokenListeners.forEach((listener) => listener());
   return true;
+}
+
+export function rememberPickedPayTokenIfMissing(
+  networkId: string,
+  item: IEarnRouterPayToken,
+  owner?: IPickedPayOwner,
+) {
+  if (owner && !owner.isCurrent()) return;
+  if (
+    pickedPayTokens
+      .get(ownerKey(owner))
+      ?.get(networkId)
+      ?.some((pick) => pick.key === item.key)
+  ) {
+    return;
+  }
+  rememberPickedPayToken(networkId, item, undefined, owner);
 }
 
 // A pick carries what the picker had: a popular token chip has no price, and
@@ -48,10 +84,12 @@ export async function refreshPickedPayToken({
   accountId,
   networkId,
   item,
+  owner,
 }: {
   accountId: string;
   networkId: string;
   item: IEarnRouterPayToken;
+  owner?: IPickedPayOwner;
 }) {
   if (
     item.isHoldingFallback ||
@@ -62,11 +100,19 @@ export async function refreshPickedPayToken({
   const request = Symbol('picked pay token refresh');
   pickedPayTokenRefreshes.set(item, request);
   try {
+    if (
+      owner &&
+      (!owner.isCurrent() ||
+        !(await owner.verifyCurrent()) ||
+        !owner.isCurrent())
+    )
+      return;
     const accountAddress = accountId
       ? await backgroundApiProxy.serviceAccount
           .getAccountAddressForApi({ accountId, networkId })
           .catch(() => undefined)
       : undefined;
+    if (owner && !owner.isCurrent()) return;
     if (item.accountId && !accountAddress) return;
     const details = await backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
       networkId,
@@ -76,11 +122,19 @@ export async function refreshPickedPayToken({
       currency: USD_CURRENCY_ID,
     });
     const detail = details?.[0];
+    if (
+      owner &&
+      (!owner.isCurrent() ||
+        !(await owner.verifyCurrent()) ||
+        !owner.isCurrent())
+    )
+      return;
     if (detail && pickedPayTokenRefreshes.get(item) === request) {
       rememberPickedPayToken(
         networkId,
         withPickedTokenDetails(item, detail),
         item,
+        owner,
       );
     }
   } catch {
@@ -97,29 +151,34 @@ function subscribePickedPayTokens(listener: () => void) {
 
 // Every network's picks, one list kept until a pick changes, for a Pay with
 // that bridges
-let everyNetworkPicks: IEarnRouterPayToken[] = NO_PICKED_PAY_TOKENS;
 let everyNetworkPicksVersion = 0;
-let everyNetworkPicksBuiltAt = -1;
+const everyNetworkPicks = new Map<
+  string,
+  { version: number; items: IEarnRouterPayToken[] }
+>();
 // Added first, so the list is stale before any view reads it again
 pickedPayTokenListeners.add(() => {
   everyNetworkPicksVersion += 1;
 });
-function readEveryNetworkPicks() {
-  if (everyNetworkPicksBuiltAt !== everyNetworkPicksVersion) {
-    everyNetworkPicksBuiltAt = everyNetworkPicksVersion;
-    const all = [...pickedPayTokens.values()].flat();
-    everyNetworkPicks = all.length ? all : NO_PICKED_PAY_TOKENS;
+function readEveryNetworkPicks(key: string) {
+  const cached = everyNetworkPicks.get(key);
+  if (cached?.version !== everyNetworkPicksVersion) {
+    const all = [...(pickedPayTokens.get(key)?.values() ?? [])].flat();
+    const items = all.length ? all : NO_PICKED_PAY_TOKENS;
+    everyNetworkPicks.set(key, { version: everyNetworkPicksVersion, items });
+    return items;
   }
-  return everyNetworkPicks;
+  return cached.items;
 }
 
 // One network's picks, or every network's (`networkId` unset)
-function usePickedPayTokens(networkId?: string) {
-  return useSyncExternalStore(subscribePickedPayTokens, () =>
-    networkId
-      ? (pickedPayTokens.get(networkId) ?? NO_PICKED_PAY_TOKENS)
-      : readEveryNetworkPicks(),
-  );
+function usePickedPayTokens(key?: string, networkId?: string) {
+  return useSyncExternalStore(subscribePickedPayTokens, () => {
+    if (!key) return NO_PICKED_PAY_TOKENS;
+    if (networkId)
+      return pickedPayTokens.get(key)?.get(networkId) ?? NO_PICKED_PAY_TOKENS;
+    return readEveryNetworkPicks(key);
+  });
 }
 
 // The wallet's tokens on the deposit's network, for Pay with, and the picks
@@ -168,11 +227,46 @@ export function usePayTokens({
     isActive: enabled,
     refreshNetworkIds,
   });
+  const isExternalOwner = Boolean(
+    wallet.isExternalOwner ||
+    (platformEnv.isDesktop &&
+      accountId &&
+      accountUtils.isExternalAccount({ accountId })),
+  );
+  const ownerMatchesForm =
+    !isExternalOwner ||
+    (wallet.isExternalOwner && wallet.ownerAccountId === accountId);
+  const owner = useMemo<IPickedPayOwner | undefined>(
+    () =>
+      isExternalOwner && ownerMatchesForm && wallet.ownerToken
+        ? {
+            token: wallet.ownerToken,
+            revision: wallet.ownerRevision,
+            isCurrent: wallet.isOwnerCurrent,
+            verifyCurrent: wallet.verifyOwnerCurrent,
+            subscribe: wallet.subscribeOwner,
+          }
+        : undefined,
+    [
+      isExternalOwner,
+      ownerMatchesForm,
+      wallet.ownerToken,
+      wallet.ownerRevision,
+      wallet.isOwnerCurrent,
+      wallet.verifyOwnerCurrent,
+      wallet.subscribeOwner,
+    ],
+  );
+  const picksKey = isExternalOwner ? owner?.token : LEGACY_OWNER;
   const group = useMemo(
-    () => wallet.networkGroups.find((item) => item.networkId === networkId),
-    [networkId, wallet.networkGroups],
+    () =>
+      ownerMatchesForm
+        ? wallet.networkGroups.find((item) => item.networkId === networkId)
+        : undefined,
+    [networkId, ownerMatchesForm, wallet.networkGroups],
   );
   const heldTokens = useMemo(() => {
+    if (!ownerMatchesForm) return NO_PICKED_PAY_TOKENS;
     // Before Earn's lists are in, nothing is filtered out
     const payable = payableSymbols.size ? payableSymbols : undefined;
     return acrossNetworks
@@ -193,10 +287,14 @@ export function usePayTokens({
     depositSymbol,
     group,
     networkId,
+    ownerMatchesForm,
     payableSymbols,
     wallet.networkGroups,
   ]);
-  const picked = usePickedPayTokens(acrossNetworks ? undefined : networkId);
+  const picked = usePickedPayTokens(
+    picksKey,
+    acrossNetworks ? undefined : networkId,
+  );
   const tokens = useMemo(
     () => mergePickedPayTokens(heldTokens, picked),
     [heldTokens, picked],
@@ -214,6 +312,7 @@ export function usePayTokens({
     ? wallet.networkGroups
     : [group].filter(Boolean);
   const isNetworkEmpty =
+    ownerMatchesForm &&
     wallet.isLoaded &&
     !emptyGroups.some((item) =>
       (item?.tokens ?? []).some((token) =>
@@ -228,6 +327,12 @@ export function usePayTokens({
       alsoNetworkIds?: string[],
       verifiedSource?: { accountId: string; networkId: string },
     ) => {
+      if (!ownerMatchesForm) return;
+      if (isExternalOwner && !owner) {
+        await refreshWallet();
+        return;
+      }
+      if (owner && !owner.isCurrent()) return;
       // A bridge's own network, fetched along with the deposit's from now on
       const extra = Array.isArray(alsoNetworkIds)
         ? alsoNetworkIds.filter((id) => id && id !== networkId)
@@ -238,9 +343,10 @@ export function usePayTokens({
           return next.length === prev.length ? prev : next;
         });
       }
+      const networks = pickedPayTokens.get(picksKey ?? '');
       const picks = acrossNetworks
-        ? [...pickedPayTokens.values()].flat()
-        : (pickedPayTokens.get(networkId) ?? []);
+        ? [...(networks?.values() ?? [])].flat()
+        : (networks?.get(networkId) ?? []);
       const refreshes = picks.flatMap((item) => {
         const pickNetworkId = item.networkId || networkId;
         const pickAccountId = item.accountId || accountId;
@@ -260,20 +366,34 @@ export function usePayTokens({
                 accountId: pickAccountId,
                 networkId: pickNetworkId,
                 item,
+                owner,
               }),
             ]
           : [];
       });
       await Promise.all([refreshWallet(), ...refreshes]);
     },
-    [accountId, accounts, acrossNetworks, networkId, refreshWallet],
+    [
+      accountId,
+      accounts,
+      acrossNetworks,
+      networkId,
+      owner,
+      ownerMatchesForm,
+      picksKey,
+      refreshWallet,
+      isExternalOwner,
+    ],
   );
   return {
     // The wallet's, then the picks
     tokens,
     heldTokens,
     defaultToken,
-    isLoaded: wallet.isLoaded,
+    isLoaded: ownerMatchesForm && wallet.isLoaded,
+    hasError: ownerMatchesForm && wallet.hasError,
+    isExternalOwner,
+    owner,
     isNetworkEmpty,
     refresh,
   };

@@ -18,6 +18,7 @@ import {
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { SkeletonLine } from '../../../components/desktopHome/EarnDesktopProtocolSplit';
@@ -78,13 +79,19 @@ export function EarnPortfolioDesktopHeader({
         earnings24h={earnings24h}
         currency={currency}
         isHidden={isHidden}
+        useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
       />
     );
   }
 
   return (
-    <YStack px="$5" pt="$2" pb="$6" gap="$2">
-      <XStack ai="center" gap="$1">
+    <YStack px="$5" pt={platformEnv.isDesktop ? '$4' : '$2'} pb="$6" gap="$2">
+      <XStack
+        ai="center"
+        gap="$1"
+        h={platformEnv.isDesktop ? 30 : undefined}
+        mb={platformEnv.isDesktop ? '$-1' : undefined}
+      >
         <SizableText
           size="$bodyLgMedium"
           color="$textSubdued"
@@ -92,7 +99,7 @@ export function EarnPortfolioDesktopHeader({
         >
           {intl.formatMessage({ id: ETranslations.defi_net_worth })}
         </SizableText>
-        <YStack my="$-1">
+        <YStack my={platformEnv.isDesktop ? undefined : '$-1'}>
           <IconButton
             testID="earn-my-portfolio-hide-value"
             hotKey

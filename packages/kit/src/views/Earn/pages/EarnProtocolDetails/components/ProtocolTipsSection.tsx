@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -6,21 +6,44 @@ import { StyleSheet } from 'react-native';
 import {
   Dialog,
   Divider,
+  Icon,
   SizableText,
   XStack,
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import { useDialogInstance } from '@onekeyhq/components/src/composite/Dialog/hooks';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
+import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
+
 // Same caps the protocol intro dialog uses, so every Earn dialog scrolls at the
 // same height instead of growing until the sheet swallows the screen.
 const DIALOG_CONTENT_MAX_HEIGHT = 512;
 const COMPACT_DIALOG_CONTENT_HEIGHT = 260;
+const DESKTOP_LINK_PROPS: ISizableTextProps = {
+  role: 'link',
+  tabIndex: 0,
+  focusVisibleStyle: {
+    outlineColor: '$focusRing',
+    outlineWidth: 2,
+    outlineStyle: 'solid',
+    outlineOffset: 2,
+  },
+  onKeyDown: (event) => {
+    if (
+      (event.key === 'Enter' || event.key === ' ') &&
+      event.target === event.currentTarget
+    ) {
+      event.preventDefault();
+      event.currentTarget.click();
+    }
+  },
+};
 
 type IProtocolTips = NonNullable<IStakeEarnDetail['protocolTips']>;
 type IProtocolTipItem = IProtocolTips['tips'][number];
@@ -95,13 +118,12 @@ export function ProtocolTipsSection({
   filled = false,
 }: {
   protocolTips?: IProtocolTips;
-  // The wide details page: a filled card with its heading and "View all" on
-  // one line at the left and right, as the page's other parts are set
-  // (nothing else there is outlined or centred). The phone's layout keeps
-  // the outlined card of its design
+  // The wide details page uses a filled card; desktop expands it in place.
+  // Other layouts retain their existing View all dialog.
   filled?: boolean;
 }) {
   const intl = useIntl();
+  const contentId = useId();
   // Heading for both the card and the dialog (design: figma 24951-53676).
   const protocolTipsHeader = intl.formatMessage({
     id: ETranslations.protocol_tips__title,
@@ -113,6 +135,20 @@ export function ProtocolTipsSection({
       ),
     [protocolTips?.tips],
   );
+  const contentKey = JSON.stringify(
+    tips.map((tip) => [tip.title?.text, tip.description?.text]),
+  );
+  const [expansion, setExpansion] = useState({ key: contentKey, open: false });
+  if (expansion.key !== contentKey) {
+    setExpansion({ key: contentKey, open: false });
+  }
+  const isExpanded = expansion.key === contentKey && expansion.open;
+  const toggleExpanded = useCallback(() => {
+    setExpansion((current) => ({
+      key: contentKey,
+      open: current.key !== contentKey || !current.open,
+    }));
+  }, [contentKey]);
 
   const handleViewAll = useCallback(() => {
     Dialog.show({
@@ -133,6 +169,77 @@ export function ProtocolTipsSection({
 
   const inlineTip = pickInlineTip(tips);
   const hasMore = tips.length > 1;
+
+  if (filled && platformEnv.isDesktop) {
+    return (
+      <YStack
+        testID="earn-protocol-tips"
+        mt="$4"
+        mb="$-2"
+        p="$1"
+        gap="$1"
+        bg="$bgSubdued"
+        borderRadius="$4"
+        borderCurve="continuous"
+      >
+        <XStack
+          testID="earn-protocol-tips-expand"
+          role="button"
+          aria-expanded={isExpanded}
+          aria-controls={contentId}
+          ai="center"
+          jc="space-between"
+          px="$3"
+          pt="$3"
+          pb="$2"
+          cursor="pointer"
+          onPress={toggleExpanded}
+          {...buildKeyboardPressProps(toggleExpanded, 2)}
+        >
+          <SizableText size="$bodyMdMedium" color="$textSubdued">
+            {protocolTipsHeader}
+          </SizableText>
+          <XStack ai="center" gap="$1">
+            <SizableText size="$bodyMdMedium" color="$textSubdued">
+              {intl.formatMessage({
+                id: isExpanded
+                  ? ETranslations.global_collapse
+                  : ETranslations.global_expand,
+              })}
+            </SizableText>
+            <Icon
+              name={
+                isExpanded
+                  ? 'ChevronTopSmallOutline'
+                  : 'ChevronDownSmallOutline'
+              }
+              size="$5"
+              color="$iconSubdued"
+            />
+          </XStack>
+        </XStack>
+        <YStack id={contentId} gap="$1">
+          {(isExpanded ? tips : [inlineTip]).map((tip, index) => (
+            <YStack key={index} bg="$bgApp" borderRadius="$3" p="$3" gap="$1">
+              <EarnText
+                text={tip.title}
+                size="$bodyMdMedium"
+                numberOfLines={isExpanded ? undefined : 1}
+                urlTextProps={DESKTOP_LINK_PROPS}
+              />
+              <EarnText
+                text={tip.description}
+                size="$bodyMd"
+                color="$textSubdued"
+                numberOfLines={isExpanded ? undefined : 2}
+                urlTextProps={DESKTOP_LINK_PROPS}
+              />
+            </YStack>
+          ))}
+        </YStack>
+      </YStack>
+    );
+  }
 
   if (filled) {
     return (

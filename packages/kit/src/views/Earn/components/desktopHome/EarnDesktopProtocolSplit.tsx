@@ -6,8 +6,10 @@ import { Platform } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
+  Icon,
   SizableText,
   Skeleton,
+  Stack,
   Tooltip,
   XStack,
   YStack,
@@ -20,6 +22,7 @@ import {
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import { formatSharePercent } from './earnDesktopHome.utils';
@@ -106,6 +109,53 @@ type ISplitItem = {
 
 type IActiveShare = { key: string; source: 'bar' | 'legend' };
 
+function ProtocolSplitToken({
+  size,
+  tokenImageUri,
+  portfolio,
+}: {
+  size: 'xs' | 'xxs';
+  tokenImageUri?: string;
+  portfolio?: boolean;
+}) {
+  if (!platformEnv.isDesktop) {
+    return <Token size={size} tokenImageUri={tokenImageUri} />;
+  }
+  const pixels = (portfolio ? { xs: 20, xxs: 16 } : { xs: 18, xxs: 14 })[size];
+  const iconSize = (
+    portfolio
+      ? ({ xs: '$5', xxs: '$4' } as const)
+      : ({ xs: '$4.5', xxs: '$3.5' } as const)
+  )[size];
+  return (
+    <Stack w={pixels} h={pixels} flexShrink={0}>
+      <Token
+        size={size}
+        tokenImageUri={tokenImageUri}
+        w={pixels}
+        h={pixels}
+        resizeWidth={pixels}
+        fallback={
+          <Stack
+            w={pixels}
+            h={pixels}
+            bg="$gray5"
+            ai="center"
+            jc="center"
+            borderRadius="$full"
+          >
+            <Icon
+              size={iconSize}
+              name="CryptoCoinOutline"
+              color="$iconSubdued"
+            />
+          </Stack>
+        }
+      />
+    </Stack>
+  );
+}
+
 function CardRow({ label, value }: { label: string; value: number }) {
   const [settings] = useSettingsPersistAtom();
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
@@ -134,7 +184,15 @@ function CardRow({ label, value }: { label: string; value: number }) {
 // A protocol's hover card: what it is worth and what it holds; a lending
 // market also says what is supplied and borrowed, the value being the two
 // apart
-function ShareCard({ share }: { share: IEarnDesktopShare }) {
+function ShareCard({
+  share,
+  minWidth = 200,
+  portfolio,
+}: {
+  share: IEarnDesktopShare;
+  minWidth?: number;
+  portfolio?: boolean;
+}) {
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
@@ -142,10 +200,19 @@ function ShareCard({ share }: { share: IEarnDesktopShare }) {
   const shownTokens = tokens.slice(0, CARD_TOKEN_COUNT);
   const moreTokens = tokens.length - shownTokens.length;
   return (
-    <YStack gap="$2" minWidth={200}>
+    <YStack gap="$2" minWidth={minWidth}>
       <XStack ai="center" jc="space-between" gap="$6">
-        <XStack ai="center" gap="$1.5" minWidth={0} flexShrink={1}>
-          <Token size="xs" tokenImageUri={share.logoURI} />
+        <XStack
+          ai="center"
+          gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+          minWidth={0}
+          flexShrink={1}
+        >
+          <ProtocolSplitToken
+            size="xs"
+            tokenImageUri={share.logoURI}
+            portfolio={portfolio}
+          />
           <SizableText size="$bodyMdMedium" numberOfLines={1}>
             {share.name}
           </SizableText>
@@ -181,10 +248,18 @@ function ShareCard({ share }: { share: IEarnDesktopShare }) {
         </YStack>
       ) : null}
       {shownTokens.length ? (
-        <XStack ai="center" gap="$2.5" flexWrap="wrap">
+        <XStack
+          ai="center"
+          gap={platformEnv.isDesktop ? '$3' : '$2.5'}
+          flexWrap="wrap"
+        >
           {shownTokens.map((token) => (
             <XStack key={token.symbol} ai="center" gap="$1">
-              <Token size="xxs" tokenImageUri={token.logoURI} />
+              <ProtocolSplitToken
+                size="xxs"
+                tokenImageUri={token.logoURI}
+                portfolio={portfolio}
+              />
               <SizableText size="$bodySm" color="$textSubdued">
                 {token.symbol}
               </SizableText>
@@ -202,7 +277,13 @@ function ShareCard({ share }: { share: IEarnDesktopShare }) {
 }
 
 // "N more" named, each with its share
-function RestCard({ items }: { items: IEarnDesktopShare[] }) {
+function RestCard({
+  items,
+  portfolio,
+}: {
+  items: IEarnDesktopShare[];
+  portfolio?: boolean;
+}) {
   const earnCopy = useEarnDesktopHomeCopy();
   const shown = items.slice(0, REST_CARD_ROW_COUNT);
   const moreCount = items.length - shown.length;
@@ -210,8 +291,17 @@ function RestCard({ items }: { items: IEarnDesktopShare[] }) {
     <YStack gap="$2" minWidth={180}>
       {shown.map((item) => (
         <XStack key={item.key} ai="center" jc="space-between" gap="$6">
-          <XStack ai="center" gap="$1.5" minWidth={0} flexShrink={1}>
-            <Token size="xs" tokenImageUri={item.logoURI} />
+          <XStack
+            ai="center"
+            gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+            minWidth={0}
+            flexShrink={1}
+          >
+            <ProtocolSplitToken
+              size="xs"
+              tokenImageUri={item.logoURI}
+              portfolio={portfolio}
+            />
             <SizableText size="$bodyMd" numberOfLines={1}>
               {item.name}
             </SizableText>
@@ -285,10 +375,12 @@ function InteractiveProtocolSplit({
   shares,
   onOpenProtocols,
   onWarm,
+  portfolio,
 }: {
   shares: IEarnDesktopShares;
   onOpenProtocols: (keys: string[]) => void;
   onWarm?: () => void;
+  portfolio?: boolean;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const reduceMotion = useReducedMotion();
@@ -372,11 +464,15 @@ function InteractiveProtocolSplit({
       onOpenProtocols(keys);
     }
   };
-  const renderCard = (item: ISplitItem) =>
+  const renderCard = (item: ISplitItem, source: 'bar' | 'legend') =>
     item.share ? (
-      <ShareCard share={item.share} />
+      <ShareCard
+        share={item.share}
+        minWidth={platformEnv.isDesktop && source === 'legend' ? 194 : 200}
+        portfolio={portfolio}
+      />
     ) : (
-      <RestCard items={rest?.items ?? []} />
+      <RestCard items={rest?.items ?? []} portfolio={portfolio} />
     );
   const toneTransition = reduceMotion ? undefined : 'quick';
 
@@ -385,6 +481,7 @@ function InteractiveProtocolSplit({
       <XStack
         h={BAR_HIT_HEIGHT}
         my={-(BAR_HIT_HEIGHT - BAR_HEIGHT) / 2}
+        gap={platformEnv.isDesktop ? 4 : undefined}
         aria-hidden
       >
         {items.map((item, index) => {
@@ -397,7 +494,7 @@ function InteractiveProtocolSplit({
               placement="top"
               triggerAsChild
               open={isActive && active?.source === 'bar'}
-              renderContent={renderCard(item)}
+              renderContent={renderCard(item, 'bar')}
               renderTrigger={
                 <YStack
                   testID={`earn-split-segment-${item.key}`}
@@ -405,7 +502,7 @@ function InteractiveProtocolSplit({
                   minWidth={MIN_SEGMENT_WIDTH}
                   h="100%"
                   jc="center"
-                  pr={isLast ? 0 : SEGMENT_GAP}
+                  pr={platformEnv.isDesktop || isLast ? 0 : SEGMENT_GAP}
                   cursor="pointer"
                   // A share's width eases when the figures move
                   transition={reduceMotion ? undefined : 'smooth'}
@@ -449,12 +546,19 @@ function InteractiveProtocolSplit({
               placement="bottom"
               triggerAsChild
               open={isActive && active?.source === 'legend'}
-              renderContent={renderCard(item)}
+              contentProps={
+                platformEnv.isDesktop && item.share
+                  ? { py: '$3', px: '$4', borderRadius: '$3' }
+                  : undefined
+              }
+              renderContent={renderCard(item, 'legend')}
               renderTrigger={
                 <YStack
                   testID={`earn-split-entry-${item.key}`}
                   role="button"
                   aria-label={`${name} ${percent}`}
+                  maxWidth={platformEnv.isDesktop ? '100%' : undefined}
+                  minWidth={platformEnv.isDesktop ? 0 : undefined}
                   gap="$1"
                   px="$2"
                   mx="$-2"
@@ -475,11 +579,24 @@ function InteractiveProtocolSplit({
                   onPress={press}
                   {...buildKeyboardPressProps(press)}
                 >
-                  <XStack gap="$1.5" ai="center">
+                  <XStack
+                    gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+                    ai="center"
+                    minWidth={platformEnv.isDesktop ? 0 : undefined}
+                  >
                     {item.share ? (
-                      <Token size="xs" tokenImageUri={item.share.logoURI} />
+                      <ProtocolSplitToken
+                        size="xs"
+                        tokenImageUri={item.share.logoURI}
+                        portfolio={portfolio}
+                      />
                     ) : null}
-                    <SizableText size="$bodyMd" color="$textSubdued">
+                    <SizableText
+                      size="$bodyMd"
+                      color="$textSubdued"
+                      flexShrink={platformEnv.isDesktop ? 1 : undefined}
+                      numberOfLines={platformEnv.isDesktop ? 1 : undefined}
+                    >
                       {name}
                     </SizableText>
                   </XStack>
@@ -511,12 +628,14 @@ export function ProtocolSplit({
   shares,
   onOpenProtocols,
   onWarm,
+  portfolio,
 }: {
   shares: IEarnDesktopShares;
   /** A share's protocol key, or for "N more" the keys it counts */
   onOpenProtocols?: (keys: string[]) => void;
   /** Loads the page a press opens, while a share is pointed at or focused */
   onWarm?: () => void;
+  portfolio?: boolean;
 }) {
   if (!onOpenProtocols) {
     return <StaticProtocolSplit shares={shares} />;
@@ -526,6 +645,7 @@ export function ProtocolSplit({
       shares={shares}
       onOpenProtocols={onOpenProtocols}
       onWarm={onWarm}
+      portfolio={portfolio}
     />
   );
 }

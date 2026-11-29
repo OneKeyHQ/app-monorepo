@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -138,7 +139,13 @@ export function EarnAssetPickTrigger({
       <EarnHeaderPickRow>
         <EarnHeaderPickCell
           testID={testID}
-          label={lead ?? ''}
+          label={
+            lead ??
+            (platformEnv.isDesktop && purpose === 'earn'
+              ? intl.formatMessage({ id: ETranslations.earn_title })
+              : '')
+          }
+          showLabel={!(platformEnv.isDesktop && purpose === 'earn')}
           logo={
             pick.kind === 'class' ? (
               <EarnAssetLogos logos={kindLogos} size="xs" />
@@ -165,6 +172,8 @@ export function EarnAssetPickTrigger({
     return (
       <EarnHeaderNetworkMenu
         testID={`${testID}-network`}
+        desktopEarn={Boolean(platformEnv.isDesktop && purpose === 'earn')}
+        showLabel={!(platformEnv.isDesktop && purpose === 'earn')}
         selectedId={pickNetworkId}
         selected={{ name: networkWords, logoURI: badgeLogoURI }}
         networks={(menuNetworks?.networks ?? []).map((network) => ({

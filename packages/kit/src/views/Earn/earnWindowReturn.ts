@@ -7,6 +7,7 @@ import {
   useAccountSelectorStorageInitDoneAtom,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   EModalStakingRoutes,
@@ -16,6 +17,11 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
+
+import { createExternalEarnReturnGuard } from './externalEarnReturnGuard';
+import { useVerifiedExternalWalletOwner } from './hooks/useVerifiedExternalWalletOwner';
+
+import type { IExternalEarnReturnGuard } from './externalEarnReturnGuard';
 
 // Back from a page a window opened (the Earn window's Details, the Loans
 // window's Manage) opens that window again as it was left (demo 10-30).
@@ -41,10 +47,19 @@ type ITicket = {
   pageName: ETabEarnRoutes;
   pageKey?: string;
   leftAt: number;
+  ownerGuard?: IExternalEarnReturnGuard;
+  claimTimer?: ReturnType<typeof setTimeout>;
 };
 
 // One at a time: the last page a window opened
 let ticket: ITicket | undefined;
+
+function clearTicket(mine: ITicket | undefined) {
+  if (!mine || ticket !== mine) return;
+  ticket = undefined;
+  if (mine.claimTimer) clearTimeout(mine.claimTimer);
+  mine.ownerGuard?.dispose();
+}
 
 // A page showing later than this after its window closed isn't that one
 const CLAIM_MS = 5000;
@@ -57,7 +72,36 @@ export function leaveEarnWindowFor(
   scope: IEarnWindowScope,
 ) {
   if (scope.networkId && ('anonymous' in scope || scope.accountId)) {
-    ticket = { window, scope, pageName, leftAt: Date.now() };
+    let ownerGuard: IExternalEarnReturnGuard | undefined;
+    if (
+      platformEnv.isDesktop &&
+      'accountId' in scope &&
+      accountUtils.isExternalAccount({ accountId: scope.accountId })
+    ) {
+      if (scope.ownerToken && scope.ownerRevision) {
+        ownerGuard = createExternalEarnReturnGuard({
+          accountId: scope.accountId,
+          ownerToken: scope.ownerToken,
+          ownerRevision: scope.ownerRevision,
+        });
+      }
+      if (!ownerGuard) {
+        clearTicket(ticket);
+        return;
+      }
+    }
+    clearTicket(ticket);
+    const next: ITicket = {
+      window,
+      scope,
+      pageName,
+      leftAt: Date.now(),
+      ownerGuard,
+    };
+    ticket = next;
+    next.claimTimer = setTimeout(() => {
+      if (!next.pageKey) clearTicket(next);
+    }, CLAIM_MS);
   }
 }
 
@@ -67,7 +111,24 @@ export const matchesEarnWindowScope = (
 ) => {
   if (!a || !b || a.networkId !== b.networkId) return false;
   if ('anonymous' in a) return 'anonymous' in b;
-  return 'accountId' in b && a.accountId === b.accountId;
+  if (!('accountId' in b) || a.accountId !== b.accountId) return false;
+  const requiresOwner = Boolean(
+    a.ownerToken ||
+    b.ownerToken ||
+    a.ownerRevision ||
+    b.ownerRevision ||
+    (platformEnv.isDesktop &&
+      accountUtils.isExternalAccount({ accountId: a.accountId })),
+  );
+  return (
+    !requiresOwner ||
+    Boolean(
+      a.ownerToken &&
+      a.ownerRevision &&
+      a.ownerToken === b.ownerToken &&
+      a.ownerRevision === b.ownerRevision,
+    )
+  );
 };
 
 export function useEarnWindowScope({
@@ -81,6 +142,7 @@ export function useEarnWindowScope({
 }): IEarnWindowScope | undefined {
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const [isStorageInitialized] = useAccountSelectorStorageInitDoneAtom();
+  const owner = useVerifiedExternalWalletOwner(accountId);
   if (!networkId || !isStorageInitialized) return undefined;
   if (accountId) {
     const isCurrentWallet =
@@ -90,7 +152,21 @@ export function useEarnWindowScope({
       ? selectedAccount.othersWalletAccountId === accountId
       : isCurrentWallet &&
         selectedAccount.indexedAccountId === indexedAccountId;
-    return isCurrentAccount ? { accountId, networkId } : undefined;
+    if (!isCurrentAccount) return undefined;
+    if (
+      platformEnv.isDesktop &&
+      accountUtils.isExternalAccount({ accountId })
+    ) {
+      return owner.isReady && owner.ownerToken && owner.isCurrent()
+        ? {
+            accountId,
+            networkId,
+            ownerToken: owner.ownerToken,
+            ownerRevision: owner.sharedRevision,
+          }
+        : undefined;
+    }
+    return { accountId, networkId };
   }
   if (
     !selectedAccount.walletId &&
@@ -119,14 +195,20 @@ export function captureEarnWindowReturnOnSend(
   scope: IEarnWindowScope,
 ) {
   const mine = ticket;
+  const guardWasCurrent = !mine?.ownerGuard || mine.ownerGuard.isCurrent();
   return () => {
     if (
       label &&
       MOVING_LABELS.has(label) &&
       ticket === mine &&
-      matchesEarnWindowScope(mine?.scope, scope)
+      guardWasCurrent &&
+      (!mine?.ownerGuard || mine.ownerGuard.isCurrent()) &&
+      mine?.scope.networkId === scope.networkId &&
+      'accountId' in mine.scope &&
+      'accountId' in scope &&
+      mine.scope.accountId === scope.accountId
     ) {
-      ticket = undefined;
+      clearTicket(mine);
     }
   };
 }
@@ -148,13 +230,26 @@ const getFocusedKey = (tree: IRouteTree | undefined): string | undefined => {
 
 function reopen(mine: ITicket, underKey: string | undefined) {
   setTimeout(() => {
-    if (ticket !== mine) return;
-    ticket = undefined;
-    if (underKey && getFocusedKey(getRootTree()) !== underKey) return;
-    rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
-      screen: EModalRoutes.StakingModal,
-      params: mine.window,
-    });
+    void (async () => {
+      if (ticket !== mine) return;
+      if (
+        (underKey && getFocusedKey(getRootTree()) !== underKey) ||
+        (mine.ownerGuard &&
+          (!mine.ownerGuard.isCurrent() ||
+            !(await mine.ownerGuard.verify()))) ||
+        ticket !== mine ||
+        (mine.ownerGuard && !mine.ownerGuard.isCurrent()) ||
+        (underKey && getFocusedKey(getRootTree()) !== underKey)
+      ) {
+        clearTicket(mine);
+        return;
+      }
+      clearTicket(mine);
+      rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
+        screen: EModalRoutes.StakingModal,
+        params: mine.window,
+      });
+    })();
   }, REOPEN_DELAY_MS);
 }
 
@@ -165,15 +260,29 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
   const accountId = scope && 'accountId' in scope ? scope.accountId : undefined;
   const anonymous = Boolean(scope && 'anonymous' in scope);
   const networkId = scope?.networkId;
+  const ownerToken =
+    scope && 'accountId' in scope ? scope.ownerToken : undefined;
+  const ownerRevision =
+    scope && 'accountId' in scope ? scope.ownerRevision : undefined;
   useEffect(() => {
     const mine = ticket;
     if (!mine) return undefined;
     const accountScope =
-      networkId && accountId ? { accountId, networkId } : undefined;
+      networkId && accountId
+        ? { accountId, networkId, ownerToken, ownerRevision }
+        : undefined;
     const guestScope: IEarnWindowScope | undefined =
       networkId && anonymous ? { anonymous: true, networkId } : undefined;
-    if (!matchesEarnWindowScope(mine.scope, accountScope ?? guestScope)) {
-      if (mine.pageKey === routeKey) ticket = undefined;
+    const pendingExternalScope =
+      !networkId &&
+      !accountId &&
+      !anonymous &&
+      Boolean(mine.ownerGuard?.isCurrent());
+    if (
+      !pendingExternalScope &&
+      !matchesEarnWindowScope(mine.scope, accountScope ?? guestScope)
+    ) {
+      if (mine.pageKey === routeKey) clearTicket(mine);
       return undefined;
     }
     const isFor = mine?.pageKey
@@ -183,6 +292,7 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
       return undefined;
     }
     mine.pageKey = routeKey;
+    if (mine.claimTimer) clearTimeout(mine.claimTimer);
     const isMine = () => ticket === mine;
     // What a back from the page shows: the screen under it
     const stackRoutes = navigation.getState()?.routes ?? [];
@@ -207,7 +317,7 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
       if (type === 'GO_BACK' || isSinglePop) {
         setTimeout(backToWindow, 0);
       } else if (isMine()) {
-        ticket = undefined;
+        clearTicket(mine);
       }
     });
     return () => {
@@ -224,5 +334,14 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
         }
       }, 0);
     };
-  }, [accountId, anonymous, navigation, networkId, routeKey, routeName]);
+  }, [
+    accountId,
+    anonymous,
+    navigation,
+    networkId,
+    ownerRevision,
+    ownerToken,
+    routeKey,
+    routeName,
+  ]);
 }

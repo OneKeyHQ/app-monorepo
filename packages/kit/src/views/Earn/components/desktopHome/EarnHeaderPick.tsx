@@ -26,17 +26,22 @@ export function EarnHeaderPickCell({
   logo,
   value,
   onPress,
+  showLabel = true,
 }: {
   testID?: string;
   label: string;
   logo?: ReactNode;
   value: string;
   onPress: () => void;
+  showLabel?: boolean;
 }) {
   return (
     <YStack
       testID={testID}
       role="button"
+      aria-label={
+        showLabel ? undefined : [label, value].filter(Boolean).join(', ')
+      }
       px="$2"
       py="$1"
       minWidth={0}
@@ -50,9 +55,11 @@ export function EarnHeaderPickCell({
       onPress={onPress}
       {...buildKeyboardPressProps(onPress, 2)}
     >
-      <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-        {label}
-      </SizableText>
+      {showLabel ? (
+        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+          {label}
+        </SizableText>
+      ) : null}
       <XStack ai="center" gap="$1.5" h="$6" minWidth={0}>
         {logo}
         <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>

@@ -21,6 +21,11 @@ export type IBorrowActionType = 'supply' | 'withdraw' | 'borrow' | 'repay';
 
 export type ITokenSelectorMode = 'navigation' | 'popover' | 'disabled';
 
+export type IManagePositionOwnerCapability = {
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+};
+
 // ============================================================================
 // Confirm Params
 // ============================================================================
@@ -31,6 +36,7 @@ export interface IManagePositionConfirmParams {
   repayAll?: boolean;
   accountAddress?: string;
   workflowHandoff?: IBorrowWorkflowHandoff;
+  isSubmitCurrent?: () => boolean;
 }
 
 export interface IBorrowApproveTarget {
@@ -71,6 +77,8 @@ export interface IManagePositionApproval {
 export interface IManagePositionProps {
   // Core identifiers
   accountId: string;
+  accountAddress?: string;
+  ownerCapability?: IManagePositionOwnerCapability;
   networkId: string;
   providerName: string;
   borrowMarketAddress: string;
@@ -83,6 +91,7 @@ export interface IManagePositionProps {
   // An amount to start on, entered once as if typed (the Earn Router page
   // after a withdrawal: what it took out)
   initialAmount?: string;
+  preserveSubmittedAmount?: boolean;
   // The caller's own token picker (Pay with) in place of the reserve picker
   onTokenSelectorPress?: () => void;
   // Pay with's chip as the caller has it (the token just picked while its
@@ -106,6 +115,8 @@ export interface IManagePositionProps {
   // A new key presses the button once by itself, as soon as the amount has
   // passed its checks: the swap that paid for this supply asked for it
   autoSubmitKey?: number;
+  autoSubmitAmount?: string;
+  isAutoSubmitCurrent?: () => boolean;
   // Told when that press happens, so a remounted form doesn't press again
   onAutoSubmit?: () => void;
   repayAllBalance?: string;
@@ -279,7 +290,11 @@ export interface IActionFooterProps {
   isInModalContext?: boolean;
   beforeFooter?: ReactElement | null;
   isAmountFocused: boolean;
+  ownerCapability?: IManagePositionOwnerCapability;
   autoSubmitKey?: number;
+  autoSubmitAmount?: string;
+  autoSubmitAmountReady?: boolean;
+  isAutoSubmitCurrent?: () => boolean;
   onAutoSubmit?: () => void;
 }
 

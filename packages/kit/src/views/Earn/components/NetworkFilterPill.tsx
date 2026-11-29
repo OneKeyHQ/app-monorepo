@@ -17,6 +17,7 @@ import type { IStackProps } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar/NetworkAvatar';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 
 import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
@@ -153,12 +154,29 @@ function NetworkFilterPill({
         }
         title={allNetworksLabel}
         onPress={onReset}
+        {...(platformEnv.isDesktop
+          ? {
+              role: 'button' as const,
+              'aria-pressed': isAllSelected,
+              ...buildKeyboardPressProps(onReset),
+            }
+          : undefined)}
       >
-        {isAllSelected ? <ListItem.CheckMark /> : <Stack w="$5" />}
+        {isAllSelected ? (
+          <ListItem.CheckMark
+            {...(platformEnv.isDesktop ? { w: '$6', ml: '$-1' } : undefined)}
+          />
+        ) : (
+          <Stack
+            w={platformEnv.isDesktop ? '$6' : '$5'}
+            ml={platformEnv.isDesktop ? '$-1' : undefined}
+          />
+        )}
       </ListItem>
       {networks.map((network) => {
         const isSelected = selectedNetworkIds.includes(network.id);
         const count = networkAssetCounts[network.id] ?? 0;
+        const toggleNetwork = () => onToggle(network.id);
         return (
           <ListItem
             key={network.id}
@@ -176,7 +194,14 @@ function NetworkFilterPill({
               />
             }
             title={network.name}
-            onPress={() => onToggle(network.id)}
+            onPress={toggleNetwork}
+            {...(platformEnv.isDesktop
+              ? {
+                  role: 'checkbox' as const,
+                  'aria-checked': isSelected,
+                  ...buildKeyboardPressProps(toggleNetwork),
+                }
+              : undefined)}
           >
             {count > 0 ? (
               <SizableText
@@ -187,7 +212,18 @@ function NetworkFilterPill({
                 {String(count)}
               </SizableText>
             ) : null}
-            {isSelected ? <ListItem.CheckMark /> : <Stack w="$5" />}
+            {isSelected ? (
+              <ListItem.CheckMark
+                {...(platformEnv.isDesktop
+                  ? { w: '$6', ml: '$-1' }
+                  : undefined)}
+              />
+            ) : (
+              <Stack
+                w={platformEnv.isDesktop ? '$6' : '$5'}
+                ml={platformEnv.isDesktop ? '$-1' : undefined}
+              />
+            )}
           </ListItem>
         );
       })}

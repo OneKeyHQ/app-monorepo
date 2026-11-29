@@ -8,6 +8,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EARN_LIST_ROW_GAP } from '../earnListRhythm';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
 
+import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
   EarnDesktopLoanPairRow,
   useEarnDesktopLoanPairs,
@@ -66,11 +67,15 @@ function BasicEarnPhoneLoansPreview({
   isMarketsLoaded,
   onOpenPair,
   onOpenAll,
+  hasListError,
+  retryList,
 }: {
   markets: IEarnDesktopMarketReserves[];
   isMarketsLoaded: boolean;
   onOpenPair: (pair: IEarnDesktopLoanPair) => void;
   onOpenAll: () => void;
+  hasListError?: boolean;
+  retryList?: () => Promise<void>;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -79,6 +84,9 @@ function BasicEarnPhoneLoansPreview({
     () => pickLoanPreviewPairs(pairs, PREVIEW_COUNT),
     [pairs],
   );
+  if (hasListError && retryList) {
+    return <EarnAccountMarketsError onRetry={retryList} />;
+  }
   if (!isMarketsLoaded || !isStableListIn) {
     return <PreviewSkeleton />;
   }

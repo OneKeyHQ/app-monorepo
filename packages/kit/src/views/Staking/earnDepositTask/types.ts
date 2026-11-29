@@ -87,6 +87,7 @@ export type IEarnStakeConfirmParams = IApproveConfirmFnParams & {
   taskMode?: 'deposit';
   taskAccountAddress?: string;
   isSendCurrent?: () => boolean;
+  isReviewPrecisionCurrent?: () => boolean;
   resumeTaskState?: IDepositTaskState;
   directDepositTask?: IDirectDepositTaskConfig;
   prepareWrappedDeposit?: IDirectDepositTaskConfig['prepareDeposit'];

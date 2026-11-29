@@ -30,6 +30,32 @@ import type { IRefreshOptions } from '../../../hooks/useEarnPortfolio';
 
 const EMPTY_CACHE: Record<string, IEarnPortfolioPositionsResponse> = {};
 
+type ICachedFailures = { discovery: boolean; scopes: string[] };
+
+function seedFailures(
+  cached: Record<string, IEarnPortfolioPositionsResponse>,
+  failures?: ICachedFailures,
+) {
+  const keys = new Set([
+    ...Object.entries(cached)
+      .filter(([, value]) => value.errors.length > 0)
+      .map(([key]) => key),
+    ...(failures?.scopes ?? []),
+  ]);
+  return {
+    discovery: failures?.discovery ?? false,
+    discoverySeq: 0,
+    scopes: new Map(Array.from(keys, (key) => [key, { seq: 0, failed: true }])),
+  };
+}
+
+function hasFailures(failures: ReturnType<typeof seedFailures>) {
+  return (
+    failures.discovery ||
+    Array.from(failures.scopes.values()).some((entry) => entry.failed)
+  );
+}
+
 /**
  * Every position of the active wallet across its earn accounts, fetched one
  * (account, network, provider) scope at a time so the page fills in as the
@@ -52,15 +78,24 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
   const cached =
     bucket?.accountScope === accountKey ? bucket.scopes : EMPTY_CACHE;
+  const cachedFailures =
+    bucket?.accountScope === accountKey ? bucket.failures : undefined;
   // Read by the account-switch effect only; the cache must not re-run it.
   const cachedRef = useRef(cached);
+  const cachedFailuresRef = useRef(cachedFailures);
   useLayoutEffect(() => {
     cachedRef.current = cached;
-  }, [cached]);
+    cachedFailuresRef.current = cachedFailures;
+  }, [cached, cachedFailures]);
 
   const resultsRef = useRef(
     new Map<string, IEarnPortfolioPositionsResponse>(Object.entries(cached)),
   );
+  const failuresRef = useRef(seedFailures(cached, cachedFailures));
+  const [failureState, setFailureState] = useState(() => ({
+    accountKey,
+    hasError: hasFailures(seedFailures(cached, cachedFailures)),
+  }));
   // What the page renders is marked with the account it belongs to: on an
   // account switch the new account's cache stands in the very render the
   // account changes, before the effect below seeds the refs, so not one
@@ -77,6 +112,10 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   const isLoading = isSeeded
     ? isLoadingState
     : Object.keys(cached).length === 0;
+  const hasError =
+    failureState.accountKey === accountKey
+      ? failureState.hasError
+      : hasFailures(seedFailures(cached, cachedFailures));
   // Bumped by a full refresh and on unmount: every read started before is
   // stale. A partial refresh rides alongside whatever is in flight, so a
   // claim's refresh of one provider never cancels a full load.
@@ -87,8 +126,47 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   // load's slow read of a provider never puts back the balance a claim's
   // later partial read has already replaced.
   const sentSeqRef = useRef(0);
+  const sentScopeSeqRef = useRef(new Map<string, number>());
   const shownSeqRef = useRef(new Map<string, number>());
   const loadedAccountKeyRef = useRef<string | undefined>(undefined);
+
+  const publishFailures = useCallback(() => {
+    const failures = failuresRef.current;
+    const savedFailures = {
+      discovery: failures.discovery,
+      scopes: Array.from(failures.scopes.entries())
+        .filter(([, entry]) => entry.failed)
+        .map(([key]) => key),
+    };
+    const hasCurrentFailure = hasFailures(failures);
+    setFailureState({
+      accountKey,
+      hasError: hasCurrentFailure,
+    });
+    if (earnAccountKey) {
+      const byScope = Object.fromEntries(resultsRef.current);
+      setCache((prev) => {
+        if (!accountScope.isCurrent()) return prev;
+        if (
+          !hasCurrentFailure &&
+          Object.keys(byScope).length === 0 &&
+          prev[earnAccountKey]?.accountScope !== accountKey
+        )
+          return prev;
+        return {
+          ...prev,
+          [earnAccountKey]: {
+            accountScope: accountKey,
+            scopes:
+              prev[earnAccountKey]?.accountScope === accountKey
+                ? prev[earnAccountKey].scopes
+                : byScope,
+            failures: savedFailures,
+          },
+        };
+      });
+    }
+  }, [accountKey, accountScope, earnAccountKey, setCache]);
 
   const publish = useCallback(() => {
     setResultsState({
@@ -101,7 +179,14 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
         accountScope.isCurrent()
           ? {
               ...prev,
-              [earnAccountKey]: { accountScope: accountKey, scopes: byScope },
+              [earnAccountKey]: {
+                accountScope: accountKey,
+                scopes: byScope,
+                failures:
+                  prev[earnAccountKey]?.accountScope === accountKey
+                    ? prev[earnAccountKey].failures
+                    : undefined,
+              },
             }
           : prev,
       );
@@ -122,6 +207,9 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
         requestId !== requestIdRef.current || !accountScope.isCurrent();
       if (!accountId && !indexedAccountId) {
         resultsRef.current.clear();
+        failuresRef.current.discovery = false;
+        failuresRef.current.scopes.clear();
+        publishFailures();
         publish();
         setIsLoadingState(false);
         return;
@@ -132,6 +220,8 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
         setIsLoadingState(true);
       }
       try {
+        sentSeqRef.current += 1;
+        const discoverySeq = sentSeqRef.current;
         let assets: Awaited<
           ReturnType<
             typeof backgroundApiProxy.serviceStaking.getAvailableAssetsV2
@@ -154,10 +244,20 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
         } catch {
           // The asset list or the accounts could not be read: keep what the
           // page shows; the next refresh retries.
+          if (!isStale() && discoverySeq >= failuresRef.current.discoverySeq) {
+            failuresRef.current.discoverySeq = discoverySeq;
+            failuresRef.current.discovery = true;
+            publishFailures();
+          }
           return;
         }
         if (isStale()) {
           return;
+        }
+        if (!isPartial && discoverySeq >= failuresRef.current.discoverySeq) {
+          failuresRef.current.discoverySeq = discoverySeq;
+          failuresRef.current.discovery = false;
+          publishFailures();
         }
         const requests = buildPositionsRequests({
           accountId,
@@ -168,12 +268,28 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           const wanted = new Set(requests.map((request) => request.key));
           let pruned = false;
           Array.from(resultsRef.current.keys()).forEach((key) => {
-            if (!wanted.has(key)) {
+            if (
+              !wanted.has(key) &&
+              (sentScopeSeqRef.current.get(key) ?? 0) <= discoverySeq &&
+              (shownSeqRef.current.get(key) ?? 0) <= discoverySeq &&
+              (failuresRef.current.scopes.get(key)?.seq ?? 0) <= discoverySeq
+            ) {
               resultsRef.current.delete(key);
               shownSeqRef.current.delete(key);
+              sentScopeSeqRef.current.delete(key);
               pruned = true;
             }
           });
+          Array.from(failuresRef.current.scopes.keys()).forEach((key) => {
+            if (
+              !wanted.has(key) &&
+              (sentScopeSeqRef.current.get(key) ?? 0) <= discoverySeq &&
+              (failuresRef.current.scopes.get(key)?.seq ?? 0) <= discoverySeq
+            ) {
+              failuresRef.current.scopes.delete(key);
+            }
+          });
+          publishFailures();
           // A scope the wallet no longer holds on leaves the page and the
           // cache now, not only once some other scope happens to land.
           if (pruned) {
@@ -200,6 +316,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
               }
               sentSeqRef.current += 1;
               const seq = sentSeqRef.current;
+              sentScopeSeqRef.current.set(request.key, seq);
               try {
                 const response =
                   await backgroundApiProxy.serviceStaking.getPortfolioPositions(
@@ -212,6 +329,16 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                   return;
                 }
                 shownSeqRef.current.set(request.key, seq);
+                const previousFailure = failuresRef.current.scopes.get(
+                  request.key,
+                );
+                if (!previousFailure || previousFailure.seq <= seq) {
+                  failuresRef.current.scopes.set(request.key, {
+                    seq,
+                    failed: response.errors.length > 0,
+                  });
+                  publishFailures();
+                }
                 // A vault whose read failed inside the scope keeps what it
                 // showed before; the vaults that read update.
                 const previous = resultsRef.current.get(request.key);
@@ -224,17 +351,37 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 publish();
               } catch {
                 // Keep what this scope showed before; the next refresh retries.
+                const previousFailure = failuresRef.current.scopes.get(
+                  request.key,
+                );
+                if (
+                  !isStale() &&
+                  (!previousFailure || previousFailure.seq <= seq)
+                ) {
+                  failuresRef.current.scopes.set(request.key, {
+                    seq,
+                    failed: true,
+                  });
+                  publishFailures();
+                }
               }
             }),
           ),
         );
       } finally {
-        if (!isStale()) {
+        if (!isPartial && !isStale()) {
           setIsLoadingState(false);
         }
       }
     },
-    [isActive, accountId, indexedAccountId, accountScope, publish],
+    [
+      isActive,
+      accountId,
+      indexedAccountId,
+      accountScope,
+      publish,
+      publishFailures,
+    ],
   );
 
   const refreshRef = useRef(refresh);
@@ -247,10 +394,13 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     // A reveal can refresh during layout, so seed before any B-account read.
     const seed = cachedRef.current;
     resultsRef.current = new Map(Object.entries(seed));
+    failuresRef.current = seedFailures(seed, cachedFailuresRef.current);
+    publishFailures();
     shownSeqRef.current = new Map();
+    sentScopeSeqRef.current = new Map();
     setResultsState({ accountKey, results: Object.values(seed) });
     setIsLoadingState(Object.keys(seed).length === 0);
-  }, [accountKey, isActive]);
+  }, [accountKey, isActive, publishFailures]);
   const passiveConnectedRef = useRef(false);
   const lastPassiveRefreshRef = useRef<typeof refresh | undefined>(undefined);
   const wasHiddenRef = useRef(false);
@@ -301,5 +451,5 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     [results],
   );
 
-  return { response, isLoading, refresh };
+  return { response, isLoading, hasError, refresh };
 }

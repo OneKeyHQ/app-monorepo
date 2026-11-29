@@ -1,5 +1,6 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import type {
@@ -15,6 +16,7 @@ import {
   EARN_OFFERS_MODAL_WIDTH,
   EARN_PAY_WITH_PICKER_SIZE,
   EARN_ROUTER_MODAL_HEIGHT,
+  getEarnPayWithRiskModalSize,
 } from '../../Earn/pages/EarnRouter/earnRouterModalSize';
 
 const InvestmentDetails = LazyLoad(
@@ -275,14 +277,16 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     // Pushed in the picker's modal, it keeps the picker's size: the modal
     // stays one size, and over the guide only the guide's edge shows
     modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
-    options: ({ route }) => ({
-      modalContentMaxHeight:
-        (
-          route.params as
-            | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenRisk]
-            | undefined
-        )?.modalHeight ?? EARN_PAY_WITH_PICKER_SIZE.height,
-    }),
+    options: ({ route }) => {
+      const params = route.params as
+        | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenRisk]
+        | undefined;
+      return getEarnPayWithRiskModalSize({
+        isDesktop: Boolean(platformEnv.isDesktop),
+        wideDesktopPicker: params?.wideDesktopPicker,
+        modalHeight: params?.modalHeight,
+      });
+    },
   },
   {
     name: EModalStakingRoutes.BorrowEModeSwitch,

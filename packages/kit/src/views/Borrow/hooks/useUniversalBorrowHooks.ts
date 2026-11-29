@@ -200,11 +200,14 @@ export function useUniversalBorrowSupply({
       accountAddress: approvalAccountAddress,
       workflowHandoff,
       fundingGuard,
+      isActionCurrent,
+      verifyActionCurrent,
       onSuccess,
       onFail,
     }: IBorrowBuildTxParams): Promise<boolean> => {
       const isCurrent = scope.capture();
-      if (!isCurrent()) return false;
+      const canStart = () => isCurrent() && (isActionCurrent?.() ?? true);
+      if (!canStart()) return false;
       // OK-59196: one-time DeFi risk disclaimer, same gate the earn stake flow
       // uses. Returns false so the caller can tell a rejection apart from a
       // completed hand-off and leave the form untouched.
@@ -217,13 +220,13 @@ export function useUniversalBorrowSupply({
       ) {
         return false;
       }
-      if (!isCurrent()) return false;
+      if (!canStart()) return false;
 
       const frozenAddress =
         approvalAccountAddress ??
         accountAddress ??
         (await getTaskAccountAddress({ accountId, networkId }));
-      if (!isCurrent()) return false;
+      if (!canStart()) return false;
 
       return runBorrowConfirmationTask({
         identity: {
@@ -247,6 +250,8 @@ export function useUniversalBorrowSupply({
         stakingInfo,
         navigationToTxConfirm,
         isCurrent,
+        isActionCurrent,
+        verifyActionCurrent,
         onSuccess,
         onFail,
         workflowHandoff,
@@ -306,11 +311,14 @@ export function useUniversalBorrowBorrow({
       stakingInfo,
       accountAddress: approvalAccountAddress,
       workflowHandoff,
+      isActionCurrent,
+      verifyActionCurrent,
       onSuccess,
       onFail,
     }: IBorrowBuildTxParams): Promise<boolean> => {
       const isCurrent = scope.capture();
-      if (!isCurrent()) return false;
+      const canStart = () => isCurrent() && (isActionCurrent?.() ?? true);
+      if (!canStart()) return false;
       // OK-59196: one-time DeFi risk disclaimer, same gate the earn stake flow
       // uses. Returns false so the caller can tell a rejection apart from a
       // completed hand-off and leave the form untouched.
@@ -323,13 +331,13 @@ export function useUniversalBorrowBorrow({
       ) {
         return false;
       }
-      if (!isCurrent()) return false;
+      if (!canStart()) return false;
 
       const frozenAddress =
         approvalAccountAddress ??
         accountAddress ??
         (await getTaskAccountAddress({ accountId, networkId }));
-      if (!isCurrent()) return false;
+      if (!canStart()) return false;
 
       return runBorrowConfirmationTask({
         identity: {
@@ -354,6 +362,8 @@ export function useUniversalBorrowBorrow({
         stakingInfo,
         navigationToTxConfirm,
         isCurrent,
+        isActionCurrent,
+        verifyActionCurrent,
         onSuccess,
         onFail,
         workflowHandoff,

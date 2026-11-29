@@ -21,7 +21,6 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { useBorrowMarkets } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowMarkets';
 import { warmWithdrawWaysOut } from '@onekeyhq/kit/src/views/Staking/components/UniversalWithdraw/warmWithdrawWaysOut';
 import {
   buildEarnProtocolInfo,
@@ -44,6 +43,7 @@ import {
   getHomeNetWorthAccountKey,
   useHomeNetWorthFigures,
 } from '../../../components/desktopHome/earnNetWorthStore';
+import { useEarnBorrowMarketList } from '../../../components/desktopHome/useEarnBorrowMarketList';
 import { useEarnDesktopAccountMarkets } from '../../../components/desktopHome/useEarnDesktopHomeData';
 import { NetworkFilterControl } from '../../../components/NetworkFilterControl';
 import { PortfolioPendingTxsProvider } from '../../../components/PortfolioTabContent';
@@ -246,23 +246,31 @@ export function MyPortfolioPage({
       setNetworkSelection({ accountKey: filterAccountKey, networkIds }),
     [filterAccountKey],
   );
+  const clearSelectedNetworks = useCallback(
+    () => setSelectedNetworkIds(ALL_NETWORKS),
+    [setSelectedNetworkIds],
+  );
 
   const {
     response: loadedResponse,
     isLoading: isPositionsLoading,
+    hasError: positionsError,
     refresh: refreshPositions,
   } = useEarnPortfolioPositions({ isActive: isFocused });
   // The account's positions in the lending markets, each market's answer as
   // the home last had it until this page's own lands
-  const { markets: borrowMarkets, isLoading: isBorrowMarketListLoading } =
-    useBorrowMarkets({ isActive: isFocused && READS_LENDING_MARKETS });
+  const marketSource = useEarnBorrowMarketList({
+    isActive: isFocused && READS_LENDING_MARKETS,
+  });
   const lendingMarketList = READS_LENDING_MARKETS
-    ? (borrowMarkets ?? NO_MARKETS)
+    ? marketSource.markets
     : NO_MARKETS;
   const lendingMarkets = useEarnDesktopAccountMarkets({
     markets: lendingMarketList,
-    isListReady: lendingMarketList.length > 0 || !isBorrowMarketListLoading,
+    isListReady: READS_LENDING_MARKETS ? marketSource.isReady : true,
     isActive: isFocused && READS_LENDING_MARKETS,
+    listGeneration: marketSource.generation,
+    isListGenerationCurrent: marketSource.isGenerationCurrent,
   });
   const homeFigures = useHomeNetWorthFigures(
     getHomeNetWorthAccountKey({
@@ -279,7 +287,12 @@ export function MyPortfolioPage({
   // positions can still be managed while the unresolved markets retry.
   const isFirstLoad =
     isPositionsLoading || (READS_LENDING_MARKETS && !lendingMarkets.isLoaded);
-  const lendingError = READS_LENDING_MARKETS && lendingMarkets.hasError;
+  const lendingError =
+    READS_LENDING_MARKETS && (marketSource.hasError || lendingMarkets.hasError);
+  const desktopPositionsError = Boolean(
+    platformEnv.isDesktop && positionsError,
+  );
+  const portfolioError = lendingError || desktopPositionsError;
   const isPositionListLoading =
     isPositionsLoading ||
     (READS_LENDING_MARKETS && !lendingMarkets.isLoaded && !lendingError);
@@ -314,6 +327,8 @@ export function MyPortfolioPage({
   const {
     rewards,
     isLoading: isRewardsLoading,
+    isWaitingForFirstRead: isRewardsFirstReadPending,
+    hasError: rewardsError,
     isLoadingMore: isRewardsLoadingMore,
     hasMore: hasMoreRewards,
     loadMore: loadMoreRewards,
@@ -324,7 +339,13 @@ export function MyPortfolioPage({
     isActive: isFocused,
   });
 
-  const refreshLendingMarkets = lendingMarkets.refresh;
+  const refreshAccountMarkets = lendingMarkets.refresh;
+  const retryMarketList = marketSource.retry;
+  const hasMarketListError = marketSource.hasError;
+  const refreshLendingMarkets = useCallback(async () => {
+    if (hasMarketListError) await retryMarketList();
+    else await refreshAccountMarkets();
+  }, [hasMarketListError, refreshAccountMarkets, retryMarketList]);
   const refreshAll = useCallback(
     async (options?: IRefreshOptions) => {
       await Promise.all([
@@ -335,6 +356,17 @@ export function MyPortfolioPage({
     },
     [refreshLendingMarkets, refreshPositions, refreshRewards],
   );
+  const retryPortfolioSources = useCallback(async () => {
+    await Promise.all([
+      desktopPositionsError ? refreshPositions() : undefined,
+      lendingError ? refreshLendingMarkets() : undefined,
+    ]);
+  }, [
+    desktopPositionsError,
+    lendingError,
+    refreshLendingMarkets,
+    refreshPositions,
+  ]);
 
   // The lending cards' own transactions (Withdraw, Repay, collateral,
   // E-Mode), which the Earn filter below never sees: it reads Earn's stake
@@ -760,7 +792,16 @@ export function MyPortfolioPage({
           figure: tableLayout ? (
             <EarnPortfolioRewardsTabFigure
               value={rewardsHeaderFiat}
-              isLoading={isRewardsLoading}
+              isLoading={
+                isRewardsLoading ||
+                Boolean(
+                  platformEnv.isDesktop &&
+                  (isRewardsFirstReadPending ||
+                    rewardsError ||
+                    shouldWaitForPositions ||
+                    desktopPositionsError),
+                )
+              }
               onPress={() => handleTabChange('rewards')}
             />
           ) : undefined,
@@ -843,8 +884,8 @@ export function MyPortfolioPage({
                 {/* DeFi Assets leaves the positions' rewards out; Rewards counts them.
                     On web the total is the home's Net Worth, the same figure
                     under the same name (demo 10-29) */}
-                {lendingError ? (
-                  <EarnAccountMarketsError onRetry={refreshLendingMarkets} />
+                {portfolioError ? (
+                  <EarnAccountMarketsError onRetry={retryPortfolioSources} />
                 ) : (
                   regularHeader
                 )}
@@ -860,7 +901,13 @@ export function MyPortfolioPage({
                     borderBottomColor="$borderSubdued"
                   >
                     {tabs}
-                    {networkFilter}
+                    {platformEnv.isDesktop &&
+                    primaryTab === 'assets' &&
+                    isPositionListLoading &&
+                    availableNetworkIds.length === 0 &&
+                    selectedNetworkIds.length === 0
+                      ? null
+                      : networkFilter}
                   </XStack>
                 ) : (
                   tabs
@@ -877,7 +924,9 @@ export function MyPortfolioPage({
                           focusCardRequest={focusCardRequest}
                           protocols={visibleProtocols}
                           isLoading={isPositionListLoading}
-                          isUnavailable={lendingError}
+                          isUnavailable={portfolioError}
+                          isNetworkFiltered={selectedNetworkIds.length > 0}
+                          onClearNetworkFilter={clearSelectedNetworks}
                           pendingCountByProvider={pendingCountByProvider}
                           onManage={handleManage}
                           onRedeem={handleRedeem}
@@ -888,7 +937,7 @@ export function MyPortfolioPage({
                           focusCardRequest={focusCardRequest}
                           protocols={visibleProtocols}
                           isLoading={isPositionListLoading}
-                          isUnavailable={lendingError}
+                          isUnavailable={portfolioError}
                           pendingCountByProvider={pendingCountByProvider}
                           networkFilter={networkFilter}
                           onManage={handleManage}
@@ -908,7 +957,22 @@ export function MyPortfolioPage({
                       stage={stage}
                       onStageChange={setStage}
                       rewards={rewards}
-                      isLoading={isRewardsLoading}
+                      isLoading={
+                        isRewardsLoading ||
+                        Boolean(
+                          platformEnv.isDesktop && isRewardsFirstReadPending,
+                        )
+                      }
+                      isLedgerUnavailable={
+                        platformEnv.isDesktop && rewardsError
+                      }
+                      isPositionsUnavailable={desktopPositionsError}
+                      isPositionsLoading={
+                        platformEnv.isDesktop && shouldWaitForPositions
+                      }
+                      onRetryLedger={
+                        platformEnv.isDesktop ? refreshRewards : undefined
+                      }
                       isLoadingMore={isRewardsLoadingMore}
                       claimableGroups={claimableGroups}
                       pendingGroups={pendingGroups}

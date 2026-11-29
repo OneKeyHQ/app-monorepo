@@ -27,6 +27,18 @@ let mockOnBeforeRemove:
   | ((event: { data: { action: IMockAction } }) => void)
   | undefined;
 const mockNavigate = jest.fn<void, unknown[]>();
+const mockGuard = {
+  isCurrent: jest.fn(() => true),
+  verify: jest.fn(async () => true),
+  dispose: jest.fn(),
+};
+jest.mock('./externalEarnReturnGuard', () => ({
+  createExternalEarnReturnGuard: () => mockGuard,
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isDesktop: true },
+}));
 const mockGetRootState = jest.fn<
   { routes: { key: string }[]; index: number },
   []
@@ -87,6 +99,9 @@ beforeEach(() => {
   mockGetRootState.mockReturnValue({ routes: [home, page], index: 1 });
   mockStorageInitialized = true;
   mockSelectedAccount = {};
+  mockGuard.isCurrent.mockReset().mockReturnValue(true);
+  mockGuard.verify.mockReset().mockResolvedValue(true);
+  mockGuard.dispose.mockReset();
 });
 
 afterEach(() => {
@@ -183,4 +198,59 @@ it('clears the active ticket after its matching transaction is accepted', () => 
   captureEarnWindowReturnOnSend(EEarnLabels.Supply, walletA)();
   removePage('GO_BACK');
   expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it('captures a quick back while an external details scope is still pending', async () => {
+  const external = {
+    accountId: 'external--wc--return-test--0',
+    networkId: 'evm--1',
+    ownerToken: 'owner-a',
+    ownerRevision: '1|0',
+  };
+  leaveEarnWindowFor(page.name, modal, external);
+  renderHook(() => useEarnWindowReturn(undefined));
+  mockGetRootState.mockReturnValue({ routes: [home], index: 0 });
+  await act(async () => {
+    mockOnBeforeRemove?.({ data: { action: { type: 'GO_BACK' } } });
+    jest.runAllTimers();
+    await Promise.resolve();
+  });
+  expect(mockGuard.verify).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockGuard.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('does not reopen a ticket invalidated during external owner verification', async () => {
+  const external = {
+    accountId: 'external--wc--return-test--0',
+    networkId: 'evm--1',
+    ownerToken: 'owner-a',
+    ownerRevision: '1|0',
+  };
+  const pending = Promise.withResolvers<boolean>();
+  mockGuard.verify.mockReturnValueOnce(pending.promise);
+  leaveEarnWindowFor(page.name, modal, external);
+  renderHook(() => useEarnWindowReturn(external));
+  mockGetRootState.mockReturnValue({ routes: [home], index: 0 });
+  await act(async () => {
+    mockOnBeforeRemove?.({ data: { action: { type: 'GO_BACK' } } });
+    jest.runAllTimers();
+    mockGuard.isCurrent.mockReturnValue(false);
+    pending.resolve(true);
+    await Promise.resolve();
+  });
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockGuard.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('disposes an unclaimed external ticket after its claim window', () => {
+  const external = {
+    accountId: 'external--wc--return-test--0',
+    networkId: 'evm--1',
+    ownerToken: 'owner-a',
+    ownerRevision: '1|0',
+  };
+  leaveEarnWindowFor(page.name, modal, external);
+  act(() => jest.advanceTimersByTime(5000));
+  expect(mockGuard.dispose).toHaveBeenCalledTimes(1);
 });

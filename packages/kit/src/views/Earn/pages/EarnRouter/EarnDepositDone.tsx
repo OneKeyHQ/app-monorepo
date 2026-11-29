@@ -7,6 +7,7 @@ import {
   ANIMATE_ONLY_OPACITY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import { EarnFooterFade } from '../../../Staking/components/EarnFooterFade';
@@ -17,6 +18,8 @@ import {
 import { EarnOutcomeRow } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 
+import { EarnDoneReceiptRow } from './EarnDoneReceiptRow';
+
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 
 export type IEarnDepositDoneInfo = {
@@ -24,6 +27,7 @@ export type IEarnDepositDoneInfo = {
   symbol: string;
   // Where it went: the protocol, and its vault where it has one
   target?: string;
+  targetLogoURI?: string;
   // The result the form showed for the amount
   outcome?: IEarnOutcome;
 };
@@ -38,7 +42,13 @@ export const formatDoneAmount = (amount: string, symbol: string) =>
  * The top of a deposit or withdraw modal once the transaction is out: the
  * check grows in, then what was submitted and where it went
  */
-export function EarnDoneHeader({ line }: { line?: string }) {
+export function EarnDoneHeader({
+  line,
+  titleLineHeight,
+}: {
+  line?: string;
+  titleLineHeight?: number;
+}) {
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
   return (
@@ -65,7 +75,11 @@ export function EarnDoneHeader({ line }: { line?: string }) {
               enterStyle: TEXT_ENTER_STYLE,
             })}
       >
-        <SizableText size="$headingLg" textAlign="center">
+        <SizableText
+          size="$headingLg"
+          lineHeight={titleLineHeight}
+          textAlign="center"
+        >
           {intl.formatMessage({
             id: ETranslations.feedback_transaction_submitted,
           })}
@@ -95,32 +109,45 @@ export function EarnDepositDone({
   const copy = useEarnDesktopHomeCopy();
   const reduceMotion = useReducedMotion();
   const deposited = formatDoneAmount(info.amount, info.symbol);
+  const description = info.target
+    ? copy.depositedTo(deposited, info.target)
+    : deposited;
+  const outcomeRow = info.outcome?.values.length ? (
+    <YStack
+      px="$3.5"
+      {...(reduceMotion
+        ? null
+        : {
+            transition: 'fast',
+            animateOnly: ANIMATE_ONLY_OPACITY,
+            enterStyle: TEXT_ENTER_STYLE,
+          })}
+    >
+      <EarnOutcomeRow
+        testID="earn-deposit-done-outcome"
+        outcome={info.outcome}
+      />
+    </YStack>
+  ) : null;
   return (
     <>
-      <YStack px="$5" pt="$5" pb="$5" gap="$8">
+      <YStack px="$5" pt="$5" pb="$5" gap={platformEnv.isDesktop ? '$6' : '$8'}>
         <EarnDoneHeader
-          line={
-            info.target ? copy.depositedTo(deposited, info.target) : deposited
-          }
+          line={platformEnv.isDesktop ? undefined : description}
         />
-        {info.outcome?.values.length ? (
-          // Inset as the form's rows were, under the box's text
-          <YStack
-            px="$3.5"
-            {...(reduceMotion
-              ? null
-              : {
-                  transition: 'fast',
-                  animateOnly: ANIMATE_ONLY_OPACITY,
-                  enterStyle: TEXT_ENTER_STYLE,
-                })}
-          >
-            <EarnOutcomeRow
-              testID="earn-deposit-done-outcome"
-              outcome={info.outcome}
+        {platformEnv.isDesktop ? (
+          <YStack gap="$2">
+            <EarnDoneReceiptRow
+              target={info.target}
+              targetLogoURI={info.targetLogoURI}
+              amount={deposited}
+              accessibilityLabel={description}
             />
+            {outcomeRow}
           </YStack>
-        ) : null}
+        ) : (
+          outcomeRow
+        )}
       </YStack>
       <Page.Footer>
         <EarnFooterFade fadesIn>

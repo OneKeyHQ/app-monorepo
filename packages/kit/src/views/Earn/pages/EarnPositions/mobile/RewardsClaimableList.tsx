@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Empty,
-  NumberSizeableText,
   SizableText,
   Spinner,
   Stack,
@@ -21,6 +20,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type { IEarnRewardsPortfolioGroup } from '@onekeyhq/shared/types/staking';
 
@@ -89,14 +89,15 @@ export function RewardsGroupTotal({ group }: { group: IRewardsStageGroup }) {
   }
   if (group.amountOnly) {
     return (
-      <NumberSizeableText
+      <NumberSizeableTextWrapper
+        hideValue={Boolean(platformEnv.isDesktop)}
         size={size}
         formatter="balance"
         formatterOptions={{ tokenSymbol: group.amountOnly.symbol }}
         numberOfLines={1}
       >
         {group.amountOnly.amount}
-      </NumberSizeableText>
+      </NumberSizeableTextWrapper>
     );
   }
   return (
@@ -189,6 +190,7 @@ export function RewardsClaimableList({
   positions,
   ledgerGroups,
   isLoading = false,
+  isUnavailable = false,
   emptyTitle,
   onManage,
 }: {
@@ -197,6 +199,7 @@ export function RewardsClaimableList({
   ledgerGroups: IEarnRewardsPortfolioGroup[];
   /** the ledger part is still on its way: no empty state yet */
   isLoading?: boolean;
+  isUnavailable?: boolean;
   emptyTitle: string;
 } & IEarnPositionCardHandlers) {
   const expansion = useGroupExpansion();
@@ -240,6 +243,7 @@ export function RewardsClaimableList({
         </Stack>
       );
     }
+    if (isUnavailable) return null;
     return <Empty illustration="BlockCoins" title={emptyTitle} />;
   }
 

@@ -124,11 +124,22 @@ export function PositionPnlLine({
     );
   }
   const { netPnl, netPnlFiatValue, totalReward } = investment;
+  const hideDesktopAmount = platformEnv.isDesktop && hideValue;
   if (netPnl) {
     return (
       <XStack ai="center" gap="$1">
-        <EarnText size="$bodySm" text={netPnlFiatValue} />
-        <EarnText size="$bodySm" text={netPnl} />
+        <EarnText
+          size="$bodySm"
+          text={
+            hideDesktopAmount && netPnlFiatValue
+              ? { text: '****' }
+              : netPnlFiatValue
+          }
+        />
+        <EarnText
+          size="$bodySm"
+          text={hideDesktopAmount ? { text: '****' } : netPnl}
+        />
       </XStack>
     );
   }
@@ -153,7 +164,7 @@ export function PositionPnlLine({
               ? '$textSuccess'
               : '$textSubdued'
           }
-          text={totalReward.description}
+          text={hideDesktopAmount ? { text: '****' } : totalReward.description}
         />
       </XStack>
     );

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -12,6 +12,7 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import {
@@ -35,23 +36,37 @@ function EarnLoansContent() {
   const intl = useIntl();
   const tabBarHeight = useScrollContentTabBarOffset();
   const isActive = useRouteIsFocused();
-  const { marketList, isListReady, markets, isLoaded } = useEarnDesktopMarkets({
-    isActive,
-  });
+  const {
+    marketList,
+    isListReady,
+    markets,
+    isLoaded,
+    listGeneration,
+    isListGenerationCurrent,
+    hasListError,
+    retryList,
+  } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
   // The account's loans, over the list
   const accountMarkets = useEarnDesktopAccountMarkets({
     markets: marketList,
     isListReady,
     isActive,
+    listGeneration,
+    isListGenerationCurrent,
   });
+  const refreshAccount = accountMarkets.refresh;
+  const retry = useCallback(async () => {
+    if (hasListError) await retryList();
+    else await refreshAccount();
+  }, [hasListError, refreshAccount, retryList]);
   // A loan's card opens its market's card on My portfolio
   const handleOpenMarket = useEarnDesktopOpenYourLoan();
   const yourLoans = useMemo(
     () => ({
       loans: accountMarkets.loans,
       isLoaded: accountMarkets.isLoaded,
-      hasError: accountMarkets.hasError,
-      onRetry: accountMarkets.refresh,
+      hasError: hasListError || accountMarkets.hasError,
+      onRetry: retry,
       accountScope: accountMarkets.accountScope,
       onOpenMarket: handleOpenMarket,
     }),
@@ -59,7 +74,8 @@ function EarnLoansContent() {
       accountMarkets.accountScope,
       accountMarkets.isLoaded,
       accountMarkets.hasError,
-      accountMarkets.refresh,
+      hasListError,
+      retry,
       accountMarkets.loans,
       handleOpenMarket,
     ],
@@ -95,8 +111,13 @@ function EarnLoansContent() {
             <EarnDesktopBorrowTab
               markets={markets}
               isLoaded={isLoaded}
+              hasListError={hasListError}
+              retryList={retryList}
               isActive={isActive}
               walletNetworkGroups={wallet.networkGroups}
+              isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}
+              hasWalletError={wallet.hasError}
+              retryWallet={wallet.refresh}
               onOpenPair={handleOpenPair}
               yourLoans={yourLoans}
             />

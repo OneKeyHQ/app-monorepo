@@ -475,6 +475,90 @@ describe('borrowActionServiceUtils', () => {
     });
   });
 
+  it.each(['emode', 'manage'] as const)(
+    'rejects a changed account before requesting %s data',
+    async (kind) => {
+      getAccountAddressForApi.mockResolvedValue('0xNew');
+      const params = {
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        accountId: 'same-account',
+        expectedAccountAddress: '0xOld',
+      };
+      const request =
+        kind === 'emode'
+          ? getBorrowEModeStatus(service, params)
+          : getBorrowManagePage(service, {
+              ...params,
+              reserveAddress: '0xreserve',
+              type: 'borrow',
+            });
+      await expect(request).rejects.toThrow('Borrow account changed');
+      expect(getClient).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['emode', 'manage'] as const)(
+    'binds %s data before and after the request without sending the expectation',
+    async (kind) => {
+      getAccountAddressForApi
+        .mockResolvedValueOnce('0xAbC')
+        .mockResolvedValueOnce('0xaBc');
+      get.mockResolvedValue({ data: { data: {} } });
+      const params = {
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        accountId: 'same-account',
+        expectedAccountAddress: '0xabc',
+      };
+      const request =
+        kind === 'emode'
+          ? getBorrowEModeStatus(service, params)
+          : getBorrowManagePage(service, {
+              ...params,
+              reserveAddress: '0xreserve',
+              type: 'borrow',
+            });
+      await expect(request).resolves.toEqual({});
+      expect(getAccountAddressForApi).toHaveBeenCalledTimes(2);
+      expect(get.mock.calls[0][1].params).toEqual(
+        expect.objectContaining({ accountAddress: '0xAbC' }),
+      );
+      expect(get.mock.calls[0][1].params).not.toHaveProperty(
+        'expectedAccountAddress',
+      );
+    },
+  );
+
+  it.each(['emode', 'manage'] as const)(
+    'discards %s data if the account changes during the request',
+    async (kind) => {
+      getAccountAddressForApi
+        .mockResolvedValueOnce('0xOld')
+        .mockResolvedValueOnce('0xNew');
+      get.mockResolvedValue({ data: { data: {} } });
+      const params = {
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        accountId: 'same-account',
+        expectedAccountAddress: '0xOld',
+      };
+      const request =
+        kind === 'emode'
+          ? getBorrowEModeStatus(service, params)
+          : getBorrowManagePage(service, {
+              ...params,
+              reserveAddress: '0xreserve',
+              type: 'borrow',
+            });
+      await expect(request).rejects.toThrow('Borrow account changed');
+    },
+  );
+
   it('keeps switch-check response envelope and request error mode', async () => {
     const switchCheck = {
       code: 0,

@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
@@ -48,7 +49,7 @@ export function EarnMoreToggle({
       aria-expanded={isExpanded}
       alignSelf="flex-start"
       ai="center"
-      gap="$0.5"
+      gap={platformEnv.isDesktop ? '$1' : '$0.5'}
       h={44}
       cursor="pointer"
       userSelect="none"

@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from 'react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
 import {
+  deriveGuideDisplayState,
   deriveGuideState,
   getPreviewGuideState,
   hasGuideGas,
@@ -11,6 +14,7 @@ import {
 } from './earnGuide.utils';
 
 import type {
+  IEarnGuideDisplayState,
   IEarnGuideSaved,
   IEarnGuideState,
   IEarnGuideStep,
@@ -49,6 +53,11 @@ export type IEarnGuideCloseDrawer = (
 
 type IEarnGuideSnapshot = {
   saved: Record<string, IEarnGuideSaved>;
+  pendingSubmitted?: Record<string, IPendingSubmitted>;
+  pendingReconciliation?: Record<
+    string,
+    { token: string; status: 'checking' | 'pending' }
+  >;
   live?: IEarnGuideLive;
   /** The modal's own check of ETH on Base while step 1 waits */
   polledGas?: { scope: string; amount: number };
@@ -63,6 +72,15 @@ type IEarnGuideSnapshot = {
   /** The modal closed on a finish (Done, My portfolio), not
       back to the card */
   closesOnFinish?: boolean;
+};
+
+type ISubmittedPatch = Required<
+  Pick<IEarnGuideSaved, 'depositedAt' | 'amount' | 'vaultKey'>
+>;
+type IPendingSubmitted = {
+  receiptId: string;
+  patch: ISubmittedPatch;
+  status: 'saving' | 'failed';
 };
 
 const EMPTY_SAVED: IEarnGuideSaved = {};
@@ -81,6 +99,8 @@ function readSaved(): Record<string, IEarnGuideSaved> {
 
 let snapshot: IEarnGuideSnapshot = { saved: readSaved() };
 const listeners = new Set<() => void>();
+const ordinaryWrites = new Set<Promise<void>>();
+let submittedWrite: Promise<void> | undefined;
 // Where the card is now, set by the card while it shows: the guide goes back
 // into it there, wherever a resize has moved it since the press
 let cardMeasurer: (() => IEarnGuideCardPlace | undefined) | undefined;
@@ -93,12 +113,117 @@ function update(next: Partial<IEarnGuideSnapshot>) {
   listeners.forEach((listener) => listener());
 }
 
+function updateSubmitted(next: Partial<IEarnGuideSnapshot>) {
+  snapshot = { ...snapshot, ...next };
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      /* Keep the submitted receipt recoverable. */
+    }
+  });
+}
+
 function writeSaved(saved: Record<string, IEarnGuideSaved>) {
   update({ saved });
-  void appStorage.syncStorage.setObject(
+  if (submittedWrite) return;
+  const result = appStorage.syncStorage.setObject(
     EAppSyncStorageKeys.onekey_earn_desktop_guide_v1,
     saved,
   );
+  if (result) {
+    const tracked = Promise.resolve(result).catch(() => undefined);
+    ordinaryWrites.add(tracked);
+    void tracked.finally(() => ordinaryWrites.delete(tracked));
+  }
+}
+
+function startSubmittedWrite(): Promise<void> {
+  if (submittedWrite) return submittedWrite;
+  const write = async () => {
+    try {
+      await Promise.all(ordinaryWrites);
+      let needsWrite = true;
+      while (needsWrite) {
+        needsWrite = false;
+        const saved = snapshot.saved;
+        try {
+          await appStorage.syncStorage.setObject(
+            EAppSyncStorageKeys.onekey_earn_desktop_guide_v1,
+            saved,
+          );
+          const raw = appStorage.syncStorage.getString(
+            EAppSyncStorageKeys.onekey_earn_desktop_guide_v1,
+          );
+          if (
+            !raw ||
+            JSON.stringify(JSON.parse(raw) as unknown) !== JSON.stringify(saved)
+          )
+            throw new OneKeyLocalError(
+              'Submitted guide storage was not confirmed',
+            );
+          if (snapshot.saved === saved) {
+            const pending = { ...snapshot.pendingSubmitted };
+            for (const [scope, item] of Object.entries(pending)) {
+              const value = saved[scope];
+              if (
+                item.status === 'saving' &&
+                value?.submissionId === item.receiptId &&
+                value.depositedAt === item.patch.depositedAt &&
+                value.amount === item.patch.amount &&
+                value.vaultKey === item.patch.vaultKey
+              )
+                delete pending[scope];
+            }
+            updateSubmitted({ pendingSubmitted: pending });
+          }
+          needsWrite =
+            snapshot.saved !== saved ||
+            Object.values(snapshot.pendingSubmitted ?? {}).some(
+              (item) => item.status === 'saving',
+            );
+        } catch {
+          const pending = { ...snapshot.pendingSubmitted };
+          for (const [scope, item] of Object.entries(pending)) {
+            if (
+              item.status === 'saving' &&
+              saved[scope]?.submissionId === item.receiptId &&
+              saved[scope]?.depositedAt === item.patch.depositedAt &&
+              saved[scope]?.amount === item.patch.amount &&
+              saved[scope]?.vaultKey === item.patch.vaultKey
+            )
+              pending[scope] = { ...item, status: 'failed' };
+          }
+          updateSubmitted({ pendingSubmitted: pending });
+          // A newer snapshot was not part of the failed write. It may include
+          // another account's preferences or a later submitted receipt.
+          needsWrite =
+            snapshot.saved !== saved ||
+            Object.values(snapshot.pendingSubmitted ?? {}).some(
+              (item) => item.status === 'saving',
+            );
+        }
+      }
+    } finally {
+      // Release ownership before the async function resolves so writes queued
+      // by subscribers can start their own flush after this loop stops.
+      submittedWrite = undefined;
+    }
+  };
+  submittedWrite = write();
+  return submittedWrite;
+}
+
+function saveScope(scope: string, patch: IEarnGuideSaved) {
+  const pending = snapshot.pendingSubmitted?.[scope];
+  writeSaved({
+    ...snapshot.saved,
+    [scope]: {
+      ...snapshot.saved[scope],
+      ...patch,
+      ...(pending ? { ...pending.patch, submissionId: pending.receiptId } : {}),
+    },
+  });
 }
 
 // One store for the home's card and the guide modal: desktop and web run both
@@ -121,7 +246,12 @@ export const earnGuideStore = {
     ) {
       return;
     }
-    update({ live });
+    update({
+      live,
+      ...(platformEnv.isDesktop && current?.scope !== live.scope
+        ? { polledGas: undefined }
+        : {}),
+    });
   },
   setPolledGas(polledGas: IEarnGuideSnapshot['polledGas']) {
     update({ polledGas });
@@ -158,15 +288,85 @@ export const earnGuideStore = {
     }
   },
   save(scope: string, patch: IEarnGuideSaved) {
-    writeSaved({
-      ...snapshot.saved,
-      [scope]: { ...snapshot.saved[scope], ...patch },
-    });
+    saveScope(scope, patch);
   },
-  /** Starts the account's guide over */
+  saveSubmitted(
+    scope: string,
+    patch: ISubmittedPatch,
+    receiptId: string,
+  ): Promise<boolean> {
+    const pendingSubmitted = {
+      ...snapshot.pendingSubmitted,
+      [scope]: { receiptId, patch: { ...patch }, status: 'saving' as const },
+    };
+    const saved = {
+      ...snapshot.saved,
+      [scope]: { ...snapshot.saved[scope], ...patch, submissionId: receiptId },
+    };
+    updateSubmitted({ saved, pendingSubmitted });
+    return startSubmittedWrite().then(
+      () =>
+        snapshot.saved[scope]?.submissionId === receiptId &&
+        !snapshot.pendingSubmitted?.[scope],
+    );
+  },
+  retrySubmitted(scope: string): Promise<boolean> {
+    const item = snapshot.pendingSubmitted?.[scope];
+    if (!item) return Promise.resolve(true);
+    updateSubmitted({
+      pendingSubmitted: {
+        ...snapshot.pendingSubmitted,
+        [scope]: { ...item, status: 'saving' },
+      },
+    });
+    return startSubmittedWrite().then(
+      () =>
+        snapshot.saved[scope]?.submissionId === item.receiptId &&
+        !snapshot.pendingSubmitted?.[scope],
+    );
+  },
+  setReconciliationStatus(
+    scope: string,
+    token: string,
+    status: 'checking' | 'pending',
+  ) {
+    const current = snapshot.pendingReconciliation?.[scope];
+    if (current && current.token !== token) return false;
+    updateSubmitted({
+      pendingReconciliation: {
+        ...snapshot.pendingReconciliation,
+        [scope]: { token, status },
+      },
+    });
+    return true;
+  },
+  clearReconciliation(scope: string, token: string) {
+    if (snapshot.pendingReconciliation?.[scope]?.token !== token) return;
+    const pending = { ...snapshot.pendingReconciliation };
+    delete pending[scope];
+    updateSubmitted({ pendingReconciliation: pending });
+  },
+  setSkipped(scope: string, skipped: boolean) {
+    saveScope(scope, { skipped });
+  },
+  setCollapsed(scope: string, collapsed: boolean) {
+    saveScope(scope, { collapsed });
+  },
+  /** Starts the account's progress over without changing its display choices. */
   reset(scope: string) {
+    if (
+      snapshot.pendingSubmitted?.[scope] ||
+      snapshot.pendingReconciliation?.[scope]
+    )
+      return;
     const { [scope]: _, ...rest } = snapshot.saved;
-    writeSaved(rest);
+    const previous = snapshot.saved[scope];
+    const { skipped, collapsed } = previous ?? {};
+    writeSaved(
+      skipped === undefined && collapsed === undefined
+        ? rest
+        : { ...rest, [scope]: { skipped, collapsed } },
+    );
     update({ polledGas: undefined });
   },
   setPreview(previewStep: IEarnGuideStep | undefined, previewAmount?: string) {
@@ -191,7 +391,12 @@ export type IEarnGuide = {
   scope: string;
   saved: IEarnGuideSaved;
   state: IEarnGuideState;
+  displayState: IEarnGuideDisplayState;
   isShown: boolean;
+  isSkipped: boolean;
+  isCollapsed: boolean;
+  persistenceStatus?: 'saving' | 'failed';
+  reconciliationStatus?: 'checking' | 'pending';
   isPreview: boolean;
   /** What the preview's deposit took, for its step 4 */
   previewAmount?: string;
@@ -207,15 +412,30 @@ export function useEarnGuide(): IEarnGuide {
   const hasGas =
     Boolean(live?.hasGas) ||
     (snap.polledGas?.scope === scope && hasGuideGas(snap.polledGas.amount));
+  const state = previewStep
+    ? getPreviewGuideState(previewStep)
+    : deriveGuideState({ hasGas, saved });
   return {
     scope,
     saved,
-    state: previewStep
-      ? getPreviewGuideState(previewStep)
-      : deriveGuideState({ hasGas, saved }),
+    state,
+    displayState: deriveGuideDisplayState(state),
     isShown: live
-      ? shouldShowGuide({ ...live, saved, previewStep })
+      ? shouldShowGuide({
+          ...live,
+          saved,
+          previewStep,
+          isDesktop: platformEnv.isDesktop,
+        })
       : Boolean(previewStep),
+    isSkipped: Boolean(platformEnv.isDesktop && saved.skipped),
+    isCollapsed: Boolean(platformEnv.isDesktop && saved.collapsed),
+    persistenceStatus: platformEnv.isDesktop
+      ? snap.pendingSubmitted?.[scope]?.status
+      : undefined,
+    reconciliationStatus: platformEnv.isDesktop
+      ? snap.pendingReconciliation?.[scope]?.status
+      : undefined,
     isPreview: Boolean(previewStep),
     previewAmount: snap.previewAmount,
     live,

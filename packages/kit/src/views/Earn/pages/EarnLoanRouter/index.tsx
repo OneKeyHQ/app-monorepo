@@ -8,6 +8,8 @@ import {
 } from 'react';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 
+import { useIsFocused } from '@react-navigation/core';
+import { useNavigation } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -36,8 +38,13 @@ import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useAccountSelectorStorageInitDoneAtom } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
+import {
+  isTaskAccountAddress,
+  isTaskAccountCurrent,
+} from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import {
   EJotaiContextStoreNames,
   useCurrencyPersistAtom,
@@ -54,6 +61,7 @@ import type {
   IEarnWindowScope,
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { formatSwapQuoteDuration } from '@onekeyhq/shared/src/utils/swapQuoteDurationUtils';
@@ -78,6 +86,7 @@ import {
   EarnFormCompactContext,
   EarnFormRow,
 } from '../../../Staking/components/UniversalStake/EarnFormSummary';
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import {
   EARN_DESKTOP_LOAN_LTV,
   isSameLoanAsset,
@@ -96,6 +105,8 @@ import {
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation } from '../../earnUtils';
 import { leaveEarnWindowFor, useEarnWindowScope } from '../../earnWindowReturn';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import {
   listAssetPickNetworks,
@@ -106,6 +117,7 @@ import {
   EarnDoneHeader,
   formatDoneAmount,
 } from '../EarnRouter/EarnDepositDone';
+import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
 import {
   isNotableBridgeFee,
   isNotableBridgeTime,
@@ -117,6 +129,7 @@ import {
 } from '../EarnRouter/earnRouter.utils';
 import { EARN_OFFER_ROUTES_COLUMN_WIDTH } from '../EarnRouter/earnRouterModalSize';
 
+import { LoanDoneReceipt } from './LoanDoneReceipt';
 import {
   LoanHealthLegend,
   LoanLegendLabel,
@@ -563,6 +576,7 @@ function EarnLoanRouterPage() {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const screenNavigation = useNavigation();
   const route = useAppRoute<
     IModalStakingParamList,
     EModalStakingRoutes.EarnLoanRouter
@@ -579,11 +593,19 @@ function EarnLoanRouterPage() {
     borrowAmount: startBorrowAmount,
     ltv: startLtv,
     payKey: startPayKey,
+    draftOwner,
   } = route.params as IRouteParams;
   const { gtLg, gtMd } = useMedia();
+  const figurePadding = platformEnv.isDesktop && gtLg ? '$4' : '$3.5';
   const reduceMotion = useReducedMotion();
   const loanAccount = useLoanRouterAccount();
-  const hasNoWallet = !loanAccount.accountId && !loanAccount.indexedAccountId;
+  const isFocused = useIsFocused();
+  const [isSelectorStorageReady] = useAccountSelectorStorageInitDoneAtom();
+  const hasNoWallet = Boolean(
+    isSelectorStorageReady &&
+    !loanAccount.accountId &&
+    !loanAccount.indexedAccountId,
+  );
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -592,23 +614,134 @@ function EarnLoanRouterPage() {
   const currency = currencyInfo.symbol;
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const pickLabel = usePickLabel();
+  const legacyWalletScope = JSON.stringify([
+    loanAccount.accountId,
+    loanAccount.indexedAccountId,
+  ]);
+  const ownerAccountId =
+    loanAccount.accountId ||
+    (!loanAccount.indexedAccountId ? draftOwner?.accountId : undefined);
+  const isExternalLoan = Boolean(
+    platformEnv.isDesktop &&
+    ownerAccountId &&
+    accountUtils.isExternalAccount({ accountId: ownerAccountId }),
+  );
+  const owner = useVerifiedExternalWalletOwner(ownerAccountId);
+  const isOwnerCurrent = owner.isCurrent;
+  const selectorRevision = useEarnSelectorRevision();
+  const assetOpenPending = useRef(false);
+  const assetOpenRevision = useRef(0);
+  const assetOwnerPageMounted = useRef(false);
+  useEffect(() => {
+    assetOwnerPageMounted.current = true;
+    const unsubscribe = screenNavigation.addListener('blur', () => {
+      assetOpenRevision.current += 1;
+      assetOpenPending.current = false;
+    });
+    return () => {
+      assetOwnerPageMounted.current = false;
+      assetOpenRevision.current += 1;
+      unsubscribe();
+    };
+  }, [screenNavigation]);
+  const initialOwnerIntent = useRef<
+    | {
+        accountId: string;
+        revision: string;
+        isSelectionCurrent: () => boolean;
+      }
+    | undefined
+  >(undefined);
+  const ownerReady = Boolean(
+    !isExternalLoan ||
+    (loanAccount.accountId === ownerAccountId &&
+      owner.ownerToken &&
+      owner.isReady &&
+      owner.isCurrent()),
+  );
+  const walletScope = isExternalLoan
+    ? JSON.stringify([legacyWalletScope, ownerReady ? owner.ownerToken : null])
+    : legacyWalletScope;
+  const draftLegacyScope = draftOwner
+    ? JSON.stringify([draftOwner.accountId ?? '', draftOwner.indexedAccountId])
+    : undefined;
+  const draftOwnerScope =
+    draftLegacyScope && draftOwner?.ownerToken
+      ? JSON.stringify([draftLegacyScope, draftOwner.ownerToken])
+      : draftLegacyScope;
+  const isExternalDraft = Boolean(
+    platformEnv.isDesktop &&
+    draftOwner?.accountId &&
+    accountUtils.isExternalAccount({ accountId: draftOwner.accountId }),
+  );
+  const untrustedExternalDraft = Boolean(
+    isExternalDraft &&
+    (!isExternalLoan ||
+      (ownerReady &&
+        (!draftOwner?.ownerToken ||
+          draftOwner.ownerToken !== owner.ownerToken ||
+          draftOwner.accountId !== loanAccount.accountId))),
+  );
+  const initialDraftScope = draftOwnerScope ?? walletScope;
+  const initialScopeRef = useRef(initialDraftScope);
+  const freshExternalDraftInitialized = useRef(
+    Boolean(
+      draftOwner || (isSelectorStorageReady && (!isExternalLoan || ownerReady)),
+    ),
+  );
 
   // What backs the loan and the loan: each a token, or a kind of token whose
   // markets all compare
-  const [collateralPick, setCollateralPick] = useState<IEarnAssetPick>(() =>
-    routeCollateralClass
-      ? { kind: 'class', assetClass: routeCollateralClass }
-      : { kind: 'token', symbol: routeCollateral },
+  const initialCollateralPick = useMemo<IEarnAssetPick>(
+    () =>
+      routeCollateralClass
+        ? { kind: 'class', assetClass: routeCollateralClass }
+        : { kind: 'token', symbol: routeCollateral },
+    [routeCollateral, routeCollateralClass],
   );
-  const [borrowPick, setBorrowPick] = useState<IEarnAssetPick>(() =>
-    routeBorrowClass
-      ? { kind: 'class', assetClass: routeBorrowClass }
-      : { kind: 'token', symbol: routeBorrow },
+  const initialBorrowPick = useMemo<IEarnAssetPick>(
+    () =>
+      routeBorrowClass
+        ? { kind: 'class', assetClass: routeBorrowClass }
+        : { kind: 'token', symbol: routeBorrow },
+    [routeBorrow, routeBorrowClass],
+  );
+  const [collateralPicks, setCollateralPicks] = useState(
+    () => new Map([[initialDraftScope, initialCollateralPick]]),
+  );
+  const collateralPick =
+    collateralPicks.get(walletScope) ?? initialCollateralPick;
+  const setCollateralPick = useCallback(
+    (pick: IEarnAssetPick) =>
+      setCollateralPicks((current) => new Map(current).set(walletScope, pick)),
+    [walletScope],
+  );
+  const [borrowPicks, setBorrowPicks] = useState(
+    () => new Map([[initialDraftScope, initialBorrowPick]]),
+  );
+  const borrowPick = borrowPicks.get(walletScope) ?? initialBorrowPick;
+  const setBorrowPick = useCallback(
+    (pick: IEarnAssetPick) =>
+      setBorrowPicks((current) => new Map(current).set(walletScope, pick)),
+    [walletScope],
   );
   // The one network both sides are on, a loan being one market's: picked on
   // either side, it is both sides'. None: every network (11-05)
-  const [scopeNetworkId, setScopeNetworkId] = useState<string | undefined>(
-    routeNetworkId,
+  const [scopeNetworks, setScopeNetworks] = useState(
+    () =>
+      new Map<string, string | undefined>([
+        [initialDraftScope, routeNetworkId],
+      ]),
+  );
+  const scopeNetworkId = scopeNetworks.has(walletScope)
+    ? scopeNetworks.get(walletScope)
+    : routeNetworkId;
+  const setScopeNetworkId = useCallback(
+    (networkId: string | undefined) =>
+      setScopeNetworks((current) =>
+        new Map(current).set(walletScope, networkId),
+      ),
+    [walletScope],
   );
   const collateralScoped = useMemo(
     () => scopeLoanPick(collateralPick, scopeNetworkId),
@@ -622,17 +755,203 @@ function EarnLoanRouterPage() {
     collateralPick.kind === 'class' || borrowPick.kind === 'class';
   // What the first box holds: an amount of what Pay with pays with (the
   // collateral itself unless another token is picked or held)
-  const [collateralAmount, setCollateralAmount] = useState(
-    startCollateralAmount ?? '',
+  const [collateralInputs, setCollateralInputs] = useState(
+    () => new Map([[initialDraftScope, startCollateralAmount ?? '']]),
   );
+  const setCollateralAmount = useCallback(
+    (amount: string) =>
+      setCollateralInputs((current) =>
+        new Map(current).set(walletScope, amount),
+      ),
+    [walletScope],
+  );
+  const rawCollateralAmount = collateralInputs.get(walletScope) ?? '';
   // The loan typed by hand, an emptied box included; otherwise it follows
   // the LTV bar
-  const [typedBorrow, setTypedBorrow] = useState<string | undefined>(
-    startBorrowAmount,
+  const [borrowInputs, setBorrowInputs] = useState(
+    () =>
+      new Map<string, string | undefined>([
+        [initialDraftScope, startBorrowAmount],
+      ]),
+  );
+  const typedBorrow = borrowInputs.get(walletScope);
+  const setTypedBorrow = useCallback(
+    (amount: string | undefined) =>
+      setBorrowInputs((current) => new Map(current).set(walletScope, amount)),
+    [walletScope],
   );
   // The market position's LTV the bar was dragged to. Until the bar moves or
   // a loan is typed there is none: borrowing is up to the user
-  const [draggedLtv, setDraggedLtv] = useState<number | undefined>(startLtv);
+  const [ltvInputs, setLtvInputs] = useState(
+    () => new Map<string, number | undefined>([[initialDraftScope, startLtv]]),
+  );
+  const draggedLtv = ltvInputs.get(walletScope);
+  const setDraggedLtv = useCallback(
+    (value: number | undefined) =>
+      setLtvInputs((current) => new Map(current).set(walletScope, value)),
+    [walletScope],
+  );
+  const [pickedRouteKeys, setPickedRouteKeys] = useState(
+    () => new Map<string, string | undefined>([[initialDraftScope, routeKey]]),
+  );
+  useEffect(() => {
+    if (freshExternalDraftInitialized.current || !isSelectorStorageReady)
+      return;
+    if (!isExternalLoan) {
+      freshExternalDraftInitialized.current = true;
+      return;
+    }
+    if (!initialOwnerIntent.current && loanAccount.accountId) {
+      initialOwnerIntent.current = {
+        accountId: loanAccount.accountId,
+        revision: owner.sharedRevision,
+        isSelectionCurrent: selectorRevision.isSelectionCurrent,
+      };
+    }
+    const intent = initialOwnerIntent.current;
+    if (
+      !ownerReady ||
+      draftOwner ||
+      !intent ||
+      intent.accountId !== loanAccount.accountId ||
+      intent.revision !== owner.sharedRevision ||
+      !intent.isSelectionCurrent()
+    )
+      return;
+    freshExternalDraftInitialized.current = true;
+    const from = initialScopeRef.current;
+    const move = <T,>(
+      setter: React.Dispatch<React.SetStateAction<Map<string, T>>>,
+    ) => {
+      setter((current) =>
+        current.has(walletScope) || !current.has(from)
+          ? current
+          : new Map(current).set(walletScope, current.get(from) as T),
+      );
+    };
+    move(setCollateralPicks);
+    move(setBorrowPicks);
+    move(setScopeNetworks);
+    move(setPickedRouteKeys);
+    move(setCollateralInputs);
+    move(setBorrowInputs);
+    move(setLtvInputs);
+  }, [
+    draftOwner,
+    isExternalLoan,
+    isSelectorStorageReady,
+    loanAccount.accountId,
+    owner.sharedRevision,
+    ownerReady,
+    selectorRevision.isSelectionCurrent,
+    walletScope,
+  ]);
+  const pickedKey = pickedRouteKeys.get(walletScope);
+  const setPickedKey = useCallback(
+    (key: string | undefined) =>
+      setPickedRouteKeys((current) => new Map(current).set(walletScope, key)),
+    [walletScope],
+  );
+  const connectGuestDraftRef = useRef<
+    | {
+        sawBlur: boolean;
+        target?: {
+          scope: string;
+          revision: string;
+          isSelectionCurrent: () => boolean;
+        };
+      }
+    | undefined
+  >(undefined);
+  const connectWallet = useCallback(() => {
+    if (hasNoWallet) connectGuestDraftRef.current = { sawBlur: false };
+    showAccountSelector();
+  }, [hasNoWallet, showAccountSelector]);
+  useEffect(() => {
+    const intent = connectGuestDraftRef.current;
+    if (!intent) return;
+    if (!isFocused) {
+      intent.sawBlur = true;
+      return;
+    }
+    if (hasNoWallet) {
+      if (intent.sawBlur) connectGuestDraftRef.current = undefined;
+      return;
+    }
+    if (!isSelectorStorageReady) return;
+    if (!intent.target) {
+      intent.target = {
+        scope: legacyWalletScope,
+        revision: owner.sharedRevision,
+        isSelectionCurrent: selectorRevision.isSelectionCurrent,
+      };
+    }
+    if (
+      intent.target.scope !== legacyWalletScope ||
+      !intent.target.isSelectionCurrent() ||
+      (isExternalLoan && intent.target.revision !== owner.sharedRevision)
+    ) {
+      connectGuestDraftRef.current = undefined;
+      return;
+    }
+    if (isExternalLoan && !ownerReady) return;
+    connectGuestDraftRef.current = undefined;
+    const guestScope = JSON.stringify(['', undefined]);
+    setCollateralPicks((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(
+            walletScope,
+            current.get(guestScope) ?? initialCollateralPick,
+          )
+        : current,
+    );
+    setBorrowPicks((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(
+            walletScope,
+            current.get(guestScope) ?? initialBorrowPick,
+          )
+        : current,
+    );
+    setScopeNetworks((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(walletScope, current.get(guestScope))
+        : current,
+    );
+    setPickedRouteKeys((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(walletScope, current.get(guestScope))
+        : current,
+    );
+    setCollateralInputs((current) => {
+      const guest = current.get(guestScope);
+      return !current.has(walletScope) && guest !== undefined
+        ? new Map(current).set(walletScope, guest)
+        : current;
+    });
+    setBorrowInputs((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(walletScope, current.get(guestScope))
+        : current,
+    );
+    setLtvInputs((current) =>
+      !current.has(walletScope) && current.has(guestScope)
+        ? new Map(current).set(walletScope, current.get(guestScope))
+        : current,
+    );
+  }, [
+    hasNoWallet,
+    initialBorrowPick,
+    initialCollateralPick,
+    isExternalLoan,
+    isFocused,
+    isSelectorStorageReady,
+    legacyWalletScope,
+    owner.sharedRevision,
+    ownerReady,
+    selectorRevision.isSelectionCurrent,
+    walletScope,
+  ]);
   // The loan an LTV gives where there is collateral to hold one (in the
   // market already, or typed), else none
   const loanAtLtvRef = useRef<((ltv: number) => string) | undefined>(undefined);
@@ -643,8 +962,7 @@ function EarnLoanRouterPage() {
   // While the bar is dragged the markets keep their order
   const [isSliding, setIsSliding] = useState(false);
   const slideOrderRef = useRef<string[]>([]);
-  const [pickedKey, setPickedKey] = useState<string | undefined>(routeKey);
-  const [done, setDone] = useState<ILoanRunDone>();
+  const [completedDone, setDone] = useState<ILoanRunDone>();
   // After a press whose supply went in and whose loan didn't
   const [suppliedNote, setSuppliedNote] = useState<{
     amount: string;
@@ -656,10 +974,32 @@ function EarnLoanRouterPage() {
   // balance it left there counts until the market's own figures catch up
   const [handoff, setHandoff] = useState<{
     routeKey: string;
+    walletScope: string;
+    amount: string;
     autoStart: boolean;
+    isSendCurrent: () => boolean;
     balance?: string;
     receipt: { scope: string; txId: string };
   }>();
+  useEffect(() => {
+    setHandoff((current) =>
+      current && current.walletScope !== walletScope && current.autoStart
+        ? { ...current, autoStart: false }
+        : current,
+    );
+  }, [walletScope]);
+  const cancelHandoffAutoStart = useCallback(() => {
+    setHandoff((current) =>
+      current && current.walletScope === walletScope && current.autoStart
+        ? { ...current, autoStart: false }
+        : current,
+    );
+  }, [walletScope]);
+  const clearActiveHandoff = useCallback(() => {
+    setHandoff((current) =>
+      current?.walletScope === walletScope ? undefined : current,
+    );
+  }, [walletScope]);
   const [supplyRefresh, setSupplyRefresh] = useState<{
     routeKey: string;
     revision: number;
@@ -708,9 +1048,20 @@ function EarnLoanRouterPage() {
     [],
   );
 
-  const { markets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
-    isActive: true,
-  });
+  const {
+    markets,
+    isLoaded: isMarketsLoaded,
+    hasListError,
+    retryList,
+    listGeneration,
+    isListGenerationCurrent,
+  } = useEarnDesktopMarkets({ isActive: true, useStrictDesktop: true });
+  const isCurrentMarketList = useCallback(
+    () =>
+      isMarketsLoaded &&
+      (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)),
+    [isListGenerationCurrent, isMarketsLoaded, listGeneration],
+  );
   const { result: stableAssets } = usePromiseResult(
     () =>
       backgroundApiProxy.serviceStaking.getAvailableAssets({
@@ -825,10 +1176,12 @@ function EarnLoanRouterPage() {
   );
   const {
     byRoute,
+    trackingByRoute,
     isLoaded: isFactsLoaded,
     hasFailedRoutes,
     factsRevision,
     nextFactsRevision,
+    isFactsCurrent,
     refresh,
   } = useLoanRouterFacts({ routes });
 
@@ -836,21 +1189,78 @@ function EarnLoanRouterPage() {
   // until one is picked)
   const payRoute = routes.find((item) => item.key === pickedKey) ?? routes[0];
   const payRouteFacts = payRoute ? byRoute.get(payRoute.key) : undefined;
+  const trackedPayRouteFacts =
+    (payRouteFacts?.networkAccountId && payRouteFacts.accountAddress
+      ? payRouteFacts
+      : undefined) ??
+    (payRoute && trackingByRoute.get(payRoute.key));
+  const activeHandoff =
+    handoff?.walletScope === walletScope ? handoff : undefined;
+  const freshPayIntent = initialOwnerIntent.current;
+  const trustedFreshPayScope =
+    !draftOwner &&
+    isExternalLoan &&
+    ownerReady &&
+    freshPayIntent?.accountId === loanAccount.accountId &&
+    freshPayIntent.revision === owner.sharedRevision &&
+    freshPayIntent.isSelectionCurrent()
+      ? walletScope
+      : undefined;
   const payWith = useLoanPayWith({
     route: payRoute,
-    networkAccountId: payRouteFacts?.networkAccountId,
+    networkAccountId: trackedPayRouteFacts?.networkAccountId,
+    expectedAccountAddress: trackedPayRouteFacts?.accountAddress,
+    areFactsCurrent: isFactsCurrent(),
     loanAccount,
-    typedAmount: collateralAmount,
+    typedAmount: activeHandoff ? '' : rawCollateralAmount,
     isLocked: false,
     startKey: startPayKey,
+    startWalletKey: draftOwnerScope ?? trustedFreshPayScope,
     markets,
   });
+  const isHandoffVerified = Boolean(
+    activeHandoff &&
+    payWith.fundingKey === activeHandoff.receipt.scope &&
+    payWith.fundedReceipt?.scope === activeHandoff.receipt.scope &&
+    payWith.fundedReceipt.txId === activeHandoff.receipt.txId,
+  );
+  const isHandoffAwaitingVerification = Boolean(
+    activeHandoff && !isHandoffVerified,
+  );
+  const isHandoffFundingCurrent = useCallback(() => {
+    if (!activeHandoff || !isHandoffVerified) return false;
+    const funding = getEarnFunding(activeHandoff.receipt.scope);
+    return (
+      funding?.status === 'funded' &&
+      funding.txId === activeHandoff.receipt.txId
+    );
+  }, [activeHandoff, isHandoffVerified]);
+  const collateralAmount = isHandoffAwaitingVerification
+    ? ''
+    : rawCollateralAmount;
+  useEffect(() => {
+    if (
+      activeHandoff &&
+      isHandoffVerified &&
+      !collateralInputs.has(walletScope)
+    ) {
+      setCollateralAmount(activeHandoff.amount);
+    }
+  }, [
+    activeHandoff,
+    collateralInputs,
+    isHandoffVerified,
+    setCollateralAmount,
+    walletScope,
+  ]);
   const { payToken } = payWith;
-  const wrappedFundingToken = handoff ? undefined : payWith.wrappedFundingToken;
+  const wrappedFundingToken = activeHandoff
+    ? undefined
+    : payWith.wrappedFundingToken;
   // Paid with another token, or from another network: a swap or a bridge
   // brings the collateral first. Once it has, the box holds the collateral
   // itself
-  const isSwapping = payWith.isSwapping && !handoff;
+  const isSwapping = payWith.isSwapping && !activeHandoff;
   let conversion: Exclude<ILoanPayPath, 'direct'> | undefined;
   if (isSwapping) {
     conversion = payWith.isBridging ? 'bridge' : 'swap';
@@ -1094,11 +1504,19 @@ function EarnLoanRouterPage() {
       : undefined;
   useEffect(() => {
     if (autoPickKey) {
-      setPickedKey(autoPickKey);
+      setPickedRouteKeys((current) => {
+        if (current.get(walletScope) !== pickedKey) return current;
+        return new Map(current).set(walletScope, autoPickKey);
+      });
     }
-  }, [autoPickKey]);
+  }, [autoPickKey, pickedKey, walletScope]);
   const selectedRoute = selected?.route;
   const selectedFacts = selected?.facts;
+  const trackedSelectedFacts =
+    (selectedFacts?.networkAccountId && selectedFacts.accountAddress
+      ? selectedFacts
+      : undefined) ??
+    (selectedRoute && trackingByRoute.get(selectedRoute.key));
   const currentHandoffScope = JSON.stringify([
     loanAccount.accountId,
     loanAccount.indexedAccountId,
@@ -1160,9 +1578,24 @@ function EarnLoanRouterPage() {
     setSuppliedNote(undefined);
     setDone(info);
   }, []);
+  const isLoanOwnerVerified = useCallback(
+    () =>
+      Boolean(
+        isFactsCurrent() &&
+        selectedFacts?.networkAccountId &&
+        selectedFacts.accountAddress,
+      ),
+    [
+      isFactsCurrent,
+      selectedFacts?.accountAddress,
+      selectedFacts?.networkAccountId,
+    ],
+  );
   const run = useLoanRouterRun({
     route: selectedRoute,
-    networkAccountId: selectedFacts?.networkAccountId,
+    networkAccountId: trackedSelectedFacts?.networkAccountId,
+    expectedAccountAddress: trackedSelectedFacts?.accountAddress,
+    isOwnerVerified: isLoanOwnerVerified,
     onDone: handleDone,
   });
   const isBorrowOnlyContinuation =
@@ -1198,7 +1631,15 @@ function EarnLoanRouterPage() {
     setDraggedLtv(undefined);
     resetRun();
     void refresh();
-  }, [pendingPlan, phase, refresh, resetRun]);
+  }, [
+    pendingPlan,
+    phase,
+    refresh,
+    resetRun,
+    setCollateralAmount,
+    setDraggedLtv,
+    setTypedBorrow,
+  ]);
 
   const collateralToken = selectedRoute?.collateral;
   const borrowToken = selectedRoute?.borrow;
@@ -1247,8 +1688,10 @@ function EarnLoanRouterPage() {
       ? payBalance
       : maxBalance(
           selectedFacts?.walletBalance,
-          handoff && handoff.routeKey === selectedRoute?.key
-            ? handoff.balance
+          activeHandoff &&
+            isHandoffVerified &&
+            activeHandoff.routeKey === selectedRoute?.key
+            ? activeHandoff.balance
             : undefined,
         );
   const boxDecimals =
@@ -1274,79 +1717,106 @@ function EarnLoanRouterPage() {
   const handleCollateralChange = useCallback(
     (value: string) => {
       if (isBorrowOnlyContinuation) return;
+      cancelHandoffAutoStart();
       setSuppliedNote(undefined);
       setCollateralAmount(value);
     },
-    [isBorrowOnlyContinuation],
+    [cancelHandoffAutoStart, isBorrowOnlyContinuation, setCollateralAmount],
   );
   const handleCollateralStage = useCallback(
     (percent: number) => {
       if (!boxBalance || isBorrowOnlyContinuation) {
         return;
       }
+      cancelHandoffAutoStart();
       setSuppliedNote(undefined);
       setCollateralAmount(shareOf(boxBalance, percent, boxDecimals));
     },
-    [boxBalance, boxDecimals, isBorrowOnlyContinuation],
+    [
+      boxBalance,
+      boxDecimals,
+      cancelHandoffAutoStart,
+      isBorrowOnlyContinuation,
+      setCollateralAmount,
+    ],
   );
   // Paid with the network's coin, Max keeps the fees of the swap and of the
   // steps after it
+  const isPayBalanceCurrent = payWith.isPayBalanceCurrent;
+  const payMax = payWith.payMax;
   const handleCollateralMax = useCallback(() => {
-    if (!boxBalance || isBorrowOnlyContinuation) {
+    if (
+      !boxBalance ||
+      isBorrowOnlyContinuation ||
+      (isSwapping && !isPayBalanceCurrent()) ||
+      (isSwapping && payMax === undefined)
+    ) {
       return;
     }
+    cancelHandoffAutoStart();
     setSuppliedNote(undefined);
     setCollateralAmount(
-      isSwapping && payWith.payMax !== undefined
-        ? payWith.payMax
+      isSwapping && payMax !== undefined
+        ? payMax
         : shareOf(boxBalance, 100, boxDecimals),
     );
   }, [
     boxBalance,
     boxDecimals,
+    cancelHandoffAutoStart,
     isSwapping,
     isBorrowOnlyContinuation,
-    payWith.payMax,
+    payMax,
+    isPayBalanceCurrent,
+    setCollateralAmount,
   ]);
   // A token changed starts the loan over: none
   const resetLoan = useCallback(() => {
     setTypedBorrow(undefined);
     setDraggedLtv(undefined);
-  }, []);
+  }, [setDraggedLtv, setTypedBorrow]);
   // A typed loan is the plan, an emptied box none: the bar follows either
-  const handleBorrowChange = useCallback((value: string) => {
-    setTypedBorrow(value);
-    setDraggedLtv(undefined);
-  }, []);
+  const handleBorrowChange = useCallback(
+    (value: string) => {
+      cancelHandoffAutoStart();
+      setTypedBorrow(value);
+      setDraggedLtv(undefined);
+    },
+    [cancelHandoffAutoStart, setDraggedLtv, setTypedBorrow],
+  );
   // Where the bar starts (what is borrowed in the market already), read at
   // the press
   const ltvStartRef = useRef(0);
-  const handleLtvChange = useCallback((ltv: number, isFinal: boolean) => {
-    // At the start there is no loan: kept as none, not as the LTV the start
-    // sat at, so a price move can't make one up
-    const value = ltv <= ltvStartRef.current + 1e-9 ? 0 : ltv;
-    const loanAt = loanAtLtvRef.current;
-    // At Max LTV the loan is what the Borrow box says is available, to its
-    // last place, not a rounded amount a hair under it
-    const cap = ltvCapRef.current;
-    const available = availableRef.current;
-    if (loanAt && cap !== undefined && available && value >= cap - 1e-9) {
-      setTypedBorrow(available);
-      setDraggedLtv(undefined);
-      return;
-    }
-    // Let go, the loan the bar set is the plan, as if typed: a price move or
-    // more collateral then moves the bar, not the amount. With nothing to
-    // borrow against yet, the bar stays the LTV the loan follows once
-    // collateral is typed
-    if (isFinal && loanAt) {
-      setTypedBorrow(value > 0 ? loanAt(value) : '');
-      setDraggedLtv(undefined);
-      return;
-    }
-    setTypedBorrow(undefined);
-    setDraggedLtv(value);
-  }, []);
+  const handleLtvChange = useCallback(
+    (ltv: number, isFinal: boolean) => {
+      cancelHandoffAutoStart();
+      // At the start there is no loan: kept as none, not as the LTV the start
+      // sat at, so a price move can't make one up
+      const value = ltv <= ltvStartRef.current + 1e-9 ? 0 : ltv;
+      const loanAt = loanAtLtvRef.current;
+      // At Max LTV the loan is what the Borrow box says is available, to its
+      // last place, not a rounded amount a hair under it
+      const cap = ltvCapRef.current;
+      const available = availableRef.current;
+      if (loanAt && cap !== undefined && available && value >= cap - 1e-9) {
+        setTypedBorrow(available);
+        setDraggedLtv(undefined);
+        return;
+      }
+      // Let go, the loan the bar set is the plan, as if typed: a price move or
+      // more collateral then moves the bar, not the amount. With nothing to
+      // borrow against yet, the bar stays the LTV the loan follows once
+      // collateral is typed
+      if (isFinal && loanAt) {
+        setTypedBorrow(value > 0 ? loanAt(value) : '');
+        setDraggedLtv(undefined);
+        return;
+      }
+      setTypedBorrow(undefined);
+      setDraggedLtv(value);
+    },
+    [cancelHandoffAutoStart, setDraggedLtv, setTypedBorrow],
+  );
   const handleSlideStart = useCallback(() => {
     slideOrderRef.current = items.map((item) => item.route.key);
     setIsSliding(true);
@@ -1366,10 +1836,18 @@ function EarnLoanRouterPage() {
         setTypedBorrow(borrowAmount);
         setDraggedLtv(undefined);
       }
-      setHandoff(undefined);
+      clearActiveHandoff();
       setPickedKey(key);
     },
-    [borrowAmount, draggedLtv, typedBorrow],
+    [
+      borrowAmount,
+      clearActiveHandoff,
+      draggedLtv,
+      setDraggedLtv,
+      setPickedKey,
+      setTypedBorrow,
+      typedBorrow,
+    ],
   );
 
   // The box keeps its value when another market moves Pay with to another
@@ -1397,7 +1875,7 @@ function EarnLoanRouterPage() {
     // swap or a bridge brought: it came in as the collateral, not as a value
     // to work out again in it
     if (
-      handoff ||
+      activeHandoff ||
       last.key === boxTokenKey ||
       !last.symbol ||
       !toBigNumber(collateralAmount).gt(0)
@@ -1430,7 +1908,7 @@ function EarnLoanRouterPage() {
       setCollateralPick(scopeLoanPick(pick));
       setCollateralAmount('');
       setSuppliedNote(undefined);
-      setHandoff(undefined);
+      clearActiveHandoff();
       setPickedKey(undefined);
       payWith.setPickedKey(undefined);
       resetLoan();
@@ -1445,7 +1923,19 @@ function EarnLoanRouterPage() {
         setBorrowPick(nextBorrow);
       }
     },
-    [borrowPick, markets, payWith, resetLoan, stableSymbols],
+    [
+      borrowPick,
+      clearActiveHandoff,
+      markets,
+      payWith,
+      resetLoan,
+      setCollateralAmount,
+      setCollateralPick,
+      setBorrowPick,
+      setPickedKey,
+      setScopeNetworkId,
+      stableSymbols,
+    ],
   );
   // A loan typed in one token means nothing in another. The borrow list
   // offers a network only where a market takes the collateral too
@@ -1453,11 +1943,17 @@ function EarnLoanRouterPage() {
     (pick: IEarnAssetPick) => {
       setScopeNetworkId(pick.networkId);
       setBorrowPick(scopeLoanPick(pick));
-      setHandoff(undefined);
+      clearActiveHandoff();
       setPickedKey(undefined);
       resetLoan();
     },
-    [resetLoan],
+    [
+      clearActiveHandoff,
+      resetLoan,
+      setBorrowPick,
+      setPickedKey,
+      setScopeNetworkId,
+    ],
   );
   // The header's network field: where the collateral can be supplied. A
   // network picked there is the collateral's, as one picked in its list
@@ -1478,21 +1974,64 @@ function EarnLoanRouterPage() {
   const openSelect = useCallback(
     (side: 'supply' | 'borrow') => {
       const isSupply = side === 'supply';
-      navigation.pushModal(EModalRoutes.StakingModal, {
-        screen: EModalStakingRoutes.EarnRouterAssetSelect,
-        params: {
-          purpose: isSupply ? 'loanSupply' : 'loanBorrow',
-          title: intl.formatMessage({
-            id: isSupply
-              ? ETranslations.defi_supply
-              : ETranslations.global_borrow,
-          }),
-          tokens: isSupply ? supplyTokens : borrowTokens,
-          networks: isSupply ? supplyNetworks : borrowNetworks,
-          selected: isSupply ? collateralScoped : borrowScoped,
-          onSelect: isSupply ? handleCollateralPick : handleBorrowPick,
-        },
-      });
+      if (isSupply && wallet.isExternalOwner && !wallet.isLoaded) return;
+      if (isExternalLoan && (!ownerReady || !isOwnerCurrent())) return;
+      const externalOwner =
+        isExternalLoan && owner.ownerToken
+          ? {
+              token: owner.ownerToken,
+              revision: owner.validationRevision,
+              isCurrent: isOwnerCurrent,
+              verifyCurrent: owner.verifyCurrent,
+              subscribe: owner.subscribe,
+            }
+          : undefined;
+      const open = () =>
+        navigation.pushModal(EModalRoutes.StakingModal, {
+          screen: EModalStakingRoutes.EarnRouterAssetSelect,
+          params: {
+            purpose: isSupply ? 'loanSupply' : 'loanBorrow',
+            title: intl.formatMessage({
+              id: isSupply
+                ? ETranslations.defi_supply
+                : ETranslations.global_borrow,
+            }),
+            tokens: isSupply ? supplyTokens : borrowTokens,
+            networks: isSupply ? supplyNetworks : borrowNetworks,
+            selected: isSupply ? collateralScoped : borrowScoped,
+            externalOwner,
+            onSelect: (pick: IEarnAssetPick) => {
+              if (externalOwner && !externalOwner.isCurrent()) return;
+              if (isSupply) handleCollateralPick(pick);
+              else handleBorrowPick(pick);
+            },
+          },
+        });
+      if (externalOwner) {
+        if (assetOpenPending.current || !screenNavigation.isFocused()) return;
+        assetOpenPending.current = true;
+        assetOpenRevision.current += 1;
+        const requestRevision = assetOpenRevision.current;
+        void (async () => {
+          try {
+            if (
+              !externalOwner.isCurrent() ||
+              !(await externalOwner.verifyCurrent()) ||
+              !externalOwner.isCurrent() ||
+              !assetOwnerPageMounted.current ||
+              !screenNavigation.isFocused() ||
+              requestRevision !== assetOpenRevision.current
+            )
+              return;
+            open();
+          } finally {
+            if (requestRevision === assetOpenRevision.current)
+              assetOpenPending.current = false;
+          }
+        })();
+      } else {
+        open();
+      }
     },
     [
       borrowNetworks,
@@ -1502,9 +2041,19 @@ function EarnLoanRouterPage() {
       handleBorrowPick,
       handleCollateralPick,
       intl,
+      isExternalLoan,
+      isOwnerCurrent,
       navigation,
+      owner.ownerToken,
+      owner.validationRevision,
+      owner.verifyCurrent,
+      owner.subscribe,
+      ownerReady,
+      screenNavigation,
       supplyNetworks,
       supplyTokens,
+      wallet.isExternalOwner,
+      wallet.isLoaded,
     ],
   );
   const openCollateralSelect = useCallback(
@@ -1522,11 +2071,18 @@ function EarnLoanRouterPage() {
     payWith.openPicker((isNewToken) => {
       if (isNewToken) {
         setCollateralAmount('');
-        setHandoff(undefined);
+        clearActiveHandoff();
         resetLoan();
       }
     }, verifiedWrappedBalance);
-  }, [isBorrowOnlyContinuation, payWith, resetLoan, verifiedWrappedBalance]);
+  }, [
+    isBorrowOnlyContinuation,
+    clearActiveHandoff,
+    payWith,
+    resetLoan,
+    setCollateralAmount,
+    verifiedWrappedBalance,
+  ]);
 
   const isInsufficient =
     hasCollateral &&
@@ -1594,6 +2150,10 @@ function EarnLoanRouterPage() {
   const showsBridgeFee =
     Boolean(bridgeFee) &&
     isNotableBridgeFee(bridgeFeeValue, collateralValue?.toFixed());
+  let shownCollateralAmount = collateralAmount;
+  if (isBorrowOnlyContinuation) shownCollateralAmount = '';
+  else if (isHandoffAwaitingVerification && run.isRunning)
+    shownCollateralAmount = rawCollateralAmount;
   const collateralBox = (
     <YStack>
       <StakingAmountInput
@@ -1607,10 +2167,17 @@ function EarnLoanRouterPage() {
             : intl.formatMessage({ id: ETranslations.defi_supply })
         }
         disabled={
-          isLocked || isBorrowOnlyContinuation || isWrappedBalancePending
+          isLocked ||
+          isBorrowOnlyContinuation ||
+          isWrappedBalancePending ||
+          isHandoffAwaitingVerification
         }
-        hasError={!isBorrowOnlyContinuation && isInsufficient}
-        value={isBorrowOnlyContinuation ? '' : collateralAmount}
+        hasError={
+          !isBorrowOnlyContinuation &&
+          !isHandoffAwaitingVerification &&
+          isInsufficient
+        }
+        value={shownCollateralAmount}
         onChange={handleCollateralChange}
         onSelectPercentageStage={handleCollateralStage}
         tokenSelectorTriggerProps={{
@@ -1639,9 +2206,10 @@ function EarnLoanRouterPage() {
           testID: 'earn-loan-pay-with-trigger',
         }}
         valueProps={{
-          value: isBorrowOnlyContinuation
-            ? undefined
-            : collateralValue?.toFixed(),
+          value:
+            isBorrowOnlyContinuation || isHandoffAwaitingVerification
+              ? undefined
+              : collateralValue?.toFixed(),
           currency,
         }}
         balanceProps={{
@@ -1650,7 +2218,10 @@ function EarnLoanRouterPage() {
             ? !payWith.isLoaded
             : Boolean(selectedRoute) && !selectedFacts,
           onPress:
-            isLocked || isBorrowOnlyContinuation || isWrappedBalancePending
+            isLocked ||
+            isBorrowOnlyContinuation ||
+            isWrappedBalancePending ||
+            isHandoffAwaitingVerification
               ? undefined
               : handleCollateralMax,
         }}
@@ -1851,7 +2422,7 @@ function EarnLoanRouterPage() {
   const ltvLabel =
     hasPosition && !isLtvChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
   const ltvBlock = (
-    <YStack testID="earn-loan-ltv" px="$3.5" pt="$3" gap="$1">
+    <YStack testID="earn-loan-ltv" px={figurePadding} pt="$3" gap="$1">
       <XStack jc="space-between" ai="center">
         {/* What the bar's parts stand for is drawn behind the label, not
             written on the bar */}
@@ -2039,7 +2610,7 @@ function EarnLoanRouterPage() {
     selectedRoute || isFiguresLoading ? (
       <XStack
         testID="earn-loan-result"
-        px="$3.5"
+        px={figurePadding}
         jc="space-between"
         columnGap="$4"
         rowGap="$3"
@@ -2111,6 +2682,7 @@ function EarnLoanRouterPage() {
   const payPickedKey = payWith.pickedKey;
   const leaveWindowFor = useCallback(
     (page: ETabEarnRoutes, marketRouteKey?: string) => {
+      if (isExternalLoan && (!ownerReady || !isOwnerCurrent())) return false;
       const marketRoute = routes.find((item) => item.key === marketRouteKey);
       const marketAccountId = marketRouteKey
         ? byRoute.get(marketRouteKey)?.networkAccountId
@@ -2118,10 +2690,17 @@ function EarnLoanRouterPage() {
       let returnScope: IEarnWindowScope | undefined;
       if (marketRoute && selectedWindowScope) {
         if (marketAccountId) {
-          returnScope = {
-            accountId: marketAccountId,
-            networkId: marketRoute.market.networkId,
-          };
+          returnScope =
+            'accountId' in selectedWindowScope &&
+            selectedWindowScope.accountId === marketAccountId
+              ? {
+                  ...selectedWindowScope,
+                  networkId: marketRoute.market.networkId,
+                }
+              : {
+                  accountId: marketAccountId,
+                  networkId: marketRoute.market.networkId,
+                };
         } else if ('anonymous' in selectedWindowScope) {
           returnScope = {
             anonymous: true,
@@ -2154,11 +2733,19 @@ function EarnLoanRouterPage() {
               borrowAmount: typedBorrow,
               ltv: draggedLtv,
               payKey: payPickedKey,
+              draftOwner: {
+                accountId: loanAccount.accountId,
+                indexedAccountId: loanAccount.indexedAccountId,
+                ...(isExternalLoan && ownerReady
+                  ? { ownerToken: owner.ownerToken }
+                  : undefined),
+              },
             },
           },
           returnScope,
         );
       navigation.popStack();
+      return true;
     },
     [
       borrowPick,
@@ -2166,6 +2753,12 @@ function EarnLoanRouterPage() {
       collateralAmount,
       collateralPick,
       draggedLtv,
+      loanAccount.accountId,
+      loanAccount.indexedAccountId,
+      isExternalLoan,
+      owner.ownerToken,
+      isOwnerCurrent,
+      ownerReady,
       navigation,
       payPickedKey,
       routeBorrow,
@@ -2184,7 +2777,8 @@ function EarnLoanRouterPage() {
     if (!positionMarket) {
       return;
     }
-    leaveWindowFor(ETabEarnRoutes.EarnPositions, selectedRoute?.key);
+    if (!leaveWindowFor(ETabEarnRoutes.EarnPositions, selectedRoute?.key))
+      return;
     EarnNavigation.pushToEarnPositions(navigation, {
       focusMarket: buildBorrowMarketKey(positionMarket),
       returnScope: selectedWindowScope,
@@ -2234,7 +2828,8 @@ function EarnLoanRouterPage() {
         amount = borrowAmount;
       }
       const { market } = loanRoute;
-      leaveWindowFor(ETabEarnRoutes.BorrowReserveDetails, loanRoute.key);
+      if (!leaveWindowFor(ETabEarnRoutes.BorrowReserveDetails, loanRoute.key))
+        return;
       BorrowNavigation.pushToBorrowReserveDetails(navigation, {
         networkId: market.networkId,
         provider: market.provider,
@@ -2269,7 +2864,12 @@ function EarnLoanRouterPage() {
   const positionBlock =
     hasPosition && selectedRoute && selectedFacts ? (
       // As close under the Net APY as its rows sit to each other
-      <YStack testID="earn-loan-position" px="$3.5" gap="$3" {...fadeInProps}>
+      <YStack
+        testID="earn-loan-position"
+        px={figurePadding}
+        gap="$3"
+        {...fadeInProps}
+      >
         {/* What the loan does to the position's safety is the result over
             the button; what backs it and what it owes open under "Your
             position" */}
@@ -2365,7 +2965,7 @@ function EarnLoanRouterPage() {
     details = positionBlock;
   } else if (selectedRoute) {
     details = liquidationRow ? (
-      <YStack px="$3.5" gap="$3" {...fadeInProps}>
+      <YStack px={figurePadding} gap="$3" {...fadeInProps}>
         {liquidationRow}
       </YStack>
     ) : null;
@@ -2427,8 +3027,15 @@ function EarnLoanRouterPage() {
       !payWith.isQuoting &&
       !payWith.hasNoRoute);
   const canStart =
-    Boolean(selectedRoute && selectedFacts?.networkAccountId) &&
-    (!wrappedFundingToken || selectedRoute?.key === payRoute?.key) &&
+    isCurrentMarketList() &&
+    isFactsCurrent() &&
+    (!activeHandoff || isHandoffVerified || isBorrowOnlyContinuation) &&
+    Boolean(
+      selectedRoute &&
+      selectedFacts?.networkAccountId &&
+      selectedFacts.accountAddress,
+    ) &&
+    (!hasCollateral || selectedRoute?.key === payRoute?.key) &&
     !isSupplyRefreshPending &&
     (!hasCollateral || !isWrappedBalancePending) &&
     (hasLoan || hasCollateral) &&
@@ -2443,25 +3050,48 @@ function EarnLoanRouterPage() {
   const ensureRiskAccepted = useEarnRiskWarningGate();
   const startPlan = useCallback(
     (supplyAmount: string) => {
-      if (!selectedRoute || !selectedFacts?.networkAccountId) {
+      if (
+        !isCurrentMarketList() ||
+        !isFactsCurrent() ||
+        !selectedRoute ||
+        !selectedFacts?.networkAccountId ||
+        !selectedFacts.accountAddress ||
+        (hasCollateral && activeHandoff && !isHandoffFundingCurrent()) ||
+        (hasCollateral && selectedRoute.key !== payRoute?.key)
+      ) {
         return;
       }
-      void run.start({
-        route: selectedRoute,
-        networkAccountId: selectedFacts.networkAccountId,
-        collateralAmount: supplyAmount,
-        borrowAmount,
-        marketLogoURI: selectedRoute.market.logoURI,
-        fundingSource: payWith.fundedReceipt,
-        supplyToken: wrappedFundingToken,
-      });
+      void run.start(
+        {
+          route: selectedRoute,
+          networkAccountId: selectedFacts.networkAccountId,
+          accountAddress: selectedFacts.accountAddress,
+          collateralAmount: supplyAmount,
+          borrowAmount,
+          marketLogoURI: selectedRoute.market.logoURI,
+          fundingSource:
+            activeHandoff && hasCollateral
+              ? activeHandoff.receipt
+              : payWith.fundedReceipt,
+          supplyToken: wrappedFundingToken,
+        },
+        isLoanOwnerVerified,
+      );
     },
     [
       borrowAmount,
+      activeHandoff,
+      hasCollateral,
+      isHandoffFundingCurrent,
+      isCurrentMarketList,
+      isFactsCurrent,
+      isLoanOwnerVerified,
+      payRoute?.key,
       payWith.fundedReceipt,
       wrappedFundingToken,
       run,
       selectedFacts?.networkAccountId,
+      selectedFacts?.accountAddress,
       selectedRoute,
     ],
   );
@@ -2471,32 +3101,73 @@ function EarnLoanRouterPage() {
   // it as the collateral and the press goes on by itself (the supply, then
   // any loan). A rejected swap or bridge changes nothing
   const startSwapPlan = useCallback(async () => {
-    if (!selectedRoute) {
+    if (
+      !isCurrentMarketList() ||
+      !isFactsCurrent() ||
+      !selectedRoute ||
+      !selectedFacts?.networkAccountId ||
+      !selectedFacts.accountAddress ||
+      selectedRoute.key !== payRoute?.key
+    ) {
       return;
     }
+    const isSendCurrent = isLoanOwnerVerified;
     const accepted = await ensureRiskAccepted({
       provider: selectedRoute.market.provider,
       symbol: selectedRoute.collateral.symbol,
       networkId: selectedRoute.market.networkId,
     });
-    if (!accepted) {
+    if (!accepted || !isCurrentMarketList() || !isFactsCurrent()) {
       return;
     }
-    const swapped = await swap({ payAmount: collateralAmount });
+    const accountMatches = await isTaskAccountCurrent({
+      accountId: selectedFacts.networkAccountId,
+      networkId: selectedRoute.market.networkId,
+      accountAddress: selectedFacts.accountAddress,
+    }).catch(() => false);
+    if (!accountMatches || !isFactsCurrent() || !isCurrentMarketList()) {
+      void refresh();
+      return;
+    }
+    const swapped = await swap({ payAmount: collateralAmount, isSendCurrent });
     if (!swapped) {
       return;
     }
-    setCollateralAmount(swapped.amount);
+    if (isSendCurrent()) setCollateralAmount(swapped.amount);
     setHandoff({
       routeKey: selectedRoute.key,
-      autoStart: true,
+      walletScope,
+      amount: swapped.amount,
+      autoStart: isSendCurrent(),
+      isSendCurrent,
       balance: swapped.balance,
       receipt: swapped.receipt,
     });
     void refresh();
-  }, [collateralAmount, ensureRiskAccepted, refresh, selectedRoute, swap]);
+  }, [
+    collateralAmount,
+    ensureRiskAccepted,
+    isCurrentMarketList,
+    isFactsCurrent,
+    isLoanOwnerVerified,
+    payRoute?.key,
+    refresh,
+    selectedRoute,
+    selectedFacts?.networkAccountId,
+    selectedFacts?.accountAddress,
+    swap,
+    walletScope,
+    setCollateralAmount,
+  ]);
   const handlePress = useCallback(() => {
-    if (!selectedRoute || !selectedFacts?.networkAccountId) {
+    if (
+      !isCurrentMarketList() ||
+      !isFactsCurrent() ||
+      !selectedRoute ||
+      !selectedFacts?.networkAccountId ||
+      (activeHandoff && !isHandoffVerified && !isBorrowOnlyContinuation) ||
+      (hasCollateral && selectedRoute.key !== payRoute?.key)
+    ) {
       return;
     }
     setSuppliedNote(undefined);
@@ -2516,11 +3187,18 @@ function EarnLoanRouterPage() {
   }, [
     hasCollateral,
     hasLoan,
+    activeHandoff,
+    isHandoffVerified,
+    isBorrowOnlyContinuation,
+    isCurrentMarketList,
+    isFactsCurrent,
+    payRoute?.key,
     collateralAmount,
     isSwapping,
     run.fundedSupplyAmount,
     selectedFacts?.networkAccountId,
     selectedRoute,
+    setPickedKey,
     startPlan,
     startSwapPlan,
     supplyAmountOf,
@@ -2529,9 +3207,23 @@ function EarnLoanRouterPage() {
   // what came in, unless the market can't take the loan with it (it came in
   // under the quote): then the form shows why, ready to press
   const handoffStartKey =
-    handoff?.autoStart && run.phase === 'idle' ? handoff.routeKey : undefined;
+    activeHandoff?.autoStart &&
+    activeHandoff.isSendCurrent() &&
+    isHandoffVerified &&
+    run.phase === 'idle'
+      ? activeHandoff.routeKey
+      : undefined;
   useEffect(() => {
-    if (!handoffStartKey) {
+    if (
+      !handoffStartKey ||
+      !isCurrentMarketList() ||
+      !isFactsCurrent() ||
+      !isHandoffFundingCurrent() ||
+      !collateralInputs.has(walletScope) ||
+      !selectedRoute ||
+      !selectedFacts?.networkAccountId ||
+      (hasCollateral && selectedRoute.key !== payRoute?.key)
+    ) {
       return;
     }
     setHandoff((prev) => (prev ? { ...prev, autoStart: false } : prev));
@@ -2542,9 +3234,22 @@ function EarnLoanRouterPage() {
     ) {
       startPlan(collateralAmount);
     }
-    // Once per hand-off
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handoffStartKey]);
+  }, [
+    canStart,
+    collateralAmount,
+    collateralInputs,
+    handoffStartKey,
+    hasCollateral,
+    isBorrowOnlyContinuation,
+    isCurrentMarketList,
+    isFactsCurrent,
+    isHandoffFundingCurrent,
+    payRoute?.key,
+    selectedFacts?.networkAccountId,
+    selectedRoute,
+    startPlan,
+    walletScope,
+  ]);
 
   // The step a running press is at
   let runStep: ILoanStep | undefined;
@@ -2598,7 +3303,7 @@ function EarnLoanRouterPage() {
             disabled={run.isRunning || !run.canAcknowledgeSupply}
             loading={run.isClosingSupply}
             onPress={() => {
-              const previousHandoff = handoff;
+              const previousHandoff = activeHandoff;
               const completedRouteKey = selectedRoute.key;
               const completedHandoffScope = currentHandoffScope;
               void run.acknowledgeFundedSupply().then((closed) => {
@@ -2772,16 +3477,42 @@ function EarnLoanRouterPage() {
     },
     [acknowledgeDone, navigation],
   );
+  const done =
+    completedDone &&
+    isLoanOwnerVerified() &&
+    selectedFacts?.networkAccountId === completedDone.plan.networkAccountId &&
+    selectedRoute?.market.networkId ===
+      completedDone.plan.route.market.networkId &&
+    selectedFacts.accountAddress &&
+    isTaskAccountAddress(
+      {
+        networkId: selectedRoute.market.networkId,
+        accountAddress: selectedFacts.accountAddress,
+      },
+      completedDone.plan.accountAddress,
+    )
+      ? completedDone
+      : undefined;
   const doneView = done ? (
-    <YStack testID="earn-loan-done" py="$6">
+    <YStack
+      testID="earn-loan-done"
+      py="$6"
+      gap={platformEnv.isDesktop ? '$3' : undefined}
+    >
       <EarnDoneHeader
-        line={getLoanDoneLine({
-          plan: done.plan,
-          supplied: done.supplied,
-          formatAmount: formatDoneAmount,
-          earnCopy,
-        })}
+        titleLineHeight={platformEnv.isDesktop ? 28 : undefined}
+        line={
+          platformEnv.isDesktop
+            ? undefined
+            : getLoanDoneLine({
+                plan: done.plan,
+                supplied: done.supplied,
+                formatAmount: formatDoneAmount,
+                earnCopy,
+              })
+        }
       />
+      {platformEnv.isDesktop ? <LoanDoneReceipt done={done} /> : null}
     </YStack>
   ) : null;
   // A press with no loan supplied alone
@@ -2817,6 +3548,8 @@ function EarnLoanRouterPage() {
           variant="tertiary"
           size="small"
           title={historyLabel}
+          hotKey={platformEnv.isDesktop}
+          aria-label={platformEnv.isDesktop ? historyLabel : undefined}
           onPress={handleOpenHistory}
         />
       ) : (
@@ -2944,7 +3677,9 @@ function EarnLoanRouterPage() {
     const listed = items.map((item) => {
       const payPath = isPayLoaded ? payPathOf(item.route) : 'direct';
       const isHandedOff = Boolean(
-        handoff && item.route.key === handoff.routeKey,
+        activeHandoff &&
+        isHandoffVerified &&
+        item.route.key === activeHandoff.routeKey,
       );
       return {
         ...item,
@@ -2960,7 +3695,8 @@ function EarnLoanRouterPage() {
       : undefined;
     return lead ? [lead, ...listed.filter((item) => item !== lead)] : listed;
   }, [
-    handoff,
+    activeHandoff,
+    isHandoffVerified,
     isClassMode,
     isPayLoaded,
     isSupplyAlone,
@@ -2970,29 +3706,45 @@ function EarnLoanRouterPage() {
   ]);
 
   const routeList = (
-    <LoanRouteList
-      items={listItems}
-      selectedKey={isPickListed ? pickedKey : undefined}
-      isLoading={!isMarketsLoaded}
-      isSettled={isFactsLoaded}
-      currency={currency}
-      emptyText={earnCopy.loanNoMarket(
-        pickLabel(collateralPick),
-        pickLabel(borrowPick),
-      )}
-      // Named for the loan it is worked out at, as the Loans list's column
-      netApyLabel={
-        isReferencePlan
-          ? earnCopy.loanNetApyHeader(`${EARN_DESKTOP_LOAN_LTV * 100}%`)
-          : netApyLabel
-      }
-      onSelect={isLocked ? noop : handlePickRoute}
-      // Beside the form the picked market's pages stand under the button
-      onOpenReserve={
-        // eslint-disable-next-line no-nested-ternary
-        isBeside ? undefined : isLocked ? noop : handleOpenReserve
-      }
-    />
+    <>
+      {hasListError ? <EarnAccountMarketsError onRetry={retryList} /> : null}
+      {wallet.hasError || payWith.hasError ? (
+        <EarnAccountMarketsError
+          testID="earn-loan-wallet-retry"
+          onRetry={async () => {
+            await Promise.all([
+              ...(wallet.hasError ? [wallet.refresh()] : []),
+              ...(payWith.hasError ? [payWith.refresh()] : []),
+            ]);
+          }}
+        />
+      ) : null}
+      {!hasListError || markets.length ? (
+        <LoanRouteList
+          items={listItems}
+          selectedKey={isPickListed ? pickedKey : undefined}
+          isLoading={!isMarketsLoaded}
+          isSettled={isFactsLoaded}
+          currency={currency}
+          emptyText={earnCopy.loanNoMarket(
+            pickLabel(collateralPick),
+            pickLabel(borrowPick),
+          )}
+          // Named for the loan it is worked out at, as the Loans list's column
+          netApyLabel={
+            isReferencePlan
+              ? earnCopy.loanNetApyHeader(`${EARN_DESKTOP_LOAN_LTV * 100}%`)
+              : netApyLabel
+          }
+          onSelect={isLocked ? noop : handlePickRoute}
+          // Beside the form the picked market's pages stand under the button
+          onOpenReserve={
+            // eslint-disable-next-line no-nested-ternary
+            isBeside ? undefined : isLocked ? noop : handleOpenReserve
+          }
+        />
+      ) : null}
+    </>
   );
   // The button, as Swap's: under the form in a wide window, else the modal's
   // footer. With no wallet the window still shows every market's rates, and
@@ -3005,7 +3757,7 @@ function EarnLoanRouterPage() {
       })}
       confirmButtonProps={{
         testID: 'earn-loan-connect-wallet',
-        onPress: showAccountSelector,
+        onPress: connectWallet,
       }}
     />
   ) : (
@@ -3100,6 +3852,54 @@ function EarnLoanRouterPage() {
     action
   );
 
+  if (untrustedExternalDraft) {
+    return (
+      <Page>
+        <Page.Header
+          title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
+        />
+        <Page.Body>
+          <YStack p="$5" gap="$3">
+            <SizableText color="$textSubdued">
+              {intl.formatMessage({ id: ETranslations.global_failed })}
+            </SizableText>
+            <Button
+              testID="earn-loan-draft-back"
+              onPress={() => navigation.popStack()}
+            >
+              {intl.formatMessage({ id: ETranslations.global_back })}
+            </Button>
+          </YStack>
+        </Page.Body>
+      </Page>
+    );
+  }
+  if (
+    (platformEnv.isDesktop && !isSelectorStorageReady) ||
+    (isExternalLoan && !ownerReady)
+  ) {
+    return (
+      <Page>
+        <Page.Header
+          title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
+        />
+        <Page.Body>
+          <YStack p="$5">
+            {owner.hasError ? (
+              <EarnAccountMarketsError
+                testID="earn-loan-owner-retry"
+                onRetry={async () => {
+                  await owner.retry();
+                }}
+              />
+            ) : (
+              <Skeleton h="$10" />
+            )}
+          </YStack>
+        </Page.Body>
+      </Page>
+    );
+  }
   return (
     // Beside the form, each column scrolls by itself and nothing else does
     <Page

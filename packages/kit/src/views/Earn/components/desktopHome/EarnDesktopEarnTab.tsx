@@ -46,6 +46,7 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
@@ -67,6 +68,7 @@ import {
   getListHeightTransition,
   getListRowMotion,
 } from '../../utils/earnListMotion';
+import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
@@ -87,6 +89,10 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
+import {
+  EarnDesktopEmptyPlaceholder,
+  EarnDesktopSearchEmpty,
+} from './EarnDesktopSearchEmpty';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import {
   warmEarnLendingDetails,
@@ -96,6 +102,7 @@ import { useStableItems } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
+import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -162,6 +169,7 @@ const END_COLUMN_WIDTH = 96;
 // One column keeps the token and its rate; the network and the balance need
 // a wide row
 const WIDE_ONLY = { $md: { display: 'none' } } as const;
+
 const SEARCH_BAR_CONTAINER_PROPS = {
   w: 220,
   borderRadius: '$full' as const,
@@ -169,6 +177,7 @@ const SEARCH_BAR_CONTAINER_PROPS = {
   borderColor: '$transparent' as const,
   overflow: 'hidden' as const,
 };
+const DESKTOP_SEARCH_INPUT_STYLE = { pl: 32 } as const;
 // The network filter's trigger is a pill that takes a picked category's fill
 // while networks are picked. Its padding stays either way so the label holds
 // still, and its start pulls back so the label keeps the row's edge
@@ -250,8 +259,9 @@ export function CategoryPills({
         const isFocused = category === value;
         return (
           <Fragment key={category}>
-            {/* A product, not a kind of token: apart from the kinds */}
-            {category === 'fixedIncome' ? (
+            {/* Other layouts keep the product separated from token classes. */}
+            {category === 'fixedIncome' &&
+            !(platformEnv.isDesktop && media.gtMd) ? (
               <Stack
                 w="$px"
                 h="$4"
@@ -261,6 +271,7 @@ export function CategoryPills({
               />
             ) : null}
             <XStack
+              testID={`earn-desktop-category-${category}`}
               role="button"
               aria-pressed={isFocused}
               px="$3"
@@ -1092,42 +1103,36 @@ function TokenFold({
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
   const { symbol } = row.asset;
-  const fetchedAtRef = useRef(0);
-  const {
-    result: protocols,
-    isLoading,
-    run,
-  } = usePromiseResult(
-    async () => {
-      const list = await backgroundApiProxy.serviceStaking.getProtocolList({
-        symbol,
-        accountId,
-        networkId: accountNetworkId,
-        includeWithdrawOnly: true,
-      });
-      fetchedAtRef.current = Date.now();
-      return list;
-    },
-    [accountId, accountNetworkId, symbol],
-    { watchLoading: true, undefinedResultIfError: true },
-  );
+  const scopeKey = JSON.stringify([
+    earnPortfolioAccountScope({
+      account: activeAccount.account,
+      indexedAccountId:
+        activeAccount.account?.indexedAccountId ||
+        activeAccount.indexedAccount?.id,
+    }),
+    accountNetworkId,
+    symbol,
+  ]);
+  const { protocols, isLoading, fetchedAt, run } = useTokenOfferProtocols({
+    scopeKey,
+    accountId,
+    networkId: accountNetworkId,
+    symbol,
+    isDesktop: Boolean(platformEnv.isDesktop),
+  });
   // A later open reads the list again, showing the one it has meanwhile
   useEffect(() => {
-    if (
-      isOpen &&
-      fetchedAtRef.current &&
-      Date.now() - fetchedAtRef.current > OFFERS_FRESH_MS
-    ) {
+    if (isOpen && fetchedAt && Date.now() - fetchedAt > OFFERS_FRESH_MS) {
       void run();
     }
-  }, [isOpen, run]);
+  }, [fetchedAt, isOpen, run]);
   return (
     <OffersFold isOpen={isOpen}>
       <YStack px="$3" pb="$2">
         <TokenOffers
           row={row}
           protocols={protocols}
-          isLoading={Boolean(isLoading)}
+          isLoading={isLoading}
           lendingOffers={lendingOffers}
           deposits={deposits}
         />
@@ -1760,6 +1765,18 @@ function BasicEarnDesktopEarnTab({
     searchText.trim() || selectedNetworkIds.length || category !== 'all',
   );
   const isEmpty = !isAssetsLoading && !rows.length;
+  const isSearchEmpty = Boolean(
+    platformEnv.isDesktop &&
+    isEmpty &&
+    searchText.trim() &&
+    categoryRows.some(
+      (row) =>
+        !selectedNetworkIds.length ||
+        row.networkIds.some((networkId) =>
+          selectedNetworkIds.includes(networkId),
+        ),
+    ),
+  );
   // A miss gets a way back to every token, as the Loans tab's does
   const handleResetFilters = useCallback(() => {
     setCategory('all');
@@ -1789,19 +1806,45 @@ function BasicEarnDesktopEarnTab({
               bg: selectedNetworkIds.length ? '$bgActive' : '$transparent',
             }}
           />
-          <SearchBar
-            testID={EarnTestIDs.assetSearchInput}
-            size="small"
-            value={searchText}
-            placeholder={intl.formatMessage({
-              id: ETranslations.global_search_asset,
-            })}
-            onChangeText={setSearchText}
-            containerProps={SEARCH_BAR_CONTAINER_PROPS}
-          />
+          {platformEnv.isDesktop ? (
+            <Stack width={220} position="relative">
+              <SearchBar
+                testID={EarnTestIDs.assetSearchInput}
+                size="small"
+                value={searchText}
+                placeholder={intl.formatMessage({
+                  id: ETranslations.global_search_asset,
+                })}
+                onChangeText={setSearchText}
+                containerProps={SEARCH_BAR_CONTAINER_PROPS}
+                leftIconName={undefined}
+                InputComponentStyle={DESKTOP_SEARCH_INPUT_STYLE}
+              />
+              <Stack
+                position="absolute"
+                left={9}
+                top="50%"
+                y={-9}
+                pointerEvents="none"
+              >
+                <Icon name="SearchOutline" size="$4.5" color="$iconSubdued" />
+              </Stack>
+            </Stack>
+          ) : (
+            <SearchBar
+              testID={EarnTestIDs.assetSearchInput}
+              size="small"
+              value={searchText}
+              placeholder={intl.formatMessage({
+                id: ETranslations.global_search_asset,
+              })}
+              onChangeText={setSearchText}
+              containerProps={SEARCH_BAR_CONTAINER_PROPS}
+            />
+          )}
         </XStack>
       </XStack>
-      {isEmpty ? (
+      {isEmpty && !isSearchEmpty ? (
         <EarnListEmptyState
           isFiltered={isFiltered}
           onReset={isFiltered ? handleResetFilters : undefined}
@@ -1841,7 +1884,60 @@ function BasicEarnDesktopEarnTab({
                 <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
               </ListItem>
               <YStack ref={listRef}>
-                {isAssetsLoading && !rows.length
+                {isSearchEmpty ? (
+                  <EarnDesktopSearchEmpty
+                    testID="earn-desktop-earn-clear-search"
+                    onClear={() => setSearchText('')}
+                  >
+                    {[0, 1, 2].map((index) => (
+                      <Stack key={index}>
+                        <ListItem minHeight={ROW_HEIGHT} gap={ROW_GAP}>
+                          <XStack {...COLUMNS.asset} ai="center" gap="$3">
+                            <EarnDesktopEmptyPlaceholder
+                              width={32}
+                              height={32}
+                            />
+                            <EarnDesktopEmptyPlaceholder
+                              width={[64, 51, 58][index]}
+                            />
+                          </XStack>
+                          <XStack {...COLUMNS.network} {...WIDE_ONLY} gap="$1">
+                            {(index === 0 ? [0, 1, 2] : [0, 1]).map((item) => (
+                              <EarnDesktopEmptyPlaceholder
+                                key={item}
+                                width={20}
+                                height={20}
+                              />
+                            ))}
+                          </XStack>
+                          <WalletColumn column={COLUMNS.balance}>
+                            <YStack ai="flex-end" gap="$1.5">
+                              <EarnDesktopEmptyPlaceholder
+                                width={[64, 51, 58][index]}
+                              />
+                              <EarnDesktopEmptyPlaceholder
+                                width={[44, 35, 40][index]}
+                                height={10}
+                              />
+                            </YStack>
+                          </WalletColumn>
+                          <Stack {...COLUMNS.apr}>
+                            <EarnDesktopEmptyPlaceholder
+                              width={[80, 64, 72][index]}
+                            />
+                          </Stack>
+                          <Stack w={END_COLUMN_WIDTH} flexShrink={0}>
+                            <EarnDesktopEmptyPlaceholder
+                              width={16}
+                              height={16}
+                            />
+                          </Stack>
+                        </ListItem>
+                      </Stack>
+                    ))}
+                  </EarnDesktopSearchEmpty>
+                ) : null}
+                {!isSearchEmpty && isAssetsLoading && !rows.length
                   ? Array.from({ length: 6 }).map((_, index) => (
                       <ListItem
                         key={index}
@@ -1861,7 +1957,9 @@ function BasicEarnDesktopEarnTab({
                         <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
                       </ListItem>
                     ))
-                  : sortedRows.map((row) => (
+                  : null}
+                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
+                  ? sortedRows.map((row) => (
                       <TokenRow
                         key={row.key}
                         row={row}
@@ -1873,7 +1971,8 @@ function BasicEarnDesktopEarnTab({
                         )}
                         deposits={deposits}
                       />
-                    ))}
+                    ))
+                  : null}
               </YStack>
             </YStack>
           </WalletColumnContext.Provider>

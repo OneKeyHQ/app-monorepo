@@ -21,7 +21,9 @@ import {
   getEarnSwapPayMax,
   getEarnSwapSlippage,
   getPayTokenAddress,
+  getPayTokenAddressesForNetwork,
   isEarnBridge,
+  isPayWithTokenSelected,
   isUsableEarnSwapQuote,
   keepPendleMarketRows,
   listEarnNetworkIds,
@@ -356,6 +358,96 @@ describe('picks in Pay with picker', () => {
   });
   const pick = (token: ISwapToken) =>
     toPickedPayToken({ token, tokens: [], depositSymbol: 'USDC' });
+
+  it('keeps case-sensitive token picks distinct through holding lookup and routing', () => {
+    const networkId = 'sol--101';
+    const accountId = 'account-1';
+    const holding: IEarnRouterPayToken = {
+      key: 'holding',
+      token: walletToken('AAA', 'AbC', { networkId }),
+      networkId,
+      accountId,
+      amount: '12',
+      fiatValueUsd: '12',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    const token = {
+      ...swapToken('AAA', 'aBc', { networkId, balanceParsed: '3' }),
+      payWithAccountId: accountId,
+    };
+    const picked = toPickedPayToken({
+      token,
+      tokens: [holding],
+      depositToken: { address: 'AbC' },
+      depositSymbol: 'AAA',
+      depositNetworkId: networkId,
+    });
+    expect(picked).toMatchObject({
+      key: `earn-pay-picked|${networkId}|aBc|${accountId}`,
+      token: { address: 'aBc' },
+      amount: '3',
+      isDepositToken: false,
+    });
+    expect(mergePickedPayTokens([holding], [picked])).toEqual([
+      holding,
+      picked,
+    ]);
+    expect(findPayToken([holding], picked.key)).toBeUndefined();
+    expect(
+      resolvePayMode({
+        payToken: picked,
+        takesOtherTokens: true,
+        zapInputs: [{ address: 'AbC' }],
+        depositNetworkId: networkId,
+      }),
+    ).toBe('swapThenDeposit');
+  });
+
+  it('checks only the selected token on case-sensitive networks and keeps EVM matching', () => {
+    const selectedToken = {
+      address: 'AbC',
+      isNative: false,
+      networkId: 'sol--101',
+      payWithAccountId: 'account-1',
+    };
+    const token = {
+      ...swapToken('AAA', 'AbC', { networkId: 'sol--101' }),
+      payWithAccountId: 'account-1',
+    };
+    const selected = (candidate: typeof token) =>
+      isPayWithTokenSelected({
+        token: candidate,
+        selectedToken,
+        acrossNetworks: true,
+      });
+    expect(selected(token)).toBe(true);
+    expect(selected({ ...token, contractAddress: 'aBc' })).toBe(false);
+    expect(selected({ ...token, payWithAccountId: 'account-2' })).toBe(false);
+    expect(selected({ ...token, networkId: 'evm--1' })).toBe(false);
+    expect(
+      isPayWithTokenSelected({
+        token: { ...token, networkId: 'evm--1', contractAddress: 'abc' },
+        selectedToken: { ...selectedToken, networkId: 'evm--1' },
+        acrossNetworks: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('scopes offered token addresses to the picker network', () => {
+    const tokens = [
+      swapToken('AAA', 'AbC', { networkId: 'sol--101' }),
+      swapToken('AAA', 'aBc', { networkId: 'sol--101' }),
+      swapToken('AAA', 'AbC', { networkId: 'evm--1' }),
+      swapToken('SOL', '', { networkId: 'sol--101', isNative: true }),
+    ];
+    expect(getPayTokenAddressesForNetwork(tokens, 'sol--101')).toEqual([
+      'AbC',
+      'aBc',
+    ]);
+    expect(getPayTokenAddressesForNetwork(tokens, 'evm--1')).toEqual(['abc']);
+    expect(getPayTokenAddressesForNetwork(tokens, 'sol--102')).toEqual([]);
+  });
 
   describe('toPickedPayToken', () => {
     it("uses the wallet's entry for a token Pay with lists, the address in any case", () => {
@@ -698,6 +790,27 @@ describe("Pay with's own tokens in the picker's list", () => {
     ).toEqual(['USDC', 'sUSDe', 'USDe']);
   });
 
+  it('does not merge case-sensitive candidate addresses', () => {
+    const solCandidate = {
+      ...token('AAA', 'aBc', '2', '2'),
+      networkId: 'sol--101',
+    };
+    expect(
+      listWithPayTokens({
+        list: [],
+        candidates: [solCandidate],
+        payTokenAddresses: ['AbC'],
+      }),
+    ).toEqual([]);
+    expect(
+      listWithPayTokens({
+        list: [{ ...solCandidate, contractAddress: 'AbC' }],
+        candidates: [solCandidate],
+        payTokenAddresses: ['aBc'],
+      }),
+    ).toHaveLength(2);
+  });
+
   it('takes the address as Pay with keys its tokens', () => {
     const [usdc] = listPayTokens({
       group: ethereumWallet,
@@ -719,6 +832,16 @@ describe("Pay with's own tokens in the picker's list", () => {
     it('matches a whole contract address only', () => {
       expect(matchesPayTokenKeyword(susde, SUSDE)).toBe(true);
       expect(matchesPayTokenKeyword(susde, SUSDE.slice(0, 10))).toBe(false);
+    });
+
+    it('preserves case for a case-sensitive contract search', () => {
+      const solToken = {
+        ...susde,
+        networkId: 'sol--101',
+        contractAddress: 'AbC',
+      };
+      expect(matchesPayTokenKeyword(solToken, 'AbC')).toBe(true);
+      expect(matchesPayTokenKeyword(solToken, 'aBc')).toBe(false);
     });
 
     it('matches anything without a keyword', () => {

@@ -87,6 +87,8 @@ type IBorrowConfirmationTaskParams<TIntent> = {
     typeof useSignatureConfirm
   >['navigationToTxConfirm'];
   isCurrent: () => boolean;
+  isActionCurrent?: () => boolean;
+  verifyActionCurrent?: () => Promise<boolean>;
   onBeforeNavigate?: () => void | Promise<void>;
   ignoreOrderTrackingError?: boolean;
   waitForFinalStatus?: boolean;
@@ -111,6 +113,8 @@ export function createBorrowConfirmationAdapter<
   stakingInfo,
   navigationToTxConfirm,
   isCurrent,
+  isActionCurrent,
+  verifyActionCurrent,
   onBeforeNavigate,
   ignoreOrderTrackingError,
   waitForFinalStatus,
@@ -150,7 +154,9 @@ export function createBorrowConfirmationAdapter<
     }
   };
   const isOwnerCurrent = async () => {
-    if (!isCurrent()) return false;
+    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) return false;
+    if (verifyActionCurrent && !(await verifyActionCurrent())) return false;
+    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) return false;
     if (identity.accountAddress) {
       try {
         if (
@@ -165,10 +171,16 @@ export function createBorrowConfirmationAdapter<
         return false;
       }
     }
-    return isCurrent();
+    return isCurrent() && (isActionCurrent?.() ?? true);
   };
   const verifyAccount = async () => {
-    if (!isCurrent()) {
+    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) {
+      throw new OneKeyLocalError('Borrow transaction confirmation expired');
+    }
+    if (verifyActionCurrent && !(await verifyActionCurrent())) {
+      throw new OneKeyLocalError('Borrow transaction confirmation expired');
+    }
+    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) {
       throw new OneKeyLocalError('Borrow transaction confirmation expired');
     }
     if (
@@ -181,7 +193,7 @@ export function createBorrowConfirmationAdapter<
     ) {
       throw new OneKeyLocalError('Borrow transaction confirmation expired');
     }
-    if (!isCurrent()) {
+    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) {
       throw new OneKeyLocalError('Borrow transaction confirmation expired');
     }
   };
@@ -200,9 +212,15 @@ export function createBorrowConfirmationAdapter<
     Error
   >({
     prepare: async () => {
-      if (identity.accountAddress && verifyAccountBeforeBuild)
+      if (
+        (identity.accountAddress && verifyAccountBeforeBuild) ||
+        isActionCurrent ||
+        verifyActionCurrent
+      )
         await verifyAccount();
       const result = await build();
+      if (isActionCurrent && !isActionCurrent())
+        throw new OneKeyLocalError('Borrow transaction confirmation expired');
       if (isCurrent() && identity.accountAddress) await verifyAccount();
       if (isCurrent() && onBeforeNavigate) {
         await onBeforeNavigate();
@@ -285,6 +303,11 @@ export function createBorrowConfirmationAdapter<
         onBeforeSend: async (sendParams) => {
           if (!fundingGuard) {
             await verifyAccount();
+            if (isActionCurrent && !isActionCurrent()) {
+              throw new OneKeyLocalError(
+                'Borrow transaction confirmation expired',
+              );
+            }
             callbacks.onSendObserved();
             return;
           }
@@ -303,6 +326,10 @@ export function createBorrowConfirmationAdapter<
             await verifyAccount();
             if (cancelled)
               throw new OneKeyLocalError('Borrow confirmation cancelled');
+            if (isActionCurrent && !isActionCurrent())
+              throw new OneKeyLocalError(
+                'Borrow transaction confirmation expired',
+              );
           } catch (error) {
             await fundingGuard.onSafeCancel();
             throw error;
@@ -349,7 +376,10 @@ export function createBorrowConfirmationAdapter<
         waitForFinalStatus,
         onSettleResult,
         onSuccess,
-        canNotify: workflowHandoff ? isOwnerCurrent : undefined,
+        canNotify:
+          workflowHandoff || isActionCurrent || verifyActionCurrent
+            ? isOwnerCurrent
+            : undefined,
       });
     },
     onFail: onFail ? (error) => onFail(error) : undefined,

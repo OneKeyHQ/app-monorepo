@@ -707,6 +707,8 @@ export type ILoanRouteFacts = {
   hasAccount: boolean;
   // The account the market's transactions go out from
   networkAccountId?: string;
+  // The network address whose position was used to calculate these facts.
+  accountAddress?: string;
   // In the currency the server answers in
   collateralPrice?: number;
   borrowPrice?: number;

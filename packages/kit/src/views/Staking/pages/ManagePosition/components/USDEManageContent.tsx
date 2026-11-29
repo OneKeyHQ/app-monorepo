@@ -1,11 +1,14 @@
 import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -71,6 +74,7 @@ export function USDEManageContent({
   onActionSuccess,
   earnAccount,
 }: IUSDEManageContentProps) {
+  const intl = useIntl();
   const appNavigation = useAppNavigation();
   const { handleSwap } = useHandleSwap();
   const activateRegistration = useEarnRegistrationTask({
@@ -185,12 +189,16 @@ export function USDEManageContent({
             Toast.success({
               title: resp.toast.text.text,
             });
+          } else if (platformEnv.isDesktop && resp.result === true) {
+            Toast.success({
+              title: intl.formatMessage({ id: ETranslations.global_success }),
+            });
           }
           onActionSuccess?.();
         }
       },
     });
-  }, [activateAction, onActionSuccess, activateRegistration]);
+  }, [activateAction, onActionSuccess, activateRegistration, intl]);
 
   // Configure buttons based on available actions
   const buttonConfig = useMemo((): ISpecialManageButtonConfig => {

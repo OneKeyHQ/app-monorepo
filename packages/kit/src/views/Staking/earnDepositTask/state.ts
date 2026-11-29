@@ -216,6 +216,7 @@ export function reduceDepositTask(
     return { ...task, steps };
   }
   if (event.type === 'handoff' && step.kind !== 'deposit') return task;
+  if (event.type === 'preActionsResolvedSafe' && task.recording) return task;
   if (
     event.type === 'skip' &&
     step.kind !== 'approve' &&

@@ -1609,7 +1609,7 @@ export default class Vault extends VaultBase {
     }
 
     if (await this._isRentalSettledByEarlierAttempts(params)) {
-      return;
+      return { preActionsOutcome: 'unknown' as const };
     }
 
     if (isReviewQuoteExpired()) {
@@ -1621,7 +1621,10 @@ export default class Vault extends VaultBase {
     });
 
     if (isReviewQuoteExpired()) {
-      return { reviewQuoteExpiredBeforeSubmit: true };
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
     }
 
     const signedRentalTx = await this._signRentalTx({
@@ -1632,7 +1635,10 @@ export default class Vault extends VaultBase {
     });
 
     if (!signedRentalTx || isReviewQuoteExpired()) {
-      return { reviewQuoteExpiredBeforeSubmit: true };
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
     }
 
     const uploadResult = await this._uploadResourceRentalOrder({

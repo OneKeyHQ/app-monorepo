@@ -6,6 +6,8 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
@@ -89,7 +91,11 @@ export type IWarmFormParams = {
 export function warmFormData(params: IWarmFormParams) {
   const { networkId, symbol, provider: providerName, vault, type } = params;
   const { accountId, marketAddress, reserveAddress } = params;
+  const canWarmAccountData = !(
+    platformEnv.isDesktop && accountUtils.isExternalAccount({ accountId })
+  );
   if (
+    canWarmAccountData &&
     type === EManagePositionType.Supply &&
     accountId &&
     marketAddress &&

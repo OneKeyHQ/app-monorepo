@@ -9,6 +9,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPermitCache } from '@onekeyhq/shared/types/earn';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EApproveType, EEarnLabels } from '@onekeyhq/shared/types/staking';
@@ -45,6 +46,7 @@ type IConfirm = {
   wrappedInfo?: IWrappedInfo;
   approvesInfo: { amount: string }[];
   onBeforeSend?: () => void | Promise<void>;
+  onBeforePreActions?: () => void | Promise<void>;
   onCancel?: () => void;
   onLateBroadcastAccepted?: (
     fact: IBroadcastAcceptedFact,
@@ -56,6 +58,12 @@ type IConfirm = {
     }[],
   ) => void;
 };
+const mockAmountInputChange: { current?: (value: string) => void } = {};
+const mockEmptyGlobalError = { enabled: false };
+const mockDelayedAlertAction: {
+  enabled: boolean;
+  callback?: () => void;
+} = { enabled: false };
 const mockNavigate = jest.fn<Promise<void>, [IConfirm]>();
 const mockDialog = jest.fn<
   void,
@@ -80,6 +88,7 @@ const mockRetryAllowance = jest.fn();
 const mockAllowanceState = { available: true, error: false, value: '1' };
 const mockPreviewAllowance = { value: undefined as string | undefined };
 const mockRealPreview = { enabled: false };
+const mockRealQuoteRefresh = { enabled: false };
 const mockPreviewFocus = { focused: true };
 const mockPreviewOptions = jest.fn();
 const mockStakeProgress = jest.fn();
@@ -125,7 +134,12 @@ const mockGasAlert = jest.fn<
 >();
 
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) =>
+      mockEmptyGlobalError.enabled && id === 'global.an_error_occurred'
+        ? ''
+        : id,
+  }),
 }));
 jest.mock('react-native-reanimated', () => ({
   useReducedMotion: () => false,
@@ -199,9 +213,21 @@ jest.mock('@onekeyhq/components', () => {
       type?: string;
     }) =>
       action ? (
-        <button type="button" onClick={action.onPrimaryPress}>
-          {action.primary}
-        </button>
+        <div data-testid={`alert-${type ?? ''}`}>
+          {title}
+          <button
+            type="button"
+            onClick={() => {
+              if (mockDelayedAlertAction.enabled) {
+                mockDelayedAlertAction.callback = action.onPrimaryPress;
+              } else {
+                action.onPrimaryPress();
+              }
+            }}
+          >
+            {action.primary}
+          </button>
+        </div>
       ) : (
         <div data-testid={`alert-${type ?? ''}`}>{title}</div>
       ),
@@ -351,12 +377,29 @@ jest.mock('../../hooks/usePendleLayoutState', () => ({
     return { showPendleTransactionSection: mockShowEstimate.value };
   },
 }));
-jest.mock('../../hooks/useQuoteRefresh', () => ({
-  useQuoteRefresh: () => ({
-    quoteRefreshing: false,
-    handleLocalRefreshQuote: jest.fn(),
-  }),
-}));
+jest.mock('../../hooks/useQuoteRefresh', () => {
+  const actual = jest.requireActual<
+    typeof import('../../hooks/useQuoteRefresh')
+  >('../../hooks/useQuoteRefresh');
+  return {
+    useQuoteRefresh: (params: Parameters<typeof actual.useQuoteRefresh>[0]) => {
+      const result = actual.useQuoteRefresh(
+        mockRealQuoteRefresh.enabled
+          ? params
+          : {
+              ...params,
+              enabled: false,
+              refreshKey: undefined,
+              onQuoteReset: undefined,
+              onQuoteRefreshingChange: undefined,
+            },
+      );
+      return mockRealQuoteRefresh.enabled
+        ? result
+        : { quoteRefreshing: false, handleLocalRefreshQuote: jest.fn() };
+    },
+  };
+});
 jest.mock('../../hooks/useUtilsHooks', () => ({
   useTrackTokenAllowance: () => ({
     allowance: mockAllowanceState.value,
@@ -437,30 +480,40 @@ jest.mock('../StakingAmountInput', () => ({
     onChange,
     disabled,
     tokenSelectorTriggerProps,
+    balanceProps,
   }: {
     value: string;
     onChange: (value: string) => void;
     disabled?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
-  }) => (
-    <>
-      <input
-        aria-label="amount"
-        disabled={disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {tokenSelectorTriggerProps?.onPress ? (
-        <button
-          type="button"
-          disabled={tokenSelectorTriggerProps.disabled}
-          onClick={tokenSelectorTriggerProps.onPress}
-        >
-          Select asset
-        </button>
-      ) : null}
-    </>
-  ),
+    balanceProps?: { onPress?: () => void };
+  }) => {
+    mockAmountInputChange.current = onChange;
+    return (
+      <>
+        <input
+          aria-label="amount"
+          disabled={disabled}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {balanceProps?.onPress ? (
+          <button type="button" onClick={balanceProps.onPress}>
+            Use balance
+          </button>
+        ) : null}
+        {tokenSelectorTriggerProps?.onPress ? (
+          <button
+            type="button"
+            disabled={tokenSelectorTriggerProps.disabled}
+            onClick={tokenSelectorTriggerProps.onPress}
+          >
+            Select asset
+          </button>
+        ) : null}
+      </>
+    );
+  },
   useOnBlurAmountValue: () => jest.fn(),
 }));
 jest.mock('../StakingAmountInput/StakingAmountInputSkeleton', () => ({
@@ -689,6 +742,9 @@ describe('EtherFi USDT approval reset', () => {
   const reservePermit = permitStakeWorkflowRegistry.reserve;
   beforeEach(() => {
     jest.resetAllMocks();
+    mockEmptyGlobalError.enabled = false;
+    mockDelayedAlertAction.enabled = false;
+    mockDelayedAlertAction.callback = undefined;
     mockAssertEarnApproval.mockResolvedValue();
     jest
       .spyOn(depositTaskRegistry, 'reserve')
@@ -711,6 +767,7 @@ describe('EtherFi USDT approval reset', () => {
     mockShowEstimate.value = false;
     mockPreviewAllowance.value = undefined;
     mockRealPreview.enabled = false;
+    mockRealQuoteRefresh.enabled = false;
     mockPreviewFocus.focused = true;
     mockAccount.mockResolvedValue({ address: '0xowner' });
     mockBot.mockResolvedValue(false);
@@ -796,6 +853,298 @@ describe('EtherFi USDT approval reset', () => {
     permitReservations.clear();
   });
 
+  it.each([true, false])(
+    'shows a server amount error in the correct place on desktop=%s',
+    async (isDesktop) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = isDesktop;
+      try {
+        mockCheck.mockResolvedValue({
+          code: 1,
+          message: 'Minimum 10 U',
+          data: {},
+        });
+        const screen = render(<UniversalStake {...props} initialAmount="1" />);
+        const message = await screen.findByText('Minimum 10 U');
+        expect(Boolean(message.closest('[data-testid="alert-critical"]'))).toBe(
+          !isDesktop,
+        );
+        expect(
+          screen
+            .getByRole('button', { name: 'earn.deposit' })
+            .hasAttribute('disabled'),
+        ).toBe(true);
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('clears the desktop amount error when the changed amount passes validation', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockResolvedValueOnce({
+        code: 1,
+        message: 'Minimum 10 U',
+        data: {},
+      });
+      const screen = render(<UniversalStake {...props} initialAmount="1" />);
+      await screen.findByText('Minimum 10 U');
+      mockCheck.mockResolvedValue({
+        code: 0,
+        message: '',
+        data: { alerts: [] },
+      });
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() =>
+        expect(screen.queryByText('Minimum 10 U')).toBeNull(),
+      );
+      expect(mockCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: '2' }),
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([
+    { desktop: true, verified: true, expected: true },
+    { desktop: true, verified: false, expected: false },
+    { desktop: true, verified: true, loading: true, expected: false },
+    { desktop: false, verified: true, expected: false },
+  ])(
+    'only displays a verified desktop balance error: $desktop / $verified',
+    async ({ desktop, verified, loading, expected }) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = desktop;
+      try {
+        const screen = render(
+          <UniversalStake
+            {...props}
+            initialAmount="6"
+            isBalanceVerified={verified}
+            balanceLoading={loading}
+          />,
+        );
+        await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+        expect(Boolean(screen.queryByText('earn.insufficient_balance'))).toBe(
+          expected,
+        );
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('keeps a server error visible alongside a verified balance error', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockResolvedValue({
+        code: 1,
+        message: 'server validation failed',
+        data: {},
+      });
+      const screen = render(
+        <UniversalStake {...props} initialAmount="6" isBalanceVerified />,
+      );
+      const serverError = await screen.findByText('server validation failed');
+      expect(
+        serverError.closest('[data-testid="alert-critical"]'),
+      ).toBeTruthy();
+      expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not duplicate a matching server balance error', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockResolvedValue({
+        code: 1,
+        message: 'earn.insufficient_balance',
+        data: {},
+      });
+      const screen = render(
+        <UniversalStake {...props} initialAmount="6" isBalanceVerified />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      await act(async () => Promise.resolve());
+      expect(screen.getAllByText('earn.insufficient_balance')).toHaveLength(1);
+      expect(screen.queryByTestId('alert-critical')).toBeNull();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([123, null, undefined, '   '])(
+    'keeps a failed amount check blocking when its message is invalid: %s',
+    async (message) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        mockCheck.mockResolvedValue({ code: 1, message, data: {} });
+        const screen = render(
+          <UniversalStake
+            {...props}
+            initialAmount="1"
+            balance="0.5"
+            currentAllowance="5"
+            isBalanceVerified
+          />,
+        );
+        await screen.findByText('global.an_error_occurred');
+        expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+        const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+        expect(deposit.hasAttribute('disabled')).toBe(true);
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it.each([
+    { name: 'null', code: null },
+    { name: 'empty', code: '' },
+    { name: 'whitespace', code: ' ' },
+    { name: 'false', code: false },
+    { name: 'empty array', code: [] },
+  ])(
+    'blocks a malformed desktop amount-check code: $name',
+    async ({ code }) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        mockCheck.mockResolvedValue({ code, message: '', data: {} });
+        const screen = render(
+          <UniversalStake {...props} initialAmount="1" currentAllowance="5" />,
+        );
+        await screen.findByText('global.an_error_occurred');
+        const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+        expect(deposit.hasAttribute('disabled')).toBe(true);
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it.each([0, '0'])(
+    'accepts an explicit desktop amount-check success code: %s',
+    async (code) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        mockCheck.mockResolvedValue({
+          code,
+          message: '',
+          data: { alerts: [] },
+        });
+        const screen = render(
+          <UniversalStake {...props} initialAmount="1" currentAllowance="5" />,
+        );
+        await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+        const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+        await waitFor(() =>
+          expect(deposit.hasAttribute('disabled')).toBe(false),
+        );
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('keeps a failed desktop amount check blocked when the error translation is empty', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    mockEmptyGlobalError.enabled = true;
+    try {
+      mockCheck.mockResolvedValue({ code: null, message: '', data: {} });
+      const screen = render(
+        <UniversalStake {...props} initialAmount="1" currentAllowance="5" />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() =>
+        expect(deposit.getAttribute('data-loading')).toBe('false'),
+      );
+      expect(deposit.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(deposit);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      mockCheck.mockResolvedValue({
+        code: 0,
+        message: '',
+        data: { alerts: [] },
+      });
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+    } finally {
+      mockEmptyGlobalError.enabled = false;
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps precision errors ahead of the verified balance error', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const screen = render(
+        <UniversalStake {...props} decimals={18} isBalanceVerified />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '5.0000001' },
+      });
+      screen.rerender(<UniversalStake {...props} isBalanceVerified />);
+      expect(screen.getByTestId('alert-critical').textContent).toBe(
+        'wallet.bulk_send_error_max_decimal_places',
+      );
+      expect(screen.queryByText('earn.insufficient_balance')).toBeNull();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not show a balance error for an active deposit task', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const overrides = directApprovalOverrides(async () => true);
+      const screen = render(
+        <StakeTaskHarness
+          {...overrides}
+          initialAmount="2"
+          balance="5"
+          isBalanceVerified
+        />,
+      );
+      const approve = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(approve);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      screen.rerender(
+        <StakeTaskHarness
+          {...overrides}
+          initialAmount="2"
+          balance="1"
+          isBalanceVerified
+        />,
+      );
+      expect(screen.getByTestId('task-progress')).toBeTruthy();
+      expect(screen.queryByText('earn.insufficient_balance')).toBeNull();
+      await act(async () => mockNavigate.mock.calls[0][0].onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
   it('waits for the current amount check before continuing a funded deposit', async () => {
     const check = deferred<unknown>();
     mockCheck.mockReturnValueOnce(check.promise);
@@ -824,6 +1173,289 @@ describe('EtherFi USDT approval reset', () => {
     );
     await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    'empty error response',
+    'rejected request',
+    'null code',
+    'false code',
+    'empty code',
+  ] as const)(
+    'blocks a funded deposit after an %s and allows a fresh check',
+    async (failure) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const retry = deferred<unknown>();
+        if (failure === 'empty error response') {
+          mockCheck.mockResolvedValueOnce({ code: 1, message: '', data: {} });
+        } else if (failure === 'rejected request') {
+          mockCheck.mockRejectedValueOnce(new Error('network failure'));
+        } else {
+          const codes = {
+            'null code': null,
+            'false code': false,
+            'empty code': '',
+          };
+          const code = codes[failure];
+          mockCheck.mockResolvedValueOnce({ code, message: '', data: {} });
+        }
+        mockCheck.mockReturnValueOnce(retry.promise);
+        mockAllowanceState.value = '5';
+        mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+        const screen = render(
+          <StakeTaskHarness
+            {...props}
+            initialAmount="2"
+            currentAllowance="5"
+            autoSubmitKey={1}
+            isAutoSubmitCurrent={() => false}
+          />,
+        );
+        await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+        const retryButton = await screen.findByRole('button', {
+          name: 'global.retry',
+        });
+        const depositButton = screen.getByRole('button', {
+          name: 'earn.deposit',
+        });
+        expect(depositButton.hasAttribute('disabled')).toBe(true);
+        fireEvent.click(depositButton);
+        expect(mockNavigate).not.toHaveBeenCalled();
+        fireEvent.click(retryButton);
+        await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+        expect(depositButton.hasAttribute('disabled')).toBe(true);
+        await act(async () =>
+          retry.resolve({ code: 0, message: '', data: { alerts: [] } }),
+        );
+        await waitFor(() =>
+          expect(depositButton.hasAttribute('disabled')).toBe(false),
+        );
+        expect(mockNavigate).not.toHaveBeenCalled();
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('requires an explicit deposit after retrying a failed automatic amount check', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockResolvedValueOnce({
+        code: 1,
+        message: 'validation failed',
+        data: {},
+      });
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => true}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      const retry = await screen.findByRole('button', { name: 'global.retry' });
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      fireEvent.click(retry);
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.click(deposit);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not show a stale handoff check failure after the amount changes', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      mockCheck
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => false}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      await act(async () => first.reject(new Error('stale failure')));
+      expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+      const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(deposit.hasAttribute('disabled')).toBe(true);
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('ignores a delayed retry action from an earlier handoff', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    mockDelayedAlertAction.enabled = true;
+    try {
+      mockCheck.mockResolvedValue({
+        code: 1,
+        message: 'not available',
+        data: {},
+      });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => false}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'global.retry' }),
+      );
+      const oldRetry = mockDelayedAlertAction.callback;
+      expect(oldRetry).toBeDefined();
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          autoSubmitKey={2}
+          isAutoSubmitCurrent={() => false}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      await screen.findByRole('button', { name: 'global.retry' });
+      act(() => oldRetry?.());
+      expect(screen.getByRole('button', { name: 'global.retry' })).toBeTruthy();
+      expect(mockCheck).toHaveBeenCalledTimes(2);
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('accepts the string zero success code for a funded amount check', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockResolvedValue({
+        code: '0',
+        message: '',
+        data: { alerts: [] },
+      });
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => false}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+      expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not continue automatic staking if the captured handoff owner expires during validation', async () => {
+    const check = deferred<unknown>();
+    mockCheck.mockReturnValueOnce(check.promise);
+    mockAllowanceState.value = '5';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+    let current = true;
+    const onAutoSubmit = jest.fn();
+    render(
+      <StakeTaskHarness
+        {...props}
+        initialAmount="2"
+        currentAllowance="5"
+        autoSubmitKey={1}
+        isAutoSubmitCurrent={() => current}
+        onAutoSubmit={onAutoSubmit}
+      />,
+    );
+    await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+    current = false;
+    await act(async () =>
+      check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+    );
+    await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockBuildStake).not.toHaveBeenCalled();
+  });
+
+  it('does not start automatic staking if consuming the handoff expires its owner', async () => {
+    mockAllowanceState.value = '5';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+    let current = true;
+    const onAutoSubmit = jest.fn(() => {
+      current = false;
+    });
+    render(
+      <StakeTaskHarness
+        {...props}
+        initialAmount="2"
+        currentAllowance="5"
+        autoSubmitKey={1}
+        isAutoSubmitCurrent={() => current}
+        onAutoSubmit={onAutoSubmit}
+      />,
+    );
+    await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockBuildStake).not.toHaveBeenCalled();
+  });
+
+  it('continues once when a current handoff is consumed by its parent', async () => {
+    mockAllowanceState.value = '5';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+    const onAutoSubmit = jest.fn();
+    function FundedStake() {
+      const [key, setKey] = useState<number | undefined>(1);
+      return (
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={key}
+          isAutoSubmitCurrent={() => true}
+          onAutoSubmit={() => {
+            onAutoSubmit();
+            setKey(undefined);
+          }}
+        />
+      );
+    }
+    render(<FundedStake />);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    expect(onAutoSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('does not auto-submit a funding amount after the input changes', async () => {
@@ -855,6 +1487,1665 @@ describe('EtherFi USDT approval reset', () => {
     );
     await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps an edit made before decimals arrive instead of applying the old funding amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const onAutoSubmit = jest.fn();
+      const onAmountChange = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+          onAmountChange={onAmountChange}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+          onAmountChange={onAmountChange}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '3',
+      );
+      expect(onAmountChange).toHaveBeenLastCalledWith('3');
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps an edit made before decimals arrive for an ordinary initial amount', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const screen = render(
+        <StakeTaskHarness {...props} decimals={undefined} initialAmount="2" />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={6} initialAmount="2" />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '3',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not apply a pending funding amount after the account changes', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const onAmountChange = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAmountChange={onAmountChange}
+        />,
+      );
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          accountId="other-account"
+          decimals={6}
+          initialAmount="2"
+          onAmountChange={onAmountChange}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '',
+      );
+      expect(onAmountChange).not.toHaveBeenCalledWith('2');
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          accountId="other-account"
+          decimals={6}
+          initialAmount="4"
+          autoSubmitKey={2}
+          isAutoSubmitCurrent={() => false}
+          onAmountChange={onAmountChange}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+      expect(onAmountChange).toHaveBeenLastCalledWith('4');
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps an external wallet amount with its selected address', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const externalId = 'external--wc--test--evm';
+      const info = props.protocolInfo;
+      const earnAccount = info?.earnAccount;
+      const account = earnAccount?.account;
+      const tokenInfo = props.tokenInfo;
+      if (!info || !earnAccount || !account || !tokenInfo) {
+        throw new OneKeyLocalError('Missing stake account fixture');
+      }
+      const form = (address: string) => (
+        <StakeTaskHarness
+          {...props}
+          accountId={externalId}
+          tokenInfo={{ ...tokenInfo, accountId: externalId }}
+          approveTarget={{ ...props.approveTarget, accountId: externalId }}
+          protocolInfo={{
+            ...info,
+            earnAccount: {
+              ...earnAccount,
+              accountId: externalId,
+              accountAddress: address,
+              account: {
+                ...account,
+                id: externalId,
+                address,
+                addressDetail: {
+                  ...account.addressDetail,
+                  address,
+                  baseAddress: address,
+                  normalizedAddress: address,
+                  displayAddress: address,
+                },
+              },
+            },
+          }}
+        />
+      );
+      const addressA = '0x1111111111111111111111111111111111111111';
+      const addressB = '0x2222222222222222222222222222222222222222';
+      const screen = render(form(addressA));
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      screen.rerender(form(addressB));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '',
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(form(addressA));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps a funding edit after the consumed auto-submit key disappears', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const onAmountChange = jest.fn();
+      const onAutoSubmit = jest.fn();
+      const Harness = ({ decimals }: { decimals?: number }) => {
+        const [key, setKey] = useState<number | undefined>(1);
+        return (
+          <StakeTaskHarness
+            {...props}
+            decimals={decimals}
+            initialAmount="2"
+            autoSubmitKey={key}
+            onAmountChange={onAmountChange}
+            onAutoSubmit={() => {
+              onAutoSubmit();
+              setKey(undefined);
+            }}
+          />
+        );
+      };
+      const screen = render(<Harness />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(<Harness decimals={6} />);
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '3',
+      );
+      expect(onAmountChange).toHaveBeenLastCalledWith('3');
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps and reports an explicit empty edit before ordinary seed decimals arrive', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const onAmountChange = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          initialAmount="2"
+          onAmountChange={onAmountChange}
+        />,
+      );
+      act(() => mockAmountInputChange.current?.(''));
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="2"
+          onAmountChange={onAmountChange}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '',
+      );
+      expect(onAmountChange).toHaveBeenLastCalledWith('');
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps a new handoff produced while the earlier edit consumes its handoff', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      const onAutoSubmit = jest.fn();
+      const Harness = () => {
+        const [handoff, setHandoff] = useState({ amount: '2', key: 1 });
+        return (
+          <StakeTaskHarness
+            {...props}
+            decimals={handoff.key === 1 ? undefined : 6}
+            initialAmount={handoff.amount}
+            autoSubmitKey={handoff.key}
+            onAutoSubmit={() => {
+              onAutoSubmit();
+              setHandoff({ amount: '4', key: 2 });
+            }}
+          />
+        );
+      };
+      const screen = render(<Harness />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not report an old empty edit after its callback creates a new handoff', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      const onAmountChange = jest.fn();
+      const Harness = () => {
+        const [handoff, setHandoff] = useState({ amount: '2', key: 1 });
+        return (
+          <StakeTaskHarness
+            {...props}
+            decimals={handoff.key === 1 ? undefined : 6}
+            initialAmount={handoff.amount}
+            autoSubmitKey={handoff.key}
+            onAutoSubmit={() => setHandoff({ amount: '4', key: 2 })}
+            onAmountChange={onAmountChange}
+          />
+        );
+      };
+      const screen = render(<Harness />);
+      act(() => mockAmountInputChange.current?.(''));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+      expect(onAmountChange).not.toHaveBeenCalledWith('');
+      expect(onAmountChange).toHaveBeenLastCalledWith('4');
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('accepts the first handoff after editing an initially unseeded form', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      const onAutoSubmit = jest.fn();
+      const screen = render(<StakeTaskHarness {...props} decimals={6} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="4"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([0, 2])(
+    'preserves an entered amount but disables submission when late decimals are %s',
+    async (decimals) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        mockAllowanceState.value = '5';
+        mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+        const screen = render(
+          <StakeTaskHarness
+            {...props}
+            decimals={undefined}
+            currentAllowance="5"
+          />,
+        );
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.234' },
+        });
+        await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+        await waitFor(() =>
+          expect(
+            screen
+              .getByRole('button', { name: 'earn.deposit' })
+              .hasAttribute('disabled'),
+          ).toBe(false),
+        );
+        screen.rerender(
+          <StakeTaskHarness
+            {...props}
+            decimals={decimals}
+            currentAllowance="5"
+          />,
+        );
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe('1.234');
+        expect(
+          screen
+            .getByRole('button', { name: 'earn.deposit' })
+            .hasAttribute('disabled'),
+        ).toBe(true);
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('allows progressively deleting excess precision after decimals arrive', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          currentAllowance="5"
+        />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '1.2345' } });
+      expect(input.value).toBe('1.2345');
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={2} currentAllowance="5" />,
+      );
+      fireEvent.change(input, { target: { value: '10.234' } });
+      expect(input.value).toBe('10.234');
+      fireEvent.change(input, { target: { value: '1.23' } });
+      expect(input.value).toBe('1.23');
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'earn.deposit' })
+            .hasAttribute('disabled'),
+        ).toBe(false),
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('discards an old amount check when late decimals invalidate the amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      mockCheck.mockReturnValueOnce(first.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          currentAllowance="5"
+        />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '1.234' } });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={2} currentAllowance="5" />,
+      );
+      await act(async () =>
+        first.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(
+        screen
+          .getByRole('button', { name: 'earn.deposit' })
+          .hasAttribute('disabled'),
+      ).toBe(true);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: '1.23' } });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'earn.deposit' })
+            .hasAttribute('disabled'),
+        ).toBe(false),
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('ignores a pending quote if late decimals invalidate the same numeric amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const quote = deferred<unknown>();
+      const onQuoteReset = jest.fn();
+      mockConfirmation.mockReturnValueOnce(quote.promise);
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          preparationPolicy={undefined}
+          onQuoteReset={onQuoteReset}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(1));
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={2}
+          preparationPolicy={undefined}
+          onQuoteReset={onQuoteReset}
+        />,
+      );
+      await act(async () => quote.resolve({}));
+      expect(onQuoteReset).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('ignores a pending periodic quote after late decimals invalidate the amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    mockRealQuoteRefresh.enabled = true;
+    try {
+      const quote = deferred<unknown>();
+      const onQuoteReset = jest.fn();
+      const common = {
+        ...props,
+        providerName: 'pendle',
+        preparationPolicy: undefined,
+        onQuoteReset,
+      };
+      const screen = render(
+        <StakeTaskHarness {...common} decimals={undefined} refreshKey={1} />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(onQuoteReset).toHaveBeenCalledTimes(1));
+      onQuoteReset.mockClear();
+      mockConfirmation.mockReturnValueOnce(quote.promise);
+      screen.rerender(
+        <StakeTaskHarness {...common} decimals={undefined} refreshKey={2} />,
+      );
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(2));
+      screen.rerender(
+        <StakeTaskHarness {...common} decimals={2} refreshKey={2} />,
+      );
+      await act(async () => quote.resolve({}));
+      expect(onQuoteReset).not.toHaveBeenCalled();
+    } finally {
+      mockRealQuoteRefresh.enabled = false;
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rejects an unsent deposit when late decimals make its amount unrepresentable', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          currentAllowance="5"
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      const confirmation = mockNavigate.mock.calls[0][0];
+      expect(confirmation.onBeforeSend).toBeDefined();
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={2} currentAllowance="5" />,
+      );
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={6} currentAllowance="5" />,
+      );
+      await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+      act(() => confirmation.onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not build a direct deposit if decimals invalidate its amount during the risk dialog', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+      const risk = deferred<boolean>();
+      mockRisk.mockReturnValueOnce(risk.promise);
+      const common = {
+        ...props,
+        providerName: 'morpho',
+        tokenSymbol: 'USDC',
+        approveType: undefined,
+        preparationPolicy: undefined,
+        tokenInfo: props.tokenInfo
+          ? { ...props.tokenInfo, token: usdc }
+          : undefined,
+        approveTarget: { ...props.approveTarget, token: usdc },
+      };
+      const screen = render(
+        <StakeTaskHarness {...common} decimals={undefined} />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'global.continue' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockRisk).toHaveBeenCalledTimes(1));
+      screen.rerender(<StakeTaskHarness {...common} decimals={2} />);
+      screen.rerender(<StakeTaskHarness {...common} decimals={6} />);
+      await act(async () => risk.resolve(true));
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps the draft when precision changes to another valid value during the risk dialog', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+      const risk = deferred<boolean>();
+      mockRisk.mockReturnValueOnce(risk.promise);
+      const common = {
+        ...props,
+        providerName: 'morpho',
+        tokenSymbol: 'USDC',
+        approveType: undefined,
+        preparationPolicy: undefined,
+        tokenInfo: props.tokenInfo
+          ? { ...props.tokenInfo, token: usdc }
+          : undefined,
+        approveTarget: { ...props.approveTarget, token: usdc },
+      };
+      const screen = render(<StakeTaskHarness {...common} decimals={6} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'global.continue' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockRisk).toHaveBeenCalledTimes(1));
+      screen.rerender(<StakeTaskHarness {...common} decimals={18} />);
+      await act(async () => risk.resolve(true));
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '1.234',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([
+    ['no fee', undefined],
+    ['high fee', { feeFiatValue: '10', coverFeeSeconds: 7 * 24 * 3600 }],
+  ])(
+    'releases the %s check after precision changes away and back',
+    async (_label, feeResult) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+        const fee = deferred<unknown>();
+        const common = {
+          ...props,
+          providerName: 'morpho',
+          tokenSymbol: 'USDC',
+          approveType: undefined,
+          preparationPolicy: undefined,
+          tokenInfo: props.tokenInfo
+            ? { ...props.tokenInfo, token: usdc }
+            : undefined,
+          approveTarget: { ...props.approveTarget, token: usdc },
+        };
+        const screen = render(
+          <StakeTaskHarness {...common} decimals={undefined} />,
+        );
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.234' },
+        });
+        const button = screen.getByRole('button', { name: 'global.continue' });
+        await waitFor(() =>
+          expect(button.hasAttribute('disabled')).toBe(false),
+        );
+        await waitFor(() => expect(mockEstimate).toHaveBeenCalled());
+        const previousCalls = mockEstimate.mock.calls.length;
+        mockEstimate.mockReturnValueOnce(fee.promise);
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(mockEstimate.mock.calls.length).toBeGreaterThan(previousCalls),
+        );
+        screen.rerender(<StakeTaskHarness {...common} decimals={2} />);
+        screen.rerender(<StakeTaskHarness {...common} decimals={6} />);
+        await act(async () => fee.resolve(feeResult));
+        expect(mockGasAlert).not.toHaveBeenCalled();
+        await waitFor(() =>
+          expect(button.hasAttribute('disabled')).toBe(false),
+        );
+        expect(mockNavigate).not.toHaveBeenCalled();
+        fireEvent.click(button);
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('rejects an open single-transaction confirmation after its frozen amount loses precision', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+      const common = {
+        ...props,
+        providerName: 'morpho',
+        tokenSymbol: 'USDC',
+        approveType: undefined,
+        preparationPolicy: undefined,
+        tokenInfo: props.tokenInfo
+          ? { ...props.tokenInfo, token: usdc }
+          : undefined,
+        approveTarget: { ...props.approveTarget, token: usdc },
+      };
+      const screen = render(<StakeTaskHarness {...common} decimals={6} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'global.continue' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe(''),
+      );
+      const confirmation = mockNavigate.mock.calls[0][0];
+      expect(confirmation.onBeforeSend).toBeDefined();
+      expect(confirmation.onBeforePreActions?.()).toBeUndefined();
+      screen.rerender(<StakeTaskHarness {...common} decimals={2} />);
+      expect(() => confirmation.onBeforePreActions?.()).toThrow();
+      await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+      screen.rerender(<StakeTaskHarness {...common} decimals={6} />);
+      await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+      act(() => confirmation.onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps a single confirmation usable after the form is reset and edited', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+      const common = {
+        ...props,
+        providerName: 'morpho',
+        tokenSymbol: 'USDC',
+        approveType: undefined,
+        preparationPolicy: undefined,
+        tokenInfo: props.tokenInfo
+          ? { ...props.tokenInfo, token: usdc }
+          : undefined,
+        approveTarget: { ...props.approveTarget, token: usdc },
+      };
+      const screen = render(<StakeTaskHarness {...common} decimals={6} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'global.continue' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe(''),
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '0.5' },
+      });
+      const confirmation = mockNavigate.mock.calls[0][0];
+      expect(confirmation.onBeforePreActions?.()).toBeUndefined();
+      await expect(confirmation.onBeforeSend?.()).resolves.toBeUndefined();
+      act(() => confirmation.onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks confirmation precision after the asynchronous account read', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
+      const common = {
+        ...props,
+        providerName: 'morpho',
+        tokenSymbol: 'USDC',
+        approveType: undefined,
+        preparationPolicy: undefined,
+        tokenInfo: props.tokenInfo
+          ? { ...props.tokenInfo, token: usdc }
+          : undefined,
+        approveTarget: { ...props.approveTarget, token: usdc },
+      };
+      const screen = render(<StakeTaskHarness {...common} decimals={6} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'global.continue' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe(''),
+      );
+      const confirmation = mockNavigate.mock.calls[0][0];
+      const address = deferred<string>();
+      mockTaskAddress.mockReturnValueOnce(address.promise);
+      const beforeSend = Promise.resolve(confirmation.onBeforeSend?.()).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      screen.rerender(<StakeTaskHarness {...common} decimals={2} />);
+      await act(async () => address.resolve('0xowner'));
+      expect(await beforeSend).toEqual(
+        expect.objectContaining({ message: 'Stake amount precision changed' }),
+      );
+      act(() => confirmation.onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('records a sent deposit even if token precision later changes', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      mockBuildStake.mockResolvedValue({
+        tx: { to: '0xvault', data: '0x' },
+        orderId: 'precision-order',
+      });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          currentAllowance="5"
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      const confirmation = mockNavigate.mock.calls[0][0];
+      await act(async () => confirmation.onBeforeSend?.());
+      screen.rerender(
+        <StakeTaskHarness {...props} decimals={2} currentAllowance="5" />,
+      );
+      await act(async () => {
+        confirmation.onSuccess([{ decodedTx: { txid: 'precision-tx' } }]);
+      });
+      await waitFor(() =>
+        expect(mockAddOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            orderId: 'precision-order',
+            txId: 'precision-tx',
+          }),
+        ),
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([
+    ['1.2300', 2, ['1.230', '1.23']],
+    ['1.0000', 0, ['1.000', '1.00', '1.0', '1.']],
+  ] as const)(
+    'accepts a late-decimals amount that is exactly representable: %s',
+    async (amount, decimals, corrections) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        mockAllowanceState.value = '5';
+        mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+        const screen = render(
+          <StakeTaskHarness
+            {...props}
+            decimals={undefined}
+            currentAllowance="5"
+          />,
+        );
+        const input = screen.getByLabelText('amount') as HTMLInputElement;
+        fireEvent.change(input, { target: { value: amount } });
+        await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+        screen.rerender(
+          <StakeTaskHarness
+            {...props}
+            decimals={decimals}
+            currentAllowance="5"
+          />,
+        );
+        expect(input.value).toBe(amount);
+        await waitFor(() =>
+          expect(
+            screen
+              .getByRole('button', { name: 'earn.deposit' })
+              .hasAttribute('disabled'),
+          ).toBe(false),
+        );
+        for (const value of corrections) {
+          fireEvent.change(input, { target: { value } });
+          expect(input.value).toBe(value);
+        }
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('cancels a funded auto-submit when the user makes a numerically equivalent edit', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValue(check.promise);
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2.0' },
+      });
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('cancels desktop automatic submission when the user chooses the balance', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValue(check.promise);
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Use balance' }));
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('cancels a desktop handoff when the user attempts an invalid edit', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValue(check.promise);
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: 'invalid' },
+      });
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps the existing non-desktop behavior for a numerically equivalent edit', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = false;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValue(check.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2.0' },
+      });
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('accepts a later funding handoff after an earlier one was edited', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="4"
+          autoSubmitKey={2}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('applies a new funding handoff after the previous amount was already applied and edited', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="2"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          initialAmount="4"
+          autoSubmitKey={2}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '4',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('applies a new handoff after an active confirmation releases the input', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const common = { ...props, currentAllowance: '5' };
+      const screen = render(<StakeTaskHarness {...common} initialAmount="2" />);
+      const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(deposit);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      mockCheck.mockReturnValue(new Promise(() => undefined));
+      screen.rerender(
+        <StakeTaskHarness {...common} initialAmount="4" autoSubmitKey={1} />,
+      );
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+      await act(async () => mockNavigate.mock.calls[0][0].onCancel?.());
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe('4'),
+      );
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks an unchanged amount for a later funding handoff', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      mockCheck
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={2}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      await act(async () =>
+        first.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not reuse a completed check for a later handoff of the same amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      mockCheck
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          isStakeAssetRefreshing
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      await act(async () =>
+        first.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={2}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not recheck a consumed handoff when only the approval spender changes', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const Harness = ({ spender }: { spender: string }) => {
+        const [key, setKey] = useState<number | undefined>(1);
+        return (
+          <StakeTaskHarness
+            {...props}
+            initialAmount="2"
+            autoSubmitKey={key}
+            approveTarget={{ ...props.approveTarget, spenderAddress: spender }}
+            isAutoSubmitCurrent={() => false}
+            onAutoSubmit={() => setKey(undefined)}
+          />
+        );
+      };
+      const screen = render(
+        <Harness spender="0x1111111111111111111111111111111111111111" />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').textContent).toBe('false'),
+      );
+      screen.rerender(
+        <Harness spender="0x2222222222222222222222222222222222222222" />,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(mockCheck).toHaveBeenCalledTimes(1);
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('waits for the funded amount check after decimals arrive to an empty form', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValueOnce(check.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const common = {
+        ...props,
+        initialAmount: '2',
+        currentAllowance: '5',
+        autoSubmitKey: 1,
+        onAutoSubmit,
+      };
+      const screen = render(
+        <StakeTaskHarness {...common} decimals={undefined} />,
+      );
+      screen.rerender(<StakeTaskHarness {...common} decimals={6} />);
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      expect(button.hasAttribute('disabled')).toBe(true);
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not leave an invalid late funding amount waiting for an input commit', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const onAutoSubmit = jest.fn();
+      const common = {
+        ...props,
+        initialAmount: '1.234',
+        currentAllowance: '5',
+        autoSubmitKey: 1,
+        onAutoSubmit,
+      };
+      const screen = render(
+        <StakeTaskHarness {...common} decimals={undefined} />,
+      );
+      screen.rerender(<StakeTaskHarness {...common} decimals={2} />);
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '',
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks the same funded amount after precision becomes valid', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValueOnce(check.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          decimals={undefined}
+          currentAllowance="5"
+          autoSubmitKey={1}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.234' },
+      });
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={2}
+          currentAllowance="5"
+          autoSubmitKey={1}
+        />,
+      );
+      screen.rerender(
+        <StakeTaskHarness
+          {...props}
+          decimals={6}
+          currentAllowance="5"
+          autoSubmitKey={1}
+        />,
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      expect(button.hasAttribute('disabled')).toBe(true);
+      await act(async () =>
+        check.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks a funded amount after the committed account changes away and back', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      mockCheck
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const common = {
+        ...props,
+        initialAmount: '2',
+        currentAllowance: '5',
+        autoSubmitKey: 1,
+        isStakeAssetRefreshing: true,
+        onAutoSubmit,
+      };
+      const screen = render(<StakeTaskHarness {...common} />);
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      await act(async () =>
+        first.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      screen.rerender(
+        <StakeTaskHarness
+          {...common}
+          accountId="account-b"
+          approveTarget={{ ...common.approveTarget, accountId: 'account-b' }}
+        />,
+      );
+      screen.rerender(
+        <StakeTaskHarness {...common} isStakeAssetRefreshing={false} />,
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks a funded amount after the form is hidden and revealed', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      mockCheck
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const never = new Promise<never>(() => undefined);
+      const Block = ({ hidden }: { hidden: boolean }) => {
+        if (hidden) throw never;
+        return null;
+      };
+      const Harness = () => {
+        const [hidden, setHidden] = useState(false);
+        return (
+          <>
+            <button type="button" onClick={() => setHidden(true)}>
+              Hide form
+            </button>
+            <button type="button" onClick={() => setHidden(false)}>
+              Show form
+            </button>
+            <Suspense fallback={<span>Form hidden</span>}>
+              <StakeTaskHarness
+                {...props}
+                currentAllowance="5"
+                autoSubmitKey={1}
+              />
+              <Block hidden={hidden} />
+            </Suspense>
+          </>
+        );
+      };
+      const screen = render(<Harness />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+      expect(screen.getByText('Form hidden')).toBeTruthy();
+      await act(async () =>
+        first.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect(button.hasAttribute('disabled')).toBe(true);
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('rechecks an already validated handoff after the form is revealed', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const second = deferred<unknown>();
+      mockCheck
+        .mockResolvedValueOnce({ code: 0, message: '', data: { alerts: [] } })
+        .mockReturnValueOnce(second.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const never = new Promise<never>(() => undefined);
+      const Block = ({ hidden }: { hidden: boolean }) => {
+        if (hidden) throw never;
+        return null;
+      };
+      const Harness = () => {
+        const [hidden, setHidden] = useState(false);
+        const [refreshing, setRefreshing] = useState(true);
+        return (
+          <>
+            <button type="button" onClick={() => setHidden(true)}>
+              Hide form
+            </button>
+            <button type="button" onClick={() => setHidden(false)}>
+              Show form
+            </button>
+            <button type="button" onClick={() => setRefreshing(false)}>
+              Finish refresh
+            </button>
+            <Suspense fallback={<span>Form hidden</span>}>
+              <StakeTaskHarness
+                {...props}
+                initialAmount="2"
+                currentAllowance="5"
+                autoSubmitKey={1}
+                isStakeAssetRefreshing={refreshing}
+                onAutoSubmit={onAutoSubmit}
+              />
+              <Block hidden={hidden} />
+            </Suspense>
+          </>
+        );
+      };
+      const screen = render(<Harness />);
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').textContent).toBe('false'),
+      );
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+      expect(screen.getByText('Form hidden')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Finish refresh' }));
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+      await act(async () =>
+        second.resolve({ code: 0, message: '', data: { alerts: [] } }),
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('keeps a failed funded amount check disabled and allows an edited retry', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const check = deferred<unknown>();
+      mockCheck.mockReturnValueOnce(check.promise);
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+      await act(async () =>
+        check.resolve({
+          code: 1,
+          message: 'Amount unavailable',
+          data: { alerts: [] },
+        }),
+      );
+      const button = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      expect(screen.getByText('Amount unavailable')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not auto-submit when consuming a handoff synchronously edits the amount', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      const onAutoSubmit = jest.fn(() => {
+        if (!mockAmountInputChange.current)
+          throw new OneKeyLocalError('Missing amount input callback');
+        mockAmountInputChange.current('3');
+      });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          initialAmount="2"
+          currentAllowance="5"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => true}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '3',
+      );
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
   });
 
   it('opens the high fee dialog after Stakefish validator signing and builds only after confirmation', async () => {
@@ -3467,6 +5758,82 @@ describe('EtherFi USDT approval reset', () => {
     );
   });
 
+  it.each([123, { reason: 'invalid' }])(
+    'blocks wrapped deposit preparation when the error message is invalid: %s',
+    async (message) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const { onConfirm, screen } = await startWrappedTaskGuardTest();
+        const prepare = onConfirm.mock.calls[0][0].prepareWrappedDeposit;
+        expect(prepare).toBeDefined();
+        mockCheck.mockResolvedValueOnce({ code: 1, message, data: {} });
+        mockConfirmation.mockClear();
+        let result:
+          | Awaited<ReturnType<NonNullable<typeof prepare>>>
+          | undefined;
+        await act(async () => {
+          result = await prepare?.(new AbortController().signal);
+        });
+        expect(result).toEqual({ type: 'cancelled' });
+        expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+        expect(mockConfirmation).not.toHaveBeenCalled();
+        expect(mockBuildStake).not.toHaveBeenCalled();
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('rejects an array code while preparing a desktop wrapped deposit', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const { onConfirm, screen } = await startWrappedTaskGuardTest();
+      const prepare = onConfirm.mock.calls[0][0].prepareWrappedDeposit;
+      expect(prepare).toBeDefined();
+      mockCheck.mockResolvedValueOnce({ code: [0], message: '', data: {} });
+      mockConfirmation.mockClear();
+      let result: Awaited<ReturnType<NonNullable<typeof prepare>>> | undefined;
+      await act(async () => {
+        result = await prepare?.(new AbortController().signal);
+      });
+      expect(result).toEqual({ type: 'cancelled' });
+      expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+      expect(mockConfirmation).not.toHaveBeenCalled();
+      expect(mockBuildStake).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('blocks wrapped deposit send after an invalid check with an empty error translation', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const { onConfirm, beforeSend } = await startWrappedTaskGuardTest();
+      expect(await beforeSend?.('deposit', new AbortController().signal)).toBe(
+        true,
+      );
+      const prepare = onConfirm.mock.calls[0][0].prepareWrappedDeposit;
+      expect(prepare).toBeDefined();
+      mockEmptyGlobalError.enabled = true;
+      mockCheck.mockResolvedValueOnce({ code: [0], message: '', data: {} });
+      let result: Awaited<ReturnType<NonNullable<typeof prepare>>> | undefined;
+      await act(async () => {
+        result = await prepare?.(new AbortController().signal);
+      });
+      expect(result).toEqual({ type: 'cancelled' });
+      expect(await beforeSend?.('deposit', new AbortController().signal)).toBe(
+        false,
+      );
+      expect(mockBuildStake).not.toHaveBeenCalled();
+    } finally {
+      mockEmptyGlobalError.enabled = false;
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
   it('does not let an older preparation estimate replace the deposit estimate', async () => {
     mockShowEstimate.value = true;
     const pending = deferred<{ feeFiatValue: string }>();
@@ -3485,6 +5852,75 @@ describe('EtherFi USDT approval reset', () => {
     expect(screen.getByTestId('estimated-fee').textContent).toBe('deposit');
     await act(async () => pending.resolve({ feeFiatValue: 'old' }));
     expect(screen.getByTestId('estimated-fee').textContent).toBe('deposit');
+  });
+
+  it('shows wrap pre-validation alerts without an extra critical error', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const nativeToken = {
+        ...token,
+        symbol: 'ETH',
+        name: 'ETH',
+        address: '',
+        isNative: true,
+        decimals: 18,
+      };
+      const wrappedToken = {
+        ...token,
+        symbol: 'WETH',
+        name: 'WETH',
+        address: EthereumWETH,
+        decimals: 18,
+      };
+      const onConfirm = jest.fn();
+      const screen = render(
+        <UniversalStake
+          {...props}
+          balance="5"
+          tokenSymbol="ETH"
+          tokenInfo={{
+            token: nativeToken,
+            balanceParsed: '5',
+            price: '1',
+            accountId: 'account',
+            networkId: 'evm--1',
+            provider: 'etherfi',
+            vault: '0xvault',
+          }}
+          approveType={undefined}
+          approveTarget={{ ...props.approveTarget, token: nativeToken }}
+          postWrapApproveTarget={{
+            spenderAddress: '0x1111111111111111111111111111111111111111',
+            token: wrappedToken,
+          }}
+          stakeType="wrap"
+          onConfirm={onConfirm}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      const button = await screen.findByRole('button', {
+        name: 'Limit.native_token_no_sell_wrap',
+      });
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      mockCheck.mockResolvedValueOnce({
+        code: 0,
+        message: 'server success message',
+        data: { alerts: [{ type: 'warning', text: { text: 'risk alert' } }] },
+      });
+      fireEvent.click(button);
+      expect(await screen.findByTestId('alert-warning')).toBeTruthy();
+      expect(screen.queryByTestId('alert-critical')).toBeNull();
+      expect(screen.queryByText('server success message')).toBeNull();
+      expect(button.hasAttribute('disabled')).toBe(true);
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(mockBuildStake).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
   });
 
   it('blocks a successful amount response with alerts without showing its success message as an error', async () => {
@@ -3683,6 +6119,229 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     return { screen, overrides };
   }
+
+  it('allows an unchanged funded amount to be retried after cancelling an unsent direct task', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const overrides = directApprovalOverrides(async () => true);
+      const onAutoSubmit = jest.fn();
+      const screen = render(
+        <StakeTaskHarness
+          {...overrides}
+          initialAmount="2"
+          autoSubmitKey={1}
+          isAutoSubmitCurrent={() => false}
+          onAutoSubmit={onAutoSubmit}
+        />,
+      );
+      const approve = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(approve);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await act(async () => mockNavigate.mock.calls[0][0].onCancel?.());
+      const retry = await screen.findByRole('button', {
+        name: /global\.(approve|retry)/,
+      });
+      await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '2',
+      );
+      fireEvent.click(retry);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('continues an active funded task when the form is revealed during approval', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const validation = deferred<unknown>();
+      const valid = { code: 0, message: '', data: { alerts: [] } };
+      mockCheck
+        .mockResolvedValueOnce(valid)
+        .mockReturnValueOnce(validation.promise)
+        .mockResolvedValue(valid);
+      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+      const overrides = directApprovalOverrides(async () => true);
+      const never = new Promise<never>(() => undefined);
+      const Block = ({ hidden }: { hidden: boolean }) => {
+        if (hidden) throw never;
+        return null;
+      };
+      const Harness = () => {
+        const [hidden, setHidden] = useState(false);
+        return (
+          <>
+            <button type="button" onClick={() => setHidden(true)}>
+              Hide form
+            </button>
+            <button type="button" onClick={() => setHidden(false)}>
+              Show form
+            </button>
+            <Suspense fallback={<span>Form hidden</span>}>
+              <StakeTaskHarness
+                {...overrides}
+                initialAmount="2"
+                autoSubmitKey={1}
+                isAutoSubmitCurrent={() => false}
+              />
+              <Block hidden={hidden} />
+            </Suspense>
+          </>
+        );
+      };
+      const screen = render(<Harness />);
+      const approve = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(approve);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+      expect(screen.getByText('Form hidden')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(mockCheck).toHaveBeenCalledTimes(1);
+      await submitConfirmation(0, 'approval-tx');
+      // Preparing the deposit must run a fresh amount check after approval.
+      await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      await act(async () => validation.resolve(valid));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('does not start a form amount check while revealing an active funded task', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const overrides = directApprovalOverrides(async () => true);
+      const never = new Promise<never>(() => undefined);
+      const Block = ({ hidden }: { hidden: boolean }) => {
+        if (hidden) throw never;
+        return null;
+      };
+      const Harness = () => {
+        const [hidden, setHidden] = useState(false);
+        const [decimals, setDecimals] = useState(6);
+        return (
+          <>
+            <button type="button" onClick={() => setHidden(true)}>
+              Hide form
+            </button>
+            <button type="button" onClick={() => setHidden(false)}>
+              Show form
+            </button>
+            <button type="button" onClick={() => setDecimals(18)}>
+              Change precision
+            </button>
+            <Suspense fallback={<span>Form hidden</span>}>
+              <StakeTaskHarness
+                {...overrides}
+                decimals={decimals}
+                initialAmount="2"
+                autoSubmitKey={1}
+                isAutoSubmitCurrent={() => false}
+              />
+              <Block hidden={hidden} />
+            </Suspense>
+          </>
+        );
+      };
+      const screen = render(<Harness />);
+      const approve = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(approve);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(mockCheck).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+      expect(screen.getByText('Form hidden')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Change precision' }));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(mockCheck).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('task-progress')).toBeTruthy();
+      await act(async () => mockNavigate.mock.calls[0][0].onCancel?.());
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([false, true])(
+    'restores a form when its unsent task is cancelled while hidden (funded=%s)',
+    async (withHandoff) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const overrides = directApprovalOverrides(async () => true);
+        const never = new Promise<never>(() => undefined);
+        const Block = ({ hidden }: { hidden: boolean }) => {
+          if (hidden) throw never;
+          return null;
+        };
+        const Harness = () => {
+          const [hidden, setHidden] = useState(false);
+          return (
+            <>
+              <button type="button" onClick={() => setHidden(true)}>
+                Hide form
+              </button>
+              <button type="button" onClick={() => setHidden(false)}>
+                Show form
+              </button>
+              <Suspense fallback={<span>Form hidden</span>}>
+                <StakeTaskHarness
+                  {...overrides}
+                  initialAmount="2"
+                  autoSubmitKey={withHandoff ? 1 : undefined}
+                  isAutoSubmitCurrent={() => false}
+                />
+                <Block hidden={hidden} />
+              </Suspense>
+            </>
+          );
+        };
+        const screen = render(<Harness />);
+        const approve = await screen.findByRole('button', {
+          name: 'global.approve',
+        });
+        await waitFor(() =>
+          expect(approve.hasAttribute('disabled')).toBe(false),
+        );
+        fireEvent.click(approve);
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+        fireEvent.click(screen.getByRole('button', { name: 'Hide form' }));
+        expect(screen.getByText('Form hidden')).toBeTruthy();
+        await act(async () => mockNavigate.mock.calls[0][0].onCancel?.());
+        fireEvent.click(screen.getByRole('button', { name: 'Show form' }));
+        const retry = await screen.findByRole('button', {
+          name: /global\.(approve|retry)/,
+        });
+        await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe('2');
+        fireEvent.click(retry);
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
 
   it('renders stake progress inside the manage-position modal', async () => {
     const overrides = directApprovalOverrides(async () => true);
@@ -5031,14 +7690,36 @@ describe('EtherFi USDT approval reset', () => {
   );
 
   it.each([
-    ['EtherFi submitted', 'etherfi', ['submitted'] as const, '2', 1],
-    ['EtherFi unknown', 'etherfi', ['unknown'] as const, '2', 1],
-    ['EtherFi failed', 'etherfi', ['submitted', 'failed'] as const, '2', 0],
-    ['EtherFi not submitted', 'etherfi', [] as const, '2', 0],
-    ['Native submitted', 'native', ['submitted'] as const, '2', 1],
-    ['Native unknown', 'native', ['unknown'] as const, '2', 1],
-    ['Native failed', 'native', ['submitted', 'failed'] as const, '2', 0],
-    ['Native not submitted', 'native', [] as const, '2', 0],
+    ['EtherFi submitted', 'etherfi', ['submitted'] as const, '2', 1, false],
+    ['EtherFi unknown', 'etherfi', ['unknown'] as const, '2', 1, false],
+    [
+      'EtherFi failed',
+      'etherfi',
+      ['submitted', 'failed'] as const,
+      '2',
+      0,
+      false,
+    ],
+    ['EtherFi not submitted', 'etherfi', [] as const, '2', 0, false],
+    [
+      'EtherFi cancelled after wrap',
+      'etherfi',
+      ['submitted'] as const,
+      '',
+      1,
+      true,
+    ],
+    ['Native submitted', 'native', ['submitted'] as const, '2', 1, false],
+    ['Native unknown', 'native', ['unknown'] as const, '2', 1, false],
+    [
+      'Native failed',
+      'native',
+      ['submitted', 'failed'] as const,
+      '2',
+      0,
+      false,
+    ],
+    ['Native not submitted', 'native', [] as const, '2', 0, false],
   ])(
     'handles the interrupted wrap amount when the state is %s',
     async (
@@ -5047,6 +7728,7 @@ describe('EtherFi USDT approval reset', () => {
       states,
       expectedAmount,
       expectedToastCount,
+      cancelledAfterWrap,
     ) => {
       const nativeToken = {
         ...token,
@@ -5118,6 +7800,18 @@ describe('EtherFi USDT approval reset', () => {
           } else {
             task = reduceDepositTask(task, { ...event, type: 'cancel' });
           }
+          if (cancelledAfterWrap) {
+            const approvalEvent = {
+              taskId: 'task',
+              stepId: 'approve',
+              attemptId: 'approval-attempt',
+            };
+            task = reduceDepositTask(task, { ...approvalEvent, type: 'start' });
+            task = reduceDepositTask(task, {
+              ...approvalEvent,
+              type: 'cancel',
+            });
+          }
           const handle: IDepositTaskHandle = {
             getTask: () => task,
             run: jest.fn(),
@@ -5125,6 +7819,7 @@ describe('EtherFi USDT approval reset', () => {
             retryStatus: jest.fn(),
             cancel: jest.fn(),
             dispose: jest.fn(),
+            wasCancelled: () => Boolean(cancelledAfterWrap),
           };
           params.onDepositTaskReady?.(handle);
           params.onDepositTaskChange?.(task);

@@ -1,14 +1,27 @@
-import { readLoanRoutePosition } from './useLoanRouterFacts';
+import {
+  createLoanReads,
+  getLoanNetworkAccountId,
+  readLoanRoutePosition,
+  readRouteFacts,
+} from './useLoanRouterFacts';
 
 import type { ILoanRoute } from './loanRouter.utils';
 
 const mockGetReserves = jest.fn<Promise<unknown>, [unknown]>();
+const mockGetAddress = jest.fn<Promise<string>, [unknown]>();
+const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceAccount: {
+      getAccountAddressForApi: (params: unknown) => mockGetAddress(params),
+    },
     serviceStaking: {
       getBorrowReserves: (params: unknown) => mockGetReserves(params),
       getBorrowHealthFactor: jest.fn(async () => undefined),
+      getBorrowEModeStatus: jest.fn(async () => undefined),
+      getBorrowReserveDetails: jest.fn(async () => undefined),
+      getEarnAccount: (params: unknown) => mockGetEarnAccount(params),
     },
   },
 }));
@@ -59,6 +72,84 @@ const route: ILoanRoute = {
     borrowFactor: 1,
   },
 };
+
+it('binds facts and the position request to the same verified address', async () => {
+  mockGetEarnAccount.mockResolvedValueOnce({
+    accountId: 'account',
+    accountAddress: '0xowner',
+  });
+  mockGetAddress.mockResolvedValueOnce('0xOWNER');
+  mockGetReserves.mockResolvedValueOnce({
+    supply: { assets: [] },
+    borrow: { assets: [] },
+  });
+  const facts = await readRouteFacts({
+    route,
+    account: { accountId: 'account' },
+    reads: createLoanReads(),
+  });
+  expect(facts?.accountAddress).toBe('0xowner');
+  expect(mockGetReserves).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      accountId: 'account',
+      expectedAccountAddress: '0xowner',
+    }),
+  );
+});
+
+it('discards facts when the account address changes while position data loads', async () => {
+  mockGetEarnAccount.mockResolvedValueOnce({
+    accountId: 'account',
+    accountAddress: '0xowner',
+  });
+  mockGetAddress.mockResolvedValueOnce('0xother');
+  mockGetReserves.mockResolvedValueOnce({
+    supply: { assets: [] },
+    borrow: { assets: [] },
+  });
+  await expect(
+    readRouteFacts({
+      route,
+      account: { accountId: 'account' },
+      reads: createLoanReads(),
+    }),
+  ).resolves.toBeUndefined();
+});
+
+it('does not treat differently cased Solana addresses as the same account', async () => {
+  const solRoute = {
+    ...route,
+    market: { ...route.market, provider: 'kamino', networkId: 'sol--101' },
+  };
+  mockGetEarnAccount.mockResolvedValueOnce({
+    accountId: 'account',
+    accountAddress: 'AbC',
+  });
+  mockGetAddress.mockResolvedValueOnce('abc');
+  mockGetReserves.mockResolvedValueOnce({
+    supply: { assets: [] },
+    borrow: { assets: [] },
+  });
+  await expect(
+    readRouteFacts({
+      route: solRoute,
+      account: { accountId: 'account' },
+      reads: createLoanReads(),
+    }),
+  ).resolves.toBeUndefined();
+});
+
+it('preserves account ID resolution but refuses facts when its address is missing', async () => {
+  mockGetEarnAccount.mockResolvedValue({ accountId: 'account' });
+  const account = { accountId: 'account' };
+  await expect(
+    getLoanNetworkAccountId({ account, networkId: 'evm--1' }),
+  ).resolves.toBe('account');
+  await expect(
+    readRouteFacts({ route, account, reads: createLoanReads() }),
+  ).resolves.toBeUndefined();
+  mockGetEarnAccount.mockReset();
+});
 
 it('keeps supplied balance as a fixed decimal through the position read', async () => {
   const reserves = {

@@ -1,23 +1,54 @@
 /** @jest-environment jsdom */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { DeFiAssetsDesktopTab } from './DeFiAssetsDesktopTab';
 
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
 jest.mock('@onekeyhq/components', () => ({
-  Empty: () => <div>empty</div>,
+  Button: ({
+    children,
+    onPress,
+  }: {
+    children: React.ReactNode;
+    onPress: () => void;
+  }) => (
+    <button type="button" onClick={onPress}>
+      {children}
+    </button>
+  ),
+  Empty: ({ title }: { title: string }) => (
+    <div data-empty-title={title}>empty</div>
+  ),
   Spinner: () => <div>loading</div>,
+  SizableText: ({ children }: { children?: React.ReactNode }) => (
+    <span>{children}</span>
+  ),
+  XStack: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
   Stack: ({ children }: { children?: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  YStack: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
+  YStack: ({
+    children,
+    testID,
+    'aria-hidden': ariaHidden,
+  }: {
+    children?: React.ReactNode;
+    testID?: string;
+    'aria-hidden'?: boolean;
+  }) => (
+    <div data-testid={testID} aria-hidden={ariaHidden}>
+      {children}
+    </div>
   ),
 }));
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: () => '' }),
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   useCurrency: () => ({ symbol: '$' }),
@@ -99,4 +130,66 @@ it('does not show empty or loading when the market data is unavailable', () => {
   expect(screen.queryByText('loading')).toBeNull();
   expect(screen.queryByText('empty')).toBeNull();
   expect(screen.queryByText('total overview')).toBeNull();
+});
+
+it('uses the desktop empty design without changing loading, error or other platforms', () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const props = { protocols: [], pendingCountByProvider: {} };
+    const view = render(<DeFiAssetsDesktopTab {...props} isLoading />);
+    expect(screen.getByText('loading')).toBeTruthy();
+    expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
+    view.rerender(<DeFiAssetsDesktopTab {...props} isLoading={false} />);
+    expect(screen.getByTestId('earn-desktop-portfolio-empty')).toBeTruthy();
+    expect(screen.getByText('market.no_positions')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'global.clear' })).toBeNull();
+    expect(
+      screen
+        .getByTestId('earn-desktop-portfolio-empty-cards')
+        .getAttribute('aria-hidden'),
+    ).toBe('true');
+    expect(
+      screen.getByTestId('earn-desktop-portfolio-empty-card-0'),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId('earn-desktop-portfolio-empty-card-1'),
+    ).toBeTruthy();
+    view.rerender(
+      <DeFiAssetsDesktopTab {...props} isLoading={false} isUnavailable />,
+    );
+    expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
+    platformEnv.isDesktop = false;
+    view.rerender(<DeFiAssetsDesktopTab {...props} isLoading={false} />);
+    expect(screen.getByText('empty')).toBeTruthy();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('lets a desktop user clear the network filter from the empty state', () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const props = {
+      protocols: [],
+      pendingCountByProvider: {},
+      isNetworkFiltered: true,
+      onClearNetworkFilter: jest.fn(),
+    };
+    const view = render(<DeFiAssetsDesktopTab {...props} isLoading />);
+    expect(screen.getByText('loading')).toBeTruthy();
+    expect(screen.queryByText('empty')).toBeNull();
+    view.rerender(<DeFiAssetsDesktopTab {...props} isLoading={false} />);
+    expect(screen.getByTestId('earn-desktop-portfolio-empty')).toBeTruthy();
+    expect(screen.getByText('market.no_positions')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'global.clear' }));
+    expect(props.onClearNetworkFilter).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <DeFiAssetsDesktopTab {...props} isLoading={false} isUnavailable />,
+    );
+    expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
 });

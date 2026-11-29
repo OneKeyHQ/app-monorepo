@@ -12,6 +12,7 @@ import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import {
   EarnDesktopHoldCard,
   EarnDesktopHoldCardSkeleton,
@@ -40,17 +41,24 @@ function EarnHoldingsContent() {
   const investments = useContentStable(portfolio.investments);
   const { trendingAssets, fixedRateAssets, isAssetsLoading } =
     useEarnPageAvailableAssets();
-  const { hold } = useEarnDesktopHoldData({
+  const { hold, wallet } = useEarnDesktopHoldData({
     isActive,
     investments,
     trendingAssets,
     fixedRateAssets,
     isAssetsLoading,
   });
-  const handleOpenRow = useEarnDesktopOpenHoldRow();
+  const handleOpenRow = useEarnDesktopOpenHoldRow(wallet, hold);
 
   let list = <EarnDesktopHoldCardSkeleton variant="page" />;
-  if (hold.isLoaded) {
+  if (wallet.hasError) {
+    list = (
+      <EarnAccountMarketsError
+        onRetry={wallet.refresh}
+        testID="earn-holdings-wallet-retry"
+      />
+    );
+  } else if (hold.isLoaded) {
     list = hold.rows.length ? (
       <EarnDesktopHoldCard
         variant="page"

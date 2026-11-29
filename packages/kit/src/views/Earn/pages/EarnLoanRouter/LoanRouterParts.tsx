@@ -757,6 +757,41 @@ function RouteReasonLine({
 // the result, the three figures and the reason line's room, so the cards
 // that come take the place it held
 function RouteRowSkeleton() {
+  if (platformEnv.isDesktop) {
+    return (
+      <YStack
+        gap="$3"
+        px="$4"
+        py="$4"
+        bg="$bgSubdued"
+        borderRadius="$3"
+        borderCurve="continuous"
+        aria-hidden
+      >
+        <XStack h={42} ai="center" gap="$3">
+          <Skeleton w={36} h={36} radius={8} />
+          <YStack flex={1} minWidth={0} gap="$3">
+            <Skeleton w={96} h={12} radius={6} />
+            <Skeleton w={56} h={8} radius={6} />
+          </YStack>
+          <YStack ai="flex-end" gap="$3">
+            <Skeleton w={56} h={12} radius={6} />
+            <Skeleton w={48} h={8} radius={6} />
+          </YStack>
+          <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
+        </XStack>
+        <XStack pl={FIGURES_INDENT} pr="$9" gap="$3">
+          {[0, 1, 2].map((index) => (
+            <YStack key={index} flex={1} minWidth={0} gap="$2" pt="$1">
+              <Skeleton w={56} h={8} radius={6} />
+              <Skeleton w={48} h={10} radius={6} />
+            </YStack>
+          ))}
+        </XStack>
+        <Stack h={REASON_LINE_HEIGHT} />
+      </YStack>
+    );
+  }
   return (
     <YStack
       gap="$3"

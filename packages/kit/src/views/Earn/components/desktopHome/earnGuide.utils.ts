@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 
 import type {
@@ -33,9 +34,17 @@ export type IEarnGuideSaved = {
   vaultKey?: string;
   /** When the guide's own deposit went out */
   depositedAt?: number;
+  /** Identifies the local persistence operation for submitted progress. */
+  submissionId?: string;
   /** What that deposit was, in the token, for step 4 */
   amount?: string;
   completed?: boolean;
+  /** Version 2 completes from the desktop floating guide. */
+  flowVersion?: 2;
+  /** The account temporarily hid the guide, without losing its progress. */
+  skipped?: boolean;
+  /** The account left the guide in its compact form. */
+  collapsed?: boolean;
 };
 
 export type IEarnGuideState = {
@@ -43,6 +52,27 @@ export type IEarnGuideState = {
   done: [boolean, boolean, boolean, boolean];
   current: IEarnGuideStep;
 };
+
+export type IEarnGuideDisplayState = {
+  done: [boolean, boolean, boolean];
+  current: 1 | 2 | 3;
+};
+
+/** Vault selection and deposit are one step in the desktop guide. */
+export function deriveGuideDisplayState(
+  state: IEarnGuideState,
+): IEarnGuideDisplayState {
+  let current: IEarnGuideDisplayState['current'] = 2;
+  if (state.current === 1) {
+    current = 1;
+  } else if (state.current === 4) {
+    current = 3;
+  }
+  return {
+    done: [state.done[0], state.done[2], state.done[3]],
+    current,
+  };
+}
 
 const toState = (done: IEarnGuideState['done']): IEarnGuideState => {
   const index = done.findIndex((item) => !item);
@@ -102,6 +132,7 @@ export function shouldShowGuide({
   hasPositions,
   saved,
   previewStep,
+  isDesktop = false,
 }: {
   isLoading: boolean;
   hasWallet: boolean;
@@ -109,11 +140,21 @@ export function shouldShowGuide({
   hasPositions: boolean;
   saved: IEarnGuideSaved;
   previewStep?: IEarnGuideStep;
+  isDesktop?: boolean;
 }) {
   if (previewStep) {
     return true;
   }
   if (isLoading) {
+    return false;
+  }
+  if (isDesktop && saved.skipped) {
+    return false;
+  }
+  // A submitted deposit can take time to appear, and an incomplete portfolio
+  // request can also look empty. Restart only once a complete empty result is
+  // available; the current home data does not expose that distinction.
+  if (isDesktop && saved.flowVersion === 2 && saved.completed) {
     return false;
   }
   if (!hasWallet) {
@@ -122,11 +163,36 @@ export function shouldShowGuide({
   if (isWatching) {
     return false;
   }
-  // Without positions it always shows: the guide can't be put away
+  // Without positions it shows unless the account temporarily hid it.
   if (!hasPositions) {
     return true;
   }
   return Boolean(saved.depositedAt) && !saved.completed;
+}
+
+export function shouldResetCompletedGuide({
+  isDesktop,
+  isPreview,
+  isLoading,
+  hasWallet,
+  hasPositions,
+  saved,
+}: {
+  isDesktop: boolean;
+  isPreview: boolean;
+  isLoading: boolean;
+  hasWallet: boolean;
+  hasPositions: boolean;
+  saved: IEarnGuideSaved;
+}) {
+  return (
+    !isPreview &&
+    !isLoading &&
+    hasWallet &&
+    !hasPositions &&
+    Boolean(saved.completed) &&
+    !(isDesktop && saved.flowVersion === 2)
+  );
 }
 
 /** The wallet's ETH on Base, from the home's balances a network at a time */
@@ -180,3 +246,48 @@ export const getGuideScope = ({
   accountId?: string;
   indexedAccountId?: string;
 }) => indexedAccountId || accountId || 'none';
+
+/** External account IDs identify a connection, not its current address. */
+export function getDesktopGuideScope({
+  accountId,
+  indexedAccountId,
+  baseAccountId,
+  baseAddress,
+  accountLoading,
+}: {
+  accountId?: string;
+  indexedAccountId?: string;
+  baseAccountId?: string;
+  baseAddress?: string;
+  accountLoading?: boolean;
+}): { scope: string; isPending: boolean } {
+  if (
+    indexedAccountId ||
+    !accountId ||
+    !accountUtils.isExternalAccount({ accountId })
+  ) {
+    return {
+      scope: getGuideScope({ accountId, indexedAccountId }),
+      isPending: false,
+    };
+  }
+  if (
+    accountLoading ||
+    baseAccountId !== accountId ||
+    !baseAddress ||
+    !/^0x[0-9a-fA-F]{40}$/.test(baseAddress)
+  ) {
+    return {
+      scope: JSON.stringify(['external-base-pending', accountId]),
+      isPending: true,
+    };
+  }
+  return {
+    scope: JSON.stringify([
+      'external-base-v1',
+      accountId,
+      baseAddress.toLowerCase(),
+    ]),
+    isPending: false,
+  };
+}

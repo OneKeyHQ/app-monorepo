@@ -1,7 +1,11 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import * as React from 'react';
+import type { ReactNode } from 'react';
 
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 import {
@@ -9,8 +13,10 @@ import {
   publishHomeNetWorth,
   useHomeNetWorthFigures,
 } from './earnNetWorthStore';
+import { useEarnBorrowMarketList } from './useEarnBorrowMarketList';
 import {
   useEarnDesktopAccountMarkets,
+  useEarnDesktopMarkets,
   useRememberedAccountMarket,
 } from './useEarnDesktopHomeData';
 
@@ -23,6 +29,8 @@ let mockDbAccountImpl: string | undefined;
 let mockIndexedAccountId: string | undefined;
 let mockAccountId = '';
 let nextAccountId = 0;
+let mockMarketList: IBorrowMarketItem[] = [];
+let mockIsFocused = true;
 const mockGetBorrowReserves = jest.fn<
   Promise<ReturnType<typeof loan>>,
   [unknown]
@@ -40,6 +48,7 @@ const mockGetDBAccount = jest.fn<
   [unknown]
 >();
 const mockGetBorrowHealthFactor = jest.fn<Promise<undefined>, [unknown]>();
+const mockGetStrictMarkets = jest.fn<Promise<IBorrowMarketItem[]>, []>();
 const mockGetAllAccounts = jest.fn<
   Promise<{ accounts: { id: string }[] }>,
   [unknown]
@@ -59,7 +68,7 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocusedWhenEnabled: () => true,
+  useRouteIsFocusedWhenEnabled: () => mockIsFocused,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -77,6 +86,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getEarnAccount: (args: unknown) => mockGetEarnAccount(args),
       getBorrowReserves: (args: unknown) => mockGetBorrowReserves(args),
       getBorrowHealthFactor: (args: unknown) => mockGetBorrowHealthFactor(args),
+      getBorrowMarketsStrict: () => mockGetStrictMarkets(),
     },
   },
 }));
@@ -99,7 +109,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
     },
   }),
 }));
-jest.mock('../../../Borrow/hooks/useBorrowMarkets', () => ({}));
+jest.mock('../../../Borrow/hooks/useBorrowMarkets', () => ({
+  useBorrowMarkets: () => ({
+    markets: mockMarketList,
+    isLoading: false,
+    refetchMarkets: async () => undefined,
+  }),
+}));
+jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
+  getCurrentVisibilityState: () => true,
+  onVisibilityStateChange: () => () => undefined,
+}));
 jest.mock('../../../Borrow/hooks/useBorrowReserves', () => ({
   isBorrowReservesPayloadUsable: (value: unknown) => Boolean(value),
 }));
@@ -143,6 +163,8 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  mockMarketList = [];
+  mockIsFocused = true;
   mockSelectedAddress = 0;
   mockBackgroundSelectedAddress = 0;
   mockAccountReady = true;
@@ -153,6 +175,7 @@ beforeEach(() => {
   nextAccountId += 1;
   mockAccountId = `external--wc--session-${nextAccountId}--0`;
   mockGetBorrowReserves.mockReset();
+  mockGetStrictMarkets.mockReset();
   mockGetEarnAccount.mockReset().mockImplementation(async () => ({
     accountId: mockAccountId,
     accountAddress: mockBackgroundSelectedAddress === 0 ? '0xaaa' : '0xbbb',
@@ -167,6 +190,88 @@ beforeEach(() => {
   mockGetAllAccounts.mockReset().mockResolvedValue({ accounts: [] });
   mockGetDerivedAccountId.mockReset().mockResolvedValue('hd-1--evm-account');
   mockGetDeriveType.mockReset().mockResolvedValue('default');
+});
+
+it('does not cache an obsolete request when a changed market list is focus-gated', async () => {
+  const oldRequest = deferred<ReturnType<typeof loan>>();
+  const otherMarket = { ...market, marketAddress: '0xother' };
+  mockMarketList = [market];
+  mockGetBorrowReserves
+    .mockReturnValueOnce(oldRequest.promise)
+    .mockResolvedValueOnce(loan('2'))
+    .mockRejectedValueOnce(new Error('offline'));
+
+  const view = renderHook(() => useEarnDesktopMarkets({ isActive: false }));
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+  mockIsFocused = false;
+  mockMarketList = [otherMarket];
+  view.rerender();
+  await act(async () => oldRequest.resolve(loan('1')));
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+
+  mockIsFocused = true;
+  view.rerender();
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.result.current.markets).toHaveLength(1));
+  mockMarketList = [market];
+  view.rerender();
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+  await waitFor(() =>
+    expect(view.result.current.markets[0]?.market.marketAddress).toBe(
+      '0xmarket',
+    ),
+  );
+  expect(view.result.current.markets[0]?.reserves).toBeUndefined();
+});
+
+it('reads a changed market list even when its old delimiter-joined key collides', async () => {
+  const one = { ...market, provider: 'a', marketAddress: 'x|b:evm--2:y' };
+  const first = { ...market, provider: 'a', marketAddress: 'x' };
+  const second = {
+    ...market,
+    provider: 'b',
+    networkId: 'evm--2',
+    marketAddress: 'y',
+    network: { ...market.network, networkId: 'evm--2' },
+  };
+  mockMarketList = [one];
+  mockGetBorrowReserves.mockResolvedValue(loan('1'));
+  const view = renderHook(() => useEarnDesktopMarkets({ isActive: false }));
+  await waitFor(() => expect(view.result.current.markets).toHaveLength(1));
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+  mockMarketList = [first, second];
+  view.rerender();
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(view.result.current.markets).toHaveLength(2));
+});
+
+it('does not let an obsolete public reserves request replace the last accepted value', async () => {
+  const oldRequest = deferred<ReturnType<typeof loan>>();
+  const otherMarket = { ...market, marketAddress: '0xother' };
+  mockMarketList = [market];
+  mockGetBorrowReserves
+    .mockReturnValueOnce(oldRequest.promise)
+    .mockResolvedValueOnce(loan('2'))
+    .mockResolvedValueOnce(loan('3'))
+    .mockRejectedValueOnce(new Error('offline'));
+
+  const view = renderHook(() => useEarnDesktopMarkets({ isActive: false }));
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+  mockMarketList = [market, otherMarket];
+  view.rerender();
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+  await waitFor(() =>
+    expect(view.result.current.markets[0]?.reserves).toEqual(loan('2')),
+  );
+
+  await act(async () => oldRequest.resolve(loan('1')));
+  mockMarketList = [market];
+  view.rerender();
+  await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(view.result.current.markets).toHaveLength(1));
+  await waitFor(() =>
+    expect(view.result.current.markets[0]?.reserves).toEqual(loan('2')),
+  );
 });
 
 it('does not fetch or show a cached external account before its address selection is resolved', async () => {
@@ -244,6 +349,1178 @@ it('does not reuse the previous selected address when a new read fails', async (
   await waitFor(() => expect(view.result.current.markets.isLoaded).toBe(true));
   expect(view.result.current.markets.hasError).toBe(false);
   expect(view.result.current.markets.loans).toHaveLength(1);
+});
+
+it('keeps the last desktop loan visible but reports a failed refresh until it recovers', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('still offline'))
+      .mockResolvedValueOnce(loan('2'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.loans).toHaveLength(1);
+
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.isLoaded).toBe(false);
+    expect(view.result.current.hasError).toBe(true);
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('1');
+
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.isLoaded).toBe(false);
+    expect(view.result.current.hasError).toBe(true);
+
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.isLoaded).toBe(true);
+    expect(view.result.current.hasError).toBe(false);
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps a failed desktop cache incomplete on remount until a new read succeeds', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(pending.promise);
+    const renderMarket = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = renderMarket();
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    await act(async () => first.result.current.refresh());
+    expect(first.result.current.hasError).toBe(true);
+    first.unmount();
+
+    const reopened = renderMarket();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+    expect(reopened.result.current.loans).toHaveLength(1);
+    expect(reopened.result.current.isLoaded).toBe(false);
+    await act(async () => {
+      pending.resolve(loan('2'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(reopened.result.current.isLoaded).toBe(true));
+    expect(reopened.result.current.hasError).toBe(false);
+    reopened.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not replace remembered desktop positions while the market list is not ready', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    const loaded = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(loaded.result.current.loans).toHaveLength(1));
+
+    const waiting = renderHook(
+      ({ ready }) =>
+        useEarnDesktopAccountMarkets({
+          markets: [],
+          isListReady: ready,
+          isActive: false,
+        }),
+      { initialProps: { ready: false } },
+    );
+    await waitFor(() => expect(waiting.result.current.entries).toHaveLength(0));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('1');
+    waiting.rerender({ ready: true });
+    await waitFor(() => expect(waiting.result.current.isLoaded).toBe(true));
+    reader.rerender();
+    expect(reader.result.current).toBeUndefined();
+    reader.unmount();
+    waiting.unmount();
+    loaded.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not publish a desktop request after its market list becomes unready', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValue(pending.promise);
+    const loaded = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(loaded.result.current.loans).toHaveLength(1));
+    const changing = renderHook(
+      ({ ready }) =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: ready,
+          isActive: false,
+        }),
+      { initialProps: { ready: true } },
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    changing.rerender({ ready: false });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      pending.resolve(loan('2'));
+      await pending.promise;
+    });
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('1');
+    reader.unmount();
+    changing.unmount();
+    loaded.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('waits for a new desktop account read when the same market list becomes ready again', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const unreadyRead = deferred<ReturnType<typeof loan>>();
+    const readyRead = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(unreadyRead.promise)
+      .mockReturnValueOnce(readyRead.promise);
+    const view = renderHook(
+      ({ ready }) =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: ready,
+          isActive: false,
+        }),
+      { initialProps: { ready: true } },
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    view.rerender({ ready: false });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(view.result.current.isLoaded).toBe(false);
+    view.rerender({ ready: true });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.hasSettled).toBe(false);
+    expect(view.result.current.isLoaded).toBe(false);
+    await act(async () => {
+      readyRead.resolve(loan('2'));
+      await readyRead.promise;
+    });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    await act(async () => {
+      unreadyRead.resolve(loan('3'));
+      await unreadyRead.promise;
+    });
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revalidates desktop positions after a new list generation with the same markets', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const next = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(next.promise);
+    const view = renderHook(
+      ({ generation }) =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+          listGeneration: generation,
+        }),
+      { initialProps: { generation: 1 } },
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    view.rerender({ generation: 2 });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.isLoaded).toBe(false);
+    await act(async () => {
+      next.resolve(loan('2'));
+      await next.promise;
+    });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not publish an older account read after the list generation changes', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const view = renderHook(
+      ({ generation }) =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+          listGeneration: generation,
+        }),
+      { initialProps: { generation: 1 } },
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    view.rerender({ generation: 2 });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(
+      view.result.current.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    reader.unmount();
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not publish an account read after the source generation changes before React updates', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    let generationCurrent = true;
+    mockGetBorrowReserves.mockReturnValueOnce(pending.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+        listGeneration: 1,
+        isListGenerationCurrent: () => generationCurrent,
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    generationCurrent = false;
+    await act(async () => {
+      pending.resolve(loan('1'));
+      await pending.promise;
+    });
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current).toBeUndefined();
+    expect(view.result.current.loans).toHaveLength(0);
+    reader.unmount();
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revalidates an account when the strict desktop list recovers and then changes generation', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const secondRead = deferred<ReturnType<typeof loan>>();
+    mockGetStrictMarkets
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(markets)
+      .mockResolvedValueOnce(markets);
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(secondRead.promise);
+    const view = renderHook(() => {
+      const list = useEarnBorrowMarketList({ isActive: true });
+      const account = useEarnDesktopAccountMarkets({
+        markets: list.markets,
+        isListReady: list.isReady,
+        listGeneration: list.generation,
+        isActive: true,
+      });
+      return { list, account };
+    });
+    await waitFor(() => expect(view.result.current.list.hasError).toBe(true));
+    expect(view.result.current.account.isLoaded).toBe(false);
+    await act(async () => view.result.current.list.retry());
+    await waitFor(() =>
+      expect(view.result.current.account.isLoaded).toBe(true),
+    );
+    expect(view.result.current.account.loans).toHaveLength(1);
+    await act(async () => view.result.current.list.retry());
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(view.result.current.list.generation).toBe(2);
+    expect(view.result.current.account.isLoaded).toBe(false);
+    expect(view.result.current.account.loans).toHaveLength(1);
+    await act(async () => {
+      secondRead.resolve(loan('2'));
+      await secondRead.promise;
+    });
+    await waitFor(() =>
+      expect(view.result.current.account.isLoaded).toBe(true),
+    );
+    expect(
+      view.result.current.account.loans[0]?.reserves?.borrowed.assets[0]
+        ?.borrowedAmount.amount,
+    ).toBe('2');
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps the newer desktop account result when another view completes an older request', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    expect(
+      first.result.current.loans[0]?.reserves?.borrowed.assets[0]
+        ?.borrowedAmount.amount,
+    ).toBe('2');
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('shows a shared market result while this view is still awaiting its own request', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    await waitFor(() => expect(first.result.current.loans).toHaveLength(1));
+    expect(
+      first.result.current.loans[0]?.reserves?.borrowed.assets[0]
+        ?.borrowedAmount.amount,
+    ).toBe('2');
+    expect(first.result.current.hasSettled).toBe(false);
+    await act(async () => {
+      pending.resolve(loan('1'));
+      await pending.promise;
+    });
+    first.unmount();
+    second.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps other desktop markets when a view reads only one market', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    const first = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market, otherMarket],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    const second = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xother'),
+    );
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('1');
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('retains an older successful result as unavailable when a newer request fails', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockRejectedValueOnce(new Error('offline'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current?.accountDataUnavailable).toBe(true);
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('1');
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('rejects every market in a batch if the external selection changes before publication', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(pending.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market, otherMarket],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(mockGetDBAccount).toHaveBeenCalledTimes(1));
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      pending.resolve(loan('2'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(view.result.current.hasError).toBe(true));
+    expect(view.result.current.entries).toHaveLength(2);
+    expect(
+      view.result.current.entries.every(
+        (entry) => entry.accountIdentityUnverified && !entry.reserves,
+      ),
+    ).toBe(true);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revokes the whole batch when a market sees a mismatch and the final check fails', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(pending.promise);
+    mockGetDBAccount
+      .mockResolvedValueOnce(externalAccount(0))
+      .mockResolvedValueOnce(externalAccount(1))
+      .mockRejectedValueOnce(new Error('offline'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market, otherMarket],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(mockGetDBAccount).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      pending.resolve(loan('2'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(view.result.current.hasError).toBe(true));
+    expect(view.result.current.entries).toHaveLength(2);
+    expect(
+      view.result.current.entries.every(
+        (entry) => entry.accountIdentityUnverified && !entry.reserves,
+      ),
+    ).toBe(true);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revokes newer cached results when an older request detects an account change', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    expect(reader.result.current?.accountIdentityUnverified).toBe(true);
+    expect(reader.result.current?.reserves).toBeUndefined();
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revokes a superseding refresh when the older request detects an account change', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    await act(async () => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(view.result.current.hasError).toBe(true));
+    expect(reader.result.current?.accountIdentityUnverified).toBe(true);
+    expect(reader.result.current?.reserves).toBeUndefined();
+    reader.unmount();
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('revokes the shared account after the detecting view unmounts', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(loan('2'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    first.unmount();
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    expect(second.result.current.entries[0]?.accountIdentityUnverified).toBe(
+      true,
+    );
+    expect(second.result.current.entries[0]?.reserves).toBeUndefined();
+    second.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not revive an identity mismatch discovered while no view is mounted', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    const reopening = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('2'))
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(reopening.promise);
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const seed = mount();
+    await waitFor(() => expect(seed.result.current.isLoaded).toBe(true));
+    const detecting = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    seed.unmount();
+    detecting.unmount();
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(mockGetDBAccount).toHaveBeenCalledTimes(4));
+    mockGetEarnAccount.mockResolvedValueOnce({
+      accountId: mockAccountId,
+      accountAddress: '0xaaa',
+      account: externalAccount(0),
+    });
+    const reopened = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+    expect(reopened.result.current.loans).toHaveLength(0);
+    expect(reopened.result.current.entries[0]?.accountIdentityUnverified).toBe(
+      true,
+    );
+    reopened.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps individually verified markets if the final identity recheck is unavailable', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    mockGetDBAccount
+      .mockResolvedValueOnce(externalAccount(0))
+      .mockResolvedValueOnce(externalAccount(0))
+      .mockRejectedValueOnce(new Error('offline'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market, otherMarket],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.loans).toHaveLength(2);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not restore an in-flight result from before an account identity revocation', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    const concurrent = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(concurrent.promise);
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    mockBackgroundSelectedAddress = 1;
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    mockBackgroundSelectedAddress = 0;
+    await act(async () => {
+      concurrent.resolve(loan('2'));
+      await concurrent.promise;
+    });
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current?.accountIdentityUnverified).toBe(true);
+    expect(reader.result.current?.reserves).toBeUndefined();
+    mockGetBorrowReserves.mockResolvedValueOnce(loan('3'));
+    await act(async () => second.result.current.refresh());
+    await waitFor(() => expect(second.result.current.isLoaded).toBe(true));
+    expect(
+      reader.result.current?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('3');
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('updates already mounted views when another account read becomes unverified and recovers', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current?.reserves).toBeDefined();
+    mockGetEarnAccount.mockResolvedValueOnce(null);
+    mockGetDBAccount.mockRejectedValueOnce(new Error('offline'));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    expect(reader.result.current?.accountIdentityUnverified).toBe(true);
+    expect(reader.result.current?.reserves).toBeUndefined();
+    await act(async () => second.result.current.refresh());
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    expect(reader.result.current?.reserves).toBeDefined();
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not expose an older result after a newer account identity cannot be verified', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves.mockReturnValueOnce(older.promise);
+    mockGetEarnAccount
+      .mockResolvedValueOnce({
+        accountId: mockAccountId,
+        accountAddress: '0xaaa',
+        account: externalAccount(0),
+      })
+      .mockResolvedValueOnce(null);
+    mockGetDBAccount.mockRejectedValueOnce(new Error('offline'));
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const second = mount();
+    await waitFor(() => expect(second.result.current.hasError).toBe(true));
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current?.accountIdentityUnverified).toBe(true);
+    expect(reader.result.current?.reserves).toBeUndefined();
+    reader.unmount();
+    second.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not revive an older result after an empty desktop market list', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const older = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves.mockReturnValueOnce(older.promise);
+    const first = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    const empty = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(empty.result.current.isLoaded).toBe(true));
+    await act(async () => {
+      older.resolve(loan('1'));
+      await older.promise;
+    });
+    await waitFor(() => expect(first.result.current.hasError).toBe(true));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current).toBeUndefined();
+    reader.unmount();
+    empty.unmount();
+    first.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('shows remembered desktop positions without declaring them current on remount', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(pending.promise);
+    const mount = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const first = mount();
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    first.unmount();
+    const reopened = mount();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(reopened.result.current.loans).toHaveLength(1);
+    expect(reopened.result.current.hasSettled).toBe(false);
+    await act(async () => {
+      pending.resolve(loan('2'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(reopened.result.current.isLoaded).toBe(true));
+    reopened.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('settles a desktop account read when there is no wallet', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  mockAccountId = '';
+  mockAccountReady = false;
+  try {
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.loans).toHaveLength(0);
+    expect(mockGetEarnAccount).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps the existing non-desktop behavior for an unready market list', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = false;
+  try {
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    const loaded = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(loaded.result.current.loans).toHaveLength(1));
+    const waiting = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [],
+        isListReady: false,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(waiting.result.current.entries).toHaveLength(0));
+    const reader = renderHook(() =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket'),
+    );
+    expect(reader.result.current).toBeUndefined();
+    reader.unmount();
+    waiting.unmount();
+    loaded.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not revive an old desktop loan after the market account is confirmed absent', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockAccountId = '';
+    mockAccountReady = false;
+    mockIndexedAccountId = 'hd-1--0';
+    mockGetEarnAccount
+      .mockResolvedValueOnce({
+        accountId: 'hd-1--evm-account',
+        accountAddress: '0xaaa',
+        account: externalAccount(0),
+      })
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('offline'));
+    mockGetBorrowReserves.mockResolvedValue(loan('1'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.loans).toHaveLength(1));
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.isLoaded).toBe(true);
+    expect(view.result.current.loans).toHaveLength(0);
+
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.hasError).toBe(true);
+    expect(view.result.current.loans).toHaveLength(0);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('marks only the failed desktop market incomplete while retaining both loans', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    let failFirstMarket = false;
+    mockGetBorrowReserves.mockImplementation(async (params) => {
+      const address =
+        typeof params === 'object' && params && 'marketAddress' in params
+          ? params.marketAddress
+          : undefined;
+      if (failFirstMarket && address === market.marketAddress) {
+        return Promise.reject(new Error('offline'));
+      }
+      return loan(address === market.marketAddress ? '1' : '2');
+    });
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets: [market, otherMarket],
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    failFirstMarket = true;
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.loans).toHaveLength(2);
+    expect(view.result.current.entries[0]?.accountDataUnavailable).toBe(true);
+    expect(
+      view.result.current.entries[1]?.accountDataUnavailable,
+    ).toBeUndefined();
+    expect(view.result.current.hasError).toBe(true);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('keeps the existing non-desktop cached-result behavior after a failed refresh', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = false;
+  try {
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockRejectedValueOnce(new Error('offline'));
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    await act(async () => view.result.current.refresh());
+    expect(view.result.current.loans).toHaveLength(1);
+    expect(view.result.current.isLoaded).toBe(true);
+    expect(view.result.current.hasError).toBe(false);
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
 });
 
 it('does not treat an unresolved account lookup as an empty position', async () => {
@@ -572,4 +1849,76 @@ it('binds a market request to the network account snapshot rather than a separat
   expect(mockGetBorrowHealthFactor).toHaveBeenCalledWith(
     expect.objectContaining({ expectedAccountAddress: '0xaaa' }),
   );
+});
+
+// React 19 exposes Activity at runtime, ahead of the installed React types.
+const AccountActivity = (
+  React as typeof React & {
+    Activity: React.ComponentType<{
+      mode: 'visible' | 'hidden';
+      children?: ReactNode;
+    }>;
+  }
+).Activity;
+
+it('refreshes the new account after retained effects reconnect and rejects a late old result', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  const stale = deferred<ReturnType<typeof loan>>();
+  mockGetBorrowReserves
+    .mockResolvedValueOnce(loan('1'))
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValue(loan('2'));
+  const resultRef: {
+    current?: ReturnType<typeof useEarnDesktopAccountMarkets>;
+  } = {};
+  function Probe() {
+    resultRef.current = useEarnDesktopAccountMarkets({
+      markets,
+      isListReady: true,
+      isActive: false,
+    });
+    return null;
+  }
+  try {
+    const view = render(
+      <AccountActivity mode="visible">
+        <Probe />
+      </AccountActivity>,
+    );
+    await waitFor(() => expect(resultRef.current?.isLoaded).toBe(true));
+    act(() => {
+      void resultRef.current?.refresh();
+    });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    view.rerender(
+      <AccountActivity mode="hidden">
+        <Probe />
+      </AccountActivity>,
+    );
+    mockSelectedAddress = 1;
+    mockBackgroundSelectedAddress = 1;
+    view.rerender(
+      <AccountActivity mode="visible">
+        <Probe />
+      </AccountActivity>,
+    );
+    await waitFor(() =>
+      expect(
+        resultRef.current?.loans[0]?.reserves?.borrowed.assets[0]
+          ?.borrowedAmount.amount,
+      ).toBe('2'),
+    );
+    await act(async () => {
+      stale.resolve(loan('99'));
+      await stale.promise;
+    });
+    expect(
+      resultRef.current?.loans[0]?.reserves?.borrowed.assets[0]?.borrowedAmount
+        .amount,
+    ).toBe('2');
+    view.unmount();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
 });

@@ -15,6 +15,7 @@ import { HeaderRightView } from '@onekeyhq/kit/src/views/Staking/pages/ManagePos
 import type { IHeaderRightViewProps } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/HeaderRight';
 import { ManagePositionContent } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/ManagePositionContent';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowReserveFormTab } from '@onekeyhq/shared/src/routes';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
@@ -215,6 +216,7 @@ export const ManagePositionPart = ({
           <XStack flexShrink={0} onLayout={handleSwitchLayout}>
             <SegmentControl
               value={side}
+              exposePressedState={platformEnv.isDesktop}
               onChange={handleSideChange}
               options={options}
               slotBackgroundColor="$transparent"

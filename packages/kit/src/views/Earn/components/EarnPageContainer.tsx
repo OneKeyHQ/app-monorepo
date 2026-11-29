@@ -51,6 +51,7 @@ interface IEarnPageContainerProps {
   footer?: React.ReactNode;
   customHeaderRightItems?: React.ReactNode;
   contentContainerStyle?: IScrollViewProps['contentContainerStyle'];
+  onScroll?: IScrollViewProps['onScroll'];
   disableMaxWidth?: boolean;
   showTabPageHeader?: boolean;
   showBodyTitle?: boolean;
@@ -79,6 +80,7 @@ export function EarnPageContainer({
   header,
   customHeaderRightItems,
   contentContainerStyle,
+  onScroll,
   disableMaxWidth,
   showTabPageHeader = true,
   showBodyTitle = false,
@@ -264,6 +266,8 @@ export function EarnPageContainer({
           ...(useNativeHeader ? { pt: nativeHeaderHeight } : {}),
         }}
         refreshControl={refreshControl}
+        onScroll={onScroll}
+        scrollEventThrottle={onScroll ? 16 : undefined}
       >
         <Page.Container
           padded={false}

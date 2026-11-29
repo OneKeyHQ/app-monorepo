@@ -695,8 +695,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
-   * A successful result without preSendTx must not have created a durable
-   * external side effect. A thrown error may have an unknown outcome.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
   async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams,
@@ -707,6 +709,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           orderId?: string;
         };
         reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {

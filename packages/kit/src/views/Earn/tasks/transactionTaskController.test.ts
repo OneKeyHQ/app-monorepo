@@ -277,3 +277,37 @@ it.each(['sending', 'unknown', 'confirming', 'late hash'] as const)(
     );
   },
 );
+
+it.each(['before', 'after'] as const)(
+  'preserves a late broadcast arriving %s safe pre-action resolution',
+  async (order) => {
+    let callbacks: Parameters<IAdapter['confirm']>[0] | undefined;
+    let current = true;
+    const { controller } = createHarness(
+      {
+        confirmationLifecycle: 'detached',
+        prepare: async () => ({ type: 'confirm', prepared: 'fund' }),
+        confirm: async (context) => {
+          callbacks = context;
+          return { type: 'detached' };
+        },
+        waitForFinalStatus: async () => 'unknown',
+        verify: async () => false,
+      },
+      undefined,
+      { isCurrent: () => current },
+    );
+    await controller.run();
+    if (!callbacks) throw new OneKeyLocalError('Missing confirmation');
+    callbacks.onCancelledPreActionsPending('original-token');
+    current = false;
+    if (order === 'before') callbacks.onLateBroadcastAccepted('accepted-tx');
+    callbacks.onCancelledPreActionsResolvedSafe('original-token');
+    if (order === 'after') callbacks.onLateBroadcastAccepted('accepted-tx');
+    expect(controller.getTask().steps[0].status).toEqual({
+      type: 'unknown',
+      txid: 'accepted-tx',
+      chainConfirmed: false,
+    });
+  },
+);

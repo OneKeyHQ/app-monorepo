@@ -1,4 +1,5 @@
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { withStakeFundingConfirmation } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/fundedStakeConfirmation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 
@@ -194,6 +195,82 @@ it('waits for an in-flight claim before releasing a safely cancelled attempt', a
   await cancellation;
   expect(reservation.release).toHaveBeenCalledTimes(1);
   expect(completeEarnFunding).not.toHaveBeenCalled();
+});
+
+it('waits for the real funding claim before releasing a cancelled pre-action with a safe late result', async () => {
+  let resolveClaim: (() => void) | undefined;
+  const reservation = makeReservation();
+  reservation.markUnknown.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveClaim = resolve;
+      }),
+  );
+  jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
+  const guard = reserveEarnFundingContinuation(scope);
+  if (!guard) throw new OneKeyLocalError('Missing reservation');
+  type INavigation = Parameters<
+    typeof withStakeFundingConfirmation
+  >[0]['navigationToTxConfirm'];
+  let confirmation: Parameters<INavigation>[0] | undefined;
+  const navigate = withStakeFundingConfirmation({
+    guard,
+    onFundingError: jest.fn(),
+    navigationToTxConfirm: async (params) => {
+      confirmation = params;
+    },
+  });
+  await navigate({
+    encodedTx: '0x',
+    onCancel: () => {
+      void guard.onNotStarted();
+    },
+  });
+  if (!confirmation) throw new OneKeyLocalError('Missing confirmation');
+  confirmation.onPreActionsLifecycle?.({
+    attemptId: 'attempt-a',
+    status: 'started',
+  });
+  confirmation.onCancel?.();
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  expect(reservation.release).not.toHaveBeenCalled();
+  confirmation.onPreActionsLifecycle?.({
+    attemptId: 'attempt-a',
+    status: 'noSideEffect',
+  });
+  await Promise.resolve();
+  expect(reservation.release).not.toHaveBeenCalled();
+  resolveClaim?.();
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.release).toHaveBeenCalledWith({ retrySafeCancel: true });
+});
+
+it('does not release funding for an unmatched uncertain pre-action event', async () => {
+  const reservation = makeReservation();
+  jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
+  const guard = reserveEarnFundingContinuation(scope);
+  if (!guard) throw new OneKeyLocalError('Missing reservation');
+  type INavigation = Parameters<
+    typeof withStakeFundingConfirmation
+  >[0]['navigationToTxConfirm'];
+  let confirmation: Parameters<INavigation>[0] | undefined;
+  const navigate = withStakeFundingConfirmation({
+    guard,
+    onFundingError: jest.fn(),
+    navigationToTxConfirm: async (params) => {
+      confirmation = params;
+    },
+  });
+  await navigate({ encodedTx: '0x' });
+  if (!confirmation) throw new OneKeyLocalError('Missing confirmation');
+  confirmation.onPreActionsLifecycle?.({
+    attemptId: 'orphan',
+    status: 'unknown',
+  });
+  confirmation.onCancel?.();
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  expect(reservation.release).not.toHaveBeenCalled();
 });
 
 it('allows retrying the same safe cancellation after a storage failure', async () => {

@@ -18,6 +18,7 @@ export type IEarnTransactionStepStatus =
       txid?: string;
       chainConfirmed: boolean;
       txidConflict?: readonly string[];
+      preActionsResolutionToken?: string;
     };
 
 export type IEarnTransactionStepAction =
@@ -37,6 +38,8 @@ export type IEarnTransactionStepAction =
   | { type: 'fail' }
   | { type: 'cancel' }
   | { type: 'outcomeUnknown' }
+  | { type: 'preActionsOutcomeUnknown'; resolutionToken: string }
+  | { type: 'preActionsResolvedSafe'; resolutionToken: string }
   | { type: 'retryStatus' }
   | { type: 'skip' };
 
@@ -81,6 +84,14 @@ export function reduceEarnTransactionStep(
       status = { type: 'awaitingUser' };
       break;
     case 'sendStarted':
+      if (
+        step.status.type === 'unknown' &&
+        step.status.preActionsResolutionToken
+      ) {
+        const { preActionsResolutionToken: _token, ...unknown } = step.status;
+        status = unknown;
+        break;
+      }
       if (step.status.type !== 'awaitingUser') return undefined;
       status = { type: 'sending' };
       break;
@@ -91,7 +102,8 @@ export function reduceEarnTransactionStep(
           step.status.type === 'unknown' &&
           !step.status.txid &&
           !step.status.chainConfirmed &&
-          !step.status.txidConflict
+          !step.status.txidConflict &&
+          !step.status.preActionsResolutionToken
         )
       )
         return undefined;
@@ -180,9 +192,43 @@ export function reduceEarnTransactionStep(
       status = { type: 'failed', stage: 'onChain', txid: step.status.txid };
       break;
     case 'outcomeUnknown':
+      if (
+        step.status.type === 'unknown' &&
+        step.status.preActionsResolutionToken
+      ) {
+        const { preActionsResolutionToken: _token, ...unknown } = step.status;
+        status = unknown;
+        break;
+      }
       if (step.status.type !== 'awaitingUser' && step.status.type !== 'sending')
         return undefined;
       status = { type: 'unknown', chainConfirmed: false };
+      break;
+    case 'preActionsOutcomeUnknown':
+      if (
+        !event.resolutionToken ||
+        (step.status.type !== 'awaitingUser' && step.status.type !== 'sending')
+      )
+        return undefined;
+      status = {
+        type: 'unknown',
+        chainConfirmed: false,
+        ...(step.status.type === 'awaitingUser'
+          ? { preActionsResolutionToken: event.resolutionToken }
+          : {}),
+      };
+      break;
+    case 'preActionsResolvedSafe':
+      if (
+        step.status.type !== 'unknown' ||
+        !event.resolutionToken ||
+        step.status.preActionsResolutionToken !== event.resolutionToken ||
+        step.status.txid ||
+        step.status.txidConflict ||
+        step.status.chainConfirmed
+      )
+        return undefined;
+      status = { type: 'cancelled' };
       break;
     case 'fail':
     case 'cancel':

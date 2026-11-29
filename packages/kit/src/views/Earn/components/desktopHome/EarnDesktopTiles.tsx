@@ -24,6 +24,7 @@ import type { IElement } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
@@ -254,13 +255,15 @@ function TileRow({
   // rings take the row's color as it changes
   const { surface, isActive, handlers } = usePressableSurface(!!onPress);
   const reduceMotion = useReducedMotion();
+  const media = useMedia();
+  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
   return (
     <EarnDesktopSurfaceProvider value={surface}>
       <XStack
         testID={testID}
         ai="center"
-        gap="$2.5"
-        minHeight={ROW_HEIGHT}
+        gap={isWideDesktop ? '$3' : '$2.5'}
+        minHeight={isWideDesktop ? 48 : ROW_HEIGHT}
         // Eases with the badges' rings, which ease the same way
         transition={reduceMotion ? undefined : 'quick'}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
@@ -322,12 +325,19 @@ function RowText({
 
 // A loaded tile's boxes, so the row keeps its height when the data lands
 function TileSkeleton() {
+  const media = useMedia();
+  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
   return (
     <TileFrame>
       <Skeleton w={88} h={14} my={3} borderRadius="$2" />
       <YStack mt="$2">
         {Array.from({ length: ROW_LIMIT }).map((_, index) => (
-          <XStack key={index} ai="center" gap="$2.5" h={ROW_HEIGHT}>
+          <XStack
+            key={index}
+            ai="center"
+            gap={isWideDesktop ? '$3' : '$2.5'}
+            h={isWideDesktop ? 48 : ROW_HEIGHT}
+          >
             <Skeleton w="$8" h="$8" radius="round" />
             <YStack flex={1} gap="$1.5">
               <Skeleton w="70%" h={14} borderRadius="$2" />

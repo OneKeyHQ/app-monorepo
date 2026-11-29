@@ -33,6 +33,8 @@ import {
 
 import { act, renderHook } from '@testing-library/react-native';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { EARN_EMPTIED_HOLD_MS } from '../../../Staking/utils/utils';
 
 type IDeferred<T> = {
@@ -82,6 +84,81 @@ describe('useUniversalBorrowAction', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('reports an invalid successful amount-check response on desktop', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+        code: 0,
+        data: { alerts: [] },
+      });
+      const { result } = renderHook(() =>
+        useUniversalBorrowAction({ ...baseParams, reserveAddress: 'reserve' }),
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      expect(result.current.checkAmountLoading).toBe(false);
+      expect(result.current.checkAmountResult).toBe(false);
+      expect(result.current.checkAmountMessage).toBe(
+        'global.an_error_occurred',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([true, false])(
+    'preserves the valid amount-check result %s on desktop',
+    async (value) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+          code: 0,
+          data: { result: value, alerts: [] },
+        });
+        const { result } = renderHook(() =>
+          useUniversalBorrowAction({
+            ...baseParams,
+            reserveAddress: 'reserve',
+          }),
+        );
+        await act(async () => {
+          jest.advanceTimersByTime(300);
+          await Promise.resolve();
+        });
+        expect(result.current.checkAmountResult).toBe(value);
+        expect(result.current.checkAmountMessage).toBe('');
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('keeps the existing non-desktop handling of a missing result', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = false;
+    try {
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+        code: 0,
+        data: { alerts: [] },
+      });
+      const { result } = renderHook(() =>
+        useUniversalBorrowAction({ ...baseParams, reserveAddress: 'reserve' }),
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      expect(result.current.checkAmountResult).toBeUndefined();
+      expect(result.current.checkAmountMessage).toBe('');
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
   });
 
   it('ignores stale checkAmount responses after the reserve changes', async () => {

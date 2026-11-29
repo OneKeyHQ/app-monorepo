@@ -18,6 +18,7 @@ import type {
   IEarnRewardsPortfolioStage,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnAccountMarketsError } from '../../../components/desktopHome/EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 
@@ -101,6 +102,10 @@ function BasicRewardsTab({
   rewards,
   isLoading,
   isLoadingMore = false,
+  isLedgerUnavailable = false,
+  isPositionsUnavailable = false,
+  isPositionsLoading = false,
+  onRetryLedger,
   claimableGroups,
   pendingGroups,
   positions,
@@ -113,6 +118,10 @@ function BasicRewardsTab({
   isLoading: boolean;
   /** a further ledger page is on its way; shown as a footer spinner */
   isLoadingMore?: boolean;
+  isLedgerUnavailable?: boolean;
+  isPositionsUnavailable?: boolean;
+  isPositionsLoading?: boolean;
+  onRetryLedger?: () => Promise<void>;
   /** the positions' claimable rewards, one group per protocol per network */
   claimableGroups: IEarnPositionRewardGroup[];
   /** the positions' rewards the server marked pending, grouped the same way */
@@ -137,7 +146,12 @@ function BasicRewardsTab({
   // of another stage is itself the signal that the new one is on its way.
   const isStageLoaded = Boolean(rewards && rewards.stage === stage);
   const groups = rewards && rewards.stage === stage ? rewards.groups : [];
-  const isStageLoading = !isStageLoaded && (isLoading || Boolean(rewards));
+  const usesPositions = stage !== 'distributed';
+  const isStageLoading =
+    (!isStageLoaded && (isLoading || Boolean(rewards))) ||
+    (usesPositions && isPositionsLoading);
+  const isUnavailable =
+    isLedgerUnavailable || (usesPositions && isPositionsUnavailable);
   const emptyTitle = intl.formatMessage({ id: EMPTY_TITLE_BY_STAGE[stage] });
 
   let content: React.ReactNode;
@@ -148,6 +162,7 @@ function BasicRewardsTab({
         positions={positions}
         ledgerGroups={groups}
         isLoading={isStageLoading}
+        isUnavailable={isUnavailable}
         emptyTitle={emptyTitle}
         onManage={onManage}
       />
@@ -158,6 +173,7 @@ function BasicRewardsTab({
         positionGroups={pendingGroups}
         ledgerGroups={groups}
         isLoading={isStageLoading}
+        isUnavailable={isUnavailable}
         emptyTitle={emptyTitle}
         expansion={expansion}
       />
@@ -168,6 +184,8 @@ function BasicRewardsTab({
         <Spinner size="large" />
       </Stack>
     );
+  } else if (groups.length === 0 && isUnavailable) {
+    content = null;
   } else if (groups.length === 0) {
     // the design's empty state (figma 30189-10621): illustration and title only
     content = <Empty illustration="BlockCoins" title={emptyTitle} />;
@@ -185,6 +203,12 @@ function BasicRewardsTab({
           </Stack>
         ) : null}
       </YStack>
+      {isLedgerUnavailable && onRetryLedger ? (
+        <EarnAccountMarketsError
+          onRetry={onRetryLedger}
+          testID="earn-rewards-retry"
+        />
+      ) : null}
       {content}
       {isLoadingMore ? (
         <Stack ai="center" py="$4">

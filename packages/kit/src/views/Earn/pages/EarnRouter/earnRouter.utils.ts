@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IStakeTransactionConfirmation } from '@onekeyhq/shared/types/staking';
@@ -14,8 +15,6 @@ import type {
   ISwapTokenBase,
 } from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
-
-import { normalizeStakeTokenAddress } from '../../../Staking/utils/utils';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -276,8 +275,78 @@ function parsePickedPayTokenKey(key: string) {
   return { address, networkId, accountId };
 }
 
+export function normalizeEarnPayTokenAddress({
+  networkId,
+  address,
+  isNative,
+}: {
+  networkId: string;
+  address?: string;
+  isNative?: boolean;
+}) {
+  return isNative
+    ? ''
+    : (normalizeTokenContractAddress({ networkId, contractAddress: address }) ??
+        '');
+}
+
+export function isPayWithTokenSelected({
+  token,
+  selectedToken,
+  acrossNetworks,
+}: {
+  token: IEarnPayWithToken;
+  selectedToken?: {
+    address: string;
+    isNative: boolean;
+    networkId?: string;
+    payWithAccountId?: string;
+  };
+  acrossNetworks?: boolean;
+}) {
+  if (
+    !selectedToken ||
+    (acrossNetworks &&
+      selectedToken.networkId &&
+      token.networkId !== selectedToken.networkId) ||
+    (selectedToken.payWithAccountId &&
+      token.payWithAccountId !== selectedToken.payWithAccountId) ||
+    Boolean(token.isNative) !== selectedToken.isNative
+  ) {
+    return false;
+  }
+  return (
+    normalizeEarnPayTokenAddress({
+      networkId: token.networkId,
+      address: token.contractAddress,
+      isNative: token.isNative,
+    }) ===
+    normalizeEarnPayTokenAddress({
+      networkId: token.networkId,
+      address: selectedToken.address,
+      isNative: selectedToken.isNative,
+    })
+  );
+}
+
+export function getPayTokenAddressesForNetwork(
+  tokens: IEarnPayWithToken[],
+  networkId: string,
+) {
+  return tokens
+    .filter((token) => token.networkId === networkId && !token.isNative)
+    .map((token) =>
+      normalizeEarnPayTokenAddress({
+        networkId,
+        address: token.contractAddress,
+      }),
+    )
+    .filter(Boolean);
+}
+
 export const getPayTokenAddress = (item: IEarnRouterPayToken) =>
-  normalizeStakeTokenAddress({
+  normalizeEarnPayTokenAddress({
+    networkId: item.networkId,
     address: item.token.address,
     isNative: item.token.isNative,
   });
@@ -314,7 +383,8 @@ export function toPickedPayToken({
   // The wallet's account on the pick's network, where known
   accountId?: string;
 }): IEarnRouterPayToken {
-  const address = normalizeStakeTokenAddress({
+  const address = normalizeEarnPayTokenAddress({
+    networkId: token.networkId,
     address: token.contractAddress,
     isNative: token.isNative,
   });
@@ -355,7 +425,10 @@ export function toPickedPayToken({
     isDepositToken:
       (!depositNetworkId || token.networkId === depositNetworkId) &&
       (depositToken
-        ? normalizeStakeTokenAddress(depositToken) === address
+        ? normalizeEarnPayTokenAddress({
+            ...depositToken,
+            networkId: depositNetworkId ?? token.networkId,
+          }) === address
         : token.symbol.toLowerCase() === depositSymbol.toLowerCase()),
   };
 }
@@ -434,7 +507,8 @@ export function findPayToken(
 }
 
 const getSwapTokenAddress = (token: ISwapToken) =>
-  normalizeStakeTokenAddress({
+  normalizeEarnPayTokenAddress({
+    networkId: token.networkId,
     address: token.contractAddress,
     isNative: token.isNative,
   });
@@ -450,14 +524,22 @@ const getSwapTokenValue = (token: ISwapToken) => {
 // A search the way it reads: the typed letters in the symbol or the name, or
 // the whole contract address
 export function matchesPayTokenKeyword(token: ISwapToken, keyword: string) {
-  const typed = keyword.trim().toLowerCase();
+  const search = keyword.trim();
+  const typed = search.toLowerCase();
   if (!typed) {
     return true;
   }
   return (
     token.symbol.toLowerCase().includes(typed) ||
     (token.name ?? '').toLowerCase().includes(typed) ||
-    token.contractAddress.toLowerCase() === typed
+    normalizeEarnPayTokenAddress({
+      networkId: token.networkId,
+      address: token.contractAddress,
+    }) ===
+      normalizeEarnPayTokenAddress({
+        networkId: token.networkId,
+        address: search,
+      })
   );
 }
 
@@ -542,12 +624,17 @@ export function resolvePayMode({
     return 'direct';
   }
   if (takesOtherTokens) {
-    const payAddress = normalizeStakeTokenAddress({
+    const payAddress = normalizeEarnPayTokenAddress({
+      networkId: payToken.networkId,
       address: payToken.token.address,
       isNative: payToken.token.isNative,
     });
     const isTaken = (zapInputs ?? []).some(
-      (input) => normalizeStakeTokenAddress(input) === payAddress,
+      (input) =>
+        normalizeEarnPayTokenAddress({
+          ...input,
+          networkId: depositNetworkId ?? payToken.networkId,
+        }) === payAddress,
     );
     if (isTaken) {
       return 'zap';

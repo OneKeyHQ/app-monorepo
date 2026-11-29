@@ -3,13 +3,16 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import {
   EARN_GUIDE_VAULT,
+  deriveGuideDisplayState,
   deriveGuideState,
   findGuideGas,
+  getDesktopGuideScope,
   getGuideScope,
   getPreviewGuideState,
   hasGuideGas,
   isGuideVaultOffer,
   nextPreviewStep,
+  shouldResetCompletedGuide,
   shouldShowGuide,
 } from './earnGuide.utils';
 
@@ -19,6 +22,88 @@ import type {
 } from './earnDesktopHome.utils';
 
 const BASE = 'evm--8453';
+
+describe('desktop external account scope', () => {
+  const accountId = 'external--eth--injected--example';
+  const address = '0x1111111111111111111111111111111111111111';
+  it('binds external progress to the resolved Base address', () => {
+    const first = getDesktopGuideScope({
+      accountId,
+      baseAccountId: accountId,
+      baseAddress: address,
+    });
+    const second = getDesktopGuideScope({
+      accountId,
+      baseAccountId: accountId,
+      baseAddress: '0x2222222222222222222222222222222222222222',
+    });
+    expect(first.isPending).toBe(false);
+    expect(first.scope).not.toBe(second.scope);
+    expect(first.scope).not.toBe(accountId);
+  });
+  it('does not use legacy external state before a matching valid Base address resolves', () => {
+    for (const params of [
+      {},
+      { baseAccountId: accountId, baseAddress: '0x1234' },
+      { baseAccountId: 'other', baseAddress: address },
+      { baseAccountId: accountId, baseAddress: address, accountLoading: true },
+    ]) {
+      const result = getDesktopGuideScope({ accountId, ...params });
+      expect(result.isPending).toBe(true);
+      expect(result.scope).not.toBe(accountId);
+    }
+  });
+  it('retains old scopes for indexed and other accounts', () => {
+    expect(
+      getDesktopGuideScope({ accountId, indexedAccountId: 'indexed' }),
+    ).toEqual({ scope: 'indexed', isPending: false });
+    expect(getDesktopGuideScope({ accountId: 'imported--x' })).toEqual({
+      scope: 'imported--x',
+      isPending: false,
+    });
+  });
+});
+
+describe('completed guide restart', () => {
+  const params = {
+    isDesktop: true,
+    isPreview: false,
+    isLoading: false,
+    hasWallet: true,
+    hasPositions: false,
+    saved: { completed: true, depositedAt: 1, flowVersion: 2 as const },
+  };
+
+  it('does not reset desktop version 2 for pending or failed portfolio reads', () => {
+    expect(shouldResetCompletedGuide(params)).toBe(false);
+    expect(shouldResetCompletedGuide({ ...params, isLoading: true })).toBe(
+      false,
+    );
+  });
+
+  it('preserves legacy and non-desktop reset behavior', () => {
+    expect(
+      shouldResetCompletedGuide({ ...params, saved: { completed: true } }),
+    ).toBe(true);
+    expect(shouldResetCompletedGuide({ ...params, isDesktop: false })).toBe(
+      true,
+    );
+    expect(
+      shouldResetCompletedGuide({
+        ...params,
+        isDesktop: false,
+        hasPositions: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldResetCompletedGuide({
+        ...params,
+        saved: { completed: true },
+        isPreview: true,
+      }),
+    ).toBe(false);
+  });
+});
 
 const token = (
   symbol: string,
@@ -69,6 +154,33 @@ const protocolOffer = (
 });
 
 describe('guide steps', () => {
+  it.each([
+    [1, 1, [false, false, false]],
+    [2, 2, [true, false, false]],
+    [3, 2, [true, false, false]],
+    [4, 3, [true, true, false]],
+  ] as const)(
+    'maps internal step %s to display step %s',
+    (step, current, done) => {
+      expect(deriveGuideDisplayState(getPreviewGuideState(step))).toEqual({
+        current,
+        done,
+      });
+    },
+  );
+
+  it('maps completion without changing the stored four-step state', () => {
+    const state = deriveGuideState({
+      hasGas: false,
+      saved: { depositedAt: 1, completed: true },
+    });
+    expect(state.done).toEqual([true, true, true, true]);
+    expect(deriveGuideDisplayState(state)).toEqual({
+      done: [true, true, true],
+      current: 3,
+    });
+  });
+
   it('starts at step 1 without ETH on Base', () => {
     expect(deriveGuideState({ hasGas: false, saved: {} })).toEqual({
       done: [false, false, false, false],
@@ -170,6 +282,18 @@ describe('when the guide card shows', () => {
     expect(shouldShowGuide({ ...base, saved: { completed: true } })).toBe(true);
   });
 
+  it('keeps a completed desktop floating guide hidden while positions are pending or unavailable', () => {
+    const saved = { completed: true, depositedAt: 1, flowVersion: 2 as const };
+    expect(shouldShowGuide({ ...base, saved, isDesktop: true })).toBe(false);
+    expect(
+      shouldShowGuide({ ...base, saved, isLoading: true, isDesktop: true }),
+    ).toBe(false);
+    expect(shouldShowGuide({ ...base, saved, isDesktop: false })).toBe(true);
+    expect(
+      shouldShowGuide({ ...base, saved, isDesktop: true, previewStep: 1 }),
+    ).toBe(true);
+  });
+
   it('is gone once finished with a position', () => {
     expect(
       shouldShowGuide({
@@ -190,6 +314,36 @@ describe('when the guide card shows', () => {
         previewStep: 2,
       }),
     ).toBe(true);
+  });
+
+  it('hides a skipped guide without marking its progress complete', () => {
+    const saved = { vaultKey: 'v', skipped: true };
+    expect(shouldShowGuide({ ...base, saved, isDesktop: true })).toBe(false);
+    expect(deriveGuideState({ hasGas: true, saved })).toEqual({
+      done: [true, true, false, false],
+      current: 3,
+    });
+    expect(
+      shouldShowGuide({
+        ...base,
+        saved: { ...saved, skipped: false },
+        isDesktop: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('hides the skipped no-wallet guide, but leaves preview available', () => {
+    const saved = { skipped: true };
+    expect(
+      shouldShowGuide({ ...base, hasWallet: false, saved, isDesktop: true }),
+    ).toBe(false);
+    expect(
+      shouldShowGuide({ ...base, saved, previewStep: 1, isDesktop: true }),
+    ).toBe(true);
+  });
+
+  it('ignores a saved desktop skip on other platforms', () => {
+    expect(shouldShowGuide({ ...base, saved: { skipped: true } })).toBe(true);
   });
 });
 

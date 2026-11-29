@@ -19,6 +19,7 @@ import {
 import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import { EARN_EMPTIED_HOLD_MS } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type {
   IBorrowTransactionConfirmation,
@@ -56,7 +57,11 @@ export function BeforeAfter({
     return current ? <EarnText text={current} size="$bodyMdMedium" /> : null;
   }
   return (
-    <XStack ai="center" gap="$1.5" flexShrink={1}>
+    <XStack
+      ai="center"
+      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+      flexShrink={1}
+    >
       {current ? (
         <EarnText
           text={current}

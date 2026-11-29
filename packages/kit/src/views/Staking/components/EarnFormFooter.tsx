@@ -80,12 +80,14 @@ export function EarnFormFooter({
   confirmText,
   confirmButtonProps,
   keyboardStage,
+  extraContent,
 }: {
   isInModalContext: boolean;
   progress?: ReactNode;
   confirmText?: string;
   confirmButtonProps: IButtonProps;
   keyboardStage?: ReactNode;
+  extraContent?: ReactNode;
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   // Every form's button eases between its looks, the loading form's too:
@@ -99,6 +101,7 @@ export function EarnFormFooter({
   if (isInline) {
     return (
       <YStack bg="$bgApp">
+        {extraContent}
         <FooterPath progress={progress}>
           {(path) => (
             <Stack px={PATH_INSET} pb="$3">
@@ -123,6 +126,7 @@ export function EarnFormFooter({
     <Page.Footer>
       <EarnFooterFade>
         <YStack bg="$bgApp">
+          {extraContent}
           <FooterPath progress={progress}>
             {(path) => (
               <Stack px="$5" pt="$5">

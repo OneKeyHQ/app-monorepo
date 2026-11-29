@@ -5,11 +5,19 @@ import { StrictMode } from 'react';
 
 import EarnLoanRouter from '.';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import type { ILoanRouterToken } from './loanRouter.utils';
 
 const mockStart = jest.fn();
+const mockRunParams = jest.fn();
+const mockPayParams = jest.fn();
 const mockAcknowledgeSupply = jest.fn(async () => false);
 const mockSwap = jest.fn(async () => ({
   amount: '10',
@@ -19,8 +27,39 @@ const mockSwap = jest.fn(async () => ({
 const mockGetFunding = jest.fn<Promise<unknown>, [string]>();
 const mockRefreshPayTokens = jest.fn(async () => {});
 const mockRefreshFacts = jest.fn(async () => {});
+const mockOwnerVerify = jest.fn<Promise<boolean>, [() => boolean]>(
+  async (current) => current(),
+);
+let mockPageFocused = true;
+const mockPushModal = jest.fn<
+  void,
+  [
+    unknown,
+    { params: { onSelect: (pick: { kind: 'token'; symbol: string }) => void } },
+  ]
+>();
+const mockLoanNavigation = {
+  pushModal: mockPushModal,
+  setOptions: jest.fn(),
+  setParams: jest.fn(),
+  addListener: jest.fn(() => () => undefined),
+  isFocused: () => mockPageFocused,
+};
 let mockFactsRevision = 1;
 let mockAccountId = 'account';
+let mockIsDesktop = false;
+let mockExternalOwnerToken: string | undefined;
+let mockExternalRevision = '0|0';
+let mockSelectorStorageReady = true;
+let mockMarketsLoaded = true;
+let mockFactsLoaded = true;
+let mockFactsCurrent = true;
+let mockIdentityRevision = 0;
+let mockAddressMatches = true;
+let mockHasFacts = true;
+let mockDraftOwner:
+  | { accountId?: string; indexedAccountId?: string; ownerToken?: string }
+  | undefined;
 const mockPayWith = {
   isLoaded: true,
   isSwapping: false,
@@ -28,14 +67,25 @@ const mockPayWith = {
   payToken: { amount: '100', token: { symbol: 'DAI', decimals: 18 } },
   payTokenFor: () => ({ networkId: 'evm--1', token: { symbol: 'ETH' } }),
   openPicker: jest.fn(),
+  setPickedKey: jest.fn(),
   swap: mockSwap,
   canSwap: true,
+  payMax: '100',
+  isPayBalanceCurrent: jest.fn(() => true),
   estimatedSupply: '10',
   hasFundedSwap: false,
+  fundingKey: '',
+  fundedReceipt: undefined as { scope: string; txId: string } | undefined,
   wrappedFundingToken: undefined as ILoanRouterToken | undefined,
   keepWrappedPick: jest.fn(),
   refresh: mockRefreshPayTokens,
 };
+const mockFundingSnapshot = jest.fn((scope: string) => {
+  const receipt = mockPayWith.fundedReceipt;
+  return receipt?.scope === scope
+    ? { status: 'funded', txId: receipt.txId }
+    : undefined;
+});
 const mockMetrics = jest.fn((_params: unknown) => ({
   maxLtv: 0.7,
   maxBorrow: 100,
@@ -86,6 +136,7 @@ const mockRoute = {
 };
 let mockFacts = {
   networkAccountId: 'account',
+  accountAddress: '0xowner',
   hasAccount: true,
   collateralPrice: 100,
   borrowPrice: 1,
@@ -107,6 +158,18 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('@react-navigation/core', () => ({
+  ...jest.requireActual<typeof import('@react-navigation/core')>(
+    '@react-navigation/core',
+  ),
+  useIsFocused: () => mockPageFocused,
+}));
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual<typeof import('@react-navigation/native')>(
+    '@react-navigation/native',
+  ),
+  useNavigation: () => mockLoanNavigation,
+}));
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const View = ({
@@ -116,7 +179,12 @@ jest.mock('@onekeyhq/components', () => {
     children?: React.ReactNode;
     testID?: string;
   }) => React.createElement('div', { 'data-testid': testID }, children);
-  const Page = Object.assign(View, { Header: () => null, Body: View });
+  const Page = Object.assign(View, {
+    Header: () => null,
+    Body: View,
+    Footer: View,
+    FooterActions: () => null,
+  });
   const Button = ({
     children,
     onPress,
@@ -142,7 +210,10 @@ jest.mock('@onekeyhq/components', () => {
     IconButton: () => null,
     ScrollView: View,
     SizableText: View,
-    Skeleton: { BodyMd: () => null, HeadingXl: () => null },
+    Skeleton: Object.assign(() => null, {
+      BodyMd: () => null,
+      HeadingXl: () => null,
+    }),
     Stack: View,
     XStack: View,
     YStack: View,
@@ -173,11 +244,7 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({
-    pushModal: jest.fn(),
-    setOptions: jest.fn(),
-    setParams: jest.fn(),
-  }),
+  default: () => mockLoanNavigation,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
   useAppRoute: () => ({
@@ -187,6 +254,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
       networkId: 'evm--1',
       collateralAmount: '7',
       borrowAmount: '2',
+      draftOwner: mockDraftOwner,
     },
   }),
 }));
@@ -195,6 +263,9 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
   useEarnAtom: () => [{ availableAssetsByType: {} }],
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useAccountSelectorStorageInitDoneAtom: () => [mockSelectorStorageReady],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { earn: 'earn' },
@@ -250,12 +321,14 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     disabled,
     onChange,
     balanceProps,
+    tokenSelectorTriggerProps,
   }: {
     inputProps: { testID: string };
     value?: string;
     disabled?: boolean;
     onChange: (value: string) => void;
-    balanceProps?: { onPress?: () => void };
+    balanceProps?: { onPress?: () => void; value?: string };
+    tokenSelectorTriggerProps?: { onPress?: () => void; testID?: string };
   }) => (
     <>
       <input
@@ -264,6 +337,17 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
       />
+      <span data-testid={`${inputProps.testID}-balance`}>
+        {balanceProps?.value}
+      </span>
+      {tokenSelectorTriggerProps?.testID ? (
+        <button
+          type="button"
+          aria-label="Select payment token"
+          data-testid={tokenSelectorTriggerProps.testID}
+          onClick={tokenSelectorTriggerProps.onPress}
+        />
+      ) : null}
       <button
         type="button"
         aria-label="Max"
@@ -291,10 +375,14 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
     swapSupplyAndBorrow: 'Swap Supply Borrow',
     loanBridgeSupplyAndBorrow: 'Bridge Supply Borrow',
     loanSupplied: () => 'Supplied',
+    loanDone: () => 'Done',
     loanLtv: 'LTV',
     loanCurrentLtv: 'Current LTV',
     loanPosition: 'Position',
     loanPoolInfo: 'Pool',
+    loanNetApyHeader: () => 'Net APY',
+    swapAnd: (action: string) => `Swap and ${action}`,
+    bridgeAnd: (action: string) => `Bridge and ${action}`,
     loanNoMarket: () => 'No market',
     youSupply: 'You supply',
   }),
@@ -310,8 +398,44 @@ jest.mock('../../components/desktopHome/EarnLoanAssetLogos', () => ({
   EarnLoanAssetLogos: () => null,
 }));
 jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
-  useEarnDesktopMarkets: () => ({ markets: [], isLoaded: true }),
+  useEarnDesktopMarkets: () => ({ markets: [], isLoaded: mockMarketsLoaded }),
   useEarnDesktopWalletHoldings: () => ({ networkGroups: [] }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/platformEnv')
+  >('@onekeyhq/shared/src/platformEnv');
+  return {
+    __esModule: true,
+    default: {
+      ...actual.default,
+      get isDesktop() {
+        return mockIsDesktop;
+      },
+    },
+  };
+});
+jest.mock('../../hooks/useVerifiedExternalWalletOwner', () => ({
+  useVerifiedExternalWalletOwner: () => {
+    const token = mockExternalOwnerToken;
+    const revision = mockExternalRevision;
+    const isCurrent = () =>
+      Boolean(
+        token &&
+        token === mockExternalOwnerToken &&
+        revision === mockExternalRevision,
+      );
+    return {
+      ownerToken: token,
+      sharedRevision: revision,
+      validationRevision: revision,
+      isReady: Boolean(token),
+      isCurrent,
+      verifyCurrent: () => mockOwnerVerify(isCurrent),
+      subscribe: () => () => undefined,
+      retry: async () => false,
+    };
+  },
 }));
 jest.mock('../../earnWindowReturn', () => ({
   leaveEarnWindowFor: jest.fn(),
@@ -323,6 +447,12 @@ jest.mock('../EarnRouter/EarnDepositDone', () => ({
   EarnDoneHeader: () => null,
   formatDoneAmount: () => '10 ETH',
 }));
+jest.mock('../EarnRouter/earnFundingRegistry', () => ({
+  ...jest.requireActual<typeof import('../EarnRouter/earnFundingRegistry')>(
+    '../EarnRouter/earnFundingRegistry',
+  ),
+  getEarnFunding: (scope: string) => mockFundingSnapshot(scope),
+}));
 jest.mock('./LoanLegends', () => ({
   LoanHealthLegend: () => null,
   LoanLegendLabel: () => null,
@@ -332,7 +462,15 @@ jest.mock('./LoanLtvBar', () => ({ LoanLtvBar: () => null }));
 jest.mock('./LoanRouterParts', () => ({
   LoanMarketLinks: () => null,
   LoanPairTitle: () => null,
-  LoanPickBar: () => null,
+  LoanPickBar: ({
+    supply,
+  }: {
+    supply: { testID: string; pick: { symbol?: string }; onPress: () => void };
+  }) => (
+    <button type="button" data-testid={supply.testID} onClick={supply.onPress}>
+      {supply.pick.symbol}
+    </button>
+  ),
   LoanPickNetwork: () => null,
   LoanRouteList: () => null,
   formatLoanFiat: () => '',
@@ -352,20 +490,41 @@ jest.mock('./loanToneColors', () => ({
 jest.mock('./useLoanModalHeight', () => ({
   useLoanModalHeight: () => undefined,
 }));
-jest.mock('./useLoanRouterRun', () => ({ useLoanRouterRun: () => mockRun }));
+jest.mock('./useLoanRouterRun', () => ({
+  useLoanRouterRun: (params: unknown) => {
+    mockRunParams(params);
+    return mockRun;
+  },
+}));
 jest.mock('./useLoanRouterFacts', () => ({
   useLoanRouterAccount: () => ({ accountId: mockAccountId }),
-  useLoanRouterFacts: () => ({
-    byRoute: new Map([['route', mockFacts]]),
-    isLoaded: true,
-    hasFailedRoutes: false,
-    factsRevision: mockFactsRevision,
-    nextFactsRevision: () => mockFactsRevision + 1,
-    refresh: mockRefreshFacts,
-  }),
+  useLoanRouterFacts: () => {
+    const revision = mockIdentityRevision;
+    return {
+      byRoute: new Map(mockHasFacts ? [['route', mockFacts]] : []),
+      trackingByRoute: new Map([['route', mockFacts]]),
+      isLoaded: mockFactsLoaded,
+      hasFailedRoutes: false,
+      factsRevision: mockFactsRevision,
+      nextFactsRevision: () => mockFactsRevision + 1,
+      isFactsCurrent: () =>
+        mockFactsCurrent && revision === mockIdentityRevision,
+      refresh: mockRefreshFacts,
+    };
+  },
+}));
+jest.mock('@onekeyhq/kit/src/views/Earn/tasks/taskAccount', () => ({
+  isTaskAccountCurrent: async () => mockAddressMatches,
+  isTaskAccountAddress: (
+    { accountAddress }: { accountAddress: string },
+    address: string,
+  ) => accountAddress.toLowerCase() === address.toLowerCase(),
 }));
 jest.mock('./useLoanPayWith', () => ({
-  useLoanPayWith: () => mockPayWith,
+  useLoanPayWith: (params: unknown) => {
+    mockPayParams(params);
+    return mockPayWith;
+  },
 }));
 jest.mock('./loanRouter.utils', () => ({
   ...jest.requireActual<typeof import('./loanRouter.utils')>(
@@ -382,27 +541,634 @@ jest.mock('./loanRouter.utils', () => ({
 
 beforeEach(() => {
   mockStart.mockClear();
+  mockRunParams.mockClear();
+  mockPayParams.mockClear();
   mockMetrics.mockClear();
   mockAcknowledgeSupply.mockClear();
   mockRun.phase = 'idle';
   mockRun.fundedSupplyAmount = '10';
   mockRun.isRunning = false;
   mockPayWith.isSwapping = false;
+  mockPayWith.isPayBalanceCurrent.mockReset().mockReturnValue(true);
   mockPayWith.wrappedFundingToken = undefined;
+  mockPayWith.fundingKey = '';
+  mockPayWith.fundedReceipt = undefined;
   mockRefreshPayTokens.mockClear();
   mockRefreshFacts.mockClear();
+  mockPushModal.mockClear();
+  mockFundingSnapshot.mockClear();
   mockPayWith.keepWrappedPick.mockClear();
-  mockSwap.mockClear();
+  mockSwap.mockReset();
+  mockSwap.mockImplementation(async () => {
+    const receipt = { scope: 'swap', txId: 'swap-tx' };
+    mockPayWith.fundingKey = receipt.scope;
+    mockPayWith.fundedReceipt = receipt;
+    return { amount: '10', balance: '10', receipt };
+  });
   mockGetFunding.mockReset();
   mockGetFunding.mockResolvedValue(null);
   mockFactsRevision = 1;
   mockAccountId = 'account';
+  mockOwnerVerify.mockReset().mockImplementation(async (current) => current());
+  mockIsDesktop = false;
+  mockExternalOwnerToken = undefined;
+  mockExternalRevision = '0|0';
+  mockSelectorStorageReady = true;
+  mockPageFocused = true;
+  mockMarketsLoaded = true;
+  mockFactsLoaded = true;
+  mockFactsCurrent = true;
+  mockIdentityRevision = 0;
+  mockAddressMatches = true;
+  mockHasFacts = true;
+  mockDraftOwner = undefined;
   mockFacts = {
     ...mockFacts,
     walletBalance: '100',
     wrappedWalletBalance: undefined,
     networkAccountId: 'account',
+    accountAddress: '0xowner',
   };
+});
+
+it('keeps loan amounts apart when one external account switches addresses', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockExternalOwnerToken = 'owner-a';
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  mockExternalOwnerToken = 'owner-b';
+  view.rerender(<EarnLoanRouter />);
+  expect(input.value).toBe('');
+  fireEvent.change(input, { target: { value: '3' } });
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnLoanRouter />);
+  expect(input.value).toBe('10');
+});
+
+it('ignores an asset selector callback captured before an external owner switch', async () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockExternalOwnerToken = 'owner-a';
+  render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  await waitFor(() => expect(mockPushModal).toHaveBeenCalledTimes(1));
+  const onSelect = mockPushModal.mock.calls[0]?.[1].params.onSelect;
+  mockExternalOwnerToken = 'owner-b';
+  mockExternalRevision = '1|0';
+  act(() => onSelect?.({ kind: 'token', symbol: 'BTC' }));
+  expect(input.value).toBe('10');
+  expect(screen.getByTestId('earn-loan-collateral-pick').textContent).toBe(
+    'ETH',
+  );
+});
+
+it('opens at most one asset selector while owner verification is pending', async () => {
+  mockIsDesktop = true;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockExternalOwnerToken = 'owner-a';
+  const pending = Promise.withResolvers<boolean>();
+  mockOwnerVerify.mockReturnValueOnce(pending.promise);
+  render(<EarnLoanRouter />);
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  expect(mockOwnerVerify).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockPushModal).toHaveBeenCalledTimes(1);
+});
+
+it('does not open an asset selector after the Loan page loses focus', async () => {
+  mockIsDesktop = true;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockExternalOwnerToken = 'owner-a';
+  const pending = Promise.withResolvers<boolean>();
+  mockOwnerVerify.mockReturnValueOnce(pending.promise);
+  render(<EarnLoanRouter />);
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  mockPageFocused = false;
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockPushModal).not.toHaveBeenCalled();
+});
+
+it('initializes a fresh external draft after the owner is verified', async () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = 'external--wc--loan-test--0';
+  const view = render(<EarnLoanRouter />);
+  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() =>
+    expect(
+      (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+        .value,
+    ).toBe('7'),
+  );
+});
+
+it('keeps a fresh route while selector storage hydrates before an external owner', async () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockSelectorStorageReady = false;
+  mockAccountId = '';
+  const view = render(<EarnLoanRouter />);
+  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  mockSelectorStorageReady = true;
+  mockAccountId = 'external--wc--loan-test--0';
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() =>
+    expect(
+      (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+        .value,
+    ).toBe('7'),
+  );
+});
+
+it('does not initialize the earlier draft if the external identity changes before verification', async () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = 'external--wc--loan-test--0';
+  const view = render(<EarnLoanRouter />);
+  mockExternalRevision = '1|0';
+  mockExternalOwnerToken = 'owner-b';
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() =>
+    expect(
+      (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+        .value,
+    ).toBe(''),
+  );
+});
+
+it('restores an external return draft only for its verified original owner', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockDraftOwner = { accountId: mockAccountId, ownerToken: 'owner-a' };
+  mockExternalOwnerToken = 'owner-a';
+  const view = render(<EarnLoanRouter />);
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('7');
+  mockExternalOwnerToken = 'owner-b';
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.getByTestId('earn-loan-draft-back')).toBeTruthy();
+  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnLoanRouter />);
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('7');
+});
+
+it('rejects an external return draft without an owner token', () => {
+  mockIsDesktop = true;
+  mockAccountId = 'external--wc--loan-test--0';
+  mockDraftOwner = { accountId: mockAccountId };
+  mockExternalOwnerToken = 'owner-a';
+  render(<EarnLoanRouter />);
+  expect(screen.getByTestId('earn-loan-draft-back')).toBeTruthy();
+  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+});
+
+it('keeps each wallet draft paired with the asset it was entered for', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  mockAccountId = 'B';
+  mockFacts = { ...mockFacts, networkAccountId: 'B' };
+  view.rerender(<EarnLoanRouter />);
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  const onSelect = mockPushModal.mock.calls.at(-1)?.[1].params.onSelect;
+  expect(onSelect).toBeDefined();
+  act(() => onSelect?.({ kind: 'token', symbol: 'BTC' }));
+  expect(screen.getByTestId('earn-loan-collateral-pick').textContent).toBe(
+    'BTC',
+  );
+  fireEvent.change(input, { target: { value: '3' } });
+  mockAccountId = 'account';
+  mockFacts = { ...mockFacts, networkAccountId: 'account' };
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.getByTestId('earn-loan-collateral-pick').textContent).toBe(
+    'ETH',
+  );
+  expect(input.value).toBe('10');
+});
+
+it('restores a returned draft only for its owner after the selector resolves', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = '';
+  mockDraftOwner = { accountId: 'account' };
+  const view = render(<EarnLoanRouter />);
+  const collateral = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  expect(collateral.value).toBe('');
+  mockAccountId = 'B';
+  mockFacts = { ...mockFacts, networkAccountId: 'B' };
+  view.rerender(<EarnLoanRouter />);
+  expect(collateral.value).toBe('');
+  mockAccountId = 'account';
+  mockFacts = { ...mockFacts, networkAccountId: 'account' };
+  view.rerender(<EarnLoanRouter />);
+  expect(collateral.value).toBe('7');
+  expect(
+    (screen.getByTestId('earn-loan-borrow-input') as HTMLInputElement).value,
+  ).toBe('2');
+});
+
+it('keeps a guest draft when the user connects a wallet from the form', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = '';
+  const view = render(<EarnLoanRouter />);
+  const collateral = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(collateral, { target: { value: '4' } });
+  fireEvent.click(screen.getByTestId('submit'));
+  mockAccountId = 'account';
+  mockFacts = { ...mockFacts, networkAccountId: 'account' };
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() => expect(collateral.value).toBe('4'));
+  expect(
+    (screen.getByTestId('earn-loan-borrow-input') as HTMLInputElement).value,
+  ).toBe('2');
+});
+
+it('does not migrate a guest draft after cancelling the account selector', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = '';
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '4' } });
+  fireEvent.click(screen.getByTestId('submit'));
+  mockPageFocused = false;
+  view.rerender(<EarnLoanRouter />);
+  mockPageFocused = true;
+  view.rerender(<EarnLoanRouter />);
+  mockAccountId = 'external--wc--loan-test--0';
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnLoanRouter />);
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('');
+});
+
+it('does not migrate a guest draft to a different external owner while verification is pending', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = '';
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '4' },
+  });
+  fireEvent.click(screen.getByTestId('submit'));
+  mockAccountId = 'external--wc--loan-test--0';
+  view.rerender(<EarnLoanRouter />);
+  mockExternalRevision = '1|0';
+  mockExternalOwnerToken = 'owner-b';
+  view.rerender(<EarnLoanRouter />);
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('');
+});
+
+it('does not submit against a market snapshot while its list is unavailable', () => {
+  const view = render(<EarnLoanRouter />);
+  const submit = screen.getByTestId('submit') as HTMLButtonElement;
+  expect(submit.disabled).toBe(false);
+  mockMarketsLoaded = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(submit);
+  expect(mockStart).not.toHaveBeenCalled();
+  mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.disabled).toBe(false);
+});
+
+it('rejects a press after facts are invalidated before React rerenders', () => {
+  render(<EarnLoanRouter />);
+  const submit = screen.getByTestId('submit') as HTMLButtonElement;
+  expect(submit.disabled).toBe(false);
+  mockFactsCurrent = false;
+  fireEvent.click(submit);
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('keeps the active transaction owner while account facts are revalidated', () => {
+  mockRun.isRunning = true;
+  const view = render(<EarnLoanRouter />);
+  mockFactsCurrent = false;
+  mockHasFacts = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockRunParams).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      networkAccountId: 'account',
+      expectedAccountAddress: '0xowner',
+    }),
+  );
+  expect(mockPayParams).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      networkAccountId: 'account',
+      expectedAccountAddress: '0xowner',
+      areFactsCurrent: false,
+    }),
+  );
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('hides an already completed receipt until its owner is verified again', () => {
+  const view = render(<EarnLoanRouter />);
+  const props = mockRunParams.mock.lastCall?.[0] as {
+    onDone: (done: unknown) => void;
+  };
+  act(() =>
+    props.onDone({
+      plan: {
+        route: mockRoute,
+        networkAccountId: 'account',
+        accountAddress: '0xowner',
+        collateralAmount: '10',
+        borrowAmount: '2',
+      },
+      supplied: true,
+    }),
+  );
+  expect(screen.getByTestId('earn-loan-done')).toBeTruthy();
+  mockFactsCurrent = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryByTestId('earn-loan-done')).toBeNull();
+  mockFactsCurrent = true;
+  mockFacts = { ...mockFacts, accountAddress: '0xother' };
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryByTestId('earn-loan-done')).toBeNull();
+  mockFacts = { ...mockFacts, accountAddress: '0xowner' };
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.getByTestId('earn-loan-done')).toBeTruthy();
+});
+
+it('does not start a swap if the displayed address is no longer current', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  mockAddressMatches = false;
+  render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '10' },
+  });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
+  expect(mockSwap).not.toHaveBeenCalled();
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('keeps a swap handoff scoped to its exact account and receipt', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  mockPayWith.fundingKey = 'scope-A';
+  mockFacts = { ...mockFacts, walletBalance: '0' };
+  let finish: (value: Awaited<ReturnType<typeof mockSwap>>) => void = () =>
+    undefined;
+  mockSwap.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockSwap).toHaveBeenCalledTimes(1));
+  mockMarketsLoaded = false;
+  view.rerender(<EarnLoanRouter />);
+  mockPayWith.fundedReceipt = { scope: 'scope-A', txId: 'tx-A' };
+  finish({
+    amount: '10',
+    balance: '10',
+    receipt: { scope: 'scope-A', txId: 'tx-A' },
+  });
+  await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: '5' } });
+  expect(input.value).toBe('5');
+  mockAccountId = 'B';
+  mockFacts = { ...mockFacts, networkAccountId: 'B', walletBalance: '0' };
+  mockPayWith.fundingKey = 'scope-B';
+  mockPayWith.fundedReceipt = undefined;
+  mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(input.value).toBe('');
+  expect(
+    screen.getByTestId('earn-loan-collateral-input-balance').textContent,
+  ).not.toBe('10');
+  expect(mockStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('submit'));
+  expect(mockStart).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: '3' } });
+  expect(input.value).toBe('3');
+  mockPayWith.openPicker.mockImplementationOnce(
+    (onPicked: (isNewToken: boolean) => void) => onPicked(true),
+  );
+  fireEvent.click(screen.getByTestId('earn-loan-pay-with-trigger'));
+  mockAccountId = 'account';
+  mockFacts = { ...mockFacts, networkAccountId: 'account' };
+  mockPayWith.fundingKey = 'scope-A';
+  mockPayWith.fundedReceipt = { scope: 'scope-A', txId: 'different' };
+  view.rerender(<EarnLoanRouter />);
+  expect(mockStart).not.toHaveBeenCalled();
+  expect(input.value).toBe('');
+  mockPayWith.fundedReceipt = { scope: 'scope-B', txId: 'tx-A' };
+  view.rerender(<EarnLoanRouter />);
+  expect(mockStart).not.toHaveBeenCalled();
+  expect(input.value).toBe('');
+  mockPayWith.fundedReceipt = { scope: 'scope-A', txId: 'tx-A' };
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() => expect(input.value).toBe('5'));
+  expect(mockStart).not.toHaveBeenCalled();
+  mockFundingSnapshot.mockReturnValueOnce(undefined);
+  fireEvent.click(screen.getByTestId('submit'));
+  expect(mockStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('submit'));
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  expect(mockStart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      collateralAmount: '5',
+      fundingSource: { scope: 'scope-A', txId: 'tx-A' },
+    }),
+    expect.any(Function),
+  );
+});
+
+it('continues a funded swap after the market list is verified again', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  let finish: (value: Awaited<ReturnType<typeof mockSwap>>) => void = () =>
+    undefined;
+  mockSwap.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '10' },
+  });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockSwap).toHaveBeenCalledTimes(1));
+  mockMarketsLoaded = false;
+  view.rerender(<EarnLoanRouter />);
+  mockPayWith.fundingKey = 'swap';
+  mockPayWith.fundedReceipt = { scope: 'swap', txId: 'swap-tx' };
+  finish({
+    amount: '10',
+    balance: '10',
+    receipt: { scope: 'swap', txId: 'swap-tx' },
+  });
+  await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
+  expect(mockStart).not.toHaveBeenCalled();
+  mockFactsLoaded = false;
+  mockHasFacts = false;
+  mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockStart).not.toHaveBeenCalled();
+  mockFactsLoaded = true;
+  mockHasFacts = true;
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() =>
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ collateralAmount: '10' }),
+      expect.any(Function),
+    ),
+  );
+});
+
+it('retains a landed swap but requires a new press after the account version changes', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof mockSwap>>>();
+  mockSwap.mockReturnValueOnce(pending.promise);
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '10' },
+  });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockSwap).toHaveBeenCalledTimes(1));
+  mockMarketsLoaded = false;
+  view.rerender(<EarnLoanRouter />);
+  mockPayWith.fundingKey = 'swap';
+  mockPayWith.fundedReceipt = { scope: 'swap', txId: 'swap-tx' };
+  await act(async () => {
+    pending.resolve({
+      amount: '10',
+      balance: '10',
+      receipt: { scope: 'swap', txId: 'swap-tx' },
+    });
+    await pending.promise;
+  });
+  expect(mockStart).not.toHaveBeenCalled();
+  mockIdentityRevision += 2;
+  mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('submit'));
+  expect(mockStart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      fundingSource: { scope: 'swap', txId: 'swap-tx' },
+    }),
+    expect.any(Function),
+  );
+});
+
+it('requires a new press if the user edits a funded handoff while markets reload', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  let finish: (value: Awaited<ReturnType<typeof mockSwap>>) => void = () =>
+    undefined;
+  mockSwap.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockSwap).toHaveBeenCalledTimes(1));
+  mockMarketsLoaded = false;
+  mockPayWith.fundingKey = 'swap';
+  mockPayWith.fundedReceipt = { scope: 'swap', txId: 'swap-tx' };
+  view.rerender(<EarnLoanRouter />);
+  finish({
+    amount: '10',
+    balance: '10',
+    receipt: { scope: 'swap', txId: 'swap-tx' },
+  });
+  await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: '5' } });
+  mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('submit'));
+  expect(mockStart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      collateralAmount: '5',
+      fundingSource: { scope: 'swap', txId: 'swap-tx' },
+    }),
+    expect.any(Function),
+  );
+});
+
+it('keeps the submitted amount visible while the source is consumed and borrowing runs', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('submit'));
+  await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+  mockRun.phase = 'borrowing';
+  mockRun.isRunning = true;
+  mockPayWith.fundedReceipt = undefined;
+  view.rerender(<EarnLoanRouter />);
+  expect(input.value).toBe('10');
+  expect(input.disabled).toBe(true);
+  expect(mockStart).toHaveBeenCalledTimes(1);
 });
 
 it('waits for refreshed market facts after completing retained supply', async () => {
@@ -510,6 +1276,7 @@ it('refreshes the exact WETH balance before opening Max and supply again', async
         collateralAmount: '3.5',
         supplyToken: expect.objectContaining({ address: wethAddress }),
       }),
+      expect.any(Function),
     ),
   );
 
@@ -535,6 +1302,7 @@ it('returns to the selected swap path after completing a supplied handoff', asyn
   fireEvent.click(screen.getByTestId('submit'));
   await waitFor(() => expect(mockSwap).toHaveBeenCalledTimes(1));
   mockRun.fundedSupplyAmount = '10';
+  mockPayWith.fundedReceipt = undefined;
   view.rerender(<EarnLoanRouter />);
   mockAcknowledgeSupply.mockImplementationOnce(async () => {
     mockRun.fundedSupplyAmount = undefined;
@@ -581,6 +1349,7 @@ it('retains an unconsumed swap handoff when a different supply is completed', as
   expect(mockSwap).toHaveBeenCalledTimes(1);
   expect(mockStart).toHaveBeenCalledWith(
     expect.objectContaining({ collateralAmount: '5' }),
+    expect.any(Function),
   );
 });
 
@@ -708,6 +1477,7 @@ it('previews and submits a retained supply continuation as borrow only', () => {
   fireEvent.click(screen.getByTestId('submit'));
   expect(mockStart).toHaveBeenCalledWith(
     expect.objectContaining({ collateralAmount: '0', borrowAmount: '2' }),
+    expect.any(Function),
   );
   fireEvent.click(screen.getByTestId('loan-acknowledge-supply'));
   expect(mockAcknowledgeSupply).toHaveBeenCalledTimes(1);

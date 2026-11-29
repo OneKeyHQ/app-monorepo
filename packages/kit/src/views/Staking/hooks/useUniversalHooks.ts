@@ -22,6 +22,7 @@ import {
   isTaskEncodedTxOwner,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { type IModalSendParamList } from '@onekeyhq/shared/src/routes';
@@ -604,6 +605,7 @@ export function useUniversalStake({
       taskMode,
       taskAccountAddress,
       isSendCurrent,
+      isReviewPrecisionCurrent,
       resumeTaskState,
       directDepositTask,
       prepareWrappedDeposit,
@@ -651,6 +653,7 @@ export function useUniversalStake({
       taskMode?: 'deposit';
       taskAccountAddress?: string;
       isSendCurrent?: () => boolean;
+      isReviewPrecisionCurrent?: () => boolean;
       resumeTaskState?: IDepositTaskState;
       directDepositTask?: IDirectDepositTaskConfig;
       prepareWrappedDeposit?: IDirectDepositTaskConfig['prepareDeposit'];
@@ -1769,8 +1772,16 @@ export function useUniversalStake({
               confirmationLifetime.close();
               callbacks.onCancel();
             },
+            onBeforePreActions: () => {
+              if (!(isReviewPrecisionCurrent?.() ?? true))
+                throw new SafePreActionsGuardError(
+                  'Stake amount precision changed',
+                );
+            },
             onBeforeSend: () =>
               confirmationLifetime.beforeSend(async () => {
+                if (!(isReviewPrecisionCurrent?.() ?? true))
+                  throw new OneKeyLocalError('Stake amount precision changed');
                 if (confirmationLifetime.isClosed() || !isSendOwnerCurrent())
                   throw new OneKeyLocalError(
                     'Task account changed before stake',
@@ -1786,6 +1797,8 @@ export function useUniversalStake({
                   throw new OneKeyLocalError(
                     'Task account changed before stake',
                   );
+                if (!(isReviewPrecisionCurrent?.() ?? true))
+                  throw new OneKeyLocalError('Stake amount precision changed');
                 if (confirmationLifetime.isClosed() || !isSendOwnerCurrent())
                   throw new OneKeyLocalError(
                     'Task account changed before stake',

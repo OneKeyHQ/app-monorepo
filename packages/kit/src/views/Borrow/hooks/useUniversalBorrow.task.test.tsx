@@ -203,6 +203,53 @@ describe.each([
     expect(mockNavigation).not.toHaveBeenCalled();
   });
 
+  it('does not build if the captured external owner expires during the risk gate', async () => {
+    const gate = deferred();
+    mockRiskAccepted.mockImplementationOnce(async () => {
+      await gate.promise;
+      return true;
+    });
+    let current = true;
+    const { result } = renderHook(() => useHook(owner));
+    const pending = result.current({
+      ...input,
+      isActionCurrent: () => current,
+      verifyActionCurrent: async () => current,
+    });
+    current = false;
+    gate.resolve();
+    await expect(pending).resolves.toBe(false);
+    expect(build).not.toHaveBeenCalled();
+    expect(mockNavigation).not.toHaveBeenCalled();
+  });
+
+  it('blocks signing after owner expiry but records a late accepted broadcast for the original order', async () => {
+    let current = true;
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useHook(owner));
+    await expect(
+      result.current({
+        ...input,
+        isActionCurrent: () => current,
+        verifyActionCurrent: async () => current,
+        onSuccess,
+      }),
+    ).resolves.toBe(true);
+    const confirmation = mockNavigation.mock.calls[0][0];
+    current = false;
+    await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+    await confirmation.onLateBroadcastAccepted?.({
+      uuid: 'request-1',
+      ...owner,
+      txid: 'late-owner-tx',
+    });
+    expect(mockAddOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'order-1', txId: 'late-owner-tx' }),
+      { remoteSync: 'once', preserveExistingTx: true },
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
   it('does not open confirmation after unmount during the build', async () => {
     const gate = deferred();
     build.mockImplementationOnce(async () => {

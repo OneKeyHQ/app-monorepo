@@ -4,6 +4,7 @@ import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type {
   IEarnFundingReceipt,
   IEarnFundingState,
@@ -27,6 +28,11 @@ import { readLoanRoutePosition } from './useLoanRouterFacts';
 import { useLoanRouterRun } from './useLoanRouterRun';
 
 import type { ILoanRoute } from './loanRouter.utils';
+
+const mockAccountCurrent = jest.fn(
+  async ({ accountAddress }: { accountAddress: string }) =>
+    accountAddress === '0xowner',
+);
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -65,7 +71,8 @@ jest.mock('@onekeyhq/kit/src/views/Earn/tasks/taskAccount', () => ({
     '../../tasks/taskAccount',
   ),
   getTaskAccountAddress: async () => '0xowner',
-  isTaskAccountCurrent: async () => true,
+  isTaskAccountCurrent: (identity: { accountAddress: string }) =>
+    mockAccountCurrent(identity),
 }));
 jest.mock('../../../Staking/components/EarnRiskWarningDialog', () => ({
   useEarnRiskWarningGate: () => async () => true,
@@ -186,6 +193,9 @@ function setSubmitted(
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockAccountCurrent.mockImplementation(
+    async ({ accountAddress }) => accountAddress === '0xowner',
+  );
   store.clear();
   jest.mocked(getEarnFunding).mockImplementation((key) => store.get(key));
   jest
@@ -266,6 +276,463 @@ beforeEach(() => {
   jest
     .mocked(waitForTxFinalStatus)
     .mockResolvedValue(EOnChainHistoryTxStatus.Success);
+});
+
+it('rejects a plan whose displayed position belongs to a different address', async () => {
+  const fetchAllowance = jest.spyOn(
+    backgroundApiProxy.serviceStaking,
+    'fetchTokenAllowance',
+  );
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  await act(async () =>
+    result.current.start({
+      ...plan,
+      accountAddress: '0xprevious-owner',
+      collateralAmount: '10',
+      borrowAmount: '4',
+    }),
+  );
+  expect(refreshEarnFunding).not.toHaveBeenCalled();
+  expect(fetchAllowance).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('blocks a stale approval after its reservation is claimed and releases it safely', async () => {
+  let sendCurrent = true;
+  const pendingClaim = Promise.withResolvers<void>();
+  const claimed = jest.fn(() => pendingClaim.promise);
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown: claimed,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => sendCurrent,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  await pending.onBeforePreActions?.();
+  const beforeSend = pending.onBeforeSend?.({
+    unsignedTxs: [
+      {
+        uuid: 'approval-uuid',
+        accountId: 'account',
+        networkId,
+      } as IUnsignedTxPro,
+    ],
+  });
+  await waitFor(() => expect(claimed).toHaveBeenCalledTimes(1));
+  sendCurrent = false;
+  pendingClaim.resolve();
+  await expect(beforeSend).rejects.toThrow();
+  await act(async () => {
+    pending.onSafePreSendFail?.(new Error('stale plan'));
+    await running;
+  });
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('releases a loan reservation if the initial pre-action guard rejects', async () => {
+  let sendCurrent = true;
+  const markUnknown = jest.fn(async () => {});
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => sendCurrent,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  sendCurrent = false;
+  await expect(pending.onBeforePreActions?.()).rejects.toThrow();
+  await act(async () => {
+    pending.onConfirmationFail?.(new Error('stale plan'));
+    await running;
+  });
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(markUnknown).not.toHaveBeenCalled();
+});
+
+it('does not allow pre-actions after cancellation during account verification', async () => {
+  const markUnknown = jest.fn(async () => {});
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => true,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  const read = Promise.withResolvers<boolean>();
+  mockAccountCurrent.mockReturnValueOnce(read.promise);
+  const beforePreActions = pending.onBeforePreActions?.();
+  pending.onCancel?.();
+  read.resolve(true);
+  await expect(beforePreActions).rejects.toThrow();
+  await act(async () => {
+    await running;
+  });
+  expect(markUnknown).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('rejects overlapping loan pre-action guards and retains an uncertain claim', async () => {
+  const markUnknown = jest.fn(async () => {});
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => true,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  const read = Promise.withResolvers<boolean>();
+  mockAccountCurrent.mockReturnValueOnce(read.promise);
+  const first = pending.onBeforePreActions?.();
+  await expect(pending.onBeforePreActions?.()).rejects.toThrow();
+  read.resolve(true);
+  await expect(first).rejects.toThrow();
+  await act(async () => {
+    pending.onConfirmationFail?.(new Error('duplicate'));
+    await running;
+  });
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  expect(release).not.toHaveBeenCalled();
+});
+
+it('does not start a second claim after failure during account verification', async () => {
+  const markUnknown = jest.fn(async () => {});
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => true,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  const read = Promise.withResolvers<boolean>();
+  mockAccountCurrent.mockReturnValueOnce(read.promise);
+  const beforeSend = pending.onBeforeSend?.({
+    unsignedTxs: [
+      {
+        uuid: 'approval-uuid',
+        accountId: 'account',
+        networkId,
+      } as IUnsignedTxPro,
+    ],
+  });
+  pending.onConfirmationFail?.(new Error('unknown'));
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  read.resolve(true);
+  await expect(beforeSend).rejects.toThrow();
+  await act(async () => {
+    await running;
+  });
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  expect(release).not.toHaveBeenCalled();
+});
+
+it('retains the same recoverable claim if cancellation races an in-flight claim', async () => {
+  const pendingClaim = Promise.withResolvers<void>();
+  const markUnknown = jest.fn(() => pendingClaim.promise);
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => true,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  await pending.onBeforePreActions?.();
+  const beforeSend = pending.onBeforeSend?.({
+    preSendTx: { txid: 'pre-send-tx' },
+    unsignedTxs: [
+      {
+        uuid: 'approval-uuid',
+        accountId: 'account',
+        networkId,
+      } as IUnsignedTxPro,
+    ],
+  });
+  await waitFor(() => expect(markUnknown).toHaveBeenCalledTimes(1));
+  pending.onCancel?.();
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  pendingClaim.resolve();
+  await expect(beforeSend).rejects.toThrow();
+  await act(async () => {
+    await running;
+  });
+  expect(release).not.toHaveBeenCalled();
+  expect(markUnknown).toHaveBeenCalledWith(
+    undefined,
+    undefined,
+    expect.objectContaining({ uuid: 'approval-uuid' }),
+  );
+});
+
+it('waits for the claim then releases after a confirmed side-effect-free pre-action', async () => {
+  const pendingClaim = Promise.withResolvers<void>();
+  const markUnknown = jest.fn(() => pendingClaim.promise);
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => true,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  await pending.onBeforePreActions?.();
+  const beforeSend = pending.onBeforeSend?.({
+    unsignedTxs: [
+      {
+        uuid: 'approval-uuid',
+        accountId: 'account',
+        networkId,
+      } as IUnsignedTxPro,
+    ],
+  });
+  await waitFor(() => expect(markUnknown).toHaveBeenCalledTimes(1));
+  pending.onCancel?.();
+  expect(release).not.toHaveBeenCalled();
+  pendingClaim.resolve();
+  await expect(beforeSend).rejects.toThrow();
+  await act(async () => {
+    await running;
+  });
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('records a late accepted loan transaction after the send fence changes', async () => {
+  let sendCurrent = true;
+  const markSubmitted = jest.fn(async () => {});
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown: jest.fn(async () => {}),
+    release,
+    markSubmitted,
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockResolvedValue(undefined);
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.start(
+      { ...plan, collateralAmount: '1', borrowAmount: '0' },
+      () => sendCurrent,
+    );
+  });
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  const pending = confirm.mock.calls[0][0];
+  await pending.onBeforeSend?.({
+    unsignedTxs: [
+      {
+        uuid: 'approval-uuid',
+        accountId: 'account',
+        networkId,
+      } as IUnsignedTxPro,
+    ],
+  });
+  sendCurrent = false;
+  await pending.onLateBroadcastAccepted?.({
+    uuid: 'approval-uuid',
+    accountId: 'account',
+    networkId,
+    txid: 'approval-tx',
+  });
+  expect(markSubmitted).toHaveBeenCalledWith('approval-tx');
+  await act(async () => {
+    pending.onCancel?.();
+    await running;
+  });
+  expect(release).not.toHaveBeenCalled();
+});
+
+it('does not restore an old address receipt under a new displayed owner', async () => {
+  store.set(borrowKey, {
+    status: 'funded',
+    txId: 'old-owner-tx',
+    receivedAmount: '4',
+  });
+  const onDone = jest.fn();
+  renderHook(() =>
+    useLoanRouterRun({
+      ...plan,
+      expectedAccountAddress: '0xnew-owner',
+      onDone,
+    }),
+  );
+  await act(async () => {});
+  expect(onDone).not.toHaveBeenCalled();
+  expect(store.get(borrowKey)).toEqual(
+    expect.objectContaining({ txId: 'old-owner-tx' }),
+  );
+});
+
+it('keeps funded receipts hidden while the current owner is unverified', async () => {
+  store.set(borrowKey, {
+    status: 'funded',
+    txId: 'borrow-tx',
+    receivedAmount: '4',
+  });
+  store.set(supplyKey, {
+    status: 'funded',
+    txId: 'supply-tx',
+    receivedAmount: '10',
+  });
+  const onDone = jest.fn();
+  let verified = false;
+  const view = renderHook(() =>
+    useLoanRouterRun({
+      ...plan,
+      expectedAccountAddress: '0xowner',
+      isOwnerVerified: () => verified,
+      onDone,
+    }),
+  );
+  await act(async () => {});
+  expect(onDone).not.toHaveBeenCalled();
+  expect(view.result.current.fundedSupplyAmount).toBeUndefined();
+  expect(store.get(borrowKey)).toEqual(
+    expect.objectContaining({ txId: 'borrow-tx' }),
+  );
+  verified = true;
+  view.rerender({});
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 });
 
 it('restores a confirmed borrowed amount after reopening and acknowledges the original receipt', async () => {
@@ -1297,7 +1764,7 @@ it('keeps the original claim when two destination guards overlap', async () => {
     ).rejects.toThrow();
     onSafePreSendFail?.(new Error('duplicate guard'));
     finish?.();
-    await first;
+    await expect(first).rejects.toThrow();
   });
   const { result } = renderHook(() =>
     useLoanRouterRun({ ...plan, onDone: jest.fn() }),
@@ -1311,6 +1778,53 @@ it('keeps the original claim when two destination guards overlap', async () => {
     }),
   );
   expect(release).not.toHaveBeenCalled();
+});
+
+it('does not issue duplicate claims for overlapping external-account send guards', async () => {
+  const external = jest
+    .spyOn(accountUtils, 'isExternalAccount')
+    .mockReturnValue(true);
+  const claim = Promise.withResolvers<void>();
+  const markUnknown = jest.fn(() => claim.promise);
+  const release = jest.fn(async () => {});
+  jest.mocked(reserveEarnFunding).mockReturnValue({
+    markUnknown,
+    release,
+    markSubmitted: jest.fn(async () => {}),
+    markFunded: jest.fn(async () => {}),
+  });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  confirm.mockImplementation(async ({ onBeforeSend, onSafePreSendFail }) => {
+    const params = {
+      unsignedTxs: [
+        {
+          uuid: 'approval-uuid',
+          accountId: 'account',
+          networkId,
+        } as IUnsignedTxPro,
+      ],
+    };
+    const first = onBeforeSend?.(params);
+    await waitFor(() => expect(markUnknown).toHaveBeenCalledTimes(1));
+    await expect(onBeforeSend?.(params)).rejects.toThrow();
+    onSafePreSendFail?.(new Error('duplicate'));
+    claim.resolve();
+    await expect(first).rejects.toThrow();
+  });
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  await act(async () =>
+    result.current.start({ ...plan, collateralAmount: '1', borrowAmount: '0' }),
+  );
+  expect(markUnknown).toHaveBeenCalledTimes(1);
+  expect(release).not.toHaveBeenCalled();
+  external.mockRestore();
 });
 
 it('does not repeat a destination send after its result becomes unknown', async () => {
@@ -1513,6 +2027,47 @@ it('keeps the original funded supply as the borrow source without repeating supp
   );
   expect(borrow).toHaveBeenCalledTimes(1);
   expect(supply).not.toHaveBeenCalled();
+});
+
+it('does not consume a retained source if the send fence changes during its read', async () => {
+  store.set('swap-source', {
+    status: 'funded',
+    txId: 'swap-tx',
+    receivedAmount: '10',
+  });
+  store.set(supplyKey, {
+    status: 'funded',
+    txId: 'supply-tx',
+    receivedAmount: '10',
+    source: { scope: 'swap-source', txId: 'swap-tx' },
+  });
+  let sendCurrent = true;
+  let supplyReads = 0;
+  jest.mocked(refreshEarnFunding).mockImplementation(async (key) => {
+    if (key === supplyKey) {
+      supplyReads += 1;
+      if (supplyReads === 2) sendCurrent = false;
+    }
+    return store.get(key);
+  });
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  await act(async () =>
+    result.current.start(
+      { ...plan, collateralAmount: '0', borrowAmount: '4' },
+      () => sendCurrent,
+    ),
+  );
+  expect(completeEarnFunding).not.toHaveBeenCalled();
+  expect(store.get('swap-source')).toEqual(
+    expect.objectContaining({ txId: 'swap-tx' }),
+  );
+  expect(store.get(supplyKey)).toEqual(
+    expect.objectContaining({
+      source: { scope: 'swap-source', txId: 'swap-tx' },
+    }),
+  );
 });
 
 it('acknowledges a retained supply by consuming its source before clearing it', async () => {

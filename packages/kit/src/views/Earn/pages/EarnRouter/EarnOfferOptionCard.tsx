@@ -254,7 +254,7 @@ export function EarnOfferOptionCard({
               next */}
           <XStack
             ai="center"
-            columnGap="$1.5"
+            columnGap="$2"
             rowGap="$0.5"
             minWidth={0}
             flexWrap="wrap"

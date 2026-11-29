@@ -3273,6 +3273,101 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
   });
 
+  it('releases an unsubmitted funding claim when the external owner changes during pre-send', async () => {
+    const getConfirmation = captureSupplyConfirmation();
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
+      { tx: '{}', orderId: 'supply-order' },
+    );
+    const pendingClaim = Promise.withResolvers<void>();
+    const fundingGuard = {
+      beforeSend: jest.fn(() => pendingClaim.promise),
+      onAccepted: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+    };
+    let current = true;
+    const { result } = renderHook(() =>
+      useUniversalBorrowSupply({
+        networkId: 'evm--1',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    await act(async () => {
+      await result.current({
+        amount: '1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+        fundingGuard,
+        isActionCurrent: () => current,
+        verifyActionCurrent: async () => current,
+      });
+    });
+    const confirmation = getConfirmation();
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = confirmation.onBeforeSend();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(fundingGuard.beforeSend).toHaveBeenCalledTimes(1),
+    );
+    current = false;
+    await act(async () => {
+      pendingClaim.resolve();
+      await expect(sending).rejects.toThrow();
+    });
+    expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(fundingGuard.onAccepted).not.toHaveBeenCalled();
+  });
+
+  it('records accepted funding after owner expiry without notifying the new owner', async () => {
+    const getConfirmation = captureSupplyConfirmation();
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
+      { tx: '{}', orderId: 'supply-order' },
+    );
+    const fundingGuard = {
+      beforeSend: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+    };
+    const onSuccess = jest.fn();
+    let current = true;
+    const { result } = renderHook(() =>
+      useUniversalBorrowSupply({
+        networkId: 'evm--1',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    await act(async () => {
+      await result.current({
+        amount: '1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+        fundingGuard,
+        isActionCurrent: () => current,
+        verifyActionCurrent: async () => current,
+        onSuccess,
+      });
+    });
+    const confirmation = getConfirmation();
+    await act(async () => confirmation.onBeforeSend());
+    current = false;
+    await act(async () => {
+      await confirmation.onSuccess([
+        {
+          signedTx: { txid: 'late-supply-tx' },
+          decodedTx: { txid: 'late-supply-tx' },
+        },
+      ]);
+    });
+    expect(fundingGuard.onAccepted).toHaveBeenCalledWith('late-supply-tx');
+    expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
   it('releases funding after a verified local signing cancellation and allows another supply', async () => {
     const getConfirmation = captureSupplyConfirmation();
     mockEnsureRiskAccepted.mockResolvedValue(true);

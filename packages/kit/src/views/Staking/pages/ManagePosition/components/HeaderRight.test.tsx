@@ -6,6 +6,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { HeaderRight } from './HeaderRight';
 
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: () => 'History' }),
+}));
+jest.mock('@onekeyhq/components/src/actions/Tooltip', () => ({
+  Tooltip: () => null,
+}));
 jest.mock('@onekeyhq/components', () => ({
   XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   IconButton: ({ onPress }: { onPress?: () => void }) => (

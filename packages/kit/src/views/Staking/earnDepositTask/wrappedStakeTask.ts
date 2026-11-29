@@ -15,6 +15,7 @@ import type {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
@@ -328,6 +329,7 @@ export async function runWrappedStakeTask({
       signal: taskSignal,
       onBeforeSend,
       onSendBlocked,
+      onConfirmationCancelled,
       onSubmitted,
       onLateBroadcastAccepted,
     }) => {
@@ -398,6 +400,9 @@ export async function runWrappedStakeTask({
           : undefined,
         onSendStarted: onBeforeSend,
         onSendBlocked,
+        onPreActionsUncertain: platformEnv.isDesktop
+          ? () => onConfirmationCancelled('unknown')
+          : undefined,
         onLateBroadcastAccepted: async (fact) => {
           if (
             fact.accountId !== task.identity.accountId ||

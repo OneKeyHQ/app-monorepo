@@ -96,6 +96,7 @@ export function fetchEarnSwapQuote({
   toAccount,
   signal,
   onBest,
+  distinguishQuoteErrors,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -107,6 +108,7 @@ export function fetchEarnSwapQuote({
   toAccount?: IEarnSwapAccount;
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
+  distinguishQuoteErrors?: boolean;
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   const receiver = isBridge ? toAccount : account;
@@ -115,6 +117,8 @@ export function fetchEarnSwapQuote({
     const quotes = new Map<string, IFetchQuoteResult>();
     let isDone = false;
     let best: IFetchQuoteResult | undefined;
+    let quoteHadError = false;
+    let receivedQuoteResults = false;
     const finishRef: { current: (error?: Error) => void } = {
       current: () => undefined,
     };
@@ -124,12 +128,24 @@ export function fetchEarnSwapQuote({
         return;
       }
       if (event.type === 'error') {
-        finishRef.current();
+        finishRef.current(
+          distinguishQuoteErrors && !best
+            ? new EarnSwapError('unknown')
+            : undefined,
+        );
         return;
       }
       if (event.type === 'done' || event.type === 'close') {
         // The last quotes can trail the done event by a tick
-        void Promise.resolve().then(() => finishRef.current());
+        void Promise.resolve().then(() =>
+          finishRef.current(
+            distinguishQuoteErrors &&
+              !best &&
+              (quoteHadError || !receivedQuoteResults || event.type === 'close')
+              ? new EarnSwapError('unknown')
+              : undefined,
+          ),
+        );
         return;
       }
       if (event.type !== 'message') {
@@ -139,12 +155,22 @@ export function fetchEarnSwapQuote({
         const payload = JSON.parse(
           String((event.event as { data?: string }).data),
         ) as ISwapQuoteEventData;
+        if ('errorMessage' in payload && payload.errorMessage) {
+          quoteHadError = true;
+          if (distinguishQuoteErrors) return;
+        }
         if ('totalQuoteCount' in payload && payload.totalQuoteCount === 0) {
-          finishRef.current();
+          finishRef.current(
+            distinguishQuoteErrors && quoteHadError && !best
+              ? new EarnSwapError('unknown')
+              : undefined,
+          );
           return;
         }
         if ('data' in payload && Array.isArray(payload.data)) {
+          receivedQuoteResults = true;
           payload.data.forEach((quote) => {
+            if (quote.errorMessage) quoteHadError = true;
             if (
               quote.info?.provider &&
               isUsableEarnSwapQuote({ quote, fromToken, toToken, amount })
@@ -161,10 +187,18 @@ export function fetchEarnSwapQuote({
           }
         }
       } catch {
-        // A message that doesn't parse adds no quote
+        quoteHadError = true;
       }
     };
-    const timeout = setTimeout(() => finishRef.current(), QUOTE_TIMEOUT_MS);
+    const timeout = setTimeout(
+      () =>
+        finishRef.current(
+          distinguishQuoteErrors && !best
+            ? new EarnSwapError('unknown')
+            : undefined,
+        ),
+      QUOTE_TIMEOUT_MS,
+    );
     finishRef.current = (error?: Error) => {
       if (isDone) {
         return;
@@ -207,11 +241,14 @@ export function fetchEarnSwapQuote({
         quoteRequestId,
         cancelOnGlobalStop: false,
       })
-      .catch((error: unknown) =>
-        finishRef.current(
-          error instanceof Error ? error : new EarnSwapError('noRoute'),
-        ),
-      );
+      .catch((error: unknown) => {
+        let quoteError =
+          error instanceof Error ? error : new EarnSwapError('noRoute');
+        if (distinguishQuoteErrors && !(error instanceof Error)) {
+          quoteError = new EarnSwapError('unknown');
+        }
+        finishRef.current(quoteError);
+      });
   });
 }
 
@@ -308,6 +345,7 @@ export function confirmEarnSwap({
   reservation,
   fundingKey,
   isCurrent,
+  isSendCurrent,
   signal,
   navigateToConfirm,
   onAccepted,
@@ -317,6 +355,7 @@ export function confirmEarnSwap({
   reservation: NonNullable<ReturnType<typeof reserveEarnFunding>>;
   fundingKey: string;
   isCurrent: () => boolean;
+  isSendCurrent?: () => boolean;
   signal: AbortSignal;
   navigateToConfirm: ReturnType<
     typeof useSignatureConfirm
@@ -328,11 +367,17 @@ export function confirmEarnSwap({
     let closed = false;
     let mayHaveBroadcast = false;
     let uncertain = false;
+    let preActionGuardAttempts = 0;
+    let preActionsMayHaveStarted = false;
+    let firstPreActionGuardFailed = false;
+    let preActionGuardPending = false;
+    let duplicatePreActionGuard = false;
     let claim: Promise<void> | undefined;
     let cancellation: Promise<void> | undefined;
     let accepted: { txId: string; saved: Promise<void> } | undefined;
     let swapTxId: string | undefined;
-    const canConfirm = () => !closed && !signal.aborted && isCurrent();
+    const canTrack = () => !closed && !signal.aborted && isCurrent();
+    const canConfirm = () => canTrack() && (isSendCurrent?.() ?? true);
     const assertOpen = () => {
       if (!canConfirm() || mayHaveBroadcast)
         throw new EarnSwapError('cancelled');
@@ -395,9 +440,8 @@ export function confirmEarnSwap({
       reject(error);
     };
     const cancel = () => {
-      if (mayHaveBroadcast) {
-        uncertain = true;
-        finish();
+      if (mayHaveBroadcast || preActionsMayHaveStarted) {
+        void retainUncertain().then(() => finish(), fail);
       } else {
         void release().then(() => finish(), fail);
       }
@@ -423,6 +467,31 @@ export function confirmEarnSwap({
         : undefined,
       swapInfo: prepared.execution.swapInfo,
       isNavigationCurrent: canConfirm,
+      onBeforePreActions: async () => {
+        preActionGuardAttempts += 1;
+        if (preActionGuardPending) {
+          duplicatePreActionGuard = true;
+          throw new EarnSwapError('unknown');
+        }
+        preActionGuardPending = true;
+        try {
+          assertOpen();
+          await assertEarnSwapSendAllowed(prepared, signal);
+          assertOpen();
+          if (duplicatePreActionGuard) throw new EarnSwapError('unknown');
+        } catch (error) {
+          if (
+            preActionGuardAttempts === 1 &&
+            !preActionsMayHaveStarted &&
+            !mayHaveBroadcast
+          )
+            firstPreActionGuardFailed = true;
+          throw error;
+        } finally {
+          preActionGuardPending = false;
+        }
+        preActionsMayHaveStarted = true;
+      },
       onBeforeSend: async (params) => {
         const txs = params?.unsignedTxs;
         if (mayHaveBroadcast) {
@@ -430,6 +499,7 @@ export function confirmEarnSwap({
           throw new EarnSwapError('unknown');
         }
         assertOpen();
+        if (params && !params.preSendTx) preActionsMayHaveStarted = false;
         await assertEarnSwapSendAllowed(prepared, signal);
         assertOpen();
         const swapTx = txs?.at(-1);
@@ -482,7 +552,16 @@ export function confirmEarnSwap({
       },
       onFail: failSafely,
       onConfirmationFail: (error) => {
-        void retainUncertain().then(() => fail(error), fail);
+        if (
+          firstPreActionGuardFailed &&
+          preActionGuardAttempts === 1 &&
+          !preActionsMayHaveStarted &&
+          !mayHaveBroadcast
+        ) {
+          failSafely(error);
+        } else {
+          void retainUncertain().then(() => fail(error), fail);
+        }
       },
       onSafePreSendFail: failSafely,
       onCancel: () => {
@@ -490,7 +569,11 @@ export function confirmEarnSwap({
       },
     })
       .then(() => {
-        if (!canConfirm()) cancel();
+        if (
+          !canTrack() ||
+          (!mayHaveBroadcast && !preActionsMayHaveStarted && !canConfirm())
+        )
+          cancel();
       })
       .catch(failSafely);
   });

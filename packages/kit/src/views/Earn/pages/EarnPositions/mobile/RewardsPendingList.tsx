@@ -43,6 +43,7 @@ export function RewardsPendingList({
   positionGroups,
   ledgerGroups,
   isLoading = false,
+  isUnavailable = false,
   emptyTitle,
   expansion,
 }: {
@@ -50,6 +51,7 @@ export function RewardsPendingList({
   ledgerGroups: IEarnRewardsPortfolioGroup[];
   /** the ledger part is still on its way: no empty state yet */
   isLoading?: boolean;
+  isUnavailable?: boolean;
   emptyTitle: string;
   expansion: IGroupExpansion;
 }) {
@@ -67,6 +69,7 @@ export function RewardsPendingList({
         </Stack>
       );
     }
+    if (isUnavailable) return null;
     return <Empty illustration="BlockCoins" title={emptyTitle} />;
   }
 

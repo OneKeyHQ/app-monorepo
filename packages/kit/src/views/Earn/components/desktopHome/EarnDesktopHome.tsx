@@ -13,6 +13,7 @@ import {
   useEarnLoadingStatesAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnAvailableAsset,
   IEarnPageBannerListItem,
@@ -32,6 +33,7 @@ import {
 } from './EarnDesktopBorrowTab';
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 import { EarnDesktopGuideCard } from './EarnDesktopGuideCard';
+import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
 import {
   buildHoldingShares,
@@ -55,10 +57,13 @@ import { EarnPhoneHome } from './EarnPhoneHome';
 import { useContentStable } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopGuide } from './useEarnDesktopGuide';
+import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
 import {
   useEarnDesktopHoldData,
   useEarnDesktopOpenHoldRow,
 } from './useEarnDesktopHoldData';
+import { useEarnGuideScroll } from './useEarnGuideScroll';
+import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 import { useEarnRouterEntries } from './useEarnRouterEntries';
 
 import type { IEarnDesktopCategoryRequest } from './EarnDesktopEarnTab';
@@ -240,6 +245,7 @@ export function EarnDesktopHome({
   onRegisterRefresh,
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
+  onRegisterGuideScroll,
   openRequest,
   loansRequestAt,
 }: {
@@ -260,6 +266,7 @@ export function EarnDesktopHome({
   /** Asked once a Borrow transaction on one of these networks settles */
   onRegisterBorrowRefresh?: (handler: (() => Promise<void>) | null) => void;
   onBorrowNetworksChange?: (networkIds: string[]) => void;
+  onRegisterGuideScroll?: (handler: ((offset: number) => void) | null) => void;
   /** A token's breadcrumb on its pages: its row opens in the Earn tab */
   openRequest?: IEarnDesktopOpenRequest;
   /**
@@ -314,6 +321,8 @@ export function EarnDesktopHome({
     marketList,
     markets,
     isMarketsLoaded,
+    hasListError,
+    retryList,
     accountMarkets,
     wallet,
     lending,
@@ -417,6 +426,11 @@ export function EarnDesktopHome({
     (!isPortfolioSettled ||
       !accountMarkets.isLoaded ||
       (!hasPositions && !hold.isLoaded));
+  const { scope: currentGuideScope, isPending: isGuideScopePending } =
+    useEarnDesktopGuideScope({
+      accountId: activeAccount.account?.id,
+      indexedAccountId: activeAccount.indexedAccount?.id,
+    });
   // The guide card stands in the hero while the account has no positions
   const { guide, handleOpenGuide } = useEarnDesktopGuide({
     accountId: activeAccount.account?.id,
@@ -431,7 +445,30 @@ export function EarnDesktopHome({
     walletNetworkGroups: wallet.networkGroups,
     isActive,
     isWide: media.gtMd,
+    resolvedScope: currentGuideScope,
+    isScopePending: isGuideScopePending,
   });
+  const guideSelectorGuard = useEarnGuideSelectorGuard({
+    scope: guide.scope,
+    currentScope: currentGuideScope,
+    isScopePending: isGuideScopePending,
+  });
+  useEarnGuideScroll({
+    currentScope: currentGuideScope,
+    isActive,
+    selectorGuard: guideSelectorGuard,
+    onRegister: onRegisterGuideScroll,
+  });
+  // This controller stays mounted while the modal covers the home.
+  const floatingGuide = platformEnv.isDesktop ? (
+    <EarnDesktopGuideController
+      guide={guide}
+      currentScope={currentGuideScope}
+      isScopePending={isGuideScopePending}
+      isActive={isActive}
+      onOpenPortfolio={onOpenPortfolio}
+    />
+  ) : null;
 
   // What the tiles slot shows: the holdings section (loading or loaded) or,
   // for a wallet with nothing to earn on, the offer cards
@@ -551,7 +588,7 @@ export function EarnDesktopHome({
       setTab('earn');
     }
   }, [openRequest]);
-  const handleOpenHoldRow = useEarnDesktopOpenHoldRow();
+  const handleOpenHoldRow = useEarnDesktopOpenHoldRow(wallet, hold);
   const handleOpenYourLoan = useEarnDesktopOpenYourLoan();
   const handleOpenLoanPair = useEarnDesktopOpenLoanPair();
   // The account's loans over the Loans list, each opening its market's card
@@ -689,10 +726,13 @@ export function EarnDesktopHome({
     );
     return (
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
+        {floatingGuide}
         <EarnPhoneHome
-          headerKind={guide.isShown ? 'guide' : 'totals'}
+          headerKind={
+            !platformEnv.isDesktop && guide.isShown ? 'guide' : 'totals'
+          }
           header={
-            guide.isShown ? (
+            !platformEnv.isDesktop && guide.isShown ? (
               <EarnDesktopGuideCard
                 state={guide.state}
                 onOpen={handleOpenGuide}
@@ -729,6 +769,8 @@ export function EarnDesktopHome({
           holdRows={hold.rows}
           markets={markets}
           isMarketsLoaded={isMarketsLoaded}
+          hasListError={hasListError}
+          retryList={retryList}
           faqList={faqList}
           isFaqLoading={isFaqLoading}
           onOpenTokens={handleOpenTokensPage}
@@ -744,29 +786,40 @@ export function EarnDesktopHome({
     );
   }
 
-  const desktopHero = accountMarkets.hasError ? (
-    <EarnAccountMarketsError onRetry={accountMarkets.refresh} />
-  ) : (
-    <EarnDesktopHero
-      totalFiatValue={totalFiatValue}
-      earnings24h={earnings24h}
-      borrowInterest24h={borrowInterest24h}
-      shares={shares}
-      readyToEarn={readyToEarn}
-      isLoading={isHeroLoading}
-      isRefreshing={isRefreshing}
-      hasPositions={hasPositions}
-      isActive={isActive}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
-      onOpenPortfolio={onOpenPortfolio}
-      onRefresh={onRefresh}
-      rewards={rewardPills}
-      onOpenProtocols={handleOpenProtocols}
-      onHeightChange={setHeroHeight}
-    />
-  );
+  const desktopHero =
+    accountMarkets.hasError || wallet.hasError ? (
+      <EarnAccountMarketsError
+        testID="earn-home-data-retry"
+        onRetry={async () => {
+          await Promise.all([
+            ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
+            ...(wallet.hasError ? [wallet.refresh()] : []),
+          ]);
+        }}
+      />
+    ) : (
+      <EarnDesktopHero
+        totalFiatValue={totalFiatValue}
+        earnings24h={earnings24h}
+        borrowInterest24h={borrowInterest24h}
+        shares={shares}
+        readyToEarn={readyToEarn}
+        isLoading={isHeroLoading}
+        isRefreshing={isRefreshing}
+        hasPositions={hasPositions}
+        isActive={isActive}
+        minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+        onOpenPortfolio={onOpenPortfolio}
+        onRefresh={onRefresh}
+        rewards={rewardPills}
+        onOpenProtocols={handleOpenProtocols}
+        onHeightChange={setHeroHeight}
+        useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
+      />
+    );
   return (
     <PortfolioPendingTxsProvider value={pendingTxsValue}>
+      {floatingGuide}
       <YStack px="$pagePadding" pt="$2" pb="$10">
         {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
@@ -775,7 +828,7 @@ export function EarnDesktopHome({
               there are several banners, sit below. The row must not stretch
               the hero, or its height would follow the banner's */}
           <XStack gap="$5" ai="flex-start">
-            {guide.isShown ? (
+            {!platformEnv.isDesktop && guide.isShown ? (
               <EarnDesktopGuideCard
                 state={guide.state}
                 minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
@@ -882,8 +935,13 @@ export function EarnDesktopHome({
               <EarnDesktopBorrowTab
                 markets={markets}
                 isLoaded={isMarketsLoaded}
+                hasListError={hasListError}
+                retryList={retryList}
                 isActive={tab === 'loans'}
                 walletNetworkGroups={wallet.networkGroups}
+                isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}
+                hasWalletError={wallet.hasError}
+                retryWallet={wallet.refresh}
                 onOpenPair={handleOpenLoanPair}
                 yourLoans={yourLoans}
               />

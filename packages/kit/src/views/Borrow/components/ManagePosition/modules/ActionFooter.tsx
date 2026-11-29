@@ -28,10 +28,14 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { BorrowTestIDs } from '../../../testIDs';
 import { showLiquidationRiskDialog } from '../../showLiquidationRiskDialog';
 import { useManagePositionContext } from '../ManagePositionContext';
+
+import { EarnAddFunds } from './EarnAddFunds';
+import { EarnExternalFundsGate } from './EarnExternalFundsGate';
 
 import type { IActionFooterProps, IBorrowActionType } from '../types';
 
@@ -46,7 +50,11 @@ export function ActionFooter({
   isInModalContext: isInModalContextProp,
   beforeFooter,
   isAmountFocused,
+  ownerCapability,
   autoSubmitKey,
+  autoSubmitAmount,
+  autoSubmitAmountReady,
+  isAutoSubmitCurrent,
   onAutoSubmit,
 }: IActionFooterProps) {
   const earnCopy = useEarnDesktopHomeCopy();
@@ -113,8 +121,15 @@ export function ActionFooter({
       state.isRepayAll,
     ],
   );
-  const [waitingCheckIntent, setWaitingCheckIntent] = useState<object>();
-  const isPressWaitingCheck = waitingCheckIntent === checkIntent;
+  const [waitingCheckIntent, setWaitingCheckIntent] = useState<{
+    intent: object;
+    owner: typeof ownerCapability;
+  }>();
+  const isPressWaitingCheck = Boolean(
+    waitingCheckIntent &&
+    waitingCheckIntent.intent === checkIntent &&
+    (!waitingCheckIntent.owner || waitingCheckIntent.owner.isCurrent()),
+  );
   useEffect(() => {
     const invalidate = () => setWaitingCheckIntent(undefined);
     appEventBus.on(EAppEventBusNames.AccountUpdate, invalidate);
@@ -134,6 +149,9 @@ export function ActionFooter({
   // rows go to dashes
   const isFiguresComing =
     keepsLookWhileChecking && transactionConfirmationLoading;
+  const isUnconfirmedDesktopCheck = Boolean(
+    platformEnv.isDesktop && !checkAmountLoading && checkAmountResult !== true,
+  );
 
   // Disable state
   // Borrow action doesn't check isInsufficientBalance because it's borrowing from protocol
@@ -144,6 +162,7 @@ export function ActionFooter({
       BigNumber(amountValue).isLessThanOrEqualTo(0) ||
       isCheckAmountMessageError ||
       checkAmountResult === false ||
+      isUnconfirmedDesktopCheck ||
       (checkAmountLoading && !keepsLookWhileChecking) ||
       isFiguresComing;
 
@@ -164,6 +183,7 @@ export function ActionFooter({
     checkAmountLoading,
     keepsLookWhileChecking,
     isFiguresComing,
+    isUnconfirmedDesktopCheck,
   ]);
 
   const confirmBorrowLiquidationRisk = useCallback(async () => {
@@ -202,12 +222,14 @@ export function ActionFooter({
 
   const isSwitchingOffer = useContext(EarnFormSwitchingContext);
   const handleConfirm = useCallback(async () => {
+    if (ownerCapability && !ownerCapability.isCurrent()) return;
+    if (isUnconfirmedDesktopCheck) return;
     // Picked another protocol a moment ago: this form is the one being left
     if (isSwitchingOffer) {
       return;
     }
     if (keepsLookWhileChecking && checkAmountLoading) {
-      setWaitingCheckIntent(checkIntent);
+      setWaitingCheckIntent({ intent: checkIntent, owner: ownerCapability });
       return;
     }
     if (shouldApprove) {
@@ -226,8 +248,10 @@ export function ActionFooter({
     confirmBorrowLiquidationRisk,
     handleSubmit,
     isSwitchingOffer,
+    isUnconfirmedDesktopCheck,
     keepsLookWhileChecking,
     onApprove,
+    ownerCapability,
     shouldApprove,
   ]);
 
@@ -260,27 +284,74 @@ export function ActionFooter({
     waitingCheckIntent,
   ]);
   const autoSubmittedKeyRef = useRef<number | undefined>(undefined);
+  const autoSubmitIntentRef = useRef<
+    { key: number; intent: object } | undefined
+  >(undefined);
   useEffect(() => {
     if (
       autoSubmitKey === undefined ||
-      autoSubmittedKeyRef.current === autoSubmitKey ||
-      checkAmountResult === undefined ||
-      isButtonDisabled ||
-      isConfirmLoading
+      autoSubmittedKeyRef.current === autoSubmitKey
     ) {
       return;
     }
+    if (isAutoSubmitCurrent && !isAutoSubmitCurrent()) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+      return;
+    }
+    if (!autoSubmitAmountReady) return;
+    if (
+      !autoSubmitIntentRef.current ||
+      autoSubmitIntentRef.current.key !== autoSubmitKey
+    ) {
+      autoSubmitIntentRef.current = { key: autoSubmitKey, intent: checkIntent };
+    }
+    if (
+      !autoSubmitAmount ||
+      !new BigNumber(amountValue).eq(autoSubmitAmount) ||
+      autoSubmitIntentRef.current.intent !== checkIntent ||
+      isSwitchingOffer
+    ) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+      return;
+    }
+    if (
+      checkAmountLoading ||
+      checkAmountResult !== true ||
+      isButtonDisabled ||
+      isConfirmLoading
+    )
+      return;
     autoSubmittedKeyRef.current = autoSubmitKey;
     onAutoSubmit?.();
     void handleConfirm();
   }, [
     autoSubmitKey,
+    autoSubmitAmount,
+    autoSubmitAmountReady,
+    amountValue,
+    checkIntent,
+    checkAmountLoading,
     checkAmountResult,
     handleConfirm,
     isButtonDisabled,
     isConfirmLoading,
+    isAutoSubmitCurrent,
+    isSwitchingOffer,
     onAutoSubmit,
   ]);
+
+  const handleManualConfirm = useCallback(() => {
+    if (
+      autoSubmitKey !== undefined &&
+      autoSubmittedKeyRef.current !== autoSubmitKey
+    ) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+    }
+    void handleConfirm();
+  }, [autoSubmitKey, handleConfirm, onAutoSubmit]);
 
   // The press approves, then carries on with the action by itself
   const confirmText = shouldApprove
@@ -313,9 +384,74 @@ export function ActionFooter({
     />
   ) : null;
 
-  return (
+  const amount = new BigNumber(amountValue);
+  const balance = new BigNumber(state.balance);
+  const amountDecimals = amount.decimalPlaces();
+  const isExternal = Boolean(
+    platformEnv.isDesktop &&
+    accountUtils.isExternalAccount({ accountId: state.accountId }),
+  );
+  const canCheckExternalFunds = Boolean(
+    isExternal &&
+    isEarnForm &&
+    isInModalContext &&
+    action === 'supply' &&
+    !isDisabled &&
+    !isAmountInvalid &&
+    !isBusy &&
+    !approving &&
+    !approvalProgressStarted &&
+    !isSwitchingOffer &&
+    amount.isFinite() &&
+    amount.isPositive() &&
+    (state.decimals === undefined ||
+      (amountDecimals !== null && amountDecimals <= state.decimals)) &&
+    state.token?.symbol,
+  );
+  const canAddFunds = Boolean(
+    !isExternal &&
+    platformEnv.isDesktop &&
+    isEarnForm &&
+    isInModalContext &&
+    action === 'supply' &&
+    isInsufficientBalance &&
+    !isDisabled &&
+    !isAmountInvalid &&
+    !isBusy &&
+    !approving &&
+    !approvalProgressStarted &&
+    !isSwitchingOffer &&
+    amount.isFinite() &&
+    amount.isPositive() &&
+    balance.isFinite() &&
+    !balance.isNegative() &&
+    amount.gt(balance) &&
+    state.tokenInfo?.balanceVerified &&
+    state.tokenInfo.accountId === state.accountId &&
+    state.tokenInfo.networkId === state.networkId &&
+    balance.eq(state.tokenInfo.balanceParsed) &&
+    (state.decimals === undefined ||
+      (amountDecimals !== null && amountDecimals <= state.decimals)) &&
+    state.token?.symbol,
+  );
+
+  if (canAddFunds && state.token) {
+    return (
+      <>
+        {beforeFooter ?? state.beforeFooter}
+        <EarnAddFunds
+          accountId={state.accountId}
+          networkId={state.networkId}
+          token={state.token}
+          shortfall={amount.minus(balance).toFixed()}
+          ownerCapability={ownerCapability}
+        />
+      </>
+    );
+  }
+
+  const normalFooter = (
     <>
-      {beforeFooter ?? state.beforeFooter}
       {/* As every Earn form's: one button the form's full width, in the
           modal's footer or under the form, the steps above it */}
       <EarnFormFooter
@@ -324,7 +460,7 @@ export function ActionFooter({
         confirmText={confirmText}
         confirmButtonProps={{
           testID: BorrowTestIDs.actionConfirmBtn,
-          onPress: handleConfirm,
+          onPress: handleManualConfirm,
           loading: isConfirmLoading,
           disabled: isButtonDisabled,
         }}
@@ -343,6 +479,29 @@ export function ActionFooter({
           )
         }
       />
+    </>
+  );
+
+  return (
+    <>
+      {beforeFooter ?? state.beforeFooter}
+      {canCheckExternalFunds && state.token ? (
+        <EarnExternalFundsGate
+          accountId={state.accountId}
+          networkId={state.networkId}
+          provider={state.providerName}
+          marketAddress={state.borrowMarketAddress}
+          reserveAddress={state.borrowReserveAddress}
+          token={state.token}
+          amount={amountValue}
+          formBalance={state.balance}
+          ownerCapability={ownerCapability}
+        >
+          {normalFooter}
+        </EarnExternalFundsGate>
+      ) : (
+        normalFooter
+      )}
     </>
   );
 }

@@ -16,6 +16,7 @@ import {
   ETabDiscoveryRoutes,
   ETabEarnRoutes,
   ETabRoutes,
+  type IEarnExternalDraftOwner,
   type IEarnWindowScope,
   type IModalStakingParamList,
   type ITabEarnParamList,
@@ -558,6 +559,7 @@ export const EarnNavigation = {
       assetClass?: IEarnAssetClass;
       // The token's offers on every network, not the one network's alone
       allNetworks?: boolean;
+      guideOrigin?: string;
     },
   ) {
     navigation.pushModal(EModalRoutes.StakingModal, {
@@ -576,6 +578,7 @@ export const EarnNavigation = {
           wide: params.wide,
           assetClass: params.assetClass,
           allNetworks: params.allNetworks,
+          guideOrigin: params.guideOrigin,
         },
       },
     });
@@ -629,6 +632,7 @@ export const EarnNavigation = {
       // From the Earn window's Details: its amount and Pay with token
       amount?: string;
       payKey?: string;
+      draftOwner?: IEarnExternalDraftOwner;
     },
   ) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnProtocolDetails, {
@@ -640,6 +644,7 @@ export const EarnNavigation = {
       ...(params.scrollToPortfolio ? { scrollToPortfolio: true } : {}),
       ...(params.amount ? { amount: params.amount } : {}),
       ...(params.payKey ? { payKey: params.payKey } : {}),
+      ...(params.draftOwner ? { draftOwner: params.draftOwner } : {}),
     });
   },
 

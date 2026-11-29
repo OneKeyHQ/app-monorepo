@@ -1,9 +1,14 @@
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 import type {
   IFetchSwapQuoteParams,
+  ISwapQuoteEventPayload,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
@@ -69,7 +74,12 @@ const fact = {
 function startConfirmation({
   approval = false,
   swapRecovery,
-}: { approval?: boolean; swapRecovery?: IEarnSwapRecovery } = {}) {
+  isSendCurrent,
+}: {
+  approval?: boolean;
+  swapRecovery?: IEarnSwapRecovery;
+  isSendCurrent?: () => boolean;
+} = {}) {
   const buildRes = {
     result: {
       info: { provider: 'fixture', providerName: 'Fixture' },
@@ -123,6 +133,7 @@ function startConfirmation({
     reservation,
     fundingKey: 'funding',
     isCurrent,
+    isSendCurrent,
     signal: new AbortController().signal,
     navigateToConfirm: navigate,
     onAccepted,
@@ -132,6 +143,104 @@ function startConfirmation({
   if (!confirm) throw new OneKeyLocalError('Confirmation did not open');
   return { prepared, reservation, onAccepted, confirm, result, isCurrent };
 }
+
+it('blocks a stale send after a claim and releases its reservation', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  reservation.markUnknown.mockImplementation(async () => {
+    sendCurrent = false;
+  });
+  await expect(confirm.onBeforeSend?.()).rejects.toThrow('cancelled');
+  confirm.onSafePreSendFail?.(new Error('stale plan'));
+  await expect(result).rejects.toThrow('stale plan');
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.markSubmitted).not.toHaveBeenCalled();
+});
+
+it('persists an accepted broadcast after its send fence becomes stale', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  await confirm.onBeforeSend?.();
+  sendCurrent = false;
+  const sent = {
+    signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
+    decodedTx: {},
+  } as ISendTxOnSuccessData;
+  confirm.onSuccess?.([sent]);
+  await expect(result).resolves.toEqual(sent);
+  expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
+  expect(reservation.release).not.toHaveBeenCalled();
+});
+
+it('safely releases when the first pre-action guard rejects before preparation', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  sendCurrent = false;
+  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('cancelled');
+  confirm.onConfirmationFail?.(new Error('stale plan'));
+  await expect(result).resolves.toBeUndefined();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+});
+
+it('retains an uncertain claim if the pre-action guard later rejects', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  await confirm.onBeforePreActions?.();
+  sendCurrent = false;
+  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('cancelled');
+  confirm.onConfirmationFail?.(new Error('pre-action result unknown'));
+  await expect(result).rejects.toThrow('pre-action result unknown');
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  expect(reservation.release).not.toHaveBeenCalled();
+});
+
+it('rejects overlapping pre-action guards without releasing an uncertain claim', async () => {
+  const { confirm, reservation, result } = startConfirmation();
+  const accountCheck = Promise.withResolvers<boolean>();
+  jest.mocked(isTaskAccountCurrent).mockReturnValueOnce(accountCheck.promise);
+  const first = confirm.onBeforePreActions?.();
+  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('unknown');
+  accountCheck.resolve(true);
+  await expect(first).rejects.toThrow('unknown');
+  confirm.onConfirmationFail?.(new Error('duplicate guard'));
+  await expect(result).rejects.toThrow('duplicate guard');
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  expect(reservation.release).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'handles cancellation during a swap claim with pre-send side effect %s',
+  async (hasPreSendTx) => {
+    const { confirm, reservation, result } = startConfirmation();
+    const claim = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    reservation.markUnknown.mockImplementation(() => {
+      started.resolve();
+      return claim.promise;
+    });
+    await confirm.onBeforePreActions?.();
+    const beforeSend = confirm.onBeforeSend?.({
+      preSendTx: hasPreSendTx ? { txid: 'pre-tx' } : undefined,
+    });
+    await started.promise;
+    confirm.onCancel?.();
+    expect(reservation.release).not.toHaveBeenCalled();
+    claim.resolve();
+    await expect(beforeSend).rejects.toThrow('cancelled');
+    await expect(result).resolves.toBeUndefined();
+    expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+    expect(reservation.release).toHaveBeenCalledTimes(hasPreSendTx ? 0 : 1);
+  },
+);
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -240,6 +349,239 @@ it('isolates simultaneous quote requests and cancels only their own streams', as
   );
   second.abort();
   await expect(secondQuote).rejects.toThrow('cancelled');
+});
+
+function emitQuoteEvent(event: ISwapQuoteEventPayload['event']) {
+  const request = mockFetchQuote.mock.calls.at(-1)?.[0];
+  if (!request) throw new OneKeyLocalError('Quote request missing');
+  appEventBus.emit(EAppEventBusNames.SwapQuoteEvent, {
+    quoteRequestId: request.quoteRequestId ?? '',
+    accountId: request.accountId,
+    type:
+      event.type === 'exception' || event.type === 'timeout'
+        ? 'error'
+        : event.type,
+    event,
+    tokenPairs: { fromToken: request.fromToken, toToken: request.toToken },
+    params: {
+      fromNetworkId: request.fromToken.networkId,
+      toNetworkId: request.toToken.networkId,
+      fromTokenAddress: request.fromToken.contractAddress,
+      toTokenAddress: request.toToken.contractAddress,
+      fromTokenAmount: request.fromTokenAmount,
+      protocol: request.protocol,
+      slippagePercentage: request.slippagePercentage,
+    },
+  });
+}
+
+it('distinguishes a quote stream error from a confirmed empty route for desktop', async () => {
+  const params = {
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  };
+  const failed = fetchEarnSwapQuote(params);
+  emitQuoteEvent({
+    type: 'error',
+    message: 'unavailable',
+    xhrState: 0,
+    xhrStatus: 0,
+  });
+  await expect(failed).rejects.toMatchObject({ reason: 'unknown' });
+  const empty = fetchEarnSwapQuote(params);
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ totalQuoteCount: 0 }),
+    lastEventId: null,
+    url: '',
+  });
+  await expect(empty).rejects.toMatchObject({ reason: 'noRoute' });
+});
+
+it('does not report a quote timeout as a confirmed empty route for desktop', async () => {
+  jest.useFakeTimers();
+  try {
+    const quote = fetchEarnSwapQuote({
+      fromToken,
+      toToken,
+      amount: '1',
+      account: payer,
+      distinguishQuoteErrors: true,
+    });
+    const rejected = quote.catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(await rejected).toMatchObject({ reason: 'unknown' });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps the best usable quote if the stream later fails', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  const best = {
+    info: { provider: 'fixture', providerName: 'Fixture' },
+    fromTokenInfo: fromToken,
+    toTokenInfo: toToken,
+    fromAmount: '1',
+    toAmount: '2',
+  };
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ data: [best] }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({
+    type: 'error',
+    message: 'disconnected',
+    xhrState: 0,
+    xhrStatus: 0,
+  });
+  await expect(quote).resolves.toMatchObject(best);
+});
+
+it('treats malformed quote data followed by completion as an error on desktop', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({ type: 'message', data: '{', lastEventId: null, url: '' });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+it('keeps the previous error behavior for callers that do not opt in', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+  });
+  emitQuoteEvent({
+    type: 'error',
+    message: 'unavailable',
+    xhrState: 0,
+    xhrStatus: 0,
+  });
+  await expect(quote).rejects.toMatchObject({ reason: 'noRoute' });
+});
+
+it('does not treat done followed by a stream error as a confirmed empty route', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({ type: 'done' });
+  emitQuoteEvent({
+    type: 'error',
+    message: 'disconnected',
+    xhrState: 0,
+    xhrStatus: 0,
+  });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+it('reports quote setup rejection as an error in desktop mode', async () => {
+  const originalError = new OneKeyLocalError({
+    message: 'offline',
+    autoToast: true,
+  });
+  mockFetchQuote.mockRejectedValueOnce(originalError);
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  await expect(quote).rejects.toBe(originalError);
+});
+
+it('retains malformed-message evidence through later metadata', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({ type: 'message', data: '{', lastEventId: null, url: '' });
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ eventId: 'meta' }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+it('reports an error payload without a usable quote as a request error', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ errorMessage: 'provider unavailable' }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+it('does not treat a stream ending without quote results as a confirmed empty route', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+it('does not overwrite an earlier stream error with a later zero count', async () => {
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ errorMessage: 'unavailable' }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ totalQuoteCount: 0 }),
+    lastEventId: null,
+    url: '',
+  });
+  await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
 });
 
 it('releases a setup failure without claiming a possible broadcast', async () => {

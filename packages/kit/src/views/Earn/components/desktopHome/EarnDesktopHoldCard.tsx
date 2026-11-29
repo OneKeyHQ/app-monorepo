@@ -28,6 +28,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import {
@@ -249,11 +250,13 @@ function RowBalance({ row }: { row: IEarnDesktopHoldRow }) {
 function BasicHoldRow({
   row,
   isWide,
+  spreadNetworks,
   onOpenRow,
   onWarmRow,
 }: {
   row: IEarnDesktopHoldRow;
   isWide: boolean;
+  spreadNetworks: boolean;
   onOpenRow: (row: IEarnDesktopHoldRow) => void;
   // Gets the deposit modal's form ready, so it opens complete
   onWarmRow: (row: IEarnDesktopHoldRow) => void;
@@ -362,6 +365,7 @@ function BasicHoldRow({
               <SurfaceNetworkLogos
                 networkIds={row.networkIds}
                 testID={`earn-desktop-hold-networks-${symbol}`}
+                spread={spreadNetworks}
               />
             </XStack>
             <YStack {...COLUMNS.balance}>
@@ -453,14 +457,16 @@ function HeaderLabel({
 }
 
 // The column labels, on the page over the tiles' content
-function HoldLabels() {
+function HoldLabels({ hideAssetLabel = false }: { hideAssetLabel?: boolean }) {
   const intl = useIntl();
   return (
     <XStack h="$8" ai="center" gap={ROW_GAP} px={TILE_PX} mt="$3">
       <AssetColumn>
-        <HeaderLabel>
-          {intl.formatMessage({ id: ETranslations.global_asset })}
-        </HeaderLabel>
+        <XStack opacity={hideAssetLabel ? 0 : 1}>
+          <HeaderLabel>
+            {intl.formatMessage({ id: ETranslations.global_asset })}
+          </HeaderLabel>
+        </XStack>
       </AssetColumn>
       <Stack {...COLUMNS.network}>
         <HeaderLabel>
@@ -561,6 +567,9 @@ function BasicEarnDesktopHoldCard({
       key={row.key}
       row={row}
       isWide={isWide}
+      spreadNetworks={Boolean(
+        platformEnv.isDesktop && variant === 'section' && media.gtLg,
+      )}
       onOpenRow={onOpenRow}
       onWarmRow={handleWarmRow}
     />
@@ -598,7 +607,7 @@ function BasicEarnDesktopHoldCard({
       <SizableText size="$headingXl">
         {intl.formatMessage({ id: ETranslations.earns_on_your_holding__title })}
       </SizableText>
-      {isWide ? <HoldLabels /> : null}
+      {isWide ? <HoldLabels hideAssetLabel={platformEnv.isDesktop} /> : null}
       <YStack gap="$2" mt={isWide ? '$1' : '$3'}>
         {rows.slice(0, ROW_LIMIT).map(renderRow)}
       </YStack>
@@ -659,14 +668,20 @@ function SkeletonLine({
   height,
   width,
   barHeight,
+  radius,
 }: {
   height: number;
   width: number;
   barHeight: number;
+  radius?: number;
 }) {
   return (
     <YStack h={height} jc="center">
-      <Skeleton w={width} h={barHeight} borderRadius="$2" />
+      <Skeleton
+        w={width}
+        h={barHeight}
+        {...(radius === undefined ? { borderRadius: '$2' } : { radius })}
+      />
     </YStack>
   );
 }
@@ -692,6 +707,8 @@ export function EarnDesktopHoldCardSkeleton({
   const isWide = media.gtMd && variant !== 'phone';
   const surfaces = useEarnDesktopSurfaces();
   const isPhone = variant === 'phone';
+  const isDesktopSection =
+    platformEnv.isDesktop && isWide && variant === 'section';
   let rowCount = ROW_LIMIT;
   if (isPhone) {
     rowCount = PHONE_ROW_LIMIT;
@@ -701,7 +718,12 @@ export function EarnDesktopHoldCardSkeleton({
     skeletonRowsTop = '$3';
   }
   let title: ReactNode = (
-    <SkeletonLine height={28} width={200} barHeight={20} />
+    <SkeletonLine
+      height={28}
+      width={200}
+      barHeight={20}
+      radius={isDesktopSection ? 10 : undefined}
+    />
   );
   if (isPhone) {
     // The phone section title's row
@@ -719,16 +741,32 @@ export function EarnDesktopHoldCardSkeleton({
       {isWide ? (
         <XStack h="$8" ai="center" gap={ROW_GAP} px={TILE_PX} mt="$3">
           <AssetColumn>
-            <Skeleton w={40} h={12} borderRadius="$2" />
+            <Skeleton
+              w={40}
+              h={isDesktopSection ? 10 : 12}
+              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+            />
           </AssetColumn>
           <Stack {...COLUMNS.network}>
-            <Skeleton w={52} h={12} borderRadius="$2" />
+            <Skeleton
+              w={52}
+              h={isDesktopSection ? 10 : 12}
+              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+            />
           </Stack>
           <Stack {...COLUMNS.balance}>
-            <Skeleton w={84} h={12} borderRadius="$2" />
+            <Skeleton
+              w={84}
+              h={isDesktopSection ? 10 : 12}
+              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+            />
           </Stack>
           <Stack {...COLUMNS.apr}>
-            <Skeleton w={52} h={12} borderRadius="$2" />
+            <Skeleton
+              w={52}
+              h={isDesktopSection ? 10 : 12}
+              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+            />
           </Stack>
           <Stack w={ACTION_WIDTH} flexShrink={0} />
         </XStack>
@@ -739,60 +777,68 @@ export function EarnDesktopHoldCardSkeleton({
         mt={skeletonRowsTop}
         px={isPhone ? '$pagePadding' : undefined}
       >
-        {Array.from({ length: rowCount }).map((_, index) => (
-          <XStack
-            key={index}
-            ai="center"
-            gap={ROW_GAP}
-            h={ROW_HEIGHT}
-            px={TILE_PX}
-            borderRadius="$3"
-            borderCurve="continuous"
-            bg={surfaces.rest}
-          >
-            {isWide ? (
-              <>
-                <AssetColumn>
-                  <Skeleton w="$8" h="$8" radius="round" />
-                  <Skeleton w={56} h={16} borderRadius="$2" />
-                </AssetColumn>
-                {/* Two network logos' outline, inside their rings */}
-                <XStack {...COLUMNS.network} ai="center" pl="$0.5">
-                  <Skeleton w={38} h={20} borderRadius="$full" />
-                </XStack>
-                <YStack {...COLUMNS.balance}>
-                  <SkeletonPair top={72} bottom={48} />
-                </YStack>
-                <YStack {...COLUMNS.apr}>
-                  <SkeletonPair top={48} bottom={88} />
-                </YStack>
-                <XStack w={ACTION_WIDTH} flexShrink={0} jc="flex-end">
-                  <Skeleton w={52} h={30} radius="round" />
-                </XStack>
-              </>
-            ) : (
-              <>
-                <Skeleton w="$8" h="$8" radius="round" />
-                <YStack flex={1} minWidth={0}>
-                  <SkeletonLine height={24} width={48} barHeight={16} />
-                  <YStack h={NARROW_SECOND_LINE_HEIGHT} jc="center" pl="$0.5">
-                    <Skeleton w={28} h={14} borderRadius="$full" />
+        {Array.from({ length: rowCount }).map((_, index) =>
+          isDesktopSection ? (
+            <Skeleton key={index} h={ROW_HEIGHT} radius={12} />
+          ) : (
+            <XStack
+              key={index}
+              ai="center"
+              gap={ROW_GAP}
+              h={ROW_HEIGHT}
+              px={TILE_PX}
+              borderRadius="$3"
+              borderCurve="continuous"
+              bg={surfaces.rest}
+            >
+              {isWide ? (
+                <>
+                  <AssetColumn>
+                    <Skeleton w="$8" h="$8" radius="round" />
+                    <Skeleton w={56} h={16} borderRadius="$2" />
+                  </AssetColumn>
+                  {/* Two network logos' outline, inside their rings */}
+                  <XStack {...COLUMNS.network} ai="center" pl="$0.5">
+                    <Skeleton w={38} h={20} borderRadius="$full" />
+                  </XStack>
+                  <YStack {...COLUMNS.balance}>
+                    <SkeletonPair top={72} bottom={48} />
                   </YStack>
-                </YStack>
-                <YStack ai="flex-end">
-                  <SkeletonPair top={72} bottom={48} />
-                </YStack>
-                <YStack ai="flex-end" minWidth={NARROW_RATE_WIDTH}>
-                  <SkeletonPair top={48} bottom={88} />
-                </YStack>
-              </>
-            )}
-          </XStack>
-        ))}
+                  <YStack {...COLUMNS.apr}>
+                    <SkeletonPair top={48} bottom={88} />
+                  </YStack>
+                  <XStack w={ACTION_WIDTH} flexShrink={0} jc="flex-end">
+                    <Skeleton w={52} h={30} radius="round" />
+                  </XStack>
+                </>
+              ) : (
+                <>
+                  <Skeleton w="$8" h="$8" radius="round" />
+                  <YStack flex={1} minWidth={0}>
+                    <SkeletonLine height={24} width={48} barHeight={16} />
+                    <YStack h={NARROW_SECOND_LINE_HEIGHT} jc="center" pl="$0.5">
+                      <Skeleton w={28} h={14} borderRadius="$full" />
+                    </YStack>
+                  </YStack>
+                  <YStack ai="flex-end">
+                    <SkeletonPair top={72} bottom={48} />
+                  </YStack>
+                  <YStack ai="flex-end" minWidth={NARROW_RATE_WIDTH}>
+                    <SkeletonPair top={48} bottom={88} />
+                  </YStack>
+                </>
+              )}
+            </XStack>
+          ),
+        )}
       </YStack>
       {variant === 'section' ? (
         <XStack h={44} ai="center" pl="$4">
-          <Skeleton w={88} h={14} borderRadius="$2" />
+          <Skeleton
+            w={88}
+            h={isDesktopSection ? 12 : 14}
+            {...(isDesktopSection ? { radius: 6 } : { borderRadius: '$2' })}
+          />
         </XStack>
       ) : null}
     </YStack>

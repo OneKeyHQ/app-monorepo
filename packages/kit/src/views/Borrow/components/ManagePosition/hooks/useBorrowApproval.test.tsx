@@ -323,6 +323,128 @@ describe('useBorrowApproval', () => {
     });
   });
 
+  it('does not open approval when the resolved account differs from the expected address', async () => {
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    backgroundMock.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+      '0xOther',
+    );
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'supply',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        accountAddress: '0xOwner',
+        onApprovedSubmit: jest.fn(),
+      }),
+    );
+    await act(async () => {
+      await result.current.onApprove();
+    });
+    expect(
+      backgroundMock.serviceAccount.getAccountAddressForApi,
+    ).toHaveBeenCalled();
+    expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+  });
+
+  it('does not start approval when the external owner revision changes while the risk notice is open', async () => {
+    const risk = createDeferred<boolean>();
+    mockEnsureRiskAccepted.mockReturnValueOnce(risk.promise);
+    let current = true;
+    const ownerCapability = {
+      isCurrent: () => current,
+      verifyCurrent: async () => current,
+    };
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'supply',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        accountAddress: '0xOwner',
+        ownerCapability,
+        onApprovedSubmit: jest.fn(),
+      }),
+    );
+    let approval: Promise<void> | undefined;
+    act(() => {
+      approval = result.current.onApprove();
+    });
+    current = false;
+    await act(async () => {
+      risk.resolve(true);
+      await approval;
+    });
+    expect(
+      backgroundMock.serviceAccount.getAccountAddressForApi,
+    ).not.toHaveBeenCalled();
+    expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+  });
+
+  it('rejects signing when the owner revision changes after approval confirmation opens', async () => {
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    let current = true;
+    const ownerCapability = {
+      isCurrent: () => current,
+      verifyCurrent: async () => current,
+    };
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'supply',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        accountAddress: '0xOwner',
+        ownerCapability,
+        onApprovedSubmit: jest.fn(),
+      }),
+    );
+    await act(async () => result.current.onApprove());
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    const confirmation = signatureConfirmMock.navigationToTxConfirm.mock
+      .calls[0][0] as {
+      onBeforeSend?: () => Promise<void>;
+    };
+    current = false;
+    await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+  });
+
+  it('does not allow direct submit when the owner changes during allowance refresh', async () => {
+    const allowance = createDeferred<{ allowanceParsed: string }>();
+    allowanceMock.fetchAllowanceResponse.mockReturnValueOnce(allowance.promise);
+    let current = true;
+    const ownerCapability = {
+      isCurrent: () => current,
+      verifyCurrent: async () => current,
+    };
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'supply',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        currentAllowance: '100',
+        accountAddress: '0xOwner',
+        ownerCapability,
+        onApprovedSubmit: jest.fn(),
+      }),
+    );
+    let readiness: Promise<boolean> | undefined;
+    act(() => {
+      readiness = result.current.ensureReadyToSubmit();
+    });
+    current = false;
+    await act(async () => {
+      allowance.resolve({ allowanceParsed: '100' });
+      expect(await readiness).toBe(false);
+    });
+  });
+
   it.each(['token', 'delegation', 'USDT reset'] as const)(
     'allows a new %s approval after a proven pre-broadcast cancellation',
     async (kind) => {
@@ -576,8 +698,10 @@ describe('useBorrowApproval', () => {
     workflowSpy.mockClear();
     signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
     const submit = jest.fn().mockResolvedValue(undefined);
-    const useRenderApproval = () =>
-      useBorrowApproval({
+    let ownerRevision = 1;
+    const useRenderApproval = () => {
+      const capturedRevision = ownerRevision;
+      return useBorrowApproval({
         action: 'repay',
         providerName: 'aave',
         amountValue: '5',
@@ -585,7 +709,12 @@ describe('useBorrowApproval', () => {
         approveTarget: tokenApproveTarget,
         onApprovedSubmit: submit,
         onApprovedTaskSubmit: submit,
+        ownerCapability: {
+          isCurrent: () => ownerRevision === capturedRevision,
+          verifyCurrent: async () => ownerRevision === capturedRevision,
+        },
       });
+    };
     const { result, unmount } = renderHook(useRenderApproval);
     await act(async () => {
       await result.current.onApprove();
@@ -623,6 +752,7 @@ describe('useBorrowApproval', () => {
     });
     expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
     expect(waitForTxFinalStatusMock).not.toHaveBeenCalled();
+    ownerRevision += 1;
     unmount();
     act(() =>
       approval.onLateBroadcastAccepted({

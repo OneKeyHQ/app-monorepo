@@ -39,6 +39,8 @@ export function EarnPhoneHome({
   holdRows,
   markets,
   isMarketsLoaded,
+  hasListError,
+  retryList,
   faqList,
   isFaqLoading,
   onOpenTokens,
@@ -65,6 +67,8 @@ export function EarnPhoneHome({
   holdRows: IEarnDesktopHoldRow[];
   markets: IEarnDesktopMarketReserves[];
   isMarketsLoaded: boolean;
+  hasListError?: boolean;
+  retryList?: () => Promise<void>;
   faqList: Array<{ question: string; answer: string }>;
   isFaqLoading: boolean;
   onOpenTokens: () => void;
@@ -117,6 +121,8 @@ export function EarnPhoneHome({
         <EarnPhoneLoansPreview
           markets={markets}
           isMarketsLoaded={isMarketsLoaded}
+          hasListError={hasListError}
+          retryList={retryList}
           onOpenPair={onOpenLoanPair}
           onOpenAll={onOpenLoans}
         />

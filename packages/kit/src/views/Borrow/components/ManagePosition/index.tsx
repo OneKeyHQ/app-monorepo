@@ -1,4 +1,11 @@
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
@@ -7,6 +14,7 @@ import {
   EarnFormCompactContext,
   EarnFormSummaryPart,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
+import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getTypedAmountValue } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 
 import { useUniversalBorrowAction } from '../UniversalBorrowAction';
@@ -25,6 +33,7 @@ import type {
   IManagePositionContextValue,
   IManagePositionProps,
   IManagePositionState,
+  ITokenSelectorTriggerProps,
 } from './types';
 import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask';
 
@@ -52,6 +61,7 @@ export function ManagePosition(props: IManagePositionProps) {
     approveTarget,
     borrowDelegationApproveTarget,
     currentAllowance,
+    ownerCapability,
   } = props;
 
   // State management
@@ -62,6 +72,15 @@ export function ManagePosition(props: IManagePositionProps) {
     submitting,
     setSubmitting,
   } = useManagePositionState(props);
+  const inputRevisionRef = useRef(0);
+  const setSelectorAmountValue = useCallback(
+    (value: string) => {
+      if (ownerCapability && !ownerCapability.isCurrent()) return;
+      inputRevisionRef.current += 1;
+      setAmountValue(value);
+    },
+    [ownerCapability, setAmountValue],
+  );
 
   // Amount input handlers
   const {
@@ -93,7 +112,7 @@ export function ManagePosition(props: IManagePositionProps) {
       selectableAssets,
       selectableAssetsLoading,
       onTokenSelect,
-      setAmountValue,
+      setAmountValue: setSelectorAmountValue,
     });
 
   // Action result (validation, transaction confirmation, etc.)
@@ -125,8 +144,78 @@ export function ManagePosition(props: IManagePositionProps) {
   // Entered once, as soon as both it and the decimals are in. After the clear
   // above, which also runs on mount (effects run in order). The loading form
   // StakeSection shows first is this same instance, without either
-  const { initialAmount, onAmountChange } = props;
+  const {
+    initialAmount,
+    onAmountChange,
+    autoSubmitKey,
+    onAutoSubmit,
+    isAutoSubmitCurrent: isAutoSubmitCapabilityCurrent,
+    preserveSubmittedAmount,
+  } = props;
   const isInitialAmountAppliedRef = useRef(false);
+  const [isInitialAmountApplied, setIsInitialAmountApplied] = useState(false);
+  const consumedAutoSubmitKeyRef = useRef<number | undefined>(undefined);
+  const submitScope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      accountId,
+      networkId,
+      providerName,
+      borrowMarketAddress,
+      borrowReserveAddress,
+      action,
+      amountValue,
+    ]),
+  );
+  const consumeAutoSubmit = useCallback(() => {
+    if (
+      autoSubmitKey === undefined ||
+      consumedAutoSubmitKeyRef.current === autoSubmitKey
+    ) {
+      return;
+    }
+    consumedAutoSubmitKeyRef.current = autoSubmitKey;
+    onAutoSubmit?.();
+  }, [autoSubmitKey, onAutoSubmit]);
+  const cancelAutoSubmitForEdit = useCallback(() => {
+    if (autoSubmitKey === undefined) return;
+    consumeAutoSubmit();
+    if (!isInitialAmountAppliedRef.current) {
+      isInitialAmountAppliedRef.current = true;
+      setIsInitialAmountApplied(true);
+    }
+  }, [consumeAutoSubmit, autoSubmitKey]);
+  const isAutoSubmitCurrent = useCallback(
+    () =>
+      autoSubmitKey !== undefined &&
+      consumedAutoSubmitKeyRef.current !== autoSubmitKey &&
+      (!isAutoSubmitCapabilityCurrent || isAutoSubmitCapabilityCurrent()),
+    [autoSubmitKey, isAutoSubmitCapabilityCurrent],
+  );
+  const onUserChangeAmountValue = useCallback(
+    (value: string) => {
+      inputRevisionRef.current += 1;
+      cancelAutoSubmitForEdit();
+      onChangeAmountValue(value);
+    },
+    [cancelAutoSubmitForEdit, onChangeAmountValue],
+  );
+  const onUserMax = useCallback(() => {
+    inputRevisionRef.current += 1;
+    cancelAutoSubmitForEdit();
+    onMax();
+  }, [cancelAutoSubmitForEdit, onMax]);
+  const onUserSelectPercentageStage = useCallback(
+    (percent: number) => {
+      inputRevisionRef.current += 1;
+      cancelAutoSubmitForEdit();
+      onSelectPercentageStage(percent);
+    },
+    [cancelAutoSubmitForEdit, onSelectPercentageStage],
+  );
+  const onUserBlurAmountValue = useCallback(() => {
+    inputRevisionRef.current += 1;
+    onBlurAmountValue();
+  }, [onBlurAmountValue]);
   // What is typed goes out as it changes; while the start amount is still
   // to come the box is only empty for now
   useEffect(() => {
@@ -145,6 +234,7 @@ export function ManagePosition(props: IManagePositionProps) {
     }
     isInitialAmountAppliedRef.current = true;
     onChangeAmountValue(initialAmount);
+    setIsInitialAmountApplied(true);
   }, [decimals, initialAmount, onChangeAmountValue]);
 
   // Submit handler
@@ -155,19 +245,39 @@ export function ManagePosition(props: IManagePositionProps) {
     ) => {
       if (!onConfirm) return;
 
+      const revision = inputRevisionRef.current;
+      const isScopeCurrent = submitScope.capture();
+      const isOwnerAndInputCurrent = () =>
+        !ownerCapability ||
+        (ownerCapability.isCurrent() &&
+          isScopeCurrent() &&
+          inputRevisionRef.current === revision);
+
+      if (
+        ownerCapability &&
+        (!isOwnerAndInputCurrent() ||
+          !(await ownerCapability.verifyCurrent()) ||
+          !isOwnerAndInputCurrent())
+      ) {
+        return;
+      }
+
       const started = await onConfirm({
         amount: getTypedAmountValue(amountValue),
         withdrawAll: baseState.isWithdrawAll,
         repayAll: baseState.isRepayAll,
         accountAddress,
         workflowHandoff,
+        isSubmitCurrent: ownerCapability ? isOwnerAndInputCurrent : undefined,
       });
 
       if (started === false) {
         return;
       }
 
-      setAmountValue('');
+      if (!preserveSubmittedAmount && isOwnerAndInputCurrent()) {
+        setAmountValue('');
+      }
     },
     [
       onConfirm,
@@ -175,11 +285,16 @@ export function ManagePosition(props: IManagePositionProps) {
       baseState.isWithdrawAll,
       baseState.isRepayAll,
       setAmountValue,
+      ownerCapability,
+      submitScope,
+      preserveSubmittedAmount,
     ],
   );
 
   const approval = useBorrowApproval({
     action,
+    accountAddress: props.accountAddress,
+    ownerCapability,
     providerName,
     amountValue,
     repayAll: baseState.isRepayAll,
@@ -199,6 +314,33 @@ export function ManagePosition(props: IManagePositionProps) {
     amountBoxTestID,
     onRefreshBalance,
   } = props;
+  const payWithTriggerOnPress = payWithTrigger?.onPress;
+  const payWithTriggerOnKeyDown = payWithTrigger?.onKeyDown;
+  const onUserOpenPayWith = useCallback(() => {
+    inputRevisionRef.current += 1;
+    consumeAutoSubmit();
+    (payWithTriggerOnPress ?? onTokenSelectorPress)?.();
+  }, [consumeAutoSubmit, onTokenSelectorPress, payWithTriggerOnPress]);
+  const onUserOpenTokenSelector = useCallback(() => {
+    inputRevisionRef.current += 1;
+    consumeAutoSubmit();
+    handleOpenTokenSelector();
+  }, [consumeAutoSubmit, handleOpenTokenSelector]);
+  const onUserPayWithKeyDown = useCallback<
+    NonNullable<ITokenSelectorTriggerProps['onKeyDown']>
+  >(
+    (event) => {
+      if (
+        event.target === event.currentTarget &&
+        (event.key === 'Enter' || event.key === ' ')
+      ) {
+        inputRevisionRef.current += 1;
+        consumeAutoSubmit();
+      }
+      payWithTriggerOnKeyDown?.(event);
+    },
+    [consumeAutoSubmit, payWithTriggerOnKeyDown],
+  );
   const effectiveTokenSelectorTriggerProps = useMemo(() => {
     if (approval.isFormInteractionLocked) {
       return {
@@ -212,17 +354,29 @@ export function ManagePosition(props: IManagePositionProps) {
       return {
         ...tokenSelectorTriggerProps,
         disabled: false,
-        onPress: onTokenSelectorPress,
         popover: undefined,
         // Reachable from the keyboard, as a picker that opens on press
-        ...buildKeyboardPressProps(onTokenSelectorPress),
         ...payWithTrigger,
+        ...(payWithTriggerOnKeyDown
+          ? { onKeyDown: onUserPayWithKeyDown }
+          : buildKeyboardPressProps(onUserOpenPayWith)),
+        onPress: onUserOpenPayWith,
+      };
+    }
+    if (tokenSelectorTriggerProps.onPress) {
+      return {
+        ...tokenSelectorTriggerProps,
+        onPress: onUserOpenTokenSelector,
       };
     }
     return tokenSelectorTriggerProps;
   }, [
     approval.isFormInteractionLocked,
     onTokenSelectorPress,
+    onUserOpenPayWith,
+    onUserPayWithKeyDown,
+    payWithTriggerOnKeyDown,
+    onUserOpenTokenSelector,
     payWithTrigger,
     tokenSelectorTriggerProps,
   ]);
@@ -256,23 +410,23 @@ export function ManagePosition(props: IManagePositionProps) {
     () => ({
       setAmountValue,
       setSubmitting,
-      onChangeAmountValue,
-      onBlurAmountValue,
-      onMax,
-      onSelectPercentageStage,
+      onChangeAmountValue: onUserChangeAmountValue,
+      onBlurAmountValue: onUserBlurAmountValue,
+      onMax: onUserMax,
+      onSelectPercentageStage: onUserSelectPercentageStage,
       onTokenSelect,
-      handleOpenTokenSelector,
+      handleOpenTokenSelector: onUserOpenTokenSelector,
       onSubmit: submitBorrowAction,
     }),
     [
       setAmountValue,
       setSubmitting,
-      onChangeAmountValue,
-      onBlurAmountValue,
-      onMax,
-      onSelectPercentageStage,
+      onUserChangeAmountValue,
+      onUserBlurAmountValue,
+      onUserMax,
+      onUserSelectPercentageStage,
       onTokenSelect,
-      handleOpenTokenSelector,
+      onUserOpenTokenSelector,
       submitBorrowAction,
     ],
   );
@@ -293,8 +447,8 @@ export function ManagePosition(props: IManagePositionProps) {
   return (
     <ManagePositionContext.Provider value={contextValue}>
       <StakingFormWrapper>
-        {/* The protocol stays under the amount; the alerts typing brings
-            up go below it */}
+        {/* Desktop amount errors appear above the protocol; phone errors
+            stay below it. */}
         <AmountInputSection
           title={props.inputTitle}
           afterInput={props.offerSwitch}
@@ -311,7 +465,11 @@ export function ManagePosition(props: IManagePositionProps) {
         )}
         <ActionFooter
           autoSubmitKey={props.autoSubmitKey}
-          onAutoSubmit={props.onAutoSubmit}
+          autoSubmitAmount={props.autoSubmitAmount}
+          autoSubmitAmountReady={isInitialAmountApplied}
+          isAutoSubmitCurrent={isAutoSubmitCurrent}
+          ownerCapability={ownerCapability}
+          onAutoSubmit={consumeAutoSubmit}
           isAmountFocused={isAmountFocused}
         />
         {splitsSummary ? (

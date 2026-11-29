@@ -16,6 +16,7 @@ import type { IYStackProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
@@ -190,9 +191,8 @@ function NetworkNameBadge({ name }: { name: string }) {
 
 /**
  * The wide layout's group: the wallet DeFi Portfolio's desktop protocol card
- * (ProtocolDesktopLayout), a hairline-bordered card whose header row carries
- * the logo, name, count, figure and chevron on the subdued surface, the
- * group's content below it while open.
+ * (ProtocolDesktopLayout), whose header row carries the logo, name, count,
+ * figure and chevron, with the group's content below it while open.
  */
 function GroupCard({
   name,
@@ -221,8 +221,8 @@ function GroupCard({
       borderRadius="$3"
       borderCurve="continuous"
       overflow="hidden"
-      bg="$bgApp"
-      borderWidth={StyleSheet.hairlineWidth}
+      bg={platformEnv.isDesktop ? '$bgSubdued' : '$bgApp'}
+      borderWidth={platformEnv.isDesktop ? 0 : StyleSheet.hairlineWidth}
       borderColor="$border"
       $theme-dark={{ borderColor: '$borderSubdued' }}
     >

@@ -71,6 +71,7 @@ type ISwapTokenSelectorDesktopProps = {
   listViewRef?: MutableRefObject<FlatList<ISwapTokenItem> | null>;
   popularTokens: ISwapToken[];
   showPopularTokens: boolean;
+  earnDesktopPopularTokens?: boolean;
   showLpTokenFilterSwitch: boolean;
   showLpTokensOnly: boolean;
   onLpTokenFilterChange: (value: boolean) => void;
@@ -296,6 +297,7 @@ export function SwapTokenSelectorDesktop({
   listViewRef,
   popularTokens,
   showPopularTokens,
+  earnDesktopPopularTokens,
   showLpTokenFilterSwitch,
   showLpTokensOnly,
   onLpTokenFilterChange,
@@ -667,7 +669,7 @@ export function SwapTokenSelectorDesktop({
             <SwapPopularTokenGroup
               tokens={popularTokens}
               onSelectToken={onSelectToken}
-              variant="desktop"
+              variant={earnDesktopPopularTokens ? 'earnDesktop' : 'desktop'}
             />
           </YStack>
         ) : null}

@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -8,6 +8,13 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { shouldInvalidateAccountScopedData } from '@onekeyhq/kit/src/utils/accountUpdate';
+import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
@@ -19,6 +26,7 @@ import {
   summarizeLoanPositionYield,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { parseFormattedLiquidityValue } from '../../utils/availableAssetsUtils';
 
 import { isSameReserve, parseLoanFigure } from './loanRouter.utils';
@@ -62,6 +70,17 @@ export async function getLoanNetworkAccountId({
   account: ILoanRouterAccount;
   networkId: string;
 }) {
+  const resolved = await getLoanNetworkAccount({ account, networkId });
+  return resolved?.accountId;
+}
+
+async function getLoanNetworkAccount({
+  account,
+  networkId,
+}: {
+  account: ILoanRouterAccount;
+  networkId: string;
+}) {
   if (!account.accountId && !account.indexedAccountId) {
     return undefined;
   }
@@ -72,7 +91,12 @@ export async function getLoanNetworkAccountId({
       indexedAccountId: account.indexedAccountId,
     })
     .catch(() => undefined);
-  return earnAccount?.accountId || undefined;
+  return earnAccount?.accountId
+    ? {
+        accountId: earnAccount.accountId,
+        accountAddress: earnAccount.accountAddress || undefined,
+      }
+    : undefined;
 }
 
 export type ILoanRoutePosition = Omit<
@@ -104,7 +128,12 @@ type IMarketParams = {
   marketAddress: string;
 };
 
-const readMarketPosition = (params: IMarketParams & { accountId: string }) =>
+type IPositionParams = IMarketParams & {
+  accountId: string;
+  expectedAccountAddress?: string;
+};
+
+const readMarketPosition = (params: IPositionParams) =>
   // The health factor alongside, so a position's figure is the server's
   Promise.all([
     backgroundApiProxy.serviceStaking
@@ -133,9 +162,9 @@ export function createLoanReads() {
   const marketKey = (params: IMarketParams) =>
     `${params.provider}|${params.networkId}|${params.marketAddress}`;
   return {
-    networkAccountId: (account: ILoanRouterAccount, networkId: string) =>
+    networkAccount: (account: ILoanRouterAccount, networkId: string) =>
       once(`account|${networkId}`, () =>
-        getLoanNetworkAccountId({ account, networkId }),
+        getLoanNetworkAccount({ account, networkId }),
       ),
     reserveDetails: (params: IMarketParams & { reserveAddress: string }) =>
       once(`reserve|${marketKey(params)}|${params.reserveAddress}`, () =>
@@ -143,15 +172,18 @@ export function createLoanReads() {
           .getBorrowReserveDetails(params)
           .catch(() => undefined),
       ),
-    position: (params: IMarketParams & { accountId: string }) =>
-      once(`position|${marketKey(params)}|${params.accountId}`, () =>
-        readMarketPosition(params),
+    position: (params: IPositionParams) =>
+      once(
+        `position|${marketKey(params)}|${params.accountId}|${params.expectedAccountAddress ?? ''}`,
+        () => readMarketPosition(params),
       ),
-    eModeStatus: (params: IMarketParams & { accountId: string }) =>
-      once(`eMode|${marketKey(params)}|${params.accountId}`, () =>
-        backgroundApiProxy.serviceStaking
-          .getBorrowEModeStatus(params)
-          .catch(() => undefined),
+    eModeStatus: (params: IPositionParams) =>
+      once(
+        `eMode|${marketKey(params)}|${params.accountId}|${params.expectedAccountAddress ?? ''}`,
+        () =>
+          backgroundApiProxy.serviceStaking
+            .getBorrowEModeStatus(params)
+            .catch(() => undefined),
       ),
   };
 }
@@ -162,10 +194,12 @@ export type ILoanReads = ReturnType<typeof createLoanReads>;
 export async function readLoanRoutePosition({
   route,
   networkAccountId,
+  expectedAccountAddress,
   reads,
 }: {
   route: ILoanRoute;
   networkAccountId: string;
+  expectedAccountAddress?: string;
   // Shared with the other routes read at the same time
   reads?: ILoanReads;
 }): Promise<ILoanRoutePosition | undefined> {
@@ -175,6 +209,7 @@ export async function readLoanRoutePosition({
     networkId: market.networkId,
     marketAddress: market.marketAddress,
     accountId: networkAccountId,
+    ...(expectedAccountAddress ? { expectedAccountAddress } : {}),
   };
   const [reserves, healthFactor] = reads
     ? await reads.position(marketParams)
@@ -304,7 +339,7 @@ export async function readLoanRoutePosition({
   };
 }
 
-async function readRouteFacts({
+export async function readRouteFacts({
   route,
   account,
   reads,
@@ -319,10 +354,9 @@ async function readRouteFacts({
     networkId: market.networkId,
     marketAddress: market.marketAddress,
   };
-  const networkAccountId = await reads.networkAccountId(
-    account,
-    market.networkId,
-  );
+  const networkAccount = await reads.networkAccount(account, market.networkId);
+  const networkAccountId = networkAccount?.accountId;
+  if (networkAccount && !networkAccount.accountAddress) return undefined;
   const [collateralDetail, borrowDetail, position] = await Promise.all([
     reads.reserveDetails({
       ...marketParams,
@@ -332,8 +366,13 @@ async function readRouteFacts({
       ...marketParams,
       reserveAddress: route.borrow.reserveAddress,
     }),
-    networkAccountId
-      ? readLoanRoutePosition({ route, networkAccountId, reads })
+    networkAccount
+      ? readLoanRoutePosition({
+          route,
+          networkAccountId: networkAccount.accountId,
+          expectedAccountAddress: networkAccount.accountAddress,
+          reads,
+        })
       : undefined,
   ]);
   // A failed position read is not an empty position. Leave only this route
@@ -356,12 +395,21 @@ async function readRouteFacts({
     const status = await reads.eModeStatus({
       ...marketParams,
       accountId: networkAccountId,
+      expectedAccountAddress: networkAccount?.accountAddress,
     });
     if (status?.eModeId) {
       eModeLabel = status.categories.find(
         (category) => category.eModeId === status.eModeId,
       )?.label;
     }
+  }
+  if (networkAccount?.accountAddress) {
+    const matches = await isTaskAccountCurrent({
+      accountId: networkAccount.accountId,
+      networkId: market.networkId,
+      accountAddress: networkAccount.accountAddress,
+    }).catch(() => false);
+    if (!matches) return undefined;
   }
   return {
     // With no wallet at all every market shows its rates, and the window's
@@ -370,6 +418,7 @@ async function readRouteFacts({
       Boolean(networkAccountId) ||
       (!account.accountId && !account.indexedAccountId),
     networkAccountId,
+    accountAddress: networkAccount?.accountAddress,
     collateralPrice:
       parseLoanFigure(collateralDetail?.oraclePrice) || undefined,
     borrowPrice: parseLoanFigure(borrowDetail?.oraclePrice) || undefined,
@@ -403,15 +452,55 @@ async function readRouteFacts({
  */
 export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
   const account = useLoanRouterAccount();
+  const {
+    version: selectorVersion,
+    isAligned: isSelectorAligned,
+    isCurrent: isSelectorCurrent,
+  } = useEarnSelectorRevision();
+  const [accountRevision, setAccountRevision] = useState(0);
+  const accountRevisionRef = useRef(0);
+  useEffect(() => {
+    if (!platformEnv.isDesktop) return undefined;
+    setAccountRevision(accountRevisionRef.current);
+    const onAccountUpdate = (payload: unknown) => {
+      if (!shouldInvalidateAccountScopedData(payload)) return;
+      accountRevisionRef.current += 1;
+      setAccountRevision(accountRevisionRef.current);
+    };
+    appEventBus.on(EAppEventBusNames.AccountUpdate, onAccountUpdate);
+    return () => {
+      accountRevisionRef.current += 1;
+      appEventBus.off(EAppEventBusNames.AccountUpdate, onAccountUpdate);
+    };
+  }, []);
   const routesKey = routes.map((route) => route.key).join(',');
-  const scope = `${account.accountId}|${account.indexedAccountId ?? ''}`;
+  const ownerScope = JSON.stringify([
+    account.accountId,
+    account.indexedAccountId,
+  ]);
+  const scope = JSON.stringify([
+    account.accountId,
+    account.indexedAccountId,
+    accountRevision,
+    selectorVersion,
+  ]);
   const lastRef = useRef<{
     scope: string;
     byRoute: Map<string, ILoanRouteFacts>;
   }>({ scope, byRoute: new Map() });
+  const trackingRef = useRef<{
+    scope: string;
+    byRoute: Map<string, ILoanRouteFacts>;
+  }>({
+    scope: ownerScope,
+    byRoute: new Map(),
+  });
   const requestRevisionRef = useRef(0);
   if (lastRef.current.scope !== scope) {
     lastRef.current = { scope, byRoute: new Map() };
+  }
+  if (trackingRef.current.scope !== ownerScope) {
+    trackingRef.current = { scope: ownerScope, byRoute: new Map() };
   }
 
   const { result, isLoading, run } = usePromiseResult(
@@ -451,17 +540,41 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
 
   const byRoute = useMemo(() => {
     const merged = new Map(lastRef.current.byRoute);
-    if (result?.scope === scope) {
+    if (
+      result?.scope === scope &&
+      accountRevisionRef.current === accountRevision
+    ) {
       result.failedRoutes.forEach((key) => merged.delete(key));
-      result.byRoute.forEach((facts, key) => merged.set(key, facts));
+      result.byRoute.forEach((facts, key) => {
+        merged.set(key, facts);
+        if (facts.networkAccountId && facts.accountAddress)
+          trackingRef.current.byRoute.set(key, facts);
+      });
     }
     lastRef.current.byRoute = merged;
     return merged;
-  }, [result, scope]);
+  }, [accountRevision, result, scope]);
+  const isFactsCurrent = useCallback(
+    () =>
+      accountRevisionRef.current === accountRevision &&
+      isSelectorAligned &&
+      isSelectorCurrent() &&
+      result?.scope === scope &&
+      result.routesKey === routesKey,
+    [
+      accountRevision,
+      isSelectorAligned,
+      isSelectorCurrent,
+      result,
+      routesKey,
+      scope,
+    ],
+  );
 
   return {
     account,
     byRoute,
+    trackingByRoute: trackingRef.current.byRoute,
     // Every route asked for has an answer
     isLoaded: routes.every(
       (route) =>
@@ -481,6 +594,7 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
         ? result.requestRevision
         : 0,
     nextFactsRevision: () => requestRevisionRef.current + 1,
+    isFactsCurrent,
     refresh: run,
   };
 }

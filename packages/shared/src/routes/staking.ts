@@ -1,5 +1,5 @@
 import type { EModalSwapRoutes, IModalSwapParamList } from './swap';
-import type { IBorrowReserveFormTab } from './tabEarn';
+import type { IBorrowReserveFormTab, IEarnExternalDraftOwner } from './tabEarn';
 import type {
   EAvailableAssetsTypeEnum,
   IEarnAvailableAsset,
@@ -66,6 +66,14 @@ type IBaseRouteParams = {
   networkId: string;
   accountId: string;
   indexedAccountId?: string;
+};
+
+type IEarnExternalOwnerCapability = {
+  token: string;
+  revision: string;
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+  subscribe: (listener: () => void) => () => void;
 };
 
 interface IDetailPageInfoParams extends IBaseRouteParams {
@@ -173,6 +181,8 @@ export type IModalStakingParamList = {
       // Pay with's token, with the amount typed in it (back from the page
       // the window's Details opened: the window as it was left)
       payKey?: string;
+      draftOwner?: IEarnExternalDraftOwner;
+      guideOrigin?: string;
     };
     // Fires after a deposit/withdraw confirms, before this modal pops. The
     // inline wide-layout ManagePositionPart takes the same callback as a prop;
@@ -209,12 +219,14 @@ export type IModalStakingParamList = {
     heldTokens?: IEarnPayWithToken[];
     accountIdByNetwork?: Record<string, string>;
     preservePayWithAccount?: boolean;
+    externalOwner?: IEarnExternalOwnerCapability;
     // Called with the pick after the picker closes
     onSelect: (token: IEarnPayWithToken) => void;
   };
   [EModalStakingRoutes.EarnPayWithTokenRisk]: IModalSwapParamList[EModalSwapRoutes.TokenRiskReminder] & {
     // The picker's height, which the reminder keeps (see the picker's)
     modalHeight?: number;
+    wideDesktopPicker?: boolean;
   };
   // A collateral and a loan, and every market that takes the pair, opened
   // from a Loans row on the desktop DeFi home. routeKey is the row's pair
@@ -239,6 +251,11 @@ export type IModalStakingParamList = {
     borrowAmount?: string;
     ltv?: number;
     payKey?: string;
+    draftOwner?: {
+      accountId?: string;
+      indexedAccountId?: string;
+      ownerToken?: string;
+    };
   };
   [EModalStakingRoutes.EarnRouterAssetSelect]: {
     purpose: IEarnAssetSelectPurpose;
@@ -254,6 +271,7 @@ export type IModalStakingParamList = {
     networkName?: string;
     // Wide windows: over a taller modal, its height (as Pay with's picker)
     modalHeight?: number;
+    externalOwner?: IEarnExternalOwnerCapability;
     // Called with the pick after the list closes
     onSelect: (pick: IEarnAssetPick) => void;
   };

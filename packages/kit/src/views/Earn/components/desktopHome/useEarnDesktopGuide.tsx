@@ -19,6 +19,7 @@ import {
   getGuideScope,
   hasGuideGas,
   nextPreviewStep,
+  shouldResetCompletedGuide,
 } from './earnGuide.utils';
 import { EARN_GUIDE_HEADER_HEIGHT, EarnGuideGhost } from './EarnGuideGhost';
 import { earnGuideStore, useEarnGuide } from './earnGuideStore';
@@ -52,6 +53,8 @@ const isOnScreen = ({ x, y, width, height }: IEarnGuideRect) =>
 export function useEarnDesktopGuide({
   accountId,
   indexedAccountId,
+  resolvedScope,
+  isScopePending,
   walletId,
   hasWallet,
   hasPositions,
@@ -62,6 +65,8 @@ export function useEarnDesktopGuide({
 }: {
   accountId?: string;
   indexedAccountId?: string;
+  resolvedScope?: string;
+  isScopePending?: boolean;
   walletId?: string;
   hasWallet: boolean;
   hasPositions: boolean;
@@ -73,7 +78,8 @@ export function useEarnDesktopGuide({
   isWide: boolean;
 }) {
   const navigation = useAppNavigation();
-  const guideScope = getGuideScope({ accountId, indexedAccountId });
+  const guideScope =
+    resolvedScope ?? getGuideScope({ accountId, indexedAccountId });
   const gas = useMemo(
     () => findGuideGas(walletNetworkGroups, getEarnGuideNetworkId()),
     [walletNetworkGroups],
@@ -86,19 +92,29 @@ export function useEarnDesktopGuide({
         ? accountUtils.isWatchingWallet({ walletId })
         : false,
       hasPositions,
-      isLoading,
+      isLoading: isLoading || Boolean(isScopePending),
       hasGas: hasGuideGas(gas),
     });
-  }, [gas, guideScope, hasPositions, hasWallet, isLoading, walletId]);
+  }, [
+    gas,
+    guideScope,
+    hasPositions,
+    hasWallet,
+    isLoading,
+    isScopePending,
+    walletId,
+  ]);
   const guide = useEarnGuide();
   // The guide can't be put away: an account back to no positions after
   // finishing it starts over
-  const isFinishedWithoutPositions =
-    !guide.isPreview &&
-    !isLoading &&
-    hasWallet &&
-    !hasPositions &&
-    Boolean(guide.saved.completed);
+  const isFinishedWithoutPositions = shouldResetCompletedGuide({
+    isDesktop: Boolean(platformEnv.isDesktop),
+    isPreview: guide.isPreview,
+    isLoading: isLoading || Boolean(isScopePending),
+    hasWallet,
+    hasPositions,
+    saved: guide.saved,
+  });
   useEffect(() => {
     if (isFinishedWithoutPositions) {
       earnGuideStore.reset(guideScope);

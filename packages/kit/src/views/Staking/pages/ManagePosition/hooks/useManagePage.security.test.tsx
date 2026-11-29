@@ -28,6 +28,7 @@ import { renderHook } from '@testing-library/react-native';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EManagePageActionType,
   EManagePositionType,
@@ -48,8 +49,14 @@ const params = {
   vault,
   type: EManagePositionType.Staking,
 };
+const originalIsDesktop = platformEnv.isDesktop;
+
+afterEach(() => {
+  platformEnv.isDesktop = originalIsDesktop;
+});
 
 it('loads lending data for the account resolved on the requested network', async () => {
+  platformEnv.isDesktop = true;
   const staking = jest.mocked(backgroundApiProxy.serviceStaking);
   staking.getEarnAccount.mockResolvedValue({
     accountId: 'target-network-account',
@@ -57,10 +64,16 @@ it('loads lending data for the account resolved on the requested network', async
   } as NonNullable<Awaited<ReturnType<typeof staking.getEarnAccount>>>);
   staking.getBorrowManagePage.mockResolvedValue({
     withdrawApprove: undefined,
+    supply: {
+      data: {
+        balance: '0.25',
+        token: { info: { address: '0xtoken', symbol: 'USDT' }, price: '1' },
+      },
+    },
   } as Awaited<ReturnType<typeof staking.getBorrowManagePage>>);
   const hook = jest.mocked(usePromiseResult);
   hook.mockReturnValue(response());
-  renderHook(() =>
+  const view = renderHook(() =>
     useManagePage({
       ...params,
       accountId: '',
@@ -73,13 +86,19 @@ it('loads lending data for the account resolved on the requested network', async
   const call = hook.mock.lastCall;
   if (!call)
     throw new OneKeyLocalError('Manage-page loader was not registered');
-  await call[0]();
+  const fetched = await call[0]();
   expect(staking.getBorrowManagePage.mock.calls).toContainEqual([
     expect.objectContaining({
       accountId: 'target-network-account',
       networkId: params.networkId,
     }),
   ]);
+  hook.mockReturnValue({ ...response(), result: fetched });
+  view.rerender({});
+  expect(view.result.current.tokenInfo?.accountId).toBe(
+    'target-network-account',
+  );
+  expect(view.result.current.tokenInfo?.balanceVerified).toBe(true);
 });
 
 function response(selection = params) {

@@ -101,8 +101,15 @@ export function LoanLtvBar({
   const capRowRef = useRef<HTMLDivElement>(null);
   const capLabelRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  const activePointerRef = useRef<
+    { id: number; target: HTMLDivElement } | undefined
+  >(undefined);
   const pendingRef = useRef<number | undefined>(undefined);
   const frameRef = useRef<number | undefined>(undefined);
+  const onSlideEndRef = useRef(onSlideEnd);
+  useLayoutEffect(() => {
+    onSlideEndRef.current = onSlideEnd;
+  }, [onSlideEnd]);
   const [dragValue, setDragValue] = useState<number>();
   const [focusVisible, setFocusVisible] = useState(false);
   // How far the line under the bar moves off center to stay within the
@@ -125,6 +132,32 @@ export function LoanLtvBar({
       frameRef.current = undefined;
     }
   }, []);
+  const cancelDrag = useCallback(
+    (resetVisual: boolean) => {
+      cancelFrame();
+      pendingRef.current = undefined;
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      const pointer = activePointerRef.current;
+      activePointerRef.current = undefined;
+      if (pointer) {
+        try {
+          if (pointer.target.hasPointerCapture(pointer.id)) {
+            pointer.target.releasePointerCapture(pointer.id);
+          }
+        } catch {
+          // The browser may already have released capture when the view unmounted.
+        }
+      }
+      if (resetVisual) setDragValue(undefined);
+      onSlideEndRef.current?.();
+    },
+    [cancelFrame],
+  );
+  useLayoutEffect(() => {
+    if (isDisabled) cancelDrag(true);
+  }, [cancelDrag, isDisabled]);
+  useEffect(() => () => cancelDrag(false), [cancelDrag]);
   // The page's figures follow a drag once a frame
   const emit = useCallback(
     (value: number) => {
@@ -141,8 +174,6 @@ export function LoanLtvBar({
     },
     [onChange],
   );
-  useEffect(() => cancelFrame, [cancelFrame]);
-
   const valueAt = useCallback(
     (clientX: number) => {
       const track = trackRef.current;
@@ -163,9 +194,13 @@ export function LoanLtvBar({
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (isDisabled) {
+      if (isDisabled || draggingRef.current) {
         return;
       }
+      activePointerRef.current = {
+        id: event.pointerId,
+        target: event.currentTarget,
+      };
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
       } catch {
@@ -183,30 +218,45 @@ export function LoanLtvBar({
   );
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!draggingRef.current) {
+      if (
+        !draggingRef.current ||
+        isDisabled ||
+        activePointerRef.current?.id !== event.pointerId
+      ) {
         return;
       }
       const value = valueAt(event.clientX);
       setDragValue(value);
       emit(value);
     },
-    [emit, valueAt],
+    [emit, isDisabled, valueAt],
   );
   // Let go: the last value is final. A frame still waiting would hand the
   // page a value in motion after it
-  const finishDrag = useCallback(() => {
-    if (!draggingRef.current) {
-      return;
-    }
-    draggingRef.current = false;
-    cancelFrame();
-    if (pendingRef.current !== undefined) {
-      onChange(pendingRef.current, true);
-      pendingRef.current = undefined;
-    }
-    setDragValue(undefined);
-    onSlideEnd?.();
-  }, [cancelFrame, onChange, onSlideEnd]);
+  const finishDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (
+        !draggingRef.current ||
+        activePointerRef.current?.id !== event.pointerId
+      ) {
+        return;
+      }
+      if (isDisabled) {
+        cancelDrag(true);
+        return;
+      }
+      draggingRef.current = false;
+      activePointerRef.current = undefined;
+      cancelFrame();
+      if (pendingRef.current !== undefined) {
+        onChange(pendingRef.current, true);
+        pendingRef.current = undefined;
+      }
+      setDragValue(undefined);
+      onSlideEnd?.();
+    },
+    [cancelDrag, cancelFrame, isDisabled, onChange, onSlideEnd],
+  );
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {

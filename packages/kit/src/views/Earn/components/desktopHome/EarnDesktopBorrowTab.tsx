@@ -47,6 +47,7 @@ import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSel
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
 
+import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
   EARN_DESKTOP_LOAN_LTV,
@@ -59,6 +60,10 @@ import {
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
+import {
+  EarnDesktopEmptyPlaceholder,
+  EarnDesktopSearchEmpty,
+} from './EarnDesktopSearchEmpty';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
 import { useStableItems } from './useContentStable';
@@ -72,10 +77,10 @@ import type {
 } from './earnDesktopHome.utils';
 import type { IEarnDesktopYourLoansProps } from './EarnDesktopYourLoans';
 
-// Laid out as the Earn tab's table: one set of columns for the labels and the
-// rows, its row height and its gap between columns
+// The labels and rows share columns, with the Earn table's gap between them
 const ROW_GAP = '$3';
 const ROW_HEIGHT = 56;
+const DESKTOP_WIDE_ROW_HEIGHT = 60;
 const PAGE_SIZE = 20;
 const column = (
   flex: number,
@@ -130,6 +135,7 @@ const NARROW_SEARCH_BAR_CONTAINER_PROPS = {
   borderColor: '$transparent' as const,
   overflow: 'hidden' as const,
 };
+const DESKTOP_SEARCH_INPUT_STYLE = { pl: 32 } as const;
 // Hovers ease their color over the app's quick fade; under reduced motion
 // the color changes at once
 const HOVER_MOTION = {
@@ -189,7 +195,12 @@ function AssetFilter({
   // Select's own trigger
   const [isOpen, setIsOpen] = useState(false);
   const items = useMemo<ISelectItem[]>(
-    () => options.map((option) => ({ label: getLabel(option), value: option })),
+    () =>
+      options.map((option) => ({
+        label: getLabel(option),
+        value: option,
+        ...(platformEnv.isDesktop ? { paddingHorizontal: '$3' as const } : {}),
+      })),
     [getLabel, options],
   );
   const isOn = value !== 'all';
@@ -396,7 +407,9 @@ function BasicPairRow({
     <ListItem
       testID={`earn-desktop-loan-${pair.key}`}
       role="button"
-      minHeight={ROW_HEIGHT}
+      minHeight={
+        platformEnv.isDesktop && isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT
+      }
       gap={ROW_GAP}
       userSelect="none"
       onPress={onPress}
@@ -635,18 +648,28 @@ function BasicEarnDesktopBorrowTab({
   isLoaded,
   isActive,
   walletNetworkGroups,
+  isWalletLoaded = true,
+  hasWalletError,
+  retryWallet,
   onOpenPair,
   yourLoans,
+  hasListError,
+  retryList,
 }: {
   markets: IEarnDesktopMarketReserves[];
   isLoaded: boolean;
   /** The tab is in view; it mounts hidden as it's pointed at */
   isActive: boolean;
   walletNetworkGroups: IEarnDesktopWalletNetworkGroup[];
+  isWalletLoaded?: boolean;
+  hasWalletError?: boolean;
+  retryWallet?: () => Promise<void>;
   // A row opens the Loans router on its pair, on the market it shows
   onOpenPair: (pair: IEarnDesktopLoanPair) => void;
   /** The account's loans, shown over the list; each opens its market's page */
   yourLoans: IEarnDesktopYourLoansProps;
+  hasListError?: boolean;
+  retryList?: () => Promise<void>;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -668,7 +691,10 @@ function BasicEarnDesktopBorrowTab({
   // loan most take. "In your wallet" is one pick away
   const [pickedCollateral, setPickedCollateral] = useState<IAssetFilter>();
   const [pickedBorrow, setPickedBorrow] = useState<IAssetFilter>();
-  const collateralFilter = pickedCollateral ?? 'all';
+  const collateralFilter =
+    pickedCollateral === 'wallet' && !isWalletLoaded
+      ? 'all'
+      : (pickedCollateral ?? 'all');
   const borrowFilter = pickedBorrow ?? 'stable';
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const [searchText, setSearchText] = useState('');
@@ -683,10 +709,10 @@ function BasicEarnDesktopBorrowTab({
     const types = new Set(pairs.map((pair) => pair.collateral.type));
     return [
       'all',
-      ...(walletPairs.length ? (['wallet'] as const) : []),
+      ...(isWalletLoaded && walletPairs.length ? (['wallet'] as const) : []),
       ...ASSET_TYPE_ORDER.filter((type) => types.has(type)),
     ];
-  }, [pairs, walletPairs.length]);
+  }, [isWalletLoaded, pairs, walletPairs.length]);
   const borrowOptions = useMemo<IAssetFilter[]>(() => {
     const types = new Set(pairs.map((pair) => pair.borrow.type));
     return ['all', ...ASSET_TYPE_ORDER.filter((type) => types.has(type))];
@@ -761,9 +787,23 @@ function BasicEarnDesktopBorrowTab({
     setPickedCollateral('all');
     setPickedBorrow('all');
     setSelectedNetworkIds([]);
+    if (platformEnv.isDesktop) {
+      setSearchText('');
+    }
     resetPage();
   };
   const isLoading = !isLoaded && !pairs.length;
+  const isSearchEmpty = Boolean(
+    platformEnv.isDesktop &&
+    !isLoading &&
+    !rows.length &&
+    searchText.trim() &&
+    typedPairs.some(
+      (pair) =>
+        !selectedNetworkIds.length ||
+        selectedNetworkIds.includes(pair.market.networkId),
+    ),
+  );
   const shown = rows.slice(0, shownCount);
   const moreCount = Math.min(PAGE_SIZE, rows.length - shown.length);
 
@@ -818,9 +858,17 @@ function BasicEarnDesktopBorrowTab({
   );
 
   let list = null;
-  if (isLoading || (!isActive && !areLogosWarm)) {
+  if (hasListError && retryList && !pairs.length) {
+    list = <EarnAccountMarketsError onRetry={retryList} />;
+  } else if (isLoading || (!isActive && !areLogosWarm)) {
     list = Array.from({ length: 6 }).map((_, index) => (
-      <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
+      <ListItem
+        key={index}
+        minHeight={
+          platformEnv.isDesktop && isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT
+        }
+        gap={ROW_GAP}
+      >
         <XStack flex={1} ai="center" gap="$3">
           <Skeleton w="$8" h="$8" radius="round" />
           <Skeleton w={120} h={18} borderRadius="$2" />
@@ -868,9 +916,49 @@ function BasicEarnDesktopBorrowTab({
     </>
   );
 
+  const narrowSearchBarContainerProps = platformEnv.isDesktop
+    ? {
+        ...NARROW_SEARCH_BAR_CONTAINER_PROPS,
+        flex: undefined,
+        w: '100%' as const,
+      }
+    : NARROW_SEARCH_BAR_CONTAINER_PROPS;
+  const searchBar = (
+    <SearchBar
+      testID="earn-desktop-loans-search"
+      size="small"
+      value={searchText}
+      placeholder={intl.formatMessage({
+        id: ETranslations.global_search_asset,
+      })}
+      onChangeText={(text) => {
+        setSearchText(text);
+        resetPage();
+      }}
+      containerProps={
+        isWide ? SEARCH_BAR_CONTAINER_PROPS : narrowSearchBarContainerProps
+      }
+      {...(platformEnv.isDesktop
+        ? {
+            leftIconName: undefined,
+            InputComponentStyle: DESKTOP_SEARCH_INPUT_STYLE,
+          }
+        : {})}
+    />
+  );
+
   return (
     <YStack>
       <EarnDesktopYourLoans {...yourLoans} />
+      {hasWalletError && retryWallet ? (
+        <EarnAccountMarketsError
+          onRetry={retryWallet}
+          testID="earn-loans-wallet-retry"
+        />
+      ) : null}
+      {hasListError && retryList && pairs.length ? (
+        <EarnAccountMarketsError onRetry={retryList} />
+      ) : null}
       <YStack gap="$4">
         <XStack ai="center" jc="space-between" gap="$4" flexWrap="wrap">
           {isWide ? (
@@ -903,30 +991,40 @@ function BasicEarnDesktopBorrowTab({
                 ...(reduceMotion ? undefined : HOVER_MOTION),
               }}
             />
-            <SearchBar
-              testID="earn-desktop-loans-search"
-              size="small"
-              value={searchText}
-              placeholder={intl.formatMessage({
-                id: ETranslations.global_search_asset,
-              })}
-              onChangeText={(text) => {
-                setSearchText(text);
-                resetPage();
-              }}
-              containerProps={
-                isWide
-                  ? SEARCH_BAR_CONTAINER_PROPS
-                  : NARROW_SEARCH_BAR_CONTAINER_PROPS
-              }
-            />
+            {platformEnv.isDesktop ? (
+              <Stack
+                position="relative"
+                width={isWide ? 220 : undefined}
+                flex={isWide ? undefined : 1}
+                minWidth={0}
+              >
+                {searchBar}
+                <Stack
+                  position="absolute"
+                  left={9}
+                  top="50%"
+                  y={-9}
+                  pointerEvents="none"
+                >
+                  <Icon name="SearchOutline" size="$4.5" color="$iconSubdued" />
+                </Stack>
+              </Stack>
+            ) : (
+              searchBar
+            )}
           </XStack>
         </XStack>
-        {!isLoading && !rows.length ? (
+        {!isLoading && !rows.length && !isSearchEmpty ? (
           // No pairs at all is missing data, not a filter's miss
           <EarnListEmptyState
             isFiltered={isFiltered && pairs.length > 0}
-            onReset={hasPickedFilters ? handleResetFilters : undefined}
+            resetTestID="earn-desktop-loans-reset-filters"
+            onReset={
+              hasPickedFilters ||
+              (platformEnv.isDesktop && Boolean(searchText.trim()))
+                ? handleResetFilters
+                : undefined
+            }
           />
         ) : (
           <YStack mx="$-5">
@@ -976,19 +1074,95 @@ function BasicEarnDesktopBorrowTab({
                 jc="flex-end"
                 gap="$1"
               >
-                <NetApyInfo />
+                {platformEnv.isDesktop && isWide ? null : <NetApyInfo />}
                 <EarnDesktopSortLabel
                   sort="net"
                   current={sort}
                   onPress={handleSort}
                   testID="earn-desktop-loans-sort-net"
+                  hint={
+                    platformEnv.isDesktop && isWide
+                      ? earnCopy.loanNetApyInfo(
+                          `${EARN_DESKTOP_LOAN_LTV * 100}%`,
+                        )
+                      : undefined
+                  }
                 >
                   {netApyLabel}
                 </EarnDesktopSortLabel>
               </XStack>
               <Stack w={isWide ? ACTION_COLUMN_WIDTH : '$5'} flexShrink={0} />
             </ListItem>
-            {list}
+            {isSearchEmpty ? (
+              <EarnDesktopSearchEmpty
+                testID="earn-desktop-loans-clear-search"
+                onClear={() => {
+                  setSearchText('');
+                  resetPage();
+                }}
+              >
+                {[0, 1, 2].map((index) => (
+                  <ListItem
+                    key={index}
+                    minHeight={
+                      platformEnv.isDesktop && isWide
+                        ? DESKTOP_WIDE_ROW_HEIGHT
+                        : ROW_HEIGHT
+                    }
+                    gap={ROW_GAP}
+                  >
+                    {isWide ? (
+                      <>
+                        <XStack {...COLUMNS.collateral} ai="center" gap="$3">
+                          <EarnDesktopEmptyPlaceholder width={32} height={32} />
+                          <EarnDesktopEmptyPlaceholder
+                            width={[44, 35, 40][index]}
+                          />
+                        </XStack>
+                        <XStack {...COLUMNS.borrow} ai="center" gap="$3">
+                          <EarnDesktopEmptyPlaceholder width={32} height={32} />
+                          <EarnDesktopEmptyPlaceholder
+                            width={[48, 38, 43][index]}
+                          />
+                        </XStack>
+                        <XStack {...COLUMNS.market} ai="center" gap="$3">
+                          <EarnDesktopEmptyPlaceholder width={24} height={24} />
+                          <EarnDesktopEmptyPlaceholder
+                            width={[72, 58, 65][index]}
+                          />
+                        </XStack>
+                        <Stack {...COLUMNS.supply}>
+                          <EarnDesktopEmptyPlaceholder width={44} />
+                        </Stack>
+                        <Stack {...COLUMNS.borrowApy}>
+                          <EarnDesktopEmptyPlaceholder width={44} />
+                        </Stack>
+                      </>
+                    ) : (
+                      <XStack flex={1} ai="center" gap="$3">
+                        <EarnDesktopEmptyPlaceholder width={32} height={32} />
+                        <EarnDesktopEmptyPlaceholder width={64} />
+                      </XStack>
+                    )}
+                    <Stack {...(isWide ? COLUMNS.net : { flexShrink: 0 })}>
+                      <EarnDesktopEmptyPlaceholder width={48} />
+                    </Stack>
+                    <Stack
+                      w={isWide ? ACTION_COLUMN_WIDTH : '$5'}
+                      flexShrink={0}
+                      ai="flex-end"
+                    >
+                      <EarnDesktopEmptyPlaceholder
+                        width={isWide ? 64 : 16}
+                        height={isWide ? 28 : 16}
+                      />
+                    </Stack>
+                  </ListItem>
+                ))}
+              </EarnDesktopSearchEmpty>
+            ) : (
+              list
+            )}
             {moreCount > 0 ? (
               <MoreRows
                 count={moreCount}

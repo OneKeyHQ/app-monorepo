@@ -26,6 +26,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { parseBorrowMarketsResponse } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -3658,6 +3659,13 @@ class ServiceStaking extends ServiceBase {
   }
 
   @backgroundMethod()
+  async getBorrowMarketsStrict() {
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const response = await client.get<unknown>('/earn/v1/borrow/markets');
+    return parseBorrowMarketsResponse(response.data);
+  }
+
+  @backgroundMethod()
   async getBorrowReserves(
     params: IBorrowReserveRequestParams & { expectedAccountAddress?: string },
   ) {
@@ -3984,6 +3992,7 @@ class ServiceStaking extends ServiceBase {
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     type: 'supply' | 'withdraw' | 'borrow' | 'repay';
   }) {
     return loadBorrowActionServiceUtils().then((utils) =>
@@ -4010,6 +4019,7 @@ class ServiceStaking extends ServiceBase {
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   }) {
     return loadBorrowActionServiceUtils().then((utils) =>
       utils.getBorrowEModeStatus(this, params),

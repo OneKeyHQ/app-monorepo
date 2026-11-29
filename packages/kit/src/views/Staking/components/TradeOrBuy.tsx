@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -23,16 +23,26 @@ const defaultSwapConfig = {
   isSupportCrossChain: false,
 };
 
+type IFundingActionGuard = {
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+  importAccountKey?: string;
+  walletId: string;
+  walletType?: string;
+};
+
 function BasicTradeOrBuy({
   token,
   accountId,
   networkId,
   containerStyle,
+  actionGuard,
 }: {
   token: IToken;
   accountId: string;
   networkId: string;
   containerStyle?: IXStackProps;
+  actionGuard?: IFundingActionGuard;
 }) {
   const {
     activeAccount: { wallet },
@@ -40,10 +50,17 @@ function BasicTradeOrBuy({
   const networkIdsMap = getNetworkIdsMap();
   const intl = useIntl();
   const { handleSwap } = useHandleSwap();
+  const fundingSwapPending = useRef(false);
 
   const handleOnSwap = useCallback(async () => {
-    await handleSwap({ token, networkId });
-  }, [handleSwap, token, networkId]);
+    if (actionGuard && fundingSwapPending.current) return;
+    if (actionGuard) fundingSwapPending.current = true;
+    try {
+      await handleSwap({ token, networkId, ...actionGuard });
+    } finally {
+      if (actionGuard) fundingSwapPending.current = false;
+    }
+  }, [actionGuard, handleSwap, token, networkId]);
 
   // Whether trade is available on this network. Some networks (e.g. Katana) are
   // not swap-supported yet, so the "Trade" button must not route to an empty
@@ -98,11 +115,13 @@ function BasicTradeOrBuy({
           label={intl.formatMessage({ id: ETranslations.global_buy })}
           networkId={networkId}
           accountId={accountId}
-          walletType={wallet?.type}
-          walletId={wallet?.id ?? ''}
+          walletType={actionGuard ? actionGuard.walletType : wallet?.type}
+          walletId={actionGuard ? actionGuard.walletId : (wallet?.id ?? '')}
           tokenAddress={token.address}
           tokenSymbol={token.symbol}
           source="earn"
+          buyOnly={Boolean(actionGuard)}
+          actionGuard={actionGuard}
         />
       </XStack>
     </XStack>
@@ -114,11 +133,13 @@ export function TradeOrBuy({
   accountId,
   networkId,
   containerStyle,
+  actionGuard,
 }: {
   token: IToken;
   accountId: string;
   networkId: string;
   containerStyle?: IXStackProps;
+  actionGuard?: IFundingActionGuard;
 }) {
   return (
     <HomeTokenListProviderMirror>
@@ -127,6 +148,7 @@ export function TradeOrBuy({
         accountId={accountId}
         networkId={networkId}
         containerStyle={containerStyle}
+        actionGuard={actionGuard}
       />
     </HomeTokenListProviderMirror>
   );

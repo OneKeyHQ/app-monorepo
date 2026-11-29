@@ -6,6 +6,7 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IBorrowTransactionConfirmation,
   ICheckAmountAlert,
@@ -613,13 +614,21 @@ export function useUniversalBorrowAction({
         }
 
         if (Number(response.code) === 0) {
+          const invalidResult =
+            platformEnv.isDesktop && typeof response.data?.result !== 'boolean';
           setCheckAmountState({
             requestKey,
-            checkAmountMessage: '',
-            checkAmountAlerts: response.data?.alerts || [],
+            checkAmountMessage: invalidResult
+              ? intl.formatMessage({
+                  id: ETranslations.global_an_error_occurred,
+                })
+              : '',
+            checkAmountAlerts: invalidResult ? [] : response.data?.alerts || [],
             checkAmountLoading: false,
-            checkAmountResult: response.data?.result,
-            riskOfLiquidationAlert: response.data?.riskOfLiquidationAlert,
+            checkAmountResult: invalidResult ? false : response.data?.result,
+            riskOfLiquidationAlert: invalidResult
+              ? undefined
+              : response.data?.riskOfLiquidationAlert,
           });
         } else {
           setCheckAmountState({

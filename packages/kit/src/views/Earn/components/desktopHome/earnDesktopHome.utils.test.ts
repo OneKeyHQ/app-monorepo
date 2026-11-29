@@ -434,9 +434,38 @@ describe('getAssetSortApr', () => {
     expect(
       getAssetSortApr({
         aprWithoutFee: '14.78',
+        minAprInfo: { normal: { text: '14.78% APY' } },
         maxAprInfo: { normal: { text: '15.87% APY' } },
       } as IEarnAvailableAsset),
     ).toBe(15.87);
+  });
+
+  it('ignores a maximum when the displayed range is incomplete', () => {
+    expect(
+      getAssetSortApr({
+        aprWithoutFee: '1',
+        maxAprInfo: { normal: { text: '10%' } },
+        aprInfo: { normal: { text: '2%' } },
+      } as IEarnAvailableAsset),
+    ).toBe(2);
+    expect(
+      getAssetSortApr({
+        aprWithoutFee: '1',
+        rewardUnit: '',
+        minAprInfo: { normal: { text: '3%' } },
+        maxAprInfo: { normal: { text: '10%' } },
+        aprInfo: { normal: { text: '2%' } },
+      } as IEarnAvailableAsset),
+    ).toBe(2);
+  });
+
+  it('uses the displayed deprecated rate before the raw fallback', () => {
+    expect(
+      getAssetSortApr({
+        aprWithoutFee: '1',
+        aprInfo: { deprecated: { text: '2.5%' } },
+      } as IEarnAvailableAsset),
+    ).toBe(2.5);
   });
 
   it('reads the highlighted rate before the plain one', () => {
@@ -1905,6 +1934,31 @@ describe('an open token in the Earn table', () => {
       ['lending', 'aave:evm--1:usdc', 3.85],
       ['lending', 'aave:evm--42161:usdc', 2.37],
     ]);
+  });
+
+  it.each([
+    ['zero rate', protocol('kamino', 'sol--101', '0')],
+    [
+      'redeem only',
+      protocol('kamino', 'sol--101', '4.58', {
+        aprInfo: { button: { type: 'redeem' } },
+      }),
+    ],
+    [
+      'withdraw only',
+      withProvider(protocol('kamino', 'sol--101', '4.58'), {
+        group: 'withdrawOnly',
+      }),
+    ],
+  ])('keeps the lending option when the protocol is %s', (_label, item) => {
+    const kamino = lending('kamino', 'sol--101', '6.10');
+    const offers = buildTokenOffers({
+      protocols: [item],
+      lendingOffers: [kamino],
+      isFixedRate: false,
+    });
+    expect(offers.map((offer) => offer.kind)).toEqual(['protocol', 'lending']);
+    expect(offers[1].key).toBe(kamino.key);
   });
 
   it('keeps to the picked networks', () => {

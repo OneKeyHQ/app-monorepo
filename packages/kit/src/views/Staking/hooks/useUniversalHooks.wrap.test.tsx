@@ -28,6 +28,8 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { UserCancel } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EEarnLabels,
@@ -65,6 +67,7 @@ type IConfirmParams = {
   onConfirmationFail?: (error: Error) => void;
   onSafePreSendFail?: (error: Error) => void;
   onCancel?: () => void;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   onBeforeSend?: (params?: {
     unsignedTxs?: readonly import('@onekeyhq/core/src/types').IUnsignedTxPro[];
   }) => void | Promise<void>;
@@ -1459,6 +1462,45 @@ describe('useUniversalStake deposits and wrapping', () => {
     });
     expect(onStepChange).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'preserves the platform-specific outcome when a wrap pre-action is cancelled (desktop=%s)',
+    async (isDesktop) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = isDesktop;
+      try {
+        mockNavigate.mockImplementation(
+          async ({ onPreActionsLifecycle, onCancel }) => {
+            onPreActionsLifecycle?.({
+              attemptId: 'pre-wrap',
+              status: 'started',
+            });
+            onCancel?.();
+          },
+        );
+        const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
+        const { result } = renderHook(() => useUniversalStake(account));
+        await expect(
+          result.current({
+            ...params,
+            taskMode: 'deposit',
+            onDepositTaskReady,
+          }),
+        ).resolves.toBe(false);
+        const task = onDepositTaskReady.mock.calls[0][0];
+        expect(task.getTask().steps[0].status.type).toBe(
+          isDesktop ? 'unknown' : 'cancelled',
+        );
+        if (isDesktop) {
+          await task.retry();
+          await task.retryStatus();
+          expect(mockNavigate).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
 
   it('aborts a wrapped task while its send guard is waiting', async () => {
     const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();

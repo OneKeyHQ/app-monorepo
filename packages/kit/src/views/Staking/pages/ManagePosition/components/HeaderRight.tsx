@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { Button, IconButton, XStack } from '@onekeyhq/components';
+import { Tooltip } from '@onekeyhq/components/src/actions/Tooltip';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { useStakingPendingTxs } from '@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs';
 import { RefreshCooldownButton } from '@onekeyhq/kit/src/views/Staking/components/RefreshCooldownButton';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IEarnHistoryActionIcon,
   IStakeTag,
@@ -27,6 +31,7 @@ export type IHeaderRightViewProps = {
   // History by its icon alone, its word on hover, as the Swap page's
   // header keeps its controls (the Earn window)
   historyIconOnly?: boolean;
+  eagerHistoryTooltip?: boolean;
 };
 
 const HEADER_CONTROLS_ENTER = { opacity: 0 } as const;
@@ -44,7 +49,33 @@ export function HeaderRightView({
   onOpenSlippage,
   onRefreshQuote,
   historyIconOnly,
+  eagerHistoryTooltip = false,
 }: IHeaderRightViewProps) {
+  const intl = useIntl();
+  const historyLabel =
+    historyText || intl.formatMessage({ id: ETranslations.global_history });
+  const historyIcon = (
+    <IconButton
+      testID="staking-has-content-btn"
+      icon="ClockTimeHistoryOutline"
+      variant="tertiary"
+      size="small"
+      title={eagerHistoryTooltip ? undefined : historyLabel}
+      aria-label={historyLabel}
+      hotKey
+      onPress={onHistory}
+    />
+  );
+  const historyIconView = eagerHistoryTooltip ? (
+    <Tooltip
+      renderTrigger={historyIcon}
+      renderContent={historyLabel}
+      placement="top"
+      offset={12}
+    />
+  ) : (
+    historyIcon
+  );
   // Figma order: Slippage → History → Refresh. They come with the form's
   // data, after the frame that holds its place: they fade in, as the
   // figures that come later do
@@ -68,16 +99,7 @@ export function HeaderRightView({
       {pendingCount ? (
         <PendingIndicator num={pendingCount} onPress={onHistory} />
       ) : null}
-      {!pendingCount && showHistory && historyIconOnly ? (
-        <IconButton
-          testID="staking-has-content-btn"
-          icon="ClockTimeHistoryOutline"
-          variant="tertiary"
-          size="small"
-          title={historyText}
-          onPress={onHistory}
-        />
-      ) : null}
+      {!pendingCount && showHistory && historyIconOnly ? historyIconView : null}
       {!pendingCount && showHistory && !historyIconOnly ? (
         <Button
           testID="staking-has-content-btn"

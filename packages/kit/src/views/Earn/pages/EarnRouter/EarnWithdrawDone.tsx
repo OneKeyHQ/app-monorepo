@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import { Page, SizableText, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnFooterFade } from '../../../Staking/components/EarnFooterFade';
 import {
@@ -16,9 +17,11 @@ import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 
 import { EarnDoneHeader, formatDoneAmount } from './EarnDepositDone';
+import { EarnDoneReceiptRow } from './EarnDoneReceiptRow';
 import { useWarmOfferForm } from './EarnOffersDeposit';
 import {
   buildOfferRowProps,
+  getOfferLogo,
   getOfferName,
   getOfferTarget,
 } from './EarnRouterOffer';
@@ -39,6 +42,7 @@ export function EarnWithdrawDone({
   networkLogoURI,
   onDone,
   onDeposit,
+  depositDisabled = false,
 }: {
   symbol: string;
   amount: string;
@@ -51,10 +55,14 @@ export function EarnWithdrawDone({
   networkLogoURI?: string;
   onDone: () => void;
   onDeposit: () => void;
+  depositDisabled?: boolean;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const withdrawn = formatDoneAmount(amount, symbol);
+  const description = fromOffer
+    ? copy.withdrewFrom(withdrawn, getOfferTarget(fromOffer))
+    : withdrawn;
   // Deposit opens the offer's form: read ahead while this view shows
   const warmOfferForm = useWarmOfferForm({ networkId, symbol, logoURI });
   useEffect(() => {
@@ -62,39 +70,45 @@ export function EarnWithdrawDone({
   }, [offer, warmOfferForm]);
   return (
     <>
-      <YStack px="$5" pt="$5" pb="$5" gap="$8">
+      <YStack px="$5" pt="$5" pb="$5" gap={platformEnv.isDesktop ? '$6' : '$8'}>
         <EarnDoneHeader
-          line={
-            fromOffer
-              ? copy.withdrewFrom(withdrawn, getOfferTarget(fromOffer))
-              : withdrawn
-          }
+          line={platformEnv.isDesktop ? undefined : description}
         />
-        <YStack gap="$2">
-          {/* Starts where the card's content does, as the form's rows
+        <YStack gap={platformEnv.isDesktop ? '$5' : '$2'}>
+          {platformEnv.isDesktop ? (
+            <EarnDoneReceiptRow
+              target={fromOffer ? getOfferTarget(fromOffer) : undefined}
+              targetLogoURI={fromOffer ? getOfferLogo(fromOffer) : undefined}
+              amount={withdrawn}
+              accessibilityLabel={description}
+            />
+          ) : null}
+          <YStack gap="$2">
+            {/* Starts where the card's content does, as the form's rows
               start where the box's text does */}
-          <YStack gap="$0.5" px="$3.5">
-            <SizableText size="$headingSm">
-              {copy.earnMoreOn(symbol)}
-            </SizableText>
-            {fromOffer ? (
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {copy.paysRate(
-                  getOfferName(fromOffer),
-                  `${new BigNumber(fromOffer.apr).toFixed(2)}%`,
-                )}
+            <YStack gap="$0.5" px="$3.5">
+              <SizableText size="$headingSm">
+                {copy.earnMoreOn(symbol)}
               </SizableText>
-            ) : null}
+              {!platformEnv.isDesktop && fromOffer ? (
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {copy.paysRate(
+                    getOfferName(fromOffer),
+                    `${new BigNumber(fromOffer.apr).toFixed(2)}%`,
+                  )}
+                </SizableText>
+              ) : null}
+            </YStack>
+            {/* The offer as the deposit modal's protocol row shows it */}
+            <ProtocolSwitchRow
+              testID="earn-withdraw-better-offer"
+              {...buildOfferRowProps(offer, { intl })}
+              networkLogoURI={networkLogoURI}
+              isSwitchEnabled={false}
+              showChevron={false}
+              onPress={noop}
+            />
           </YStack>
-          {/* The offer as the deposit modal's protocol row shows it */}
-          <ProtocolSwitchRow
-            testID="earn-withdraw-better-offer"
-            {...buildOfferRowProps(offer, { intl })}
-            networkLogoURI={networkLogoURI}
-            isSwitchEnabled={false}
-            showChevron={false}
-            onPress={noop}
-          />
         </YStack>
       </YStack>
       <Page.Footer>
@@ -111,6 +125,7 @@ export function EarnWithdrawDone({
             confirmButtonProps={{
               ...EARN_HALF_BUTTON,
               testID: 'earn-withdraw-deposit-better',
+              disabled: depositDisabled,
             }}
             cancelButtonProps={{
               ...EARN_HALF_BUTTON,

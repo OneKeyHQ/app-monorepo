@@ -64,6 +64,8 @@ export type IEarnTransactionTaskAdapter<
       onSendObserved: () => void;
       onConfirmationFailed: (certainty: 'beforeSend' | 'unknown') => void;
       onConfirmationCancelled: (certainty: 'beforeSend' | 'unknown') => void;
+      onCancelledPreActionsPending: (token: string) => void;
+      onCancelledPreActionsResolvedSafe: (token: string) => void;
       onConfirmationSettled?: (result: 'success' | 'failed') => void;
     },
   ) => Promise<IConfirmResult>;
@@ -422,7 +424,7 @@ export function createEarnTransactionTaskController<
             if (!checkCurrent()) return;
             detachedConfirmationStarted =
               adapter.confirmationLifecycle === 'detached';
-            const confirmationState = { closed: false };
+            const confirmationState = { closed: false, uncertain: false };
             const attemptSignal = abortController.signal;
             const confirmation = await adapter.confirm({
               ...context,
@@ -435,12 +437,14 @@ export function createEarnTransactionTaskController<
                   throw new OneKeyLocalError(expiredMessage);
                 }
                 if (!checkCurrent()) {
-                  update(step.id, attemptId, { type: 'sendBlocked' });
+                  if (!confirmationState.uncertain)
+                    update(step.id, attemptId, { type: 'sendBlocked' });
                   throw new OneKeyLocalError(expiredMessage);
                 }
               },
               onSendBlocked: () => {
-                update(step.id, attemptId, { type: 'sendBlocked' });
+                if (!confirmationState.uncertain)
+                  update(step.id, attemptId, { type: 'sendBlocked' });
               },
               onSubmitted: (txid) =>
                 withCallbackLease(() => {
@@ -464,6 +468,7 @@ export function createEarnTransactionTaskController<
               },
               onConfirmationFailed: (certainty) => {
                 confirmationState.closed = true;
+                if (certainty === 'unknown') confirmationState.uncertain = true;
                 withCallbackLease(() => {
                   if (
                     certainty === 'beforeSend' &&
@@ -479,10 +484,29 @@ export function createEarnTransactionTaskController<
               },
               onConfirmationCancelled: (certainty) => {
                 confirmationState.closed = true;
+                if (certainty === 'unknown') confirmationState.uncertain = true;
                 withCallbackLease(() =>
                   update(step.id, attemptId, {
                     type:
                       certainty === 'beforeSend' ? 'cancel' : 'outcomeUnknown',
+                  }),
+                );
+              },
+              onCancelledPreActionsPending: (token) => {
+                confirmationState.closed = true;
+                confirmationState.uncertain = true;
+                withCallbackLease(() =>
+                  update(step.id, attemptId, {
+                    type: 'preActionsOutcomeUnknown',
+                    resolutionToken: token,
+                  }),
+                );
+              },
+              onCancelledPreActionsResolvedSafe: (token) => {
+                withCallbackLease(() =>
+                  update(step.id, attemptId, {
+                    type: 'preActionsResolvedSafe',
+                    resolutionToken: token,
                   }),
                 );
               },

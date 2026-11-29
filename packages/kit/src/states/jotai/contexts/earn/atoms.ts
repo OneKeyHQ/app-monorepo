@@ -94,6 +94,7 @@ export const {
     {
       accountScope: string;
       scopes: Record<string, IEarnPortfolioPositionsResponse>;
+      failures?: { discovery: boolean; scopes: string[] };
     }
   >
 >({});

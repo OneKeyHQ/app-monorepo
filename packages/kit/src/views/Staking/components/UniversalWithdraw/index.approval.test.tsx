@@ -13,6 +13,7 @@ import { UniversalWithdraw } from '.';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
@@ -108,6 +109,7 @@ const mockConfirm = jest.fn<Promise<boolean>, [IConfirmParams]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, unknown[]>();
 const mockQuote = jest.fn<Promise<unknown>, unknown[]>();
 const mockClaimStart = jest.fn<void, [(() => void) | undefined]>();
+const mockClaimLoading = { current: false };
 const mockEstimateFee = jest.fn<Promise<unknown>, unknown[]>();
 let mockEstimateRequest: (() => Promise<unknown>) | undefined;
 let mockEstimateResult: unknown;
@@ -162,24 +164,49 @@ jest.mock('@onekeyhq/components', () => {
   const Container = ({
     children,
     onPress,
+    role,
+    ...props
   }: {
     children?: ReactNode;
     onPress?: () => void;
-  }) =>
-    onPress ? (
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onPress}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') onPress();
-        }}
-      >
-        {children}
-      </div>
-    ) : (
-      <div>{children}</div>
-    );
+    role?: string;
+    'aria-checked'?: boolean;
+    'aria-disabled'?: boolean;
+    testID?: string;
+  }) => {
+    if (role === 'radio') {
+      return (
+        <div
+          role="radio"
+          aria-checked={props['aria-checked']}
+          aria-disabled={props['aria-disabled']}
+          data-testid={props.testID}
+          tabIndex={onPress ? 0 : -1}
+          onClick={onPress}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') onPress?.();
+          }}
+        >
+          {children}
+        </div>
+      );
+    }
+    if (onPress) {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onPress}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') onPress();
+          }}
+        >
+          {children}
+        </div>
+      );
+    }
+    return <div>{children}</div>;
+  };
   const Page = Object.assign(Container, {
     Footer: Container,
     FooterActions: ({
@@ -215,12 +242,17 @@ jest.mock('@onekeyhq/components', () => {
   const Alert = ({
     title,
     action,
+    renderTitle,
+    descriptionComponent,
   }: {
     title?: string;
     action?: { primary: string; onPrimaryPress: () => void };
+    renderTitle?: () => ReactNode;
+    descriptionComponent?: ReactNode;
   }) => (
     <div>
-      {title}
+      {title || renderTitle?.()}
+      {descriptionComponent}
       {action ? (
         <button type="button" onClick={action.onPrimaryPress}>
           {action.primary}
@@ -232,6 +264,26 @@ jest.mock('@onekeyhq/components', () => {
     Accordion,
     Page,
     Alert,
+    Button: ({
+      children,
+      onPress,
+      disabled,
+      loading,
+    }: {
+      children?: ReactNode;
+      onPress?: () => void;
+      disabled?: boolean;
+      loading?: boolean;
+    }) => (
+      <button
+        type="button"
+        onClick={onPress}
+        disabled={disabled}
+        data-loading={Boolean(loading)}
+      >
+        {children}
+      </button>
+    ),
     Divider: Container,
     HeightTransition: Container,
     Icon: Container,
@@ -402,19 +454,30 @@ jest.mock('../ProtocolDetails/EarnActionIcon', () => ({
   EarnActionIcon: ({
     onActionSuccess,
     trigger,
+    actionIcon,
   }: {
     onActionSuccess?: () => void;
-    trigger: (params: { onPress: () => void; disabled: boolean }) => ReactNode;
+    actionIcon?: { disabled?: boolean };
+    trigger: (params: {
+      onPress: () => void;
+      disabled: boolean;
+      loading: boolean;
+    }) => ReactNode;
   }) =>
     trigger({
       onPress: () => mockClaimStart(onActionSuccess),
-      disabled: false,
+      disabled: Boolean(actionIcon?.disabled) || mockClaimLoading.current,
+      loading: mockClaimLoading.current,
     }),
 }));
 jest.mock('../ProtocolDetails/EarnAmountText', () => ({
   EarnAmountText: () => null,
 }));
-jest.mock('../ProtocolDetails/EarnText', () => ({ EarnText: () => null }));
+jest.mock('../ProtocolDetails/EarnText', () => ({
+  EarnText: ({ text }: { text?: { text?: string } }) => (
+    <span>{text?.text}</span>
+  ),
+}));
 jest.mock('../ProtocolDetails/EarnTooltip', () => ({
   EarnTooltip: () => null,
 }));
@@ -706,6 +769,8 @@ function FormWithRealSingleWithdraw({
 describe('UniversalWithdraw share approval continuation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    platformEnv.isDesktop = false;
+    mockClaimLoading.current = false;
     mockAssertEarnApproval.mockReset().mockResolvedValue();
     mockAllowanceValue.current = '0';
     mockRouteFocus.current = true;
@@ -2254,7 +2319,127 @@ describe('UniversalWithdraw share approval continuation', () => {
     expect(isSendCurrent()).toBe(false);
   });
 
+  it('keeps a disabled path claim independent from selection and preserves its tip', async () => {
+    platformEnv.isDesktop = true;
+    const claimToken = {
+      uniqueKey: 'path-claim',
+      address: '0xclaim',
+      decimals: 18,
+      isNative: false,
+      logoURI: '',
+      name: 'Claim token',
+      symbol: 'CLAIM',
+      totalSupply: '0',
+      riskLevel: 0,
+      coingeckoId: '',
+      networkId: 'evm--1',
+    };
+    const claimButton = {
+      type: 'claim',
+      text: { text: 'Claim' },
+      disabled: false,
+      data: { balance: '1', token: { info: claimToken } },
+    };
+    mockQuote.mockResolvedValue({
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'instant',
+              title: { text: 'Instant' },
+              description: { text: '1' },
+              subtitle: { text: 'First detail' },
+              subtitleDescription: { text: 'Second detail' },
+            },
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '1' },
+              disabled: true,
+              tip: {
+                text: { text: 'Claim the previous withdrawal first' },
+                description: { text: 'Additional claim information' },
+                button: claimButton,
+              },
+            },
+          ],
+        },
+      },
+    });
+    const renderForm = () => (
+      <UniversalWithdraw
+        {...props}
+        approveTarget={undefined}
+        tokenInfo={{
+          accountId: 'account-a',
+          networkId: 'evm--1',
+          provider: 'etherfi',
+          vault: '0xvault',
+          balanceParsed: '2',
+          token: claimToken,
+          price: '1',
+        }}
+      />
+    );
+    const screen = render(renderForm());
+    const queued = await screen.findByRole('radio', { name: 'Queued' });
+    const instant = screen.getByRole('radio', { name: /Instant/ });
+    const claim = screen.getByRole('button', { name: 'Claim' });
+    expect(queued.getAttribute('aria-disabled')).toBe('true');
+    expect(instant.getAttribute('aria-checked')).toBe('true');
+    expect(queued.contains(claim)).toBe(false);
+    expect(queued.parentElement?.contains(claim)).toBe(true);
+    expect(screen.getByText('First detail')).toBeTruthy();
+    expect(screen.getByText('Second detail')).toBeTruthy();
+    const title = screen.getByText('Instant');
+    const timing = screen.getByText('First detail');
+    const fee = screen.getByText('Second detail');
+    expect(timing.parentElement).toBe(title.parentElement);
+    expect(fee.parentElement).toBe(title.parentElement?.parentElement);
+    expect(
+      screen.getByText('Claim the previous withdrawal first'),
+    ).toBeTruthy();
+    expect(screen.getByText('Additional claim information')).toBeTruthy();
+    fireEvent.click(queued);
+    fireEvent.keyDown(claim, { key: 'Enter' });
+    fireEvent.keyDown(claim, { key: ' ' });
+    expect(instant.getAttribute('aria-checked')).toBe('true');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    fireEvent.click(claim);
+    expect(instant.getAttribute('aria-checked')).toBe('true');
+    expect(mockClaimStart).toHaveBeenCalledTimes(1);
+    expect(mockConfirm).not.toHaveBeenCalled();
+    mockClaimLoading.current = true;
+    screen.rerender(renderForm());
+    expect(
+      screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+    expect(mockClaimStart).toHaveBeenCalledTimes(1);
+    mockClaimLoading.current = false;
+    claimButton.disabled = true;
+    screen.rerender(renderForm());
+    expect(
+      screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+    expect(mockClaimStart).toHaveBeenCalledTimes(1);
+    claimButton.disabled = false;
+    platformEnv.isDesktop = false;
+    screen.rerender(renderForm());
+    const nonDesktopPath = screen.getByRole('radio', { name: 'Queued' });
+    expect(
+      nonDesktopPath.parentElement?.contains(
+        screen.getByRole('button', { name: 'Claim' }),
+      ),
+    ).toBe(false);
+    expect(
+      screen.getByText('Claim the previous withdrawal first'),
+    ).toBeTruthy();
+  });
+
   it('keeps a single-path claim available even when a single path card is hidden', async () => {
+    platformEnv.isDesktop = true;
     const claimToken = {
       uniqueKey: 'single-claim',
       address: '0xclaim',
@@ -2316,6 +2501,7 @@ describe('UniversalWithdraw share approval continuation', () => {
   });
 
   it('refreshes the share withdrawal quote after the claim success callback', async () => {
+    platformEnv.isDesktop = true;
     const pending = deferred<unknown>();
     const claimToken = {
       uniqueKey: 'claim-token',
@@ -2404,6 +2590,7 @@ describe('UniversalWithdraw share approval continuation', () => {
     await waitFor(() =>
       expect(withdrawButton.hasAttribute('disabled')).toBe(true),
     );
+    expect(screen.queryByRole('button', { name: 'Claim' })).toBeNull();
     await waitFor(
       () => expect(mockQuote).toHaveBeenCalledTimes(quoteCount + 1),
       {
@@ -2418,6 +2605,7 @@ describe('UniversalWithdraw share approval continuation', () => {
   });
 
   it('invalidates the old send guard when the user changes the withdrawal path during handoff', async () => {
+    platformEnv.isDesktop = true;
     const pending = deferred<boolean>();
     mockConfirm.mockReturnValue(pending.promise);
     mockQuote.mockResolvedValue({

@@ -43,6 +43,7 @@ export type IBorrowBuildTxParams = {
   stakingInfo?: IStakingInfo;
   onSetupLutReadyForRepay?: () => void;
   isActionCurrent?: () => boolean;
+  verifyActionCurrent?: () => Promise<boolean>;
   onBeforeNavigate?: () => void | Promise<void>;
   canContinueAfterOwnerClose?: () => boolean;
   accountAddress?: string;

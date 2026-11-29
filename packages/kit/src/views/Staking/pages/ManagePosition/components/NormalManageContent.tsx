@@ -54,6 +54,7 @@ import { readConfirmWordId } from '../../../components/UniversalStake/earnConfir
 import { warmWithdrawWaysOut } from '../../../components/UniversalWithdraw/warmWithdrawWaysOut';
 import { useQuoteCountdown } from '../../../hooks/useQuoteCountdown';
 import { EManagePositionType } from '../hooks/useManagePage';
+import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
 import { HeaderRight } from './HeaderRight';
 import { StakeSection } from './StakeSection';
@@ -291,6 +292,9 @@ interface INormalManageContentProps {
   onIndicatorRefresh?: () => void;
   onRefreshPendingRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onSuccess?: (info?: IWithdrawSuccessInfo) => void;
+  onGuideDepositSubmitted?: (
+    event: import('@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted').IEarnDepositSubmitted,
+  ) => void;
   defaultTab?: 'deposit' | 'withdraw';
   onTabChange?: (tab: 'deposit' | 'withdraw') => void;
   isInModalContext: boolean;
@@ -348,6 +352,7 @@ export function NormalManageContent({
   onIndicatorRefresh,
   onRefreshPendingRef,
   onSuccess,
+  onGuideDepositSubmitted,
   defaultTab,
   onTabChange,
   isInModalContext,
@@ -564,15 +569,20 @@ export function NormalManageContent({
         return undefined;
       }
 
+      const rawBalance = actionData.data.balance;
+
       return {
         networkId,
         provider,
         vault: _vault,
-        accountId: tokenInfo?.accountId ?? earnAccount?.accountId ?? '',
+        accountId: platformEnv.isDesktop
+          ? earnAccount?.accountId || tokenInfo?.accountId || ''
+          : (tokenInfo?.accountId ?? earnAccount?.accountId ?? ''),
         indexedAccountId: tokenInfo?.indexedAccountId,
         nativeToken: tokenInfo?.nativeToken,
         balanceParsed:
           actionData.data.balance ?? tokenInfo?.balanceParsed ?? '0',
+        balanceVerified: isVerifiedEarnBalance(rawBalance),
         token: actionData.data.token.info,
         price: actionData.data.token.price,
       };
@@ -1166,6 +1176,7 @@ export function NormalManageContent({
 
   const stakeSection = withdrawOnly ? null : (
     <StakeSection
+      onGuideDepositSubmitted={onGuideDepositSubmitted}
       onLegacyApprovalCleared={onIndicatorRefresh}
       onTaskRecoveryComplete={() => {
         onIndicatorRefresh?.();

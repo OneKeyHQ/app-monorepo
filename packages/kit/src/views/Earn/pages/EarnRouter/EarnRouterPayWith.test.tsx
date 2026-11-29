@@ -2,6 +2,8 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { toPickedPayToken } from './earnRouter.utils';
@@ -11,10 +13,20 @@ import {
   usePayTokens,
 } from './EarnRouterPayWith';
 
+import type { IEarnDesktopWalletNetworkGroup } from '../../components/desktopHome/earnDesktopHome.utils';
+
 const networkId = 'evm--1';
 const contractAddress = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const mockFetchSwapTokenDetails = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockRefreshWallet = jest.fn(async () => undefined);
 let mockWalletAccounts: { accountId: string; networkId: string }[] = [];
+let mockExternalOwner = false;
+let mockOwnerToken: string | undefined;
+let mockOwnerVersion = 0;
+let mockOwnerAccountId = 'external--wc--pay-owner--0';
+let mockWalletHasError = false;
+let mockRefreshNetworkIds: string[] = [];
+let mockWalletGroups: IEarnDesktopWalletNetworkGroup[] = [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -35,12 +47,36 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 }));
 
 jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
-  useEarnDesktopWalletHoldings: () => ({
-    networkGroups: [],
-    accounts: mockWalletAccounts,
-    isLoaded: true,
-    refresh: async () => undefined,
-  }),
+  useEarnDesktopWalletHoldings: ({
+    refreshNetworkIds,
+  }: {
+    refreshNetworkIds: string[];
+  }) => {
+    mockRefreshNetworkIds = refreshNetworkIds;
+    const capturedToken = mockOwnerToken;
+    const version = mockOwnerVersion;
+    const isCurrent = () =>
+      Boolean(
+        capturedToken &&
+        capturedToken === mockOwnerToken &&
+        version === mockOwnerVersion,
+      );
+    return {
+      networkGroups: mockWalletGroups,
+      accounts: mockWalletAccounts,
+      isLoaded:
+        !mockWalletHasError && (!mockExternalOwner || Boolean(capturedToken)),
+      hasError: mockWalletHasError,
+      isExternalOwner: mockExternalOwner,
+      ownerAccountId: mockOwnerAccountId,
+      ownerToken: capturedToken,
+      ownerRevision: String(version),
+      isOwnerCurrent: isCurrent,
+      verifyOwnerCurrent: async () => isCurrent(),
+      subscribeOwner: () => () => undefined,
+      refresh: mockRefreshWallet,
+    };
+  },
 }));
 
 function token(balanceParsed: string): ISwapToken {
@@ -66,6 +102,208 @@ function pick(accountId: string, balance: string) {
 beforeEach(() => {
   mockFetchSwapTokenDetails.mockReset();
   mockWalletAccounts = [];
+  mockExternalOwner = false;
+  mockOwnerToken = undefined;
+  mockOwnerVersion = 0;
+  mockOwnerAccountId = 'external--wc--pay-owner--0';
+  mockWalletHasError = false;
+  mockRefreshNetworkIds = [];
+  mockWalletGroups = [];
+  mockRefreshWallet.mockClear();
+});
+
+it('does not use the selected wallet owner for a different external form account', () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockExternalOwner = true;
+    mockOwnerAccountId = 'external--wc--another--0';
+    mockOwnerToken = 'owner-b';
+    mockWalletGroups = [
+      {
+        accountId: mockOwnerAccountId,
+        networkId,
+        tokens: [
+          {
+            $key: 'usdc',
+            address: contractAddress,
+            symbol: 'USDC',
+            name: 'USDC',
+            decimals: 6,
+            isNative: false,
+          },
+        ],
+        map: {
+          usdc: {
+            balance: '10',
+            balanceParsed: '10',
+            fiatValue: '10',
+            price: 1,
+            currency: 'usd',
+          },
+        },
+      },
+    ];
+    const { result } = renderHook(() =>
+      usePayTokens({
+        accountId: 'external--wc--pay-owner--0',
+        networkId,
+        depositSymbol: 'ETH',
+      }),
+    );
+    expect(result.current.owner).toBeUndefined();
+    expect(result.current.tokens).toEqual([]);
+    expect(result.current.heldTokens).toEqual([]);
+    expect(result.current.defaultToken).toBeUndefined();
+    expect(result.current.isLoaded).toBe(false);
+    expect(result.current.isNetworkEmpty).toBe(false);
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not expose legacy picks when an external form outlives its selected wallet', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    rememberPickedPayToken(networkId, pick('wallet-b', '10'));
+    const { result } = renderHook(() =>
+      usePayTokens({
+        accountId: 'external--wc--pay-owner--0',
+        networkId,
+        depositSymbol: 'ETH',
+      }),
+    );
+    expect(result.current.isExternalOwner).toBe(true);
+    expect(result.current.owner).toBeUndefined();
+    expect(result.current.tokens).toEqual([]);
+    expect(result.current.isLoaded).toBe(false);
+    await act(async () => result.current.refresh());
+    expect(mockRefreshWallet).not.toHaveBeenCalled();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('does not show legacy picks while an external wallet identity is pending', () => {
+  const item = pick('external--wc--pay-owner--0', '10');
+  rememberPickedPayToken(networkId, item);
+  mockExternalOwner = true;
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: 'external--wc--pay-owner--0',
+      networkId,
+      depositSymbol: 'ETH',
+    }),
+  );
+  expect(result.current.tokens).toEqual([]);
+});
+
+it('lets a matching external account retry owner verification', async () => {
+  mockExternalOwner = true;
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: mockOwnerAccountId,
+      networkId,
+      depositSymbol: 'ETH',
+      acrossNetworks: true,
+    }),
+  );
+  await act(async () => result.current.refresh(['evm--10']));
+  expect(mockRefreshWallet).toHaveBeenCalledTimes(1);
+  expect(mockRefreshNetworkIds).not.toContain('evm--10');
+});
+
+it('recovers the payment list after a matching external owner retry succeeds', async () => {
+  mockExternalOwner = true;
+  mockWalletHasError = true;
+  const view = renderHook(() =>
+    usePayTokens({
+      accountId: mockOwnerAccountId,
+      networkId,
+      depositSymbol: 'ETH',
+    }),
+  );
+  expect(view.result.current.hasError).toBe(true);
+  expect(view.result.current.isLoaded).toBe(false);
+  await act(async () => view.result.current.refresh());
+  expect(mockRefreshWallet).toHaveBeenCalledTimes(1);
+  act(() => {
+    mockWalletHasError = false;
+    mockOwnerToken = 'owner-a';
+    mockOwnerVersion += 1;
+  });
+  view.rerender();
+  expect(view.result.current.hasError).toBe(false);
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.owner?.token).toBe('owner-a');
+});
+
+it('ignores an old external owner refresh before it records extra networks', async () => {
+  mockExternalOwner = true;
+  mockOwnerToken = 'owner-a';
+  const view = renderHook(() =>
+    usePayTokens({
+      accountId: mockOwnerAccountId,
+      networkId,
+      depositSymbol: 'ETH',
+      acrossNetworks: true,
+    }),
+  );
+  const staleRefresh = view.result.current.refresh;
+  mockOwnerToken = 'owner-b';
+  mockOwnerVersion += 1;
+  await act(async () => staleRefresh(['evm--10']));
+  view.rerender();
+  expect(mockRefreshWallet).not.toHaveBeenCalled();
+  expect(mockRefreshNetworkIds).not.toContain('evm--10');
+});
+
+it('separates picks by verified external owner and rejects an old A to B to A refresh', async () => {
+  mockExternalOwner = true;
+  mockOwnerToken = 'owner-a';
+  const item = pick('external--wc--pay-owner--0', '10');
+  const pending = Promise.withResolvers<ISwapToken[]>();
+  mockFetchSwapTokenDetails.mockReturnValueOnce(pending.promise);
+  const view = renderHook(() =>
+    usePayTokens({
+      accountId: 'external--wc--pay-owner--0',
+      networkId,
+      depositSymbol: 'ETH',
+    }),
+  );
+  const ownerA = view.result.current.owner;
+  expect(ownerA).toBeDefined();
+  if (!ownerA) throw new OneKeyLocalError('Expected a verified owner');
+  act(() => {
+    rememberPickedPayToken(networkId, item, undefined, ownerA);
+  });
+  const refresh = refreshPickedPayToken({
+    accountId: item.accountId ?? '',
+    networkId,
+    item,
+    owner: ownerA,
+  });
+  await waitFor(() =>
+    expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(1),
+  );
+  act(() => {
+    mockOwnerToken = 'owner-b';
+    mockOwnerVersion += 1;
+  });
+  view.rerender();
+  expect(view.result.current.tokens).toEqual([]);
+  act(() => {
+    mockOwnerToken = 'owner-a';
+    mockOwnerVersion += 1;
+  });
+  view.rerender();
+  expect(view.result.current.tokens).toEqual([item]);
+  await act(async () => {
+    pending.resolve([token('99')]);
+    await refresh;
+  });
+  expect(view.result.current.tokens).toEqual([item]);
 });
 
 it('keeps a replacement wallet pick when the previous wallet balance arrives late', async () => {

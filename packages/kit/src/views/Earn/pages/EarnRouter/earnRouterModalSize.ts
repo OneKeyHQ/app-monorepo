@@ -7,3 +7,22 @@ export const EARN_ROUTER_MODAL_HEIGHT = 640;
 
 // The picker can inherit a taller parent modal's height.
 export const EARN_PAY_WITH_PICKER_SIZE = { width: 640, height: 700 };
+export const EARN_PAY_WITH_PICKER_ACROSS_WIDTH = 880;
+
+export function getEarnPayWithRiskModalSize({
+  isDesktop,
+  wideDesktopPicker,
+  modalHeight,
+}: {
+  isDesktop: boolean;
+  wideDesktopPicker?: boolean;
+  modalHeight?: number;
+}) {
+  return {
+    modalContentMaxWidth:
+      isDesktop && wideDesktopPicker
+        ? EARN_PAY_WITH_PICKER_ACROSS_WIDTH
+        : EARN_PAY_WITH_PICKER_SIZE.width,
+    modalContentMaxHeight: modalHeight ?? EARN_PAY_WITH_PICKER_SIZE.height,
+  };
+}

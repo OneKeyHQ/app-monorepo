@@ -8,7 +8,7 @@ import {
   useMedia,
   useThemeName,
 } from '@onekeyhq/components';
-import type { ITabContainerRef } from '@onekeyhq/components';
+import type { IScrollViewProps, ITabContainerRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -536,6 +536,22 @@ function BasicEarnHome({
   const isEarnMode = defaultMode === 'earn';
   const isEarnContentActive =
     isEarnDataActive && showContent !== false && isEarnMode;
+  const guideScrollRef = useRef<((offset: number) => void) | null>(null);
+  const handleRegisterGuideScroll = useCallback(
+    (handler: ((offset: number) => void) | null) => {
+      guideScrollRef.current = handler;
+    },
+    [],
+  );
+  const handleDesktopGuideScroll = useCallback<
+    NonNullable<IScrollViewProps['onScroll']>
+  >(
+    (event) => {
+      if (!platformEnv.isDesktop || !isEarnContentActive) return;
+      guideScrollRef.current?.(event.nativeEvent.contentOffset.y);
+    },
+    [isEarnContentActive],
+  );
   const isAssetsTabActive = defaultTab === undefined || defaultTab === 'assets';
   const earnModeSwitchTypeRef = useRef<IEarnModeSwitchType>('default');
   const hasLoggedEarnModeSwitchRef = useRef(false);
@@ -814,6 +830,7 @@ function BasicEarnHome({
         contentContainerStyle={{
           py: 0,
         }}
+        onScroll={platformEnv.isDesktop ? handleDesktopGuideScroll : undefined}
         refreshControl={
           <RefreshControl
             refreshing={isManualRefreshing}
@@ -836,6 +853,7 @@ function BasicEarnHome({
           onRegisterRefresh={handleRegisterDesktopRefresh}
           onRegisterBorrowRefresh={handleRegisterBorrowRefresh}
           onBorrowNetworksChange={handleBorrowNetworksChange}
+          onRegisterGuideScroll={handleRegisterGuideScroll}
           openRequest={desktopOpenRequest}
           loansRequestAt={loansRequestAt}
         />

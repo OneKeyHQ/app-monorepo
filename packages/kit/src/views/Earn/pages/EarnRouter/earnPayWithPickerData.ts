@@ -65,6 +65,40 @@ export function getPayWithPickerNetwork(networkId: string) {
 
 const pickerAccountAddresses = new Map<string, string>();
 
+type IPayWithPickerOwnerGuard = {
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+};
+
+export async function readVerifiedPayWithPickerAccountAddress({
+  accountId,
+  networkId,
+  owner,
+}: {
+  accountId: string;
+  networkId: string;
+  owner: IPayWithPickerOwnerGuard;
+}) {
+  if (!accountId || !owner.isCurrent()) return undefined;
+  try {
+    if (!(await owner.verifyCurrent()) || !owner.isCurrent()) return undefined;
+    const address =
+      await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      });
+    if (
+      !owner.isCurrent() ||
+      !(await owner.verifyCurrent()) ||
+      !owner.isCurrent()
+    )
+      return undefined;
+    return address || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // The wallet's address on the network, for the list's balances; '' without
 // one, and the list comes without balances
 export async function readPayWithPickerAccountAddress({
@@ -129,6 +163,9 @@ type IPayWithPickerTokensRequest = {
   lpToken?: boolean;
   currencyId: string;
   keyword: string;
+  ownerScope?: string;
+  isOwnerCurrent?: () => boolean;
+  verifyOwnerCurrent?: () => Promise<boolean>;
 };
 
 export function buildPayWithPickerRequestKey({
@@ -137,10 +174,16 @@ export function buildPayWithPickerRequestKey({
   lpToken,
   currencyId,
   keyword,
+  ownerScope,
 }: IPayWithPickerTokensRequest) {
-  return [networkId, accountAddress, String(lpToken), currencyId, keyword].join(
-    '|',
-  );
+  return [
+    networkId,
+    accountAddress,
+    String(lpToken),
+    currencyId,
+    keyword,
+    ...(ownerScope ? [ownerScope] : []),
+  ].join('|');
 }
 
 const pickerTokenReads = new Map<string, Promise<ISwapToken[]>>();
@@ -170,11 +213,25 @@ export function readPayWithPickerTokens(request: IPayWithPickerTokensRequest) {
         currentAccountId: accountId,
       }),
     )
-    .then((tokens) => {
-      if (!keyword) {
-        payWithPickerTokenLists.set(requestKey, tokens);
+    .then(async (tokens) => {
+      const scopedTokens =
+        request.ownerScope && !accountAddress
+          ? tokens.map((token) => ({
+              ...token,
+              balanceParsed: undefined,
+              fiatValue: undefined,
+            }))
+          : tokens;
+      const isCurrent =
+        !request.isOwnerCurrent ||
+        (request.isOwnerCurrent() &&
+          (!request.verifyOwnerCurrent ||
+            (await request.verifyOwnerCurrent())) &&
+          request.isOwnerCurrent());
+      if (!keyword && isCurrent) {
+        payWithPickerTokenLists.set(requestKey, scopedTokens);
       }
-      return tokens;
+      return scopedTokens;
     });
   pickerTokenReads.set(requestKey, read);
   void read
@@ -192,14 +249,23 @@ type IPayWithPickerHeldDeFiRequest = {
   networkId: string;
   accountAddress: string;
   currencyId: string;
+  ownerScope?: string;
+  isOwnerCurrent?: () => boolean;
+  verifyOwnerCurrent?: () => Promise<boolean>;
 };
 
 export function buildPayWithPickerHeldDeFiKey({
   networkId,
   accountAddress,
   currencyId,
+  ownerScope,
 }: IPayWithPickerHeldDeFiRequest) {
-  return [networkId, accountAddress, currencyId].join('|');
+  return [
+    networkId,
+    accountAddress,
+    currencyId,
+    ...(ownerScope ? [ownerScope] : []),
+  ].join('|');
 }
 
 // The last read per network, account and currency, for the next open
@@ -234,8 +300,16 @@ export function readPayWithPickerHeldDeFiTokens(
       onlyAccountTokens: true,
       isAllNetworkFetchAccountTokens: true,
     })
-    .then((tokens) => {
-      payWithPickerHeldDeFiLists.set(key, tokens);
+    .then(async (tokens) => {
+      const isCurrent =
+        !request.isOwnerCurrent ||
+        (request.isOwnerCurrent() &&
+          (!request.verifyOwnerCurrent ||
+            (await request.verifyOwnerCurrent())) &&
+          request.isOwnerCurrent());
+      if (isCurrent) {
+        payWithPickerHeldDeFiLists.set(key, tokens);
+      }
       return tokens;
     });
   pickerHeldDeFiReads.set(key, read);

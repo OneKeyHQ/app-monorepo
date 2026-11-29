@@ -1,0 +1,533 @@
+/** @jest-environment jsdom */
+import {
+  type ComponentProps,
+  type ReactNode,
+  createContext,
+  useEffect,
+  useState,
+} from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
+
+const mockGetAddress = jest.fn(async () => '0xowner');
+const mockNativeConfig = jest.fn<
+  Promise<{ networkId: string; reserveGas: number }>,
+  [{ networkId: string }]
+>();
+const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [unknown]>();
+const mockLendingSummary = jest.fn(
+  async ({ marketAddress }: { marketAddress: string }) => ({
+    marker: marketAddress,
+  }),
+);
+const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/components', () => ({
+  Alert: ({ title }: { title?: string }) => (
+    <div data-testid="alert">{title}</div>
+  ),
+  HeightTransition: ({
+    hide,
+    children,
+  }: {
+    hide?: boolean;
+    children?: ReactNode;
+  }) => (hide ? null : <div>{children}</div>),
+  SizableText: Box,
+  YStack: Box,
+  Toast: { error: jest.fn() },
+  useDeepCompareEffect: useEffect,
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceAccount: { getAccountAddressForApi: mockGetAddress },
+    serviceNetwork: { getNetwork: async () => ({}) },
+    serviceSwap: { fetchSwapNativeTokenConfig: mockNativeConfig },
+    serviceStaking: { getBorrowTransactionConfirmation: mockLendingSummary },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: <T,>(read: () => Promise<T>, deps: unknown[]) => {
+    const [result, setResult] = useState<T>();
+    useEffect(() => {
+      let current = true;
+      void read()
+        .then((value) => {
+          if (current) setResult(value);
+        })
+        .catch(() => undefined);
+      return () => {
+        current = false;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, deps);
+    return { result };
+  },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
+  useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+}));
+jest.mock('@onekeyhq/kit/src/utils/fiatConvert', () => ({
+  convertFiat: () => '0',
+}));
+jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
+  __esModule: true,
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/numberUtils')
+  >('@onekeyhq/shared/src/utils/numberUtils'),
+  numberFormat: (value: string) => value,
+}));
+jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () => ({
+  __esModule: true,
+  default: { isScalingBalanceMultiplier: () => false },
+}));
+jest.mock(
+  '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary',
+  () => ({
+    EarnLendingSummary: ({
+      transactionConfirmation,
+    }: {
+      transactionConfirmation?: { marker?: string };
+    }) => (
+      <div data-testid="lending-summary">{transactionConfirmation?.marker}</div>
+    ),
+  }),
+);
+jest.mock('../../../Borrow/hooks/useBorrowMarketLabel', () => ({
+  useBorrowMarketLabel: () => undefined,
+}));
+jest.mock('../../../Staking/components/EarnFormFooter', () => ({
+  EarnFormFooter: () => null,
+}));
+jest.mock('../../../Staking/components/ProtocolDetails/EarnText', () => ({
+  EarnText: () => null,
+}));
+jest.mock(
+  '../../../Staking/components/ProtocolDetails/PendleSharedComponents',
+  () => ({ usePendleTransactionDetails: () => [] }),
+);
+jest.mock('../../../Staking/components/StakeProgress', () => ({
+  EStakeProgressStep: { deposit: 2, approve: 1 },
+  StakeProgress: () => null,
+}));
+jest.mock('../../../Staking/components/StakingAmountInput', () => ({
+  useOnBlurAmountValue: () => () => undefined,
+  StakingAmountInput: ({
+    value,
+    onChange,
+    balanceProps,
+    enableMaxAmount,
+    onSelectPercentageStage,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    balanceProps: { onPress?: () => void };
+    enableMaxAmount?: boolean;
+    onSelectPercentageStage: (n: number) => void;
+  }) => (
+    <div>
+      <input
+        data-testid="amount"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button
+        data-testid="max"
+        disabled={!balanceProps.onPress || !enableMaxAmount}
+        onClick={balanceProps.onPress}
+      >
+        Max
+      </button>
+      <button onClick={() => onSelectPercentageStage(50)}>50%</button>
+      <button onClick={() => onSelectPercentageStage(100)}>100%</button>
+    </div>
+  ),
+}));
+jest.mock('../../../Staking/components/StakingAmountResultLine', () => ({
+  StakingAmountResultLine: ({
+    testID,
+    value,
+  }: {
+    testID: string;
+    value: string;
+  }) => <div data-testid={testID}>{value}</div>,
+}));
+jest.mock('../../../Staking/components/StakingFormWrapper', () => ({
+  __esModule: true,
+  default: Box,
+}));
+jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
+  EARN_BUTTON_LOOK_TRANSITION: {},
+  EarnFormCompactContext: createContext(false),
+  EarnFormOffersInlineContext: createContext(false),
+  EarnFormSwitchingContext: createContext(false),
+  EarnFormRow: Box,
+  EarnFormSummary: Box,
+  EarnFormSummaryPart: Box,
+  buildOutcomeValueFromText: () => undefined,
+  buildRewardNoteRows: () => [],
+  buildRewardsOutcome: () => ({}),
+  buildRowKeys: () => [],
+  splitPendleRewardRows: () => ({ detailRows: [] }),
+}));
+jest.mock(
+  '../../../Staking/components/UniversalStake/useEarnRewardTokens',
+  () => ({ useEarnRewardTokens: () => [] }),
+);
+jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
+  useEarnDesktopHomeCopy: () => ({
+    swapAnd: (v: string) => v,
+    bridgeAnd: (v: string) => v,
+    payWith: 'Pay',
+    estAnnualRewards: 'Rewards',
+    pendleRateRowTitles: [],
+  }),
+}));
+jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
+  buildKeyboardPressProps: () => ({}),
+}));
+jest.mock('./earnFirstFrameCache', () => ({
+  readFirstFrame: () => undefined,
+  keepFirstFrame: jest.fn(),
+  buildEmptyAmountFirstFrameKey: () => '',
+  buildSupplyEmptyFirstFrameKey: () => '',
+}));
+jest.mock('./earnFundingRegistry', () => ({
+  useEarnFunding: () => undefined,
+  refreshEarnFunding: jest.fn(),
+  getEarnFunding: jest.fn(),
+  reserveEarnFunding: jest.fn(),
+  releaseEarnFunding: jest.fn(),
+}));
+jest.mock('./earnRouterSwap', () => ({
+  EarnSwapError: class EarnSwapError extends Error {
+    reason: string;
+
+    constructor(reason: string) {
+      super(reason);
+      this.reason = reason;
+    }
+  },
+  fetchEarnSwapQuote: (params: unknown) => mockQuote(params),
+}));
+jest.mock('./earnRouterSwapHistory', () => ({
+  createEarnSwapRecovery: jest.fn(),
+  persistEarnSwapHistory: jest.fn(),
+}));
+jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
+  PercentageStageOnKeyboard: () => null,
+}));
+
+const { EarnRouterSwapDepositForm } = jest.requireActual<
+  typeof import('./EarnRouterSwapDepositForm')
+>('./EarnRouterSwapDepositForm');
+
+const owner = {
+  token: 'owner-a',
+  revision: '1',
+  isCurrent: () => true,
+  verifyCurrent: async () => true,
+  subscribe: () => () => undefined,
+};
+const payToken: ComponentProps<typeof EarnRouterSwapDepositForm>['payToken'] = {
+  key: 'pay',
+  networkId: 'evm--1',
+  amount: '10',
+  fiatValueUsd: '10',
+  priceUsd: '1',
+  isDepositToken: false,
+  token: {
+    $key: 'pay',
+    address: '0xpay',
+    symbol: 'PAY',
+    name: 'Pay',
+    decimals: 18,
+    isNative: false,
+  },
+};
+const depositToken = {
+  address: '0xone',
+  symbol: 'ONE',
+  decimals: 18,
+  priceUsd: '1',
+};
+const props: ComponentProps<typeof EarnRouterSwapDepositForm> = {
+  accountId: 'external--wc--1',
+  networkId: 'evm--1',
+  externalOwner: owner,
+  requiresExternalOwner: true,
+  actionLabel: 'Deposit',
+  depositLineLabel: 'You deposit',
+  payToken,
+  depositToken,
+  initialAmount: '1',
+  onOpenPayWith: jest.fn(),
+  onSwapped: jest.fn(),
+};
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  mockGetAddress.mockReset().mockResolvedValue('0xowner');
+  mockQuote.mockReset();
+  mockLendingSummary.mockClear();
+  mockNativeConfig
+    .mockReset()
+    .mockResolvedValue({ networkId: 'evm--1', reserveGas: 1 });
+});
+afterEach(() => jest.useRealTimers());
+
+it('does not retain the old estimate while a different destination token is quoted', async () => {
+  const first = Promise.withResolvers<IFetchQuoteResult>();
+  const second = Promise.withResolvers<IFetchQuoteResult>();
+  mockQuote
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const view = render(<EarnRouterSwapDepositForm {...props} />);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  await act(async () => {
+    first.resolve({ toAmount: '13' } as IFetchQuoteResult);
+    await first.promise;
+  });
+  expect(
+    screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+  ).toContain('13');
+  view.rerender(
+    <EarnRouterSwapDepositForm
+      {...props}
+      depositToken={{ ...depositToken, address: '0xtwo', symbol: 'TWO' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+  ).not.toContain('13');
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  await act(async () => {
+    second.resolve({ toAmount: '7' } as IFetchQuoteResult);
+    await second.promise;
+  });
+  expect(
+    screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+  ).toContain('7');
+});
+
+it('ignores late quote updates after an external owner changes', async () => {
+  const first = Promise.withResolvers<IFetchQuoteResult>();
+  const second = Promise.withResolvers<IFetchQuoteResult>();
+  mockQuote
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  let aCurrent = true;
+  const ownerA = {
+    ...owner,
+    isCurrent: () => aCurrent,
+    verifyCurrent: async () => aCurrent,
+  };
+  const ownerB = { ...owner, token: 'owner-b', revision: '2' };
+  const view = render(
+    <EarnRouterSwapDepositForm {...props} externalOwner={ownerA} />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  expect(mockQuote).toHaveBeenCalledTimes(1);
+  const oldQuote = mockQuote.mock.calls[0]?.[0] as {
+    onBest: (quote: IFetchQuoteResult) => void;
+  };
+  aCurrent = false;
+  view.rerender(
+    <EarnRouterSwapDepositForm {...props} externalOwner={ownerB} />,
+  );
+  await act(async () => {
+    oldQuote.onBest({ toAmount: '13' } as IFetchQuoteResult);
+    first.resolve({ toAmount: '13' } as IFetchQuoteResult);
+    await first.promise;
+    await Promise.resolve();
+  });
+  expect(
+    screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+  ).not.toContain('13');
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  expect(mockQuote).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    second.resolve({ toAmount: '7' } as IFetchQuoteResult);
+    await second.promise;
+  });
+  expect(
+    screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+  ).toContain('7');
+});
+
+it('waits for the new network reserve before enabling native Max', async () => {
+  const next = Promise.withResolvers<{
+    networkId: string;
+    reserveGas: number;
+  }>();
+  mockNativeConfig
+    .mockResolvedValueOnce({ networkId: 'evm--1', reserveGas: 1 })
+    .mockReturnValueOnce(next.promise);
+  const nativePay = {
+    ...payToken,
+    token: { ...payToken.token, address: '', isNative: true },
+  };
+  const view = render(
+    <EarnRouterSwapDepositForm
+      {...props}
+      payToken={nativePay}
+      initialAmount=""
+    />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  fireEvent.click(screen.getByTestId('max'));
+  expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('8');
+  view.rerender(
+    <EarnRouterSwapDepositForm
+      {...props}
+      payToken={nativePay}
+      initialAmount=""
+      payNetworkId="evm--8453"
+    />,
+  );
+  expect((screen.getByTestId('max') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('50%'));
+  expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('5');
+  fireEvent.click(screen.getByText('100%'));
+  expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('5');
+  await act(async () => {
+    next.resolve({ networkId: 'evm--8453', reserveGas: 2 });
+    await next.promise;
+  });
+  fireEvent.click(screen.getByTestId('max'));
+  expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('6');
+});
+
+it('does not show a previous lending market summary after the market changes', async () => {
+  mockQuote.mockResolvedValue({ toAmount: '13' } as IFetchQuoteResult);
+  const summary = {
+    kind: 'lending' as const,
+    provider: 'aave',
+    marketAddress: 'market-a',
+    reserveAddress: 'reserve',
+    accountId: props.accountId,
+  };
+  const view = render(
+    <EarnRouterSwapDepositForm {...props} summaryRequest={summary} />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(350);
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId('lending-summary').textContent).toBe('market-a');
+  view.rerender(
+    <EarnRouterSwapDepositForm
+      {...props}
+      summaryRequest={{ ...summary, marketAddress: 'market-b' }}
+    />,
+  );
+  expect(screen.getByTestId('lending-summary').textContent).not.toBe(
+    'market-a',
+  );
+  await act(async () => {
+    jest.advanceTimersByTime(350);
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId('lending-summary').textContent).toBe('market-b');
+});
+
+it('does not carry a no-route alert to a different token pair', async () => {
+  const { EarnSwapError } =
+    jest.requireMock<typeof import('./earnRouterSwap')>('./earnRouterSwap');
+  const next = Promise.withResolvers<IFetchQuoteResult>();
+  mockQuote
+    .mockRejectedValueOnce(new EarnSwapError('noRoute'))
+    .mockReturnValueOnce(next.promise);
+  const view = render(<EarnRouterSwapDepositForm {...props} />);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId('alert').textContent).toBe(
+    'swap_page.alert.no_provider_supports_trade',
+  );
+  view.rerender(
+    <EarnRouterSwapDepositForm
+      {...props}
+      depositToken={{ ...depositToken, address: '0xtwo', symbol: 'TWO' }}
+    />,
+  );
+  expect(screen.queryByTestId('alert')).toBeNull();
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+  });
+  await act(async () => {
+    next.resolve({ toAmount: '7' } as IFetchQuoteResult);
+    await next.promise;
+  });
+  expect(screen.queryByTestId('alert')).toBeNull();
+});
+
+it('shows a generic error when the desktop quote request fails', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockQuote.mockRejectedValueOnce(new Error('network unavailable'));
+    render(<EarnRouterSwapDepositForm {...props} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('alert').textContent).toBe(
+      'global.an_error_occurred',
+    );
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});

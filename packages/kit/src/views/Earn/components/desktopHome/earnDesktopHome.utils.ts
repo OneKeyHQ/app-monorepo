@@ -27,6 +27,7 @@ import {
   parseFormattedLiquidityValue,
 } from '../../utils/availableAssetsUtils';
 import { resolveUniquePortfolioClaimSourceIdentity } from '../../utils/portfolioClaimUtils';
+import { buildAprRangeText } from '../AprText.utils';
 
 import type { IPortfolioClaimProtocolIdentity } from '../../utils/portfolioClaimUtils';
 
@@ -132,12 +133,21 @@ export function sumWalletHoldings(
 // What a token's rate cell reads (AprText), as one number to sort by: a range
 // by its top, otherwise the rate shown
 export function getAssetSortApr(
-  asset: Pick<IEarnAvailableAsset, 'aprWithoutFee' | 'aprInfo' | 'maxAprInfo'>,
+  asset: Pick<
+    IEarnAvailableAsset,
+    'aprWithoutFee' | 'aprInfo' | 'minAprInfo' | 'maxAprInfo' | 'rewardUnit'
+  >,
 ): number {
+  const range = buildAprRangeText({
+    minAprInfo: asset.minAprInfo,
+    maxAprInfo: asset.maxAprInfo,
+    rewardUnit: asset.rewardUnit ?? 'APR',
+  });
   return parseAprPercentValue(
-    asset.maxAprInfo?.normal?.text ??
+    (range ? asset.maxAprInfo?.normal?.text : undefined) ??
       asset.aprInfo?.highlight?.text ??
       asset.aprInfo?.normal?.text ??
+      asset.aprInfo?.deprecated?.text ??
       asset.aprWithoutFee,
   );
 }
@@ -1960,13 +1970,19 @@ export function buildTokenOffers({
       tvl: getProtocolTvl(item),
       item,
     }));
-  // A market the protocol list already carries (Kamino USDC has a staking
-  // config) must not be listed twice
+  // Only an option available in the Earn window can replace a lending row.
   const listed = new Set(
-    protocols.map(
-      (item) =>
-        `${(normalizeToEarnProvider(item.provider.name) ?? item.provider.name).toLowerCase()}:${item.network.networkId}`,
-    ),
+    protocols
+      .filter(
+        (item) =>
+          item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly &&
+          item.aprInfo?.button?.type !== 'redeem' &&
+          parseAprPercentValue(item.provider.aprWithoutFee) > 0,
+      )
+      .map(
+        (item) =>
+          `${(normalizeToEarnProvider(item.provider.name) ?? item.provider.name).toLowerCase()}:${item.network.networkId}`,
+      ),
   );
   const lendingRows = isFixedRate
     ? []
