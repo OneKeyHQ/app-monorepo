@@ -310,6 +310,7 @@ jest.mock('@onekeyhq/components', () => {
       loading: jest.fn(() => ({ close: jest.fn() })),
       error: jest.fn(),
     },
+    useMedia: () => ({ md: false }),
     XStack: Container,
     YStack: Container,
   };

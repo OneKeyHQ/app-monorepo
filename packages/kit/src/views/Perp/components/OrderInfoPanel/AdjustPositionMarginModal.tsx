@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { BigNumber } from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { ISelectItem } from '@onekeyhq/components';
+import type { ISelectItem, useInPageDialog } from '@onekeyhq/components';
 import {
   Button,
   Dialog,
@@ -33,9 +33,10 @@ import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccount
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
-  PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
@@ -60,6 +61,7 @@ const AdjustPositionMarginForm = memo(
     onClose = () => {},
   }: IAdjustPositionMarginFormProps) => {
     const intl = useIntl();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const { activePositions, accountAddress: positionsOwner } =
       usePerpsAccountScopedPositionsState();
@@ -364,10 +366,10 @@ const AdjustPositionMarginForm = memo(
           </YStack>
         </YStack>
 
-        <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+        <TradingGuardWrapper buttonSize={dialogButtonSize}>
           <Button
             testID="perp-btn"
-            size={PERP_DIALOG_BUTTON_SIZE}
+            size={dialogButtonSize}
             variant="primary"
             onPress={handleSubmit}
             disabled={!isValidAmount || isSubmitting}
@@ -389,28 +391,39 @@ export function showAdjustPositionMarginDialog({
   tradingUiMode,
   coin,
   expectedAccountAddress,
+  dialog,
   intl,
-}: IAdjustPositionMarginParams & { intl: IntlShape }) {
-  const dialogInstance = Dialog.show({
+}: IAdjustPositionMarginParams & {
+  dialog?: ReturnType<typeof useInPageDialog>;
+  intl: IntlShape;
+}) {
+  // Keep desktop, web, and Android globally scoped; only iOS needs page-sheet
+  // presentation to match other Perps sheets and avoid UIKit .pageSheet gaps.
+  const DialogInstance = platformEnv.isNativeIOS && dialog ? dialog : Dialog;
+
+  const dialogInstance = DialogInstance.show({
     title: intl.formatMessage({
       id: ETranslations.perp_trading_adjust_margin,
     }),
+    sheetDragArea: platformEnv.isNativeAndroid ? 'header' : undefined,
 
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <AdjustPositionMarginForm
-            tradingUiMode={tradingUiMode}
-            coin={coin}
-            expectedAccountAddress={expectedAccountAddress}
-            onClose={() => {
-              void dialogInstance.close();
-            }}
-          />
+          <PerpKeyboardAwareDialogContent>
+            <AdjustPositionMarginForm
+              tradingUiMode={tradingUiMode}
+              coin={coin}
+              expectedAccountAddress={expectedAccountAddress}
+              onClose={() => {
+                void dialogInstance.close();
+              }}
+            />
+          </PerpKeyboardAwareDialogContent>
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
       void dialogInstance.close();

@@ -3,6 +3,11 @@ import { StackActions, StackRouter } from '@react-navigation/native';
 import { Toast } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EMarketHomeEntrySource,
+  resetMarketHomeEntryState,
+  takeMarketHomeEntry,
+} from '@onekeyhq/shared/src/logger/scopes/market/marketHomeEntry';
 import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -150,6 +155,92 @@ describe('market widget destination mapping', () => {
     return { getState: () => state };
   }
 
+  it('marks a widget link that opens the Market home as a deep link entry', async () => {
+    resetMarketHomeEntryState();
+    await handleMarketWidgetLink({
+      target: { kind: 'home' },
+      shouldContinue: () => true,
+    });
+    expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+      screen: ETabRoutes.Market,
+      params: { screen: ETabMarketRoutes.TabMarket },
+    });
+    expect(takeMarketHomeEntry()).toBe(EMarketHomeEntrySource.Deeplink);
+  });
+
+  it.each([
+    [
+      'the Market home is focused',
+      ETabMarketRoutes.TabMarket,
+      undefined,
+      false,
+    ],
+    [
+      'a Market detail is on top of the home',
+      ETabMarketRoutes.MarketDetailV2,
+      undefined,
+      true,
+    ],
+    [
+      'a modal covers the Market home',
+      ETabMarketRoutes.TabMarket,
+      ERootRoutes.Modal,
+      true,
+    ],
+  ] as const)(
+    'marks a home widget link only when it changes focus: %s',
+    async (_, marketRouteName, overlayName, shouldMark) => {
+      resetMarketHomeEntryState();
+      const mainRoute = {
+        key: 'main',
+        name: ERootRoutes.Main,
+        state: {
+          index: 1,
+          routes: [
+            { key: 'home', name: ETabRoutes.Home },
+            {
+              key: 'market',
+              name: ETabRoutes.Market,
+              state: {
+                index: 1,
+                routes: [
+                  { key: 'list', name: ETabMarketRoutes.TabMarket },
+                  { key: 'top', name: marketRouteName },
+                ],
+              },
+            },
+          ],
+        },
+      };
+      mockGetRootState.mockReturnValue({
+        index: overlayName ? 1 : 0,
+        routes: overlayName
+          ? [mainRoute, { key: 'overlay', name: overlayName }]
+          : [mainRoute],
+      } as unknown as NavigationState);
+      await handleMarketWidgetLink({
+        target: { kind: 'home' },
+        shouldContinue: () => true,
+      });
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: { screen: ETabMarketRoutes.TabMarket },
+      });
+      expect(takeMarketHomeEntry()).toBe(
+        shouldMark ? EMarketHomeEntrySource.Deeplink : undefined,
+      );
+    },
+  );
+
+  it('does not mark a home entry for a widget link that opens a detail', async () => {
+    resetMarketHomeEntryState();
+    await handleMarketWidgetLink({
+      target: { kind: 'stock', stockId: 'NVDA' },
+      shouldContinue: () => true,
+    });
+    expect(takeMarketHomeEntry()).toBeUndefined();
+  });
+
   it('opens the underlying stock detail without substituting a chain token', async () => {
     await handleMarketWidgetLink({
       target: { kind: 'stock', stockId: 'NVDA' },
@@ -190,6 +281,38 @@ describe('market widget destination mapping', () => {
     expect(mockRootDispatch.mock.invocationCallOrder[0]).toBeLessThan(
       navigate.mock.invocationCallOrder[0],
     );
+  });
+
+  it('marks a home link from Android More before dismissing it reveals the home', async () => {
+    resetMarketHomeEntryState();
+    const { getState } = setRootStack([
+      {
+        name: ERootRoutes.FullScreenPush,
+        screen: EFullScreenPushRoutes.ActionCenter,
+      },
+    ]);
+    // The Market home sits under More, focused once More is gone.
+    (getState().routes[0] as { state?: unknown }).state = {
+      index: 0,
+      routes: [
+        {
+          key: 'market',
+          name: ETabRoutes.Market,
+          state: {
+            index: 0,
+            routes: [{ key: 'list', name: ETabMarketRoutes.TabMarket }],
+          },
+        },
+      ],
+    };
+    await handleMarketWidgetLink({
+      target: { kind: 'home' },
+      shouldContinue: () => true,
+    });
+    expect(getState().routes.map(({ name }) => name)).toEqual([
+      ERootRoutes.Main,
+    ]);
+    expect(takeMarketHomeEntry()).toBe(EMarketHomeEntrySource.Deeplink);
   });
 
   it('preserves other root flows when only the top More page is dismissed', async () => {
@@ -326,6 +449,18 @@ describe('market widget destination mapping', () => {
     });
   });
 
+  it('opens editable settings for an unbound widget with a legacy setup link', async () => {
+    platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
+    await handleMarketWidgetLink({
+      target: { kind: 'editor', needsBinding: true },
+      shouldContinue: () => true,
+    });
+    expect(pushModal).toHaveBeenCalledWith(EModalRoutes.MarketModal, {
+      screen: EModalMarketRoutes.MarketWidgetList,
+    });
+  });
+
   it('rejects Android editor links without a session and invalid native sessions', async () => {
     await handleMarketWidgetLink({
       target: { kind: 'editor', widgetKind: 'list' },
@@ -356,24 +491,64 @@ describe('market widget destination mapping', () => {
     expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
-  it('opens native detail for an empty native-token address', async () => {
+  it.each(['btc--0', 'evm--1', 'sol--101'])(
+    'allows the current %s detail to resolve the native asset',
+    async (chainId) => {
+      platformEnv.isNativeIOS = true;
+      await handleMarketWidgetLink({
+        target: {
+          kind: 'token',
+          chainId,
+          contractAddress: '',
+          isNative: true,
+        },
+        shouldContinue: () => true,
+      });
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: expect.objectContaining({
+            network: chainId,
+            isNative: true,
+            marketWidgetToken: {
+              networkId: chainId,
+              tokenAddress: '',
+              isNative: true,
+            },
+          }),
+        },
+      });
+      expect(navigate.mock.calls[0]?.[1]?.params.params).not.toHaveProperty(
+        'preserveTokenQuote',
+      );
+      expect(fetchAssetDetail).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps an iOS stock token on its chain quote', async () => {
+    platformEnv.isNativeIOS = true;
     await handleMarketWidgetLink({
       target: {
         kind: 'token',
-        chainId: 'evm--1',
-        contractAddress: '',
-        isNative: true,
+        chainId: 'sol--101',
+        contractAddress: 'aaplx-mint',
+        isNative: false,
       },
       shouldContinue: () => true,
     });
     expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
       screen: ETabRoutes.Market,
       params: {
-        screen: ETabMarketRoutes.MarketNativeDetail,
-        params: expect.objectContaining({ network: 'evm--1', isNative: true }),
+        screen: ETabMarketRoutes.MarketDetailV2,
+        params: expect.objectContaining({
+          network: 'sol--101',
+          tokenAddress: 'aaplx-mint',
+          isNative: false,
+          preserveTokenQuote: true,
+        }),
       },
     });
-    expect(fetchAssetDetail).not.toHaveBeenCalled();
   });
 
   it('preserves the native Move type tag when opening SUI detail', async () => {
@@ -398,36 +573,43 @@ describe('market widget destination mapping', () => {
     });
   });
 
-  it('resolves a listing through its selected variant and retains the listing identity', async () => {
-    fetchAssetDetail.mockResolvedValue({
-      selectedVariant: {
-        networkId: 'btc--0',
-        tokenAddress: '',
-        isNative: true,
-        variantId: 'btc-native',
-      },
-    } as IMarketAssetDetailData);
-    await handleMarketWidgetLink({
-      target: { kind: 'asset', assetId: 'bitcoin' },
-      shouldContinue: () => true,
-    });
-    expect(fetchAssetDetail).toHaveBeenCalledWith({
-      assetId: 'bitcoin',
-      currency: 'usd',
-      autoHandleError: false,
-    });
-    expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
-      screen: ETabRoutes.Market,
-      params: {
-        screen: ETabMarketRoutes.MarketNativeDetail,
-        params: expect.objectContaining({
-          network: 'btc--0',
-          marketTokenId: 'bitcoin',
-          marketVariantId: 'btc-native',
-        }),
-      },
-    });
-  });
+  it.each([
+    ['btc', 'btc--0'],
+    ['eth', 'evm--1'],
+    ['sol', 'sol--101'],
+  ])(
+    'opens the current %s detail while retaining its selected variant',
+    async (assetId, networkId) => {
+      fetchAssetDetail.mockResolvedValue({
+        selectedVariant: {
+          networkId,
+          tokenAddress: '',
+          isNative: true,
+          variantId: `${assetId}-native`,
+        },
+      } as IMarketAssetDetailData);
+      await handleMarketWidgetLink({
+        target: { kind: 'asset', assetId },
+        shouldContinue: () => true,
+      });
+      expect(fetchAssetDetail).toHaveBeenCalledWith({
+        assetId,
+        currency: 'usd',
+        autoHandleError: false,
+      });
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: expect.objectContaining({
+            network: networkId,
+            marketTokenId: assetId,
+            marketVariantId: `${assetId}-native`,
+          }),
+        },
+      });
+    },
+  );
 
   it('shows an error instead of opening a wrong coin when listing resolution fails', async () => {
     fetchAssetDetail.mockRejectedValue(new Error('offline'));

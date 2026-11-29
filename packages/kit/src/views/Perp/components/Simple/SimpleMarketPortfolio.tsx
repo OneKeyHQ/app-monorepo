@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
@@ -50,26 +51,32 @@ export function SimpleMarketPortfolio({
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const handleShare = async () => {
     if (!position) return;
+    defaultLogger.perp.common.perpShareClick({ source: 'position' });
     const currentPosition = position.position;
     try {
       const quote = await perpsActiveAssetCtxAtom.get();
       const markPrice = new BigNumber(
         quote?.coin === currentPosition.coin ? (quote.ctx.markPrice ?? '') : '',
       );
-      showPositionShare({
-        side: new BigNumber(currentPosition.szi).gt(0) ? 'long' : 'short',
-        token: currentPosition.coin,
-        tokenDisplayName: parseDexCoin(currentPosition.coin).displayName,
-        pnl: currentPosition.unrealizedPnl,
-        pnlPercent: new BigNumber(currentPosition.returnOnEquity)
-          .times(100)
-          .toFixed(1),
-        leverage: currentPosition.leverage.value,
-        entryPrice: currentPosition.entryPx,
-        markPrice:
-          markPrice.isFinite() && markPrice.gt(0) ? markPrice.toFixed() : '--',
-        priceType: 'mark',
-      });
+      showPositionShare(
+        {
+          side: new BigNumber(currentPosition.szi).gt(0) ? 'long' : 'short',
+          token: currentPosition.coin,
+          tokenDisplayName: parseDexCoin(currentPosition.coin).displayName,
+          pnl: currentPosition.unrealizedPnl,
+          pnlPercent: new BigNumber(currentPosition.returnOnEquity)
+            .times(100)
+            .toFixed(1),
+          leverage: currentPosition.leverage.value,
+          entryPrice: currentPosition.entryPx,
+          markPrice:
+            markPrice.isFinite() && markPrice.gt(0)
+              ? markPrice.toFixed()
+              : '--',
+          priceType: 'mark',
+        },
+        'position',
+      );
     } catch (error) {
       errorToastUtils.toastIfError(error);
     }

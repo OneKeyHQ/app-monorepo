@@ -24,6 +24,7 @@ import {
   createHistogramSeriesPaneView,
 } from './utils/histogramSeries';
 import { createPulseCrosshairPrimitive } from './utils/pulseCrosshair';
+import { createRightAlignedPriceAxis } from './utils/rightAlignedPriceAxis';
 
 import type { ILightweightChartProps } from './types';
 import type {
@@ -73,7 +74,11 @@ function applyPriceFormatOverrides(
   {
     priceFormatBase,
     priceTickFormatter,
-  }: Pick<ILightweightChartProps, 'priceFormatBase' | 'priceTickFormatter'>,
+    priceScaleLabelAlign,
+  }: Pick<
+    ILightweightChartProps,
+    'priceFormatBase' | 'priceTickFormatter' | 'priceScaleLabelAlign'
+  >,
 ) {
   if (priceFormatBase === undefined && !priceTickFormatter) return;
   const currentPriceFormat = series.options().priceFormat;
@@ -82,7 +87,10 @@ function applyPriceFormatOverrides(
     priceFormat: {
       ...currentPriceFormat,
       base: priceFormatBase,
-      tickmarksFormatter: priceTickFormatter,
+      tickmarksFormatter:
+        priceScaleLabelAlign === 'right'
+          ? currentPriceFormat.tickmarksFormatter
+          : priceTickFormatter,
     },
   });
 }
@@ -93,6 +101,20 @@ function getSeriesValue(seriesData: unknown): number | undefined {
     return typeof value === 'number' ? value : Number(value);
   }
   return undefined;
+}
+
+// How far the overlay line reaches past the last point of the series, or
+// undefined when it stays within it.
+function getOverlayTimeDomainEnd(config: {
+  data: { time: unknown }[];
+  secondaryLineData?: { time: unknown }[];
+}): number | undefined {
+  const overlayEnd = Number(config.secondaryLineData?.at(-1)?.time);
+  const seriesEnd = Number(config.data.at(-1)?.time);
+  return Number.isFinite(overlayEnd) &&
+    (!Number.isFinite(seriesEnd) || overlayEnd > seriesEnd)
+    ? overlayEnd
+    : undefined;
 }
 
 export function LightweightChart({
@@ -106,6 +128,7 @@ export function LightweightChart({
   secondaryLineColor,
   secondaryLineWidth,
   secondaryLineEndTime,
+  secondaryLineBlankSlots,
   lineWidth,
   showPriceScale,
   showHorzGridLines,
@@ -115,6 +138,7 @@ export function LightweightChart({
   priceScaleMargins,
   priceScaleEntireTextOnly,
   priceScaleMinimumWidth,
+  priceScaleLabelAlign,
   crosshairVertLineColor,
   crosshairVertLineStyle,
   patternColor,
@@ -152,6 +176,8 @@ export function LightweightChart({
   const curvedOverlaySeriesRef = useRef<IDottedAreaSeriesApi | null>(null);
   const secondaryLineEndTimeRef = useRef(secondaryLineEndTime);
   secondaryLineEndTimeRef.current = secondaryLineEndTime;
+  const secondaryLineBlankSlotsRef = useRef(secondaryLineBlankSlots);
+  secondaryLineBlankSlotsRef.current = secondaryLineBlankSlots;
   const secondaryPointSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const heightRef = useRef(height);
   heightRef.current = height;
@@ -200,6 +226,7 @@ export function LightweightChart({
     pulseLastPointColor,
     priceFormatter,
     priceTickFormatter,
+    priceScaleLabelAlign,
     priceFormatBase,
     fontSize,
     seriesType,
@@ -223,6 +250,7 @@ export function LightweightChart({
     undefined,
   );
   const lastPointPositionGenerationRef = useRef(0);
+  const overlayTimeDomainEndRef = useRef<number | undefined>(undefined);
   const canPublishLastPointPositionRef = useRef(false);
   const hasSecondaryLineData =
     Array.isArray(chartConfig.secondaryLineData) &&
@@ -377,6 +405,28 @@ export function LightweightChart({
           });
         }
         applyPriceFormatOverrides(series, currentChartConfig);
+        if (currentChartConfig.priceScaleLabelAlign === 'right') {
+          const priceFormat = series.options().priceFormat;
+          if (priceFormat.type === 'custom') {
+            const layout = chart.options().layout;
+            const axis = createRightAlignedPriceAxis({
+              formatValue: priceFormat.formatter,
+              formatTicks: currentChartConfig.priceTickFormatter,
+              font: `${layout.fontSize}px ${layout.fontFamily}`,
+              color: currentChartConfig.theme.textSubduedColor,
+            });
+            series.attachPrimitive(axis.primitive);
+            series.applyOptions({
+              priceFormat: {
+                ...priceFormat,
+                tickmarksFormatter: axis.tickmarksFormatter,
+              },
+            });
+            chart
+              .priceScale(currentChartConfig.priceScalePosition ?? 'right')
+              .applyOptions({ textColor: 'transparent' });
+          }
+        }
         if (currentChartConfig.referenceLine?.includeInAutoscale) {
           series.applyOptions({
             autoscaleInfoProvider: createReferenceLineAutoscaleInfoProvider(
@@ -552,22 +602,44 @@ export function LightweightChart({
           };
         }, PULSE_CROSSHAIR_GAP_RADIUS);
         let pulseCrosshairAttached = false;
+        let isDefaultGuideVisible = true;
+        let tailGuideVisible: boolean | undefined;
+        const syncDefaultGuide = () => {
+          const visible = tailGuideVisible ?? !pulseCrosshairAttached;
+          if (visible === isDefaultGuideVisible) return;
+          isDefaultGuideVisible = visible;
+          chart?.applyOptions({ crosshair: { vertLine: { visible } } });
+        };
         const syncPulseCrosshair = () => {
           const enabled = !!pulseLastPointRef.current;
           if (enabled === pulseCrosshairAttached) return;
           crosshairPoint = undefined;
-          chart?.applyOptions({
-            crosshair: { vertLine: { visible: !enabled } },
-          });
           if (enabled) series.attachPrimitive(pulseCrosshair);
           else series.detachPrimitive(pulseCrosshair);
           pulseCrosshairAttached = enabled;
+          syncDefaultGuide();
         };
         syncPulseCrosshairRef.current = syncPulseCrosshair;
         syncPulseCrosshair();
 
         chart.subscribeCrosshairMove((param) => {
-          if (cancelled || !pulseLastPointRef.current) return;
+          if (cancelled) return;
+          const lastBar = chartConfigRef.current.data.at(-1);
+          const isOverTail =
+            !!secondaryLineBlankSlotsRef.current &&
+            param.time !== undefined &&
+            !!param.point &&
+            !!lastBar &&
+            Number(param.time) > Number(lastBar.time);
+          // Hide the guide over blank slots without clearing the touch tracking
+          // origin. An overlay value can still have a guide beyond the main line.
+          tailGuideVisible = isOverTail
+            ? [...param.seriesData.values()].some(
+                (item) => getSeriesValue(item) !== undefined,
+              )
+            : undefined;
+          syncDefaultGuide();
+          if (!pulseLastPointRef.current) return;
           const price = param.time
             ? getSeriesValue(param.seriesData.get(series))
             : undefined;
@@ -704,6 +776,7 @@ export function LightweightChart({
     chartConfig.priceFormatter,
     chartConfig.priceTickFormatter,
     chartConfig.priceScalePosition,
+    chartConfig.priceScaleLabelAlign,
     chartConfig.priceScaleEntireTextOnly,
     chartConfig.priceScaleMargins,
     chartConfig.referenceLine,
@@ -754,6 +827,15 @@ export function LightweightChart({
     // A new range can sit at a different magnitude, so the tick step follows.
     applyPriceFormatOverrides(currentSeries, chartConfigRef.current);
     currentSeries.setData(chartConfig.data);
+    // The overlay's times are part of the time scale, so it takes its new data
+    // before the fit; fitting first would measure against the previous
+    // overlay and leave the scale on a range the chart no longer has.
+    const nextConfig = chartConfigRef.current;
+    secondarySeriesRef.current?.setData(nextConfig.secondaryLineData ?? []);
+    secondaryPointSeriesRef.current?.setData(
+      nextConfig.secondaryPointData ?? [],
+    );
+    overlayTimeDomainEndRef.current = getOverlayTimeDomainEnd(nextConfig);
     currentChart.timeScale().fitContent();
 
     const lastPointRafId = requestAnimationFrame(() => {
@@ -797,7 +879,20 @@ export function LightweightChart({
     secondaryPointSeriesRef.current?.setData(
       chartConfig.secondaryPointData ?? [],
     );
+    // An overlay that runs past the series (blank slots carrying the time axis
+    // to the end of a window) changes the time scale by itself, for example
+    // when a session ends and its slots go. Re-cutting the overlay inside the
+    // series, as hover dimming does, never does, so it stays off this path.
+    const domainEnd = getOverlayTimeDomainEnd({
+      data: chartConfig.data,
+      secondaryLineData: chartConfig.secondaryLineData,
+    });
+    if (domainEnd !== overlayTimeDomainEndRef.current) {
+      overlayTimeDomainEndRef.current = domainEnd;
+      chartRef.current?.timeScale().fitContent();
+    }
   }, [
+    chartConfig.data,
     chartConfig.secondaryLineData,
     chartConfig.secondaryPointData,
     preserveChartInstanceOnDataChange,

@@ -79,22 +79,75 @@ jest.mock(
   }),
 );
 
+jest.mock('@onekeyhq/shared/src/storage/SnapshotCache', () => ({
+  clearAllSnapshotCaches: jest.fn().mockResolvedValue(undefined),
+}));
+
+const mockResetRevoke = jest
+  .fn<Promise<string>, [AbortSignal, { simulateTimeout?: boolean }?]>()
+  .mockResolvedValue('skipped');
+const mockResetAuthErase = jest
+  .fn<Promise<void>, []>()
+  .mockResolvedValue(undefined);
+
+jest.mock('./recoveryTestFaults', () => ({
+  takeRecoveryTestFault: jest.fn().mockResolvedValue(false),
+}));
+
+jest.mock('./ServicePrime/primeAuthSessionAccess', () => ({
+  beginSupabaseAuthAppReset: () => ({
+    revoke: mockResetRevoke,
+    erase: mockResetAuthErase,
+  }),
+}));
+
+import {
+  IDBFactory,
+  IDBRequest,
+  IDBDatabase,
+  IDBObjectStore,
+  IDBTransaction,
+  IDBIndex,
+  IDBCursor,
+} from 'fake-indexeddb';
+
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import { resetIntercomVisitorStorage } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import secureStorage from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
+import { clearAllSnapshotCaches } from '@onekeyhq/shared/src/storage/SnapshotCache';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import localDb from '../dbs/local/localDb';
 
+import {
+  readAppResetMarker,
+  readAppResetPrivacyCleanup,
+} from './appResetState';
+import { takeRecoveryTestFault } from './recoveryTestFaults';
 import ServiceApp from './ServiceApp';
 import { LocalBackupPasswordCache } from './ServiceCloudBackupV2/localBackupPasswordCache';
+import { RecoveryCacheErasureError } from './ServiceCloudBackupV2/RecoveryCacheErasureError';
 import ServiceCloudBackupV2 from './ServiceCloudBackupV2/ServiceCloudBackupV2';
+import { resetIdentityRecoveryStateForTest } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
+
+afterEach(() => {
+  resetUtils.endResetting();
+  resetIdentityRecoveryStateForTest('ready');
+  jest.useRealTimers();
+  mockResetRevoke.mockReset().mockResolvedValue('skipped');
+  mockResetAuthErase.mockReset().mockResolvedValue(undefined);
+  jest.mocked(takeRecoveryTestFault).mockReset().mockResolvedValue(false);
+});
 
 const mockedLocalSecretEnvelopeModule = jest.requireMock(
   '../dbs/local/localSecretEnvelope',
@@ -145,6 +198,7 @@ describe('ServiceApp.resetApp', () => {
           .mockResolvedValue(undefined);
         const service = new ServiceApp({
           backgroundApi: {
+            serviceLiveActivity: { stopForPrivacyTransition: jest.fn() },
             serviceCloudBackupV2: {
               prepareLocalRecoveryForReset,
               finishLocalRecoveryReset: jest.fn(),
@@ -180,11 +234,12 @@ describe('ServiceApp.resetApp', () => {
     try {
       const service = new ServiceApp({
         backgroundApi: {
+          serviceLiveActivity: { stopForPrivacyTransition: jest.fn() },
           serviceCloudBackupV2: {
             finishLocalRecoveryReset: jest.fn(),
             prepareLocalRecoveryForReset: jest
               .fn()
-              .mockRejectedValue(new Error('unavailable')),
+              .mockRejectedValue(new RecoveryCacheErasureError()),
           },
           serviceIdentityExit: { prepareIdentityAuthForAppReset: jest.fn() },
           serviceNotification: { unregisterClient: jest.fn() },
@@ -211,8 +266,108 @@ describe('ServiceApp.resetApp', () => {
     }
   });
 
-  test.each(['recovery', 'wallet', 'early', 'restart'])(
-    'releases recovery lifecycle after a %s failure, following wallet cleanup when reached',
+  test('still wipes wallet data when Live Activity cleanup fails', async () => {
+    const originalIOS = platformEnv.isNativeIOS;
+    platformEnv.isNativeIOS = true;
+    try {
+      const stop = jest.fn().mockRejectedValue(new Error('unavailable'));
+      const service = new ServiceApp({
+        backgroundApi: {
+          serviceLiveActivity: { stopForPrivacyTransition: stop },
+          serviceCloudBackupV2: {
+            finishLocalRecoveryReset: jest.fn(),
+            prepareLocalRecoveryForReset: jest.fn(),
+          },
+          serviceIdentityExit: { prepareIdentityAuthForAppReset: jest.fn() },
+          serviceNotification: { unregisterClient: jest.fn() },
+        },
+      });
+      const resetData = jest
+        .spyOn(
+          service as unknown as { resetData: () => Promise<void> },
+          'resetData',
+        )
+        .mockResolvedValue(undefined);
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      await expect(service.resetApp()).rejects.toThrow(
+        'Live Activity cleanup failed',
+      );
+      expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+        resetData.mock.invocationCallOrder[0],
+      );
+      expect(restart).toHaveBeenCalledWith({
+        mode: EAppRestartMode.All,
+        reason: 'auth.resetData',
+      });
+      expect(resetData.mock.invocationCallOrder[0]).toBeLessThan(
+        restart.mock.invocationCallOrder[0],
+      );
+    } finally {
+      platformEnv.isNativeIOS = originalIOS;
+    }
+  });
+
+  test('still wipes wallet data when Live Activity cleanup never completes', async () => {
+    const originalIOS = platformEnv.isNativeIOS;
+    platformEnv.isNativeIOS = true;
+    jest.useFakeTimers();
+    try {
+      const stop = jest.fn(() => new Promise<void>(() => {}));
+      const service = new ServiceApp({
+        backgroundApi: {
+          serviceLiveActivity: { stopForPrivacyTransition: stop },
+          serviceCloudBackupV2: {
+            finishLocalRecoveryReset: jest.fn(),
+            prepareLocalRecoveryForReset: jest.fn(),
+          },
+          serviceIdentityExit: { prepareIdentityAuthForAppReset: jest.fn() },
+          serviceNotification: { unregisterClient: jest.fn() },
+        },
+      });
+      const resetData = jest
+        .spyOn(
+          service as unknown as { resetData: () => Promise<void> },
+          'resetData',
+        )
+        .mockResolvedValue(undefined);
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const reset = service.resetApp();
+      const resetResult = reset.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await jest.advanceTimersByTimeAsync(2999);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(resetData).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(resetResult).resolves.toEqual(
+        expect.objectContaining({ message: 'Live Activity cleanup failed' }),
+      );
+      expect(resetData).toHaveBeenCalledTimes(1);
+      expect(restart).toHaveBeenCalledWith({
+        mode: EAppRestartMode.All,
+        reason: 'auth.resetData',
+      });
+      expect(resetData.mock.invocationCallOrder[0]).toBeLessThan(
+        restart.mock.invocationCallOrder[0],
+      );
+    } finally {
+      jest.useRealTimers();
+      platformEnv.isNativeIOS = originalIOS;
+    }
+  });
+
+  test.each(['recovery', 'wallet', 'restart'])(
+    'keeps the reset barrier closed after a %s failure',
     async (stage) => {
       const order: string[] = [];
       const prepare = jest.fn(async () => {
@@ -248,19 +403,17 @@ describe('ServiceApp.resetApp', () => {
           order.push('restart');
           if (stage === 'restart') throw new OneKeyLocalError('restart failed');
         });
-      jest.spyOn(timerUtils, 'wait').mockImplementation(async () => {
-        if (stage === 'early') throw new OneKeyLocalError('interrupted');
-      });
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
       jest.spyOn(console, 'error').mockImplementation(() => undefined);
       await expect(service.resetApp()).rejects.toThrow();
-      expect(finish).toHaveBeenCalledTimes(1);
-      expect(order.at(-1)).toBe('release');
-      expect(resetData).toHaveBeenCalledTimes(stage === 'early' ? 0 : 1);
+      expect(finish).not.toHaveBeenCalled();
+      expect(resetUtils.getIsResetting()).toBe(true);
+      expect(resetData).toHaveBeenCalledTimes(stage === 'recovery' ? 0 : 1);
       expect(restart).toHaveBeenCalledTimes(stage === 'restart' ? 1 : 0);
     },
   );
 
-  test('serializes overlapping resets so one failure cannot reopen another reset lifecycle', async () => {
+  test('coalesces overlapping resets and keeps a failed lifecycle isolated', async () => {
     let release: (() => void) | undefined;
     let announce: (() => void) | undefined;
     const started = new Promise<void>((resolve) => {
@@ -304,11 +457,9 @@ describe('ServiceApp.resetApp', () => {
       'rejected',
       'rejected',
     ]);
-    expect(prepare).toHaveBeenCalledTimes(2);
-    expect(finish).toHaveBeenCalledTimes(2);
-    expect(finish.mock.invocationCallOrder[0]).toBeLessThan(
-      prepare.mock.invocationCallOrder[1],
-    );
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(finish).not.toHaveBeenCalled();
+    expect(resetUtils.getIsResetting()).toBe(true);
   });
 
   test('waits for real cloud-service import barrier before ServiceApp wipes wallets', async () => {
@@ -425,11 +576,13 @@ describe('ServiceApp.resetApp', () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const service = new ServiceApp({ backgroundApi: {} as never });
 
-    await (
-      service as unknown as {
-        resetNativeLocalSecretEnvelopeKeys: () => Promise<void>;
-      }
-    ).resetNativeLocalSecretEnvelopeKeys();
+    await expect(
+      (
+        service as unknown as {
+          resetNativeLocalSecretEnvelopeKeys: () => Promise<void>;
+        }
+      ).resetNativeLocalSecretEnvelopeKeys(),
+    ).rejects.toThrow('Native wallet encryption key erasure failed');
 
     expect(mockRemoveSecureItem).toHaveBeenCalledTimes(1);
     expect(mockClearLocalSecretEnvelopeCapabilityCache).toHaveBeenCalledTimes(
@@ -437,50 +590,363 @@ describe('ServiceApp.resetApp', () => {
     );
   });
 
-  test('continues the last-resort reset when identity cleanup fails', async () => {
-    const prepareIdentityAuthForAppReset = jest
-      .fn()
-      .mockRejectedValue(new Error('identity recovery failed'));
+  test('finishes local reset while remote revocation and notification requests never settle', async () => {
+    jest.useFakeTimers();
+    mockResetRevoke.mockImplementation(() => new Promise(() => {}));
+    const unregisterClient = jest.fn(() => new Promise(() => {}));
     const service = new ServiceApp({
       backgroundApi: {
-        serviceCloudBackupV2: {
-          prepareLocalRecoveryForReset: jest.fn(),
-          finishLocalRecoveryReset: jest.fn(),
-        },
-        serviceIdentityExit: {
-          prepareIdentityAuthForAppReset,
-        },
-        serviceNotification: {
-          unregisterClient: jest.fn().mockResolvedValue(undefined),
-        },
+        serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
+        serviceNotification: { unregisterClient },
       },
     });
     const resetData = jest
       .spyOn(
-        service as unknown as {
-          resetData: () => Promise<void>;
-        },
+        service as unknown as { resetData: () => Promise<void> },
         'resetData',
       )
       .mockResolvedValue(undefined);
     const restartApp = jest
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
-    const startResetting = jest.spyOn(resetUtils, 'startResetting');
-    const endResetting = jest.spyOn(resetUtils, 'endResetting');
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
 
     await service.resetApp();
 
-    expect(prepareIdentityAuthForAppReset).toHaveBeenCalledTimes(1);
-    expect(startResetting).toHaveBeenCalledTimes(1);
+    expect(mockResetAuthErase).toHaveBeenCalledTimes(1);
     expect(resetData).toHaveBeenCalledTimes(1);
-    expect(endResetting).toHaveBeenCalledTimes(1);
     expect(restartApp).toHaveBeenCalledWith({
       mode: EAppRestartMode.All,
       reason: 'auth.resetData',
     });
+    const [signal] = mockResetRevoke.mock.calls[0];
+    expect(unregisterClient).toHaveBeenCalledWith({ signal });
+    expect(signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(signal.aborted).toBe(true);
   });
+
+  test('shows a developer-only fault marker and continues local reset when the simulation is armed', async () => {
+    jest.useFakeTimers();
+    const takeFault = jest
+      .mocked(takeRecoveryTestFault)
+      .mockResolvedValueOnce(true);
+    mockResetRevoke.mockImplementation(
+      (signal, options) =>
+        new Promise<string>((resolve) => {
+          expect(options).toEqual({ simulateTimeout: true });
+          signal.addEventListener('abort', () => resolve('skipped'), {
+            once: true,
+          });
+        }),
+    );
+    const emit = jest.spyOn(appEventBus, 'emit');
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
+        serviceNotification: { unregisterClient: jest.fn() },
+      },
+    });
+    const resetData = jest
+      .spyOn(
+        service as unknown as { resetData: () => Promise<void> },
+        'resetData',
+      )
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+
+    await service.resetApp();
+    expect(takeFault).toHaveBeenCalledWith('resetRemoteTimeout');
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.ShowToast,
+      expect.objectContaining({
+        method: 'error',
+        title: '开发者模拟：远程撤销请求挂起',
+      }),
+    );
+    expect(resetData).toHaveBeenCalledTimes(1);
+    const [signal] = mockResetRevoke.mock.calls[0];
+    expect(signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(signal.aborted).toBe(true);
+  });
+
+  test('stops after an unresolved local drain and joins it on retry', async () => {
+    jest.useFakeTimers();
+    let releaseDrain: (() => void) | undefined;
+    const prepareLocalRecoveryForReset = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseDrain = resolve;
+        }),
+    );
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceCloudBackupV2: { prepareLocalRecoveryForReset },
+        serviceNotification: { unregisterClient: jest.fn() },
+      },
+    });
+    const resetData = jest
+      .spyOn(
+        service as unknown as { resetData: () => Promise<void> },
+        'resetData',
+      )
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+
+    await Promise.all([
+      expect(service.resetApp()).rejects.toThrow('drain recovery'),
+      jest.advanceTimersByTimeAsync(30_000),
+    ]);
+    expect(resetData).not.toHaveBeenCalled();
+    expect(resetUtils.getIsResetting()).toBe(true);
+
+    const retry = service.resetApp();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(prepareLocalRecoveryForReset).toHaveBeenCalledTimes(1);
+    releaseDrain?.();
+    await retry;
+    expect(resetData).toHaveBeenCalledTimes(1);
+  });
+
+  test('resumes an interrupted cleanup from its durable marker before normal startup', async () => {
+    const globals = {
+      indexedDB: new IDBFactory(),
+      IDBRequest,
+      IDBDatabase,
+      IDBObjectStore,
+      IDBTransaction,
+      IDBIndex,
+      IDBCursor,
+    };
+    const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+    Object.assign(globalThis, globals);
+    try {
+      const prepare = jest.fn();
+      const makeService = () =>
+        new ServiceApp({
+          backgroundApi: {
+            serviceCloudBackupV2: { prepareLocalRecoveryForReset: prepare },
+            serviceNotification: { unregisterClient: jest.fn() },
+          },
+        });
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+      const interrupted = makeService();
+      jest
+        .spyOn(
+          interrupted as unknown as { resetData: () => Promise<void> },
+          'resetData',
+        )
+        .mockRejectedValue(new Error('synthetic interruption'));
+      await expect(
+        interrupted.resetApp({ preserveBackupRecovery: true }),
+      ).rejects.toThrow('synthetic interruption');
+      await expect(readAppResetMarker()).resolves.toMatchObject({
+        preserveBackupRecovery: true,
+      });
+
+      const cold = makeService();
+      const clean = jest
+        .spyOn(
+          cold as unknown as { resetData: () => Promise<void> },
+          'resetData',
+        )
+        .mockResolvedValue(undefined);
+      const restart = jest
+        .spyOn(cold, 'restartApp')
+        .mockResolvedValue(undefined);
+      await expect(cold.resumeInterruptedAppReset()).resolves.toBe(true);
+      expect(prepare).toHaveBeenLastCalledWith({ preserve: true });
+      expect(clean).toHaveBeenCalledTimes(1);
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(mockResetRevoke).toHaveBeenCalledTimes(1);
+      await expect(readAppResetMarker()).resolves.toBeUndefined();
+    } finally {
+      for (const key of Object.keys(globals)) {
+        if (descriptors[key]) {
+          Object.defineProperty(globalThis, key, descriptors[key]);
+        } else {
+          Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    }
+  });
+
+  test('clears renderer-owned IndexedDBs after Desktop reload even with a held connection', async () => {
+    const globals = {
+      indexedDB: new IDBFactory(),
+      IDBRequest,
+      IDBDatabase,
+      IDBObjectStore,
+      IDBTransaction,
+      IDBIndex,
+      IDBCursor,
+    };
+    const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+    const wasDesktop = platformEnv.isDesktop;
+    Object.assign(globalThis, globals);
+    platformEnv.isDesktop = true;
+    const databaseName = 'desktop-held-third-party';
+    const store = 'records';
+    const openRequest = indexedDB.open(databaseName);
+    openRequest.onupgradeneeded = () => {
+      openRequest.result.createObjectStore(store).put('before-reset', 'key');
+    };
+    const heldConnection = await new Promise<IDBDatabase>((resolve, reject) => {
+      openRequest.onsuccess = () => resolve(openRequest.result);
+      openRequest.onerror = () => reject(openRequest.error);
+    });
+    try {
+      const backgroundApi = {
+        serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
+        serviceNotification: { unregisterClient: jest.fn() },
+      };
+      const old = new ServiceApp({ backgroundApi });
+      const resetData = jest
+        .spyOn(
+          old as unknown as { resetData: () => Promise<void> },
+          'resetData',
+        )
+        .mockResolvedValue(undefined);
+      const restart = jest
+        .spyOn(old, 'restartApp')
+        .mockResolvedValue(undefined);
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+
+      await old.resetApp();
+      expect(resetData).toHaveBeenCalledTimes(1);
+      expect(restart).toHaveBeenCalledTimes(1);
+      await expect(readAppResetMarker()).resolves.toMatchObject({
+        desktopIndexedDBCleanup: true,
+      });
+      expect((await indexedDB.databases()).map(({ name }) => name)).toContain(
+        databaseName,
+      );
+
+      // A sibling renderer might still hold the database after reload.
+      resetUtils.endResetting();
+      const fresh = new ServiceApp({ backgroundApi });
+      const restartFresh = jest
+        .spyOn(fresh, 'restartApp')
+        .mockResolvedValue(undefined);
+      await expect(fresh.resumeInterruptedAppReset()).resolves.toBe(false);
+      expect(restartFresh).not.toHaveBeenCalled();
+      expect(
+        backgroundApi.serviceCloudBackupV2.prepareLocalRecoveryForReset,
+      ).toHaveBeenCalledTimes(1);
+      const count = heldConnection
+        .transaction(store)
+        .objectStore(store)
+        .count();
+      await expect(
+        new Promise<number>((resolve, reject) => {
+          count.onsuccess = () => resolve(count.result);
+          count.onerror = () => reject(count.error);
+        }),
+      ).resolves.toBe(0);
+      await expect(readAppResetMarker()).resolves.toBeUndefined();
+    } finally {
+      heldConnection.close();
+      platformEnv.isDesktop = wasDesktop;
+      for (const key of Object.keys(globals)) {
+        if (descriptors[key]) {
+          Object.defineProperty(globalThis, key, descriptors[key]);
+        } else {
+          Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    }
+  });
+
+  test.each(['WALLET_CONNECT_V2_INDEXED_DB', 'sentry-offline', 'future-sdk'])(
+    'clears %s without waiting for a held connection or blocking new opens',
+    async (name) => {
+      const indexedDB = new IDBFactory();
+      const descriptor = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'indexedDB',
+      );
+      const wasDesktop = platformEnv.isDesktop;
+      const store = 'keyvaluestorage';
+      const open = indexedDB.open(name);
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore(store).put('test-session', 'session');
+      };
+      const held = await new Promise<IDBDatabase>((resolve, reject) => {
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      Object.assign(globalThis, { indexedDB });
+      platformEnv.isDesktop = false;
+
+      try {
+        const deletion = jest.spyOn(indexedDB, 'deleteDatabase');
+        const log = jest.fn();
+        const makeService = () =>
+          new ServiceApp({ backgroundApi: {} }) as unknown as {
+            clearRemainingBrowserData: (logger: typeof log) => Promise<void>;
+          };
+        await makeService().clearRemainingBrowserData(log);
+
+        expect(log).toHaveBeenCalledWith(expect.any(String), 'cleared', {
+          detail: name,
+        });
+        expect(deletion).not.toHaveBeenCalled();
+        const reopened = indexedDB.open(name);
+        const second = await new Promise<IDBDatabase>((resolve, reject) => {
+          reopened.onsuccess = () => resolve(reopened.result);
+          reopened.onerror = () => reject(reopened.error);
+        });
+        try {
+          const count = second.transaction(store).objectStore(store).count();
+          await expect(
+            new Promise<number>((resolve, reject) => {
+              count.onsuccess = () => resolve(count.result);
+              count.onerror = () => reject(count.error);
+            }),
+          ).resolves.toBe(0);
+        } finally {
+          second.close();
+        }
+
+        const clearStore = IDBObjectStore.prototype.clear;
+        const clear = jest.spyOn(IDBObjectStore.prototype, 'clear');
+        clear.mockImplementationOnce(function (this: IDBObjectStore) {
+          const clearRequest = clearStore.call(this);
+          this.transaction.abort();
+          return clearRequest;
+        });
+        try {
+          const cleanup = makeService().clearRemainingBrowserData(log);
+          if (name === 'sentry-offline') {
+            await expect(cleanup).resolves.toBeUndefined();
+            expect(log).toHaveBeenCalledWith(
+              'optionalIndexedDB:sentry-offline',
+              'failed',
+              expect.objectContaining({
+                detail: 'sentry-offline clear aborted',
+              }),
+            );
+          } else {
+            await expect(cleanup).rejects.toThrow(`${name} clear aborted`);
+          }
+          expect(deletion).not.toHaveBeenCalled();
+        } finally {
+          clear.mockRestore();
+        }
+      } finally {
+        held.close();
+        platformEnv.isDesktop = wasDesktop;
+        if (descriptor) {
+          Object.defineProperty(globalThis, 'indexedDB', descriptor);
+        } else {
+          Reflect.deleteProperty(globalThis, 'indexedDB');
+        }
+      }
+    },
+  );
 
   test('does not restart after a storage reset failure', async () => {
     const service = new ServiceApp({
@@ -510,12 +976,11 @@ describe('ServiceApp.resetApp', () => {
     const restartApp = jest
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
-    const endResetting = jest.spyOn(resetUtils, 'endResetting');
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
 
     await expect(service.resetApp()).rejects.toThrow('jotai reset failed');
 
-    expect(endResetting).toHaveBeenCalledTimes(1);
+    expect(resetUtils.getIsResetting()).toBe(true);
     expect(restartApp).not.toHaveBeenCalled();
   });
 
@@ -532,6 +997,7 @@ describe('ServiceApp.resetApp', () => {
     jest
       .mocked(resetIntercomVisitorStorage)
       .mockRejectedValueOnce(new OneKeyLocalError('Keychain unavailable'));
+    mockDeleteMmkvProfileKeyForLocalSecretEnvelope.mockResolvedValue(undefined);
     const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
@@ -550,60 +1016,115 @@ describe('ServiceApp.resetApp', () => {
     expect(resetLocalDb).toHaveBeenCalledTimes(1);
   });
 
-  test('cleans security-critical storage before rejecting a native AppStorage clear failure', async () => {
+  test.each(['appStorage', 'biometricStorage'] as const)(
+    'continues later cleanup and skips the deleted Realm on retry after %s fails',
+    async (stage) => {
+      platformEnv.isNative = true;
+      let walletDatabaseDeleted = false;
+      const resetLocalDb = jest
+        .spyOn(localDb, 'reset')
+        .mockImplementation(async () => {
+          walletDatabaseDeleted = true;
+        });
+      const eraseKeylessStorageForAppReset = jest.fn(async () => {
+        if (walletDatabaseDeleted) {
+          throw new OneKeyLocalError('Realm is closed');
+        }
+      });
+      const checkIfV4DbExist = jest.fn().mockResolvedValue(false);
+      const stopPersistenceForReset = jest.fn().mockResolvedValue(undefined);
+      const service = new ServiceApp({
+        backgroundApi: {
+          serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
+          servicePrivacyChain: {
+            dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+          },
+          serviceKeylessWallet: { eraseKeylessStorageForAppReset },
+          serviceV4Migration: { checkIfV4DbExist },
+          serviceLogger: { stopPersistenceForReset },
+          serviceNotification: { unregisterClient: jest.fn() },
+        },
+      });
+      mockDeleteMmkvProfileKeyForLocalSecretEnvelope.mockResolvedValue(
+        undefined,
+      );
+      const clear = jest
+        .spyOn(appStorage, 'clear')
+        .mockResolvedValue(undefined);
+      const clearSyncStorage = jest
+        .spyOn(appStorage.syncStorage, 'clearAll')
+        .mockResolvedValue(undefined);
+      const deletePassword = jest
+        .spyOn(biologyAuthUtils, 'deletePassword')
+        .mockResolvedValue(undefined);
+      const failingCleanup = stage === 'appStorage' ? clear : deletePassword;
+      failingCleanup.mockRejectedValueOnce(new Error('Storage unavailable'));
+      const restartApp = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+
+      await expect(service.resetApp()).rejects.toThrow(stage);
+      expect(resetUtils.getIsResetting()).toBe(true);
+      expect(checkIfV4DbExist).toHaveBeenCalledTimes(1);
+      expect(resetLocalDb).toHaveBeenCalledTimes(1);
+      expect(restartApp).not.toHaveBeenCalled();
+
+      await expect(service.resetApp()).resolves.toBeUndefined();
+
+      expect(failingCleanup).toHaveBeenCalledTimes(2);
+      expect(eraseKeylessStorageForAppReset).toHaveBeenCalledTimes(1);
+      expect(checkIfV4DbExist).toHaveBeenCalledTimes(1);
+      expect(clearSyncStorage).toHaveBeenCalledTimes(1);
+      expect(
+        mockDeleteMmkvProfileKeyForLocalSecretEnvelope,
+      ).toHaveBeenCalledTimes(1);
+      expect(resetLocalDb).toHaveBeenCalledTimes(1);
+      expect(stopPersistenceForReset).toHaveBeenCalledTimes(1);
+      expect(restartApp).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('continues independent cleanup and preserves the wallet list if Keyless erasure fails', async () => {
     platformEnv.isNative = true;
-    const dropAllLocalWalletData = jest.fn().mockResolvedValue([]);
-    const stopPersistenceForReset = jest.fn().mockResolvedValue(undefined);
+    const eraseKeylessStorageForAppReset = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Secure storage unavailable'))
+      .mockResolvedValue(undefined);
     const service = new ServiceApp({
       backgroundApi: {
-        serviceCloudBackupV2: {
-          prepareLocalRecoveryForReset: jest.fn(),
-          finishLocalRecoveryReset: jest.fn(),
+        serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
+        servicePrivacyChain: {
+          dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
-        servicePrivacyChain: { dropAllLocalWalletData },
-        serviceIdentityExit: {
-          prepareIdentityAuthForAppReset: jest
-            .fn()
-            .mockResolvedValue(undefined),
+        serviceKeylessWallet: { eraseKeylessStorageForAppReset },
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
-        serviceLogger: { stopPersistenceForReset },
-        serviceNotification: {
-          unregisterClient: jest.fn().mockResolvedValue(undefined),
-        },
+        serviceNotification: { unregisterClient: jest.fn() },
       },
     });
-    const clearError = new Error('AppStorage recovery failed');
-    const clear = jest.spyOn(appStorage, 'clear').mockRejectedValue(clearError);
-    const clearSyncStorage = jest
-      .spyOn(appStorage.syncStorage, 'clearAll')
-      .mockResolvedValue(undefined);
+    mockDeleteMmkvProfileKeyForLocalSecretEnvelope.mockResolvedValue(undefined);
+    jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     const deletePassword = jest
       .spyOn(biologyAuthUtils, 'deletePassword')
       .mockResolvedValue(undefined);
-    const resetLocalDb = jest.spyOn(localDb, 'reset');
     const restartApp = jest
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
-    const endResetting = jest.spyOn(resetUtils, 'endResetting');
-    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await expect(service.resetApp()).rejects.toBe(clearError);
-    expect(resetUtils.getIsResetting()).toBe(false);
-    await expect(service.resetApp()).rejects.toBe(clearError);
-
-    expect(clear).toHaveBeenCalledTimes(2);
-    expect(dropAllLocalWalletData).toHaveBeenCalledTimes(2);
-    expect(endResetting).toHaveBeenCalledTimes(2);
-    expect(resetUtils.getIsResetting()).toBe(false);
-    expect(clearSyncStorage).toHaveBeenCalledTimes(2);
-    expect(deletePassword).toHaveBeenCalledTimes(2);
-    expect(
-      mockDeleteMmkvProfileKeyForLocalSecretEnvelope,
-    ).toHaveBeenCalledTimes(2);
-    expect(resetLocalDb).toHaveBeenCalledTimes(2);
-    expect(stopPersistenceForReset).toHaveBeenCalledTimes(2);
+    await expect(service.resetApp()).rejects.toThrow('keylessStorage');
+    expect(deletePassword).toHaveBeenCalledTimes(1);
+    expect(localDb.reset).not.toHaveBeenCalled();
+    expect(clearAllSnapshotCaches).toHaveBeenCalledTimes(1);
     expect(restartApp).not.toHaveBeenCalled();
+
+    await expect(service.resetApp()).resolves.toBeUndefined();
+    expect(eraseKeylessStorageForAppReset).toHaveBeenCalledTimes(2);
+    expect(deletePassword).toHaveBeenCalledTimes(1);
+    expect(localDb.reset).toHaveBeenCalledTimes(1);
+    expect(clearAllSnapshotCaches).toHaveBeenCalledTimes(2);
+    expect(restartApp).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -646,6 +1167,7 @@ describe.each([true, false])(
       cache = new LocalBackupPasswordCache();
       service = new ServiceApp({
         backgroundApi: {
+          serviceLiveActivity: { stopForPrivacyTransition: jest.fn() },
           serviceCloudBackupV2: {
             prepareLocalRecoveryForReset: (options: { preserve: boolean }) =>
               cache.prepareForReset(options),
@@ -833,64 +1355,542 @@ describe.each([true, false])(
   },
 );
 describe('ServiceApp privacy database reset ordering', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
+  const globals = {
+    indexedDB: new IDBFactory(),
+    IDBRequest,
+    IDBDatabase,
+    IDBObjectStore,
+    IDBTransaction,
+    IDBIndex,
+    IDBCursor,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+
+  beforeEach(() => {
+    Object.assign(globalThis, { ...globals, indexedDB: new IDBFactory() });
   });
 
-  it('still clears host storage when the privacy wipe throws', async () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    for (const key of Object.keys(globals)) {
+      if (descriptors[key]) {
+        Object.defineProperty(globalThis, key, descriptors[key]);
+      } else {
+        Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
+
+  it.each([
+    ['throws before identifying failed networks', null],
+    ['identifies failed networks', ['xmr--0']],
+  ])(
+    'keeps the privacy cleanup marker if the sweep %s',
+    async (_label, networkIds) => {
+      const clear = jest
+        .spyOn(appStorage, 'clear')
+        .mockImplementation(async () => {
+          await expect(readAppResetPrivacyCleanup()).resolves.toMatchObject({
+            networkIds,
+          });
+        });
+      jest
+        .spyOn(appStorage.syncStorage, 'clearAll')
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(biologyAuthUtils, 'deletePassword')
+        .mockResolvedValue(undefined);
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const dropAllLocalWalletData = jest.fn();
+      if (networkIds) {
+        dropAllLocalWalletData.mockResolvedValue(networkIds);
+      } else {
+        dropAllLocalWalletData.mockRejectedValue(
+          new Error('privacy database erase failed'),
+        );
+      }
+      const service = new ServiceApp({
+        backgroundApi: {
+          serviceLogger: {
+            stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+          },
+          servicePrivacyChain: { dropAllLocalWalletData },
+        },
+      });
+
+      resetUtils.startResetting();
+      await (
+        service as unknown as { resetData: () => Promise<void> }
+      ).resetData();
+
+      expect(dropAllLocalWalletData).toHaveBeenCalledTimes(1);
+      expect(clear).toHaveBeenCalledTimes(1);
+      await expect(readAppResetPrivacyCleanup()).resolves.toMatchObject({
+        networkIds,
+      });
+    },
+  );
+
+  it('retains host storage if the failed wipe cannot be journaled', async () => {
     const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
-    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
-    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
-    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const dropAllLocalWalletData = jest
-      .fn()
-      .mockRejectedValue(new Error('privacy database erase failed'));
+    jest.spyOn(globalThis.indexedDB, 'open').mockImplementationOnce(() => {
+      throw new OneKeyLocalError('Reset control storage unavailable');
+    });
     const service = new ServiceApp({
       backgroundApi: {
-        serviceLogger: {
-          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        serviceLogger: { stopPersistenceForReset: jest.fn() },
+        servicePrivacyChain: {
+          dropAllLocalWalletData: jest.fn().mockResolvedValue(['xmr--0']),
         },
-        servicePrivacyChain: { dropAllLocalWalletData },
       },
     });
 
-    await (service as unknown as { resetData: () => Promise<void> })
-      .resetData()
-      .catch(() => undefined);
-
-    expect(dropAllLocalWalletData).toHaveBeenCalledTimes(1);
-    expect(clear).toHaveBeenCalledTimes(1);
+    await expect(
+      (service as unknown as { resetData: () => Promise<void> }).resetData(),
+    ).rejects.toThrow('privacyChainRetry');
+    expect(clear).not.toHaveBeenCalled();
   });
 
-  it('marks networks whose wipe failed after host storage clears', async () => {
-    const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
-    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
-    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
-    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const markLocalDataDropPending = jest.fn().mockResolvedValue(undefined);
+  it('clears workbox-expiration records and static-assets cache without blocking on a held Service Worker connection', async () => {
+    const indexedDB = new IDBFactory();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const cachesDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'caches',
+    );
+    const deleteCache = jest.fn().mockResolvedValue(true);
+    const keys = jest.fn().mockResolvedValue(['static-assets', 'runtime-v2']);
+    const wasDesktop = platformEnv.isDesktop;
+    const name = 'workbox-expiration';
+    const store = 'cache-entries';
+    const open = indexedDB.open(name);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore(store).put({ timestamp: 1 }, 'asset-url');
+    };
+    const held = await new Promise<IDBDatabase>((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    Object.assign(globalThis, {
+      indexedDB,
+      caches: { keys, delete: deleteCache },
+    });
+    platformEnv.isDesktop = false;
+
+    try {
+      const deletion = jest.spyOn(indexedDB, 'deleteDatabase');
+      const log = jest.fn();
+      const service = new ServiceApp({ backgroundApi: {} });
+      await (
+        service as unknown as {
+          clearRemainingBrowserData: (logger: typeof log) => Promise<void>;
+        }
+      ).clearRemainingBrowserData(log);
+
+      expect(keys).toHaveBeenCalledTimes(1);
+      expect(deleteCache).toHaveBeenCalledWith('static-assets');
+      expect(deleteCache).toHaveBeenCalledWith('runtime-v2');
+      expect(log).toHaveBeenCalledWith(
+        'workboxExpirationIndexedDB',
+        'cleared',
+        {
+          detail: name,
+        },
+      );
+      expect(deletion).not.toHaveBeenCalled();
+      const count = held.transaction(store).objectStore(store).count();
+      await expect(
+        new Promise<number>((resolve, reject) => {
+          count.onsuccess = () => resolve(count.result);
+          count.onerror = () => reject(count.error);
+        }),
+      ).resolves.toBe(0);
+    } finally {
+      held.close();
+      platformEnv.isDesktop = wasDesktop;
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'indexedDB', descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'indexedDB');
+      }
+      if (cachesDescriptor) {
+        Object.defineProperty(globalThis, 'caches', cachesDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'caches');
+      }
+    }
+  });
+
+  it('clears all Cache Storage even without a Workbox database', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    const keys = jest.fn().mockResolvedValue(['future-cache', 'another-cache']);
+    const deleteCache = jest.fn().mockResolvedValue(true);
+    Object.assign(globalThis, { caches: { keys, delete: deleteCache } });
+
+    try {
+      const log = jest.fn();
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearRemainingBrowserData: (logger: typeof log) => Promise<void>;
+      };
+      await service.clearRemainingBrowserData(log);
+      expect(deleteCache.mock.calls).toEqual([
+        ['future-cache'],
+        ['another-cache'],
+      ]);
+      expect(log).toHaveBeenCalledWith('cacheStorage', 'cleared');
+
+      deleteCache.mockReset();
+      deleteCache
+        .mockRejectedValueOnce(new Error('blocked'))
+        .mockResolvedValueOnce(true);
+      await expect(
+        service.clearRemainingBrowserData(log),
+      ).resolves.toBeUndefined();
+      expect(deleteCache).toHaveBeenCalledTimes(2);
+      expect(log).toHaveBeenCalledWith('cacheStorage', 'clear_failed', {
+        detail: 'future-cache: blocked',
+      });
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'caches', descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'caches');
+      }
+    }
+  });
+
+  it('clears Web bootstrap caches along with all other caches', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    const wasWeb = platformEnv.isWeb;
+    const deleteCache = jest.fn().mockResolvedValue(true);
+    platformEnv.isWeb = true;
+    Object.assign(globalThis, {
+      caches: {
+        keys: jest
+          .fn()
+          .mockResolvedValue([
+            'onekey-web-version-state',
+            'onekey-web-html:v1',
+            'onekey-web-critical:v1',
+            'workbox-precache-v2',
+            'static-resources',
+            'onekey-web-critical-temp:v2',
+            'static-assets',
+            'runtime-cache',
+          ]),
+        delete: deleteCache,
+      },
+    });
+    try {
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearBrowserCacheStorage: (logger: () => void) => Promise<void>;
+      };
+      await service.clearBrowserCacheStorage(() => {});
+      expect(deleteCache.mock.calls).toEqual([
+        ['onekey-web-version-state'],
+        ['onekey-web-html:v1'],
+        ['onekey-web-critical:v1'],
+        ['workbox-precache-v2'],
+        ['static-resources'],
+        ['onekey-web-critical-temp:v2'],
+        ['static-assets'],
+        ['runtime-cache'],
+      ]);
+    } finally {
+      platformEnv.isWeb = wasWeb;
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'caches', descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'caches');
+      }
+    }
+  });
+
+  it('queues the database deletion fallback once without waiting for it', async () => {
+    const indexedDB = globalThis.indexedDB;
+    const name = 'held-reset-fallback';
+    const held = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('records').put('before reset', 1);
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const deletion = jest.spyOn(indexedDB, 'deleteDatabase');
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+      finishAppReset: (logger: () => void) => Promise<void>;
+    };
+    try {
+      await service.clearRemainingBrowserData(() => {});
+      expect(deletion).not.toHaveBeenCalled();
+
+      await expect(service.finishAppReset(() => {})).resolves.toBeUndefined();
+      expect(deletion.mock.calls).toEqual([[name]]);
+      await expect(service.finishAppReset(() => {})).resolves.toBeUndefined();
+      expect(deletion.mock.calls).toEqual([[name]]);
+    } finally {
+      held.close();
+    }
+  });
+
+  it('continues reset when the UI snapshot database cannot be cleared', async () => {
+    jest
+      .spyOn(globalThis.indexedDB, 'databases')
+      .mockResolvedValue([{ name: 'onekey-ui-snapshot' }]);
+    jest.spyOn(globalThis.indexedDB, 'open').mockImplementation(() => {
+      throw new OneKeyLocalError('snapshot storage busy');
+    });
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+    };
+    const log = jest.fn();
+    await expect(
+      service.clearRemainingBrowserData(log),
+    ).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith(
+      'optionalIndexedDB:onekey-ui-snapshot',
+      'failed',
+      expect.objectContaining({ detail: 'snapshot storage busy' }),
+    );
+  });
+
+  it('clears the diagnostic history and restores metadata with a held connection', async () => {
+    const indexedDB = globalThis.indexedDB;
+    const held = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('OneKeyDiagnosticLogs');
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('chunks').put('old message', 1);
+        request.result.createObjectStore('meta').put({ nextId: 2 }, 'state');
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const deletion = jest.spyOn(indexedDB, 'deleteDatabase');
+    try {
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+      };
+      await service.clearRemainingBrowserData(() => {});
+      const transaction = held.transaction(['chunks', 'meta']);
+      const count = transaction.objectStore('chunks').count();
+      const state = transaction.objectStore('meta').get('state');
+      await expect(
+        new Promise<void>((resolve, reject) => {
+          transaction.oncomplete = () => resolve();
+          transaction.onabort = () => reject(transaction.error);
+        }),
+      ).resolves.toBeUndefined();
+      expect(count.result).toBe(0);
+      expect(state.result).toEqual({ nextId: 1, bytes: 0, count: 0 });
+      expect(deletion).not.toHaveBeenCalled();
+    } finally {
+      held.close();
+    }
+  });
+
+  it('starts a fresh optional database cleanup on retry', async () => {
+    jest.useFakeTimers();
+    try {
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        runOptionalResetCleanup: (
+          logger: () => void,
+          stage: string,
+          task: (canContinue: () => boolean) => unknown,
+          rejoinPending: boolean,
+        ) => Promise<void>;
+      };
+      const task = jest
+        .fn()
+        .mockReturnValueOnce(new Promise<void>(() => {}))
+        .mockImplementationOnce((canContinue: () => boolean) => {
+          expect(canContinue()).toBe(true);
+        });
+      const first = service.runOptionalResetCleanup(
+        () => {},
+        'optionalIndexedDB:sentry-offline',
+        task,
+        false,
+      );
+      await jest.advanceTimersByTimeAsync(1000);
+      await first;
+      await service.runOptionalResetCleanup(
+        () => {},
+        'optionalIndexedDB:sentry-offline',
+        task,
+        false,
+      );
+      expect(task).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not wait for a stalled cache sweep or delete after a late enumeration', async () => {
+    jest.useFakeTimers();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    let resolveNames: (names: string[]) => void = () => {};
+    const keys = jest.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveNames = resolve;
+        }),
+    );
+    const deleteCache = jest.fn(() => new Promise<boolean>(() => {}));
+    Object.assign(globalThis, { caches: { keys, delete: deleteCache } });
+
+    try {
+      const log = jest.fn();
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearBrowserCacheStorage: (logger: typeof log) => Promise<void>;
+      };
+      const stalledEnumeration = service.clearBrowserCacheStorage(log);
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(stalledEnumeration).resolves.toBeUndefined();
+      resolveNames(['new-cache']);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(deleteCache).not.toHaveBeenCalled();
+
+      keys.mockResolvedValueOnce(['old-cache']);
+      const stalledDeletion = service.clearBrowserCacheStorage(log);
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(stalledDeletion).resolves.toBeUndefined();
+      expect(deleteCache).toHaveBeenCalledWith('old-cache');
+      expect(log).toHaveBeenCalledWith('cacheStorage', 'timeout', {
+        deadlineMs: 1000,
+      });
+    } finally {
+      jest.useRealTimers();
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'caches', descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'caches');
+      }
+    }
+  });
+
+  it('does not clear an optional database that opens after its reset deadline', async () => {
+    jest.useFakeTimers();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const db = { close: jest.fn(), transaction: jest.fn() };
+    const request = {
+      result: db,
+      addEventListener: jest.fn(),
+      onsuccess: () => {},
+    };
+    const open = jest.fn().mockReturnValue(request);
+    Object.assign(globalThis, {
+      indexedDB: {
+        databases: jest.fn().mockResolvedValue([{ name: 'sentry-offline' }]),
+        open,
+      },
+    });
+
+    try {
+      const log = jest.fn();
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearRemainingBrowserData: (logger: typeof log) => Promise<void>;
+      };
+      const cleanup = service.clearRemainingBrowserData(log);
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(cleanup).resolves.toBeUndefined();
+      expect(open).toHaveBeenCalledWith('sentry-offline');
+      request.onsuccess();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(db.close).toHaveBeenCalledTimes(1);
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalledWith('otherIndexedDBs', 'cleared', {
+        detail: 'sentry-offline',
+      });
+    } finally {
+      jest.useRealTimers();
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'indexedDB', descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'indexedDB');
+      }
+    }
+  });
+
+  it('marks ServiceLogger reset failure when resetApp fails and resets flag on retry', async () => {
+    const beginResetAttempt = jest.fn();
+    const markResetFailed = jest.fn();
     const service = new ServiceApp({
       backgroundApi: {
+        serviceCloudBackupV2: {
+          prepareLocalRecoveryForReset: jest
+            .fn()
+            .mockRejectedValueOnce(new Error('storage busy'))
+            .mockResolvedValueOnce(undefined),
+        },
+        serviceNotification: { unregisterClient: jest.fn() },
         serviceLogger: {
+          beginResetAttempt,
+          markResetFailed,
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
         servicePrivacyChain: {
-          dropAllLocalWalletData: jest.fn().mockResolvedValue(['xmr--0']),
-          markLocalDataDropPending,
+          dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+      },
+    });
+    jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+
+    await expect(service.resetApp()).rejects.toThrow('storage busy');
+    expect(beginResetAttempt).toHaveBeenCalledTimes(1);
+    expect(markResetFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports required reset failures without including an optional snapshot failure', async () => {
+    jest
+      .spyOn(appStorage, 'clear')
+      .mockRejectedValueOnce(new Error('Storage locked.'));
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const snapshotErr = new Error('Internal error.');
+    snapshotErr.name = 'UnknownError';
+    jest.mocked(clearAllSnapshotCaches).mockRejectedValueOnce(snapshotErr);
+    jest
+      .mocked(localDb.reset)
+      .mockRejectedValueOnce(new Error('Database locked.'));
+
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
 
-    await (service as unknown as { resetData: () => Promise<void> })
-      .resetData()
-      .catch(() => undefined);
+    await expect(
+      (service as unknown as { resetData: () => Promise<void> }).resetData(),
+    ).rejects.toThrow(
+      'App reset could not complete appStorage (Storage locked), walletDatabase (Database locked). Retry Reset App.',
+    );
+  });
 
-    expect(markLocalDataDropPending).toHaveBeenCalledWith({
-      networkIds: ['xmr--0'],
+  it('formats recoveryDrain failure without double-wrapping the stage message', async () => {
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceCloudBackupV2: {
+          prepareLocalRecoveryForReset: jest
+            .fn()
+            .mockRejectedValue(new Error('backup lock busy.')),
+        },
+        serviceNotification: { unregisterClient: jest.fn() },
+      },
     });
-    expect(
-      markLocalDataDropPending.mock.invocationCallOrder[0],
-    ).toBeGreaterThan(clear.mock.invocationCallOrder[0]);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(service.resetApp()).rejects.toThrow(
+      'App reset could not drain recovery tasks: backup lock busy. Retry Reset App.',
+    );
   });
 });

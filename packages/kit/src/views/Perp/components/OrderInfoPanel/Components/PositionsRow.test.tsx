@@ -98,6 +98,7 @@ jest.mock('@onekeyhq/components', () => {
       ),
     Divider: () => null,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
+    useInPageDialog: () => ({ show: jest.fn() }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({

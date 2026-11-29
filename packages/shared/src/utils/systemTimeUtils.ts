@@ -4,10 +4,17 @@ import { isNaN, isNil, isNumber, throttle } from 'lodash';
 import { EServiceEndpointEnum } from '../../types/endpoint';
 import { appApiClient } from '../appApiClient/appApiClient';
 import { ONEKEY_HEALTH_CHECK_URL } from '../config/appConfig';
-import { endpointsMap, getEndpointByServiceName } from '../config/endpointsMap';
+import {
+  getEndpointByServiceName,
+  getEndpointsMap,
+} from '../config/endpointsMap';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { defaultLogger } from '../logger/logger';
 import platformEnv from '../platformEnv';
+import {
+  isSameServiceBaseURL,
+  serviceRequestUrl,
+} from '../request/helpers/serviceRequestUrl';
 import requestHelper from '../request/requestHelper';
 import appStorage from '../storage/appStorage';
 import { EAppSyncStorageKeys } from '../storage/syncStorageKeys';
@@ -141,7 +148,7 @@ type IHealthTimeAnchor = {
 
 // The Axios client is cached by service name. Verify the configured upstream
 // even on selected-IP transports that don't expose a final response URL.
-function getHealthResponseOrigin(client: AxiosInstance, endpoint: string) {
+function getExpectedHealthResponseUrl(client: AxiosInstance, endpoint: string) {
   if (platformEnv.isDev && process.env.ONEKEY_PROXY) {
     const proxyBaseURL = platformEnv.isExtension
       ? 'http://localhost:3180'
@@ -149,14 +156,22 @@ function getHealthResponseOrigin(client: AxiosInstance, endpoint: string) {
     const proxyTarget =
       client.defaults.headers['X-OneKey-Dev-Proxy'] ??
       client.defaults.headers['x-onekey-dev-proxy'];
-    if (client.defaults.baseURL !== proxyBaseURL || proxyTarget !== endpoint)
+    if (
+      client.defaults.baseURL !== proxyBaseURL ||
+      typeof proxyTarget !== 'string' ||
+      !isSameServiceBaseURL(proxyTarget, endpoint)
+    )
       return undefined;
-    const origin = platformEnv.isExtension
+    const proxyOrigin = platformEnv.isExtension
       ? proxyBaseURL
       : globalThis.location?.origin;
-    return origin && /^https?:\/\//.test(origin) ? origin : undefined;
+    return proxyOrigin && /^https?:\/\//.test(proxyOrigin)
+      ? serviceRequestUrl(proxyOrigin, ONEKEY_HEALTH_CHECK_URL)
+      : undefined;
   }
-  return client.defaults.baseURL === endpoint ? endpoint : undefined;
+  return isSameServiceBaseURL(client.defaults.baseURL, endpoint)
+    ? serviceRequestUrl(endpoint, ONEKEY_HEALTH_CHECK_URL)
+    : undefined;
 }
 
 class SystemTimeUtils {
@@ -598,6 +613,15 @@ class SystemTimeUtils {
       );
       httpStatus = response.status;
       requestId = response.$requestId;
+      const localTimestamp = Date.now();
+      const receiptMonotonic = getMonotonicTimeNow();
+      const currentEndpoint = await getEndpointByServiceName(
+        EServiceEndpointEnum.Wallet,
+      );
+      if (!isSameServiceBaseURL(currentEndpoint, endpoint)) {
+        return false;
+      }
+      const trustedWalletEndpoint = (await getEndpointsMap()).wallet;
       const headers = response.headers as
         | {
             date?: string;
@@ -622,8 +646,6 @@ class SystemTimeUtils {
         logResult('invalid-date');
         return false;
       }
-      const localTimestamp = Date.now();
-      const receiptMonotonic = getMonotonicTimeNow();
       const requestDuration = localTimestamp - requestStartedAt;
       this.updateServerTime({
         serverTime: serverTimestamp,
@@ -647,9 +669,8 @@ class SystemTimeUtils {
         roundTripMs >= 0 &&
         fullRoundTripMs <= freshResponseMaxDuration &&
         Math.abs(requestDuration - roundTripMs) <= 1000 &&
-        [endpointsMap.prod.wallet, endpointsMap.test.wallet].includes(
-          endpoint,
-        ) &&
+        trustedWalletEndpoint.startsWith('https://') &&
+        isSameServiceBaseURL(endpoint, trustedWalletEndpoint) &&
         new Date(serverTimestamp).toUTCString() === headerDate &&
         (age === undefined || Number(age) === 0)
       ) {
@@ -662,17 +683,16 @@ class SystemTimeUtils {
           origin: requestClockOrigin,
           roundTripMs: fullRoundTripMs,
         };
-        const expectedOrigin = getHealthResponseOrigin(client, endpoint);
+        const expected = getExpectedHealthResponseUrl(client, endpoint);
         const finalUrl = (
           response.request as { responseURL?: unknown } | undefined
         )?.responseURL;
         if (finalUrl === undefined || finalUrl === '') {
-          if (expectedOrigin) this._healthTimeAnchor = anchor;
+          if (expected) this._healthTimeAnchor = anchor;
         } else if (typeof finalUrl === 'string') {
           try {
             const url = new URL(finalUrl);
             if (
-              url.pathname === ONEKEY_HEALTH_CHECK_URL &&
               !url.username &&
               !url.password &&
               !url.hash &&
@@ -682,11 +702,20 @@ class SystemTimeUtils {
               url.searchParams.getAll('nonce').length === 1 &&
               url.searchParams.get('nonce') === nonce
             ) {
-              if (url.origin === expectedOrigin)
-                this._healthTimeAnchor = anchor;
-              // Cold cloud actions retain the single-attempt time limit.
               if (
-                url.origin === endpoint &&
+                url.origin === expected?.origin &&
+                url.pathname === expected.pathname
+              ) {
+                this._healthTimeAnchor = anchor;
+              }
+              // Cold cloud actions require a direct origin and a shorter round trip.
+              const direct = serviceRequestUrl(
+                trustedWalletEndpoint,
+                ONEKEY_HEALTH_CHECK_URL,
+              );
+              if (
+                url.origin === direct.origin &&
+                url.pathname === direct.pathname &&
                 roundTripMs <= refreshServerTimeTimeout
               ) {
                 this._cloudActionTimeAnchor = anchor;
@@ -1018,9 +1047,7 @@ class SystemTimeUtils {
     );
     if (
       !endpoint.startsWith('https://') ||
-      ![endpointsMap.prod.wallet, endpointsMap.test.wallet].includes(
-        endpoint,
-      ) ||
+      !isSameServiceBaseURL(endpoint, (await getEndpointsMap()).wallet) ||
       !(await requestHelper.checkIsOneKeyDomain(endpoint))
     ) {
       return undefined;
@@ -1029,8 +1056,8 @@ class SystemTimeUtils {
       endpoint,
       name: EServiceEndpointEnum.Wallet,
     });
-    const responseOrigin = getHealthResponseOrigin(client, endpoint);
-    if (!responseOrigin) return undefined;
+    const expectedResponse = getExpectedHealthResponseUrl(client, endpoint);
+    if (!expectedResponse) return undefined;
     const start = getMonotonicTimeNow();
     const wallStart = Date.now();
     if (start === undefined || !Number.isFinite(start)) {
@@ -1050,6 +1077,10 @@ class SystemTimeUtils {
     });
     const end = getMonotonicTimeNow();
     const wallElapsed = Date.now() - wallStart;
+    const currentEndpoint = await getEndpointByServiceName(
+      EServiceEndpointEnum.Wallet,
+    );
+    if (!isSameServiceBaseURL(currentEndpoint, endpoint)) return undefined;
     const elapsed = end === undefined ? NaN : end - start;
     // A paused monotonic clock during sleep or a wall-clock adjustment requires
     // a new request. This only rejects uncertainty; wall time never sets UTC.
@@ -1071,8 +1102,11 @@ class SystemTimeUtils {
       try {
         const responseUrl = new URL(finalUrl);
         if (
-          responseUrl.origin !== responseOrigin ||
-          responseUrl.pathname !== ONEKEY_HEALTH_CHECK_URL ||
+          responseUrl.origin !== expectedResponse.origin ||
+          responseUrl.pathname !== expectedResponse.pathname ||
+          responseUrl.username ||
+          responseUrl.password ||
+          responseUrl.hash ||
           responseUrl.searchParams.getAll('nonce').length !== 1 ||
           responseUrl.searchParams.get('nonce') !== nonce ||
           responseUrl.searchParams.get('_') !== 'hardware_verification'
