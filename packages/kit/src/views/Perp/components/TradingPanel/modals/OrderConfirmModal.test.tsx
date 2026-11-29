@@ -82,6 +82,7 @@ const mocks = {
         return { close };
       },
     },
+    useMedia: () => ({ md: false }),
   },
   '@onekeyfe/react-native-native-overlay': {
     OverlayPageHostScope: Container,

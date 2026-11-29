@@ -99,6 +99,7 @@ jest.mock('@onekeyhq/components', () => {
     Divider: () => null,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
     useInPageDialog: () => ({ show: jest.fn() }),
+    useMedia: () => ({ md: false }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -145,6 +146,10 @@ jest.mock('../../../PerpsAccountSelectorProviderMirror', () => ({
 }));
 jest.mock('../../../PerpsProviderMirror', () => ({
   PerpsProviderMirror: ({ children }: { children: ReactNode }) => children,
+}));
+jest.mock('../../PerpKeyboardAwareDialogContent', () => ({
+  PerpKeyboardAwareDialogContent: ({ children }: { children: ReactNode }) =>
+    children,
 }));
 jest.mock('../../TradingGuardWrapper', () => ({
   TradingGuardWrapper: ({ children }: { children: ReactNode }) => children,
