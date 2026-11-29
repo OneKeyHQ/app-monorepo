@@ -1585,6 +1585,7 @@ class ServiceStaking extends ServiceBase {
     skipStakingConfigFilter?: boolean;
     includeWithdrawOnly?: boolean;
     requestId?: string;
+    throwOnReadError?: boolean;
   }) {
     const accountNetworkId = params.networkId ?? params.filterNetworkId;
     let accountAddress: string | undefined;
@@ -1598,8 +1599,8 @@ class ServiceStaking extends ServiceBase {
               accountId: params.accountId,
             })
           : undefined;
-    } catch {
-      // ignore
+    } catch (error) {
+      if (params.throwOnReadError) throw error;
     }
 
     let allItems: IStakeProtocolListItem[] = [];
@@ -1622,6 +1623,7 @@ class ServiceStaking extends ServiceBase {
         });
       }
     } catch (error) {
+      if (params.throwOnReadError) throw error;
       if (axios.isCancel(error)) {
         // Cancellation is silent — fall back to empty
         allItems = [];
@@ -1678,7 +1680,10 @@ class ServiceStaking extends ServiceBase {
         const isEnabled = stakingConfig?.enabled;
         return { item, isEnabled };
       }),
-      { continueOnError: true, concurrency: PROMISE_CONCURRENCY_LIMIT },
+      {
+        continueOnError: !params.throwOnReadError,
+        concurrency: PROMISE_CONCURRENCY_LIMIT,
+      },
     );
 
     const enabledItems = itemsWithEnabledStatus

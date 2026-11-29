@@ -68,6 +68,7 @@ export type IEarnPositionSectionKind =
 export type IEarnPositionSectionAsset = IEarnPositionAsset & {
   /** the server position the row came from: its claim, cancel and identity */
   origin: IEarnPortfolioPosition;
+  isReadOnly?: boolean;
   /**
    * the first row its server position put in the section: a claim or a
    * cancel acts on the whole position, so only that row carries the button
@@ -121,6 +122,7 @@ export type IEarnPositionView = {
   /** the holding's main server position's groupId */
   key: string;
   badgeLabel: string;
+  isReadOnly?: boolean;
   name?: string;
   /** assets + rewards - debts, the wallet position value */
   value: IProtocolValueState;
@@ -276,7 +278,9 @@ function buildSections({
   sources,
   category,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   sources: IEarnPortfolioPosition[];
   category: IEarnPositionCategory;
   translate: ITranslate;
@@ -297,6 +301,7 @@ function buildSections({
     const row: IEarnPositionSectionAsset = {
       ...asset,
       origin: source,
+      isReadOnly: readOnlyPositions?.has(source),
       isOriginLead,
     };
     const list = byKind.get(kind);
@@ -368,7 +373,9 @@ function buildPositionView({
   item,
   sourcesByHolding,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   item: ILocalizedProtocolPositionItem;
   sourcesByHolding: ISourcesByHolding;
   translate: ITranslate;
@@ -380,11 +387,13 @@ function buildPositionView({
     return undefined;
   }
   const source = primaryOf(sources);
+  const isReadOnly = readOnlyPositions?.has(source);
   const category = isEarnCategory(source.category)
     ? source.category
     : undefined;
   const sections = buildSections({
     sources,
+    readOnlyPositions,
     category: category ?? 'yield',
     translate,
   });
@@ -414,6 +423,7 @@ function buildPositionView({
   const badgeLabel = translate(badgeId);
   return {
     key: source.groupId,
+    isReadOnly,
     badgeLabel,
     name: source.name || undefined,
     value: getProtocolPositionSectionsValueState(countedSections(sections)),
@@ -426,12 +436,16 @@ function buildPositionView({
           }
         : undefined,
     sections,
-    action: {
-      kind: source.earn.action === 'unstake' ? 'unstake' : 'manage',
-      target: source.earn.manage,
-    },
-    principalClaims: sources.filter((entry) => entry.earn.claim),
-    claimableRewards: source.rewards.filter(hasEnabledClaim),
+    action: isReadOnly
+      ? undefined
+      : {
+          kind: source.earn.action === 'unstake' ? 'unstake' : 'manage',
+          target: source.earn.manage,
+        },
+    principalClaims: sources.filter(
+      (entry) => entry.earn.claim && !readOnlyPositions?.has(entry),
+    ),
+    claimableRewards: isReadOnly ? [] : source.rewards.filter(hasEnabledClaim),
     ...(source.earn.effectiveDeposit
       ? { effectiveDeposit: source.earn.effectiveDeposit }
       : {}),
@@ -449,7 +463,9 @@ function buildProtocolView({
   summary,
   sourcesByHolding,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   protocol: IDeFiProtocol;
   summary: IProtocolSummary | undefined;
   sourcesByHolding: ISourcesByHolding;
@@ -457,7 +473,14 @@ function buildProtocolView({
 }): IEarnProtocolView {
   // Wallet order inside a protocol: value, highest first.
   const positions = buildLocalizedProtocolPositionItems({ protocol, translate })
-    .map((item) => buildPositionView({ item, sourcesByHolding, translate }))
+    .map((item) =>
+      buildPositionView({
+        item,
+        sourcesByHolding,
+        translate,
+        readOnlyPositions,
+      }),
+    )
     .filter((view): view is IEarnPositionView => Boolean(view));
   return {
     key: defiUtils.buildProtocolMapKey({
@@ -527,7 +550,9 @@ export function sumEarnDefiAssets(protocols: IEarnProtocolView[]): number {
 export function buildEarnPortfolioView({
   response,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   response: IEarnPortfolioPositionsResponse;
   translate: ITranslate;
 }): {
@@ -581,6 +606,7 @@ export function buildEarnPortfolioView({
           ],
         sourcesByHolding,
         translate,
+        readOnlyPositions,
       }),
     }))
     .filter(({ view }) => view.positions.length > 0)

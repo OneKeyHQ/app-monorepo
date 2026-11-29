@@ -85,6 +85,14 @@ const isSparkProvider = createProviderCheck(EEarnProviderEnum.Spark);
 
 const isPendleProvider = createProviderCheck(EEarnProviderEnum.Pendle);
 
+// EtherFi and Pendle return rate quotes for positive amounts only. Their
+// deposit forms can load the metadata without requesting a transaction quote.
+function supportsEmptyStakeConfirmation(providerName: string) {
+  return (
+    !isEtherFiProvider({ providerName }) && !isPendleProvider({ providerName })
+  );
+}
+
 const isNativeProvider = createProviderCheck(EEarnProviderEnum.Native);
 
 const isBitwayProvider = createProviderCheck(EEarnProviderEnum.Bitway);
@@ -562,6 +570,7 @@ export default {
   isEtherFiProvider,
   isSparkProvider,
   isPendleProvider,
+  supportsEmptyStakeConfirmation,
   isNativeProvider,
   isBitwayProvider,
   isUnitasProvider,

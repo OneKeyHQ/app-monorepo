@@ -30,6 +30,9 @@ for commit/PR checks and the development skills for platform launch commands.
 | Pending/replacement | Follow SpeedUp and Cancel through local pending and remote merge; operation locks and displayed action remain correct. |
 | Settlement/refresh | Confirm without opening History; observe the matching position settle, including first deposit, exit-to-zero, and delayed indexing. |
 | Funding return | Exercise success, failure, cancellation, and missing history; re-read balance before enabling the next step. |
+| Desktop market polling | Start with a settled holdings row, keep the same account and market membership, and observe a complete automatic poll. Track the original row and decoded image across reserve responses. Repeat with one failed market and with an account change. A retained price may be displayed while its action awaits fresh data. |
+| Partial reads and retry | Fail one category, vault, or provider and delay its retry. Click twice, count requests per failed key, and check the busy state. Verify successful siblings, incomplete totals, recovery to an empty list, and Assets/Rewards actions on retained rows. |
+| Swap-funded Earn estimate | Try two quotes that render the same six decimals but differ in the eighth. Check the exact confirmation payload, a one-unit positive amount, and a provider that rejects zero. A real submit or signature is unnecessary for this check. |
 | Layout/navigation | Use the real host, first and settled frames, loading sections, repeated entry, and back/modal behavior. |
 
 For changes to a provider policy or shared task, test the affected provider's

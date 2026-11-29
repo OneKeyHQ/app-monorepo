@@ -1052,15 +1052,11 @@ function EarnLoanRouterPage() {
     isLoaded: isMarketsLoaded,
     hasListError,
     retryList,
+    retryFailedReserves,
+    isPublicMarketCurrent,
     listGeneration,
     isListGenerationCurrent,
   } = useEarnDesktopMarkets({ isActive: true, useStrictDesktop: true });
-  const isCurrentMarketList = useCallback(
-    () =>
-      isMarketsLoaded &&
-      (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)),
-    [isListGenerationCurrent, isMarketsLoaded, listGeneration],
-  );
   const { result: stableAssets } = usePromiseResult(
     () =>
       backgroundApiProxy.serviceStaking.getAvailableAssets({
@@ -1510,6 +1506,22 @@ function EarnLoanRouterPage() {
     }
   }, [autoPickKey, pickedKey, walletScope]);
   const selectedRoute = selected?.route;
+  const isCurrentMarketList = useCallback(
+    () =>
+      Boolean(
+        isMarketsLoaded &&
+        (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
+        (!platformEnv.isDesktop ||
+          (selectedRoute && isPublicMarketCurrent(selectedRoute.market))),
+      ),
+    [
+      isListGenerationCurrent,
+      isMarketsLoaded,
+      isPublicMarketCurrent,
+      listGeneration,
+      selectedRoute,
+    ],
+  );
   const selectedFacts = selected?.facts;
   const trackedSelectedFacts =
     (selectedFacts?.networkAccountId && selectedFacts.accountAddress
@@ -3014,8 +3026,23 @@ function EarnLoanRouterPage() {
       Boolean(payWith.estimatedSupply) &&
       !payWith.isQuoting &&
       !payWith.hasNoRoute);
+  // Render from this result. Event handlers recheck the committed market after each await.
+  const selectedMarketAvailable =
+    !platformEnv.isDesktop ||
+    Boolean(
+      selectedRoute &&
+      markets.some(
+        ({ market, reserves, reservesUnavailable }) =>
+          reserves &&
+          !reservesUnavailable &&
+          buildBorrowMarketKey(market) ===
+            buildBorrowMarketKey(selectedRoute.market),
+      ),
+    );
   const canStart =
-    isCurrentMarketList() &&
+    isMarketsLoaded &&
+    (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
+    selectedMarketAvailable &&
     isFactsCurrent() &&
     (!activeHandoff || isHandoffVerified || isBorrowOnlyContinuation) &&
     Boolean(
@@ -3696,9 +3723,21 @@ function EarnLoanRouterPage() {
     payPathOf,
   ]);
 
+  const failedReserveMarkets = markets.filter(
+    (entry) => entry.reservesUnavailable,
+  );
   const routeList = (
     <>
       {hasListError ? <EarnAccountMarketsError onRetry={retryList} /> : null}
+      {!hasListError && failedReserveMarkets.length ? (
+        <EarnAccountMarketsError
+          onRetry={retryFailedReserves}
+          details={failedReserveMarkets
+            .map(({ market }) => market.name || market.provider)
+            .join(', ')}
+          testID="earn-loan-router-reserves-retry"
+        />
+      ) : null}
       {wallet.hasError || payWith.hasError ? (
         <EarnAccountMarketsError
           testID="earn-loan-wallet-retry"
@@ -3710,7 +3749,7 @@ function EarnLoanRouterPage() {
           }}
         />
       ) : null}
-      {!hasListError || markets.length ? (
+      {!(hasListError || failedReserveMarkets.length) || listItems.length ? (
         <LoanRouteList
           items={listItems}
           selectedKey={isPickListed ? pickedKey : undefined}

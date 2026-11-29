@@ -124,6 +124,7 @@ export function Carousel<T>({
   onPageChanged,
   marginRatio = 0,
   pageWidth: pageWidthProp,
+  preservePageOnHeightChange = false,
   maxPageWidth,
   showPagination = true,
   renderPaginationItem = defaultRenderPaginationItem,
@@ -526,6 +527,10 @@ export function Carousel<T>({
     [pageIndex, shouldSuppressPress],
   );
 
+  const pagerKey = preservePageOnHeightChange
+    ? layout.width
+    : `${layout.width}-${layout.height}`;
+
   const containerSizeStyle = useMemo(
     () => ({
       width: pageWidthProp || layout.width,
@@ -569,9 +574,7 @@ export function Carousel<T>({
           {pageWidthProp || (layout.width > 0 && layout.height > 0) ? (
             <Stack
               style={containerSizeStyle}
-              key={
-                pageWidthProp ? undefined : `${layout.width}-${layout.height}`
-              }
+              key={pageWidthProp ? undefined : pagerKey}
             >
               <PagerView
                 ref={pagerRef as RefObject<NativePagerView>}

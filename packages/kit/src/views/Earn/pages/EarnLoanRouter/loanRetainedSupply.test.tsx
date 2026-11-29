@@ -52,6 +52,7 @@ let mockExternalOwnerToken: string | undefined;
 let mockExternalRevision = '0|0';
 let mockSelectorStorageReady = true;
 let mockMarketsLoaded = true;
+let mockReservesUnavailable = false;
 let mockFactsLoaded = true;
 let mockFactsCurrent = true;
 let mockIdentityRevision = 0;
@@ -398,7 +399,17 @@ jest.mock('../../components/desktopHome/EarnLoanAssetLogos', () => ({
   EarnLoanAssetLogos: () => null,
 }));
 jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
-  useEarnDesktopMarkets: () => ({ markets: [], isLoaded: mockMarketsLoaded }),
+  useEarnDesktopMarkets: () => ({
+    isPublicMarketCurrent: () => !mockReservesUnavailable,
+    markets: [
+      {
+        market: mockRoute.market,
+        reserves: {},
+        reservesUnavailable: mockReservesUnavailable,
+      },
+    ],
+    isLoaded: mockMarketsLoaded,
+  }),
   useEarnDesktopWalletHoldings: () => ({ networkGroups: [] }),
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => {
@@ -576,6 +587,7 @@ beforeEach(() => {
   mockSelectorStorageReady = true;
   mockPageFocused = true;
   mockMarketsLoaded = true;
+  mockReservesUnavailable = false;
   mockFactsLoaded = true;
   mockFactsCurrent = true;
   mockIdentityRevision = 0;
@@ -871,6 +883,17 @@ it('does not submit against a market snapshot while its list is unavailable', ()
   fireEvent.click(submit);
   expect(mockStart).not.toHaveBeenCalled();
   mockMarketsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.disabled).toBe(false);
+});
+
+it('enables a selected desktop market on the render that restores its reserves', () => {
+  mockIsDesktop = true;
+  mockReservesUnavailable = true;
+  const view = render(<EarnLoanRouter />);
+  const submit = screen.getByTestId('submit') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  mockReservesUnavailable = false;
   view.rerender(<EarnLoanRouter />);
   expect(submit.disabled).toBe(false);
 });

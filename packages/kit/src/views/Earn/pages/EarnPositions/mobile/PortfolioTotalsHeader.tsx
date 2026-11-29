@@ -33,13 +33,37 @@ function TotalCell({
   isLoading,
 }: {
   label: string;
-  value: string;
+  value?: string;
   tooltip?: IEarnTextTooltip;
   /** the phone splits the row in half; the wide layout keeps the pair together */
   fill: boolean;
   isLoading: boolean;
 }) {
   const currencyInfo = useCurrency();
+  let figure: React.ReactNode;
+  if (value === undefined) {
+    figure = <SizableText size="$heading2xl">—</SizableText>;
+  } else if (isLoading) {
+    figure = (
+      // In the figure's own box ($heading2xl's line), so nothing moves
+      // when the figure comes in
+      <YStack h={32} jc="center">
+        <Skeleton w={112} h={20} borderRadius="$2" />
+      </YStack>
+    );
+  } else {
+    figure = (
+      <NumberSizeableTextWrapper
+        hideValue
+        size="$heading2xl"
+        formatter="value"
+        formatterOptions={{ currency: currencyInfo.symbol }}
+        numberOfLines={1}
+      >
+        {value}
+      </NumberSizeableTextWrapper>
+    );
+  }
   return (
     <YStack flex={fill ? 1 : undefined} gap="$1" minWidth={0}>
       {tooltip ? (
@@ -63,23 +87,7 @@ function TotalCell({
           {label}
         </SizableText>
       )}
-      {isLoading ? (
-        // In the figure's own box ($heading2xl's line), so nothing moves
-        // when the figure comes in
-        <YStack h={32} jc="center">
-          <Skeleton w={112} h={20} borderRadius="$2" />
-        </YStack>
-      ) : (
-        <NumberSizeableTextWrapper
-          hideValue
-          size="$heading2xl"
-          formatter="value"
-          formatterOptions={{ currency: currencyInfo.symbol }}
-          numberOfLines={1}
-        >
-          {value}
-        </NumberSizeableTextWrapper>
-      )}
+      {figure}
     </YStack>
   );
 }
@@ -92,11 +100,13 @@ export function PortfolioTotalsHeader({
   defiAssetsFiatValue,
   rewardsFiatValue,
   isLoading = false,
+  totalsUnavailable = false,
 }: {
   defiAssetsFiatValue: string;
   rewardsFiatValue: string;
   /** a first load: both figures wait for every protocol */
   isLoading?: boolean;
+  totalsUnavailable?: boolean;
 }) {
   const intl = useIntl();
   const isTableLayout = usePortfolioTableLayout();
@@ -125,13 +135,13 @@ export function PortfolioTotalsHeader({
               ? ETranslations.earn_defi_assets__title
               : ETranslations.defi_net_worth,
           })}
-          value={defiAssetsFiatValue}
+          value={totalsUnavailable ? undefined : defiAssetsFiatValue}
           fill={!isTableLayout}
           isLoading={isLoading}
         />
         <TotalCell
           label={intl.formatMessage({ id: ETranslations.earn_rewards })}
-          value={rewardsFiatValue}
+          value={totalsUnavailable ? undefined : rewardsFiatValue}
           tooltip={rewardsTooltip}
           fill={!isTableLayout}
           isLoading={isLoading}

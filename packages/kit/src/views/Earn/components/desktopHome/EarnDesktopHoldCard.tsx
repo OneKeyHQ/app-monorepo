@@ -269,11 +269,13 @@ function BasicHoldRow({
   const onWarm = useCallback(() => onWarmRow(row), [onWarmRow, row]);
   // The cards' steps: at rest a tile is the card color, never the hover or
   // open-row color the Earn table below uses
-  const { surface, handlers: surfaceHandlers } = usePressableSurface(true);
+  const { surface, handlers: surfaceHandlers } = usePressableSurface(
+    !row.offersUnavailable,
+  );
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  useEffect(() => () => clearTimeout(warmTimerRef.current), []);
+  useEffect(() => () => clearTimeout(warmTimerRef.current), [onWarm]);
   const handlers = useMemo(
     () =>
       surfaceHandlers
@@ -329,6 +331,7 @@ function BasicHoldRow({
       <XStack
         testID={`earn-desktop-hold-${symbol}`}
         role="button"
+        aria-disabled={row.offersUnavailable}
         ai={isWide ? 'center' : 'flex-start'}
         gap={ROW_GAP}
         minHeight={ROW_HEIGHT}
@@ -339,13 +342,15 @@ function BasicHoldRow({
         bg={surface}
         transition={colorTransition}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
-        cursor="pointer"
+        cursor={row.offersUnavailable ? undefined : 'pointer'}
         userSelect="none"
-        onPress={onPress}
+        onPress={row.offersUnavailable ? undefined : onPress}
         // Reached by Tab, Enter comes next: as the pointer resting on it
-        onFocus={onWarm}
+        onFocus={row.offersUnavailable ? undefined : onWarm}
         {...handlers}
-        {...buildKeyboardPressProps(onPress)}
+        {...(row.offersUnavailable
+          ? undefined
+          : buildKeyboardPressProps(onPress))}
       >
         {isWide ? (
           <>
@@ -383,6 +388,7 @@ function BasicHoldRow({
                 // The row is the Tab stop with the same action: one stop a
                 // row, not two
                 tabIndex={-1}
+                disabled={row.offersUnavailable}
                 transition={colorTransition}
                 animateOnly={ANIMATE_ONLY_BG_COLOR}
                 // Button stops the press at itself, so the row under it does
@@ -532,13 +538,17 @@ function BasicEarnDesktopHoldCard({
   }
   const warm = useWarmOffersDeposit();
   const handleWarmRow = useCallback(
-    (row: IEarnDesktopHoldRow) => warm(toWarmTarget(row)),
+    (row: IEarnDesktopHoldRow) => {
+      if (!row.offersUnavailable) warm(toWarmTarget(row));
+    },
     [warm],
   );
   // The deposit modal's code and every row's offers as the holdings show,
   // with no request; a row's form data once the pointer rests on it
   useEffect(() => {
-    rows.forEach((row) => warm(toWarmTarget(row), { withData: false }));
+    rows.forEach((row) => {
+      if (!row.offersUnavailable) warm(toWarmTarget(row), { withData: false });
+    });
   }, [rows, warm]);
   // And the rows on screen read ahead once the page is quiet, one after
   // another, so a tap (no hover on a phone) or a quick click opens the modal
@@ -555,7 +565,7 @@ function BasicEarnDesktopHoldCard({
         return;
       }
       index += 1;
-      warm(toWarmTarget(row));
+      if (!row.offersUnavailable) warm(toWarmTarget(row));
       timer = setTimeout(readNext, READ_AHEAD_GAP_MS);
     };
     timer = setTimeout(readNext, READ_AHEAD_DELAY_MS);

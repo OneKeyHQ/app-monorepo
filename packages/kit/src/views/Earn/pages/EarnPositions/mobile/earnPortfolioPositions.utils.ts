@@ -1,3 +1,4 @@
+import type { IEarnPortfolioReadFailures } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnPortfolioPosition,
@@ -74,6 +75,37 @@ export const EMPTY_POSITIONS_RESPONSE: IEarnPortfolioPositionsResponse = {
   errors: [],
 };
 
+function isFailedVault(
+  position: IEarnPortfolioPosition,
+  response: IEarnPortfolioPositionsResponse,
+) {
+  return response.errors.some(
+    (error) =>
+      sameKey(error.symbol, position.earn.symbol) &&
+      sameKey(error.vault, position.earn.vault),
+  );
+}
+
+/** Keep source identity so the view can keep values without enabling a cached action. */
+export function getReadOnlyPortfolioPositions(
+  byScope: Record<string, IEarnPortfolioPositionsResponse>,
+  failures?: IEarnPortfolioReadFailures,
+): ReadonlySet<IEarnPortfolioPosition> {
+  const unavailable = new Set(failures?.scopes);
+  const readOnly = new Set<IEarnPortfolioPosition>();
+  Object.entries(byScope).forEach(([key, response]) => {
+    const wholeScope = failures?.discovery || unavailable.has(key);
+    if (!wholeScope && !response.errors.length) return;
+    Object.values(response.positions).forEach((positions) => {
+      positions.forEach((position) => {
+        if (wholeScope || isFailedVault(position, response))
+          readOnly.add(position);
+      });
+    });
+  });
+  return readOnly;
+}
+
 /**
  * A scope response with the vaults whose read failed (`errors`) filled in
  * from what the scope showed before: a vault that fails to read keeps its
@@ -91,18 +123,10 @@ export function keepFailedVaultPositions({
   if (!response.errors.length) {
     return response;
   }
-  const failed = (position: IEarnPortfolioPosition) =>
-    response.errors.some(
-      (error) =>
-        sameKey(error.symbol, position.earn.symbol) &&
-        (error.vault
-          ? sameKey(error.vault, position.earn.vault)
-          : !position.earn.vault),
-    );
   const kept = Object.entries(previous.positions).flatMap(
     ([networkId, positions]) =>
       positions
-        .filter(failed)
+        .filter((position) => isFailedVault(position, response))
         .map((position) => [networkId, position] as const),
   );
   if (!kept.length) {

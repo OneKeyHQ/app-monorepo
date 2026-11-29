@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,8 +66,10 @@ const INITIAL_MARKETS_RESULT: {
   entries: typeof EMPTY_MARKETS;
 } = { entries: EMPTY_MARKETS };
 
-const getMarketsKey = (markets: IBorrowMarketItem[]) =>
-  stableStringify(markets.map((item) => buildBorrowMarketKey(item)));
+const getMarketsKey = (markets: IBorrowMarketItem[], ignoreOrder = false) => {
+  const keys = markets.map((item) => buildBorrowMarketKey(item));
+  return stableStringify(ignoreOrder ? keys.toSorted() : keys);
+};
 
 /** Every lending market with its public reserves (no account). */
 export function useEarnDesktopMarkets({
@@ -82,18 +84,42 @@ export function useEarnDesktopMarkets({
   const marketList = marketSource.markets ?? EMPTY_MARKET_LIST;
   const { isReady: isListReady, generation: listGeneration } = marketSource;
   const isListGenerationCurrent = marketSource.isGenerationCurrent;
-  const marketsKey = getMarketsKey(marketList);
+  const marketsKey = getMarketsKey(
+    marketList,
+    Boolean(platformEnv.isDesktop && strictEnabled),
+  );
   // A failed request keeps the market's last good reserves
   const lastGoodRef = useRef(new Map<string, IBorrowReserveItem>());
   const lastResultRef = useRef(INITIAL_MARKETS_RESULT);
 
-  const { result = INITIAL_MARKETS_RESULT } = usePromiseResult(
+  const retrySnapshotRef = useRef<typeof INITIAL_MARKETS_RESULT | undefined>(
+    undefined,
+  );
+  const inFlightRetryRef = useRef<
+    | { snapshot: typeof INITIAL_MARKETS_RESULT; promise: Promise<void> }
+    | undefined
+  >(undefined);
+  const { result = INITIAL_MARKETS_RESULT, run: runMarkets } = usePromiseResult(
     async () => {
       if (strictEnabled && !isListReady) return lastResultRef.current;
+      const retrySnapshot = retrySnapshotRef.current;
+      const accepted =
+        retrySnapshot?.marketsKey === marketsKey &&
+        retrySnapshot.listGeneration === listGeneration
+          ? new Map(
+              retrySnapshot.entries.map((entry) => [
+                buildBorrowMarketKey(entry.market),
+                entry,
+              ]),
+            )
+          : undefined;
       const limit = pLimit(REQUEST_CONCURRENCY);
       const entries = await Promise.all(
         marketList.map((market) =>
           limit(async (): Promise<IEarnDesktopMarketReserves> => {
+            const previous = accepted?.get(buildBorrowMarketKey(market));
+            if (previous?.reserves) return previous;
+
             try {
               const reserves =
                 await backgroundApiProxy.serviceStaking.getBorrowReserves({
@@ -125,7 +151,7 @@ export function useEarnDesktopMarkets({
 
   // Only results accepted by usePromiseResult may update the fallback cache.
   // A superseded request can still finish, but cannot reach this effect.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       result.marketsKey !== marketsKey ||
       (strictEnabled &&
@@ -152,23 +178,117 @@ export function useEarnDesktopMarkets({
     strictEnabled,
   ]);
 
+  // Use the same runner's nonce as regular polls so a superseded recovery
+  // cannot overwrite a newer list, or vice versa.
+  const retryFailedReserves = useCallback(async () => {
+    if (
+      !isListReady ||
+      !isListGenerationCurrent?.(listGeneration) ||
+      result !== lastResultRef.current ||
+      result.marketsKey !== marketsKey ||
+      result.listGeneration !== listGeneration ||
+      !result.entries.some((entry) => !entry.reserves)
+    )
+      return;
+    if (inFlightRetryRef.current?.snapshot === result) {
+      await inFlightRetryRef.current.promise;
+      return;
+    }
+    retrySnapshotRef.current = result;
+    // This runner is not debounced: its method captures the snapshot on
+    // invocation. A later background poll must always refresh all markets.
+    const promise = runMarkets();
+    retrySnapshotRef.current = undefined;
+    inFlightRetryRef.current = { snapshot: result, promise };
+    try {
+      await promise;
+    } finally {
+      if (inFlightRetryRef.current?.promise === promise)
+        inFlightRetryRef.current = undefined;
+    }
+  }, [
+    isListReady,
+    isListGenerationCurrent,
+    listGeneration,
+    marketsKey,
+    result,
+    runMarkets,
+  ]);
+
+  const isPublicMarketCurrent = useCallback(
+    (market: IBorrowMarketItem) => {
+      if (!platformEnv.isDesktop || !strictEnabled) return true;
+      const accepted = lastResultRef.current;
+      return Boolean(
+        isListGenerationCurrent?.(accepted.listGeneration) &&
+        accepted.entries.some(
+          (entry) =>
+            entry.reserves &&
+            buildBorrowMarketKey(entry.market) === buildBorrowMarketKey(market),
+        ),
+      );
+    },
+    [strictEnabled, isListGenerationCurrent],
+  );
+  const isCurrentReservesResult =
+    isListReady &&
+    result.marketsKey === marketsKey &&
+    (!strictEnabled ||
+      (result.listGeneration === listGeneration &&
+        Boolean(isListGenerationCurrent?.(listGeneration))));
   // Every poll answers with new objects; equal reserves keep the old ones
   const reserves = useContentStable(
     result.entries.map((entry) => ({
       ...entry,
+      ...(platformEnv.isDesktop &&
+      strictEnabled &&
+      isCurrentReservesResult &&
+      !entry.reserves
+        ? { reservesUnavailable: true as const }
+        : {}),
       reserves:
         entry.reserves ??
         lastGoodRef.current.get(buildBorrowMarketKey(entry.market)),
     })),
   );
+  const currentEntries = isCurrentReservesResult
+    ? result.entries
+    : EMPTY_MARKETS;
+  // The same market membership keeps its last display while the next
+  // generation loads. Only currentEntries may open a supply flow.
+  const hasDisplaySnapshot = Boolean(
+    platformEnv.isDesktop && strictEnabled && result.marketsKey === marketsKey,
+  );
+  const retainedOfferMarkets = useMemo(
+    () =>
+      hasDisplaySnapshot
+        ? reserves.filter(
+            (entry) =>
+              entry.reserves &&
+              (!isCurrentReservesResult || entry.reservesUnavailable),
+          )
+        : EMPTY_MARKETS,
+    [hasDisplaySnapshot, isCurrentReservesResult, reserves],
+  );
   return {
     marketList,
+    marketsKey,
+    hasDisplaySnapshot,
+    retainedOfferMarkets,
+    hasFailedReserves:
+      Boolean(platformEnv.isDesktop) &&
+      currentEntries.some((entry) => !entry.reserves),
     isListReady,
     listGeneration,
     isListGenerationCurrent,
     hasListError: marketSource.hasError,
     retryList: marketSource.retry,
+    retryFailedReserves,
+    isPublicMarketCurrent,
     markets: reserves,
+    // Desktop offers can enter a supply flow. Only the current read can
+    // offer a reserve; a failed market may still show cached data in Loans.
+    offerMarkets: platformEnv.isDesktop ? currentEntries : reserves,
     isLoaded:
       isListReady &&
       (strictEnabled

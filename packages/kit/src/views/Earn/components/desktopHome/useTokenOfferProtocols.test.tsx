@@ -18,14 +18,17 @@ import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 const mockReads: Array<{
   resolve: (value: IStakeProtocolListItem[]) => void;
   reject: (error: Error) => void;
+  strict: boolean;
 }> = [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceStaking: {
-      getProtocolList: () =>
-        new Promise((resolve, reject) => mockReads.push({ resolve, reject })),
+      getProtocolList: ({ throwOnReadError }: { throwOnReadError: boolean }) =>
+        new Promise<IStakeProtocolListItem[]>((resolve, reject) =>
+          mockReads.push({ resolve, reject, strict: throwOnReadError }),
+        ),
     },
   },
 }));
@@ -175,7 +178,8 @@ it('keeps a same-scope result while refreshing and leaves loading after a failur
     mockReads[1].reject(new Error('offline'));
     await pending;
   });
-  expect(view.result.current.protocols).toBeUndefined();
+  expect(view.result.current.protocols).toBe(list);
+  expect(view.result.current.hasError).toBe(true);
   expect(view.result.current.isLoading).toBe(false);
   expect(view.result.current.fetchedAt).toBe(fetchedAt);
 });
@@ -217,9 +221,35 @@ it('retains the existing non-desktop offer while a new account loads', async () 
     initialProps: options,
   });
   await waitFor(() => expect(mockReads).toHaveLength(1));
+  expect(mockReads[0].strict).toBe(false);
   await act(async () => mockReads[0].resolve(list));
   view.rerender({ ...options, scopeKey: 'b', accountId: 'b' });
   expect(view.result.current.protocols).toBe(list);
   await waitFor(() => expect(mockReads).toHaveLength(2));
   await act(async () => mockReads[1].resolve([]));
+});
+
+it('distinguishes a desktop read failure from a successful empty retry', async () => {
+  const view = renderHook(() =>
+    useTokenOfferProtocols({ scopeKey: 'a', symbol: 'ETH', isDesktop: true }),
+  );
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  expect(mockReads[0].strict).toBe(true);
+  await act(async () => mockReads[0].reject(new Error('timeout')));
+  expect(view.result.current.hasError).toBe(true);
+  expect(view.result.current.isLoading).toBe(false);
+  expect(view.result.current.protocols).toBeUndefined();
+  expect(view.result.current.fetchedAt).toBe(0);
+  let retry: Promise<void> | undefined;
+  act(() => {
+    retry = view.result.current.run();
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => {
+    mockReads[1].resolve([]);
+    await retry;
+  });
+  expect(view.result.current.protocols).toEqual([]);
+  expect(view.result.current.hasError).toBe(false);
+  expect(view.result.current.fetchedAt).toBeGreaterThan(0);
 });

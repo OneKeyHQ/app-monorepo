@@ -18,6 +18,7 @@ const mockNativeConfig = jest.fn<
   [{ networkId: string }]
 >();
 const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [unknown]>();
+const mockStakeSummary = jest.fn(async (_params: { amount: string }) => ({}));
 const mockLendingSummary = jest.fn(
   async ({ marketAddress }: { marketAddress: string }) => ({
     marker: marketAddress,
@@ -50,7 +51,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceAccount: { getAccountAddressForApi: mockGetAddress },
     serviceNetwork: { getNetwork: async () => ({}) },
     serviceSwap: { fetchSwapNativeTokenConfig: mockNativeConfig },
-    serviceStaking: { getBorrowTransactionConfirmation: mockLendingSummary },
+    serviceStaking: {
+      getTransactionConfirmation: mockStakeSummary,
+      getBorrowTransactionConfirmation: mockLendingSummary,
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -281,6 +285,7 @@ beforeEach(() => {
   mockGetAddress.mockReset().mockResolvedValue('0xowner');
   mockQuote.mockReset();
   mockLendingSummary.mockClear();
+  mockStakeSummary.mockClear();
   mockNativeConfig
     .mockReset()
     .mockResolvedValue({ networkId: 'evm--1', reserveGas: 1 });
@@ -530,4 +535,133 @@ it('shows a generic error when the desktop quote request fails', async () => {
   } finally {
     platformEnv.isDesktop = wasDesktop;
   }
+});
+
+it.each([
+  {
+    symbol: 'USDC',
+    decimals: 6,
+    inputDecimals: 18,
+    quote: '0.12345678',
+    request: '0.123456',
+    visible: '0.123456',
+  },
+  {
+    symbol: 'WBTC',
+    decimals: 8,
+    inputDecimals: undefined,
+    quote: '0.12345678',
+    request: '0.12345678',
+    visible: '0.123456',
+  },
+  {
+    symbol: 'WBTC',
+    decimals: 8,
+    inputDecimals: 8,
+    quote: '0.00000001',
+    request: '0.00000001',
+    visible: '0.00000001',
+  },
+  {
+    symbol: 'WETH',
+    decimals: 18,
+    inputDecimals: 4,
+    quote: '0.12345678',
+    request: '0.1234',
+    visible: '0.1234',
+  },
+  {
+    symbol: 'WBTC',
+    decimals: 8,
+    inputDecimals: 8,
+    quote: '0.000000001',
+    request: undefined,
+    visible: undefined,
+  },
+])(
+  'previews $quote $symbol at its spendable precision after the quote arrives',
+  async ({ symbol, decimals, inputDecimals, quote, request, visible }) => {
+    const summary = {
+      kind: 'staking' as const,
+      provider: 'etherfi',
+      accountAddress: '0xowner',
+      symbol,
+      vault: 'vault',
+    };
+    const deferred = Promise.withResolvers<IFetchQuoteResult>();
+    mockQuote.mockReturnValue(deferred.promise);
+    render(
+      <EarnRouterSwapDepositForm
+        {...props}
+        depositToken={{ ...depositToken, symbol, decimals, inputDecimals }}
+        summaryRequest={summary}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(mockStakeSummary).not.toHaveBeenCalled();
+    await act(async () => {
+      deferred.resolve({ toAmount: quote } as IFetchQuoteResult);
+      await deferred.promise;
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+    const line = screen.getByTestId('earn-router-swap-deposit-amount');
+    if (request !== undefined) {
+      expect(mockStakeSummary).toHaveBeenCalledTimes(1);
+      expect(mockStakeSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: request, provider: 'etherfi' }),
+      );
+      expect(line.textContent).toBe(`≈ ${visible} ${symbol}`);
+    } else {
+      expect(mockStakeSummary).not.toHaveBeenCalled();
+      expect(line.textContent).toBe('–');
+    }
+  },
+);
+
+it('requests separate summaries for quotes with the same displayed deposit', async () => {
+  mockQuote
+    .mockResolvedValueOnce({ toAmount: '0.12345678' } as IFetchQuoteResult)
+    .mockResolvedValueOnce({ toAmount: '0.12345679' } as IFetchQuoteResult);
+  render(
+    <EarnRouterSwapDepositForm
+      {...props}
+      depositToken={{ ...depositToken, symbol: 'WBTC', decimals: 8 }}
+      summaryRequest={{
+        kind: 'staking',
+        provider: 'etherfi',
+        accountAddress: '0xowner',
+        symbol: 'WBTC',
+        vault: 'vault',
+      }}
+    />,
+  );
+  const settleQuoteAndSummary = async () => {
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+      await Promise.resolve();
+    });
+  };
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await settleQuoteAndSummary();
+  fireEvent.change(screen.getByTestId('amount'), { target: { value: '2' } });
+  await settleQuoteAndSummary();
+  expect(mockStakeSummary.mock.calls.map(([params]) => params.amount)).toEqual([
+    '0.12345678',
+    '0.12345679',
+  ]);
 });

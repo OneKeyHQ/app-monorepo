@@ -45,6 +45,7 @@ function EarnLoansContent() {
     isListGenerationCurrent,
     hasListError,
     retryList,
+    retryFailedReserves,
   } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
   // The account's loans, over the list
   const accountMarkets = useEarnDesktopAccountMarkets({
@@ -113,6 +114,7 @@ function EarnLoansContent() {
               isLoaded={isLoaded}
               hasListError={hasListError}
               retryList={retryList}
+              retryFailedReserves={retryFailedReserves}
               isActive={isActive}
               walletNetworkGroups={wallet.networkGroups}
               isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}

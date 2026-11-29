@@ -216,6 +216,7 @@ function BasicEarnHome({
       }
       if (list) {
         const preservesLayout =
+          platformEnv.isDesktop ||
           !hasResolvedLayout ||
           Boolean(visibleList.length) === Boolean(list.length);
         if (!preservesLayout) {
@@ -380,6 +381,15 @@ function BasicEarnHome({
       EAvailableAssetsTypeEnum.FixedRate,
       EAvailableAssetsTypeEnum.Staking,
     ] as const;
+
+    if (platformEnv.isDesktop) {
+      await Promise.all(
+        [...types, EAvailableAssetsTypeEnum.StableCoins].map((type) =>
+          actions.current.readDesktopAssetCategory(type, 'refresh'),
+        ),
+      );
+      return;
+    }
 
     await Promise.all(
       types.map(async (type) => {
@@ -659,6 +669,7 @@ function BasicEarnHome({
       }
 
       void prefetchEarnAvailableAssets();
+      if (platformEnv.isDesktop) return;
 
       const simpleKey = `availableAssets-${EAvailableAssetsTypeEnum.SimpleEarn}`;
       const fixedKey = `availableAssets-${EAvailableAssetsTypeEnum.FixedRate}`;

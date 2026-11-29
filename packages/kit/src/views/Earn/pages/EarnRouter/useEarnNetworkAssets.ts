@@ -160,15 +160,15 @@ export function useEarnNetworkAssets({
   }, [accountId, accountNetworkId, assetSymbolsKey, enabled]);
 
   const {
-    markets,
+    offerMarkets,
     marketList,
     isLoaded: isMarketsLoaded,
   } = useEarnDesktopMarkets({
     isActive: enabled,
   });
   const lendingOffers = useMemo(
-    () => collectLendingOffers({ markets }),
-    [markets],
+    () => collectLendingOffers({ markets: offerMarkets }),
+    [offerMarkets],
   );
   const { result: stableAssets } = usePromiseResult(
     () =>

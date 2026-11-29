@@ -34,6 +34,7 @@ import { EarnNavigation } from '../../earnUtils';
 import { useEarnAllProtocols } from '../../hooks/useEarnAllProtocols';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 
+import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
   EarnDesktopLoanNetApy,
   EarnDesktopLoanPairIcons,
@@ -584,7 +585,12 @@ function BasicEarnDesktopTiles({
     return bySymbol;
   }, [providers]);
   // The Loans card: the Loans list's first pairs, as the phone's section
-  const { pairs: loanPairs, isStableListIn } = useEarnDesktopLoanPairs(markets);
+  const {
+    pairs: loanPairs,
+    isStableListIn,
+    hasStableListError,
+    retryStableList,
+  } = useEarnDesktopLoanPairs(markets);
   const offerLists = useMemo<IOfferLists>(() => {
     const loans = isStableListIn
       ? pickLoanPreviewPairs(loanPairs, ROW_LIMIT)
@@ -698,14 +704,27 @@ function BasicEarnDesktopTiles({
       );
     }
     if (kind === 'borrow') {
-      return !offerLists.loans.length && isMarketsLoaded && isStableListIn;
+      return (
+        !hasStableListError &&
+        !offerLists.loans.length &&
+        isMarketsLoaded &&
+        isStableListIn
+      );
     }
     return true;
   };
   const tiles = OFFER_KINDS.filter((kind) => !isOfferUnavailable(kind)).map(
     (kind) => (
       <TileSlot key={kind}>
-        <OfferTile kind={kind} lists={offerLists} actions={actions} />
+        {kind === 'borrow' && hasStableListError ? (
+          <EarnAccountMarketsError
+            testID="earn-tiles-stable-retry"
+            onRetry={retryStableList}
+          />
+        ) : null}
+        {kind !== 'borrow' || !hasStableListError || offerLists.loans.length ? (
+          <OfferTile kind={kind} lists={offerLists} actions={actions} />
+        ) : null}
       </TileSlot>
     ),
   );

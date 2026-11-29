@@ -120,6 +120,7 @@ function hasPositionRewardAction(
   row: IEarnPositionRewardRow,
   canManage: boolean,
 ): boolean {
+  if (row.position.isReadOnly) return false;
   const { source, action } = row.position;
   if (row.asset.claim) {
     return true;

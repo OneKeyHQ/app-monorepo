@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EARN_LIST_ROW_GAP } from '../earnListRhythm';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
@@ -69,6 +70,7 @@ function BasicEarnPhoneLoansPreview({
   onOpenAll,
   hasListError,
   retryList,
+  retryFailedReserves,
 }: {
   markets: IEarnDesktopMarketReserves[];
   isMarketsLoaded: boolean;
@@ -76,18 +78,42 @@ function BasicEarnPhoneLoansPreview({
   onOpenAll: () => void;
   hasListError?: boolean;
   retryList?: () => Promise<void>;
+  retryFailedReserves?: () => Promise<void>;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
-  const { pairs, isStableListIn } = useEarnDesktopLoanPairs(markets);
+  const { pairs, isStableListIn, hasStableListError, retryStableList } =
+    useEarnDesktopLoanPairs(markets);
   const preview = useMemo(
     () => pickLoanPreviewPairs(pairs, PREVIEW_COUNT),
     [pairs],
   );
+  const failedMarkets = markets.filter((entry) => entry.reservesUnavailable);
+  let error = null;
   if (hasListError && retryList) {
-    return <EarnAccountMarketsError onRetry={retryList} />;
+    error = <EarnAccountMarketsError onRetry={retryList} />;
+  } else if (failedMarkets.length && retryFailedReserves) {
+    error = (
+      <EarnAccountMarketsError
+        onRetry={retryFailedReserves}
+        details={failedMarkets
+          .map(({ market }) => market.name || market.provider)
+          .join(', ')}
+        testID="earn-loans-reserves-retry"
+      />
+    );
   }
-  if (!isMarketsLoaded || !isStableListIn) {
+  if (!error && hasStableListError) {
+    error = (
+      <EarnAccountMarketsError
+        testID="earn-loans-stable-retry"
+        onRetry={retryStableList}
+      />
+    );
+  }
+  const hasVisiblePairs = Boolean(platformEnv.isDesktop && preview.length);
+  if (error && !hasVisiblePairs) return error;
+  if ((!isMarketsLoaded || !isStableListIn) && !hasVisiblePairs) {
     return <PreviewSkeleton />;
   }
   // No market answered with a pair: the section leaves rather than stays
@@ -97,6 +123,7 @@ function BasicEarnPhoneLoansPreview({
   }
   return (
     <YStack gap="$3">
+      {error}
       <EarnPhoneSectionTitle
         title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
         testID="earn-phone-loans-title"

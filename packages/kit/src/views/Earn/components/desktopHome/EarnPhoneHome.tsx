@@ -34,6 +34,7 @@ export function EarnPhoneHome({
   header,
   headerKind,
   banner,
+  assetsError,
   showsHoldings,
   isHoldLoading,
   holdRows,
@@ -41,6 +42,7 @@ export function EarnPhoneHome({
   isMarketsLoaded,
   hasListError,
   retryList,
+  retryFailedReserves,
   faqList,
   isFaqLoading,
   onOpenTokens,
@@ -62,6 +64,7 @@ export function EarnPhoneHome({
    * Off with no wallet, and for a wallet holding nothing Earn takes (while
    * loading too, once that is known)
    */
+  assetsError?: ReactNode;
   showsHoldings: boolean;
   isHoldLoading: boolean;
   holdRows: IEarnDesktopHoldRow[];
@@ -69,6 +72,7 @@ export function EarnPhoneHome({
   isMarketsLoaded: boolean;
   hasListError?: boolean;
   retryList?: () => Promise<void>;
+  retryFailedReserves?: () => Promise<void>;
   faqList: Array<{ question: string; answer: string }>;
   isFaqLoading: boolean;
   onOpenTokens: () => void;
@@ -110,6 +114,7 @@ export function EarnPhoneHome({
         onOpenProtocols={onOpenProtocols}
       />
       {banner}
+      {assetsError}
       {/* The holdings leave with the gap after them */}
       <EasedSection>
         {holdings ? <YStack pb={EARN_SECTION_GAP}>{holdings}</YStack> : null}
@@ -123,6 +128,7 @@ export function EarnPhoneHome({
           isMarketsLoaded={isMarketsLoaded}
           hasListError={hasListError}
           retryList={retryList}
+          retryFailedReserves={retryFailedReserves}
           onOpenPair={onOpenLoanPair}
           onOpenAll={onOpenLoans}
         />

@@ -34,6 +34,8 @@ import type { IPortfolioClaimProtocolIdentity } from '../../utils/portfolioClaim
 export type IEarnDesktopMarketReserves = {
   market: IBorrowMarketItem;
   reserves?: IBorrowReserveItem;
+  /** The last read failed; any reserves on this entry are from a previous read. */
+  reservesUnavailable?: true;
 };
 
 const toNumber = (value?: string | number) => {
@@ -1584,6 +1586,8 @@ export type IEarnDesktopHoldOffer =
 
 export type IEarnDesktopHoldRow = {
   key: string;
+  /** Last-known offers remain displayable when this symbol could not refresh. */
+  offersUnavailable?: boolean;
   /** The token as the wallet lists it where it holds the most of it */
   token: IAccountToken;
   /** The balance added up over networks, in display units */
@@ -1708,20 +1712,27 @@ export function buildHoldRows({
   groups,
   assets,
   protocolsBySymbol,
+  failedProtocolSymbols,
   lendingOffers,
+  retainedLendingOffers,
   accountNetworkIds,
 }: {
   groups: IEarnDesktopWalletNetworkGroup[];
   assets: IEarnAvailableAsset[];
   /** The protocol lists, keyed by lowercased symbol */
   protocolsBySymbol: Map<string, IStakeProtocolListItem[]>;
+  failedProtocolSymbols?: string[];
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
+  retainedLendingOffers?: Map<string, IEarnDesktopLendingOffer[]>;
   /**
    * The networks the wallet has an account on, as All Networks lists them:
    * an offer elsewhere is one it can't deposit in. Unset, every network
    */
   accountNetworkIds?: string[];
 }): IEarnDesktopHoldRow[] {
+  const failed = new Set(
+    failedProtocolSymbols?.map((symbol) => symbol.toLowerCase()),
+  );
   const assetBySymbol = new Map<string, IEarnAvailableAsset>();
   assets.forEach((asset) => {
     const key = asset.symbol.toLowerCase();
@@ -1792,11 +1803,27 @@ export function buildHoldRows({
       return;
     }
     const asset = assetBySymbol.get(symbolKey);
-    const offers = collectTokenOffers({
-      protocols: protocolsBySymbol.get(symbolKey) ?? [],
-      lendingOffers: lendingOffers.get(symbolKey) ?? [],
+    const symbolLending = lendingOffers.get(symbolKey) ?? [];
+    const protocols = protocolsBySymbol.get(symbolKey) ?? [];
+    const protocolFailed = failed.has(symbolKey);
+    // A current lending rate can still open its own offer when staking fails.
+    let offers = collectTokenOffers({
+      protocols: protocolFailed ? [] : protocols,
+      lendingOffers: symbolLending,
       networkIds: usable,
     });
+    const offersUnavailable = !offers.length;
+    if (
+      offersUnavailable &&
+      (protocolFailed || retainedLendingOffers?.has(symbolKey))
+    ) {
+      // A row with only previous rates can still show the wallet balance.
+      offers = collectTokenOffers({
+        protocols: protocolFailed ? protocols : [],
+        lendingOffers: retainedLendingOffers?.get(symbolKey) ?? [],
+        networkIds: usable,
+      });
+    }
     if (!asset || !offers.length) {
       return;
     }
@@ -1811,6 +1838,7 @@ export function buildHoldRows({
     };
     rows.push({
       key: symbolKey,
+      ...(offersUnavailable && { offersUnavailable }),
       token: item.token,
       amount: item.amount.toFixed(),
       fiatValueUsd: item.fiatValueUsd.toFixed(),
@@ -1945,11 +1973,13 @@ export type IEarnDesktopTokenOffer =
 // networks picked in the filter, the offers on those alone
 export function buildTokenOffers({
   protocols,
+  protocolsUnavailable = false,
   lendingOffers,
   isFixedRate,
   networkIds,
 }: {
   protocols: IStakeProtocolListItem[];
+  protocolsUnavailable?: boolean;
   lendingOffers: IEarnDesktopLendingOffer[];
   isFixedRate: boolean;
   /** The networks picked in the filter; none keeps every network */
@@ -1975,6 +2005,7 @@ export function buildTokenOffers({
     protocols
       .filter(
         (item) =>
+          !protocolsUnavailable &&
           item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly &&
           item.aprInfo?.button?.type !== 'redeem' &&
           parseAprPercentValue(item.provider.aprWithoutFee) > 0,

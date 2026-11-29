@@ -47,7 +47,7 @@ export function EarnPortfolioDesktopHeader({
   isRefreshing,
   onRefresh,
 }: {
-  netWorth: string;
+  netWorth?: string;
   /** What the home states under its Net Worth; none where it hasn't shown one */
   earnings24h?: string;
   /** What the home's total grows by in a day: the cents follow it */
@@ -68,10 +68,11 @@ export function EarnPortfolioDesktopHeader({
     const current = await settingsValuePersistAtom.get();
     await settingsValuePersistAtom.set({ hideValue: !current.hideValue });
   }, []);
-  const total = new BigNumber(netWorth).toNumber() || 0;
+  const total =
+    netWorth === undefined ? undefined : new BigNumber(netWorth).toNumber();
 
   let earningsRow: React.ReactNode = null;
-  if (isLoading) {
+  if (isLoading && total !== undefined) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
   } else if (earnings24h !== undefined) {
     earningsRow = (
@@ -84,6 +85,56 @@ export function EarnPortfolioDesktopHeader({
     );
   }
 
+  let netWorthFigure: React.ReactNode;
+  if (total === undefined) {
+    netWorthFigure = (
+      <SizableText
+        testID="earn-my-portfolio-unavailable"
+        size="$heading3xl"
+        height={TOTAL_FONT_SIZE}
+      >
+        —
+      </SizableText>
+    );
+  } else if (isLoading) {
+    netWorthFigure = (
+      <SkeletonLine height={TOTAL_FONT_SIZE} width={209} barHeight={40} />
+    );
+  } else {
+    netWorthFigure = (
+      <XStack ai="center" gap="$3" alignSelf="flex-start" maxWidth="100%">
+        <YStack
+          testID="earn-my-portfolio-net-worth"
+          h={TOTAL_FONT_SIZE}
+          jc="center"
+          minWidth={0}
+          flexShrink={1}
+        >
+          <TickingTotalValue
+            total={total || 0}
+            change24h={change24h}
+            isRunning={isActive && !isHidden}
+            currency={currency}
+            fontSize={TOTAL_FONT_SIZE}
+            isHidden={isHidden}
+          />
+        </YStack>
+        <IconButton
+          testID="earn-my-portfolio-refresh"
+          hotKey
+          aria-label={intl.formatMessage({
+            id: ETranslations.global_refresh,
+          })}
+          icon="RefreshCcwOutline"
+          variant="tertiary"
+          loading={isRefreshing}
+          transition={reduceMotion ? undefined : 'quick'}
+          animateOnly={ANIMATE_ONLY_BG_COLOR}
+          onPress={onRefresh}
+        />
+      </XStack>
+    );
+  }
   return (
     <YStack px="$5" pt={platformEnv.isDesktop ? '$4' : '$2'} pb="$6" gap="$2">
       <XStack
@@ -117,41 +168,7 @@ export function EarnPortfolioDesktopHeader({
           />
         </YStack>
       </XStack>
-      {isLoading ? (
-        <SkeletonLine height={TOTAL_FONT_SIZE} width={209} barHeight={40} />
-      ) : (
-        <XStack ai="center" gap="$3" alignSelf="flex-start" maxWidth="100%">
-          <YStack
-            testID="earn-my-portfolio-net-worth"
-            h={TOTAL_FONT_SIZE}
-            jc="center"
-            minWidth={0}
-            flexShrink={1}
-          >
-            <TickingTotalValue
-              total={total}
-              change24h={change24h}
-              isRunning={isActive && !isHidden}
-              currency={currency}
-              fontSize={TOTAL_FONT_SIZE}
-              isHidden={isHidden}
-            />
-          </YStack>
-          <IconButton
-            testID="earn-my-portfolio-refresh"
-            hotKey
-            aria-label={intl.formatMessage({
-              id: ETranslations.global_refresh,
-            })}
-            icon="RefreshCcwOutline"
-            variant="tertiary"
-            loading={isRefreshing}
-            transition={reduceMotion ? undefined : 'quick'}
-            animateOnly={ANIMATE_ONLY_BG_COLOR}
-            onPress={onRefresh}
-          />
-        </XStack>
-      )}
+      {netWorthFigure}
       {earningsRow}
       <SizableText size="$bodySm" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.earn_defi_scope_note__desc })}

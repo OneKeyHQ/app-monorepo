@@ -253,6 +253,7 @@ export function MyPortfolioPage({
 
   const {
     response: loadedResponse,
+    readOnlyPositions,
     isLoading: isPositionsLoading,
     hasError: positionsError,
     refresh: refreshPositions,
@@ -356,11 +357,26 @@ export function MyPortfolioPage({
     },
     [refreshLendingMarkets, refreshPositions, refreshRewards],
   );
-  const retryPortfolioSources = useCallback(async () => {
-    await Promise.all([
-      desktopPositionsError ? refreshPositions() : undefined,
+  // Retry can be pressed again while one failed source is still reading.
+  // The positions reader changes with its account and external address.
+  const retryRef = useRef<
+    { owner: typeof refreshPositions; promise: Promise<void> } | undefined
+  >(undefined);
+  const retryPortfolioSources = useCallback(() => {
+    if (retryRef.current?.owner === refreshPositions)
+      return retryRef.current.promise;
+    const promise = Promise.all([
+      desktopPositionsError
+        ? refreshPositions({ failedOnly: true })
+        : undefined,
       lendingError ? refreshLendingMarkets() : undefined,
-    ]);
+    ])
+      .then(() => undefined)
+      .finally(() => {
+        if (retryRef.current?.promise === promise) retryRef.current = undefined;
+      });
+    retryRef.current = { owner: refreshPositions, promise };
+    return promise;
   }, [
     desktopPositionsError,
     lendingError,
@@ -462,8 +478,15 @@ export function MyPortfolioPage({
     [intl],
   );
   const view = useMemo(
-    () => buildEarnPortfolioView({ response, translate }),
-    [response, translate],
+    () =>
+      buildEarnPortfolioView({
+        response,
+        translate,
+        readOnlyPositions: platformEnv.isDesktop
+          ? readOnlyPositions
+          : undefined,
+      }),
+    [response, translate, readOnlyPositions],
   );
   const positions = useMemo(
     () => Object.values(response.positions).flat(),
@@ -824,10 +847,15 @@ export function MyPortfolioPage({
     }
   }, [refreshAll]);
 
+  const totalsUnavailable = Boolean(platformEnv.isDesktop && portfolioError);
   const regularHeader = tableLayout ? (
     <EarnPortfolioDesktopHeader
-      netWorth={homeNetWorth ?? String(view.totalValue)}
-      earnings24h={homeFigures?.earnings24h}
+      netWorth={
+        totalsUnavailable
+          ? undefined
+          : (homeNetWorth ?? String(view.totalValue))
+      }
+      earnings24h={totalsUnavailable ? undefined : homeFigures?.earnings24h}
       change24h={homeFigures?.change24h}
       isLoading={isFirstLoad}
       isActive={isFocused}
@@ -841,6 +869,7 @@ export function MyPortfolioPage({
         String(view.totalValue)
       }
       rewardsFiatValue={rewardsHeaderFiat}
+      totalsUnavailable={totalsUnavailable}
       isLoading={isFirstLoad}
     />
   );
@@ -884,11 +913,10 @@ export function MyPortfolioPage({
                 {/* DeFi Assets leaves the positions' rewards out; Rewards counts them.
                     On web the total is the home's Net Worth, the same figure
                     under the same name (demo 10-29) */}
+                {(!portfolioError || totalsUnavailable) && regularHeader}
                 {portfolioError ? (
                   <EarnAccountMarketsError onRetry={retryPortfolioSources} />
-                ) : (
-                  regularHeader
-                )}
+                ) : null}
                 {tableLayout ? (
                   // One row for the tabs and the filter both tabs share
                   <XStack

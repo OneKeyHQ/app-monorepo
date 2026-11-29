@@ -55,7 +55,7 @@ export function useEarnRouterOffers({
         : [],
     [accountId, accountNetworkId, enabled, symbol],
   );
-  const { markets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
+  const { offerMarkets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
     isActive: enabled,
   });
   // The offers the home row counted (or the last read), until these are in
@@ -76,9 +76,11 @@ export function useEarnRouterOffers({
       networkId,
       protocols,
       lendingOffers:
-        collectLendingOffers({ markets }).get(symbol.toLowerCase()) ?? [],
+        collectLendingOffers({ markets: offerMarkets }).get(
+          symbol.toLowerCase(),
+        ) ?? [],
     });
-  }, [markets, networkId, protocols, symbol]);
+  }, [offerMarkets, networkId, protocols, symbol]);
   useEffect(() => {
     if (enabled && isFetched && fetchedOffers.length) {
       keepFirstFrame(firstFrameKey, fetchedOffers);

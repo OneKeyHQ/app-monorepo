@@ -21,6 +21,7 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
@@ -566,6 +567,7 @@ export function EarnHomeBanner({
       <Carousel
         data={validBanners}
         renderItem={renderItem}
+        preservePageOnHeightChange={Boolean(platformEnv.isDesktop)}
         autoPlayInterval={5000}
         autoPlayEnabled={autoPlayEnabled && isAppActive}
         loop={validBanners.length > 1}

@@ -57,7 +57,7 @@ export function useEarnRouterEntries({
   dataRef.current = { holdRows, walletGroups, markets };
 
   const openEarnRouter = useCallback(() => {
-    const [top] = dataRef.current.holdRows;
+    const top = dataRef.current.holdRows.find((row) => !row.offersUnavailable);
     if (!top) {
       EarnNavigation.pushToEarnOffersDeposit(navigation, {
         symbol: EARN_GUIDE_SYMBOL,

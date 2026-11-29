@@ -19,6 +19,8 @@ export interface IPaginationItemProps<T> {
 
 export interface ICarouselProps<T> {
   pageWidth?: number | string;
+  /** A vertical resize does not change horizontal page offsets. */
+  preservePageOnHeightChange?: boolean;
   data?: T[];
   autoPlayInterval?: number;
   /** Whether this carousel is currently allowed to advance automatically. */

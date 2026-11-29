@@ -90,6 +90,91 @@ it('exposes a web list failure and retries the real market source', async () => 
     await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
     expect(view.result.current.listGeneration).toBe(2);
     expect(mockReserves).toHaveBeenCalledTimes(2);
+
+    platformEnv.isDesktop = true;
+    const otherMarket = { ...market, marketAddress: '0xother' };
+    mockFetch.mockResolvedValueOnce([market, otherMarket]);
+    mockReserves.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => view.result.current.retryList());
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.markets).toEqual([
+      expect.objectContaining({
+        market,
+        reservesUnavailable: true,
+        reserves: expect.anything(),
+      }),
+      expect.objectContaining({
+        market: otherMarket,
+        reserves: expect.anything(),
+      }),
+    ]);
+    expect(view.result.current.offerMarkets).toEqual([
+      { market },
+      { market: otherMarket, reserves: expect.anything() },
+    ]);
+    expect(view.result.current.hasFailedReserves).toBe(true);
+    expect(
+      view.result.current.retainedOfferMarkets.map((entry) => entry.market),
+    ).toEqual([market]);
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(false);
+    expect(view.result.current.isPublicMarketCurrent(otherMarket)).toBe(true);
+    mockReserves.mockClear();
+    mockReserves.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      const read = view.result.current.retryFailedReserves;
+      await Promise.all([read(), read()]);
+    });
+    expect(mockReserves).toHaveBeenCalledTimes(1);
+    expect(mockReserves).toHaveBeenCalledWith(
+      expect.objectContaining({ marketAddress: market.marketAddress }),
+    );
+    expect(view.result.current.markets[0]?.reservesUnavailable).toBe(true);
+    await act(async () => view.result.current.retryFailedReserves());
+    await waitFor(() =>
+      expect(
+        view.result.current.markets[0]?.reservesUnavailable,
+      ).toBeUndefined(),
+    );
+    expect(
+      view.result.current.offerMarkets.every((entry) =>
+        Boolean(entry.reserves),
+      ),
+    ).toBe(true);
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(4);
+    expect(mockReserves).toHaveBeenCalledTimes(2);
+    expect(view.result.current.hasFailedReserves).toBe(false);
+
+    // A natural poll runs the same refresh with a new list generation.
+    const next = Promise.withResolvers<unknown>();
+    mockFetch.mockResolvedValueOnce([otherMarket, market]);
+    mockReserves.mockImplementationOnce(() => next.promise);
+    await act(async () => view.result.current.retryList());
+    expect(view.result.current.isLoaded).toBe(false);
+    expect(view.result.current.hasDisplaySnapshot).toBe(true);
+    expect(
+      view.result.current.retainedOfferMarkets.map((entry) => entry.market),
+    ).toEqual([market, otherMarket]);
+    expect(view.result.current.offerMarkets).toEqual([]);
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(false);
+    await act(async () =>
+      next.resolve({ supply: { assets: [] }, borrowed: { assets: [] } }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.retainedOfferMarkets).toEqual([]);
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(true);
+
+    const removed = Promise.withResolvers<unknown>();
+    mockFetch.mockResolvedValueOnce([otherMarket]);
+    mockReserves.mockImplementationOnce(() => removed.promise);
+    await act(async () => view.result.current.retryList());
+    expect(view.result.current.hasDisplaySnapshot).toBe(false);
+    expect(view.result.current.retainedOfferMarkets).toEqual([]);
+    await act(async () =>
+      removed.resolve({ supply: { assets: [] }, borrowed: { assets: [] } }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(false);
     view.unmount();
   } finally {
     platformEnv.isDesktop = wasDesktop;

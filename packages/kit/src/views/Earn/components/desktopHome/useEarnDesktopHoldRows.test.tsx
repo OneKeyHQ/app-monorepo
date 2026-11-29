@@ -21,14 +21,23 @@ import type { IEarnDesktopWalletNetworkGroup } from './earnDesktopHome.utils';
 
 let mockNetworkId = 'evm--1';
 let mockFocused = true;
-const mockReads: Array<{ resolve: (items: IStakeProtocolListItem[]) => void }> =
-  [];
+const mockReads: Array<{
+  resolve: (items: IStakeProtocolListItem[]) => void;
+  reject: (reason: Error) => void;
+  strict: boolean;
+}> = [];
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceStaking: {
-      getProtocolList: () =>
-        new Promise((resolve) => mockReads.push({ resolve })),
+      getProtocolList: ({
+        throwOnReadError: strict,
+      }: {
+        throwOnReadError: boolean;
+      }) =>
+        new Promise((resolve, reject) =>
+          mockReads.push({ resolve, reject, strict }),
+        ),
     },
   },
 }));
@@ -150,6 +159,46 @@ beforeEach(() => {
   mockFocused = true;
   mockReads.length = 0;
   platformEnv.isDesktop = true;
+});
+
+it('retains a failed symbol only in its current scope and enables its row after recovery', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  expect(mockReads[0].strict).toBe(true);
+  await act(async () => mockReads[0].resolve([protocol('cached')]));
+  let pending: Promise<void> | undefined;
+  await act(async () => {
+    pending = view.result.current.retry();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    mockReads[1].reject(new Error('offline'));
+    await pending;
+  });
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.failedSymbols).toEqual(['USDC']);
+  expect(view.result.current.rows[0]).toMatchObject({
+    offersUnavailable: true,
+  });
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('cached');
+  await act(async () => {
+    pending = view.result.current.retry();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    mockReads[2].resolve([protocol('fresh')]);
+    await pending;
+  });
+  expect(view.result.current.failedSymbols).toEqual([]);
+  expect(view.result.current.rows[0]?.offersUnavailable).toBeUndefined();
+  mockNetworkId = 'evm--10';
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(4));
+  await act(async () => mockReads[3].reject(new Error('offline')));
+  expect(view.result.current.rows).toEqual([]);
+  expect(view.result.current.failedSymbols).toEqual(['USDC']);
 });
 
 it('hides previously loaded rows immediately when the account network changes', async () => {

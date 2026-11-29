@@ -11,9 +11,11 @@ import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import {
+  buildHoldingShares,
   collectLendingOffers,
   deriveLendingSupply,
   getHoldRowTarget,
+  sumHoldRows,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHoldRows } from './useEarnDesktopHoldRows';
 import {
@@ -48,13 +50,20 @@ export function useEarnDesktopHoldData({
 }) {
   const {
     marketList,
+    marketsKey,
     isListReady,
     markets,
+    offerMarkets,
+    retainedOfferMarkets,
+    hasDisplaySnapshot,
+    hasFailedReserves,
+    isPublicMarketCurrent,
     isLoaded: isMarketsLoaded,
     listGeneration,
     isListGenerationCurrent,
     hasListError,
     retryList,
+    retryFailedReserves,
   } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
   // Asked from the market list itself, not after the public reserves
   const accountResult = useEarnDesktopAccountMarkets({
@@ -100,8 +109,16 @@ export function useEarnDesktopHoldData({
     [accountMarkets.entries, investments],
   );
   const lendingOffers = useMemo(
-    () => collectLendingOffers({ markets, supplied: lending.supplied }),
-    [lending.supplied, markets],
+    () =>
+      collectLendingOffers({
+        markets: offerMarkets,
+        supplied: lending.supplied,
+      }),
+    [lending.supplied, offerMarkets],
+  );
+  const retainedLendingOffers = useMemo(
+    () => collectLendingOffers({ markets: retainedOfferMarkets }),
+    [retainedOfferMarkets],
   );
   const hold = useEarnDesktopHoldRows({
     networkGroups: wallet.networkGroups,
@@ -109,22 +126,80 @@ export function useEarnDesktopHoldData({
     trendingAssets,
     fixedRateAssets,
     lendingOffers,
+    retainedLendingOffers,
     isActive,
-    isReady: wallet.isLoaded && !isAssetsLoading && isMarketsLoaded,
+    isReady:
+      wallet.isLoaded &&
+      !isAssetsLoading &&
+      (isMarketsLoaded || hasDisplaySnapshot),
     owner: wallet,
   });
   return {
     marketList,
     markets,
     isMarketsLoaded,
+    hasFailedReserves,
     hasListError,
     retryList,
+    retryFailedReserves,
     accountMarkets,
     wallet,
     lending,
     lendingOffers,
-    hold,
+    hold: {
+      ...hold,
+      summaryScope: JSON.stringify([
+        hold.scopeKey,
+        accountMarkets.accountScope,
+        marketsKey,
+      ]),
+      isPublicMarketCurrent,
+    },
   };
+}
+
+/** Only a complete, same-owner total can remain on screen while markets refresh. */
+export function useReadyToEarnSummary({
+  rows,
+  scope,
+  canDisplay,
+  marketsPending,
+}: {
+  rows: IEarnDesktopHoldRow[];
+  scope: string;
+  canDisplay: boolean;
+  marketsPending: boolean;
+}) {
+  const current = useMemo(
+    () =>
+      canDisplay && !marketsPending && rows.length
+        ? { ...sumHoldRows(rows), shares: buildHoldingShares({ rows }) }
+        : undefined,
+    [canDisplay, marketsPending, rows],
+  );
+  const last = useRef<
+    { scope: string; summary: NonNullable<typeof current> } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (current) {
+      last.current = { scope, summary: current };
+    } else if (
+      !canDisplay ||
+      !marketsPending ||
+      last.current?.scope !== scope
+    ) {
+      last.current = undefined;
+    }
+  }, [current, canDisplay, marketsPending, scope]);
+  return (
+    current ??
+    (platformEnv.isDesktop &&
+    canDisplay &&
+    marketsPending &&
+    last.current?.scope === scope
+      ? last.current.summary
+      : undefined)
+  );
 }
 
 /**
@@ -134,7 +209,13 @@ export function useEarnDesktopHoldData({
  */
 export function useEarnDesktopOpenHoldRow(
   owner: IEarnDesktopHoldOwner,
-  hold: { rows: IEarnDesktopHoldRow[]; isLoaded: boolean },
+  hold: {
+    rows: IEarnDesktopHoldRow[];
+    isLoaded: boolean;
+    isPublicMarketCurrent: ReturnType<
+      typeof useEarnDesktopMarkets
+    >['isPublicMarketCurrent'];
+  },
 ) {
   const navigation = useAppNavigation();
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -181,7 +262,17 @@ export function useEarnDesktopOpenHoldRow(
         const latest = holdRef.current.rows.find(
           (item) => item.key === row.key,
         );
-        if (!latest || latest.asset.symbol !== row.asset.symbol)
+        if (
+          !latest ||
+          latest.offersUnavailable ||
+          latest.asset.symbol !== row.asset.symbol
+        )
+          return undefined;
+        const best = latest.offers[0];
+        if (
+          best?.kind === 'lending' &&
+          !holdRef.current.isPublicMarketCurrent(best.offer.market)
+        )
           return undefined;
         const target = getHoldRowTarget(latest);
         return target.networkId === networkId && target.offerKey === offerKey

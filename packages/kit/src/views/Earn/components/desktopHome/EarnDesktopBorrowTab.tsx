@@ -29,17 +29,14 @@ import {
 import type { ISelectItem } from '@onekeyhq/components';
 import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload';
 import { s } from '@onekeyhq/components/src/utils/scale';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/Modal/lazyModalNavigator';
 import { getTokenImagePrewarmSource } from '@onekeyhq/kit/src/utils/tokenImagePrewarm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 
 import { preloadEarnLoanRouter } from '../../../Staking/router';
 import { EarnNavigation } from '../../earnUtils';
@@ -67,6 +64,7 @@ import {
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
 import { useStableItems } from './useContentStable';
+import { useEarnStableAssetList } from './useEarnPageAvailableAssets';
 
 import type {
   IEarnDesktopLoanAssetType,
@@ -579,19 +577,7 @@ export function useEarnDesktopOpenLoanPair() {
  * pairs are not ready to filter by it
  */
 export function useEarnDesktopLoanPairs(markets: IEarnDesktopMarketReserves[]) {
-  const { result: stableAssets } = usePromiseResult(
-    () =>
-      backgroundApiProxy.serviceStaking.getAvailableAssets({
-        type: EAvailableAssetsTypeEnum.StableCoins,
-      }),
-    [],
-    { undefinedResultIfError: true },
-  );
-  const stableSymbols = useMemo(
-    () =>
-      new Set((stableAssets ?? []).map((asset) => asset.symbol.toUpperCase())),
-    [stableAssets],
-  );
+  const { stableSymbols, ...stableList } = useEarnStableAssetList();
   const builtPairs = useMemo(
     () => buildLoanPairs({ markets, stableSymbols }),
     [markets, stableSymbols],
@@ -599,7 +585,7 @@ export function useEarnDesktopLoanPairs(markets: IEarnDesktopMarketReserves[]) {
   // A market poll rebuilds every pair; the unchanged ones keep their object
   // and their memoized row
   const pairs = useStableItems(builtPairs, getPairKey);
-  return { pairs, isStableListIn: stableAssets !== undefined };
+  return { pairs, ...stableList };
 }
 
 function MoreRows({ count, onPress }: { count: number; onPress: () => void }) {
@@ -655,6 +641,7 @@ function BasicEarnDesktopBorrowTab({
   yourLoans,
   hasListError,
   retryList,
+  retryFailedReserves,
 }: {
   markets: IEarnDesktopMarketReserves[];
   isLoaded: boolean;
@@ -670,6 +657,7 @@ function BasicEarnDesktopBorrowTab({
   yourLoans: IEarnDesktopYourLoansProps;
   hasListError?: boolean;
   retryList?: () => Promise<void>;
+  retryFailedReserves?: () => Promise<void>;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -677,7 +665,11 @@ function BasicEarnDesktopBorrowTab({
   const reduceMotion = useReducedMotion();
   const isWide = media.gtMd;
 
-  const { pairs } = useEarnDesktopLoanPairs(markets);
+  const failedMarketNames = markets
+    .filter((entry) => entry.reservesUnavailable)
+    .map(({ market }) => market.name || market.provider);
+  const { pairs, isStableListIn, hasStableListError, retryStableList } =
+    useEarnDesktopLoanPairs(markets);
   const walletTokenKeys = useMemo(
     () => collectWalletTokenKeys(walletNetworkGroups),
     [walletNetworkGroups],
@@ -696,6 +688,14 @@ function BasicEarnDesktopBorrowTab({
       ? 'all'
       : (pickedCollateral ?? 'all');
   const borrowFilter = pickedBorrow ?? 'stable';
+  const needsStableList = [borrowFilter, collateralFilter].some(
+    (filter) => filter === 'stable' || filter === 'other',
+  );
+  const hasMarketError = Boolean(
+    hasListError ||
+    failedMarketNames.length ||
+    (needsStableList && hasStableListError),
+  );
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const [searchText, setSearchText] = useState('');
   const [sort, setSort] = useState<{
@@ -792,10 +792,19 @@ function BasicEarnDesktopBorrowTab({
     }
     resetPage();
   };
-  const isLoading = !isLoaded && !pairs.length;
+  const isLoading =
+    (!isLoaded && !pairs.length) ||
+    Boolean(
+      platformEnv.isDesktop &&
+      needsStableList &&
+      !isStableListIn &&
+      !hasStableListError &&
+      !rows.length,
+    );
   const isSearchEmpty = Boolean(
     platformEnv.isDesktop &&
     !isLoading &&
+    !hasMarketError &&
     !rows.length &&
     searchText.trim() &&
     typedPairs.some(
@@ -858,9 +867,10 @@ function BasicEarnDesktopBorrowTab({
   );
 
   let list = null;
-  if (hasListError && retryList && !pairs.length) {
-    list = <EarnAccountMarketsError onRetry={retryList} />;
-  } else if (isLoading || (!isActive && !areLogosWarm)) {
+  const keepRowsMounted = platformEnv.isDesktop || areLogosWarm;
+  if (hasMarketError && !rows.length) {
+    list = null;
+  } else if (isLoading || (!isActive && !keepRowsMounted)) {
     list = Array.from({ length: 6 }).map((_, index) => (
       <ListItem
         key={index}
@@ -878,7 +888,7 @@ function BasicEarnDesktopBorrowTab({
     ));
   } else {
     list = (
-      <Fragment key={areLogosWarm ? 'warm' : 'cold'}>
+      <Fragment key={keepRowsMounted ? 'warm' : 'cold'}>
         {shown.map((pair) => (
           <PairRow
             key={pair.key}
@@ -950,14 +960,30 @@ function BasicEarnDesktopBorrowTab({
   return (
     <YStack>
       <EarnDesktopYourLoans {...yourLoans} />
+      {needsStableList && hasStableListError ? (
+        <EarnAccountMarketsError
+          testID="earn-loans-stable-retry"
+          onRetry={retryStableList}
+        />
+      ) : null}
       {hasWalletError && retryWallet ? (
         <EarnAccountMarketsError
           onRetry={retryWallet}
           testID="earn-loans-wallet-retry"
         />
       ) : null}
-      {hasListError && retryList && pairs.length ? (
-        <EarnAccountMarketsError onRetry={retryList} />
+      {hasListError && retryList ? (
+        <EarnAccountMarketsError
+          onRetry={retryList}
+          testID="earn-loans-list-retry"
+        />
+      ) : null}
+      {!hasListError && failedMarketNames.length && retryFailedReserves ? (
+        <EarnAccountMarketsError
+          details={failedMarketNames.join(', ')}
+          onRetry={retryFailedReserves}
+          testID="earn-loans-reserves-retry"
+        />
       ) : null}
       <YStack gap="$4">
         <XStack ai="center" jc="space-between" gap="$4" flexWrap="wrap">
@@ -1014,7 +1040,7 @@ function BasicEarnDesktopBorrowTab({
             )}
           </XStack>
         </XStack>
-        {!isLoading && !rows.length && !isSearchEmpty ? (
+        {!hasMarketError && !isLoading && !rows.length && !isSearchEmpty ? (
           // No pairs at all is missing data, not a filter's miss
           <EarnListEmptyState
             isFiltered={isFiltered && pairs.length > 0}

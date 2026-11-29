@@ -1435,6 +1435,33 @@ describe('buildHoldRows', () => {
     ],
   ]);
 
+  it('keeps a lending-only holding read-only while the public market refreshes', () => {
+    const inputs = {
+      groups: usdcGroups,
+      assets: [earnAsset('USDC')],
+      protocolsBySymbol: new Map(),
+      lendingOffers: usdcLending,
+    };
+    const [current] = buildHoldRows(inputs);
+    const [retained] = buildHoldRows({
+      ...inputs,
+      lendingOffers: new Map(),
+      retainedLendingOffers: usdcLending,
+    });
+    expect(retained).toEqual({ ...current, offersUnavailable: true });
+    const [healthy] = buildHoldRows({
+      ...inputs,
+      protocolsBySymbol: usdcProtocols,
+      lendingOffers: new Map(),
+      retainedLendingOffers: usdcLending,
+    });
+    expect(healthy.offersUnavailable).toBeUndefined();
+    expect(healthy.offers.every((offer) => offer.kind === 'protocol')).toBe(
+      true,
+    );
+    expect(buildHoldRows({ ...inputs, lendingOffers: new Map() })).toEqual([]);
+  });
+
   it('lists a token once, added up over the networks it sits on', () => {
     const rows = buildHoldRows({
       groups: usdcGroups,
@@ -1461,6 +1488,22 @@ describe('buildHoldRows', () => {
       provider: 'kamino',
       offerKey: 'sol--101-kamino-kamino-vault',
     });
+  });
+
+  it('opens the current lending offer when the same symbol’s staking list fails', () => {
+    const [row] = buildHoldRows({
+      groups: usdcGroups,
+      assets: [earnAsset('USDC')],
+      protocolsBySymbol: usdcProtocols,
+      failedProtocolSymbols: ['USDC'],
+      lendingOffers: usdcLending,
+    });
+    expect(row.offersUnavailable).toBeUndefined();
+    expect(row.offers.map((offer) => offer.kind)).toEqual([
+      'lending',
+      'lending',
+    ]);
+    expect(getHoldRowTarget(row).provider).toBe('aave');
   });
 
   it('counts only the offers on networks the wallet has an account on', () => {
@@ -1914,6 +1957,44 @@ describe('an open token in the Earn table', () => {
     lending('aave', 'evm--42161', '2.37'),
   ];
   const usdcNetworks = ['evm--1', 'evm--8453', 'evm--42161'];
+
+  it('omits a failed lending reserve even when stale protocols no longer suppress lending', () => {
+    const failed = market('kamino', 'sol--101', 'Failed reserve');
+    const current = { ...failed, marketAddress: 'current-market' };
+    const lendingBySymbol = collectLendingOffers({
+      markets: [
+        { market: failed },
+        {
+          market: current,
+          reserves: reserves({
+            borrow: [],
+            supply: [{ symbol: 'USDC', apy: '6.1', canBeCollateral: true }],
+          }),
+        },
+      ],
+    });
+    const offers = buildTokenOffers({
+      protocols: [protocol('Kamino', 'sol--101', '4.58')],
+      protocolsUnavailable: true,
+      lendingOffers: lendingBySymbol.get('usdc') ?? [],
+      isFixedRate: false,
+    });
+    expect(
+      offers.flatMap((offer) =>
+        offer.kind === 'lending' ? [offer.offer.market.marketAddress] : [],
+      ),
+    ).toEqual([current.marketAddress]);
+  });
+
+  it('keeps the independent lending option while the protocol list is stale', () => {
+    const offers = buildTokenOffers({
+      protocols: [protocol('Kamino', 'sol--101', '4.58')],
+      protocolsUnavailable: true,
+      lendingOffers: [lending('kamino', 'sol--101', '6.10')],
+      isFixedRate: false,
+    });
+    expect(offers.map((item) => item.kind)).toEqual(['protocol', 'lending']);
+  });
 
   it('lists the protocols of its kind and the markets the list lacks', () => {
     const offers = buildTokenOffers({

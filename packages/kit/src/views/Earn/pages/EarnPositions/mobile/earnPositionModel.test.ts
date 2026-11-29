@@ -29,10 +29,12 @@ import {
   position as fixtureOf,
   token as tokenOf,
 } from './earnPositionModel.fixtures';
+import { canRedeemFromCard, holdingRowActionOf } from './myPortfolio.utils';
 
 import type { IEarnPositionView, IEarnProtocolView } from './earnPositionModel';
 
 // Returns the key itself, so assertions read against ETranslations.
+
 const translate = (id: ETranslations) => id as string;
 
 const view = buildEarnPortfolioView({
@@ -448,6 +450,40 @@ describe('earn position model: one card per holding', () => {
         .pnl,
     ).toBeUndefined();
   });
+});
+
+it('keeps an unavailable vault visible in Assets and Rewards without actionable rows', () => {
+  const response = EARN_PORTFOLIO_POSITIONS_FIXTURE;
+  const old = response.positions['evm--1'].find(
+    (position) =>
+      position.groupId ===
+      'morpho:evm--1:0xa71d08a159258553a5ac190d60fa919425ff02ea',
+  );
+  if (!old) throw new OneKeyLocalError('missing Morpho vault fixture');
+  const { protocols } = buildEarnPortfolioView({
+    response,
+    translate,
+    readOnlyPositions: new Set([old]),
+  });
+  const rewards = buildEarnClaimableRewardGroups(protocols).find(
+    (group) => group.key === 'evm--1-morpho',
+  )?.rows;
+  const stale = rewards?.find((row) => row.position.key === old.groupId);
+  if (!stale) throw new OneKeyLocalError('missing retained reward row');
+  expect(stale.asset.symbol).toBe('MORPHO');
+  expect(stale.position.isReadOnly).toBe(true);
+  expect(stale.position.action).toBeUndefined();
+  expect(canRedeemFromCard(stale.position)).toBe(false);
+  for (const section of stale.position.sections) {
+    for (const asset of section.assets) {
+      expect(
+        holdingRowActionOf({ kind: section.kind, asset, redeemable: true }),
+      ).toBeUndefined();
+    }
+  }
+  const healthy = rewards?.find((row) => row.position.key !== old.groupId);
+  expect(healthy?.position.isReadOnly).toBe(false);
+  expect(healthy?.position.action).toBeDefined();
 });
 
 describe('earn position model: rewards claimable stage', () => {

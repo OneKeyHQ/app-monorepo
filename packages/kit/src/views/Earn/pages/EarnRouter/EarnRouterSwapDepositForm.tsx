@@ -146,8 +146,8 @@ import type {
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IManagePositionFooterAction } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 
-// The deposit estimate keeps at most this many decimals, rounded down
-const RECEIVE_DECIMALS = 6;
+// The result line rounds down for display, unless this would hide a positive amount.
+const DISPLAY_DECIMALS = 6;
 // A fill from the percent chips or Max keeps at most this many decimals, so
 // the box shows a number that fits; what it leaves out is dust
 const FILL_DECIMALS = 8;
@@ -243,13 +243,22 @@ function useDepositSummary({
   isOwnerCurrent: () => boolean;
   allowSharedCache: boolean;
 }) {
+  const supportsEmptySummary =
+    request?.kind === 'lending' ||
+    (request?.kind === 'staking' &&
+      earnUtils.supportsEmptyStakeConfirmation(request.provider));
   // The rows for an empty amount, as the provider's own form last read them,
   // so they are in place from the first frame
   const [summaryRecord, setSummaryRecord] = useState<{
     scopeKey: string;
     value: IDepositSummary;
   }>(() => {
-    if (request?.kind !== 'staking' || isDisabled || !allowSharedCache) {
+    if (
+      request?.kind !== 'staking' ||
+      isDisabled ||
+      !allowSharedCache ||
+      !supportsEmptySummary
+    ) {
       return { scopeKey, value: NO_SUMMARY };
     }
     const staking = readFirstFrame<IStakeTransactionConfirmation>(
@@ -339,8 +348,7 @@ function useDepositSummary({
     } else {
       leftSummaries.clear();
     }
-    // Pendle quotes nothing for no amount: its rows hold their labels
-    if (request.kind === 'pendle' && !hasAmount) {
+    if (!supportsEmptySummary && !hasAmount) {
       setSummary(NO_SUMMARY);
       return;
     }
@@ -446,6 +454,7 @@ function useDepositSummary({
   }, [
     networkId,
     request,
+    supportsEmptySummary,
     amount,
     isDisabled,
     scopeKey,
@@ -474,6 +483,7 @@ function useDepositSummary({
   // and a form built again for another Pay with token keeps its rows
   if (
     allowSharedCache &&
+    supportsEmptySummary &&
     request &&
     !isDisabled &&
     !new BigNumber(amount).gt(0)
@@ -1074,18 +1084,25 @@ export function EarnRouterSwapDepositForm({
     !quoteState.isLoading &&
     quoteState.reason !== undefined;
 
-  const depositAmountQuoted = useMemo(() => {
+  const depositDecimals = Math.min(
+    depositToken.decimals,
+    depositToken.inputDecimals ?? depositToken.decimals,
+  );
+  const depositAmount = useMemo(() => {
     const received = new BigNumber(quote?.toAmount ?? '');
-    return received.isFinite() && received.gt(0)
-      ? received
-          .decimalPlaces(
-            Math.min(RECEIVE_DECIMALS, depositToken.decimals),
-            BigNumber.ROUND_DOWN,
-          )
-          .toFixed()
-      : '';
-  }, [depositToken.decimals, quote?.toAmount]);
-  const depositAmount = depositAmountQuoted;
+    if (
+      !received.isFinite() ||
+      !Number.isInteger(depositDecimals) ||
+      depositDecimals < 0
+    ) {
+      return '';
+    }
+    const spendable = received.decimalPlaces(
+      depositDecimals,
+      BigNumber.ROUND_DOWN,
+    );
+    return spendable.gt(0) ? spendable.toFixed() : '';
+  }, [depositDecimals, quote?.toAmount]);
   // The last estimate stays (dimmed) while the next amount is quoted, and the
   // rows keep its figures until the new ones are in
   const lastDepositRef = useRef('');
@@ -1108,16 +1125,20 @@ export function EarnRouterSwapDepositForm({
   const wasAmountRef = useRef(hasAmount);
   const wasNoRouteRef = useRef(false);
   const isEmptiedRef = useRef(false);
-  const displayedScopeRef = useRef(quoteScope);
-  if (displayedScopeRef.current !== quoteScope) {
-    displayedScopeRef.current = quoteScope;
+  const depositScope = JSON.stringify([quoteScope, depositDecimals]);
+  const displayedScopeRef = useRef(depositScope);
+  if (displayedScopeRef.current !== depositScope) {
+    displayedScopeRef.current = depositScope;
     lastDepositRef.current = '';
     lineShownDepositRef.current = '';
     wasAmountRef.current = hasAmount;
     wasNoRouteRef.current = false;
     isEmptiedRef.current = false;
   }
-  const summaryScopeKey = JSON.stringify([quoteScope, summaryRequest ?? null]);
+  const summaryScopeKey = JSON.stringify([
+    depositScope,
+    summaryRequest ?? null,
+  ]);
   const displayedSummaryScopeRef = useRef(summaryScopeKey);
   if (displayedSummaryScopeRef.current !== summaryScopeKey) {
     displayedSummaryScopeRef.current = summaryScopeKey;
@@ -2070,9 +2091,14 @@ export function EarnRouterSwapDepositForm({
       })} ${summaryRequest.receiveSymbol}`;
     }
   } else if (lineDeposit) {
-    depositLine = `≈ ${numberFormat(lineDeposit, {
-      formatter: 'balance',
-    })} ${depositToken.symbol}`;
+    const displayAmount = new BigNumber(lineDeposit).decimalPlaces(
+      DISPLAY_DECIMALS,
+      BigNumber.ROUND_DOWN,
+    );
+    depositLine = `≈ ${numberFormat(
+      displayAmount.isZero() ? lineDeposit : displayAmount.toFixed(),
+      { formatter: 'balance' },
+    )} ${depositToken.symbol}`;
   }
   const isDepositLinePlaceholder = !depositLine.startsWith('≈');
   // A bridge's time and network fee from the quote on screen, with the

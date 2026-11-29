@@ -138,11 +138,10 @@ export function warmFormData(params: IWarmFormParams) {
     symbol: symbol as ISupportedSymbol,
   }).then((data) => {
     const accountAddress = data?.earnAccount?.accountAddress;
-    // Pendle's rows depend on the tokens it is quoted between
     if (
       !accountAddress ||
       (type && type !== EManagePositionType.Staking) ||
-      earnUtils.isPendleProvider({ providerName })
+      !earnUtils.supportsEmptyStakeConfirmation(providerName)
     ) {
       return;
     }

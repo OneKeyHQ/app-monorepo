@@ -117,6 +117,21 @@ describe('Carousel autoplay eligibility', () => {
     />
   );
 
+  it('keeps a visible page mounted when only the desktop banner height changes', () => {
+    const view = render(
+      <Carousel
+        data={TWO_ITEMS}
+        renderItem={renderItem}
+        preservePageOnHeightChange
+        autoPlayEnabled={false}
+      />,
+    );
+    act(() => mockLayout?.(460, 204));
+    const second = view.getByText('second');
+    act(() => mockLayout?.(460, 294));
+    expect(view.getByText('second')).toBe(second);
+  });
+
   it('stops while disabled and resumes only after a fresh full interval', () => {
     const { rerender } = render(renderCarousel(true));
     act(() => jest.advanceTimersByTime(4000));

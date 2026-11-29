@@ -39,9 +39,23 @@ function EarnHoldingsContent() {
   const isActive = useRouteIsFocused();
   const portfolio = useEarnPortfolio({ isActive });
   const investments = useContentStable(portfolio.investments);
-  const { trendingAssets, fixedRateAssets, isAssetsLoading } =
-    useEarnPageAvailableAssets();
-  const { hold, wallet } = useEarnDesktopHoldData({
+  const {
+    trendingAssets,
+    fixedRateAssets,
+    isAssetsLoading,
+    hasAssetError,
+    hasMissingAssetError,
+    isRetryingAssets,
+    retryAssets,
+  } = useEarnPageAvailableAssets({ enabled: isActive });
+  const {
+    hold,
+    wallet,
+    hasListError,
+    hasFailedReserves,
+    retryList,
+    retryFailedReserves,
+  } = useEarnDesktopHoldData({
     isActive,
     investments,
     trendingAssets,
@@ -50,6 +64,7 @@ function EarnHoldingsContent() {
   });
   const handleOpenRow = useEarnDesktopOpenHoldRow(wallet, hold);
 
+  const hasHoldError = Boolean(hold.failedSymbols?.length);
   let list = <EarnDesktopHoldCardSkeleton variant="page" />;
   if (wallet.hasError) {
     list = (
@@ -86,7 +101,31 @@ function EarnHoldingsContent() {
           contentContainerStyle={{ paddingBottom: tabBarHeight }}
         >
           <YStack px="$pagePadding" pt="$2" pb="$10">
-            {list}
+            {hasAssetError ||
+            hasHoldError ||
+            hasListError ||
+            hasFailedReserves ? (
+              <EarnAccountMarketsError
+                details={hold.failedSymbols?.join(', ')}
+                onRetry={async () => {
+                  await Promise.all([
+                    ...(hasAssetError ? [retryAssets()] : []),
+                    ...(hasHoldError ? [hold.retry()] : []),
+                    ...(hasListError ? [retryList()] : []),
+                    ...(hasFailedReserves ? [retryFailedReserves()] : []),
+                  ]);
+                }}
+                testID="earn-holdings-assets-retry"
+                isRetrying={isRetryingAssets || hold.isRetrying}
+              />
+            ) : null}
+            {(hasListError ||
+              ((hasMissingAssetError || hasHoldError || hasFailedReserves) &&
+                hold.isLoaded)) &&
+            !wallet.hasError &&
+            !hold.rows.length
+              ? null
+              : list}
           </YStack>
         </ScrollView>
       </Page.Body>

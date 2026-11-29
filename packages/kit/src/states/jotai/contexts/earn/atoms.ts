@@ -6,7 +6,10 @@ import {
   atom,
   createJotaiContext,
 } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
-import type { IEarnPermitCache } from '@onekeyhq/shared/types/earn';
+import type {
+  EAvailableAssetsTypeEnum,
+  IEarnPermitCache,
+} from '@onekeyhq/shared/types/earn';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type {
   IEarnAtomData,
@@ -64,6 +67,17 @@ earnAtom().onMount = (setAtom) => {
 export const { atom: earnPermitCacheAtom, use: useEarnPermitCacheAtom } =
   contextAtom<Record<string, IEarnPermitCache>>({});
 
+// Runtime-only request state. The catalog itself stays in earnAtom's persisted data.
+export const { atom: earnAssetRequestsAtom, use: useEarnAssetRequestsAtom } =
+  contextAtom<
+    Partial<
+      Record<
+        EAvailableAssetsTypeEnum,
+        { pending?: Promise<void>; failed: boolean }
+      >
+    >
+  >({});
+
 export const { atom: earnLoadingStatesAtom, use: useEarnLoadingStatesAtom } =
   contextAtom<Record<string, boolean>>({});
 
@@ -80,6 +94,12 @@ export const {
   >
 >({});
 
+export type IEarnPortfolioReadFailures = {
+  discovery: boolean;
+  /** Entire failed scopes. Per-vault errors live on each cached response. */
+  scopes: string[];
+};
+
 /**
  * Phone positions page (OK-61377): the last response of every
  * (account, network, provider) scope, stored under the earn account key and
@@ -94,7 +114,7 @@ export const {
     {
       accountScope: string;
       scopes: Record<string, IEarnPortfolioPositionsResponse>;
-      failures?: { discovery: boolean; scopes: string[] };
+      failures?: IEarnPortfolioReadFailures;
     }
   >
 >({});

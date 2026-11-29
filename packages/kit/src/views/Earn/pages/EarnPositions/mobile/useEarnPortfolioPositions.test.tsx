@@ -178,6 +178,135 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(amountsOf(result.current.response)).toEqual([]);
   });
 
+  it('retries failed position scopes without replacing the healthy scopes', async () => {
+    const assets = ['morpho', 'spark'].map((provider) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider,
+    }));
+    mockAssetReadQueue = [Promise.resolve(assets), Promise.resolve(assets)];
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('11'));
+      reads[1].reject(new Error('unavailable'));
+      await flush();
+    });
+    expect(result.current.hasError).toBe(true);
+    await act(async () => {
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+    });
+    expect(reads).toHaveLength(3);
+    expect(amountsOf(result.current.response)).toEqual(['11']);
+    await act(async () => {
+      reads[2].resolve({ positions: {}, protocolSummaries: [], errors: [] });
+      await flush();
+    });
+    expect(result.current.hasError).toBe(false);
+    expect(amountsOf(result.current.response)).toEqual(['11']);
+  });
+
+  it('keeps the failed vault read-only, then the whole scope on rejection, until recovery', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    const [first] = response('1').positions['evm--1'];
+    const [next] = response('2').positions['evm--1'];
+    const sibling = { ...next, earn: { ...next.earn, vault: '0xB' } };
+    const complete = {
+      positions: { 'evm--1': [first, sibling] },
+      protocolSummaries: [],
+      errors: [],
+    };
+    await act(async () => {
+      reads[0].resolve(complete);
+      await flush();
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      reads[1].resolve({
+        ...complete,
+        positions: { 'evm--1': [sibling] },
+        errors: [{ symbol: 'USDC', vault: '0xa', errorCode: 'UNAVAILABLE' }],
+      });
+      await flush();
+    });
+    expect(result.current.readOnlyPositions).toEqual(new Set([first]));
+    await act(async () => {
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+      reads[2].reject(new Error('network unavailable'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response).toSorted()).toEqual(['1', '2']);
+    expect(result.current.readOnlyPositions).toEqual(new Set([first, sibling]));
+    await act(async () => {
+      mockDiscoveryFailure = true;
+      await result.current.refresh();
+      mockDiscoveryFailure = false;
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+    });
+    expect(result.current.readOnlyPositions).toEqual(new Set([first, sibling]));
+    await act(async () => {
+      reads[3].resolve(complete);
+      await flush();
+    });
+    expect(result.current.readOnlyPositions.size).toBe(0);
+  });
+
+  it.each(['healthy', 'removed', 'removed-error'] as const)(
+    'preserves a healthy sibling refresh and rejects a pruned sibling: %s',
+    async (sibling) => {
+      const assets = ['morpho', 'spark'].map((provider) => ({
+        type: 'normal',
+        networkId: 'evm--1',
+        provider,
+      }));
+      const retryAssets = sibling === 'healthy' ? assets : assets.slice(1);
+      mockAssetReadQueue = [assets, assets, retryAssets].map((rows) =>
+        Promise.resolve(rows),
+      );
+      const { result } = renderHook(() =>
+        useEarnPortfolioPositions({ isActive: true }),
+      );
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(response('cached'));
+        reads[1].reject(new Error('unavailable'));
+        await flush();
+      });
+      await act(async () => {
+        void result.current.refresh({ provider: 'morpho' });
+        await flush();
+      });
+      expect(reads).toHaveLength(3);
+      await act(async () => {
+        void result.current.refresh({ failedOnly: true });
+        await flush();
+      });
+      expect(reads).toHaveLength(4);
+      await act(async () => {
+        reads[3].resolve(response('recovered'));
+        await flush();
+      });
+      await act(async () => {
+        if (sibling === 'removed-error') reads[2].reject(new Error('retired'));
+        else reads[2].resolve(response('new'));
+        await flush();
+      });
+      expect(amountsOf(result.current.response)).toEqual(
+        sibling === 'healthy' ? ['new', 'recovered'] : ['recovered'],
+      );
+      expect(result.current.hasError).toBe(false);
+    },
+  );
+
   it('reports discovery failures without reusing the prior account error', async () => {
     mockDiscoveryFailure = true;
     const { result, rerender } = renderHook(() =>

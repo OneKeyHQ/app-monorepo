@@ -84,6 +84,12 @@ DeFi owns the shortfall, prefill, risk, and return action. Swap owns quoting,
 execution, and its history. On return, match the funding operation to the
 intended account, network, token, and step; an unrelated swap must not unlock it.
 
+Keep the quoted deposit quantity at the precision supported by both the
+receiving token and the protocol. Use that quantity for the confirmation
+request, its cache key and matching the response to the quote. Format the
+quantity only at the point of display. Check the protocol's empty-amount
+contract before warming a confirmation from an idle form or hovered row.
+
 A terminal result, disappearance from pending, or bounded failure to appear
 can end the wait. None proves the balance is sufficient. Re-read the balance
 before continuing, including after failure or cancellation; refreshing to

@@ -34,14 +34,12 @@ import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
 } from '@onekeyhq/components/src/utils/animationConstants';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarGroup } from '@onekeyhq/kit/src/components/NetworkAvatar/NetworkAvatar';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
@@ -50,7 +48,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
-import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
@@ -73,6 +70,7 @@ import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
 
+import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
   buildNetworkView,
@@ -102,6 +100,10 @@ import { useStableItems } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
+import {
+  type IEarnTableCatalogStates,
+  useEarnStableAssetList,
+} from './useEarnPageAvailableAssets';
 import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 
 import type {
@@ -565,6 +567,7 @@ function TokenOffers({
   row,
   protocols,
   isLoading,
+  hasError,
   lendingOffers,
   deposits,
 }: {
@@ -572,6 +575,7 @@ function TokenOffers({
   /** The token's protocol list for the account; undefined until it answers */
   protocols?: IStakeProtocolListItem[];
   isLoading: boolean;
+  hasError: boolean;
   lendingOffers?: IEarnDesktopLendingOffer[];
   deposits: IEarnDesktopPortfolioDeposits;
 }) {
@@ -592,14 +596,19 @@ function TokenOffers({
     () =>
       buildTokenOffers({
         protocols: protocols ?? [],
+        protocolsUnavailable: hasError,
         lendingOffers: lendingOffers ?? [],
         isFixedRate,
         networkIds: pickedNetworkIds,
       }),
-    [isFixedRate, lendingOffers, pickedNetworkIds, protocols],
+    [hasError, isFixedRate, lendingOffers, pickedNetworkIds, protocols],
   );
 
-  const isWaiting = isLoading && !protocols;
+  const isWaiting =
+    isLoading &&
+    !protocols &&
+    !hasError &&
+    (!platformEnv.isDesktop || !offers.length);
   // Rows that come after the skeleton take its place, which fades out over
   // them; rows that are there at once unfold one after another
   const [entersFromSkeleton] = useState(isWaiting);
@@ -664,7 +673,7 @@ function TokenOffers({
   // an option it lists gets a button that opens it there, on that option. A
   // redeem-only or withdraw-only option isn't among them
   const windowOffersByNetwork = useMemo(() => {
-    const open = (protocols ?? []).filter(
+    const open = (hasError ? [] : (protocols ?? [])).filter(
       (item) => item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
     );
     const byNetwork = new Map<string, IEarnDesktopHoldOffer[]>();
@@ -682,7 +691,7 @@ function TokenOffers({
       }
     });
     return byNetwork;
-  }, [lendingOffers, offers, protocols]);
+  }, [hasError, lendingOffers, offers, protocols]);
   const windowOffersOf = useCallback(
     (offer: IEarnDesktopTokenOffer) =>
       windowOffersByNetwork.get(getTokenOfferNetworkId(offer)) ?? [],
@@ -751,7 +760,7 @@ function TokenOffers({
         <OfferActionButton
           label={intl.formatMessage({ id: getTakeOutVerbId(item) })}
           testID={`earn-desktop-offer-withdraw-${offer.key}`}
-          disabled={item.aprInfo?.button?.disabled}
+          disabled={hasError || item.aprInfo?.button?.disabled}
           onPress={() => handleOfferWithdraw(item)}
         />
       );
@@ -794,11 +803,12 @@ function TokenOffers({
     [accountId, indexedAccountId, navigation],
   );
 
-  const skeleton = hasSkeleton ? (
-    <OfferSkeleton count={skeletonCount} isLeaving={!isWaiting} />
-  ) : null;
+  const skeleton =
+    isWaiting || hasSkeleton ? (
+      <OfferSkeleton count={skeletonCount} isLeaving={!isWaiting} />
+    ) : null;
 
-  // A list that failed or came back empty says so instead of a bare header
+  if (hasError && !offers.length) return null;
   if (!isWaiting && !offers.length) {
     return (
       <YStack>
@@ -1113,13 +1123,14 @@ function TokenFold({
     accountNetworkId,
     symbol,
   ]);
-  const { protocols, isLoading, fetchedAt, run } = useTokenOfferProtocols({
-    scopeKey,
-    accountId,
-    networkId: accountNetworkId,
-    symbol,
-    isDesktop: Boolean(platformEnv.isDesktop),
-  });
+  const { protocols, isLoading, hasError, fetchedAt, run } =
+    useTokenOfferProtocols({
+      scopeKey,
+      accountId,
+      networkId: accountNetworkId,
+      symbol,
+      isDesktop: Boolean(platformEnv.isDesktop),
+    });
   // A later open reads the list again, showing the one it has meanwhile
   useEffect(() => {
     if (isOpen && fetchedAt && Date.now() - fetchedAt > OFFERS_FRESH_MS) {
@@ -1133,9 +1144,17 @@ function TokenFold({
           row={row}
           protocols={protocols}
           isLoading={isLoading}
+          hasError={hasError}
           lendingOffers={lendingOffers}
           deposits={deposits}
         />
+        {hasError ? (
+          <EarnAccountMarketsError
+            testID={`earn-desktop-offer-retry-${row.key}`}
+            onRetry={run}
+            isRetrying={isLoading}
+          />
+        ) : null}
       </YStack>
     </OffersFold>
   );
@@ -1416,9 +1435,9 @@ function BasicTokenRow({
 const TokenRow = memo(BasicTokenRow);
 
 function BasicEarnDesktopEarnTab({
+  catalogStates,
   trendingAssets,
   fixedRateAssets,
-  isAssetsLoading,
   deposits,
   lendingOffers,
   walletHoldings,
@@ -1428,7 +1447,7 @@ function BasicEarnDesktopEarnTab({
 }: {
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
-  isAssetsLoading: boolean;
+  catalogStates: IEarnTableCatalogStates;
   deposits: IEarnDesktopPortfolioDeposits;
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
@@ -1448,18 +1467,8 @@ function BasicEarnDesktopEarnTab({
     IEarnDesktopSortState<ITokenSort> | undefined
   >();
 
-  const { result: stableAssets } = usePromiseResult(
-    () =>
-      backgroundApiProxy.serviceStaking.getAvailableAssets({
-        type: EAvailableAssetsTypeEnum.StableCoins,
-      }),
-    [],
-    { undefinedResultIfError: true },
-  );
-  const stableSymbols = useMemo(
-    () => new Set((stableAssets ?? []).map((asset) => asset.symbol)),
-    [stableAssets],
-  );
+  const { stableSymbols, isStableListIn, hasStableListError, retryStableList } =
+    useEarnStableAssetList();
   const { providers: aggregatedProviders } = useEarnAllProtocols();
   // Every protocol's offers for each token, before a row is opened: the
   // token's TVL, its rates on picked networks and its open list's length
@@ -1552,13 +1561,10 @@ function BasicEarnDesktopEarnTab({
   const allRows = useStableItems(builtRows, getRowKey);
 
   // A token's kind, as Loans and the pickers read it
-  const classOfRow = useMemo(() => {
-    const upperStable = new Set(
-      Array.from(stableSymbols, (symbol) => symbol.toUpperCase()),
-    );
-    return (row: IEarnTableRow) =>
-      getLoanAssetType(row.asset.symbol, upperStable);
-  }, [stableSymbols]);
+  const classOfRow = useCallback(
+    (row: IEarnTableRow) => getLoanAssetType(row.asset.symbol, stableSymbols),
+    [stableSymbols],
+  );
   // The kinds the list has tokens of, then Fixed Income where it has some
   const categories = useMemo<ITokenCategory[]>(() => {
     const present = new Set(
@@ -1764,7 +1770,19 @@ function BasicEarnDesktopEarnTab({
   const isFiltered = Boolean(
     searchText.trim() || selectedNetworkIds.length || category !== 'all',
   );
-  const isEmpty = !isAssetsLoading && !rows.length;
+  const catalogState =
+    catalogStates[
+      category === 'all' || category === 'fixedIncome' ? category : 'trending'
+    ];
+  const needsClassification = category === 'stable' || category === 'other';
+  const missingClassification = Boolean(
+    platformEnv.isDesktop && needsClassification && !isStableListIn,
+  );
+  const isAssetsLoading =
+    catalogState === 'loading' ||
+    (missingClassification && !hasStableListError);
+  const isEmpty =
+    catalogState === 'ready' && !missingClassification && !rows.length;
   const isSearchEmpty = Boolean(
     platformEnv.isDesktop &&
     isEmpty &&
@@ -1844,6 +1862,12 @@ function BasicEarnDesktopEarnTab({
           )}
         </XStack>
       </XStack>
+      {needsClassification && hasStableListError ? (
+        <EarnAccountMarketsError
+          testID="earn-tokens-stable-retry"
+          onRetry={retryStableList}
+        />
+      ) : null}
       {isEmpty && !isSearchEmpty ? (
         <EarnListEmptyState
           isFiltered={isFiltered}

@@ -11,7 +11,10 @@ import pLimit from 'p-limit';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { useEarnPortfolioPositionsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import {
+  type IEarnPortfolioReadFailures,
+  useEarnPortfolioPositionsAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
@@ -22,6 +25,7 @@ import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope'
 import {
   EMPTY_POSITIONS_RESPONSE,
   buildPositionsRequests,
+  getReadOnlyPortfolioPositions,
   keepFailedVaultPositions,
   mergePortfolioPositionsResponses,
 } from './earnPortfolioPositions.utils';
@@ -30,11 +34,9 @@ import type { IRefreshOptions } from '../../../hooks/useEarnPortfolio';
 
 const EMPTY_CACHE: Record<string, IEarnPortfolioPositionsResponse> = {};
 
-type ICachedFailures = { discovery: boolean; scopes: string[] };
-
 function seedFailures(
   cached: Record<string, IEarnPortfolioPositionsResponse>,
-  failures?: ICachedFailures,
+  failures?: IEarnPortfolioReadFailures,
 ) {
   const keys = new Set([
     ...Object.entries(cached)
@@ -42,17 +44,29 @@ function seedFailures(
       .map(([key]) => key),
     ...(failures?.scopes ?? []),
   ]);
+  const unavailable = new Set(failures?.scopes);
+  if (failures?.discovery) {
+    Object.keys(cached).forEach((key) => {
+      keys.add(key);
+      unavailable.add(key);
+    });
+  }
   return {
     discovery: failures?.discovery ?? false,
     discoverySeq: 0,
-    scopes: new Map(Array.from(keys, (key) => [key, { seq: 0, failed: true }])),
+    scopes: new Map<string, { seq: number; failure?: 'scope' | 'vault' }>(
+      Array.from(keys, (key) => [
+        key,
+        { seq: 0, failure: unavailable.has(key) ? 'scope' : 'vault' },
+      ]),
+    ),
   };
 }
 
 function hasFailures(failures: ReturnType<typeof seedFailures>) {
   return (
     failures.discovery ||
-    Array.from(failures.scopes.values()).some((entry) => entry.failed)
+    Array.from(failures.scopes.values()).some((entry) => entry.failure)
   );
 }
 
@@ -93,6 +107,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   );
   const failuresRef = useRef(seedFailures(cached, cachedFailures));
   const [failureState, setFailureState] = useState(() => ({
+    failures: cachedFailures,
     accountKey,
     hasError: hasFailures(seedFailures(cached, cachedFailures)),
   }));
@@ -102,13 +117,13 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   // frame shows the previous wallet's holdings.
   const [resultsState, setResultsState] = useState<{
     accountKey: string;
-    results: IEarnPortfolioPositionsResponse[];
-  }>(() => ({ accountKey, results: Object.values(cached) }));
+    results: Record<string, IEarnPortfolioPositionsResponse>;
+  }>(() => ({ accountKey, results: cached }));
   const [isLoadingState, setIsLoadingState] = useState(
     Object.keys(cached).length === 0,
   );
   const isSeeded = resultsState.accountKey === accountKey;
-  const results = isSeeded ? resultsState.results : Object.values(cached);
+  const results = isSeeded ? resultsState.results : cached;
   const isLoading = isSeeded
     ? isLoadingState
     : Object.keys(cached).length === 0;
@@ -126,7 +141,11 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   // load's slow read of a provider never puts back the balance a claim's
   // later partial read has already replaced.
   const sentSeqRef = useRef(0);
-  const sentScopeSeqRef = useRef(new Map<string, number>());
+  const scopeDiscoverySeqRef = useRef(new Map<string, number>());
+  // The first full discovery that continuously included each scope. An older
+  // request may still update a healthy sibling, but cannot resurrect one
+  // that a newer discovery removed (even if it was subsequently re-added).
+  const membershipRef = useRef({ seq: 0, since: new Map<string, number>() });
   const shownSeqRef = useRef(new Map<string, number>());
   const loadedAccountKeyRef = useRef<string | undefined>(undefined);
 
@@ -135,12 +154,13 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     const savedFailures = {
       discovery: failures.discovery,
       scopes: Array.from(failures.scopes.entries())
-        .filter(([, entry]) => entry.failed)
+        .filter(([, entry]) => entry.failure === 'scope')
         .map(([key]) => key),
     };
     const hasCurrentFailure = hasFailures(failures);
     setFailureState({
       accountKey,
+      failures: savedFailures,
       hasError: hasCurrentFailure,
     });
     if (earnAccountKey) {
@@ -169,12 +189,9 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   }, [accountKey, accountScope, earnAccountKey, setCache]);
 
   const publish = useCallback(() => {
-    setResultsState({
-      accountKey,
-      results: Array.from(resultsRef.current.values()),
-    });
+    const byScope = Object.fromEntries(resultsRef.current);
+    setResultsState({ accountKey, results: byScope });
     if (earnAccountKey) {
-      const byScope = Object.fromEntries(resultsRef.current);
       setCache((prev) =>
         accountScope.isCurrent()
           ? {
@@ -194,12 +211,15 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   }, [accountKey, accountScope, earnAccountKey, setCache]);
 
   const refresh = useCallback(
-    async (options?: IRefreshOptions) => {
+    async (options?: IRefreshOptions & { failedOnly?: boolean }) => {
       if (!isActive || !accountScope.isCurrent()) {
         return;
       }
       const isPartial = Boolean(options?.provider || options?.networkId);
-      if (!isPartial) {
+      const retryFailedScopes =
+        options?.failedOnly && !isPartial && !failuresRef.current.discovery;
+      const fullRead = !isPartial && !retryFailedScopes;
+      if (fullRead) {
         requestIdRef.current += 1;
       }
       const requestId = requestIdRef.current;
@@ -216,7 +236,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
       }
       // Only an empty page shows the spinner; cached rows stay on screen
       // while the scopes behind them refresh.
-      if (!isPartial && resultsRef.current.size === 0) {
+      if (fullRead && resultsRef.current.size === 0) {
         setIsLoadingState(true);
       }
       try {
@@ -247,6 +267,17 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           if (!isStale() && discoverySeq >= failuresRef.current.discoverySeq) {
             failuresRef.current.discoverySeq = discoverySeq;
             failuresRef.current.discovery = true;
+            // Discovery can recover before the individual scopes settle. Keep
+            // old actions unavailable until each scope has its own new result.
+            for (const key of resultsRef.current.keys()) {
+              const prior = failuresRef.current.scopes.get(key);
+              if (!prior || prior.seq <= discoverySeq) {
+                failuresRef.current.scopes.set(key, {
+                  seq: discoverySeq,
+                  failure: 'scope',
+                });
+              }
+            }
             publishFailures();
           }
           return;
@@ -264,29 +295,37 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           assets,
           accounts,
         });
-        if (!isPartial) {
-          const wanted = new Set(requests.map((request) => request.key));
+        if (!isPartial && discoverySeq >= membershipRef.current.seq) {
+          const previous = membershipRef.current;
+          const wanted = new Map(
+            requests.map(
+              ({ key }) =>
+                [
+                  key,
+                  previous.since.get(key) ?? (previous.seq ? discoverySeq : 0),
+                ] as const,
+            ),
+          );
+          membershipRef.current = { seq: discoverySeq, since: wanted };
           let pruned = false;
           Array.from(resultsRef.current.keys()).forEach((key) => {
             if (
               !wanted.has(key) &&
-              (sentScopeSeqRef.current.get(key) ?? 0) <= discoverySeq &&
-              (shownSeqRef.current.get(key) ?? 0) <= discoverySeq &&
-              (failuresRef.current.scopes.get(key)?.seq ?? 0) <= discoverySeq
+              (scopeDiscoverySeqRef.current.get(key) ?? 0) <= discoverySeq
             ) {
               resultsRef.current.delete(key);
               shownSeqRef.current.delete(key);
-              sentScopeSeqRef.current.delete(key);
+              scopeDiscoverySeqRef.current.delete(key);
               pruned = true;
             }
           });
           Array.from(failuresRef.current.scopes.keys()).forEach((key) => {
             if (
               !wanted.has(key) &&
-              (sentScopeSeqRef.current.get(key) ?? 0) <= discoverySeq &&
-              (failuresRef.current.scopes.get(key)?.seq ?? 0) <= discoverySeq
+              (scopeDiscoverySeqRef.current.get(key) ?? 0) <= discoverySeq
             ) {
               failuresRef.current.scopes.delete(key);
+              scopeDiscoverySeqRef.current.delete(key);
             }
           });
           publishFailures();
@@ -296,34 +335,53 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
             publish();
           }
         }
-        const toFetch = isPartial
-          ? requests.filter(
-              (request) =>
-                (!options?.provider || request.provider === options.provider) &&
-                (!options?.networkId ||
-                  request.networkId === options.networkId),
-            )
-          : requests;
+        let toFetch = requests;
+        if (retryFailedScopes) {
+          toFetch = requests.filter(
+            ({ key }) =>
+              !resultsRef.current.has(key) ||
+              failuresRef.current.scopes.get(key)?.failure,
+          );
+        } else if (isPartial) {
+          toFetch = requests.filter(
+            (request) =>
+              (!options?.provider || request.provider === options.provider) &&
+              (!options?.networkId || request.networkId === options.networkId),
+          );
+        }
         // One scope is one short server call (0.4-1.7 s on the test
         // environment), so the wall time is the number of scopes over the
         // concurrency; eight keeps a 30-scope wallet under a few seconds.
+        const isScopeStale = (key: string) => {
+          if (isStale()) return true;
+          const membership = membershipRef.current;
+          if (discoverySeq >= membership.seq) return false;
+          const since = membership.since.get(key);
+          return since === undefined || discoverySeq < since;
+        };
         const limit = pLimit(8);
         await Promise.all(
           toFetch.map((request) =>
             limit(async () => {
-              if (isStale()) {
+              if (isScopeStale(request.key)) {
                 return;
               }
               sentSeqRef.current += 1;
               const seq = sentSeqRef.current;
-              sentScopeSeqRef.current.set(request.key, seq);
+              scopeDiscoverySeqRef.current.set(
+                request.key,
+                Math.max(
+                  scopeDiscoverySeqRef.current.get(request.key) ?? 0,
+                  discoverySeq,
+                ),
+              );
               try {
                 const response =
                   await backgroundApiProxy.serviceStaking.getPortfolioPositions(
                     request,
                   );
                 if (
-                  isStale() ||
+                  isScopeStale(request.key) ||
                   (shownSeqRef.current.get(request.key) ?? 0) > seq
                 ) {
                   return;
@@ -335,7 +393,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 if (!previousFailure || previousFailure.seq <= seq) {
                   failuresRef.current.scopes.set(request.key, {
                     seq,
-                    failed: response.errors.length > 0,
+                    failure: response.errors.length ? 'vault' : undefined,
                   });
                   publishFailures();
                 }
@@ -355,12 +413,12 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                   request.key,
                 );
                 if (
-                  !isStale() &&
+                  !isScopeStale(request.key) &&
                   (!previousFailure || previousFailure.seq <= seq)
                 ) {
                   failuresRef.current.scopes.set(request.key, {
                     seq,
-                    failed: true,
+                    failure: 'scope',
                   });
                   publishFailures();
                 }
@@ -369,7 +427,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           ),
         );
       } finally {
-        if (!isPartial && !isStale()) {
+        if (fullRead && !isStale()) {
           setIsLoadingState(false);
         }
       }
@@ -397,8 +455,9 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     failuresRef.current = seedFailures(seed, cachedFailuresRef.current);
     publishFailures();
     shownSeqRef.current = new Map();
-    sentScopeSeqRef.current = new Map();
-    setResultsState({ accountKey, results: Object.values(seed) });
+    scopeDiscoverySeqRef.current = new Map();
+    membershipRef.current = { seq: 0, since: new Map() };
+    setResultsState({ accountKey, results: seed });
     setIsLoadingState(Object.keys(seed).length === 0);
   }, [accountKey, isActive, publishFailures]);
   const passiveConnectedRef = useRef(false);
@@ -445,11 +504,19 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
 
   const response = useMemo(
     () =>
-      results.length > 0
-        ? mergePortfolioPositionsResponses(results)
-        : EMPTY_POSITIONS_RESPONSE,
+      results === EMPTY_CACHE
+        ? EMPTY_POSITIONS_RESPONSE
+        : mergePortfolioPositionsResponses(Object.values(results)),
     [results],
   );
+  const failures =
+    failureState.accountKey === accountKey
+      ? failureState.failures
+      : cachedFailures;
+  const readOnlyPositions = useMemo(
+    () => getReadOnlyPortfolioPositions(results, failures),
+    [results, failures],
+  );
 
-  return { response, isLoading, hasError, refresh };
+  return { response, readOnlyPositions, isLoading, hasError, refresh };
 }

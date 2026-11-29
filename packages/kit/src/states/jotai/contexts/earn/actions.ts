@@ -21,6 +21,7 @@ import type {
 
 import {
   contextAtomMethod,
+  earnAssetRequestsAtom,
   earnAtom,
   earnLoadingStatesAtom,
   earnPermitCacheAtom,
@@ -77,6 +78,50 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
           [type]: availableAssets,
         },
       });
+    },
+  );
+
+  readDesktopAssetCategory = contextAtomMethod(
+    (
+      get,
+      set,
+      type: EAvailableAssetsTypeEnum,
+      mode: 'initial' | 'refresh' | 'retry',
+    ) => {
+      const data = get(earnAtom());
+      const requests = earnAssetRequestsAtom();
+      const old = get(requests)[type];
+      if (old?.pending) return old.pending;
+      const firstRead = data.availableAssetsByType?.[type] === undefined;
+      if (
+        !data.isMounted ||
+        (mode === 'initial' && old && (old.failed || !firstRead)) ||
+        (mode === 'retry' && !old?.failed)
+      ) {
+        return Promise.resolve();
+      }
+      const loadingKey = `availableAssets-${type}`;
+      const pending = Promise.resolve().then(async () => {
+        let assets: IAvailableAsset[];
+        try {
+          assets = await backgroundApiProxy.serviceStaking.getAvailableAssets({
+            type,
+          });
+        } catch {
+          set(requests, { ...get(requests), [type]: { failed: true } });
+          if (firstRead) this.setLoadingState.call(set, loadingKey, false);
+          return;
+        }
+        this.updateAvailableAssetsByType.call(set, type, assets);
+        set(requests, { ...get(requests), [type]: { failed: false } });
+        if (firstRead) this.setLoadingState.call(set, loadingKey, false);
+      });
+      set(requests, {
+        ...get(requests),
+        [type]: { pending, failed: old?.failed ?? false },
+      });
+      if (firstRead) this.setLoadingState.call(set, loadingKey, true);
+      return pending;
     },
   );
 
@@ -238,6 +283,7 @@ const createActions = memoFn(() => new ContextJotaiActionsEarn());
 export function useEarnActions() {
   const actions = createActions();
   const getAvailableAssetsByType = actions.getAvailableAssetsByType.use();
+  const readDesktopAssetCategory = actions.readDesktopAssetCategory.use();
   const updateAvailableAssetsByType = actions.updateAvailableAssetsByType.use();
   const updateEarnAccounts = actions.updateEarnAccounts.use();
   const getEarnAccount = actions.getEarnAccount.use();
@@ -263,6 +309,7 @@ export function useEarnActions() {
 
   return useRef({
     getAvailableAssetsByType,
+    readDesktopAssetCategory,
     updateAvailableAssetsByType,
     buildEarnAccountsKey,
     updateEarnAccounts,

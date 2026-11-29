@@ -30,6 +30,7 @@ type IProtocolLists = {
   key: string;
   scope: ReturnType<typeof useCommittedEarnScopeGuard>;
   bySymbol: Map<string, IStakeProtocolListItem[]>;
+  failedSymbols: string[];
 };
 
 const EMPTY_ROWS: IEarnDesktopHoldRow[] = [];
@@ -56,6 +57,7 @@ export function useEarnDesktopHoldRows({
   trendingAssets,
   fixedRateAssets,
   lendingOffers,
+  retainedLendingOffers,
   isActive,
   isReady,
   owner,
@@ -66,6 +68,7 @@ export function useEarnDesktopHoldRows({
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
+  retainedLendingOffers?: Map<string, IEarnDesktopLendingOffer[]>;
   isActive: boolean;
   /** The wallet, the Earn lists and the markets have all answered */
   isReady: boolean;
@@ -158,7 +161,11 @@ export function useEarnDesktopHoldRows({
 
   const listsRef = useRef<IProtocolLists | undefined>(undefined);
   const requestSequence = useRef(0);
-  const { result: lists, run } = usePromiseResult(
+  const {
+    result: lists,
+    run,
+    isLoading,
+  } = usePromiseResult(
     async () => {
       requestSequence.current += 1;
       const sequence = requestSequence.current;
@@ -186,22 +193,39 @@ export function useEarnDesktopHoldRows({
       }
       if (isExternal && (!(await verifyOwner()) || !canPublish()))
         return undefined;
+      const previous =
+        listsRef.current?.scope === scope ? listsRef.current : undefined;
       const entries = await Promise.all(
         symbols.map(async (symbol) => {
-          const list = await backgroundApiProxy.serviceStaking
-            .getProtocolList({
+          const key = symbol.toLowerCase();
+          try {
+            const protocols =
+              await backgroundApiProxy.serviceStaking.getProtocolList({
+                symbol,
+                accountId,
+                networkId: accountNetworkId,
+                throwOnReadError: isDesktop,
+              });
+            return { key, symbol, protocols, failed: false };
+          } catch {
+            return {
+              key,
               symbol,
-              accountId,
-              networkId: accountNetworkId,
-            })
-            .catch(() => [] as IStakeProtocolListItem[]);
-          return [symbol.toLowerCase(), list] as const;
+              protocols: isDesktop ? previous?.bySymbol.get(key) : undefined,
+              failed: isDesktop,
+            };
+          }
         }),
       );
       const next: IProtocolLists = {
         key: listsKey,
         scope,
-        bySymbol: new Map(entries),
+        bySymbol: new Map(
+          entries.map(({ key, protocols }) => [key, protocols ?? []]),
+        ),
+        failedSymbols: entries
+          .filter((entry) => entry.failed)
+          .map((entry) => entry.symbol),
       };
       if (isExternal && (!(await verifyOwner()) || !canPublish()))
         return undefined;
@@ -221,7 +245,7 @@ export function useEarnDesktopHoldRows({
       isOwnerCurrent,
       verifyOwnerCurrent,
     ],
-    { resumeOnEffectReconnect: isDesktop },
+    { resumeOnEffectReconnect: isDesktop, watchLoading: isDesktop },
   );
 
   const runRef = useRef(run);
@@ -261,24 +285,34 @@ export function useEarnDesktopHoldRows({
   const currentLists =
     !isDesktop || (ownerCurrent && lists?.scope === scope) ? lists : undefined;
 
-  const builtRows = useMemo(
-    () =>
-      currentLists
-        ? buildHoldRows({
-            groups: networkGroups,
-            assets,
-            protocolsBySymbol: currentLists.bySymbol,
-            lendingOffers,
-            accountNetworkIds,
-          })
-        : EMPTY_ROWS,
-    [accountNetworkIds, assets, lendingOffers, currentLists, networkGroups],
-  );
+  const builtRows = useMemo(() => {
+    if (!currentLists) return EMPTY_ROWS;
+    return buildHoldRows({
+      groups: networkGroups,
+      assets,
+      protocolsBySymbol: currentLists.bySymbol,
+      failedProtocolSymbols: currentLists.failedSymbols,
+      lendingOffers,
+      retainedLendingOffers,
+      accountNetworkIds,
+    });
+  }, [
+    accountNetworkIds,
+    assets,
+    lendingOffers,
+    retainedLendingOffers,
+    currentLists,
+    networkGroups,
+  ]);
   // The protocol lists are asked again when the page comes back into focus
   const rows = useContentStable(builtRows);
 
   return {
     rows,
+    scopeKey: listsKey,
+    failedSymbols: currentLists?.failedSymbols,
+    isRetrying: Boolean(currentLists?.failedSymbols.length && isLoading),
+    retry: run,
     // A list for an older set of symbols would show the wrong rows
     isLoaded: isReady && currentLists?.key === listsKey,
   };

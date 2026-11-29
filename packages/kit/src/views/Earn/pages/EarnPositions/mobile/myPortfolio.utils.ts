@@ -383,6 +383,11 @@ export function holdingRowActionOf({
   redeemable: boolean;
 }): IEarnHoldingRowAction | undefined {
   const { origin, lending } = asset;
+  if (asset.isReadOnly) {
+    return kind === 'rewards' && asset.status === 'pending'
+      ? { kind: 'pending' }
+      : undefined;
+  }
   switch (kind) {
     // A lending supply's row too: the market's Withdraw where the row was
     // read from its market, else its own way out where its page offers one
@@ -519,6 +524,7 @@ export function canRedeemFromCard(position: IEarnPositionView): boolean {
   const { source } = position;
   const { manage } = source.earn;
   return (
+    !position.isReadOnly &&
     position.sections.some((section) => section.kind === 'deposited') &&
     hasPositionDetailPage(source) &&
     getEarnProtocol(manage.provider).canRedeemPosition({

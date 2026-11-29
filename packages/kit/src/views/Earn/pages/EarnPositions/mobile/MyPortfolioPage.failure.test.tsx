@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -191,7 +191,9 @@ jest.mock('../../../hooks/useStakingPendingTxs', () => ({
   useStakingPendingTxsByInfo: () => ({ filteredTxs: [] }),
 }));
 jest.mock('../desktop/EarnPortfolioDesktopHeader', () => ({
-  EarnPortfolioDesktopHeader: () => <div>net worth</div>,
+  EarnPortfolioDesktopHeader: ({ netWorth }: { netWorth?: string }) => (
+    <div>{netWorth === undefined ? 'net worth unavailable' : 'net worth'}</div>
+  ),
   EarnPortfolioRewardsTabFigure: ({ isLoading }: { isLoading: boolean }) =>
     isLoading ? null : <div>rewards figure</div>,
 }));
@@ -431,16 +433,28 @@ it('passes the current market generation and guard to the account reader', () =>
   );
 });
 
-it('keeps successful cards and retries both sources when both failed', () => {
+it('keeps successful cards and shares a pending retry of both failed sources', async () => {
+  const pending = Promise.withResolvers<void>();
+  mockRefreshPositions.mockReturnValueOnce(pending.promise);
   mockHasPosition = true;
   mockLendingError = true;
   render(<MyPortfolioPage tableLayout />);
   expect(screen.getByText('Aave')).toBeTruthy();
   expect(screen.queryByText('total overview')).toBeNull();
-  expect(screen.queryByText('net worth')).toBeNull();
+  expect(screen.getByText('net worth unavailable')).toBeTruthy();
   fireEvent.click(screen.getByText('global.retry'));
   expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
   expect(mockRefreshLending).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('global.retry'));
+  expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
+  expect(mockRefreshLending).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    pending.resolve();
+    await pending.promise;
+  });
+  fireEvent.click(screen.getByText('global.retry'));
+  expect(mockRefreshPositions).toHaveBeenCalledTimes(2);
+  expect(mockRefreshLending).toHaveBeenCalledTimes(2);
 });
 
 it('keeps available rewards during a ledger failure and switches stage after retry', () => {

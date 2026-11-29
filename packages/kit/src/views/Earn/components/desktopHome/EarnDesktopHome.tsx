@@ -8,20 +8,11 @@ import { SizableText, XStack, YStack, useMedia } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import {
-  useEarnAtom,
-  useEarnLoadingStatesAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  IEarnAvailableAsset,
-  IEarnPageBannerListItem,
-} from '@onekeyhq/shared/types/earn';
-import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
+import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../../earnUtils';
-import { mergeSimpleEarnWithStakingAssets } from '../../utils/availableAssetsUtils';
 import { EarnHomeBanner } from '../EarnHomeBanner';
 import { FAQContent } from '../FAQContent';
 import { PortfolioPendingTxsProvider } from '../PortfolioTabContent';
@@ -36,13 +27,11 @@ import { EarnDesktopGuideCard } from './EarnDesktopGuideCard';
 import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
 import {
-  buildHoldingShares,
   buildProtocolShares,
   collectTileRows,
   computeNetWorth,
   estimateBorrowInterest24h,
   sumBorrowedFiat,
-  sumHoldRows,
   sumPortfolioDeposits,
 } from './earnDesktopHome.utils';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
@@ -61,9 +50,11 @@ import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
 import {
   useEarnDesktopHoldData,
   useEarnDesktopOpenHoldRow,
+  useReadyToEarnSummary,
 } from './useEarnDesktopHoldData';
 import { useEarnGuideScroll } from './useEarnGuideScroll';
 import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
+import { useEarnPageAvailableAssets } from './useEarnPageAvailableAssets';
 import { useEarnRouterEntries } from './useEarnRouterEntries';
 
 import type { IEarnDesktopCategoryRequest } from './EarnDesktopEarnTab';
@@ -91,10 +82,6 @@ const BANNER_MIN_HEIGHT = 200;
 const BANNER_ART_RATIO = 7 / 4;
 // Where the banner's dots, when there are several, end under its card
 const BANNER_DOTS_HEIGHT = 14;
-const EMPTY_ASSETS: IEarnAvailableAsset[] = [];
-const EMPTY_ASSETS_BY_TYPE: Partial<
-  Record<EAvailableAssetsTypeEnum, IEarnAvailableAsset[]>
-> = {};
 // The selected tab's line slides to the next one, as the app's tab bars do
 // on a press
 const TAB_LINE_TRANSITION = ['smooth', { duration: 220 }] as [
@@ -279,13 +266,17 @@ export function EarnDesktopHome({
   const intl = useIntl();
   const media = useMedia();
   const navigation = useAppNavigation();
-  const [{ availableAssetsByType: atomAssetsByType }] = useEarnAtom();
-  // A refetch writes equal lists as new objects; kept as they were, nothing
-  // derived from them is rebuilt and no memoized section re-renders
-  const availableAssetsByType = useContentStable(
-    atomAssetsByType ?? EMPTY_ASSETS_BY_TYPE,
-  );
-  const [loadingStates] = useEarnLoadingStatesAtom();
+  const {
+    trendingAssets,
+    fixedRateAssets,
+    trendingLoading: isAssetsLoading,
+    fixedRateLoading: isFixedRateLoading,
+    hasAssetError,
+    hasMissingAssetError,
+    isRetryingAssets,
+    tableStates,
+    retryAssets,
+  } = useEarnPageAvailableAssets({ isHome: true, enabled: isActive });
   const { isSettled: isPortfolioSettled, refresh } = portfolioData;
   const investments = useContentStable(portfolioData.investments);
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -296,33 +287,14 @@ export function EarnDesktopHome({
     !activeAccount.account &&
     !activeAccount.indexedAccount;
 
-  const trendingAssets = useMemo(
-    () =>
-      mergeSimpleEarnWithStakingAssets(
-        availableAssetsByType[EAvailableAssetsTypeEnum.SimpleEarn] ??
-          EMPTY_ASSETS,
-        availableAssetsByType[EAvailableAssetsTypeEnum.Staking] ?? EMPTY_ASSETS,
-      ),
-    [availableAssetsByType],
-  );
-  const fixedRateAssets =
-    availableAssetsByType[EAvailableAssetsTypeEnum.FixedRate] ?? EMPTY_ASSETS;
-  // A list that has not been asked for yet counts as loading, so nothing
-  // reads it as empty
-  const isAssetsLoading =
-    Boolean(
-      loadingStates[`availableAssets-${EAvailableAssetsTypeEnum.SimpleEarn}`],
-    ) || !availableAssetsByType[EAvailableAssetsTypeEnum.SimpleEarn];
-  const isFixedRateLoading =
-    Boolean(
-      loadingStates[`availableAssets-${EAvailableAssetsTypeEnum.FixedRate}`],
-    ) || !availableAssetsByType[EAvailableAssetsTypeEnum.FixedRate];
   const {
     marketList,
     markets,
     isMarketsLoaded,
+    hasFailedReserves,
     hasListError,
     retryList,
+    retryFailedReserves,
     accountMarkets,
     wallet,
     lending,
@@ -409,15 +381,23 @@ export function EarnDesktopHome({
 
   // Without positions the hero shows what the wallet's tokens that can earn
   // here are worth, from the rows of Earns on your holding
-  const readyToEarn = useMemo(() => {
-    if (hasPositions || !hold.isLoaded || !hold.rows.length) {
-      return undefined;
-    }
-    return {
-      ...sumHoldRows(hold.rows),
-      shares: buildHoldingShares({ rows: hold.rows }),
-    };
-  }, [hasPositions, hold.isLoaded, hold.rows]);
+  const canShowReadyToEarn =
+    !hasPositions &&
+    isPortfolioSettled &&
+    hold.isLoaded &&
+    hold.rows.length > 0 &&
+    !hasAssetError &&
+    !hold.failedSymbols?.length &&
+    !hasFailedReserves &&
+    !accountMarkets.hasError &&
+    !wallet.hasError;
+  const marketsPending = !isMarketsLoaded || !accountMarkets.isLoaded;
+  const readyToEarn = useReadyToEarnSummary({
+    rows: hold.rows,
+    scope: hold.summaryScope,
+    canDisplay: canShowReadyToEarn,
+    marketsPending,
+  });
   // Partial sums are wrong numbers: the hero waits for the portfolio and the
   // markets, and without positions for the wallet's rows too, so it never
   // shows a zero first; then it shows at once
@@ -425,7 +405,11 @@ export function EarnDesktopHome({
     !hasNoWallet &&
     (!isPortfolioSettled ||
       !accountMarkets.isLoaded ||
-      (!hasPositions && !hold.isLoaded));
+      (!hasPositions && !hasMissingAssetError && !hold.isLoaded));
+  // A retained Ready to earn total is for this hero only. Publishing wallet
+  // net worth still waits for the current account-market read.
+  const isHeroDisplayLoading =
+    !readyToEarn && (isHeroLoading || (canShowReadyToEarn && marketsPending));
   const { scope: currentGuideScope, isPending: isGuideScopePending } =
     useEarnDesktopGuideScope({
       accountId: activeAccount.account?.id,
@@ -703,6 +687,22 @@ export function EarnDesktopHome({
     [claimableRewards, onOpenRewards],
   );
 
+  const hasHoldError = Boolean(hold.failedSymbols?.length);
+  const assetError =
+    hasAssetError || hasHoldError || hasFailedReserves ? (
+      <EarnAccountMarketsError
+        testID="earn-assets-retry"
+        details={hold.failedSymbols?.join(', ')}
+        onRetry={async () => {
+          await Promise.all([
+            ...(hasAssetError ? [retryAssets()] : []),
+            ...(hasHoldError ? [hold.retry()] : []),
+            ...(hasFailedReserves ? [retryFailedReserves()] : []),
+          ]);
+        }}
+        isRetrying={isRetryingAssets || hold.isRetrying}
+      />
+    ) : null;
   // A phone-wide screen gets the phone's arrangement of the same data
   if (!media.gtMd) {
     const phoneHero = accountMarkets.hasError ? (
@@ -714,7 +714,7 @@ export function EarnDesktopHome({
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={isHeroLoading}
+        isLoading={isHeroDisplayLoading}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -764,13 +764,18 @@ export function EarnDesktopHome({
               </YStack>
             ) : null
           }
-          showsHoldings={phoneShowsHoldings}
+          assetsError={assetError}
+          showsHoldings={
+            phoneShowsHoldings &&
+            (!hasMissingAssetError || hold.rows.length > 0)
+          }
           isHoldLoading={!hasNoWallet && !hold.isLoaded}
           holdRows={hold.rows}
           markets={markets}
           isMarketsLoaded={isMarketsLoaded}
           hasListError={hasListError}
           retryList={retryList}
+          retryFailedReserves={retryFailedReserves}
           faqList={faqList}
           isFaqLoading={isFaqLoading}
           onOpenTokens={handleOpenTokensPage}
@@ -804,7 +809,7 @@ export function EarnDesktopHome({
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={isHeroLoading}
+        isLoading={isHeroDisplayLoading}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -889,6 +894,7 @@ export function EarnDesktopHome({
               />
             </YStack>
           ) : null}
+          {assetError}
           <EarnDesktopTiles
             holdRows={hold.rows}
             isLoading={!hasNoWallet && !hold.isLoaded}
@@ -916,9 +922,9 @@ export function EarnDesktopHome({
           />
           <YStack ref={earnPanelRef} display={tab === 'earn' ? 'flex' : 'none'}>
             <EarnDesktopEarnTab
+              catalogStates={tableStates}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}
-              isAssetsLoading={isAssetsLoading}
               deposits={portfolioDeposits}
               lendingOffers={lendingOffers}
               walletHoldings={wallet.holdings}
@@ -937,6 +943,7 @@ export function EarnDesktopHome({
                 isLoaded={isMarketsLoaded}
                 hasListError={hasListError}
                 retryList={retryList}
+                retryFailedReserves={retryFailedReserves}
                 isActive={tab === 'loans'}
                 walletNetworkGroups={wallet.networkGroups}
                 isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}
