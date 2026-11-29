@@ -13,6 +13,7 @@ import {
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
 import {
   EOnChainHistoryTransferType,
@@ -753,18 +754,36 @@ async function readDeliveredSwapAmount({
   )
     return undefined;
   const isOutputToken = (transfer: (typeof tx.receives)[number]) =>
-    transfer.type === EOnChainHistoryTransferType.Transfer &&
-    !response?.nfts?.[transfer.key] &&
-    (token.isNative
+    token.isNative
       ? transfer.token === ''
       : Boolean(token.contractAddress) &&
-        normalize(transfer.token) === normalize(token.contractAddress));
+        normalize(transfer.token) === normalize(token.contractAddress);
   const received = tx.receives.filter(
     (item) =>
-      isOutputToken(item) && normalize(item.to) === normalize(receiver.address),
+      isOutputToken(item) &&
+      item.type === EOnChainHistoryTransferType.Transfer &&
+      !response?.nfts?.[item.key] &&
+      !response?.nfts?.[item.token] &&
+      normalize(item.to) === normalize(receiver.address),
   );
   if (received.length !== 1 || tx.sends.some(isOutputToken)) return undefined;
-  const output = new BigNumber(received[0].amount);
+  const [leg] = received;
+  const receiptToken =
+    response?.tokens?.[leg.key] ?? response?.tokens?.[leg.token];
+  const multiplier = receiptToken?.info?.balanceMultiplier;
+  // History transfers carry raw amounts. Recover only when the receipt can
+  // be used unchanged for the amount shown and passed to the deposit flow.
+  if (
+    !tokenRebaseUtils.equalBalanceMultipliers(multiplier, '1') ||
+    !tokenRebaseUtils.equalBalanceMultipliers(token.balanceMultiplier, '1') ||
+    tokenRebaseUtils.needsBalanceMultiplierLookup({
+      networkId: token.networkId,
+      contractAddress: token.contractAddress,
+      balanceMultiplier: multiplier,
+    })
+  )
+    return undefined;
+  const output = new BigNumber(leg.amount);
   return output.isFinite() && output.gt(0) ? output.toFixed() : undefined;
 }
 

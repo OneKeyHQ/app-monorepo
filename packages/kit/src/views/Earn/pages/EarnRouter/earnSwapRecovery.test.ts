@@ -32,7 +32,7 @@ const mockSettle = jest.fn<Promise<void>, [string, string, string]>();
 const mockRecoverFunding = jest.fn<Promise<void>, [string]>();
 const mockRelease = jest.fn<Promise<void>, [string, string, string?]>();
 const mockFetchState = jest.fn<
-  Promise<{ state: ESwapTxHistoryStatus }>,
+  Promise<{ state: ESwapTxHistoryStatus; dealReceiveAmount?: string }>,
   [unknown]
 >();
 jest.mock('./earnFundingRegistry', () => ({
@@ -104,6 +104,66 @@ beforeEach(() => {
   mockRestoreHistory.mockResolvedValue(true);
   mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.PENDING });
 });
+
+it.each([
+  { multiplier: undefined, reported: undefined, expected: undefined },
+  { multiplier: '1', reported: undefined, expected: '1.25' },
+  { multiplier: '2', reported: '3.5', expected: '3.5' },
+])(
+  'uses verified proceeds for Solana tokens with multiplier $multiplier and provider amount $reported',
+  async ({ multiplier, reported, expected }) => {
+    const networkId = 'sol--101';
+    const wallet = { ...account, networkId, address: 'solWallet' };
+    const payToken = { ...fromToken, networkId, contractAddress: 'payMint' };
+    const receiveToken = { ...toToken, networkId, contractAddress: 'outMint' };
+    const snapshot: IEarnSwapRecovery = {
+      ...recovery,
+      sender: { ...recovery.sender, ...wallet, token: payToken },
+      receiver: { ...recovery.receiver, ...wallet, token: receiveToken },
+    };
+    mockRefresh.mockResolvedValue({ ...state, swapRecovery: snapshot });
+    mockGetHistory.mockResolvedValue(
+      buildRecoveredEarnSwapHistory(snapshot, 'swap-tx'),
+    );
+    mockFetchState.mockResolvedValue({
+      state: ESwapTxHistoryStatus.SUCCESS,
+      dealReceiveAmount: reported,
+    });
+    mockReceipt.mockResolvedValue({
+      data: {
+        networkId,
+        tx: 'swap-tx',
+        from: wallet.address,
+        status: EOnChainHistoryTxStatus.Success,
+        sends: [],
+        receives: [
+          {
+            key: 'output',
+            type: EOnChainHistoryTransferType.Transfer,
+            token: receiveToken.contractAddress,
+            to: wallet.address,
+            amount: '1.25',
+          },
+        ],
+      },
+      tokens: { output: { info: { balanceMultiplier: multiplier } } },
+      nfts: {},
+    });
+    await reconcileEarnSwapFunding({
+      scope: 'scope',
+      fromToken: payToken,
+      toToken: receiveToken,
+      account: wallet,
+    });
+    if (expected === undefined) {
+      expect(mockSettle).not.toHaveBeenCalled();
+    } else {
+      expect(mockSettle).toHaveBeenCalledWith('scope', 'swap-tx', expected);
+    }
+    expect(mockReceipt).toHaveBeenCalledTimes(reported ? 0 : 1);
+    expect(mockRelease).not.toHaveBeenCalled();
+  },
+);
 
 it('rechecks a persisted unknown swap before restoring its history', async () => {
   const unknown: IEarnFundingState = {
@@ -244,9 +304,16 @@ it('leaves a legacy submitted record unchanged when it has no recovery snapshot'
   expect(mockRestoreHistory).not.toHaveBeenCalled();
 });
 
-it.each([true, false])(
-  'recovers only uniquely attributable proceeds after a successful swap without an amount (matches=%s)',
-  async (matches) => {
+it.each([
+  'matched',
+  'other receiver',
+  'scaled receipt',
+  'invalid multiplier',
+  'same-token debit',
+  'NFT by token address',
+])(
+  'recovers only uniquely attributable proceeds after a successful swap without an amount (%s)',
+  async (scenario) => {
     mockGetHistory.mockResolvedValue(
       buildRecoveredEarnSwapHistory(recovery, 'swap-tx'),
     );
@@ -257,17 +324,39 @@ it.each([true, false])(
         tx: 'swap-tx',
         from: account.address,
         status: EOnChainHistoryTxStatus.Success,
-        sends: [],
+        sends:
+          scenario === 'same-token debit'
+            ? [
+                {
+                  token: toToken.contractAddress,
+                  type: EOnChainHistoryTransferType.Shielded,
+                },
+              ]
+            : [],
         receives: [
           {
+            key: 'receipt-key',
             type: EOnChainHistoryTransferType.Transfer,
             token: toToken.contractAddress,
-            to: matches ? account.address : '0xother',
+            to: scenario === 'other receiver' ? '0xother' : account.address,
             amount: '1.25',
           },
         ],
       },
-      nfts: {},
+      tokens: {
+        [toToken.contractAddress]: {
+          info: {
+            balanceMultiplier: new Map([
+              ['scaled receipt', '2'],
+              ['invalid multiplier', '0'],
+            ]).get(scenario),
+          },
+        },
+      },
+      nfts:
+        scenario === 'NFT by token address'
+          ? { [toToken.contractAddress]: {} }
+          : {},
     });
     const onUnquantified = jest.fn<void, [() => Promise<void>]>();
     await reconcileEarnSwapFunding({
@@ -284,7 +373,7 @@ it.each([true, false])(
       }),
     );
     expect(mockRelease).not.toHaveBeenCalled();
-    if (matches) {
+    if (scenario === 'matched') {
       expect(mockSettle).toHaveBeenCalledWith('scope', 'swap-tx', '1.25');
       expect(onUnquantified).not.toHaveBeenCalled();
     } else {
