@@ -29,7 +29,7 @@ export function useDesktopBorrowMarkets({
   isActive: boolean;
   enabled: boolean;
 }) {
-  const isEnabled = Boolean(enabled && platformEnv.isDesktop);
+  const isEnabled = Boolean(enabled && !platformEnv.isNative);
   const isFocused = useRouteIsFocusedWhenEnabled({ enabled: isEnabled });
   const snapshot = useSyncExternalStore(
     store.subscribe,

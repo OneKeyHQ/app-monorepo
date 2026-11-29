@@ -1,8 +1,9 @@
-import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
-
-import { getLoanPayPath } from './loanRouter.utils';
 
 import type {
   ILoanPayPath,
@@ -21,29 +22,24 @@ export function getLoanPayPathForToken({
   payToken?: IEarnRouterPayToken;
   wrappedFundingToken?: ILoanRouterToken;
 }): ILoanPayPath {
-  const path = getLoanPayPath({
-    payToken: payToken && {
+  if (!payToken) return 'direct';
+  if (payToken.networkId !== route.collateral.networkId) return 'bridge';
+  const { address } = route.collateral;
+  if (payToken.token.isNative) return address ? 'swap' : 'direct';
+  const targetAddress = wrappedFundingToken?.address ?? address;
+  if (!payToken.token.address || !targetAddress) return 'swap';
+  return equalTokenNoCaseSensitive({
+    token1: {
       networkId: payToken.networkId,
-      symbol: payToken.token.symbol,
+      contractAddress: payToken.token.address,
     },
-    collateral: route.collateral,
-  });
-  if (
-    path === 'direct' &&
-    !route.collateral.address &&
-    shouldUseAaveNativeGateway({
-      networkId: route.market.networkId,
-      providerName: route.market.provider,
-      reserveAddress: route.collateral.reserveAddress,
-    }) &&
-    payToken &&
-    payToken.networkId === route.market.networkId &&
-    !payToken.token.isNative &&
-    !wrappedFundingToken
-  ) {
-    return 'swap';
-  }
-  return path;
+    token2: {
+      networkId: route.collateral.networkId,
+      contractAddress: targetAddress,
+    },
+  })
+    ? 'direct'
+    : 'swap';
 }
 
 export function isValidLoanWrappedFundingToken({

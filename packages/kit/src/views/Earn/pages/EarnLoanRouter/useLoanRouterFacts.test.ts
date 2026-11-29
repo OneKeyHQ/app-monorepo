@@ -1,4 +1,12 @@
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import {
+  getLoanLtvBar,
+  getLoanRouteMetrics,
+  isLoanPlanStopped,
+} from './loanRouter.utils';
+import {
+  canSupplyForLoan,
   createLoanReads,
   getLoanNetworkAccountId,
   readLoanRoutePosition,
@@ -7,6 +15,7 @@ import {
 
 import type { ILoanRoute } from './loanRouter.utils';
 
+const mockDetails = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetReserves = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetAddress = jest.fn<Promise<string>, [unknown]>();
 const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
@@ -20,11 +29,18 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getBorrowReserves: (params: unknown) => mockGetReserves(params),
       getBorrowHealthFactor: jest.fn(async () => undefined),
       getBorrowEModeStatus: jest.fn(async () => undefined),
-      getBorrowReserveDetails: jest.fn(async () => undefined),
+      getBorrowReserveDetails: (params: unknown) => mockDetails(params),
       getEarnAccount: (params: unknown) => mockGetEarnAccount(params),
     },
   },
 }));
+
+beforeEach(() => {
+  mockDetails.mockReset().mockResolvedValue(undefined);
+  mockGetReserves.mockReset();
+  mockGetEarnAccount.mockReset();
+  mockGetAddress.mockReset();
+});
 
 const route: ILoanRoute = {
   key: 'market',
@@ -238,3 +254,183 @@ it('reads the exact WETH wallet balance separately from the native ETH balance',
     expect.objectContaining({ accountId: 'account', networkId: 'evm--1' }),
   );
 });
+
+function prepareLoanOwner() {
+  mockGetEarnAccount.mockResolvedValueOnce({
+    accountId: 'account',
+    accountAddress: '0xowner',
+  });
+  mockGetAddress.mockResolvedValueOnce('0xOWNER');
+  mockGetReserves.mockResolvedValueOnce({
+    supply: { assets: [] },
+    borrow: {
+      assets: [
+        {
+          reserveAddress: 'usdc',
+          token: { symbol: 'USDC' },
+          available: { fiatValue: '0' },
+        },
+      ],
+    },
+  });
+}
+
+it.each([
+  {
+    eligible: true,
+    max: '93%',
+    threshold: '95%',
+    expectedMax: 0.93,
+    expectedThreshold: 0.95,
+  },
+  {
+    eligible: false,
+    max: '0%',
+    threshold: '0%',
+    expectedMax: 0,
+    expectedThreshold: 0,
+  },
+])(
+  'uses the account risk parameters when collateral eligibility is $eligible',
+  async ({ eligible, max, threshold, expectedMax, expectedThreshold }) => {
+    prepareLoanOwner();
+    mockDetails
+      .mockResolvedValueOnce({
+        oraclePrice: '100',
+        supply: {
+          canBeCollateral: eligible,
+          maxLtv: { text: { text: max } },
+          liquidationLtv: { text: { text: threshold } },
+        },
+      })
+      .mockResolvedValueOnce({ oraclePrice: '1' });
+    const facts = await readRouteFacts({
+      route,
+      account: { accountId: 'account' },
+      reads: createLoanReads(),
+    });
+    for (const reserveAddress of ['wbtc', 'usdc']) {
+      expect(mockDetails).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'account',
+          expectedAccountAddress: '0xowner',
+          reserveAddress,
+        }),
+      );
+    }
+    expect(facts).toMatchObject({
+      maxLtv: expectedMax,
+      liquidationLtv: expectedThreshold,
+    });
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '1',
+      borrowAmount: '50',
+    });
+    expect(metrics.maxBorrow).toBe(expectedMax * 100);
+    expect(metrics.healthFactor).toBeCloseTo(expectedThreshold * 2);
+    expect(metrics.block?.kind).toBe(eligible ? undefined : 'maxLtv');
+    const bar = getLoanLtvBar({
+      route,
+      facts,
+      newCollateralValue: 100,
+      loanValue: 50,
+      previewLtv: 0.5,
+    });
+    expect(bar.liquidation).toBe(eligible ? expectedThreshold : undefined);
+  },
+);
+
+it.each(['wbtc', 'usdc'])(
+  'blocks a combined plan when %s details fail but permits a standalone supply',
+  async (failedReserve) => {
+    prepareLoanOwner();
+    const collateral = {
+      oraclePrice: '100',
+      supply: {
+        canBeCollateral: true,
+        maxLtv: { text: { text: '75%' } },
+        liquidationLtv: { text: { text: '80%' } },
+      },
+    };
+    if (failedReserve === 'wbtc') {
+      mockDetails
+        .mockRejectedValueOnce(new Error('503'))
+        .mockResolvedValueOnce({ oraclePrice: '1' });
+    } else {
+      mockDetails
+        .mockResolvedValueOnce(collateral)
+        .mockRejectedValueOnce(new Error('503'));
+    }
+    const facts = await readRouteFacts({
+      route,
+      account: { accountId: 'account' },
+      reads: createLoanReads(),
+    });
+    expect(facts?.accountAddress).toBe('0xowner');
+    const input = { route, facts, collateralAmount: '1' };
+    const { block } = getLoanRouteMetrics({ ...input, borrowAmount: '80' });
+    expect(block?.kind).toBe('dataUnavailable');
+    expect(isLoanPlanStopped(block, false)).toBe(true);
+    expect(
+      getLoanRouteMetrics({ ...input, borrowAmount: '' }).block,
+    ).toBeUndefined();
+  },
+);
+
+it.each([
+  ['aave', 'evm--1', '0xowner', '2,300.98', '75.00%', '80.00%'],
+  ['kamino', 'sol--101', 'AbC', '145.23', '70.00%', '75.00%'],
+])(
+  'accepts a funded combined plan under the current %s reserve limits',
+  async (provider, networkId, owner, price, max, threshold) => {
+    const userRoute = {
+      ...route,
+      market: { ...route.market, provider, networkId },
+    };
+    mockGetReserves.mockResolvedValueOnce({
+      borrow: {
+        assets: [{ reserveAddress: 'usdc', token: { symbol: 'USDC' } }],
+      },
+    });
+    const position = await readLoanRoutePosition({
+      route: userRoute,
+      networkAccountId: 'account',
+      expectedAccountAddress: owner,
+    });
+    expect(position?.canBorrowHere).toBe(true);
+    if (!position)
+      throw new OneKeyLocalError('Expected a resolved account position');
+    mockDetails
+      .mockResolvedValueOnce({
+        oraclePrice: price,
+        supply: {
+          canBeCollateral: true,
+          maxLtv: { text: { text: max } },
+          liquidationLtv: { text: { text: threshold } },
+        },
+      })
+      .mockResolvedValueOnce({ oraclePrice: '1', liquidity: '2.45M' });
+    await expect(
+      canSupplyForLoan({
+        route: userRoute,
+        accountId: 'account',
+        expectedAccountAddress: owner,
+        position,
+        collateralAmount: '1',
+        borrowAmount: '70',
+      }),
+    ).resolves.toBe(true);
+    for (const reserveAddress of ['wbtc', 'usdc']) {
+      expect(mockDetails).toHaveBeenCalledWith({
+        accountId: 'account',
+        expectedAccountAddress: owner,
+        marketAddress: 'market',
+        networkId,
+        provider,
+        reserveAddress,
+      });
+    }
+  },
+);

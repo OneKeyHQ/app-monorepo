@@ -290,15 +290,18 @@ export function createBorrowCollateralRepayTask<TIntent>({
       if (step.id === 'setupBuilder')
         return {
           kind: 'external',
-          prepare: async ({ context: current }) => current,
-          execute: async ({ context: current, signal, stepId, attemptId }) => {
+          prepare: async ({ context: current, signal, stepId, attemptId }) => {
             const setup = await owner.buildSetup(identity.intent, signal);
-            writeFact(stepId, attemptId, {
-              type: 'built',
-              orderId: setup.orderId,
-            });
-            return { type: 'completed', context: { ...current, setup } };
+            if (!signal.aborted) {
+              writeFact(stepId, attemptId, {
+                type: 'built',
+                orderId: setup.orderId,
+              });
+            }
+            return { ...current, setup };
           },
+          execute: ({ context: current }) =>
+            Promise.resolve({ type: 'completed', context: current }),
         };
       if (step.id === 'setup' || step.id === 'repay')
         return {

@@ -220,6 +220,39 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     toastErrorSpy.mockClear();
   });
 
+  it('rebuilds a LUT after an unsigned build failure', async () => {
+    const build = backgroundMock.serviceStaking.borrowBuildSetupLutTransaction;
+    build
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ tx: '{}', orderId: 'setup-order' });
+    signatureConfirmMock.navigationToTxConfirm.mockImplementation(
+      async ({ onCancel }: ITestBorrowConfirm) => onCancel(),
+    );
+    const { result } = renderHook(() =>
+      useUniversalBorrowRepayWithCollateral({
+        networkId: 'sol--101',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    const request = {
+      amount: '1',
+      provider: 'kamino',
+      marketAddress: 'market-address',
+      reserveAddress: 'reserve-address',
+      collateralReserveAddress: 'collateral-reserve-address',
+      needsSetupLut: true,
+    };
+    await act(async () => {
+      await result.current(request);
+    });
+    expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current(request);
+    });
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['setup', 'repay'] as const)(
     'allows a new %s confirmation after a verified pre-broadcast failure',
     async (step) => {

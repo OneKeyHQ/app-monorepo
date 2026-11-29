@@ -6,7 +6,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { toPickedPayToken } from './earnRouter.utils';
+import { resolvePayMode, toPickedPayToken } from './earnRouter.utils';
 import {
   refreshPickedPayToken,
   rememberPickedPayToken,
@@ -472,4 +472,73 @@ it('refreshes an accountless bridge pick when the market account also owns the s
     }),
   );
   expect(result.current.tokens).toContainEqual({ ...item, amount: '30' });
+});
+
+it('binds held and remembered same-symbol payments to the active offer contract', () => {
+  mockExternalOwner = true;
+  mockOwnerToken = 'same-symbol-test-owner';
+  const otherContract = '0x0000000000000000000000000000000000000001';
+  const cachedContract = '0x0000000000000000000000000000000000000002';
+  const held = (address: string) => ({
+    $key: address,
+    address,
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+    isNative: false,
+  });
+  const balance = {
+    balance: '10',
+    balanceParsed: '10',
+    fiatValue: '10',
+    price: 1,
+    currency: 'usd',
+  };
+  mockWalletGroups = [
+    {
+      accountId: mockOwnerAccountId,
+      networkId,
+      tokens: [held(otherContract), held(contractAddress)],
+      map: { [otherContract]: balance, [contractAddress]: balance },
+    },
+  ];
+  const { result, rerender } = renderHook(
+    ({ target }: { target: string }) =>
+      usePayTokens({
+        accountId: mockOwnerAccountId,
+        networkId,
+        depositSymbol: 'USDC',
+        depositToken: { address: target },
+      }),
+    { initialProps: { target: contractAddress.toUpperCase() } },
+  );
+  const cached = toPickedPayToken({
+    token: { ...token('0'), contractAddress: cachedContract },
+    tokens: [],
+    depositToken: { address: cachedContract },
+    depositSymbol: 'USDC',
+    depositNetworkId: networkId,
+  });
+  act(() => {
+    rememberPickedPayToken(networkId, cached, undefined, result.current.owner);
+  });
+  const modes = () =>
+    Object.fromEntries(
+      result.current.tokens.map((item) => [
+        item.token.address,
+        resolvePayMode({ payToken: item, takesOtherTokens: false }),
+      ]),
+    );
+  expect(modes()).toEqual({
+    [contractAddress]: 'direct',
+    [otherContract]: 'swapThenDeposit',
+    [cachedContract]: 'swapThenDeposit',
+  });
+  expect(result.current.defaultToken?.token.address).toBe(contractAddress);
+  rerender({ target: cachedContract });
+  expect(modes()).toEqual({
+    [contractAddress]: 'swapThenDeposit',
+    [otherContract]: 'swapThenDeposit',
+    [cachedContract]: 'direct',
+  });
 });

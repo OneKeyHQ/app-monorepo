@@ -115,6 +115,10 @@ import {
   keepPendleMarketRows,
 } from './earnRouter.utils';
 import {
+  type IPickedPayOwner,
+  showUnquantifiedSwap,
+} from './EarnRouterPayWith';
+import {
   EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
@@ -134,7 +138,6 @@ import type {
   IEarnRouterPayToken,
   IEarnRouterSwapState,
 } from './earnRouter.utils';
-import type { IPickedPayOwner } from './EarnRouterPayWith';
 import type {
   IEarnSwapAccount,
   IEarnSwapPrepared,
@@ -1587,6 +1590,8 @@ export function EarnRouterSwapDepositForm({
         toToken,
         account,
         toAccount,
+        onUnquantified: (finish) =>
+          showUnquantifiedSwap(intl, isCurrent, finish),
       });
     } catch {
       if (isCurrent())

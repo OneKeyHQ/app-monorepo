@@ -63,6 +63,7 @@ const walletToken = (
   extra: Partial<IAccountToken> = {},
 ): IAccountToken => ({
   $key: key,
+  networkId: 'evm--1',
   symbol,
   name: symbol,
   address: key,
@@ -132,9 +133,15 @@ describe('getEarnOfferTipText', () => {
 describe('listPayTokens', () => {
   it('puts the deposit token first, then the most valuable', () => {
     expect(
-      listPayTokens({ group: ethereumWallet, depositSymbol: 'USDe' }).map(
-        (item) => [item.token.symbol, item.fiatValueUsd, item.isDepositToken],
-      ),
+      listPayTokens({
+        group: ethereumWallet,
+        depositToken: { address: USDE },
+        depositSymbol: 'USDe',
+      }).map((item) => [
+        item.token.symbol,
+        item.fiatValueUsd,
+        item.isDepositToken,
+      ]),
     ).toEqual([
       ['USDe', '2.2728', true],
       ['USDC', '4.02', false],
@@ -144,9 +151,10 @@ describe('listPayTokens', () => {
     ]);
   });
 
-  it('matches the deposit token by symbol in any case', () => {
+  it('matches the deposit token by contract when the display symbol differs in case', () => {
     const tokens = listPayTokens({
       group: ethereumWallet,
+      depositToken: { address: USDT },
       depositSymbol: 'usdt',
     });
     expect(
@@ -159,13 +167,15 @@ describe('listPayTokens', () => {
 
   it('carries the balance, its value and the price of a unit', () => {
     expect(
-      listPayTokens({ group: ethereumWallet, depositSymbol: 'USDC' }).find(
-        (item) => item.key === 'eth',
-      ),
+      listPayTokens({
+        group: ethereumWallet,
+        depositToken: { address: USDC },
+        depositSymbol: 'USDC',
+      }).find((item) => item.key === 'eth'),
     ).toEqual({
       key: 'eth',
       token: eth,
-      networkId: '',
+      networkId: 'evm--1',
       amount: '0.000723',
       fiatValueUsd: '1.76',
       priceUsd: '2434.3',
@@ -188,6 +198,7 @@ describe('listPayTokens', () => {
           dai: walletFiat('0.5', '0.5', { currency: undefined }),
         },
       },
+      depositToken: { address: USDE },
       depositSymbol: 'USDe',
     });
     expect(
@@ -223,6 +234,7 @@ describe('listPayTokens', () => {
           dai: walletFiat('0', '0'),
         },
       },
+      depositToken: { address: USDC },
       depositSymbol: 'USDC',
     });
     expect(tokens.map((item) => item.key)).toEqual(['usdc']);
@@ -244,6 +256,7 @@ describe('listPayTokens', () => {
           apple: walletFiat('4', '1132.5', { price: 226.5 }),
         },
       },
+      depositToken: { address: USDC },
       depositSymbol: 'USDC',
     });
     expect(
@@ -282,26 +295,37 @@ describe('listPayTokens', () => {
     };
     const payableSymbols = new Set(['usdc', 'usde', 'usds', 'usdt']);
     expect(
-      listPayTokens({ group, depositSymbol: 'USDC', payableSymbols }).map(
-        (item) => item.token.symbol,
-      ),
+      listPayTokens({
+        group,
+        depositToken: { address: USDC },
+        depositSymbol: 'USDC',
+        payableSymbols,
+      }).map((item) => item.token.symbol),
     ).toEqual(['USDC', 'USDe', 'USDS', 'ETH', 'USDT']);
     // What decides is the list, not the kind of token
     expect(
       listPayTokens({
         group,
+        depositToken: { address: USDC },
         depositSymbol: 'USDC',
         payableSymbols: new Set([...payableSymbols, 'susde']),
       }).map((item) => item.token.symbol),
     ).toContain('sUSDe');
     // Without the list, every token with a balance stays
-    expect(listPayTokens({ group, depositSymbol: 'USDC' })).toHaveLength(13);
+    expect(
+      listPayTokens({
+        group,
+        depositToken: { address: USDC },
+        depositSymbol: 'USDC',
+      }),
+    ).toHaveLength(13);
   });
 
   it('keeps the deposit token even when Earn does not list it', () => {
     expect(
       listPayTokens({
         group: ethereumWallet,
+        depositToken: { address: USDC },
         depositSymbol: 'USDC',
         payableSymbols: new Set(),
       }).map((item) => item.token.symbol),
@@ -309,9 +333,13 @@ describe('listPayTokens', () => {
   });
 
   it("is empty without the network's tokens", () => {
-    expect(listPayTokens({ group: undefined, depositSymbol: 'USDC' })).toEqual(
-      [],
-    );
+    expect(
+      listPayTokens({
+        group: undefined,
+        depositToken: { address: USDC },
+        depositSymbol: 'USDC',
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -320,6 +348,7 @@ describe('pickDefaultPayToken', () => {
     // USDT is the least valuable of the wallet's tokens
     const tokens = listPayTokens({
       group: ethereumWallet,
+      depositToken: { address: USDT },
       depositSymbol: 'USDT',
     });
     expect(pickDefaultPayToken(tokens)?.token.symbol).toBe('USDT');
@@ -342,7 +371,11 @@ describe('pickDefaultPayToken', () => {
 describe('picks in Pay with picker', () => {
   const WBTC = '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599';
   const CRV = '0xD533a949740bb3306d119CC777fa900bA034cd52';
-  const held = listPayTokens({ group: ethereumWallet, depositSymbol: 'USDC' });
+  const held = listPayTokens({
+    group: ethereumWallet,
+    depositToken: { address: USDC },
+    depositSymbol: 'USDC',
+  });
   const heldUsdt = held.find((item) => item.token.symbol === 'USDT');
   const swapToken = (
     symbol: string,
@@ -514,7 +547,7 @@ describe('picks in Pay with picker', () => {
       expect(picked.priceUsd).toBe('0');
     });
 
-    it('knows the deposit token by its address, or by its symbol without one', () => {
+    it('requires a matching contract to recognize a picked deposit token', () => {
       const usdc = swapToken('USDC', USDC);
       expect(
         toPickedPayToken({
@@ -536,7 +569,7 @@ describe('picks in Pay with picker', () => {
       expect(
         toPickedPayToken({ token: usdc, tokens: [], depositSymbol: 'usdc' })
           .isDepositToken,
-      ).toBe(true);
+      ).toBe(false);
     });
   });
 
@@ -1504,6 +1537,7 @@ describe('Pay with across networks (11-05)', () => {
       groups: [arbitrum, ethereum],
       depositSymbol: 'USDC',
       depositNetworkId: 'evm--1',
+      depositToken: { address: USDC },
     });
     expect(
       tokens
@@ -1523,6 +1557,7 @@ describe('Pay with across networks (11-05)', () => {
 
   it('starts on the largest holding of the token on any network', () => {
     const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: USDC },
       groups: [arbitrum, ethereum],
       depositSymbol: 'USDC',
       depositNetworkId: 'evm--1',
@@ -1536,6 +1571,7 @@ describe('Pay with across networks (11-05)', () => {
 
   it('starts on the largest holding of anything without the token', () => {
     const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: USDC },
       groups: [arbitrum, ethereum],
       depositSymbol: 'WBTC',
       depositNetworkId: 'evm--1',
@@ -1549,6 +1585,7 @@ describe('Pay with across networks (11-05)', () => {
 
   it('bridges a token on another network, the deposit token too', () => {
     const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: USDC },
       groups: [arbitrum, ethereum],
       depositSymbol: 'USDC',
       depositNetworkId: 'evm--1',

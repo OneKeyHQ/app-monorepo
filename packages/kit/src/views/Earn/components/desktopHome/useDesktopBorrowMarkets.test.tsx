@@ -122,9 +122,9 @@ it('shares a request, respects focus and visibility, and allows explicit retry w
   }
 });
 
-it('does not activate or manually fetch on non-desktop platforms', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = false;
+it('does not activate or manually fetch on native platforms', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
   mockFetch.mockClear();
   try {
     const view = renderHook(() =>
@@ -135,6 +135,6 @@ it('does not activate or manually fetch on non-desktop platforms', async () => {
     expect(mockFetch).not.toHaveBeenCalled();
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
   }
 });

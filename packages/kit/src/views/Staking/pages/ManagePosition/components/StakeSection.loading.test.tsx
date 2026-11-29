@@ -1321,6 +1321,44 @@ it('keeps an external stake form mounted but disables it while its owner is reva
   expect(mockStakeRender.mock.lastCall?.[0].isDisabled).toBe(false);
 });
 
+it.each([0, -1])(
+  'keeps a selected swap away from the direct form at target precision %s',
+  async (decimals) => {
+    platformEnv.isDesktop = true;
+    mockPayToken = {
+      key: 'other',
+      token: { ...weth, address: '0xother', $key: 'other' },
+      networkId: 'evm--1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockGetEarnAssetsList.mockResolvedValue({
+      assets: [item(eth), item(weth)],
+    });
+    const retry = jest.fn();
+    render(
+      <StakeSection
+        accountId="wallet-a"
+        networkId="evm--1"
+        tokenInfo={{ ...tokenInfo, token: { ...tokenInfo.token, decimals } }}
+        protocolInfo={nativeProtocol}
+        payWith={{}}
+        onRefreshTokenInfo={retry}
+      />,
+    );
+    if (decimals === 0) {
+      await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+    } else {
+      fireEvent.click(await screen.findByTestId('stake-assets-retry'));
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(mockSwapRender).not.toHaveBeenCalled();
+    }
+    expect(mockBorrowSupply).not.toHaveBeenCalled();
+  },
+);
+
 it('disables the external swap form while its form owner is revalidated', async () => {
   platformEnv.isDesktop = true;
   mockPayExternal = true;

@@ -2765,6 +2765,15 @@ export function UniversalStake({
 
   const onApproveRef = useRef<(() => Promise<void>) | undefined>(undefined);
 
+  const resetAmount = useCallback(() => {
+    setAmountValue('');
+    updateAmountValidation({ message: '', alerts: [] });
+    // Reset stakefish permit signature and message
+    stakefishPermitSignatureRef.current = undefined;
+    stakefishPermitMessageRef.current = undefined;
+    stakefishPermitAddressRef.current = undefined;
+  }, [setAmountValue, updateAmountValidation]);
+
   const submitStake = useCallback(
     async (
       freshFee?: IEarnEstimateFeeResp,
@@ -2957,14 +2966,6 @@ export function UniversalStake({
           ? { validatorPubkey: selectedValidator }
           : undefined;
 
-      const resetAmount = () => {
-        setAmountValue('');
-        updateAmountValidation({ message: '', alerts: [] });
-        // Reset stakefish permit signature and message
-        stakefishPermitSignatureRef.current = undefined;
-        stakefishPermitMessageRef.current = undefined;
-        stakefishPermitAddressRef.current = undefined;
-      };
       const confirmationFee =
         usePermit2Approve && new BigNumber(amountValue).gt(allowance)
           ? freshFee
@@ -3168,7 +3169,12 @@ export function UniversalStake({
             return;
           }
           if (!isCurrent()) return;
-          if (!taskSettled && !isWrapStake && !preserveSubmittedAmount) {
+          if (
+            !taskSettled &&
+            !isWrapStake &&
+            !workflowHandoff &&
+            !preserveSubmittedAmount
+          ) {
             resetAmount();
             // Auto-refresh quote countdown after swap completes
             onQuoteReset?.();
@@ -3287,7 +3293,7 @@ export function UniversalStake({
       canSendDepositTask,
       prepareDepositTask,
       preserveSubmittedAmount,
-      setAmountValue,
+      resetAmount,
       updateAmountValidation,
     ],
   );
@@ -4214,6 +4220,9 @@ export function UniversalStake({
             const unsubscribe = workflow.subscribe(() => {
               const task = workflow.getTask();
               const step = task.steps[task.currentStepIndex];
+              const handedOff =
+                task.steps.at(-1)?.kind === 'deposit' &&
+                task.steps.at(-1)?.status.type === 'handedOff';
               const terminal =
                 step?.status.type === 'cancelled' ||
                 (step?.status.type === 'failed' &&
@@ -4221,8 +4230,7 @@ export function UniversalStake({
                     step.kind === 'wait' ||
                     step.kind === 'external' ||
                     step.status.stage === 'beforeSend')) ||
-                (task.steps.at(-1)?.kind === 'deposit' &&
-                  task.steps.at(-1)?.status.type === 'handedOff');
+                handedOff;
               if (
                 terminal &&
                 permitStakeWorkflowRegistry.release(
@@ -4230,8 +4238,13 @@ export function UniversalStake({
                   approveTarget.accountId,
                   reservation,
                 )
-              )
+              ) {
                 unsubscribe();
+                if (handedOff && isCurrent() && !preserveSubmittedAmount) {
+                  resetAmount();
+                  onQuoteReset?.();
+                }
+              }
             });
             permitWorkflowRef.current = {
               scope: approvalScopeKey,
@@ -4364,6 +4377,9 @@ export function UniversalStake({
         permitAttemptRef.current = undefined;
     }
   }, [
+    resetAmount,
+    preserveSubmittedAmount,
+    onQuoteReset,
     approvalScopeGuard,
     approvalScopeKey,
     recordingOwnerGuard,

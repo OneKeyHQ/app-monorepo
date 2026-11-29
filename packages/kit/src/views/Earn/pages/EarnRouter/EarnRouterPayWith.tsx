@@ -2,9 +2,11 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import { Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
@@ -14,6 +16,7 @@ import {
   listEarnNetworkIds,
   listPayTokens,
   listPayTokensAcrossNetworks,
+  matchesEarnDepositToken,
   mergePickedPayTokens,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
@@ -21,6 +24,7 @@ import {
 } from './earnRouter.utils';
 
 import type { IEarnRouterPayToken } from './earnRouter.utils';
+import type { IntlShape } from 'react-intl';
 
 // Tokens picked in Pay with's picker that the wallet's list lacks (none
 // held, or one Pay with's own list leaves out), by network: a form drawn
@@ -188,12 +192,14 @@ export function usePayTokens({
   accountId,
   networkId,
   depositSymbol,
+  depositToken,
   enabled = true,
   acrossNetworks = false,
 }: {
   accountId: string;
   networkId: string;
   depositSymbol: string;
+  depositToken?: { address?: string; isNative?: boolean };
   enabled?: boolean;
   acrossNetworks?: boolean;
 }) {
@@ -275,16 +281,19 @@ export function usePayTokens({
           depositSymbol,
           depositNetworkId: networkId,
           payableSymbols: payable,
+          depositToken,
         })
       : listPayTokens({
           group,
           depositSymbol,
           depositNetworkId: networkId,
           payableSymbols: payable,
+          depositToken,
         });
   }, [
     acrossNetworks,
     depositSymbol,
+    depositToken,
     group,
     networkId,
     ownerMatchesForm,
@@ -296,8 +305,22 @@ export function usePayTokens({
     acrossNetworks ? undefined : networkId,
   );
   const tokens = useMemo(
-    () => mergePickedPayTokens(heldTokens, picked),
-    [heldTokens, picked],
+    () =>
+      mergePickedPayTokens(
+        heldTokens,
+        picked.map((item) => {
+          const isDepositToken = matchesEarnDepositToken(
+            item.token,
+            item.networkId,
+            depositToken,
+            networkId,
+          );
+          return item.isDepositToken === isDepositToken
+            ? item
+            : { ...item, isDepositToken };
+        }),
+      ),
+    [heldTokens, picked, depositToken, networkId],
   );
   const defaultToken = useMemo(
     () =>
@@ -401,3 +424,28 @@ export function usePayTokens({
 
 // Pay with's token chip, which opens the picker
 export const PAY_WITH_TRIGGER_TEST_ID = 'earn-pay-with-trigger';
+
+// The swap has settled, but its proceeds cannot be attributed safely. The
+// user may finish tracking it and enter a separate deposit from their wallet.
+export function showUnquantifiedSwap(
+  intl: IntlShape,
+  isCurrent: () => boolean,
+  finish: () => Promise<void>,
+) {
+  if (!isCurrent()) return;
+  Dialog.show({
+    title: intl.formatMessage({
+      id: ETranslations.swap_page_toast_swap_successful,
+    }),
+    description: [
+      intl.formatMessage({
+        id: ETranslations.buy_order_amount_received__title,
+      }),
+      intl.formatMessage({ id: ETranslations.global_unknown }),
+    ].join(' · '),
+    onConfirmText: intl.formatMessage({ id: ETranslations.global_done }),
+    onConfirm: async () => {
+      if (isCurrent()) await finish();
+    },
+  });
+}

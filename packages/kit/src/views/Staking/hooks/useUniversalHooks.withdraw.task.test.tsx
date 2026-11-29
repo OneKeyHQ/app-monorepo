@@ -100,10 +100,12 @@ const mockGetEarnOrderDetail = jest.fn<
     orderId: string;
     networkId: string;
     txId?: string;
+    action?: string;
     status: 'created' | 'pending' | 'success' | 'failed';
   }>,
   [unknown]
 >();
+const mockReconcileEthena = jest.fn<Promise<boolean>, [unknown]>();
 const mockUpdateOrderStatus = jest.fn<Promise<boolean>, [unknown]>();
 const mockRiskAccepted = jest.fn<Promise<boolean>, [unknown]>();
 const mockToastSuccess = jest.fn<void, [unknown]>();
@@ -173,6 +175,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       ) =>
         options ? mockAddEarnOrder(params, options) : mockAddEarnOrder(params),
       getEarnOrderDetail: (params: unknown) => mockGetEarnOrderDetail(params),
+      reconcileEthenaUnstakeOrder: (params: unknown) =>
+        mockReconcileEthena(params),
       updateOrderStatusByTxId: (params: unknown) =>
         mockUpdateOrderStatus(params),
       estimateFee: (params: unknown) => mockEstimateFee(params),
@@ -2176,6 +2180,51 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     );
     expect(completed).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconciles an accepted unstake after its first report did not reach the server without another signature', async () => {
+    mockAddEarnOrder.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+      localStatus: 'saved',
+      remoteStatus: 'failed',
+    });
+    mockGetEarnOrderDetail.mockResolvedValue({
+      orderId: 'order-1',
+      networkId: account.networkId,
+      status: 'created',
+      action: 'unstake',
+    });
+    mockReconcileEthena.mockResolvedValueOnce(true);
+    mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
+      await onSuccess?.(submittedData());
+    });
+    mockNavigate.mockImplementationOnce(async ({ onBeforeSend, onSuccess }) => {
+      await onBeforeSend?.();
+      const data = submittedData();
+      data[0].signedTx.txid = 'unstake-tx';
+      data[0].decodedTx.txid = 'unstake-tx';
+      await onSuccess?.(data);
+    });
+    const completed = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    const ethena = {
+      ...params,
+      provider: 'pendle',
+      useEthenaCooldown: true,
+      onEthenaCooldownUnstakeCompleted: completed,
+    };
+
+    await expect(result.current(ethena)).rejects.toThrow();
+    await result.current({ ...ethena, resumeEthenaCooldownUnstake: true });
+    expect(mockReconcileEthena).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: 'order-1',
+        txId: 'unstake-tx',
+        status: EDecodedTxStatus.Confirmed,
+      }),
+    );
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledTimes(2);
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(2);
   });
 
   it.each([undefined, 'different-tx'])(

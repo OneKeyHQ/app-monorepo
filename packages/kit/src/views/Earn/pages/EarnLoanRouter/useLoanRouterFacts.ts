@@ -29,7 +29,11 @@ import {
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { parseFormattedLiquidityValue } from '../../utils/availableAssetsUtils';
 
-import { isSameReserve, parseLoanFigure } from './loanRouter.utils';
+import {
+  getLoanRouteMetrics,
+  isSameReserve,
+  parseLoanFigure,
+} from './loanRouter.utils';
 
 import type { ILoanRoute, ILoanRouteFacts } from './loanRouter.utils';
 
@@ -166,11 +170,19 @@ export function createLoanReads() {
       once(`account|${networkId}`, () =>
         getLoanNetworkAccount({ account, networkId }),
       ),
-    reserveDetails: (params: IMarketParams & { reserveAddress: string }) =>
-      once(`reserve|${marketKey(params)}|${params.reserveAddress}`, () =>
-        backgroundApiProxy.serviceStaking
-          .getBorrowReserveDetails(params)
-          .catch(() => undefined),
+    reserveDetails: (
+      params: IMarketParams & {
+        reserveAddress: string;
+        accountId?: string;
+        expectedAccountAddress?: string;
+      },
+    ) =>
+      once(
+        `reserve|${marketKey(params)}|${params.reserveAddress}|${params.accountId ?? ''}|${params.expectedAccountAddress ?? ''}`,
+        () =>
+          backgroundApiProxy.serviceStaking
+            .getBorrowReserveDetails(params)
+            .catch(() => undefined),
       ),
     position: (params: IPositionParams) =>
       once(
@@ -339,6 +351,94 @@ export async function readLoanRoutePosition({
   };
 }
 
+function readRiskFraction(text?: string) {
+  const value = parseLoanFigure(text);
+  return value !== undefined && value >= 0 && value <= 100
+    ? value / 100
+    : undefined;
+}
+
+async function readLoanRisk({
+  route,
+  reads,
+  accountId,
+  expectedAccountAddress,
+}: {
+  route: ILoanRoute;
+  reads: ILoanReads;
+  accountId?: string;
+  expectedAccountAddress?: string;
+}) {
+  const { networkId, provider, marketAddress } = route.market;
+  const params = {
+    networkId,
+    provider,
+    marketAddress,
+    ...(accountId ? { accountId, expectedAccountAddress } : {}),
+  };
+  const [collateral, borrowed] = await Promise.all([
+    reads.reserveDetails({
+      ...params,
+      reserveAddress: route.collateral.reserveAddress,
+    }),
+    reads.reserveDetails({
+      ...params,
+      reserveAddress: route.borrow.reserveAddress,
+    }),
+  ]);
+  const supply = collateral?.supply;
+  // Some markets return zero when current liquidity is unavailable.
+  const liquidity = parseFormattedLiquidityValue(borrowed?.liquidity);
+  return {
+    collateralPrice: parseLoanFigure(collateral?.oraclePrice),
+    borrowPrice: parseLoanFigure(borrowed?.oraclePrice),
+    maxLtv:
+      supply?.canBeCollateral === false
+        ? 0
+        : readRiskFraction(supply?.maxLtv?.text?.text),
+    liquidationLtv:
+      supply?.canBeCollateral === false
+        ? 0
+        : readRiskFraction(supply?.liquidationLtv?.text?.text),
+    liquidity: liquidity > 0 ? liquidity : undefined,
+  };
+}
+
+export async function canSupplyForLoan({
+  route,
+  accountId,
+  expectedAccountAddress,
+  position,
+  collateralAmount,
+  borrowAmount,
+}: {
+  route: ILoanRoute;
+  accountId: string;
+  expectedAccountAddress: string;
+  position: ILoanRoutePosition;
+  collateralAmount: string;
+  borrowAmount: string;
+}) {
+  const risk = await readLoanRisk({
+    route,
+    accountId,
+    expectedAccountAddress,
+    reads: createLoanReads(),
+  });
+  const metrics = getLoanRouteMetrics({
+    route,
+    collateralAmount,
+    borrowAmount,
+    facts: {
+      ...position,
+      ...risk,
+      hasAccount: true,
+      collateralSupplied: toNumber(position.collateralSupplied),
+    },
+  });
+  return !metrics.block;
+}
+
 export async function readRouteFacts({
   route,
   account,
@@ -357,14 +457,12 @@ export async function readRouteFacts({
   const networkAccount = await reads.networkAccount(account, market.networkId);
   const networkAccountId = networkAccount?.accountId;
   if (networkAccount && !networkAccount.accountAddress) return undefined;
-  const [collateralDetail, borrowDetail, position] = await Promise.all([
-    reads.reserveDetails({
-      ...marketParams,
-      reserveAddress: route.collateral.reserveAddress,
-    }),
-    reads.reserveDetails({
-      ...marketParams,
-      reserveAddress: route.borrow.reserveAddress,
+  const [risk, position] = await Promise.all([
+    readLoanRisk({
+      route,
+      reads,
+      accountId: networkAccountId,
+      expectedAccountAddress: networkAccount?.accountAddress,
     }),
     networkAccount
       ? readLoanRoutePosition({
@@ -378,12 +476,6 @@ export async function readRouteFacts({
   // A failed position read is not an empty position. Leave only this route
   // unavailable so other markets can still be selected and retried.
   if (networkAccountId && !position) return undefined;
-  const maxLtvPercent = parseLoanFigure(
-    collateralDetail?.supply?.maxLtv?.text?.text,
-  );
-  // Kamino answers "0.00" for reserves that do lend: a zero is no answer,
-  // and the server's own check stands then
-  const liquidity = parseFormattedLiquidityValue(borrowDetail?.liquidity);
   // Aave names the E-Mode that keeps the loan out
   let eModeLabel: string | undefined;
   if (
@@ -419,11 +511,7 @@ export async function readRouteFacts({
       (!account.accountId && !account.indexedAccountId),
     networkAccountId,
     accountAddress: networkAccount?.accountAddress,
-    collateralPrice:
-      parseLoanFigure(collateralDetail?.oraclePrice) || undefined,
-    borrowPrice: parseLoanFigure(borrowDetail?.oraclePrice) || undefined,
-    maxLtv: maxLtvPercent !== undefined ? maxLtvPercent / 100 : undefined,
-    liquidity: liquidity > 0 ? liquidity : undefined,
+    ...risk,
     weightedCollateral: position?.weightedCollateral ?? 0,
     debt: position?.debt ?? 0,
     collateralValue: position?.collateralValue ?? 0,

@@ -60,7 +60,7 @@ import {
   toLoanTxOutcome,
 } from './loanRouter.utils';
 import { isValidLoanWrappedFundingToken } from './loanWrappedFunding';
-import { readLoanRoutePosition } from './useLoanRouterFacts';
+import { canSupplyForLoan, readLoanRoutePosition } from './useLoanRouterFacts';
 
 import type {
   ILoanRoute,
@@ -897,6 +897,23 @@ export function useLoanRouterRun({
       if (before?.collateralSupplied === undefined) {
         throw new OneKeyLocalError('Unable to verify the collateral position');
       }
+      if (new BigNumber(plan.borrowAmount).gt(0)) {
+        const canSupply = await canSupplyForLoan({
+          route: planRoute,
+          accountId: plan.networkAccountId,
+          expectedAccountAddress: plan.accountAddress,
+          position: before,
+          collateralAmount: plan.collateralAmount,
+          borrowAmount: plan.borrowAmount,
+        });
+        if (!canSupply) {
+          throw new OneKeyLocalError(
+            intl.formatMessage({ id: ETranslations.global_not_available }),
+          );
+        }
+        await assertLoanAccount(plan);
+        assertLoanSendCurrent(plan);
+      }
       setPhase('supplying');
       const reservation = await reserveLoanStep(plan, 'supply', {
         positionBefore: before.collateralSupplied,
@@ -981,7 +998,7 @@ export function useLoanRouterRun({
       });
       return 'landed';
     },
-    [buildStakingInfo, confirm, waitForFinal],
+    [buildStakingInfo, confirm, intl, waitForFinal],
   );
 
   const showError = useCallback(

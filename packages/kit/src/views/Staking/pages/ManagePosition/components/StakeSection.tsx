@@ -473,10 +473,16 @@ const StakeSectionContent = ({
     : intl.formatMessage({ id: ETranslations.content__amount });
   // The Earn window's Pay with lists every network's tokens (11-05)
   const isPayAcrossNetworks = canPayWith && Boolean(payWith?.acrossNetworks);
+  const payWithDepositToken =
+    tokenInfo?.token &&
+    tokenInfo.token.symbol.toLowerCase() === depositSymbol.toLowerCase()
+      ? tokenInfo.token
+      : undefined;
   const pay = usePayTokens({
     accountId,
     networkId,
     depositSymbol,
+    depositToken: payWithDepositToken,
     enabled: canPayWith && Boolean(depositSymbol),
     acrossNetworks: isPayAcrossNetworks,
   });
@@ -868,11 +874,6 @@ const StakeSectionContent = ({
         (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())) &&
         (!pay.owner || pay.owner.isCurrent());
       if (!isPickCurrent()) return;
-      const depositToken =
-        tokenInfo?.token &&
-        tokenInfo.token.symbol.toLowerCase() === depositSymbol.toLowerCase()
-          ? tokenInfo.token
-          : undefined;
       // A pick on another network pays from the wallet's account there
       const pickNetworkId = token.networkId || networkId;
       let sourceAccountId =
@@ -918,7 +919,7 @@ const StakeSectionContent = ({
       const item = toPickedPayToken({
         token,
         tokens: pay.heldTokens,
-        depositToken,
+        depositToken: payWithDepositToken,
         depositSymbol,
         depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
         accountId: sourceAccountId,
@@ -961,7 +962,7 @@ const StakeSectionContent = ({
       pay.owner,
       payToken?.key,
       setPayKey,
-      tokenInfo?.token,
+      payWithDepositToken,
     ],
   );
   const pickerHeight = payWith?.pickerHeight;
@@ -2626,18 +2627,38 @@ const StakeSectionContent = ({
   }
 
   // The swap needs the token it buys: the page's own, once it's known
-  const depositTokenToBuy =
-    tokenInfo?.token && tokenInfo.token.decimals > 0
-      ? tokenInfo.token
-      : undefined;
   if (
     !retainedView &&
     !retainedTask &&
     !isRecoveryBlocked &&
     isSwapPath &&
-    payToken &&
-    depositTokenToBuy
+    payToken
   ) {
+    const depositTokenToBuy = tokenInfo?.token;
+    if (
+      !depositTokenToBuy ||
+      !Number.isInteger(depositTokenToBuy.decimals) ||
+      depositTokenToBuy.decimals < 0
+    ) {
+      return renderPayForm(
+        <Alert
+          type="critical"
+          title={intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          })}
+          action={
+            onRefreshTokenInfo
+              ? {
+                  primary: intl.formatMessage({
+                    id: ETranslations.global_retry,
+                  }),
+                  onPrimaryPress: onRefreshTokenInfo,
+                }
+              : undefined
+          }
+        />,
+      );
+    }
     // The wallet's entry for the token the swap buys, for its price
     const heldSwapToken = pay.tokens.find((item) =>
       isPendleProvider

@@ -651,6 +651,86 @@ describe('Earn order registration', () => {
     );
   });
 
+  it('repairs a missed Ethena report once when confirmed history and the owner retry overlap', async () => {
+    const entity = new SimpleDbEntityEarnOrders();
+    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    mockAddOrder.mockImplementation((value, options) =>
+      entity.addOrder(value as typeof order, options),
+    );
+    const service = new ServiceStaking({
+      backgroundApi: { simpleDb: { earnOrders: entity } },
+    });
+    let enterFirst: (() => void) | undefined;
+    const firstEntered = new Promise<void>((resolve) => {
+      enterFirst = resolve;
+    });
+    let failFirst: (() => void) | undefined;
+    const initialReport = new Promise<undefined>((_, reject) => {
+      failFirst = () => reject(new Error('disconnected before delivery'));
+    });
+    const sync = jest
+      .spyOn(service, 'updateEarnOrderStatusToServer')
+      .mockImplementationOnce(() => {
+        enterFirst?.();
+        return initialReport;
+      })
+      .mockResolvedValue(undefined);
+    const detail = jest
+      .spyOn(service, 'getEarnOrderDetail')
+      .mockImplementation(() =>
+        Promise.resolve({
+          orderId: order.orderId,
+          networkId: order.networkId,
+          action: 'unstake',
+          provider: 'pendle',
+          ...(sync.mock.calls.length > 1
+            ? { status: 'success' as const, txId: order.txId }
+            : { status: 'created' as const }),
+        }),
+      );
+    const recordAttemptId = 'attempt-1';
+    const initial = service.addEarnOrder(order, {
+      remoteSync: 'once',
+      preserveExistingTx: true,
+      recordAttemptId,
+      guardHistory: 'ethena-unstake',
+    });
+    const tx = {
+      accountId: 'account',
+      networkId: order.networkId,
+      txId: order.txId,
+      status: EDecodedTxStatus.Confirmed,
+    };
+    await firstEntered;
+    await service.updateEarnOrder({ txs: [tx] });
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(detail).not.toHaveBeenCalled();
+    failFirst?.();
+    await expect(initial).resolves.toEqual({
+      localStatus: 'saved',
+      remoteStatus: 'failed',
+    });
+    await Promise.all([
+      service.updateEarnOrder({ txs: [tx] }),
+      service.reconcileEthenaUnstakeOrder({
+        ...tx,
+        orderId: order.orderId,
+        recordAttemptId,
+      }),
+    ]);
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenLastCalledWith({
+      order: expect.objectContaining({
+        ...order,
+        status: EDecodedTxStatus.Confirmed,
+      }),
+      maxAttempts: 1,
+    });
+    expect((await entity.getOrderByTxId(order.txId))?.status).toBe(
+      EDecodedTxStatus.Confirmed,
+    );
+  });
+
   it.each(['matching', 'different'])(
     'reconciles an uncertain Ethena order only with %s server identity',
     async (variant) => {

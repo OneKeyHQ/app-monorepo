@@ -16,7 +16,6 @@ import {
   getLoanForPositionLtv,
   getLoanHealthTone,
   getLoanLtvBar,
-  getLoanPayPath,
   getLoanPlaces,
   getLoanRouteMetrics,
   getLoanRunAfterSupply,
@@ -118,6 +117,8 @@ const MARKETS = [
   ),
 ];
 
+const BASE_ID = 'evm--8453';
+
 describe('Aave native reserve wrapped funding', () => {
   const address = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
   const eth = {
@@ -206,7 +207,47 @@ describe('Aave native reserve wrapped funding', () => {
     ).toBe('direct');
   });
 
-  it('preserves the existing non-Aave native payment path', () => {
+  it('binds payment to the selected network, native identity and ERC20 contract', () => {
+    const route = {
+      ...nativeRoute,
+      collateral: {
+        ...nativeRoute.collateral,
+        address,
+        reserveAddress: address,
+        symbol: 'WETH',
+      },
+    };
+    const pick = (
+      contract: string,
+      isNative = false,
+      networkId = 'evm--1',
+    ) => ({
+      ...payToken,
+      networkId,
+      token: { ...payToken.token, address: contract, isNative },
+    });
+    expect(getLoanPayPathForToken({ route })).toBe('direct');
+    expect(
+      getLoanPayPathForToken({ route, payToken: pick(address.toUpperCase()) }),
+    ).toBe('direct');
+    expect(getLoanPayPathForToken({ route, payToken: pick('0xother') })).toBe(
+      'swap',
+    );
+    expect(getLoanPayPathForToken({ route, payToken: pick('', true) })).toBe(
+      'swap',
+    );
+    expect(
+      getLoanPayPathForToken({ route: nativeRoute, payToken: pick('', true) }),
+    ).toBe('direct');
+    expect(
+      getLoanPayPathForToken({
+        route,
+        payToken: pick(address, false, BASE_ID),
+      }),
+    ).toBe('bridge');
+  });
+
+  it('does not spend native SOL for a selected token named WSOL', () => {
     const solRoute: ILoanRoute = {
       ...nativeRoute,
       market: {
@@ -227,7 +268,7 @@ describe('Aave native reserve wrapped funding', () => {
     };
     expect(
       getLoanPayPathForToken({ route: solRoute, payToken: wrappedSol }),
-    ).toBe('direct');
+    ).toBe('swap');
   });
 });
 
@@ -237,6 +278,7 @@ const facts = (overrides: Partial<ILoanRouteFacts> = {}): ILoanRouteFacts => ({
   collateralPrice: 80_000,
   borrowPrice: 1,
   maxLtv: 0.73,
+  liquidationLtv: 0.78,
   liquidity: 10_000_000,
   weightedCollateral: 0,
   debt: 0,
@@ -330,7 +372,6 @@ const onNetwork = (
   };
   return entry;
 };
-const BASE_ID = 'evm--8453';
 const NETWORK_MARKETS = [
   ...MARKETS,
   onNetwork(
@@ -557,35 +598,6 @@ describe('buildLoanSelectTokens', () => {
 });
 
 describe('Pay with across networks', () => {
-  const collateral = { networkId: 'evm--1', symbol: 'WETH' };
-  const payWith = (symbol: string, networkId: string) => ({
-    symbol,
-    networkId,
-  });
-
-  it('pays with the collateral there as it is, its wrapped twin too', () => {
-    expect(
-      getLoanPayPath({ payToken: payWith('WETH', 'evm--1'), collateral }),
-    ).toBe('direct');
-    expect(
-      getLoanPayPath({ payToken: payWith('ETH', 'evm--1'), collateral }),
-    ).toBe('direct');
-    // Nothing held: the collateral itself, its balance 0
-    expect(getLoanPayPath({ collateral })).toBe('direct');
-  });
-
-  it('swaps another token there, and bridges from any other network', () => {
-    expect(
-      getLoanPayPath({ payToken: payWith('USDC', 'evm--1'), collateral }),
-    ).toBe('swap');
-    expect(
-      getLoanPayPath({ payToken: payWith('WETH', BASE_ID), collateral }),
-    ).toBe('bridge');
-    expect(
-      getLoanPayPath({ payToken: payWith('USDC', BASE_ID), collateral }),
-    ).toBe('bridge');
-  });
-
   const held = (
     symbol: string,
     networkId: string,
@@ -1371,6 +1383,9 @@ describe('parseLoanFigure', () => {
   it('reads the server figures', () => {
     expect(parseLoanFigure('79,594.7677')).toBeCloseTo(79_594.7677);
     expect(parseLoanFigure('73.00%')).toBe(73);
+    expect(parseLoanFigure('0.0<subscripts>5</subscripts>3')).toBe(0.000_003);
+    expect(parseLoanFigure('1.2e-7')).toBe(1.2e-7);
+    expect(parseLoanFigure('unknown 503')).toBeUndefined();
     expect(parseLoanFigure(undefined)).toBeUndefined();
   });
 });

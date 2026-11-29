@@ -3,6 +3,10 @@ import type {
   IEarnFundingState,
   IEarnSwapRecovery,
 } from '@onekeyhq/shared/types/earn/funding';
+import {
+  EOnChainHistoryTransferType,
+  EOnChainHistoryTxStatus,
+} from '@onekeyhq/shared/types/history';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapToken,
@@ -23,8 +27,10 @@ const mockRestoreHistory = jest.fn<
   Promise<boolean>,
   [{ scope: string; txId: string }]
 >();
+const mockReceipt = jest.fn<Promise<unknown>, [unknown]>();
+const mockSettle = jest.fn<Promise<void>, [string, string, string]>();
 const mockRecoverFunding = jest.fn<Promise<void>, [string]>();
-const mockRelease = jest.fn<Promise<void>, [string, string]>();
+const mockRelease = jest.fn<Promise<void>, [string, string, string?]>();
 const mockFetchState = jest.fn<
   Promise<{ state: ESwapTxHistoryStatus }>,
   [unknown]
@@ -32,8 +38,10 @@ const mockFetchState = jest.fn<
 jest.mock('./earnFundingRegistry', () => ({
   refreshEarnFunding: (scope: string) => mockRefresh(scope),
   getEarnFunding: (scope: string) => mockGetFunding(scope),
-  releaseEarnFunding: (scope: string, txId: string) => mockRelease(scope, txId),
-  settleEarnFunding: jest.fn(),
+  releaseEarnFunding: (scope: string, txId: string, stage?: string) =>
+    stage ? mockRelease(scope, txId, stage) : mockRelease(scope, txId),
+  settleEarnFunding: (scope: string, txId: string, amount: string) =>
+    mockSettle(scope, txId, amount),
 }));
 jest.mock('../../tasks/taskAccount', () => ({
   ...jest.requireActual<typeof import('../../tasks/taskAccount')>(
@@ -44,6 +52,9 @@ jest.mock('../../tasks/taskAccount', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceHistory: {
+      fetchHistoryTxDetails: (args: unknown) => mockReceipt(args),
+    },
     serviceStaking: {
       recoverEarnSwapFunding: (scope: string) => mockRecoverFunding(scope),
     },
@@ -232,3 +243,54 @@ it('leaves a legacy submitted record unchanged when it has no recovery snapshot'
   });
   expect(mockRestoreHistory).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  'recovers only uniquely attributable proceeds after a successful swap without an amount (matches=%s)',
+  async (matches) => {
+    mockGetHistory.mockResolvedValue(
+      buildRecoveredEarnSwapHistory(recovery, 'swap-tx'),
+    );
+    mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+    mockReceipt.mockResolvedValue({
+      data: {
+        networkId: account.networkId,
+        tx: 'swap-tx',
+        from: account.address,
+        status: EOnChainHistoryTxStatus.Success,
+        sends: [],
+        receives: [
+          {
+            type: EOnChainHistoryTransferType.Transfer,
+            token: toToken.contractAddress,
+            to: matches ? account.address : '0xother',
+            amount: '1.25',
+          },
+        ],
+      },
+      nfts: {},
+    });
+    const onUnquantified = jest.fn<void, [() => Promise<void>]>();
+    await reconcileEarnSwapFunding({
+      scope: 'scope',
+      fromToken,
+      toToken,
+      account,
+      onUnquantified,
+    });
+    expect(mockReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        txid: 'swap-tx',
+        expectedAccountAddress: account.address,
+      }),
+    );
+    expect(mockRelease).not.toHaveBeenCalled();
+    if (matches) {
+      expect(mockSettle).toHaveBeenCalledWith('scope', 'swap-tx', '1.25');
+      expect(onUnquantified).not.toHaveBeenCalled();
+    } else {
+      expect(mockSettle).not.toHaveBeenCalled();
+      await onUnquantified.mock.calls[0][0]();
+      expect(mockRelease).toHaveBeenCalledWith('scope', 'swap-tx', 'submitted');
+    }
+  },
+);

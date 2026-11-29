@@ -3288,7 +3288,7 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockStakefishSign).not.toHaveBeenCalled();
   });
 
-  it('signs Permit and hands off the deposit in one task, retaining the success callback after amount reset', async () => {
+  it('signs Permit and hands off the deposit in one task, releasing the first task for a second deposit', async () => {
     const usdc = {
       ...token,
       address: '0xusdc',
@@ -3333,10 +3333,8 @@ describe('EtherFi USDT approval reset', () => {
         expectedAccountAddress: '0xowner',
       }),
     );
-    await waitFor(() =>
-      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
-        '',
-      ),
+    expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+      '2',
     );
     await submitConfirmation(0, 'permit-deposit');
     await waitFor(() =>
@@ -3354,6 +3352,30 @@ describe('EtherFi USDT approval reset', () => {
         expectedAccountAddress: '0xowner',
       }),
     );
+    await waitFor(() =>
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '',
+      ),
+    );
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '3' },
+    });
+    const next = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
+    });
+    await waitFor(() => expect(next.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(next);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    expect(mockBuildStake).toHaveBeenCalledTimes(2);
+    expect(mockPermitSign).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        amountValue: '3',
+        expectedAccountAddress: '0xowner',
+      }),
+    );
+    await submitConfirmation(1, 'second-permit-deposit');
+    await waitFor(() => expect(mockTaskSuccess).toHaveBeenCalledTimes(2));
   });
 
   it.each(['account', 'network', 'unmount'] as const)(
@@ -3396,7 +3418,7 @@ describe('EtherFi USDT approval reset', () => {
       await waitFor(() =>
         expect(
           (screen.getByLabelText('amount') as HTMLInputElement).value,
-        ).toBe(''),
+        ).toBe('2'),
       );
       await mockNavigate.mock.calls[0][0].onBeforeSend?.();
       if (change === 'account')
@@ -3973,7 +3995,7 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
-        '',
+        '2',
       ),
     );
     const confirmation = mockNavigate.mock.calls[0][0];

@@ -24,7 +24,7 @@ import {
 } from '../EarnRouter/earnFundingRegistry';
 
 import { loanOperationKey } from './loanRouter.utils';
-import { readLoanRoutePosition } from './useLoanRouterFacts';
+import { canSupplyForLoan, readLoanRoutePosition } from './useLoanRouterFacts';
 import { useLoanRouterRun } from './useLoanRouterRun';
 
 import type { ILoanRoute } from './loanRouter.utils';
@@ -94,6 +94,7 @@ jest.mock('../../../Borrow/hooks/useUniversalBorrowWithdrawRepayHooks', () => ({
   parseBorrowEncodedTx: () => ({}),
 }));
 jest.mock('./useLoanRouterFacts', () => ({
+  canSupplyForLoan: jest.fn(),
   readLoanRoutePosition: jest.fn(),
 }));
 jest.mock('../EarnRouter/earnFundingRegistry', () => ({
@@ -193,6 +194,7 @@ function setSubmitted(
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(canSupplyForLoan).mockResolvedValue(true);
   mockAccountCurrent.mockImplementation(
     async ({ accountAddress }) => accountAddress === '0xowner',
   );
@@ -2286,4 +2288,59 @@ it('does not apply a retained supply from a different market to a new supply', a
   expect(store.get(supplyKey)).toEqual(
     expect.objectContaining({ txId: 'supply-tx' }),
   );
+});
+
+it('rechecks a combined plan before building its supply and leaves a supply-only plan available', async () => {
+  const buildSupply = jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'borrowBuildSupplyTransaction')
+    .mockResolvedValue({ tx: '{}', orderId: 'supply-order' });
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '1000000000', allowanceParsed: '1000' });
+  jest.mocked(canSupplyForLoan).mockResolvedValue(false);
+  const before = {
+    collateralSupplied: '0',
+    weightedCollateral: 0,
+    debt: 0,
+    collateralValue: 0,
+    debtValue: 0,
+    collateralWeighted: 0,
+    borrowableNow: 0,
+    collateralAssets: [],
+    debtAssets: [],
+    positionNetValue: 0,
+    positionAnnualNet: 0,
+    canBorrowHere: true,
+  };
+  jest.mocked(readLoanRoutePosition).mockResolvedValue(before);
+  confirm.mockImplementation(async ({ onCancel }) => onCancel?.());
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+  );
+  await act(async () =>
+    result.current.start({
+      ...plan,
+      collateralAmount: '10',
+      borrowAmount: '4',
+    }),
+  );
+  expect(canSupplyForLoan).toHaveBeenCalledWith({
+    route,
+    accountId: plan.networkAccountId,
+    expectedAccountAddress: plan.accountAddress,
+    position: before,
+    collateralAmount: '10',
+    borrowAmount: '4',
+  });
+  expect(buildSupply).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+  await act(async () =>
+    result.current.start({
+      ...plan,
+      collateralAmount: '10',
+      borrowAmount: '0',
+    }),
+  );
+  expect(canSupplyForLoan).toHaveBeenCalledTimes(1);
+  expect(buildSupply).toHaveBeenCalledTimes(1);
 });

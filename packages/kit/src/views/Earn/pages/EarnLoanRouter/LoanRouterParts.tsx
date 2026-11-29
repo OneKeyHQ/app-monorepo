@@ -116,7 +116,11 @@ export function getLoanBlockText({
   currency: string;
   earnCopy: Pick<
     IEarnDesktopHomeCopy,
-    'loanNoAccount' | 'loanNotLent' | 'loanLiquidity' | 'loanMaxLtv'
+    | 'loanNoAccount'
+    | 'loanNotLent'
+    | 'loanLiquidity'
+    | 'loanMaxLtv'
+    | 'loanDataUnavailable'
   >;
 }) {
   switch (block.kind) {
@@ -124,6 +128,8 @@ export function getLoanBlockText({
       return earnCopy.loanNoAccount(route.market.network.name);
     case 'borrowable':
       return earnCopy.loanNotLent(route.borrow.symbol, block.eModeLabel);
+    case 'dataUnavailable':
+      return earnCopy.loanDataUnavailable;
     case 'liquidity':
       return earnCopy.loanLiquidity(
         formatCompactFiat(block.liquidity, currency),

@@ -47,9 +47,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-it('keeps desktop errors distinct from an empty result and revalidates a known snapshot', async () => {
+it('keeps extension errors distinct from an empty result and revalidates a known snapshot', async () => {
   const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  const wasExtension = platformEnv.isExtension;
+  platformEnv.isDesktop = false;
+  platformEnv.isExtension = true;
   mockLegacy.mockReturnValue({
     markets: [],
     isLoading: false,
@@ -101,12 +103,13 @@ it('keeps desktop errors distinct from an empty result and revalidates a known s
     view.unmount();
   } finally {
     platformEnv.isDesktop = wasDesktop;
+    platformEnv.isExtension = wasExtension;
   }
 });
 
-it('retains the legacy non-desktop source and retry', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = false;
+it('retains the legacy native source and retry', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
   mockFetch.mockClear();
   mockLegacyRetry.mockResolvedValue(undefined);
   mockLegacy.mockReturnValue({
@@ -125,6 +128,6 @@ it('retains the legacy non-desktop source and retry', async () => {
     expect(mockFetch).not.toHaveBeenCalled();
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
   }
 });

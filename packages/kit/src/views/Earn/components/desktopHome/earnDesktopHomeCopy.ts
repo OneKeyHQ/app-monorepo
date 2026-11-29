@@ -191,6 +191,9 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     },
     loanBelowNow: (percent: string) =>
       format(ETranslations.earn_loan_below_now__desc, { percent }),
+    get loanDataUnavailable() {
+      return format(ETranslations.global_not_available);
+    },
     loanNoAccount: (network: string) =>
       format(ETranslations.earn_loan_no_account__msg, { network }),
     noFundsOnNetwork: (network: string) =>

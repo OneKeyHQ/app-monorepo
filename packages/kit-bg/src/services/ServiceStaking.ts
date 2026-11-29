@@ -3084,13 +3084,6 @@ class ServiceStaking extends ServiceBase {
       } as const;
     }
     let remoteStatus: 'synced' | 'failed' | 'pending' = 'synced';
-    if (attemptId)
-      this.earnOrderRecordAttempts.set(attemptId, {
-        identity,
-        guardHistory,
-        order: recoveryOrder,
-        state: 'sent',
-      });
     try {
       const result = await this.updateEarnOrderStatusToServer({
         order: order as IEarnOrderItem,
@@ -3104,17 +3097,17 @@ class ServiceStaking extends ServiceBase {
         status: order.status,
       });
     }
-    if (
-      attemptId &&
-      guardHistory &&
-      remoteStatus === 'synced' &&
-      order.status === EDecodedTxStatus.Pending
-    ) {
+    if (attemptId) {
       this.earnOrderRecordAttempts.set(attemptId, {
         identity,
         guardHistory,
         order: recoveryOrder,
-        state: 'synced',
+        state:
+          guardHistory &&
+          remoteStatus === 'synced' &&
+          order.status === EDecodedTxStatus.Pending
+            ? 'synced'
+            : 'sent',
       });
     }
     return {
@@ -3169,35 +3162,105 @@ class ServiceStaking extends ServiceBase {
         },
       );
     }
-    const current = this.earnOrderRecordAttempts.get(order.recordAttemptId);
-    if (current?.identity !== attempt.identity || current.state !== 'sent')
-      return false;
-    const detail = await this.getEarnOrderDetail({
-      accountId: tx.accountId,
-      networkId: tx.networkId,
+    return this.reconcileEthenaUnstakeOrder({
+      ...tx,
       orderId: order.orderId,
+      recordAttemptId: order.recordAttemptId,
     });
-    const normalize = (value: string) =>
-      networkUtils.isEvmNetwork({ networkId: tx.networkId })
-        ? value.toLowerCase()
-        : value;
+  }
+
+  @backgroundMethod()
+  async reconcileEthenaUnstakeOrder({
+    accountId,
+    networkId,
+    orderId,
+    txId,
+    status,
+    recordAttemptId,
+    expectedAccountAddress,
+  }: IChangedPendingTxInfo & {
+    orderId: string;
+    recordAttemptId: string;
+    expectedAccountAddress?: string;
+  }) {
     if (
-      detail.orderId !== order.orderId ||
-      detail.networkId !== order.networkId ||
-      !detail.txId ||
-      normalize(detail.txId) !== normalize(order.txId) ||
-      (detail.status !== 'pending' &&
-        detail.status !==
-          (tx.status === EDecodedTxStatus.Confirmed ? 'success' : 'failed'))
+      status !== EDecodedTxStatus.Confirmed &&
+      status !== EDecodedTxStatus.Failed
     )
       return false;
-    return this.updateOrderStatusByTxId({
-      currentTxId: order.txId,
-      expectedOrderId: order.orderId,
-      expectedNetworkId: order.networkId,
-      expectedRecordAttemptId: order.recordAttemptId,
-      status: tx.status,
-    });
+    const attempt = this.earnOrderRecordAttempts.get(recordAttemptId);
+    if (
+      !attempt?.guardHistory ||
+      attempt.state !== 'sent' ||
+      attempt.identity !== JSON.stringify([networkId, orderId, txId])
+    ) {
+      return false;
+    }
+    const request = { accountId, networkId, orderId, expectedAccountAddress };
+    let detail = await this.getEarnOrderDetail(request);
+    if (
+      detail.orderId !== orderId ||
+      detail.networkId !== networkId ||
+      this.earnOrderRecordAttempts.get(recordAttemptId) !== attempt
+    ) {
+      return false;
+    }
+    // A history update and an explicit retry can observe the same unreported order.
+    const lease = { ...attempt, state: 'pending' as const };
+    this.earnOrderRecordAttempts.set(recordAttemptId, lease);
+    let finalized = false;
+    try {
+      if (
+        detail.status === 'created' &&
+        !detail.txId &&
+        detail.action === 'unstake'
+      ) {
+        const local =
+          await this.backgroundApi.simpleDb.earnOrders.getOrderByTxId(txId);
+        if (
+          !local ||
+          local.txId !== txId ||
+          local.orderId !== orderId ||
+          local.networkId !== networkId ||
+          local.recordAttemptId !== recordAttemptId
+        )
+          return false;
+        const reported = await this.updateEarnOrderStatusToServer({
+          order: { ...local, status },
+          maxAttempts: 1,
+        });
+        if (reported?.retryable) return false;
+        detail = await this.getEarnOrderDetail(request);
+      }
+      const normalize = (value: string) =>
+        networkUtils.isEvmNetwork({ networkId }) ? value.toLowerCase() : value;
+      if (
+        detail.orderId !== orderId ||
+        detail.networkId !== networkId ||
+        !detail.txId ||
+        normalize(detail.txId) !== normalize(txId) ||
+        (detail.status !== 'pending' &&
+          detail.status !==
+            (status === EDecodedTxStatus.Confirmed ? 'success' : 'failed'))
+      ) {
+        return false;
+      }
+      finalized = await this.updateOrderStatusByTxId({
+        currentTxId: txId,
+        expectedOrderId: orderId,
+        expectedNetworkId: networkId,
+        expectedRecordAttemptId: recordAttemptId,
+        status,
+      });
+      return finalized;
+    } finally {
+      if (this.earnOrderRecordAttempts.get(recordAttemptId) === lease) {
+        this.earnOrderRecordAttempts.set(
+          recordAttemptId,
+          finalized ? { ...attempt, state: 'synced' } : attempt,
+        );
+      }
+    }
   }
 
   private async recoverMissingEthenaOrder(tx: IChangedPendingTxInfo) {

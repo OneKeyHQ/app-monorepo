@@ -57,9 +57,9 @@ const market: IBorrowMarketItem = {
   network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
 };
 
-it('exposes a desktop list failure and retries the real market source', async () => {
+it('exposes a web list failure and retries the real market source', async () => {
   const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  platformEnv.isDesktop = false;
   mockFetch
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce([market])

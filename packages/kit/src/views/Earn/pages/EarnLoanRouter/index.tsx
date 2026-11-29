@@ -163,7 +163,6 @@ import {
   formatLoanFiat,
   formatLoanLtv,
   formatLoanPercent,
-  getLoanBlockText,
   isLendingClosed,
   isLoanLoss,
 } from './LoanRouterParts';
@@ -2973,17 +2972,6 @@ function EarnLoanRouterPage() {
 
   // ---------- The press ----------
 
-  // Why the market can't take the plan shows under its card only; here it
-  // holds the button. A supply alone goes in where only a loan can't
-  const blockText =
-    selectedRoute && planBlock && stopsPlan(planBlock)
-      ? getLoanBlockText({
-          block: planBlock,
-          route: selectedRoute,
-          currency,
-          earnCopy,
-        })
-      : undefined;
   // The steps the press runs and the button names. A loan typed with no
   // collateral borrows against what the market already holds; a supply
   // with no loan typed is all a press does. Paid with another token, a swap
@@ -3041,7 +3029,7 @@ function EarnLoanRouterPage() {
     (hasLoan || hasCollateral) &&
     (!isBorrowOnlyContinuation ||
       (hasLoan && collateralAmount.trim() === '')) &&
-    !blockText &&
+    !stopsPlan(planBlock) &&
     (!isInsufficient ||
       payWith.hasFundedSwap ||
       Boolean(run.fundedSupplyAmount)) &&
@@ -3264,7 +3252,10 @@ function EarnLoanRouterPage() {
   // What the press leads to, over the button: the steps show in the footer
   const notes = (() => {
     const lines = [
-      hasFailedRoutes || isSupplyRefreshPending || isWrappedBalancePending ? (
+      hasFailedRoutes ||
+      planBlock?.kind === 'dataUnavailable' ||
+      isSupplyRefreshPending ||
+      isWrappedBalancePending ? (
         <Button
           testID="loan-refresh-positions"
           key="refresh-positions"

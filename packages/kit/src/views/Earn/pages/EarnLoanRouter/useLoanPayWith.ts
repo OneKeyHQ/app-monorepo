@@ -57,6 +57,7 @@ import {
   refreshPickedPayToken,
   rememberPickedPayToken,
   rememberPickedPayTokenIfMissing,
+  showUnquantifiedSwap,
   usePayTokens,
 } from '../EarnRouter/EarnRouterPayWith';
 import {
@@ -188,10 +189,19 @@ export function useLoanPayWith({
     loanAccount.accountId,
     loanAccount.indexedAccountId,
   ]);
+  const depositToken = useMemo(
+    () =>
+      collateral && {
+        address: collateral.address,
+        isNative: !collateral.address,
+      },
+    [collateral],
+  );
   const pay = usePayTokens({
     accountId,
     networkId,
     depositSymbol: collateral?.symbol ?? '',
+    depositToken,
     enabled: Boolean(route),
     acrossNetworks: true,
   });
@@ -552,6 +562,8 @@ export function useLoanPayWith({
         toToken,
         account: fromAccount,
         toAccount,
+        onUnquantified: (finish) =>
+          showUnquantifiedSwap(intl, isCurrent, finish),
       });
     } catch {
       if (isCurrent()) {
@@ -856,7 +868,9 @@ export function useLoanPayWith({
                 token,
                 tokens: heldTokens,
               });
-              const isCachedPick = !heldTokens.includes(item);
+              const isCachedPick = !heldTokens.some(
+                (holding) => holding.key === item.key,
+              );
               // Keep the exact source when a refreshed list drops its zero balance.
               const selection =
                 !isCachedPick && token.payWithAccountId

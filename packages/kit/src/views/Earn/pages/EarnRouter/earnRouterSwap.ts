@@ -14,6 +14,10 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
+import {
+  EOnChainHistoryTransferType,
+  EOnChainHistoryTxStatus,
+} from '@onekeyhq/shared/types/history';
 import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   EProtocolOfExchange,
@@ -711,18 +715,73 @@ const SWAP_WAIT_MS = 10 * 60 * 1000;
 const BRIDGE_WAIT_MS = 45 * 60 * 1000;
 
 /** Resumes only a funding order bound to this flow and recorded by Swap. */
+async function readDeliveredSwapAmount({
+  reported,
+  txId,
+  receiver,
+  token,
+  isBridge,
+}: {
+  reported?: string;
+  txId: string;
+  receiver: IEarnSwapAccount;
+  token: ISwapToken;
+  isBridge: boolean;
+}) {
+  const amount = new BigNumber(reported ?? '');
+  if (amount.isFinite() && amount.gt(0)) return amount.toFixed();
+  // A bridge destination transaction can batch multiple orders. Only the
+  // wallet's own same-chain swap transaction identifies an individual order.
+  if (isBridge || token.networkId !== receiver.networkId) return undefined;
+  const response = await backgroundApiProxy.serviceHistory
+    .fetchHistoryTxDetails({
+      accountId: receiver.accountId,
+      networkId: receiver.networkId,
+      txid: txId,
+      expectedAccountAddress: receiver.address,
+    })
+    .catch(() => null);
+  const tx = response?.data;
+  const normalize = (value: string) =>
+    normalizeTaskAccountAddress(receiver.networkId, value);
+  if (
+    !tx ||
+    tx.status !== EOnChainHistoryTxStatus.Success ||
+    tx.networkId !== receiver.networkId ||
+    normalize(tx.tx) !== normalize(txId) ||
+    normalize(tx.from) !== normalize(receiver.address)
+  )
+    return undefined;
+  const isOutputToken = (transfer: (typeof tx.receives)[number]) =>
+    transfer.type === EOnChainHistoryTransferType.Transfer &&
+    !response?.nfts?.[transfer.key] &&
+    (token.isNative
+      ? transfer.token === ''
+      : Boolean(token.contractAddress) &&
+        normalize(transfer.token) === normalize(token.contractAddress));
+  const received = tx.receives.filter(
+    (item) =>
+      isOutputToken(item) && normalize(item.to) === normalize(receiver.address),
+  );
+  if (received.length !== 1 || tx.sends.some(isOutputToken)) return undefined;
+  const output = new BigNumber(received[0].amount);
+  return output.isFinite() && output.gt(0) ? output.toFixed() : undefined;
+}
+
 export async function reconcileEarnSwapFunding({
   scope,
   fromToken,
   toToken,
   account,
   toAccount,
+  onUnquantified,
 }: {
   scope: string;
   fromToken: ISwapToken;
   toToken: ISwapToken;
   account: IEarnSwapAccount;
   toAccount?: IEarnSwapAccount;
+  onUnquantified?: (finish: () => Promise<void>) => void;
 }) {
   let pending = await refreshEarnFunding(scope);
   if (
@@ -840,8 +899,21 @@ export async function reconcileEarnSwapFunding({
     account.networkId !== receiver.networkId,
   );
   if (settlement === 'delivered') {
-    if (result.dealReceiveAmount) {
-      await settleEarnFunding(scope, pending.txId, result.dealReceiveAmount);
+    const txId = pending.txId;
+    const received = await readDeliveredSwapAmount({
+      reported: result.dealReceiveAmount,
+      txId,
+      receiver,
+      token: toToken,
+      isBridge: account.networkId !== receiver.networkId,
+    });
+    if (received) {
+      await settleEarnFunding(scope, txId, received);
+    } else {
+      onUnquantified?.(async () => {
+        await assertEarnSwapAccounts(account, receiver);
+        await releaseEarnFunding(scope, txId, 'submitted');
+      });
     }
   } else if (settlement === 'failed') {
     await releaseEarnFunding(scope, pending.txId);
@@ -896,13 +968,14 @@ export async function waitForEarnSwap({
       // when its first transaction lands
       const settlement = getEarnSwapSettlement(result, isBridge);
       if (settlement === 'delivered') {
-        const received = new BigNumber(result.dealReceiveAmount ?? '');
-        return {
-          receivedAmount:
-            received.isFinite() && received.gt(0)
-              ? received.toFixed()
-              : undefined,
-        };
+        const receivedAmount = await readDeliveredSwapAmount({
+          reported: result.dealReceiveAmount,
+          txId,
+          receiver,
+          token: toToken,
+          isBridge,
+        });
+        if (receivedAmount) return { receivedAmount };
       }
       if (settlement === 'failed') {
         throw new EarnSwapError('failed', result.stateDetail);

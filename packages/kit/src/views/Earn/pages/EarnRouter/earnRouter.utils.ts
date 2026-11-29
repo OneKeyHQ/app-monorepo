@@ -74,6 +74,24 @@ export type IEarnRouterPayToken = {
   isDepositToken: boolean;
 };
 
+type IEarnDepositAsset = { address?: string; isNative?: boolean };
+
+export function matchesEarnDepositToken(
+  token: IEarnDepositAsset,
+  networkId: string,
+  target: IEarnDepositAsset | undefined,
+  targetNetworkId: string,
+) {
+  if (!target || !networkId || networkId !== targetNetworkId) return false;
+  if (token.isNative || target.isNative)
+    return Boolean(token.isNative && target.isNative);
+  if (!token.address || !target.address) return false;
+  return equalTokenNoCaseSensitive({
+    token1: { networkId, contractAddress: token.address },
+    token2: { networkId: targetNetworkId, contractAddress: target.address },
+  });
+}
+
 // The wallet's tokens on the router's network, as Pay with lists them: the
 // deposit token first, then the most valuable. Positions (DeFi-marked),
 // shared-balance twins and empty balances stay out. Given `payableSymbols`
@@ -84,6 +102,7 @@ export function listPayTokens({
   depositSymbol,
   depositNetworkId,
   payableSymbols,
+  depositToken,
 }: {
   // One network's tokens: the account and network they are on, where known
   group?: IEarnDesktopWalletTokenGroup & {
@@ -95,6 +114,7 @@ export function listPayTokens({
   depositNetworkId?: string;
   /** Lowercased */
   payableSymbols?: Set<string>;
+  depositToken?: IEarnDepositAsset;
 }): IEarnRouterPayToken[] {
   if (!group) {
     return [];
@@ -136,9 +156,12 @@ export function listPayTokens({
       amount: amount.toFixed(),
       fiatValueUsd: isUsd && value.isFinite() ? value.toFixed() : '0',
       priceUsd: isUsd && price.isFinite() ? price.toFixed() : '0',
-      isDepositToken:
-        symbolKey === depositKey &&
-        (!depositNetworkId || networkId === depositNetworkId),
+      isDepositToken: matchesEarnDepositToken(
+        token,
+        networkId,
+        depositToken,
+        depositNetworkId ?? networkId,
+      ),
     });
   });
   return tokens.toSorted((a, b) => {
@@ -167,6 +190,7 @@ export function listPayTokensAcrossNetworks({
   depositSymbol,
   depositNetworkId,
   payableSymbols,
+  depositToken,
 }: {
   groups: (IEarnDesktopWalletTokenGroup & {
     networkId: string;
@@ -176,6 +200,7 @@ export function listPayTokensAcrossNetworks({
   depositNetworkId: string;
   /** Lowercased */
   payableSymbols?: Set<string>;
+  depositToken?: IEarnDepositAsset;
 }): IEarnRouterPayToken[] {
   const depositKey = depositSymbol.toLowerCase();
   const rank = (item: IEarnRouterPayToken) => {
@@ -186,7 +211,13 @@ export function listPayTokensAcrossNetworks({
   };
   return groups
     .flatMap((group) =>
-      listPayTokens({ group, depositSymbol, depositNetworkId, payableSymbols }),
+      listPayTokens({
+        group,
+        depositSymbol,
+        depositNetworkId,
+        payableSymbols,
+        depositToken,
+      }),
     )
     .toSorted(
       (a, b) =>
@@ -369,7 +400,6 @@ export function toPickedPayToken({
   token,
   tokens,
   depositToken,
-  depositSymbol,
   depositNetworkId,
   accountId,
 }: {
@@ -396,8 +426,16 @@ export function toPickedPayToken({
       accountId: payWithAccountId,
     }),
   );
+  const isDepositToken = matchesEarnDepositToken(
+    { address: token.contractAddress, isNative: token.isNative },
+    networkId,
+    depositToken,
+    depositNetworkId ?? networkId,
+  );
   if (listed) {
-    return listed;
+    return listed.isDepositToken === isDepositToken
+      ? listed
+      : { ...listed, isDepositToken };
   }
   const key = `${PICKED_PAY_TOKEN_KEY}|${networkId}|${address}${payWithAccountId ? `|${payWithAccountId}` : ''}`;
   const isUsd = (token.currency ?? USD_CURRENCY_ID) === USD_CURRENCY_ID;
@@ -422,14 +460,7 @@ export function toPickedPayToken({
     amount: amount.isFinite() && amount.gt(0) ? amount.toFixed() : '0',
     fiatValueUsd: isUsd && value.isFinite() ? value.toFixed() : '0',
     priceUsd: isUsd && price.isFinite() ? price.toFixed() : '0',
-    isDepositToken:
-      (!depositNetworkId || token.networkId === depositNetworkId) &&
-      (depositToken
-        ? normalizeEarnPayTokenAddress({
-            ...depositToken,
-            networkId: depositNetworkId ?? token.networkId,
-          }) === address
-        : token.symbol.toLowerCase() === depositSymbol.toLowerCase()),
+    isDepositToken,
   };
 }
 

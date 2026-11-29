@@ -2235,30 +2235,48 @@ export function useUniversalWithdraw({
                 !stillCurrent()
               )
                 return false;
+              let finalized = false;
               if (
-                detail?.orderId !== unstakeOrder.order.orderId ||
-                detail.networkId !== networkId ||
-                typeof detail.txId !== 'string' ||
-                detail.txId.toLowerCase() !== txid.toLowerCase() ||
-                (detail.status !== 'pending' &&
-                  detail.status !==
-                    (status === EOnChainHistoryTxStatus.Success
-                      ? 'success'
-                      : 'failed'))
+                detail?.orderId === unstakeOrder.order.orderId &&
+                detail.networkId === networkId
               ) {
-                showUnknownEthenaSwap();
-                return false;
+                if (
+                  detail.status === 'created' &&
+                  !detail.txId &&
+                  detail.action === 'unstake'
+                ) {
+                  finalized = await backgroundApiProxy.serviceStaking
+                    .reconcileEthenaUnstakeOrder({
+                      accountId,
+                      networkId,
+                      orderId: detail.orderId,
+                      txId: txid,
+                      recordAttemptId: unstakeOrder.attemptId,
+                      expectedAccountAddress: pendingEthenaSwap.accountAddress,
+                      status: finalStatus,
+                    })
+                    .catch(() => false);
+                } else if (
+                  typeof detail.txId === 'string' &&
+                  detail.txId.toLowerCase() === txid.toLowerCase() &&
+                  (detail.status === 'pending' ||
+                    detail.status ===
+                      (status === EOnChainHistoryTxStatus.Success
+                        ? 'success'
+                        : 'failed'))
+                ) {
+                  finalized =
+                    await backgroundApiProxy.serviceStaking.updateOrderStatusByTxId(
+                      {
+                        currentTxId: txid,
+                        expectedOrderId: unstakeOrder.order.orderId,
+                        expectedNetworkId: networkId,
+                        expectedRecordAttemptId: unstakeOrder.attemptId,
+                        status: finalStatus,
+                      },
+                    );
+                }
               }
-              const finalized =
-                await backgroundApiProxy.serviceStaking.updateOrderStatusByTxId(
-                  {
-                    currentTxId: txid,
-                    expectedOrderId: unstakeOrder.order.orderId,
-                    expectedNetworkId: networkId,
-                    expectedRecordAttemptId: unstakeOrder.attemptId,
-                    status: finalStatus,
-                  },
-                );
               if (
                 !stillCurrent() ||
                 !(await isTaskAccountCurrent({

@@ -5,7 +5,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
-import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
+import {
+  EProtocolOfExchange,
+  ESwapTxHistoryStatus,
+} from '@onekeyhq/shared/types/swap/types';
 import type {
   IFetchSwapQuoteParams,
   ISwapQuoteEventPayload,
@@ -14,16 +17,29 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { getEarnFunding } from './earnFundingRegistry';
-import { confirmEarnSwap, fetchEarnSwapQuote } from './earnRouterSwap';
+import {
+  confirmEarnSwap,
+  fetchEarnSwapQuote,
+  waitForEarnSwap,
+} from './earnRouterSwap';
 
 import type { IEarnSwapPrepared } from './earnRouterSwap';
 
+const mockFetchState = jest.fn<
+  Promise<{ state: ESwapTxHistoryStatus; dealReceiveAmount?: string }>,
+  [unknown]
+>();
+const mockFetchReceipt = jest.fn<Promise<null>, [unknown]>();
 const mockFetchQuote = jest.fn<Promise<void>, [IFetchSwapQuoteParams]>();
 const mockCancelQuote = jest.fn<Promise<void>, [string]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceHistory: {
+      fetchHistoryTxDetails: (params: unknown) => mockFetchReceipt(params),
+    },
     serviceSwap: {
+      fetchTxState: (params: unknown) => mockFetchState(params),
       fetchQuotesEvents: (params: IFetchSwapQuoteParams) =>
         mockFetchQuote(params),
       cancelFetchQuoteEvents: (id: string) => mockCancelQuote(id),
@@ -71,15 +87,7 @@ const fact = {
   uuid: 'unsigned-id',
 };
 
-function startConfirmation({
-  approval = false,
-  swapRecovery,
-  isSendCurrent,
-}: {
-  approval?: boolean;
-  swapRecovery?: IEarnSwapRecovery;
-  isSendCurrent?: () => boolean;
-} = {}) {
+function prepareSwapFixture(approval = false): IEarnSwapPrepared {
   const buildRes = {
     result: {
       info: { provider: 'fixture', providerName: 'Fixture' },
@@ -87,7 +95,7 @@ function startConfirmation({
       toTokenInfo: toToken,
     },
   };
-  const prepared: IEarnSwapPrepared = {
+  return {
     buildRes,
     payer,
     receiver: payer,
@@ -113,6 +121,18 @@ function startConfirmation({
       skipSendTransAction: false,
     },
   };
+}
+
+function startConfirmation({
+  approval = false,
+  swapRecovery,
+  isSendCurrent,
+}: {
+  approval?: boolean;
+  swapRecovery?: IEarnSwapRecovery;
+  isSendCurrent?: () => boolean;
+} = {}) {
+  const prepared = prepareSwapFixture(approval);
   const reservation = {
     markUnknown: jest.fn(async (): Promise<void> => undefined),
     markSubmitted: jest.fn(async (txId: string) => {
@@ -247,6 +267,41 @@ beforeEach(() => {
   jest.mocked(isTaskAccountCurrent).mockResolvedValue(true);
   mockFetchQuote.mockResolvedValue(undefined);
   mockCancelQuote.mockResolvedValue(undefined);
+});
+
+it('keeps polling a successful swap until its actual received amount is available', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFetchState
+      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.SUCCESS })
+      .mockResolvedValueOnce({
+        state: ESwapTxHistoryStatus.SUCCESS,
+        dealReceiveAmount: '3.25',
+      });
+    mockFetchReceipt.mockResolvedValueOnce(null);
+    const delivered = jest.fn();
+    const completion = waitForEarnSwap({
+      txId: 'swap-tx',
+      prepared: prepareSwapFixture(),
+      toToken,
+      account: payer,
+    }).then(delivered);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockFetchState).toHaveBeenCalledTimes(1);
+    expect(mockFetchReceipt).toHaveBeenCalledWith({
+      accountId: payer.accountId,
+      networkId: payer.networkId,
+      expectedAccountAddress: payer.address,
+      txid: 'swap-tx',
+    });
+    expect(delivered).not.toHaveBeenCalled();
+    await jest.advanceTimersToNextTimerAsync();
+    await completion;
+    expect(mockFetchState).toHaveBeenCalledTimes(2);
+    expect(delivered).toHaveBeenCalledWith({ receivedAmount: '3.25' });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('accepts the same EVM funding hash with different casing', async () => {

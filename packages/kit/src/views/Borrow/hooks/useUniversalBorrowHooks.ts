@@ -660,6 +660,19 @@ export function useUniversalBorrowRepayWithCollateral({
         };
         let entry = borrowCollateralRepayRegistry.findReservation(key);
         if (entry?.type === 'conflict') return pending();
+        if (entry) {
+          const first = entry.controller.getTask().steps[0];
+          // Only the unsigned LUT builder can fail before any confirmation exists.
+          if (
+            first?.id === 'setupBuilder' &&
+            (first.status.type === 'failed' ||
+              first.status.type === 'cancelled')
+          ) {
+            if (!borrowCollateralRepayRegistry.release(key, entry.token))
+              return pending();
+            entry = undefined;
+          }
+        }
         const createTask = (
           preparation: 'setup' | 'freshQuote' | 'direct',
           predecessor?: ICollateralRepayTask,

@@ -77,7 +77,7 @@ export function useEarnDesktopMarkets({
   isActive: boolean;
   useStrictDesktop?: boolean;
 }) {
-  const strictEnabled = Boolean(platformEnv.isDesktop && useStrictDesktop);
+  const strictEnabled = Boolean(!platformEnv.isNative && useStrictDesktop);
   const marketSource = useEarnBorrowMarketList({ isActive, useStrictDesktop });
   const marketList = marketSource.markets ?? EMPTY_MARKET_LIST;
   const { isReady: isListReady, generation: listGeneration } = marketSource;

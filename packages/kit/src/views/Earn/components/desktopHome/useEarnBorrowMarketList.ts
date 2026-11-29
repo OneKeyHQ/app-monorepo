@@ -28,35 +28,40 @@ export function useEarnBorrowMarketList({
   isActive: boolean;
   useStrictDesktop?: boolean;
 }) {
-  const isDesktop = Boolean(platformEnv.isDesktop && useStrictDesktop);
-  const legacy = useBorrowMarkets({ isActive: isActive && !isDesktop });
-  const desktop = useDesktopBorrowMarkets({ isActive, enabled: isDesktop });
-  const markets = isDesktop
+  const useStrictSource = Boolean(!platformEnv.isNative && useStrictDesktop);
+  const legacy = useBorrowMarkets({ isActive: isActive && !useStrictSource });
+  const desktop = useDesktopBorrowMarkets({
+    isActive,
+    enabled: useStrictSource,
+  });
+  const markets = useStrictSource
     ? desktop.markets
     : (legacy.markets ?? EMPTY_MARKETS);
-  const isReady = isDesktop
+  const isReady = useStrictSource
     ? desktop.generation > 0 && !desktop.lastAttemptFailed
     : markets.length > 0 || !legacy.isLoading;
-  const hasError = isDesktop && desktop.status === 'error';
+  const hasError = useStrictSource && desktop.status === 'error';
   const retryDesktop = desktop.retry;
   const retryLegacy = legacy.refetchMarkets;
   const retry = useCallback(async () => {
-    if (isDesktop) {
+    if (useStrictSource) {
       await retryDesktop();
     } else {
       await retryLegacy();
     }
-  }, [isDesktop, retryDesktop, retryLegacy]);
+  }, [useStrictSource, retryDesktop, retryLegacy]);
   return {
     markets,
     isReady,
     hasError,
-    isLoading: isDesktop
+    isLoading: useStrictSource
       ? desktop.status === 'idle' || desktop.status === 'loading'
       : legacy.isLoading,
-    isRefreshing: isDesktop && desktop.status === 'loading' && isReady,
-    generation: isDesktop ? desktop.generation : undefined,
-    isGenerationCurrent: isDesktop ? isDesktopGenerationCurrent : undefined,
+    isRefreshing: useStrictSource && desktop.status === 'loading' && isReady,
+    generation: useStrictSource ? desktop.generation : undefined,
+    isGenerationCurrent: useStrictSource
+      ? isDesktopGenerationCurrent
+      : undefined,
     retry,
   };
 }

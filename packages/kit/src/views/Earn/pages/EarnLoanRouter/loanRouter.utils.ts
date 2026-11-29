@@ -714,6 +714,7 @@ export type ILoanRouteFacts = {
   borrowPrice?: number;
   // The collateral's, as a fraction
   maxLtv?: number;
+  liquidationLtv?: number;
   // What the market has left to lend of the loan's token, in the currency
   liquidity?: number;
   // The collateral the wallet holds on the network
@@ -751,6 +752,7 @@ export type ILoanRouteFacts = {
 export type ILoanRouteBlock =
   | { kind: 'account' }
   | { kind: 'borrowable'; eModeLabel?: string }
+  | { kind: 'dataUnavailable' }
   | { kind: 'liquidity'; liquidity: number }
   // ltv: what the position's LTV there would be, so the reason says why
   | { kind: 'maxLtv'; maxLtv: number; ltv?: number };
@@ -804,11 +806,12 @@ export function getLoanRouteMetrics({
 }): ILoanRouteMetrics {
   const collateral = toNumber(collateralAmount);
   const loan = toNumber(borrowAmount);
-  const { supplyApy, liquidationLtv } = route.collateral;
+  const { supplyApy } = route.collateral;
+  const liquidationLtv = facts?.liquidationLtv;
   const { borrowApy, borrowFactor } = route.borrow;
   const collateralPrice = facts?.collateralPrice;
   const borrowPrice = facts?.borrowPrice;
-  const hasPrices = Boolean(collateralPrice && borrowPrice);
+  const hasPrices = (collateralPrice ?? 0) > 0 && (borrowPrice ?? 0) > 0;
   const collateralValue = hasPrices ? collateral * (collateralPrice ?? 0) : 0;
   const loanValue = hasPrices ? loan * (borrowPrice ?? 0) : 0;
 
@@ -855,13 +858,13 @@ export function getLoanRouteMetrics({
       metrics.healthFactorBefore = facts.weightedCollateral / facts.debt;
     }
     const weighted =
-      facts.weightedCollateral + collateralValue * liquidationLtv;
+      facts.weightedCollateral + collateralValue * (liquidationLtv ?? 0);
     const debt = facts.debt + loanValue * borrowFactor;
-    if (debt > 0) {
+    if (debt > 0 && (collateralValue === 0 || liquidationLtv !== undefined)) {
       metrics.healthFactor = weighted / debt;
       const units = facts.collateralSupplied + collateral;
       const otherWeighted = facts.weightedCollateral - facts.collateralWeighted;
-      if (units > 0 && liquidationLtv > 0) {
+      if (units > 0 && liquidationLtv !== undefined && liquidationLtv > 0) {
         const price = (debt - otherWeighted) / (units * liquidationLtv);
         metrics.liquidationPrice = price > 0 ? price : undefined;
       }
@@ -898,6 +901,15 @@ export function getLoanRouteMetrics({
     metrics.block = { kind: 'account' };
   } else if (facts && !facts.canBorrowHere) {
     metrics.block = { kind: 'borrowable', eModeLabel: facts.eModeLabel };
+  } else if (
+    loan > 0 &&
+    collateral > 0 &&
+    (!facts ||
+      !hasPrices ||
+      facts.maxLtv === undefined ||
+      liquidationLtv === undefined)
+  ) {
+    metrics.block = { kind: 'dataUnavailable' };
   } else if (
     loan > 0 &&
     facts?.liquidity !== undefined &&
@@ -1135,7 +1147,9 @@ export function getLoanLtvBar({
   loanValue: number;
   previewLtv: number;
 }): ILoanLtvBar {
-  const { liquidationLtv } = route.collateral;
+  const liquidationLtv = facts
+    ? facts.liquidationLtv
+    : route.collateral.liquidationLtv;
   const { borrowFactor } = route.borrow;
   const collateral = (facts?.collateralValue ?? 0) + newCollateralValue;
   if (collateral <= 0) {
@@ -1144,7 +1158,9 @@ export function getLoanLtvBar({
       value: previewLtv,
       cap: maxLtv,
       liquidation:
-        liquidationLtv > 0 ? liquidationLtv / borrowFactor : undefined,
+        liquidationLtv !== undefined && liquidationLtv > 0
+          ? liquidationLtv / borrowFactor
+          : undefined,
       isPreview: true,
     };
   }
@@ -1153,7 +1169,8 @@ export function getLoanLtvBar({
   // The health factor reaches 1 where the weighted collateral meets the
   // debt at its borrow factors: at face value, this LTV
   const weighted =
-    (facts?.weightedCollateral ?? 0) + newCollateralValue * liquidationLtv;
+    (facts?.weightedCollateral ?? 0) +
+    newCollateralValue * (liquidationLtv ?? 0);
   const adjustedDebt = (facts?.debt ?? 0) + loanValue * borrowFactor;
   const liquidation =
     adjustedDebt > 0
@@ -1163,7 +1180,11 @@ export function getLoanLtvBar({
     used: debt / collateral,
     value: debtAfter / collateral,
     cap: maxLtv,
-    liquidation: liquidation > 0 ? liquidation : undefined,
+    liquidation:
+      liquidation > 0 &&
+      (newCollateralValue === 0 || liquidationLtv !== undefined)
+        ? liquidation
+        : undefined,
     isPreview: false,
   };
 }
@@ -1214,24 +1235,6 @@ export function getLoanForLtv({
  * other network, a swap on the way where it is another token (11-05)
  */
 export type ILoanPayPath = 'direct' | 'swap' | 'bridge';
-
-export function getLoanPayPath({
-  payToken,
-  collateral,
-}: {
-  payToken?: { networkId: string; symbol: string };
-  collateral: { networkId: string; symbol: string };
-}): ILoanPayPath {
-  if (!payToken) {
-    return 'direct';
-  }
-  if (payToken.networkId && payToken.networkId !== collateral.networkId) {
-    return 'bridge';
-  }
-  return isSameLoanAsset(payToken.symbol, collateral.symbol)
-    ? 'direct'
-    : 'swap';
-}
 
 type ILoanPayCandidate = {
   token: { symbol: string };
@@ -1389,10 +1392,17 @@ export function getLoanRunAfterSupply({
 
 /** A server figure such as "79,594.7677" or "73.00%" as a number */
 export function parseLoanFigure(text?: string) {
-  if (!text) {
-    return undefined;
+  if (!text) return undefined;
+  const value = text.trim().replaceAll(',', '').replace(/%$/, '');
+  const compressed = /^0\.0<subscripts>(\d{1,3})<\/subscripts>([1-9]\d*)$/.exec(
+    value,
+  );
+  if (compressed) {
+    const [, leadingZeros, digits] = compressed;
+    return Number(`0.${'0'.repeat(Number(leadingZeros))}${digits}`);
   }
-  const parsed = Number(text.replace(/[^0-9.-]/g, ''));
+  if (!/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value)) return undefined;
+  const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
