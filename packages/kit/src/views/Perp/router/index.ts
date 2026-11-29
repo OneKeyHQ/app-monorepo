@@ -1,9 +1,12 @@
-import { createElement } from 'react';
+import { createElement, useEffect } from 'react';
+
+import { useIsFocused } from '@react-navigation/native';
 
 import type {
   IModalFlowNavigatorConfig,
   ITabSubNavigatorConfig,
 } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -12,6 +15,7 @@ import {
   LazyLoadPage,
   LazyLoadRootTabPage,
 } from '../../../components/LazyLoadPage';
+import useAppNavigation from '../../../hooks/useAppNavigation';
 import { RootTabLoadingFallback } from '../../../routes/Tab/RootTabLoadingFallback';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
 import {
@@ -36,12 +40,24 @@ const PagePerp = LazyLoadRootTabPage(
   () => import('../pages/Perp'),
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
-const MobilePerpSimpleMarketPage = LazyLoadPage(
-  () => import('../pages/PerpSimpleMarket'),
-);
-const MobilePerpSimpleOrderPage = LazyLoadPage(
-  () => import('../pages/PerpSimpleOrder'),
-);
+
+function UnavailableSimplePerpPage() {
+  const focused = useIsFocused();
+  const navigation = useAppNavigation();
+  useEffect(() => {
+    if (focused) navigation.popStack();
+  }, [focused, navigation]);
+  return null;
+}
+
+const MobilePerpSimpleMarketPage =
+  platformEnv.isNative || platformEnv.isWeb
+    ? LazyLoadPage(() => import('../pages/PerpSimpleMarket'))
+    : UnavailableSimplePerpPage;
+const MobilePerpSimpleOrderPage =
+  platformEnv.isNative || platformEnv.isWeb
+    ? LazyLoadPage(() => import('../pages/PerpSimpleOrder'))
+    : UnavailableSimplePerpPage;
 
 const MobileTokenSelectorLazyPage = LazyLoadPage(
   loadPerpsMobileTokenSelectorPage,

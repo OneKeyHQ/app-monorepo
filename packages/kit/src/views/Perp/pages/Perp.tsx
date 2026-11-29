@@ -86,12 +86,15 @@ import type { LayoutChangeEvent } from 'react-native';
 // across the seg:Perp ↔ seg:MobilePerpMarket boundary and break the
 // split-bundle integrity check. Lazy-load here too so the edge stays async.
 const MobilePerpMarketInline = LazyLoadPage(loadPerpsMobileMarketPage);
-const PerpSimpleLayout = LazyLoadPage(
-  () => import('../layouts/PerpSimpleLayout'),
-  undefined,
-  // This inline layout inherits its background from the parent Page.
-  true,
-);
+const PerpSimpleLayout =
+  platformEnv.isNative || platformEnv.isWeb
+    ? LazyLoadPage(
+        () => import('../layouts/PerpSimpleLayout'),
+        undefined,
+        // This inline layout inherits its background from the parent Page.
+        true,
+      )
+    : PerpMobileLayout;
 const PERP_NATIVE_HEADER_TOP_OFFSET = 20;
 
 function PerpLayout() {
