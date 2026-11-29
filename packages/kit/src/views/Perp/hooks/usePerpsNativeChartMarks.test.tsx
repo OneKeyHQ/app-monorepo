@@ -338,9 +338,10 @@ it.each([
         sol: usePerpsNativeChartMarks(sol, { coin: 'SOL', mode: 'perp' }),
         eth: usePerpsNativeChartMarks(eth, { coin: 'ETH', mode: 'perp' }),
       }),
-      { initialProps: { sol: true, eth: false }, wrapper: MarksProvider },
+      { initialProps: { sol: true, eth: true }, wrapper: MarksProvider },
     );
     await act(() => Promise.resolve());
+    expect(requestHistory).toHaveBeenCalledTimes(1);
     expect(result.current.sol[0]?.props.marks.map(({ id }) => id)).toEqual([
       'SOL:1:1800000001000',
     ]);
@@ -526,4 +527,39 @@ it('keeps both a recovered fill and an overlapping live fill in history', async 
     recovered,
     buy,
   ]);
+});
+
+it('includes a hidden fill from the current ten-second history window', async () => {
+  const bucketStart = 1_800_000_000_000;
+  const buy = { ...fill('Open Long', 'B', 1), time: bucketStart - 1000 };
+  const sell = { ...fill('Close Long', 'A', 2), time: bucketStart + 4500 };
+  const { reconnect, requestHistory } = await setupAccountHistory();
+  const now = jest.spyOn(Date, 'now').mockReturnValue(bucketStart + 1000);
+  let exchangeFills = [buy];
+  requestHistory.mockImplementation(async ({ endTime }) =>
+    exchangeFills.filter(
+      (trade) => trade.time <= Number(endTime ?? Date.now()),
+    ),
+  );
+  const { result, rerender } = renderHook(
+    (active) => usePerpsNativeChartMarks(active),
+    { initialProps: true, wrapper: MarksProvider },
+  );
+  await act(() => Promise.resolve());
+  expect(result.current[0]?.props.marks.map(({ label }) => label)).toEqual([
+    'B',
+  ]);
+
+  rerender(false);
+  now.mockReturnValue(bucketStart + 6200);
+  exchangeFills = [buy, sell];
+  await act(() => reconnect({ connected: true }));
+  expect(requestHistory).toHaveBeenCalledTimes(1);
+  await act(async () => rerender(true));
+
+  expect(result.current[0]?.props.marks.map(({ label }) => label)).toEqual([
+    'B',
+    'S',
+  ]);
+  expect(requestHistory).toHaveBeenCalledTimes(2);
 });

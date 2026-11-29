@@ -129,6 +129,18 @@ async function getInstrumentFromUrl(
   }
 }
 
+async function hasUrlMarketMetadata(coin: string, mode: 'spot' | 'perp') {
+  const service = backgroundApiProxy.serviceHyperliquid;
+  try {
+    if (mode === 'spot')
+      return !!(await service.getSpotMeta()).universes?.length;
+    const { universesByDex } = await service.getTradingUniverse();
+    return !!universesByDex[getDexIndexByCoin(coin)]?.length;
+  } catch {
+    return false;
+  }
+}
+
 function buildPerpsUrl(params: {
   coin: string;
   mode: 'perp' | 'spot';
@@ -166,7 +178,7 @@ export function usePerpTokenUrlSync(): void {
     activeTradeInstrument.mode === 'perp' ? activeTradeInstrument.coin : '',
   );
   const [activeSpotAssetCtx] = useSpotActiveAssetCtxAtom();
-  const isInitializedRef = useRef(false);
+  const canSyncUrl = useRef<() => boolean>(() => false);
   const pendingBrowserVisit = useRef(true);
   const originalTitleRef = useRef<string>('');
   const symbolDisplay = useMemo(() => displayName || '', [displayName]);
@@ -201,39 +213,70 @@ export function usePerpTokenUrlSync(): void {
 
   useEffect(() => {
     let generation = 0;
-    const applyUrl = async () => {
+    let onlineEvents = 0;
+    let retryOnOnline: (() => void) | undefined;
+    const onOnline = () => {
+      onlineEvents += 1;
+      retryOnOnline?.();
+    };
+    const applyUrl = async (retryGuard?: () => boolean) => {
       generation += 1;
       const request = generation;
       if (!pendingBrowserVisit.current || !isRouteFocused()) return;
+      retryOnOnline = undefined;
       const url = currentPerpsUrl();
       const query = new URLSearchParams(globalThis.location.search);
       const token = query.get('token')?.trim();
       const isCurrent = () =>
-        request === generation && isRouteFocused() && currentPerpsUrl() === url;
+        request === generation &&
+        isRouteFocused() &&
+        currentPerpsUrl() === url &&
+        (retryGuard?.() ?? true);
       if (!url || !token || syncedUrls.get(getHistoryEntryId()) === url) {
         pendingBrowserVisit.current = false;
-        isInitializedRef.current = true;
+        canSyncUrl.current = () => true;
         return;
       }
 
-      isInitializedRef.current = false;
+      const onlineAtStart = onlineEvents;
+      const mode = query.get('mode') === 'spot' ? 'spot' : 'perp';
+      canSyncUrl.current = () => false;
+      let isInstrumentCurrent = capturePerpsInstrumentChangeGuard();
+      let preserveUrl = false;
       try {
-        const instrument = await getInstrumentFromUrl(
-          token,
-          query.get('mode') === 'spot' ? 'spot' : 'perp',
-        );
-        if (!instrument || !isCurrent()) return;
-        const isInstrumentCurrent =
-          capturePerpsInstrumentChangeGuard(instrument);
-        const switched =
-          await actions.current.switchTradeInstrument(instrument);
-        if (!switched || !isCurrent() || !isInstrumentCurrent()) return;
+        const instrument = await getInstrumentFromUrl(token, mode);
+        if (!isCurrent()) return;
+        let switched = false;
+        if (instrument) {
+          isInstrumentCurrent = capturePerpsInstrumentChangeGuard(instrument);
+          switched = await actions.current.switchTradeInstrument(instrument);
+        }
+        if (!isCurrent() || !isInstrumentCurrent()) return;
+        if (!switched || !instrument) {
+          // A loaded DEX rules out an unknown coin. Only a missing market list
+          // can become resolvable when this browser comes back online.
+          const hasMetadata = await hasUrlMarketMetadata(
+            instrument?.coin ?? token,
+            mode,
+          );
+          if (hasMetadata || !isCurrent() || !isInstrumentCurrent()) return;
+          preserveUrl = true;
+          if (!retryGuard) {
+            retryOnOnline = () => {
+              retryOnOnline = undefined;
+              if (!isCurrent() || !isInstrumentCurrent()) return;
+              pendingBrowserVisit.current = true;
+              handleUrl(isInstrumentCurrent);
+            };
+            if (onlineEvents !== onlineAtStart) retryOnOnline();
+          }
+          return;
+        }
         const simple = await isPerpsSimpleModeEnabled(gtMd);
         if (!isCurrent() || !isInstrumentCurrent()) return;
+        const entryId = getHistoryEntryId();
         pendingBrowserVisit.current = false;
-        syncedUrls.set(getHistoryEntryId(), url);
-        if (!simple) return;
-        if (instrument.mode === 'spot') {
+        if (simple && instrument.mode === 'spot') {
           defaultLogger.perp.common.perpTradingModeSwitch({
             fromMode: 'simple',
             toMode: 'pro',
@@ -243,26 +286,32 @@ export function usePerpTokenUrlSync(): void {
             ...previous,
             mobileTradingMode: 'pro',
           }));
-        } else {
+        } else if (simple) {
           pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
             params: { coin: instrument.coin },
           });
         }
+        syncedUrls.set(entryId, url);
+      } catch (error) {
+        preserveUrl = true;
+        throw error;
       } finally {
         if (request === generation) {
           pendingBrowserVisit.current = false;
-          isInitializedRef.current = true;
+          canSyncUrl.current = preserveUrl
+            ? () => !isInstrumentCurrent()
+            : () => true;
         }
       }
     };
-    const handleUrl = () => {
-      void applyUrl().catch((error) => {
+    function handleUrl(retryGuard?: () => boolean) {
+      void applyUrl(retryGuard).catch((error) => {
         defaultLogger.app.error.log(
           `Failed to open Perps URL: ${String(error)}`,
         );
       });
-    };
+    }
     // Closing a modal focuses this page before history.go() has restored its
     // entry. Only a first visit or a real browser traversal supplies a URL.
     if (isFocused) {
@@ -274,14 +323,16 @@ export function usePerpTokenUrlSync(): void {
       handleUrl();
     };
     globalThis.addEventListener('popstate', onPopState);
+    globalThis.addEventListener('online', onOnline);
     return () => {
       generation += 1;
       globalThis.removeEventListener('popstate', onPopState);
+      globalThis.removeEventListener('online', onOnline);
     };
   }, [isFocused, isRouteFocused, actions, gtMd, pushModal]);
 
   useEffect(() => {
-    if (!isInitializedRef.current || !isFocused) return;
+    if (!canSyncUrl.current() || !isFocused) return;
 
     const currentToken = activeTradeInstrument?.coin?.trim();
     if (!currentToken) return;
@@ -309,7 +360,7 @@ export function usePerpTokenUrlSync(): void {
     const timeout = setTimeout(() => {
       if (
         !isRouteFocused() ||
-        !isInitializedRef.current ||
+        !canSyncUrl.current() ||
         currentPerpsUrl() !== previousUrl
       )
         return;
@@ -325,7 +376,7 @@ export function usePerpTokenUrlSync(): void {
   }, [activeTradeInstrument, isFocused, isRouteFocused]);
 
   useEffect(() => {
-    if (!isInitializedRef.current || !isFocused) return;
+    if (!canSyncUrl.current() || !isFocused) return;
     debouncedUpdateTitle(markPrice);
 
     // Navigation owns the next screen's title; only cancel pending price updates.

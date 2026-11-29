@@ -2,6 +2,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
@@ -25,6 +26,7 @@ const mockSwitch = jest.fn<
   Promise<boolean>,
   [{ coin: string; mode: string }]
 >();
+const mockInstrumentGuard = jest.fn(() => true);
 const mockActions = { current: { switchTradeInstrument: mockSwitch } };
 let mockCoin = 'BTC';
 
@@ -57,7 +59,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
   () => ({
-    capturePerpsInstrumentChangeGuard: () => () => true,
+    capturePerpsInstrumentChangeGuard: () => mockInstrumentGuard,
   }),
 );
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -109,9 +111,14 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   mockCoin = 'BTC';
+  mockInstrumentGuard.mockReturnValue(true);
   mockMedia.gtMd = false;
   mockIsFocused.mockReturnValue(true);
-  mockSwitch.mockResolvedValue(true);
+  mockUniverse
+    .mockReset()
+    .mockResolvedValue({ universesByDex: [[{ name: 'ETH' }]] });
+  mockRefreshMeta.mockReset().mockResolvedValue(undefined);
+  mockSwitch.mockReset().mockResolvedValue(true);
   mockSettings.get.mockResolvedValue({ mobileTradingMode: 'simple' });
   globalThis.history.replaceState(null, '', '/perps');
 });
@@ -182,16 +189,102 @@ it('waits for cold trading metadata before switching to the linked contract', as
   expect(mockNavigation.pushModal).toHaveBeenCalledTimes(1);
 });
 
-it('leaves the list visible when cold metadata and the requested switch both fail', async () => {
-  mockUniverse.mockResolvedValueOnce({ universesByDex: [] });
+it.each([
+  'restored',
+  'still offline',
+  'another selection',
+  'invalid coin',
+  'left page',
+])('handles a failed external ETH link when %s', async (scenario) => {
+  let hasMetadata = scenario === 'invalid coin';
+  mockUniverse.mockImplementation(async () => ({
+    universesByDex: hasMetadata
+      ? [[{ name: scenario === 'invalid coin' ? 'BTC' : 'ETH' }]]
+      : [],
+  }));
   mockRefreshMeta.mockRejectedValueOnce(new Error('offline'));
+  mockSwitch.mockResolvedValueOnce(false);
+  globalThis.history.replaceState(null, '', '/perps?token=ETH');
+  const hook = renderHook(usePerpTokenUrlSync);
+  await settle();
+  expect(mockNavigation.pushModal).not.toHaveBeenCalled();
+  if (scenario === 'another selection') {
+    mockInstrumentGuard.mockReturnValue(false);
+    mockCoin = 'SOL';
+  } else if (scenario === 'left page') {
+    mockIsFocused.mockReturnValue(false);
+  } else if (scenario === 'restored') {
+    hasMetadata = true;
+  } else if (scenario === 'still offline') {
+    mockSwitch.mockResolvedValueOnce(false);
+  }
+  // Restoration can publish a new active instrument object for the old BTC.
+  hook.rerender();
+  await settle();
+  if (scenario === 'restored' || scenario === 'still offline') {
+    expect(globalThis.location.search).toBe('?token=ETH');
+  }
+  if (scenario === 'another selection') {
+    expect(globalThis.location.search).toBe('?token=SOL');
+  }
+  for (let i = 0; i < 2; i += 1) {
+    act(() => {
+      globalThis.dispatchEvent(new Event('online'));
+    });
+    await settle();
+  }
+  expect(mockSwitch).toHaveBeenCalledTimes(
+    scenario === 'restored' || scenario === 'still offline' ? 2 : 1,
+  );
+  expect(mockNavigation.pushModal).toHaveBeenCalledTimes(
+    scenario === 'restored' ? 1 : 0,
+  );
+});
+
+it('cancels the online retry if another selection lands while metadata loads', async () => {
+  let finish!: () => void;
+  mockUniverse.mockResolvedValue({ universesByDex: [] });
+  mockRefreshMeta
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
   mockSwitch.mockResolvedValueOnce(false);
   globalThis.history.replaceState(null, '', '/perps?token=ETH');
   renderHook(usePerpTokenUrlSync);
   await settle();
-  expect(mockSwitch).toHaveBeenCalledWith({ mode: 'perp', coin: 'ETH' });
+  act(() => {
+    globalThis.dispatchEvent(new Event('online'));
+  });
+  await settle();
+  mockInstrumentGuard.mockReturnValue(false);
+  await act(async () => finish());
+  expect(mockSwitch).toHaveBeenCalledTimes(1);
   expect(mockNavigation.pushModal).not.toHaveBeenCalled();
-  expect(mockSettings.set).not.toHaveBeenCalled();
+});
+
+it('does not consume the browser entry when opening its detail throws', async () => {
+  mockCoin = 'ETH';
+  mockNavigation.pushModal.mockImplementationOnce(() => {
+    throw new OneKeyLocalError('dispatch failed');
+  });
+  globalThis.history.replaceState(
+    { id: 'dispatch-error' },
+    '',
+    '/perps?token=ETH',
+  );
+  const hook = renderHook(usePerpTokenUrlSync);
+  await settle();
+  hook.rerender();
+  await settle();
+  act(() => {
+    globalThis.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await settle();
+  expect(mockNavigation.pushModal).toHaveBeenCalledTimes(2);
 });
 
 it('keeps an unqualified entry on the list, ignores its own URL write and handles a later browser link', async () => {

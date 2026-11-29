@@ -1791,17 +1791,16 @@ export default class ServiceHyperliquid extends ServiceBase {
       return current.fills;
     }
 
-    // Quantize to 10-second boundary so near-simultaneous callers
-    // produce identical memoizee keys and share a single request.
-    const now =
+    // Bucket the start time so nearby callers share a memoized request.
+    // Hyperliquid defaults the omitted end time to its current time.
+    const timeBucket =
       Math.floor(Date.now() / CACHE_TIME_QUANTIZE_MS) * CACHE_TIME_QUANTIZE_MS;
     const historyDuration = timerUtils.getTimeDurationMs({ year: 2 });
-    const twoYearsAgo = now - historyDuration;
+    const twoYearsAgo = timeBucket - historyDuration;
 
     const params = {
       user: normalizedAccountAddress,
       startTime: twoYearsAgo,
-      endTime: now,
       aggregateByTime: true,
       // HL caps userFillsByTime at 2000 rows; reverse to keep the latest fills.
       reversed: true,
