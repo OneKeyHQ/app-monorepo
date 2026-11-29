@@ -10,7 +10,6 @@ import { useIntl } from 'react-intl';
 
 import { Empty, Spinner, Stack, Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useIsMounted } from '../../../hooks/useIsMounted';
@@ -35,7 +34,6 @@ function LNHardwareWalletAuth({
     },
     [],
   );
-  const isHardware = accountUtils.isHwAccount({ accountId });
   const [verifyAuth, setVerifyAuth] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const { result, run } = usePromiseResult(async () => {
@@ -99,18 +97,12 @@ function LNHardwareWalletAuth({
         <Empty
           icon="PasswordOutline"
           title={intl.formatMessage({ id: ETranslations.ln_authorize_access })}
-          description={
-            isHardware
-              ? intl.formatMessage({
-                  id: ETranslations.ln_authorize_access_desc,
-                })
-              : undefined
-          }
+          description={intl.formatMessage({
+            id: ETranslations.ln_authorize_access_desc,
+          })}
           buttonProps={{
             children: intl.formatMessage({
-              id: isHardware
-                ? ETranslations.global_connect_hardware_wallet
-                : ETranslations.global_continue,
+              id: ETranslations.global_connect_hardware_wallet,
             }),
             onPress: () => {
               void refreshToken();
