@@ -4996,6 +4996,35 @@ describe('TradingViewNative K-line data state machine', () => {
     ]);
   });
 
+  it('orders a rate-limited Hyperliquid gap repair by its last send and keeps later realtime ticks', async () => {
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+
+    // The provider waits out the rate limit and sends the request again itself.
+    pushRealtimePoint(buildResponse(106, left).points[0]);
+    mockFetchHistory.mock.calls[1]?.[0].onRateLimitRetry?.();
+    pushRealtimePoint(buildResponse(118, middle).points[0]);
+    await act(async () => {
+      gap.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await gap.promise;
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 110],
+      [middle, 118],
+      [right, 120],
+    ]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+  });
+
   it('updates a repaired Hyperliquid candle during date navigation and keeps later realtime ticks', async () => {
     const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
       '1',

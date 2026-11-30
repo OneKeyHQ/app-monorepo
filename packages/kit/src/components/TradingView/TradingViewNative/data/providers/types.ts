@@ -23,6 +23,9 @@ export interface ITradingViewNativeHistoryRequest {
   // A chart drops live updates until this history loads.
   followsLatest?: boolean;
   interval: ITradingViewNativeKLineInterval;
+  // Called right before a rate-limited request is sent again. The response is
+  // as new as the last send.
+  onRateLimitRetry?: () => void;
   rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal: AbortSignal;
   timeFrom: number;

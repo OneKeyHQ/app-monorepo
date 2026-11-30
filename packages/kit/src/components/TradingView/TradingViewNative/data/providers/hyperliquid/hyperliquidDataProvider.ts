@@ -231,6 +231,7 @@ export function createTradingViewNativeHyperliquidDataProvider(
     fetchHistory: async ({
       followsLatest,
       interval,
+      onRateLimitRetry,
       rateLimitRetries,
       signal,
       timeFrom,
@@ -244,6 +245,7 @@ export function createTradingViewNativeHyperliquidDataProvider(
           environment: source.environment,
           followsLatest,
           interval: calendarInterval,
+          onRateLimitRetry,
           rateLimitRetries,
           signal,
           timeFrom,
@@ -256,6 +258,7 @@ export function createTradingViewNativeHyperliquidDataProvider(
         environment: source.environment,
         followsLatest,
         interval: '1d',
+        onRateLimitRetry,
         rateLimitRetries,
         signal,
         waitOutRateLimit,

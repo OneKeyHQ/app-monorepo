@@ -61,6 +61,7 @@ interface IFetchHyperliquidCandlesParams {
   // A retry asks for candles up to the time it is sent.
   followsLatest?: boolean;
   interval: IHyperliquidCandleInterval;
+  onRateLimitRetry?: () => void;
   // The chart's count; without one, the request counts its own retries.
   rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal?: AbortSignal;
@@ -302,6 +303,7 @@ export class TradingViewNativeHyperliquidGateway {
     environment,
     followsLatest = false,
     interval,
+    onRateLimitRetry,
     rateLimitRetries = { used: 0 },
     signal,
     startTime,
@@ -312,6 +314,7 @@ export class TradingViewNativeHyperliquidGateway {
     environment: ITradingViewNativeHyperliquidEnvironment;
     followsLatest?: boolean;
     interval: IHyperliquidCandleInterval;
+    onRateLimitRetry?: () => void;
     rateLimitRetries?: ITradingViewNativeRateLimitRetries;
     signal?: AbortSignal;
     startTime: number;
@@ -347,6 +350,7 @@ export class TradingViewNativeHyperliquidGateway {
         if (followsLatest) {
           requestEndTime = Math.max(endTime, Date.now());
         }
+        onRateLimitRetry?.();
       }
     }
   }
@@ -356,6 +360,7 @@ export class TradingViewNativeHyperliquidGateway {
     environment,
     followsLatest,
     interval,
+    onRateLimitRetry,
     rateLimitRetries,
     signal,
     timeFrom,
@@ -375,6 +380,7 @@ export class TradingViewNativeHyperliquidGateway {
       environment,
       followsLatest,
       interval,
+      onRateLimitRetry,
       rateLimitRetries,
       signal,
       startTime,

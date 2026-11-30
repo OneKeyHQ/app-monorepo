@@ -1911,10 +1911,15 @@ export function useTradingViewNativeKLine({
           name: 'history.request',
         });
         try {
-          candleSequence.current += 1;
-          const readRevision = candleSequence.current;
+          let readRevision = 0;
+          const startRead = () => {
+            candleSequence.current += 1;
+            readRevision = candleSequence.current;
+          };
+          startRead();
           const data = await rawHistoryProvider.fetchHistory({
             ...request,
+            onRateLimitRetry: startRead,
             rateLimitRetries,
           });
           const responseDataSource: IHistoryDataSource =

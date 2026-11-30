@@ -446,6 +446,30 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       );
     });
 
+    it('reports each retry right before sending it', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      mocks?.candleSnapshot
+        .mockRejectedValueOnce(httpError(429))
+        .mockRejectedValueOnce(httpError(429))
+        .mockResolvedValueOnce([buildCandle()]);
+      const sentBeforeRetry: (number | undefined)[] = [];
+
+      const result = gateway.fetchCandles({
+        ...request,
+        onRateLimitRetry: () =>
+          sentBeforeRetry.push(mocks?.candleSnapshot.mock.calls.length),
+        signal: new AbortController().signal,
+      });
+      await jest.advanceTimersByTimeAsync(4999);
+      // Not while the request still waits.
+      expect(sentBeforeRetry).toEqual([]);
+      await jest.advanceTimersByTimeAsync(5001);
+
+      await expect(result).resolves.toMatchObject({ total: 1 });
+      expect(sentBeforeRetry).toEqual([1, 2]);
+    });
+
     it('asks a request for the latest candles again up to the retry time', async () => {
       jest.setSystemTime(1_720_003_600_500);
       const gateway = new TradingViewNativeHyperliquidGateway();
@@ -589,10 +613,12 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       const rateLimit = httpError(429);
       mocks?.candleSnapshot.mockRejectedValueOnce(rateLimit);
       const abortController = new AbortController();
+      const onRateLimitRetry = jest.fn();
 
       // Pending until the abort, so it has a handler before it can reject.
       const result = gateway.fetchCandles({
         ...request,
+        onRateLimitRetry,
         signal: abortController.signal,
       });
       await jest.advanceTimersByTimeAsync(1000);
@@ -601,6 +627,7 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       await jest.advanceTimersByTimeAsync(10_000);
 
       expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(1);
+      expect(onRateLimitRetry).not.toHaveBeenCalled();
     });
 
     it('fails other request errors without waiting', async () => {
