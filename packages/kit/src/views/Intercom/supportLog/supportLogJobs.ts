@@ -111,11 +111,9 @@ async function uploadLogs(id: string) {
       state: upload,
       isCancelled: () => !isCurrent(),
       collectDigest: async () => {
-        // Native and desktop always collect everything they keep; the
-        // browser store keeps up to BROWSER_LOG_MAX_BYTES.
         const digest = await collectLogDigest(
           buildDefaultFileBaseName(),
-          'full',
+          'support',
         );
         if (isCurrent()) {
           update(id, { stage: 'uploading', sizeBytes: digest.sizeBytes });
@@ -165,7 +163,7 @@ async function uploadLogs(id: string) {
 
 // Jobs live only for this app session; after a restart the user sends the
 // logs again from the conversation.
-export function prepareSupportLogUpload({
+export function startSupportLogUpload({
   ownerUserId,
   conversationId,
   requestId,
@@ -187,29 +185,13 @@ export function prepareSupportLogUpload({
     messageClientId: generateUUID(),
     run: 0,
   });
-  return {
-    id,
-    start: () => {
-      // A conversation shows one upload; starting another replaces it.
-      for (const [key, job] of jobs) {
-        if (
-          key !== id &&
-          conversationId &&
-          job.conversationId === conversationId
-        ) {
-          jobs.delete(key);
-        }
-      }
-      void uploadLogs(id);
-    },
-  };
-}
-
-export function startSupportLogUpload(
-  params: Parameters<typeof prepareSupportLogUpload>[0],
-) {
-  const { id, start } = prepareSupportLogUpload(params);
-  start();
+  // A conversation shows one upload; starting another replaces it.
+  for (const [key, job] of jobs) {
+    if (key !== id && conversationId && job.conversationId === conversationId) {
+      jobs.delete(key);
+    }
+  }
+  void uploadLogs(id);
   return id;
 }
 

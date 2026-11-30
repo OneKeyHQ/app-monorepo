@@ -167,6 +167,7 @@ jest.mock('../supportLog/supportRequest', () => ({
   prepareNewSupportConversation: async () => 'compose-1',
   attachSupportLogs: jest.fn(),
   getSupportCompose: () => mockCompose,
+  claimSupportComposeUpload: () => undefined,
   deleteSupportCompose: jest.fn(),
 }));
 jest.mock('../supportLog/supportLogJobs', () => ({

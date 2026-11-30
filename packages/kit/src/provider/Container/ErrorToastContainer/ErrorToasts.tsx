@@ -81,6 +81,45 @@ function clearPendingTransactionsAction(intl: IntlShape): IToastAction {
   };
 }
 
+export function formatSupportErrorDetails({
+  requestId,
+  errorCode,
+  occurredAt,
+}: {
+  requestId?: string;
+  errorCode?: number | string;
+  occurredAt: number;
+}) {
+  const safeRequestId =
+    typeof requestId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      requestId,
+    )
+      ? requestId
+      : undefined;
+  const code =
+    typeof errorCode === 'number' || /^\d{1,6}$/.test(errorCode ?? '')
+      ? Number(errorCode)
+      : undefined;
+  const safeCode =
+    code !== undefined &&
+    Number.isSafeInteger(code) &&
+    code > 0 &&
+    code < 1_000_000
+      ? code
+      : undefined;
+  return {
+    requestId: safeRequestId,
+    text: [
+      safeRequestId && `RequestId: ${safeRequestId}`,
+      safeCode !== undefined && `Error Code: ${safeCode}`,
+      `Timestamp: ${new Date(occurredAt).toISOString()}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
 export function getErrorAction(
   {
     errorCode,
@@ -152,13 +191,19 @@ export function getErrorAction(
         icon: 'HelpSupportOutline',
         label: intl.formatMessage({ id: ETranslations.global_contact_us }),
         onPress: () => {
+          const timestamp = occurredAt ?? Date.now();
+          const details = formatSupportErrorDetails({
+            requestId,
+            errorCode,
+            occurredAt: timestamp,
+          });
           void contactSupportForError({
             intl,
-            requestId,
+            requestId: details.requestId,
             errorContext: {
               title: title ?? '',
-              diagnosticText,
-              occurredAt: occurredAt ?? Date.now(),
+              diagnosticText: details.text,
+              occurredAt: timestamp,
             },
           });
         },

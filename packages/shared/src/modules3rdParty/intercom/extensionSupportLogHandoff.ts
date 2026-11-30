@@ -1,8 +1,17 @@
 export type ISupportErrorContext = {
   title: string;
-  // The same text the error toast's Copy button copies.
+  // Only the support-safe fields, excluding the toast copy payload.
   diagnosticText: string;
   occurredAt: number;
+};
+
+export type ISupportHandoffPhoto = {
+  id: string;
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+  filename?: string;
 };
 
 export type ISupportLogHandoffRequest = {
@@ -11,6 +20,7 @@ export type ISupportLogHandoffRequest = {
   requestId?: string;
   errorContext?: ISupportErrorContext;
   draft?: string;
+  photo?: ISupportHandoffPhoto;
 };
 
 export type ISupportLogHandoff = ISupportLogHandoffRequest & {

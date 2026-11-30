@@ -578,7 +578,10 @@ export async function tryShowIntercom(
             conversationId: params?.conversationId,
             composeId: params?.composeId,
           },
-          { hasUnread: unreadIds.size > 0 },
+          {
+            hasUnread: unreadIds.size > 0,
+            preserveSupportStack: params?.preserveSupportStack,
+          },
         )
       )
         throw new OneKeyLocalError('Support navigation is not ready');

@@ -2,6 +2,7 @@ export type IShowIntercomParams = {
   requestId?: string;
   conversationId?: string;
   composeId?: string;
+  preserveSupportStack?: boolean;
 };
 
 export function createIntercomOpenGuard(onError: (error: unknown) => void) {

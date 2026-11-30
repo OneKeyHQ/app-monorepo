@@ -71,6 +71,7 @@ import {
 import {
   type ISupportErrorContext,
   attachSupportLogs,
+  claimSupportComposeUpload,
   deleteSupportCompose,
   getSupportCompose,
 } from '../supportLog/supportRequest';
@@ -159,7 +160,7 @@ function SupportComposer({
   ref,
   editable,
   placeholder,
-  handoffDraft,
+  initialDraft,
   image,
   failed,
   statusBar,
@@ -173,7 +174,7 @@ function SupportComposer({
   ref: Ref<ISupportComposerHandle>;
   editable: boolean;
   placeholder?: string;
-  handoffDraft?: { draft?: string };
+  initialDraft?: string;
   image?: IPickedImage;
   failed: boolean;
   // Diagnostic log upload state, shown above the field.
@@ -188,12 +189,7 @@ function SupportComposer({
   onSend: (text: string) => boolean;
 }) {
   const intl = useIntl();
-  const [draft, setDraft] = useState(handoffDraft?.draft ?? '');
-  const [appliedHandoff, setAppliedHandoff] = useState(handoffDraft);
-  if (appliedHandoff !== handoffDraft) {
-    setAppliedHandoff(handoffDraft);
-    if (handoffDraft?.draft) setDraft(handoffDraft.draft);
-  }
+  const [draft, setDraft] = useState(initialDraft ?? '');
   const [focused, setFocused] = useState(false);
   const composition = useImeCompositionLock();
   useImperativeHandle(ref, () => ({ setText: setDraft }), []);
@@ -401,6 +397,10 @@ function SupportConversationContent({
   // Placeholders cover only the first answer; later retries keep the screen.
   const initialLoading = !sessionError && !resource.settled;
   const composer = useRef<ISupportComposerHandle>(null);
+  const { composeId } = route;
+  const compose = useMemo(() => getSupportCompose(composeId), [composeId]);
+  useEffect(() => () => deleteSupportCompose(composeId), [composeId]);
+  const [handoffPhoto] = useState(() => compose?.photo);
   const [image, setImage] = useState<IPickedImage>();
   const [pending, setPending] = useState<IOutgoing>();
   const [confirmed, setConfirmed] = useState<IIntercomPart[]>([]);
@@ -413,12 +413,9 @@ function SupportConversationContent({
   const uploadController = useRef<AbortController | undefined>(undefined);
   const list = useRef<FlatList<IIntercomPart>>(null);
   const { scrollProps, followLatest } = useSupportAutoScroll(list, active);
-  const { composeId } = route;
-  const compose = useMemo(() => getSupportCompose(composeId), [composeId]);
-  useEffect(() => () => deleteSupportCompose(composeId), [composeId]);
   const [errorContext, setErrorContext] = useState(compose?.errorContext);
   // The upload this screen started before its conversation existed.
-  const [logJobId, setLogJobId] = useState(compose?.logJobId);
+  const [logJobId, setLogJobId] = useState<string>();
   const logJobIdRef = useRef(logJobId);
   logJobIdRef.current = logJobId;
   const conversationIdRef = useRef(conversationId);
@@ -430,6 +427,11 @@ function SupportConversationContent({
   useEffect(() => {
     alive.current = true;
     const files = pickedFiles.current;
+    if (handoffPhoto) {
+      const path = URL.createObjectURL(handoffPhoto.blob);
+      files.add(path);
+      setImage({ ...handoffPhoto, path });
+    }
     return () => {
       alive.current = false;
       uploadController.current?.abort();
@@ -446,7 +448,7 @@ function SupportConversationContent({
         removeSupportLog(logJobIdRef.current);
       }
     };
-  }, []);
+  }, [handoffPhoto]);
   useEffect(() => {
     if (logJob?.stage !== 'sent') return;
     removeSupportLog(logJob.id);
@@ -517,6 +519,14 @@ function SupportConversationContent({
   }, [parts]);
   const canReply =
     active && (current?.canReply ?? open?.canWriteMessage ?? false);
+  useEffect(() => {
+    if (!canReply) return;
+    const jobId = claimSupportComposeUpload(composeId);
+    if (jobId) {
+      logJobIdRef.current = jobId;
+      setLogJobId(jobId);
+    }
+  }, [canReply, composeId]);
   const repliesBlocked = current?.repliesBlocked ?? false;
   const header = current?.header ?? open?.header;
   // A conversation just created already has its header from the receipt, even
@@ -728,6 +738,7 @@ function SupportConversationContent({
         requestId: route.requestId,
         errorContext,
         draft,
+        image,
       }).then((jobId) => {
         // A new conversation binds the upload when its first message lands.
         // The extension popup hands the upload off and returns no job id.
@@ -736,7 +747,7 @@ function SupportConversationContent({
         setLogJobId(jobId);
       });
     },
-    [intl, route.userId, route.requestId, conversationId, errorContext],
+    [intl, route.userId, route.requestId, conversationId, errorContext, image],
   );
   const footer = (
     <YStack gap="$3" py="$3">
@@ -950,7 +961,7 @@ function SupportConversationContent({
               ref={composer}
               editable={canReply && !pending}
               placeholder={current?.placeholder || open?.composerPlaceholder}
-              handoffDraft={compose}
+              initialDraft={compose?.draft}
               image={image}
               failed={actionFailed}
               statusBar={logJob ? <SupportLogStatusBar job={logJob} /> : null}

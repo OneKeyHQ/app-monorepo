@@ -10,30 +10,33 @@ import type {
   ISupportLogHandoff,
   ISupportLogHandoffRequest,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff';
+import type { IIntercomImage } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import { notifyIntercomOpenFailed } from '@onekeyhq/shared/src/modules3rdParty/intercom/openFailure';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/utils/extUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { waitAsync } from '@onekeyhq/shared/src/utils/promiseUtils';
 
-import { showIntercom, tryShowIntercom } from '../client';
+import { tryShowIntercom } from '../client';
 import { getCurrentIntercomUserId } from '../client/identity';
 
 import { showSupportLogConsentDialog } from './showSupportLogConsentDialog';
 import {
-  prepareSupportLogUpload,
-  removeSupportLog,
-  startSupportLogUpload,
-} from './supportLogJobs';
+  readSupportHandoffPhoto,
+  removeSupportHandoffPhoto,
+  stageSupportHandoffPhoto,
+} from './supportHandoffPhoto';
+import { startSupportLogUpload } from './supportLogJobs';
 
 import type { IntlShape } from 'react-intl';
 
 export type { ISupportErrorContext };
 
 type ISupportCompose = {
-  logJobId?: string;
+  upload?: Parameters<typeof startSupportLogUpload>[0];
   errorContext?: ISupportErrorContext;
   draft?: string;
+  photo?: Awaited<ReturnType<typeof readSupportHandoffPhoto>>;
 };
 
 // Route params carry only this id, so diagnostic text never reaches a URL.
@@ -46,35 +49,51 @@ export const deleteSupportCompose = (id?: string) => {
   if (id) composes.delete(id);
 };
 
+export function claimSupportComposeUpload(id?: string) {
+  const compose = getSupportCompose(id);
+  if (!compose?.upload) return undefined;
+  const upload = compose.upload;
+  compose.upload = undefined;
+  return startSupportLogUpload(upload);
+}
+
 function createSupportCompose(compose: ISupportCompose) {
   const id = generateUUID();
   composes.set(id, compose);
   return id;
 }
 
-const startUpload = (
+const supportLogUploadParams = (
   intl: IntlShape,
   ownerUserId: string | null,
   target: { conversationId?: string; requestId?: string } = {},
-) =>
-  startSupportLogUpload({
-    ownerUserId,
-    ...target,
-    messageTitle: intl.formatMessage({
-      id: ETranslations.support_log_attached__msg,
-    }),
-  });
+) => ({
+  ownerUserId,
+  ...target,
+  messageTitle: intl.formatMessage({
+    id: ETranslations.support_log_attached__msg,
+  }),
+});
 
 // The extension popup and approval window close as soon as they lose focus,
 // which would end an upload running in them; the expanded tab stays open.
 const shouldHandOffUpload = () =>
   platformEnv.isExtensionUiPopup || platformEnv.isExtensionUiStandaloneWindow;
 
-async function handOffToExpandTab(handoff: ISupportLogHandoffRequest) {
+async function handOffToExpandTab(
+  handoff: ISupportLogHandoffRequest,
+  image?: IIntercomImage,
+) {
+  let photo: ISupportLogHandoffRequest['photo'];
   try {
-    await backgroundApiProxy.serviceApp.handOffExtensionSupportLogs(handoff);
+    if (image) photo = await stageSupportHandoffPhoto(image);
+    await backgroundApiProxy.serviceApp.handOffExtensionSupportLogs({
+      ...handoff,
+      ...(photo ? { photo } : {}),
+    });
     closeExtensionPopupAfterExpandTabOpen();
   } catch (error) {
+    if (photo) await removeSupportHandoffPhoto(photo.id).catch(() => {});
     notifyIntercomOpenFailed(error);
   }
 }
@@ -104,9 +123,9 @@ export async function prepareNewSupportConversation({
   }
   return createSupportCompose({
     errorContext,
-    logJobId:
+    upload:
       choice === 'upload'
-        ? startUpload(intl, ownerUserId, { requestId })
+        ? supportLogUploadParams(intl, ownerUserId, { requestId })
         : undefined,
   });
 }
@@ -120,6 +139,7 @@ export async function attachSupportLogs({
   requestId,
   errorContext,
   draft,
+  image,
 }: {
   intl: IntlShape;
   ownerUserId: string | null;
@@ -127,6 +147,7 @@ export async function attachSupportLogs({
   requestId?: string;
   errorContext?: ISupportErrorContext;
   draft?: string;
+  image?: IIntercomImage;
 }) {
   const choice = await showSupportLogConsentDialog({
     variant: 'conversation',
@@ -135,16 +156,15 @@ export async function attachSupportLogs({
   if (choice !== 'upload') return undefined;
   // The popup closes on blur, including before the first message exists.
   if (shouldHandOffUpload()) {
-    await handOffToExpandTab({
-      ownerUserId,
-      conversationId,
-      requestId,
-      errorContext,
-      draft,
-    });
+    await handOffToExpandTab(
+      { ownerUserId, conversationId, requestId, errorContext, draft },
+      image,
+    );
     return undefined;
   }
-  return startUpload(intl, ownerUserId, { conversationId, requestId });
+  return startSupportLogUpload(
+    supportLogUploadParams(intl, ownerUserId, { conversationId, requestId }),
+  );
 }
 
 // Error toasts open a new conversation directly, skipping the support home.
@@ -158,13 +178,17 @@ export async function contactSupportForError({
   errorContext: ISupportErrorContext;
 }) {
   try {
+    const ownerUserId = await getCurrentIntercomUserId();
     const composeId = await prepareNewSupportConversation({
       intl,
-      ownerUserId: await getCurrentIntercomUserId(),
+      ownerUserId,
       errorContext,
       requestId,
     });
-    if (composeId) await showIntercom({ requestId, composeId });
+    if (!composeId) return;
+    if (!(await tryShowIntercom({ requestId, composeId }, ownerUserId))) {
+      deleteSupportCompose(composeId);
+    }
   } catch (error) {
     notifyIntercomOpenFailed(error);
   }
@@ -197,37 +221,39 @@ async function resumeSupportHandoff(
       handoff.ownerUserId !== ownerUserId
     ) {
       await storage.remove(key);
+      if (handoff.photo) {
+        await removeSupportHandoffPhoto(handoff.photo.id).catch(() => {});
+      }
       return;
     }
     const { conversationId, requestId, errorContext, draft } = handoff;
-    const upload = prepareSupportLogUpload({
-      ownerUserId,
-      conversationId,
-      requestId,
-      messageTitle: intl.formatMessage({
-        id: ETranslations.support_log_attached__msg,
-      }),
-    });
+    const photo = handoff.photo
+      ? await readSupportHandoffPhoto(handoff.photo)
+      : undefined;
+    if (signal.aborted) return;
     const composeId = createSupportCompose({
-      logJobId: upload.id,
+      upload: supportLogUploadParams(intl, ownerUserId, {
+        conversationId,
+        requestId,
+      }),
       errorContext,
       draft,
+      photo,
     });
     let accepted = false;
     try {
       const presented = await tryShowIntercom(
-        { conversationId, requestId, composeId },
+        { conversationId, requestId, composeId, preserveSupportStack: true },
         ownerUserId,
       );
       if (!presented || signal.aborted) return;
       await storage.remove(key);
       accepted = true;
-      upload.start();
-    } finally {
-      if (!accepted) {
-        deleteSupportCompose(composeId);
-        removeSupportLog(upload.id);
+      if (handoff.photo) {
+        await removeSupportHandoffPhoto(handoff.photo.id).catch(() => {});
       }
+    } finally {
+      if (!accepted) deleteSupportCompose(composeId);
     }
   });
 }

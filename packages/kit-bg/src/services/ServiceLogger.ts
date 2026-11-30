@@ -28,7 +28,10 @@ import { BrowserLogExport } from './logger/BrowserLogExport';
 import { createLogArchive } from './logger/createLogArchive';
 import createLogStore from './logger/createLogStore';
 import { notifyLogReset } from './logger/logReset';
-import { redactLogSnapshot } from './logger/redactLogSnapshot';
+import {
+  filterSupportLogSnapshot,
+  redactLogSnapshot,
+} from './logger/redactLogSnapshot';
 import ServiceBase from './ServiceBase';
 
 const RESET_DIAGNOSTIC_LOG_MAX_BYTES = 256 * 1024;
@@ -151,7 +154,7 @@ class ServiceLogger extends ServiceBase {
 
   @backgroundMethod()
   async beginLogExport({ scope = 'recent' }: { scope?: ILogExportScope } = {}) {
-    if (scope !== 'recent' && scope !== 'full')
+    if (scope !== 'recent' && scope !== 'full' && scope !== 'support')
       throw new OneKeyLocalError('Invalid log export scope');
     if (this.resetExportBlocked) {
       throw new OneKeyLocalError('Log export unavailable during app reset');
@@ -167,7 +170,12 @@ class ServiceLogger extends ServiceBase {
           this.resetDiagnosticBuffer.map((item) => item.message),
           { type: 'text/plain' },
         );
-        return createLogArchive(snapshot, isCancelled);
+        return createLogArchive(
+          scope === 'support'
+            ? await filterSupportLogSnapshot(snapshot, isCancelled)
+            : snapshot,
+          isCancelled,
+        );
       });
     }
     const store = this.persistentLogs;
@@ -179,10 +187,12 @@ class ServiceLogger extends ServiceBase {
       // Web shares the UI heap; extension background must also flush its own tail.
       await loggerUtils.flushPendingRepeat();
       const snapshot = await store.snapshot(
-        scope === 'full' ? BROWSER_LOG_MAX_BYTES : RECENT_LOG_EXPORT_BYTES,
+        scope === 'recent' ? RECENT_LOG_EXPORT_BYTES : BROWSER_LOG_MAX_BYTES,
       );
       return createLogArchive(
-        await redactLogSnapshot(snapshot, isCancelled),
+        scope === 'support'
+          ? await filterSupportLogSnapshot(snapshot, isCancelled)
+          : await redactLogSnapshot(snapshot, isCancelled),
         isCancelled,
       );
     });
