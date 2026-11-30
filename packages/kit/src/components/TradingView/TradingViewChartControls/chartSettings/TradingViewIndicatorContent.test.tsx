@@ -34,7 +34,8 @@ const mockYStack = jest.fn(
 const mockButton = jest.fn(
   ({ children }: IMockLayoutProps) => children ?? null,
 );
-const mockIconButton = jest.fn((_props: IMockLayoutProps) => null);
+type IMockIconButtonProps = IMockLayoutProps & { hotKey?: boolean };
+const mockIconButton = jest.fn((_props: IMockIconButtonProps) => null);
 type IMockActionListProps = {
   items?: {
     label: string;
@@ -72,7 +73,7 @@ jest.mock('@onekeyhq/components', () => ({
     mockDialogContainer(props),
   Footer: (props: ComponentProps<typeof DialogContainer>) =>
     mockDialogFooter(props),
-  IconButton: (props: IMockLayoutProps) => mockIconButton(props),
+  IconButton: (props: IMockIconButtonProps) => mockIconButton(props),
   ScrollView: (props: IMockLayoutProps) => mockScrollView(props),
   SizableText: ({ children }: IMockLayoutProps) => children ?? null,
   Stack: (props: IMockLayoutProps) => mockStack(props),
@@ -246,6 +247,9 @@ describe('TradingView indicator settings layout', () => {
     expect(
       mockIconButton.mock.calls.map(([buttonProps]) => buttonProps.testID),
     ).toEqual(['trading-view-indicator-settings-reset-menu-trigger']);
+    // The chevron is the only way to this reset, so it must work from the
+    // keyboard.
+    expect(mockIconButton.mock.calls[0][0].hotKey).toBe(true);
     const { items } = mockActionList.mock.calls[0][0];
     expect(items).toHaveLength(1);
     const item = items?.[0];

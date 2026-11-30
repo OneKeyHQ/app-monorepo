@@ -101,6 +101,8 @@ export function TradingViewSettingsDialog({
                   variant="secondary"
                   // IconButton does not resolve `$md`, unlike Button.
                   size={md ? 'large' : 'medium'}
+                  // IconButton ignores Enter and Space unless it opts in.
+                  hotKey
                   borderTopLeftRadius={0}
                   borderBottomLeftRadius={0}
                   disabled={isSubmitting}
