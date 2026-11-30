@@ -10200,9 +10200,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-app-update@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-app-update@npm:6.8.0-52"
+"@onekeyfe/react-native-app-update@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-app-update@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-bundle-crypto": "*"
     "@onekeyfe/react-native-native-logger": "*"
@@ -10210,30 +10210,30 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/c170532b8671482cdb85598fcd5d62a9a7750fcd879f4e02069350165e5e461e865f107a9602bf99b031d2a1dfaa844efbacaabafe65790d17bc55fc1556ca59
+  checksum: 10/e0d0715cb782e00a84360e644149efe3501fbbab34bf937049e0611903a128d89680cc1c65eaba03e79b6c1a931317122a4c1a565847f5e4ec0d80002eb5a59f
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-auto-size-input@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.8.0-52"
+"@onekeyfe/react-native-auto-size-input@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/8c88082ed492991033929fba6dc07ccd4cee5661e1704fb73454bc73317f87118c94de21a3d37f3dc287b12db17ec9636195d3a233afc98e9dce66e6a2bc7c19
+  checksum: 10/b8f4ebd58b2057cf8d1469b72b3a31dd0774efe28911b330512da3cbd76b03cdb745b71c160ac97cfd7d5d98016192d013630f954fea71ca38b3d555f74d525b
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-background-thread@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-background-thread@npm:6.8.0-52"
+"@onekeyfe/react-native-background-thread@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-background-thread@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-bundle-update": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/942e635b04a1d9ddab17f132d3ff31b4f79fdbf3e8cc19e5cf600db75edc5c7e6f94f9c299918b10fe4c428d004196dc43041aed20747e3c4e68f21505ff39ff
+  checksum: 10/73af02d4d3f358d812d3fe8393df48fef2f5e28d249f68e81b97d63ccacbf73760e02cd709a1d43777823604b143e21c99de3cefd5396ea015c6e024704d39de
   languageName: node
   linkType: hard
 
@@ -10247,9 +10247,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bottom-tabs@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-bottom-tabs@npm:6.8.0-52"
+"@onekeyfe/react-native-bottom-tabs@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-bottom-tabs@npm:6.8.0-53"
   dependencies:
     react-freeze: "npm:^1.0.0"
     sf-symbols-typescript: "npm:^2.0.0"
@@ -10258,25 +10258,25 @@ __metadata:
     "@onekeyfe/react-native-image": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/1cb46b30faa82bf1f3a2a070664167f84bb4c4a7d8c1c87a539d8ca6561ade392efb29d4d5399558637a19971573ddaa5180a435c681cfe06a760a2d7d8b05dd
+  checksum: 10/d3180914cb9b82e293cf3d2155549beb1a559cf0f9aa2ffd2d2ff8eff3f09449004ae22e418662075c99ac32c0f2055242ef1919187fc0d18ebb283077c93725
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bundle-crypto@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-bundle-crypto@npm:6.8.0-52"
+"@onekeyfe/react-native-bundle-crypto@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-bundle-crypto@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/351e790b28a3e56ed67d7aaf2e440ac5d60186403289620a74824275d04b73ac70d28322716adf47ffca1035dbafeaf09145c84d14933a45aab81c7f50a2769a
+  checksum: 10/87c1d59a17aca59af3a4af6db3b5f81b7fb2e57a065f30ac632a06c6911ce6d6db9cd69ba9566d3efd17ad23c401e67ca2d698d6937896460cd9941dacd8a909
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bundle-update@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-bundle-update@npm:6.8.0-52"
+"@onekeyfe/react-native-bundle-update@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-bundle-update@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-bundle-crypto": "*"
     "@onekeyfe/react-native-native-logger": "*"
@@ -10284,144 +10284,144 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/70afae04903e8c2f00bb1d8d3f26f24d46241216aaead39afb43ff8d90f56e9646db73fa42bf25375033001ec4e94b22c9a17f416885cc3b1b5a45ac5f592ffc
+  checksum: 10/a4554184f64a9e0953499984e1c9e0ebd608e75394f092c78614883b3e36a87ec01d4af8e5a4d971a4c2fd9bff6f761e7fb6b4d7f607bdbf43763251a64cb2e9
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-capture-protection@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-capture-protection@npm:6.8.0-52"
+"@onekeyfe/react-native-capture-protection@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-capture-protection@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/da5862351e55c0bf46d349c4376b6f10adf2ca0e13a384a219276d0515d2f1aca684739590f24ecf275e9909a0c5c2fa992bd05482829360a9438cbe690fc274
+  checksum: 10/fa629cbf2e35126238bac0a618b0965fa4dc9141a6eb8a9bd1ec6ccc7458b3f31a25d8b6f3f633c5561477ce6f336ed07bfb745b6b180d816c948afe3150f0a8
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-chart-webview@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-chart-webview@npm:6.8.0-52"
+"@onekeyfe/react-native-chart-webview@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-chart-webview@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/a3dadd4c62cc010af5393dd265b83cd018e11994cfbaf4f3b806f76da57b9f8c3cec3867247ce1f831c6d309bc376ba47906c27c2c6b4bfca301bcaae4872ff6
+  checksum: 10/f9eafb620fb3d4b8306bf8fedcb73846d68c74401e3fc74d50158990282dfac4febd8614bce79063259f918557be9c960947f761cda5fad68e1ea76f632b2825
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-52"
+"@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/9311b1b3bbb35b801153910292c61f01932bdca3779f941dc7c77ba0f9936a51004aa35588c42d0ced1d959dd32effb468f65e16a2ebca8c0cc541ef799e4aa3
+  checksum: 10/5a752379f8f1eae65fea8f0dbe7123508e25dd4179a47895c1c0f0fbab1af49206d1bb78a659f97a54811146200f182bdacaa50abbdb3d8886625a8b78e3f9b6
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-52"
+"@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/707db7bde1deccd4267ec5fe99fdb357174dd65f6e21a9f6e4761754f91d23740fe23c19c4881c583bd87278e64c203da27f59d1e7b9f80e63ba9cf205357803
+  checksum: 10/d5bf25218cd5da36bca6de0a8927ff70c13149e3cd52afb05b23ef667356d60b677a6ee69193668f4516b432e7045ea13fff7d0ad556800b59f11b0ca54b3f5e
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-device-utils@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-device-utils@npm:6.8.0-52"
+"@onekeyfe/react-native-device-utils@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-device-utils@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/76b23fa80eaa003ed33f9f0590c6bd723613f05df3dab53d7b303b86f623ced686766cca950933d707ff48b2ff3ad436f9d8aa720f51a5b4884ffdca2b6f25a3
+  checksum: 10/8ff5c3af6e0f8e84d57f197710017ada0b062c97becd79afe5993be8dd3a3a4f9743f44d95f6a5593b536dcaca19bb81f63f89f397c7e9d2e6bb01808dbb86f8
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-image-crop-picker@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-image-crop-picker@npm:6.8.0-52"
+"@onekeyfe/react-native-image-crop-picker@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-image-crop-picker@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/42c365155330541e804cc7c62324afaf010a867220233ab2bb7339d1562ccbffd56025b1a124f3e89df8dcefd47b8e851b10157349bf0bd6a01b3a1e3746cc1a
+  checksum: 10/5fddf1a766d2767459739d61676e05c6a713db52e2ea9d4852db433e9c39951a24cc57fed61632fcda26e5fc8984aca05f4e953107c8c37bbc54de083503a2f3
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-image@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-image@npm:6.8.0-52"
+"@onekeyfe/react-native-image@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-image@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-skeleton": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/6fdaa496d873cd2288dbbf28eca0d91b188276fa2b9cf99900b8ab52714db0a791f0b7e46e4d5c369d76201685a7c64b3906612f33e34f6207a2c4f6e54c21d5
+  checksum: 10/4053f49c3689def23e02a69a9f69f4018e377baf55eea9c664ceb7b280969eea9f7394d8161f9cfe842d0767e2a2125bed5babf2413a2a57d9736dd225d8346e
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-keychain-module@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-keychain-module@npm:6.8.0-52"
+"@onekeyfe/react-native-keychain-module@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-keychain-module@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/ff7e9acf84ac91350962b7c5752a4ad79b2a2e999857fdc8f78e007ab37c2f72f90450045c49c6c0890a7c18ca6fddb9590c9a0556ef3408fdac42934b7a1072
+  checksum: 10/50ac42725024034f12d1decaaeff0ac4b18fb89f15387ef96ae46988e94000a6a65624862f7162532c41adde3e6de70f0aff1508cdf53d72327ad44e62bb253b
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-lite-card@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-lite-card@npm:6.8.0-52"
+"@onekeyfe/react-native-lite-card@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-lite-card@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/30479d137eefa9e2c24aec633f78ea5ab55cc31caa78c7e4df6bb7e7acfa2850459f2a32dfb8e3f859a135a95cee5952069ae8d85bd3493c318508e5e55c33e9
+  checksum: 10/a684aa4a59b2c73464dacb6294ec9a557abb0058c47a77f005631a3d87dccb7f64db615294b2218351dd2d4ad413614c6f577f8ec9a19a9cc1e2908189b68782
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-list@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-native-list@npm:6.8.0-52"
+"@onekeyfe/react-native-native-list@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-native-list@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/48c4c9ce2d7ffa0a5a3470f631a3bc969fc64df1f04909a1dd153d35856fbbaab92ea0c18040d8cca5663237f42131ffa2da59676c5c721548fdab52310bd44b
+  checksum: 10/81b619e40a61adcca8f468d57a05e25b5f611025294972537d98790f5b5fba987d7a5fa27caf3fc0c57d47f1e880fc6c0dc97d93d823006b16b5378e3dd3693c
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-logger@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-native-logger@npm:6.8.0-52"
+"@onekeyfe/react-native-native-logger@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-native-logger@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/7e111a3c1cdad97aaaa2c4079722f64b571b838ede1e3b1a921abdbd6cc137c2198697cacdcdf57a45271391427247b6d3805d0c6250a005f6447e5bbd5f5922
+  checksum: 10/d2841b1e0e9644763121bc0038c239e4c15af1f1850583bccd7b64344e38bb43f2a7a99c3838b080f5dda6f943e0a37337ff527e774dd4828a8ea28a87c0bb41
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-overlay@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-native-overlay@npm:6.8.0-52"
+"@onekeyfe/react-native-native-overlay@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-native-overlay@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-dom: "*"
@@ -10429,70 +10429,70 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10/32808bc43e342de97331ab60fbd12b6726380e417b06a4b445b1abc46d3b5077535e40ed617ba0e7a08a7c19c4ea237427939f1cdedde76404c493bf6da1e4a7
+  checksum: 10/f885670afcf26a3b7bcc8df04ff21f7de0c52c210c23e5abd47f00255abf6b41aac7c4c7e6623e1095e9fdb382b9e3b197a1197f5e5f520e6bb220129982eeb9
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-network-throttle@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-network-throttle@npm:6.8.0-52"
+"@onekeyfe/react-native-network-throttle@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-network-throttle@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/867ede055899ae28424b00a48b3d8d9ae34b706ec3b081905448091765f59ff6057da0ec9a35e2fb8dc1589255b3f6ac0540fce5705a26752310a329c0322242
+  checksum: 10/f497a1c213f052b7fa93c8595cb7a32b7dc51e1bef0a00f7390d6be0998d23b2cab821b947f4ab2835b42aa8aab64c36862c6a93aaa100e89761eae31891a6c8
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-perf-memory@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-perf-memory@npm:6.8.0-52"
-  peerDependencies:
-    "@onekeyfe/react-native-native-logger": "*"
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/5aa8ac099687e96a9d66b9896ecfa2827576b7f880fb3dd033a9db99799fe06a261a79b5a2aeab4999345675bb1fbadbc5b6d44c51e47f1be8a0d4928de0440f
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-perf-stats@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-perf-stats@npm:6.8.0-52"
+"@onekeyfe/react-native-perf-memory@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-perf-memory@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/8933ba28b5a2fa3239a5142f3772ac328d4a519af0e6db71324c1c4f509f76d0353b8e69a682345ee536c52349154c8a226b2c2484bdc63b52070faccfd2ae36
+  checksum: 10/78f459507225985d02618e114dccee1cd235d60251314fbfcfe94c0ca97e44cc4602cafe5fb7aa22b243b39c685f4ec7c642688be2acabaa8e00367b7f11caf1
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-52"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/670cc5e7f4afca4002fbf0b96327332f9ccde426f93389fa75a604ff8139e39eed7fb3c5bf0a303378038a93b014303997fcd46f67c0adfffcbdf6cb151a87af
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-photo-library@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-photo-library@npm:6.8.0-52"
+"@onekeyfe/react-native-perf-stats@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-perf-stats@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/2831d5d4269e14288c48d4576a76fcd73a4a90df7789848c93e8b3e4c07ad233e17aac079c7463661bc008c6784bf4cad3377704b31fa6d5d9359d7097d16fda
+  checksum: 10/fa532f0775b0c248ba9323078674d1105db8349ed45639daa95af37cb350c993134afb0e8ff8c98121f4debfcf1e0904d765a0cdc5394fc2a2d0b4eb7daaa59c
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-qr-scanner@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-qr-scanner@npm:6.8.0-52"
+"@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-53"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/8275c6eb3310ffb0043e2ac0fa713b2f046d7301a08c12fcaa3da8a9549c8d1b7bd79c55de941c5e5f666c34dc263bff7c8e8b33aed85ec3513c06588cef4bc2
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-photo-library@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-photo-library@npm:6.8.0-53"
+  peerDependencies:
+    "@onekeyfe/react-native-native-logger": "*"
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/e2fb09639c30aa6905cbd7d5f1a3221cddd3e7dc3dd03ba16a3bab2e3e783d45789a593a217c21e3f93d4a995ab695e6553893c317f1e334096b6b790126293e
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-qr-scanner@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-qr-scanner@npm:6.8.0-53"
   dependencies:
     "@ngraveio/bc-ur": "npm:1.1.13"
     zxing-wasm: "npm:3.1.3"
@@ -10500,109 +10500,109 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/a35cef714de48fa490a0a17847a1ad6099536d3b9f923a6a7c40cbfc40576427e333dd83722a836ded247dced0e09d7e25e35bcef598103005b776c6ef5ec4b6
+  checksum: 10/6ec178c9c493e8471b629188bd1389f9a1edc65967fe8d10cfd34d8009db381d1b9e2dd25a022380e27821bc33a258eca04b81da767f45af9ee1066c6f0e2832
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-range-downloader@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-range-downloader@npm:6.8.0-52"
+"@onekeyfe/react-native-range-downloader@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-range-downloader@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/7f025f7be14ac307b429443dfd11aabf8da0278ca3d62f0d3c844db46dfa401017eda646daa8330c5e924fa2b8bac7016eb8ac4f075101d6fea2380f32684971
+  checksum: 10/9100c7a4036cf1bdff7ff3332b4252c72e9e50bea7067773f6bd889d4609c2667373cbe00179312595a78fa491ed2e3508a92ef25c6f9083e06b7aa7b8f5a40e
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-scroll-guard@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-scroll-guard@npm:6.8.0-52"
+"@onekeyfe/react-native-scroll-guard@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-scroll-guard@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/3d3ff6c4ab2ddefcc87806c173ac41ab92caff16f679f6fb9a08cbde0bc810aaa53dac0b2f669cf47f8bc6f792b6b804a8947d7a329722e9f4c8842bf3a42cb6
+  checksum: 10/55967626ac5ff3d0cb0215366d932910383b7dd4bb4abd72fba7f67e2d09745002c7d804298d2158b80c4f8abde11fd49f1e8b806903fc578fea017f9fbd5080
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-segment-slider@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-segment-slider@npm:6.8.0-52"
+"@onekeyfe/react-native-segment-slider@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-segment-slider@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/43c7aedd14f299c8fc977c8b4241c0934f7e92f706ac3fe527cfea27d0225de587713c3acf55ab0f50deb83da2aa395980770d8e05167ead3b5b9ca15c58e23f
+  checksum: 10/fc573b048aaf23df4a1253404c783c87e3c32dabbeed748b077c751d552288f43fcc0f6e691b660a0d5cf8ecd6dfb099d2f93039bc90f2d35495986507d3321e
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-skeleton@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-skeleton@npm:6.8.0-52"
+"@onekeyfe/react-native-skeleton@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-skeleton@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/ca509d4c14195ae4c8d619647a23cc6b1c593e8e7da933b3a08bb60d585e803fa82e148412f4f1d95a6609f39ece6a2f601cd1cefa1d2a2d0cc5000c866b7e77
+  checksum: 10/b9a2bee14e1885912d4dfaeb2fbac27a2dc5026262e717d368d451adc42cb2168e658037dc96b97a51d5ff99b4d733629b1893c9e160af1d2dbc6d34ea30b53b
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-sni-connect@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-sni-connect@npm:6.8.0-52"
+"@onekeyfe/react-native-sni-connect@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-sni-connect@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/879c074e466088c0a5da21a48f54d8a77d1aae57425da10fde30728ebadd47f696860cad085c7eed8e0e5833759d0f969113f494292f8a565e2d39fbd4c70c35
+  checksum: 10/08113e9f626335ef326bf507abdb6d171f19b1716475e12f3f1431e541daadb2c7841dc1dc88820f4c58b6833284a0c15a339299b86b934dd0a821f23f764fa0
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-splash-screen@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-splash-screen@npm:6.8.0-52"
+"@onekeyfe/react-native-splash-screen@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-splash-screen@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/b65306ec53718f8e4596c6e4ad19772bde86b69420a7d59370bdf15b0b6a6fa88bc618ac8be19c11576876b69a795a71c9e798f25e1d1e2e4a6fc6229b8f5111
+  checksum: 10/8a26b7ed7a18c5b501886d6e5e8256c21f40ac1ddea6811b28ce67464776b3ed52c1d3ff9ef1e0a392704d0f3dae627accb1c3dfeb269cd666985f6c4bbfd658
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-52"
+"@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-bundle-update": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/1e2372d9fbcf039f2b044596ede3dc439b82d3b807e3d608d15a133dcaadefa5fe7b017421e049ee5e80fc0019c52fe80379664933a4b276fed15b387b985086
+  checksum: 10/cf90758a2ac04f21da4f61049978ff1d8020fd931f6dc4e7e56f1af3b685b096e3bdaeecc069cd07169dab604bf670e576ebb9458b67b5cadc9a805850ade04c
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-text-input@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-text-input@npm:6.8.0-52"
+"@onekeyfe/react-native-text-input@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-text-input@npm:6.8.0-53"
   dependencies:
     invariant: "npm:^2.2.4"
     nullthrows: "npm:^1.1.1"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/5cb6ae25707462f4bd107cb749a2e9889cd6f10d42b78eba92cc7007af6cae82a5335137d4fd4fdc00eedbe5eb5e361343a4ccee10dfdecc48cd5631126c5120
+  checksum: 10/8473f583f498ce229ebaeef3ffce612af4c2dbf1432883721333dba5435dbe8ecbad85c9ebb744e843c0c9f11806458f37b60e42c4ddf6d44da64a275048163d
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-text@npm:6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-text@npm:6.8.0-52"
+"@onekeyfe/react-native-text@npm:6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-text@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/8a0113f642609de5cf3648f59970a3e5415b753a560b789a1867d761d97857105b71d7cf19a4b68e78be501b808cbd06a093f9acf758dbeadb67681ccd8fab1b
+  checksum: 10/d71782c6520bd1b78f417699e3edfc016785daf8b67d777e348ccdbe2967c6883a5d86ed83109cb2c842af71304737b0b04fe7d6d9f45089032afae567684991
   languageName: node
   linkType: hard
 
@@ -10845,7 +10845,7 @@ __metadata:
     react-native-confirmation-code-field: "npm:9.0.0"
     react-native-copy-asset: "npm:^3.0.2"
     react-native-draggable-flatlist: "npm:4.0.3"
-    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-52"
+    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-53"
     react-native-harness: "npm:1.0.0-alpha.25"
     react-native-reanimated: "npm:4.7.1"
     react-native-screens: "npm:~4.30.0"
@@ -10896,11 +10896,11 @@ __metadata:
   resolution: "@onekeyhq/components@workspace:packages/components"
   dependencies:
     "@floating-ui/dom": "npm:^1.8.0"
-    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-52"
-    "@onekeyfe/react-native-image": "npm:6.8.0-52"
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-52"
-    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-52"
-    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-52"
+    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-53"
+    "@onekeyfe/react-native-image": "npm:6.8.0-53"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-53"
+    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-53"
+    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-53"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
     "@react-navigation/bottom-tabs": "npm:7.10.1"
     "@react-navigation/elements": "npm:2.9.5"
@@ -11036,7 +11036,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit-bg@workspace:packages/kit-bg"
   dependencies:
-    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-52"
+    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-53"
     "@panva/hpke-noble": "npm:1.0.6"
     "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2"
     "@types/yauzl": "npm:2.10.3"
@@ -11059,9 +11059,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit@workspace:packages/kit"
   dependencies:
-    "@onekeyfe/react-native-native-list": "npm:6.8.0-52"
-    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-52"
-    "@onekeyfe/react-native-text": "npm:6.8.0-52"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-53"
+    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-53"
+    "@onekeyfe/react-native-text": "npm:6.8.0-53"
     "@onekeyhq/components": "npm:*"
     "@types/d3-scale": "npm:^4.0.3"
     "@types/d3-shape": "npm:^3.1.1"
@@ -11094,46 +11094,46 @@ __metadata:
     "@gorhom/bottom-sheet": "npm:5.2.14"
     "@lavamoat/react-native-lockdown": "npm:3.0.0"
     "@notifee/react-native": "npm:9.1.8"
-    "@onekeyfe/react-native-app-update": "npm:6.8.0-52"
-    "@onekeyfe/react-native-auto-size-input": "npm:6.8.0-52"
-    "@onekeyfe/react-native-background-thread": "npm:6.8.0-52"
+    "@onekeyfe/react-native-app-update": "npm:6.8.0-53"
+    "@onekeyfe/react-native-auto-size-input": "npm:6.8.0-53"
+    "@onekeyfe/react-native-background-thread": "npm:6.8.0-53"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
-    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-52"
-    "@onekeyfe/react-native-bundle-crypto": "npm:6.8.0-52"
-    "@onekeyfe/react-native-bundle-update": "npm:6.8.0-52"
-    "@onekeyfe/react-native-capture-protection": "npm:6.8.0-52"
-    "@onekeyfe/react-native-chart-webview": "npm:6.8.0-52"
-    "@onekeyfe/react-native-check-biometric-auth-changed": "npm:6.8.0-52"
-    "@onekeyfe/react-native-cloud-kit-module": "npm:6.8.0-52"
-    "@onekeyfe/react-native-device-utils": "npm:6.8.0-52"
-    "@onekeyfe/react-native-image": "npm:6.8.0-52"
-    "@onekeyfe/react-native-image-crop-picker": "npm:6.8.0-52"
-    "@onekeyfe/react-native-keychain-module": "npm:6.8.0-52"
-    "@onekeyfe/react-native-lite-card": "npm:6.8.0-52"
-    "@onekeyfe/react-native-native-list": "npm:6.8.0-52"
-    "@onekeyfe/react-native-native-logger": "npm:6.8.0-52"
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-52"
-    "@onekeyfe/react-native-network-throttle": "npm:6.8.0-52"
-    "@onekeyfe/react-native-perf-memory": "npm:6.8.0-52"
-    "@onekeyfe/react-native-perf-stats": "npm:6.8.0-52"
-    "@onekeyfe/react-native-perp-depth-bar": "npm:6.8.0-52"
-    "@onekeyfe/react-native-photo-library": "npm:6.8.0-52"
-    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-52"
-    "@onekeyfe/react-native-range-downloader": "npm:6.8.0-52"
-    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-52"
-    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-52"
-    "@onekeyfe/react-native-skeleton": "npm:6.8.0-52"
-    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-52"
-    "@onekeyfe/react-native-splash-screen": "npm:6.8.0-52"
-    "@onekeyfe/react-native-split-bundle-loader": "npm:6.8.0-52"
-    "@onekeyfe/react-native-text": "npm:6.8.0-52"
-    "@onekeyfe/react-native-text-input": "npm:6.8.0-52"
+    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-53"
+    "@onekeyfe/react-native-bundle-crypto": "npm:6.8.0-53"
+    "@onekeyfe/react-native-bundle-update": "npm:6.8.0-53"
+    "@onekeyfe/react-native-capture-protection": "npm:6.8.0-53"
+    "@onekeyfe/react-native-chart-webview": "npm:6.8.0-53"
+    "@onekeyfe/react-native-check-biometric-auth-changed": "npm:6.8.0-53"
+    "@onekeyfe/react-native-cloud-kit-module": "npm:6.8.0-53"
+    "@onekeyfe/react-native-device-utils": "npm:6.8.0-53"
+    "@onekeyfe/react-native-image": "npm:6.8.0-53"
+    "@onekeyfe/react-native-image-crop-picker": "npm:6.8.0-53"
+    "@onekeyfe/react-native-keychain-module": "npm:6.8.0-53"
+    "@onekeyfe/react-native-lite-card": "npm:6.8.0-53"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-53"
+    "@onekeyfe/react-native-native-logger": "npm:6.8.0-53"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-53"
+    "@onekeyfe/react-native-network-throttle": "npm:6.8.0-53"
+    "@onekeyfe/react-native-perf-memory": "npm:6.8.0-53"
+    "@onekeyfe/react-native-perf-stats": "npm:6.8.0-53"
+    "@onekeyfe/react-native-perp-depth-bar": "npm:6.8.0-53"
+    "@onekeyfe/react-native-photo-library": "npm:6.8.0-53"
+    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-53"
+    "@onekeyfe/react-native-range-downloader": "npm:6.8.0-53"
+    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-53"
+    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-53"
+    "@onekeyfe/react-native-skeleton": "npm:6.8.0-53"
+    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-53"
+    "@onekeyfe/react-native-splash-screen": "npm:6.8.0-53"
+    "@onekeyfe/react-native-split-bundle-loader": "npm:6.8.0-53"
+    "@onekeyfe/react-native-text": "npm:6.8.0-53"
+    "@onekeyfe/react-native-text-input": "npm:6.8.0-53"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/kit": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@onramper/onramper-react-native": "npm:1.3.1"
     "@phantom/react-native-juicebox-sdk": "npm:0.3.17"
-    "@react-native-async-storage/async-storage": "npm:@onekeyfe/react-native-async-storage@6.8.0-52"
+    "@react-native-async-storage/async-storage": "npm:@onekeyfe/react-native-async-storage@6.8.0-53"
     "@react-native-community/datetimepicker": "npm:9.1.0"
     "@react-native-community/netinfo": "npm:12.0.1"
     "@react-native-documents/picker": "npm:^12.0.1"
@@ -11180,36 +11180,36 @@ __metadata:
     expo-web-browser: "npm:~58.0.6"
     hermes-compiler: "npm:260318099.0.4"
     https-browserify: "npm:^1.0.0"
-    jpush-react-native: "npm:@onekeyfe/react-native-jpush@6.8.0-52"
+    jpush-react-native: "npm:@onekeyfe/react-native-jpush@6.8.0-53"
     lottie-react: "npm:^2.4.0"
     lottie-react-native: "npm:~7.3.8"
     path-browserify: "npm:^1.0.1"
     react: "npm:19.3.0"
     react-native: "npm:0.88.0"
-    react-native-aes-crypto: "npm:@onekeyfe/react-native-aes-crypto@6.8.0-52"
+    react-native-aes-crypto: "npm:@onekeyfe/react-native-aes-crypto@6.8.0-53"
     react-native-awesome-slider: "npm:^2.9.0"
     react-native-ble-plx: "npm:3.5.1"
     react-native-canvas: "npm:^0.1.39"
-    react-native-cloud-fs: "npm:@onekeyfe/react-native-cloud-fs@6.8.0-52"
+    react-native-cloud-fs: "npm:@onekeyfe/react-native-cloud-fs@6.8.0-53"
     react-native-collapsible-tab-view: "npm:8.0.1"
     react-native-crypto: "npm:^2.2.0"
-    react-native-dns-lookup: "npm:@onekeyfe/react-native-dns-lookup@6.8.0-52"
-    react-native-fast-pbkdf2: "npm:@onekeyfe/react-native-pbkdf2@6.8.0-52"
+    react-native-dns-lookup: "npm:@onekeyfe/react-native-dns-lookup@6.8.0-53"
+    react-native-fast-pbkdf2: "npm:@onekeyfe/react-native-pbkdf2@6.8.0-53"
     react-native-fs: "npm:@dr.pogodin/react-native-fs@2.34.0"
     react-native-gesture-handler: "npm:~2.33.1"
-    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-52"
+    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-53"
     react-native-image-colors: "npm:^2.5.0"
     react-native-keyboard-controller: "npm:1.22.7"
     react-native-level-fs: "npm:3.0.1"
     react-native-mmkv: "npm:4.3.2"
     react-native-modal: "npm:^13.0.1"
-    react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.8.0-52"
+    react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.8.0-53"
     react-native-network-logger: "npm:2.0.1"
     react-native-nitro-modules: "npm:0.37.0"
-    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.8.0-52"
+    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.8.0-53"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
-    react-native-ping: "npm:@onekeyfe/react-native-ping@6.8.0-52"
+    react-native-ping: "npm:@onekeyfe/react-native-ping@6.8.0-53"
     react-native-purchases: "npm:10.4.3"
     react-native-qrcode-styled: "npm:0.4.0"
     react-native-quick-base64: "npm:^3.0.0"
@@ -11219,13 +11219,13 @@ __metadata:
     react-native-screens: "npm:~4.30.0"
     react-native-svg: "npm:15.16.0"
     react-native-svg-transformer: "npm:^1.5.3"
-    react-native-tcp-socket: "npm:@onekeyfe/react-native-tcp-socket@6.8.0-52"
+    react-native-tcp-socket: "npm:@onekeyfe/react-native-tcp-socket@6.8.0-53"
     react-native-video: "npm:7.0.0-beta.11"
     react-native-view-shot: "npm:5.1.0"
     react-native-webview: "npm:13.16.1"
-    react-native-webview-cleaner: "npm:@onekeyfe/react-native-webview-cleaner@6.8.0-52"
+    react-native-webview-cleaner: "npm:@onekeyfe/react-native-webview-cleaner@6.8.0-53"
     react-native-worklets: "npm:0.13.0"
-    react-native-zip-archive: "npm:@onekeyfe/react-native-zip-archive@6.8.0-52"
+    react-native-zip-archive: "npm:@onekeyfe/react-native-zip-archive@6.8.0-53"
     readable-stream: "npm:^3.6.0"
     realm: "npm:20.2.0"
     realm-flipper-plugin-device: "npm:^1.1.0"
@@ -11239,7 +11239,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/playground@workspace:apps/playground"
   dependencies:
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-52"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-53"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@originjs/vite-plugin-commonjs": "npm:^1.0.3"
@@ -14604,15 +14604,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@react-native-async-storage/async-storage@npm:@onekeyfe/react-native-async-storage@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-async-storage@npm:6.8.0-52"
+"@react-native-async-storage/async-storage@npm:@onekeyfe/react-native-async-storage@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-async-storage@npm:6.8.0-53"
   dependencies:
     merge-options: "npm:^3.0.4"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/c1f07062a09566d62fc8fdd4f78f9d595a60e774797c5aadf3ddc0c6ea921aa16ce306feb55eb5c8c365e4bb5703654377d638f1d634d6c0e427ea21b43f8a65
+  checksum: 10/b9545742d41fb77009b7090323fb91bf742159d7163008ed390eca55fae9ddf180576ffa8253fca81a23a70cfcb4f159a3668fcdae3f0df267a503c9f80c6264
   languageName: node
   linkType: hard
 
@@ -37288,15 +37288,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jpush-react-native@npm:@onekeyfe/react-native-jpush@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-jpush@npm:6.8.0-52"
+"jpush-react-native@npm:@onekeyfe/react-native-jpush@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-jpush@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/4be09ddeffd8da2395c036173c4cecef03b7ad344145262639fa6537f9353cfdfbc9e2542b1c4811c650f4bfb49162d06a88b828647625309cbcf5e54c534466
+  checksum: 10/3027c354a1da0416cd5f3dcdd64ae8833db04be6ab1d00ff1f92c43c1774394d53aa6d6410185b614f246708633f738b5cf43f9026b02efcf5992029359f3374
   languageName: node
   linkType: hard
 
@@ -43669,13 +43669,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-aes-crypto@npm:@onekeyfe/react-native-aes-crypto@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-aes-crypto@npm:6.8.0-52"
+"react-native-aes-crypto@npm:@onekeyfe/react-native-aes-crypto@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-aes-crypto@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/7a5990b92d58aa0efa905c0ebc01c29d6b19c5305cb7b34dda7e6db054b10be8d921fe4be76e0076dd2dc6160872226d40a5fb6e9cc1780b0843e338b4a8bb9e
+  checksum: 10/25865b722f3db9f9316669a507c3f8ba476195eee51c3ccb0fc55ef280d795f368fec92dc14d00a34f5eb5201f3ff7a6cd87c7e7f0b4e27ea5fd67844da673d0
   languageName: node
   linkType: hard
 
@@ -43721,13 +43721,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-cloud-fs@npm:@onekeyfe/react-native-cloud-fs@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-cloud-fs@npm:6.8.0-52"
+"react-native-cloud-fs@npm:@onekeyfe/react-native-cloud-fs@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-cloud-fs@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/b822b48165804c0f85a9d3d880d7b3d8fc5ae6d85fb5ea3f2a1ab9c56cd9e919d67a6b3b0da351c0e62bf5b0d56d901ea4d62dd0f2f8a4b5a81079ee49adc70d
+  checksum: 10/c5a17ed6d43be3cdf3c2e0bd95faab992b1573d8a346ed365d33847303cc6b51faccdbfcadd8381760a666332c1ff56225c9762830797ab80063c489d07c30fa
   languageName: node
   linkType: hard
 
@@ -43801,13 +43801,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-dns-lookup@npm:@onekeyfe/react-native-dns-lookup@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-dns-lookup@npm:6.8.0-52"
+"react-native-dns-lookup@npm:@onekeyfe/react-native-dns-lookup@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-dns-lookup@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/3135f745ca02cdf3a9ae311283975b53d515ad94669c2fea9e12b147d2b647848317c768d7b6accb2296efff6f390ab483c653a046191ef423ab2f4c6dbb538c
+  checksum: 10/37a009a1379a4de5e6f4b7720e0caaa1d662e726acc1d1fb7547e5ea6816371ebe1742380bc86ee7f8d86019371e8fe7caf4f6ffa23f8c5ed84ca5d2b097d4ce
   languageName: node
   linkType: hard
 
@@ -43824,13 +43824,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-fast-pbkdf2@npm:@onekeyfe/react-native-pbkdf2@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-pbkdf2@npm:6.8.0-52"
+"react-native-fast-pbkdf2@npm:@onekeyfe/react-native-pbkdf2@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-pbkdf2@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/2ff3371c74262a8c674050e56e43b7ce37d92065e5ac3321167ede31112667ff91920498704fb571fa3db8de97e3854e84c494e606b9140d23f3452e656a082c
+  checksum: 10/0800273d313c73abbe3677f75bc93cdb2cd41a7b19d333f7b7032a525cd9b83171196a37238cdfd430a8d7b2d5a541192b1e3169d60bf7c02c6580304f5187ee
   languageName: node
   linkType: hard
 
@@ -43862,9 +43862,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-get-random-values@npm:@onekeyfe/react-native-get-random-values@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-get-random-values@npm:6.8.0-52"
+"react-native-get-random-values@npm:@onekeyfe/react-native-get-random-values@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-get-random-values@npm:6.8.0-53"
   dependencies:
     expo-crypto: "npm:57.0.1"
     fast-base64-decode: "npm:2.0.0"
@@ -43874,7 +43874,7 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/627f8a5478c64840a65f4db2cfd2d2958a152bfede1c26a98eaa92b69c8fdc2ae745579811f404f68baeb8fa56cbcc279cdc62864a92af95656406a0e38b53d3
+  checksum: 10/0f44927de995dce9dc08daa0a0ff3b58467d6c6443af4c1d417fdd53c013a5f373f185f2e058618e06f2a0ce0f7f7a3e8b1ad522b7662e183f3ec758ea4a0ebd
   languageName: node
   linkType: hard
 
@@ -44010,13 +44010,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-network-info@npm:@onekeyfe/react-native-network-info@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-network-info@npm:6.8.0-52"
+"react-native-network-info@npm:@onekeyfe/react-native-network-info@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-network-info@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/270dedd0513f00306f4c18fd2a4307ad1ceab72ac7a6b17c492938d78d95aa15ff6318c9721efdb6172efb097b613f86350ed40a5f722e6d95854e24b701556b
+  checksum: 10/5ad57764fadeb65f88e12ef3d651187f128d57689d1ea398fbd1e75eba7c2fb1e8316e2393cb993fa145330205dc891f79c13d7403e0fc2e2f7a35e72c098564
   languageName: node
   linkType: hard
 
@@ -44040,15 +44040,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-pager-view@npm:6.8.0-52"
+"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-pager-view@npm:6.8.0-53"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/f630dc69dcc962abcfcaae297c2957f65fa3ac7cb82192552f5efe250c7bed47e3062ec50dd98379d210c6b6a4f44abd0be02e38638e3743066174050df19c28
+  checksum: 10/b831587f063971eb715acdd8bb84b820f7667789e6b074e4b59b933c0c060c71c272d7796c911161084714b82b5f86bd3ac2938dc50e7ce623dba1f70325935d
   languageName: node
   linkType: hard
 
@@ -44077,13 +44077,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-ping@npm:@onekeyfe/react-native-ping@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-ping@npm:6.8.0-52"
+"react-native-ping@npm:@onekeyfe/react-native-ping@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-ping@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/4915cc311235c65b94aef346f4ccc054887b47b812e6f29d2d4458d8a4629330e97b5ee1c0eb8cd0b329ee0298dca54a4376323a6cdb58c2f905a067e2e597c5
+  checksum: 10/b501d8ac45d805696093f28ea9bf7a7d4f7167fdf16b1d525f07c6c491dcfae97deb6b61e9d0b35da727281d105b3b08ae12496b0b6d9dcfb128179ff514d404
   languageName: node
   linkType: hard
 
@@ -44266,13 +44266,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-tcp-socket@npm:@onekeyfe/react-native-tcp-socket@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-tcp-socket@npm:6.8.0-52"
+"react-native-tcp-socket@npm:@onekeyfe/react-native-tcp-socket@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-tcp-socket@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/a8a84f756b46cc65b92fd4fe24f76989efe08bbd63f10fe06eb25aa907aa12e0b115f3159752c75c3e5677503dfcdf122cbeacb8419f11f8714a5a56e00a190f
+  checksum: 10/8085e94de2dff387b777c0fac8a1c9b88f141a251b732f8000ecec9cf155e6584a964bc5e7ad62c8f9409f7cc9f5171d7ec607fdc8c8a14f84c768ef710a43f4
   languageName: node
   linkType: hard
 
@@ -44360,13 +44360,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-webview-cleaner@npm:@onekeyfe/react-native-webview-cleaner@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-webview-cleaner@npm:6.8.0-52"
+"react-native-webview-cleaner@npm:@onekeyfe/react-native-webview-cleaner@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-webview-cleaner@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/d8ff3d0d5cd67969c73b63ec54c5bf0ee4de58b221bb0dd209e60f5efdf1d1b479dce867b2e911bdf27c5d897cb845e65e24380b47a4ff85270171f27695fe5b
+  checksum: 10/7a2e919a0d5957b6d3405dc2b3aecc4896f116572ad1cfc87aa87d19a52e0988a5c0d71cdcabecb515b9fc69a2e834e339f10a6458bf5f0bb934de7a83c989cf
   languageName: node
   linkType: hard
 
@@ -44412,14 +44412,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-zip-archive@npm:@onekeyfe/react-native-zip-archive@6.8.0-52":
-  version: 6.8.0-52
-  resolution: "@onekeyfe/react-native-zip-archive@npm:6.8.0-52"
+"react-native-zip-archive@npm:@onekeyfe/react-native-zip-archive@6.8.0-53":
+  version: 6.8.0-53
+  resolution: "@onekeyfe/react-native-zip-archive@npm:6.8.0-53"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/bb66f1f52d9c05f776699f8a714af8815c5ae1f5707040cf6c5ba76dccef90dbd9e8b83d290ecb4df414ceb6f5e78ee987ad67be416a340a9327b5c54887ed95
+  checksum: 10/b056506505969bdf7c32343292e621d8d62a69429dd5f66a0683eb623dfeb37c9e638661310d2c5ed3e539710ee0818e977f4eb3287bf828a516b0efd65c19c1
   languageName: node
   linkType: hard
 
