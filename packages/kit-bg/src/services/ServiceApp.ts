@@ -67,10 +67,12 @@ import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 
 import {
   APP_RESET_CONTROL_NAME,
+  beginAppResetSummary,
   broadcastAppReset,
   listenForAppReset,
   readAppResetMarker,
   runWithAppResetLock,
+  saveAppResetSummary,
   writeAppResetMarker,
   writeAppResetPrivacyCleanup,
 } from './appResetState';
@@ -906,6 +908,7 @@ class ServiceApp extends ServiceBase {
         await this.resetAppInternal(currentMarker, tryRemote && !pendingMarker);
       } catch (error) {
         this.backgroundApi.serviceLogger?.markResetFailed?.();
+        await saveAppResetSummary('reset-failed');
         throw error;
       }
     });
@@ -918,13 +921,16 @@ class ServiceApp extends ServiceBase {
   }
 
   private buildResetLogger(marker: IAppResetMarker): IResetStageLogger {
-    return (stage, event, details) =>
+    const recordSummary = beginAppResetSummary();
+    return (stage, event, details) => {
+      recordSummary(stage, event, details?.elapsedMs);
       defaultLogger.setting.page.appResetStage({
         operationId: marker.operationId,
         stage,
         event,
         ...details,
       });
+    };
   }
 
   private async finishAppReset(log: IResetStageLogger) {
@@ -935,6 +941,7 @@ class ServiceApp extends ServiceBase {
     this.deleteClearedBrowserDatabases = undefined;
     deleteDatabases?.();
     log('localCleanup', 'reset_completed');
+    await saveAppResetSummary();
     broadcastAppReset('completed');
   }
 
