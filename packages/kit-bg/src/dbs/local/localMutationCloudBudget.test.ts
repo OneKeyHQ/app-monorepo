@@ -67,9 +67,9 @@ describe('local mutation Cloud budget', () => {
       },
       withoutCloud,
     });
-    const assertion = expect(result).rejects.toBe(failure);
-    await jest.advanceTimersByTimeAsync(4000);
-    await assertion;
+    const advanceTimers = jest.advanceTimersByTimeAsync(4000);
+    await expect(result).rejects.toBe(failure);
+    await advanceTimers;
     expect(withoutCloud).not.toHaveBeenCalled();
   });
 
