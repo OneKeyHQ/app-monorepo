@@ -9,6 +9,7 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -121,7 +122,7 @@ class ServiceApproval extends ServiceBase {
     const chainId = networkUtils.getNetworkChainId({ networkId });
     const { ZERO_DELEGATE } =
       await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
-    const unsignedTx: IUnsignedTxPro = {
+    return {
       uuid: generateUUID(),
       accountId,
       networkId,
@@ -142,30 +143,12 @@ class ServiceApproval extends ServiceBase {
           },
         ],
       },
-    };
-    // Only enter confirmation when the backend recognizes the unsigned authorization.
-    const parsed =
-      await this.backgroundApi.serviceSignatureConfirm.parseTransaction({
-        accountId,
-        networkId,
-        encodedTx: unsignedTx.encodedTx,
-        accountAddress: owner,
-      });
-    if (
-      parsed.type !== EParseTxType.RevokeDelegation ||
-      !parsed.display?.title
-    ) {
-      throw new OneKeyLocalError({
-        message: 'EIP-7702 revocation is unavailable on this network',
-        key: ETranslations.approval_not_supported,
-      });
-    }
-    return {
-      ...unsignedTx,
       revokeDelegation: {
         delegateAddress: current.delegateAddress,
         riskReason: current.riskReason,
-        title: parsed.display.title,
+        title: appLocale.intl.formatMessage({
+          id: ETranslations.approval__eip7702_revoke__action,
+        }),
       },
     };
   }

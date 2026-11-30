@@ -545,7 +545,7 @@ class ServiceSignatureConfirm extends ServiceBase {
       throw new OneKeyLocalError({
         message:
           'EIP-7702 revocation could not be verified by the transaction parser',
-        key: ETranslations.approval_not_supported,
+        key: ETranslations.feedback_failed_to_parse_transaction,
       });
     }
 

@@ -225,6 +225,35 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
     jest.restoreAllMocks();
   });
 
+  it('accepts only an explicit revocation review for a delegation transaction', async () => {
+    const response = buildParsedTx({ components: [] });
+    const params = {
+      networkId,
+      accountId,
+      accountAddress,
+      unsignedTx: {
+        encodedTx: {},
+        revokeDelegation: { delegateAddress: contractAddress, title: 'Revoke' },
+      },
+    };
+    await expect(
+      buildService(response).buildDecodedTx(params),
+    ).rejects.toMatchObject({
+      key: 'feedback.failed_to_parse_transaction',
+    });
+    const decodedTx = await buildService({
+      ...response,
+      type: EParseTxType.RevokeDelegation,
+    }).buildDecodedTx(params);
+    expect(decodedTx.txDisplay?.title).toBe(response.display?.title);
+    expect(decodedTx.txDisplay?.components).toContainEqual(
+      expect.objectContaining({
+        type: EParseTxComponentType.Address,
+        address: contractAddress,
+      }),
+    );
+  });
+
   it('keeps Starknet privacy metadata out of both confirmation and direct remote parsing', async () => {
     const service = buildService(buildParsedTx({ components: [] }));
     const remoteParser = jest.spyOn(service, 'parseTransaction');

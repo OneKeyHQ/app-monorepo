@@ -359,7 +359,7 @@ describe('EIP-7702 approval response and transaction preparation', () => {
     expect(pending).not.toHaveBeenCalled();
   });
 
-  it('uses the local owner, carries the authorization intact and requires an explicit server review', async () => {
+  it('builds the unsigned revocation for TxConfirm before requesting transaction parsing', async () => {
     const { service, parseTransaction } = setup({
       erc7702Delegator: { address: delegateAddress },
     });
@@ -368,7 +368,7 @@ describe('EIP-7702 approval response and transaction preparation', () => {
       owner: delegateAddress,
     });
     expect(result).toMatchObject({
-      revokeDelegation: { delegateAddress, title: 'Revoke delegation' },
+      revokeDelegation: { delegateAddress },
       encodedTx: {
         from: owner,
         to: owner,
@@ -383,18 +383,6 @@ describe('EIP-7702 approval response and transaction preparation', () => {
         ],
       },
     });
-    expect(parseTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        encodedTx: result.encodedTx,
-        accountAddress: owner,
-      }),
-    );
-    parseTransaction.mockResolvedValue({
-      type: EParseTxType.Unknown,
-      display: { title: 'Send' },
-    });
-    await expect(service.buildRevokeDelegationTx(row)).rejects.toThrow(
-      'unavailable',
-    );
+    expect(parseTransaction).not.toHaveBeenCalled();
   });
 });
