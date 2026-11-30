@@ -94,19 +94,26 @@ function CreateOrImportWallet() {
     };
   }, [supportCloudBackup, cloudBackupFeatureInfo]);
 
-  const handleImportPhraseOrPrivateKey = useCallback(async () => {
+  const verifyPasswordBeforeImport = useCallback(async () => {
     if (isImportPasswordPromptPending.current) {
-      return;
+      return false;
     }
     isImportPasswordPromptPending.current = true;
     try {
       await backgroundApiProxy.servicePassword.promptPasswordVerify();
+      return true;
     } catch (error) {
       errorToastUtils.toastIfError(error);
       errorToastUtils.showToastOfError(error);
-      return;
+      return false;
     } finally {
       isImportPasswordPromptPending.current = false;
+    }
+  }, []);
+
+  const handleImportPhraseOrPrivateKey = useCallback(async () => {
+    if (!(await verifyPasswordBeforeImport())) {
+      return;
     }
 
     navigation.push(EOnboardingPagesV2.ImportPhraseOrPrivateKey);
@@ -115,7 +122,7 @@ function CreateOrImportWallet() {
       details: { importType: 'importPhraseOrPrivateKey' },
       isSoftwareWalletOnlyUser,
     });
-  }, [navigation, isSoftwareWalletOnlyUser]);
+  }, [verifyPasswordBeforeImport, navigation, isSoftwareWalletOnlyUser]);
 
   const handleImportByTransfer = useCallback(() => {
     navigation.pushModal(EModalRoutes.PrimeModal, {
@@ -128,14 +135,18 @@ function CreateOrImportWallet() {
     });
   }, [navigation, isSoftwareWalletOnlyUser]);
 
-  const handleImportKeyTag = useCallback(() => {
+  const handleImportKeyTag = useCallback(async () => {
+    if (!(await verifyPasswordBeforeImport())) {
+      return;
+    }
+
     navigation.push(EOnboardingPagesV2.ImportKeyTag);
     defaultLogger.account.wallet.addWalletStarted({
       addMethod: 'ImportWallet',
       details: { importType: 'keyTag' },
       isSoftwareWalletOnlyUser,
     });
-  }, [navigation, isSoftwareWalletOnlyUser]);
+  }, [verifyPasswordBeforeImport, navigation, isSoftwareWalletOnlyUser]);
 
   const handleImportByLite = useCallback(async () => {
     await liteCard.importWallet();

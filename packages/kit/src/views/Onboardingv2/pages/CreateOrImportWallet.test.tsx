@@ -46,7 +46,19 @@ jest.mock('../../../components/KeylessWallet/useKeylessWallet', () => ({
   useKeylessWalletFeatureIsEnabled: () => false,
 }));
 jest.mock('../../../components/ListItem', () => ({
-  ListItem: () => null,
+  ListItem: ({
+    title,
+    onPress,
+    testID,
+  }: {
+    title: string;
+    onPress?: () => void;
+    testID?: string;
+  }) => (
+    <button type="button" data-testid={testID} onClick={onPress}>
+      {title}
+    </button>
+  ),
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -96,6 +108,10 @@ function pressImport() {
   );
 }
 
+function pressKeyTagImport() {
+  fireEvent.click(screen.getByRole('button', { name: 'OneKey KeyTag' }));
+}
+
 describe('CreateOrImportWallet password check', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -108,6 +124,7 @@ describe('CreateOrImportWallet password check', () => {
 
     pressImport();
     pressImport();
+    pressKeyTagImport();
 
     expect(mockPromptPasswordVerify).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
@@ -141,5 +158,30 @@ describe('CreateOrImportWallet password check', () => {
     });
     expect(mockPromptPasswordVerify).toHaveBeenCalledTimes(2);
     expect(mockPush).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the password before opening KeyTag import and stays on cancel', async () => {
+    mockPromptPasswordVerify
+      .mockRejectedValueOnce(new PasswordPromptDialogCancel())
+      .mockResolvedValueOnce(undefined);
+    render(<CreateOrImportWallet />);
+
+    await act(async () => {
+      pressKeyTagImport();
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockAddWalletStarted).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pressKeyTagImport();
+    });
+    expect(mockPromptPasswordVerify).toHaveBeenCalledTimes(2);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith(EOnboardingPagesV2.ImportKeyTag);
+    expect(mockAddWalletStarted).toHaveBeenCalledWith({
+      addMethod: 'ImportWallet',
+      details: { importType: 'keyTag' },
+      isSoftwareWalletOnlyUser: false,
+    });
   });
 });
