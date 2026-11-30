@@ -391,11 +391,13 @@ export function ActionFooter({
     platformEnv.isDesktop &&
     accountUtils.isExternalAccount({ accountId: state.accountId }),
   );
+  const canFundAction =
+    (action === 'supply' && isEarnForm) ||
+    (action === 'repay' && amount.lte(state.debtBalance ?? ''));
   const canCheckExternalFunds = Boolean(
     isExternal &&
-    isEarnForm &&
+    canFundAction &&
     isInModalContext &&
-    action === 'supply' &&
     !isDisabled &&
     !isAmountInvalid &&
     !isBusy &&
@@ -411,9 +413,8 @@ export function ActionFooter({
   const canAddFunds = Boolean(
     !isExternal &&
     platformEnv.isDesktop &&
-    isEarnForm &&
+    canFundAction &&
     isInModalContext &&
-    action === 'supply' &&
     isInsufficientBalance &&
     !isDisabled &&
     !isAmountInvalid &&
@@ -487,6 +488,7 @@ export function ActionFooter({
       {beforeFooter ?? state.beforeFooter}
       {canCheckExternalFunds && state.token ? (
         <EarnExternalFundsGate
+          action={action === 'repay' ? 'repay' : 'supply'}
           accountId={state.accountId}
           networkId={state.networkId}
           provider={state.providerName}

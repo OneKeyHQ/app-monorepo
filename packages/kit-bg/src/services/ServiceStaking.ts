@@ -1833,10 +1833,12 @@ class ServiceStaking extends ServiceBase {
     accountId,
     networkId,
     indexedAccountId,
+    requireComplete,
   }: {
     accountId: string;
     networkId: string;
     indexedAccountId?: string;
+    requireComplete?: boolean;
   }) {
     const devSettings = await devSettingsPersistAtom.get();
     const enableTestEndpoint =
@@ -1847,6 +1849,7 @@ class ServiceStaking extends ServiceBase {
       networkId,
       indexedAccountId,
       excludeTestNetwork: !enableTestEndpoint,
+      requireComplete,
     });
     const accountParams: {
       networkId: string;
@@ -2608,6 +2611,7 @@ class ServiceStaking extends ServiceBase {
       networkId: string;
       indexedAccountId?: string;
       excludeTestNetwork?: boolean;
+      requireComplete?: boolean;
     }) => {
       const { accountId, networkId } = params;
       const { accountsInfo } =
@@ -2619,6 +2623,9 @@ class ServiceStaking extends ServiceBase {
             ? undefined
             : true,
           excludeTestNetwork: params.excludeTestNetwork,
+          // Cache the validated result here, so retry can re-read incomplete addresses.
+          skipCache: params.requireComplete,
+          requireComplete: params.requireComplete,
         });
 
       // Check if the wallet is using BTC-only firmware
@@ -2631,23 +2638,27 @@ class ServiceStaking extends ServiceBase {
           });
       }
 
+      const earnNetworks = params.requireComplete
+        ? getEarnNetworkIds({ enableTestEndpoint: !params.excludeTestNetwork })
+        : undefined;
       return accountsInfo.filter((account) => {
-        // Filter out non-Taproot BTC addresses
-        if (
-          networkUtils.isBTCNetwork(account.networkId) &&
-          !isTaprootAddress(account.apiAddress)
-        ) {
+        const isBitcoin = networkUtils.isBTCNetwork(account.networkId);
+        if (isBtcOnlyFirmware && !isBitcoin) {
           return false;
         }
-
-        // For BTC-only firmware, only allow BTC network accounts
+        const isEligibleDerivation =
+          !isBitcoin || !account.deriveType || account.deriveType === 'BIP86';
         if (
-          isBtcOnlyFirmware &&
-          !networkUtils.isBTCNetwork(account.networkId)
+          earnNetworks?.includes(account.networkId) &&
+          account.accountId &&
+          isEligibleDerivation &&
+          !account.apiAddress
         ) {
+          throw new OneKeyLocalError('Earn account address is unavailable');
+        }
+        if (isBitcoin && !isTaprootAddress(account.apiAddress)) {
           return false;
         }
-
         return true;
       });
     },
@@ -2663,6 +2674,7 @@ class ServiceStaking extends ServiceBase {
     networkId: string;
     indexedAccountId?: string;
     excludeTestNetwork?: boolean;
+    requireComplete?: boolean;
   }) {
     return this._getEarnAvailableAccounts(params);
   }

@@ -13,6 +13,7 @@ import { EarnAddFunds } from './EarnAddFunds';
 import type { IEarnExternalFundsGateProps } from './EarnExternalFundsGate';
 
 export function EarnExternalFundsGate({
+  action = 'supply',
   accountId,
   networkId,
   provider,
@@ -28,6 +29,7 @@ export function EarnExternalFundsGate({
   const { ownerToken, validationRevision, isReady, isCurrent, verifyCurrent } =
     owner;
   const key = JSON.stringify([
+    action,
     accountId,
     networkId,
     provider,
@@ -71,11 +73,11 @@ export function EarnExternalFundsGate({
         provider,
         marketAddress,
         reserveAddress,
-        type: 'supply',
+        type: action,
         expectedAccountAddress: address,
       });
       if (!(await verify())) return;
-      const data = page.supply?.data;
+      const data = page[action]?.data;
       const actualToken = data?.token?.info;
       const normalize = (value: string) =>
         networkUtils.isEvmNetwork({ networkId }) ? value.toLowerCase() : value;
@@ -97,6 +99,7 @@ export function EarnExternalFundsGate({
       cancelled = true;
     };
   }, [
+    action,
     accountId,
     networkId,
     provider,

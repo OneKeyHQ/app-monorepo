@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -18,6 +19,7 @@ import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import type {
   IEarnDesktopHoldOffer,
+  IEarnDesktopWalletNetworkGroup,
   IEarnDesktopWalletTokenGroup,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
@@ -170,6 +172,39 @@ export function listPayTokens({
     }
     return new BigNumber(b.fiatValueUsd).comparedTo(a.fiatValueUsd) ?? 0;
   });
+}
+
+/** A pasted address displays only this account's holdings of that exact contract. */
+export function getEarnContractBalance(
+  groups: IEarnDesktopWalletNetworkGroup[],
+  networkId: string,
+  address: string,
+) {
+  const contract = normalizeTokenContractAddress({
+    networkId,
+    contractAddress: address,
+  });
+  let balance = new BigNumber(0);
+  let fiatValue = new BigNumber(0);
+  groups.forEach((group) => {
+    if (group.networkId !== networkId) return;
+    listPayTokens({ group, depositSymbol: '' }).forEach((item) => {
+      if (
+        item.token.isNative ||
+        normalizeTokenContractAddress({
+          networkId,
+          contractAddress: item.token.address,
+        }) !== contract
+      )
+        return;
+      balance = balance.plus(item.amount);
+      fiatValue = fiatValue.plus(item.fiatValueUsd);
+    });
+  });
+  return {
+    balance: balance.gt(0) ? balance.toFixed() : undefined,
+    fiatValue: fiatValue.gt(0) ? fiatValue.toNumber() : undefined,
+  };
 }
 
 // Pay with starts on the deposit token when the wallet holds it, else on the
@@ -840,6 +875,26 @@ function isSameSwapToken(quoteToken: ISwapTokenBase, token: ISwapTokenBase) {
   return equalTokenNoCaseSensitive({ token1: quoteToken, token2: token });
 }
 
+// null means the transaction spends the token itself. Undefined means the
+// approval described by this quote cannot be prepared by the Earn swap path.
+export function getEarnSwapSpender(
+  fromToken: ISwapTokenBase,
+  quote: Pick<IFetchQuoteResult, 'allowanceResult' | 'approvedInfo'>,
+): string | null | undefined {
+  if (fromToken.isNative) return null;
+  const spender =
+    quote.allowanceResult?.allowanceTarget ??
+    quote.approvedInfo?.allowanceTarget;
+  if (networkUtils.isSolanaNetworkByNetworkId(fromToken.networkId)) {
+    return spender ||
+      quote.allowanceResult ||
+      quote.approvedInfo?.isApproved === false
+      ? undefined
+      : null;
+  }
+  return spender || undefined;
+}
+
 // A quote this path can carry out: one on-chain swap of exactly this pair
 // and amount, settled by its own transaction. Signed orders settle later,
 // wraps aren't swaps
@@ -854,6 +909,12 @@ export function isUsableEarnSwapQuote({
   toToken: ISwapTokenBase;
   amount: string;
 }) {
+  // EVM providers may supply the allowance target only when building the swap.
+  if (
+    networkUtils.isSolanaNetworkByNetworkId(fromToken.networkId) &&
+    getEarnSwapSpender(fromToken, quote) === undefined
+  )
+    return false;
   const toAmount = new BigNumber(quote.toAmount ?? '');
   if (quote.errorMessage || !toAmount.isFinite() || toAmount.lte(0)) {
     return false;

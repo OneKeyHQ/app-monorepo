@@ -59,7 +59,7 @@ const MODAL_INSTANT_LIST: boolean[] = [];
 // Parallel to MODAL_ANIMATED_VIEW_REF_LIST. When the slot value is true, the
 // modal opened over another opens and closes as over a page, and adds no
 // depth to the modals under it (they neither grow into it nor peek). Driven
-// by the route option `disableStackAnimation`.
+// by the route option `stackBackdrop`.
 const MODAL_PLAIN_STACK_LIST: boolean[] = [];
 let MODAL_ANIMATED_BACKDROP_VIEW_REF: TamaguiElement | null;
 let ROOT_NAVIGATION_INDEX_LISTENER: (() => void) | undefined;
@@ -122,14 +122,6 @@ const dragRegionStyle = {
 // `transition` value.
 const modalSizeTransition =
   'max-width .25s cubic-bezier(0.4, 0, 0.2, 1), max-height .25s cubic-bezier(0.4, 0, 0.2, 1)';
-// A modal under one opened as over a page dims, as a page under the backdrop
-// does: quickly and deeply while that one fades in, so the two don't show
-// through each other, and back on the backdrop's timing as that one fades
-// out. Appended to every transition string assigned to the container, as
-// the size transition is
-const modalDimInTransition = 'filter .12s cubic-bezier(0, 0, 0.2, 1)';
-const modalDimOutTransition = 'filter .25s cubic-bezier(0.4, 0, 0.2, 1)';
-const MODAL_DIMMED_FILTER = 'brightness(0.2)';
 const modalBounceInTransition = `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${modalSizeTransition}`;
 const modalEaseOutTransition = `opacity .2s cubic-bezier(0, 0, 0.2, 1), transform .2s cubic-bezier(0, 0, 0.2, 1), ${modalSizeTransition}`;
 
@@ -160,7 +152,7 @@ const setStyleAtOnce = (
 };
 
 const modalStyleGtMd = {
-  transition: `${modalBounceInTransition}, ${modalDimOutTransition}`,
+  transition: modalBounceInTransition,
   willChange: 'opacity, transform',
 };
 
@@ -329,28 +321,21 @@ function WebModalNavigator({
             (element as HTMLElement).style.transform = '';
             setStyleAtOnce(element, 'opacity', '0');
           } else if (media.gtMd) {
-            // A modal that opens as over a page covers the ones under it:
-            // it adds no depth to them, and they dim as a page would
+            // A flat overlay leaves its parent in place.
             let depth = newIndex - index;
-            let isUnderPlainModal = false;
             for (let above = index + 1; above <= newIndex; above += 1) {
               if (MODAL_PLAIN_STACK_LIST[above]) {
                 depth -= 1;
-                isUnderPlainModal = true;
               }
             }
-            const isDimmed = !isHidden && isUnderPlainModal;
             // @ts-expect-error
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            element.style.transition = `${
-              isHidden ? modalEaseOutTransition : modalBounceInTransition
-            }, ${isDimmed ? modalDimInTransition : modalDimOutTransition}`;
+            element.style.transition = isHidden
+              ? modalEaseOutTransition
+              : modalBounceInTransition;
             // @ts-expect-error
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             element.style.opacity = isHidden ? '0' : '1';
-            (element as HTMLElement).style.filter = isDimmed
-              ? MODAL_DIMMED_FILTER
-              : '';
             const peekTransform = `translateY(${-30 * depth}px) scale(${1 - 0.05 * depth})`;
             let nextTransform: string;
             if (noScale) {
@@ -414,9 +399,10 @@ function WebModalNavigator({
     (route) => !!descriptors[route.key]?.options?.disableEnterExitAnimation,
   );
   // And the same way: the whole stack opens over another modal as over a page
-  const disableStackAnimation = state.routes.some(
-    (route) => !!descriptors[route.key]?.options?.disableStackAnimation,
-  );
+  const stackBackdrop = state.routes
+    .map((route) => descriptors[route.key]?.options?.stackBackdrop)
+    .find((backdrop) => backdrop !== undefined);
+  const disableStackAnimation = !!stackBackdrop;
   const hasCustomContentSize =
     !!descriptor.options.modalContentMaxHeight ||
     !!descriptor.options.modalContentMaxWidth;
@@ -470,19 +456,14 @@ function WebModalNavigator({
       !disableStackAnimation &&
       canMorphFrom(underlying) &&
       underlying !== element;
-    // Opened as over a page: the modal under it stays where it is and dims
-    // as a page would, also when the root state came before this modal's
-    // ref and peeked it
+    // Restore a flat parent if the root state applied the peek before mount.
     if (
       media.gtMd &&
       disableStackAnimation &&
       canMorphFrom(underlying) &&
       underlying !== element
     ) {
-      const underlyingEl = underlying as HTMLElement;
-      underlyingEl.style.transition = `${modalBounceInTransition}, ${modalDimInTransition}`;
       setStyleAtOnce(underlying, 'transform', '');
-      underlyingEl.style.filter = MODAL_DIMMED_FILTER;
     }
     if (media.gtMd) {
       el.style.opacity = '0';
@@ -685,6 +666,17 @@ function WebModalNavigator({
               </YStack>
             ) : null}
 
+            {hasModalRoute &&
+            isExistBackdrop &&
+            media.gtMd &&
+            stackBackdrop === 'separate' ? (
+              <YStack
+                fullscreen
+                pointerEvents="none"
+                testID="app-modal-stacked-backdrop"
+                backgroundColor="rgba(0, 0, 0, 0.5)"
+              />
+            ) : null}
             <Stack
               onPress={platformEnv.isNative ? stopPropagation : undefined}
               onPressIn={platformEnv.isNative ? undefined : onPagePressIn}

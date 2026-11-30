@@ -286,8 +286,11 @@ export function MyPortfolioPage({
   const homeNetWorth = homeFigures?.value;
   // Totals wait for every market. Once all requests have settled, successful
   // positions can still be managed while the unresolved markets retry.
+  const hasLendingSnapshot =
+    lendingMarkets.isLoaded ||
+    (platformEnv.isDesktop && lendingMarkets.hasPositionSnapshot);
   const isFirstLoad =
-    isPositionsLoading || (READS_LENDING_MARKETS && !lendingMarkets.isLoaded);
+    isPositionsLoading || (READS_LENDING_MARKETS && !hasLendingSnapshot);
   const lendingError =
     READS_LENDING_MARKETS && (marketSource.hasError || lendingMarkets.hasError);
   const desktopPositionsError = Boolean(
@@ -296,11 +299,11 @@ export function MyPortfolioPage({
   const portfolioError = lendingError || desktopPositionsError;
   const isPositionListLoading =
     isPositionsLoading ||
-    (READS_LENDING_MARKETS && !lendingMarkets.isLoaded && !lendingError);
+    (READS_LENDING_MARKETS && !hasLendingSnapshot && !lendingError);
   const shouldWaitForPositions =
     isPositionsLoading ||
     (READS_LENDING_MARKETS &&
-      !lendingMarkets.isLoaded &&
+      !hasLendingSnapshot &&
       !lendingMarkets.hasSettled &&
       !lendingError &&
       lendingMarkets.entries.length === 0);
@@ -564,13 +567,21 @@ export function MyPortfolioPage({
   // A Your loans card asks for its market: the card of that market's
   // protocol on its network, once the market's rows are in
   const focusCardRequest = useMemo(() => {
+    if (!tableLayout && focusRequest && !marketRequest) {
+      const cardKeys = visibleProtocols
+        .filter((p) =>
+          focusRequest.protocols.includes(p.protocol.toLowerCase()),
+        )
+        .map((p) => p.key);
+      return cardKeys.length ? { cardKeys, at: focusRequest.at } : undefined;
+    }
     const cardKey = marketRequest
       ? findLendingMarketCardKey(visibleProtocols, marketRequest.marketKey)
       : undefined;
     return marketRequest && cardKey
       ? { cardKeys: [cardKey], at: marketRequest.at }
       : undefined;
-  }, [marketRequest, visibleProtocols]);
+  }, [focusRequest, marketRequest, tableLayout, visibleProtocols]);
   const claimableGroups = useMemo(
     () => buildEarnClaimableRewardGroups(visibleProtocols),
     [visibleProtocols],
@@ -793,6 +804,7 @@ export function MyPortfolioPage({
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
       onSelectionChange={setSelectedNetworkIds}
       variant={tableLayout ? 'pill' : 'compact'}
+      closeOnSelectAll={Boolean(platformEnv.isDesktop && tableLayout)}
       keepSheetLayout={platformEnv.isNativeIOS}
     />
   );
@@ -847,7 +859,12 @@ export function MyPortfolioPage({
     }
   }, [refreshAll]);
 
-  const totalsUnavailable = Boolean(platformEnv.isDesktop && portfolioError);
+  const totalsUnavailable = Boolean(
+    platformEnv.isDesktop &&
+    (portfolioError || view.protocols.some((p) => p.value.hasUnavailableValue)),
+  );
+  const isEmptyAssets =
+    !isPositionListLoading && !portfolioError && !view.protocols.length;
   const regularHeader = tableLayout ? (
     <EarnPortfolioDesktopHeader
       netWorth={
@@ -855,7 +872,11 @@ export function MyPortfolioPage({
           ? undefined
           : (homeNetWorth ?? String(view.totalValue))
       }
-      earnings24h={totalsUnavailable ? undefined : homeFigures?.earnings24h}
+      earnings24h={
+        totalsUnavailable || (platformEnv.isDesktop && isEmptyAssets)
+          ? undefined
+          : homeFigures?.earnings24h
+      }
       change24h={homeFigures?.change24h}
       isLoading={isFirstLoad}
       isActive={isFocused}
@@ -931,7 +952,6 @@ export function MyPortfolioPage({
                     {tabs}
                     {platformEnv.isDesktop &&
                     primaryTab === 'assets' &&
-                    isPositionListLoading &&
                     availableNetworkIds.length === 0 &&
                     selectedNetworkIds.length === 0
                       ? null

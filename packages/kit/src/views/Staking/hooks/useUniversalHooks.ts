@@ -413,6 +413,10 @@ const handleServerExecutedOrder = async ({
     );
     return false;
   }
+  if (order?.status !== 'success' && !order?.txId) {
+    trackDetachedOrder();
+    return false;
+  }
   await Promise.resolve(onSuccess?.([]));
   return true;
 };
@@ -2023,7 +2027,7 @@ export function useUniversalWithdraw({
       slippage,
       effectiveApy,
       withdrawType,
-      stakingInfo,
+      stakingInfo: originalStakingInfo,
       onSuccess,
       onFail,
       // Signature and message for withdraw all
@@ -2075,6 +2079,10 @@ export function useUniversalWithdraw({
       workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
       utm?: IEarnUtmParams;
     }) => {
+      const stakingInfo =
+        originalStakingInfo && withdrawType
+          ? { ...originalStakingInfo, withdrawType }
+          : originalStakingInfo;
       const isOwnerCurrent = resultScope.capture();
       if (!isOwnerCurrent()) return false;
       const normalizeScopeAddress = (value?: string) =>
@@ -2771,6 +2779,7 @@ export function useUniversalWithdraw({
               identity,
               networkId,
               accountId,
+              ...utm,
               expectedAccountAddress: stakefishAccountAddress,
               symbol,
               provider,
@@ -3543,6 +3552,7 @@ export function useUniversalWithdraw({
                     identity,
                     networkId,
                     accountId,
+                    ...utm,
                     ...(workflowHandoff && ethenaAccountAddress
                       ? { expectedAccountAddress: ethenaAccountAddress }
                       : undefined),

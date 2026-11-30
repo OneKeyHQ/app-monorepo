@@ -151,7 +151,11 @@ describe('useUniversalWithdraw 取消请求', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       expect.objectContaining({
         encodedTx: tx,
-        stakingInfo: { ...params.stakingInfo, orderId: 'cancel-order' },
+        stakingInfo: {
+          ...params.stakingInfo,
+          withdrawType: 'cancel',
+          orderId: 'cancel-order',
+        },
       }),
     );
   });

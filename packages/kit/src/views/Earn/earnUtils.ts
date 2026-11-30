@@ -628,6 +628,7 @@ export const EarnNavigation = {
       provider: string;
       vault?: string;
       logoURI?: string;
+      vaultName?: string;
       scrollToPortfolio?: boolean;
       // From the Earn window's Details: its amount and Pay with token
       amount?: string;
@@ -641,6 +642,7 @@ export const EarnNavigation = {
       provider: params.provider,
       vault: params.vault,
       logoURI: params.logoURI,
+      ...(params.vaultName ? { vaultName: params.vaultName } : {}),
       ...(params.scrollToPortfolio ? { scrollToPortfolio: true } : {}),
       ...(params.amount ? { amount: params.amount } : {}),
       ...(params.payKey ? { payKey: params.payKey } : {}),

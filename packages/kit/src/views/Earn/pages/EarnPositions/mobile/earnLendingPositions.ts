@@ -2,7 +2,10 @@ import BigNumber from 'bignumber.js';
 
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
-import { hasPositiveBorrowBalance } from '@onekeyhq/kit/src/views/Borrow/components/borrowBalance.utils';
+import {
+  getBorrowBalanceAmount,
+  hasPositiveBorrowBalance,
+} from '@onekeyhq/kit/src/views/Borrow/components/borrowBalance.utils';
 import {
   readLoanHealth,
   summarizeLoanPositionYield,
@@ -149,7 +152,7 @@ function toDeFiAsset({
   lending?: IEarnLendingReserveRef;
 }): IEarnLendingDeFiAsset {
   // The raw amount where the server sends it; the title is display text
-  const amount = toBigNumber(balance.number ?? balance.amount);
+  const amount = toBigNumber(getBorrowBalanceAmount(balance));
   const value = toBigNumber(balance.fiatValue);
   return {
     symbol: token.symbol,
@@ -334,7 +337,8 @@ export function withLendingMarketPositions({
     const assets = (reserves.supplied?.assets ?? [])
       .filter(
         (asset) =>
-          toBigNumber(asset.suppliedAmount?.fiatValue).gt(0) &&
+          (hasPositiveBorrowBalance(asset.suppliedAmount) ||
+            toBigNumber(asset.suppliedAmount?.fiatValue).gt(0)) &&
           !reportedSymbols.has(asset.token.symbol.toUpperCase()),
       )
       .map((asset) =>
@@ -349,7 +353,11 @@ export function withLendingMarketPositions({
     const debts = isLoanReported
       ? []
       : (reserves.borrowed?.assets ?? [])
-          .filter((asset) => toBigNumber(asset.borrowedAmount?.fiatValue).gt(0))
+          .filter(
+            (asset) =>
+              hasPositiveBorrowBalance(asset.borrowedAmount) ||
+              toBigNumber(asset.borrowedAmount?.fiatValue).gt(0),
+          )
           .map((asset) =>
             toDeFiAsset({
               token: asset.token,

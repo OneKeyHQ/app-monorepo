@@ -121,6 +121,7 @@ import { DesktopInvestmentSection } from './components/DesktopInvestmentSection'
 import { DesktopProtocolDetailFrame } from './components/DesktopProtocolDetailFrame';
 import { getDesktopYieldPresentation } from './components/desktopYieldPresentation';
 import {
+  ExpandableDescription,
   ProtocolIntroSection,
   hasProtocolIntroContent,
 } from './components/ProtocolIntroSection';
@@ -202,6 +203,8 @@ const ProtocolHeader = ({
   apyFigureSize = '$heading2xl',
   portfolioProtocol,
   isDesktopDetail = false,
+  vaultName,
+  vaultDescription,
   networkId,
 }: {
   symbol: string;
@@ -221,6 +224,8 @@ const ProtocolHeader = ({
   // My portfolio opens at this protocol's cards
   portfolioProtocol?: string;
   isDesktopDetail?: boolean;
+  vaultName?: string;
+  vaultDescription?: IEarnText;
   networkId?: string;
 }) => {
   const intl = useIntl();
@@ -370,7 +375,9 @@ const ProtocolHeader = ({
                 numberOfLines={1}
                 flexShrink={1}
               >
-                {earnUtils.getDisplaySymbol(tokenInfo?.token) || symbol}
+                {(isDesktopDetail && vaultName) ||
+                  earnUtils.getDisplaySymbol(tokenInfo?.token) ||
+                  symbol}
               </SizableText>
             )}
           </XStack>
@@ -409,6 +416,12 @@ const ProtocolHeader = ({
         ) : null}
       </XStack>
 
+      {isDesktopDetail && vaultDescription?.text ? (
+        <ExpandableDescription
+          text={vaultDescription}
+          testID="earn-desktop-vault-description-toggle"
+        />
+      ) : null}
       {isDesktopDetail ? (
         <XStack ai="center" gap="$2" minWidth={0}>
           {desktopYield?.label ? (
@@ -904,6 +917,7 @@ const DetailsPartComponent = ({
   symbol,
   provider,
   vault,
+  vaultName,
   logoURI,
   onShare,
   isMobileLayout,
@@ -930,6 +944,7 @@ const DetailsPartComponent = ({
   symbol: string;
   provider: string;
   vault?: string;
+  vaultName?: string;
   logoURI?: string;
   onShare?: () => void;
   isMobileLayout?: boolean;
@@ -1187,7 +1202,8 @@ const DetailsPartComponent = ({
         }
         error={isError}
         onRefresh={onRefresh}
-        symbol={symbol}
+        isVault={Boolean(vault || vaultName)}
+        symbol={vaultName || symbol}
         logoURI={logoURI}
         networkId={networkId}
       >
@@ -1208,6 +1224,8 @@ const DetailsPartComponent = ({
                   }
                   portfolioProtocol={provider}
                   isDesktopDetail={Boolean(platformEnv.isDesktop)}
+                  vaultName={vaultName}
+                  vaultDescription={detailInfo.intro?.description}
                   networkId={networkId}
                 />
                 <ChartSection
@@ -1286,6 +1304,7 @@ const ManagePositionPart = ({
   provider,
   vault,
   tokenImageUri,
+  detailsUnavailable,
   accountId,
   indexedAccountId,
   suppressPlatformBonus,
@@ -1303,6 +1322,7 @@ const ManagePositionPart = ({
   provider: string;
   vault?: string;
   tokenImageUri?: string;
+  detailsUnavailable?: boolean;
   accountId: string;
   indexedAccountId?: string;
   suppressPlatformBonus?: boolean;
@@ -1338,6 +1358,7 @@ const ManagePositionPart = ({
           accountId={accountId}
           indexedAccountId={indexedAccountId}
           fallbackTokenImageUri={tokenImageUri}
+          detailsUnavailable={detailsUnavailable}
           suppressPlatformBonus={suppressPlatformBonus}
           onCreateAddress={onCreateAddress}
           onStakeWithdrawSuccess={onStakeWithdrawSuccess}
@@ -1375,6 +1396,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     symbol: string;
     provider: string;
     vault: string | undefined;
+    vaultName?: string;
     logoURI?: string;
     scrollToPortfolio?: boolean;
     utm?: IEarnUtmParams;
@@ -1432,6 +1454,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       symbol,
       provider,
       vault,
+      vaultName: routeParams.vaultName,
       logoURI,
       scrollToPortfolio,
       utm: earnUtils.normalizeEarnUtmParams(routeParams),
@@ -2123,6 +2146,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
             symbol={symbol}
             provider={provider}
             vault={vault}
+            vaultName={resolvedParams.vaultName}
             logoURI={logoURI}
             onShare={gtMd ? handleShare : undefined}
             isMobileLayout={isMobileLayout}
@@ -2147,6 +2171,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
               provider={provider}
               vault={vault}
               tokenImageUri={headerTokenLogoURI}
+              detailsUnavailable={Boolean(
+                platformEnv.isDesktop && (isError || !detailInfo),
+              )}
               accountId={accountId}
               indexedAccountId={indexedAccountId}
               suppressPlatformBonus={Boolean(detailInfo?.platformBonus)}

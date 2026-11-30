@@ -117,6 +117,7 @@ export interface IManagePositionContentProps {
   reserveAddress?: string;
   marketAddress?: string;
   // Optional configurations
+  detailsUnavailable?: boolean;
   defaultTab?: 'deposit' | 'withdraw';
   onTabChange?: (tab: 'deposit' | 'withdraw') => void;
   showApyDetail?: boolean;
@@ -616,6 +617,7 @@ export function ManagePositionContent({
   onTabChange,
   showApyDetail = false,
   fallbackTokenImageUri,
+  detailsUnavailable,
   providerDisplayName,
   providerLogoUri,
   stakeProtocolSwitchConfig,
@@ -823,19 +825,20 @@ export function ManagePositionContent({
     IManagePositionFooterAction | undefined
   >(
     () =>
-      isSwitchingProtocol
+      detailsUnavailable || isSwitchingProtocol
         ? {
             text: switchLoadingActionLabel,
             onPress: () => {},
-            loading: true,
+            loading: !detailsUnavailable,
             disabled: true,
           }
         : undefined,
-    [isSwitchingProtocol, switchLoadingActionLabel],
+    [detailsUnavailable, isSwitchingProtocol, switchLoadingActionLabel],
   );
 
   // No-wallet CTA takes priority; otherwise the switch-loading state (if any).
   const footerAction =
+    (detailsUnavailable ? switchingFooterAction : undefined) ??
     noConnectedWalletFooterAction ??
     switchingFooterAction ??
     footerActionOverride;
@@ -1179,8 +1182,8 @@ export function ManagePositionContent({
         fallbackTokenImageUri={resolvedTokenImageUri}
         protocolInfo={resolvedProtocolInfo}
         earnAccount={earnAccount ?? undefined}
-        depositDisabled={depositDisabled}
-        withdrawDisabled={withdrawDisabled}
+        depositDisabled={detailsUnavailable || depositDisabled}
+        withdrawDisabled={detailsUnavailable || withdrawDisabled}
         stakeBeforeFooter={stakeBeforeFooter}
         withdrawBeforeFooter={withdrawBeforeFooter}
         footerActionOverride={footerAction}
@@ -1267,7 +1270,7 @@ export function ManagePositionContent({
   return renderScopedPage(
     <NormalManageContent
       onGuideDepositSubmitted={onGuideDepositSubmitted}
-      actionsBlocked={isSwitchingProtocol}
+      actionsBlocked={detailsUnavailable || isSwitchingProtocol}
       withdrawApprovalUnavailable={withdrawApprovalUnavailable}
       networkId={networkId}
       symbol={symbol}
@@ -1280,8 +1283,8 @@ export function ManagePositionContent({
       fallbackTokenImageUri={resolvedTokenImageUri}
       protocolInfo={resolvedProtocolInfo}
       earnAccount={earnAccount ?? undefined}
-      depositDisabled={depositDisabled}
-      withdrawDisabled={withdrawDisabled}
+      depositDisabled={detailsUnavailable || depositDisabled}
+      withdrawDisabled={detailsUnavailable || withdrawDisabled}
       stakeBeforeFooter={stakeBeforeFooter}
       withdrawBeforeFooter={withdrawBeforeFooter}
       footerActionOverride={footerAction}

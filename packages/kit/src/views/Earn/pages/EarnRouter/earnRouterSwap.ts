@@ -50,6 +50,7 @@ import {
 } from './earnFundingRegistry';
 import {
   getEarnSwapSlippage,
+  getEarnSwapSpender,
   isEarnBridge,
   isUsableEarnSwapQuote,
 } from './earnRouter.utils';
@@ -175,6 +176,16 @@ export function fetchEarnSwapQuote({
         if ('data' in payload && Array.isArray(payload.data)) {
           receivedQuoteResults = true;
           payload.data.forEach((quote) => {
+            if (
+              distinguishQuoteErrors &&
+              (typeof quote?.info?.provider !== 'string' ||
+                !quote.info.provider.trim() ||
+                !quote.fromTokenInfo?.networkId ||
+                !quote.toTokenInfo?.networkId)
+            ) {
+              quoteHadError = true;
+              return;
+            }
             if (quote.errorMessage) quoteHadError = true;
             if (
               quote.info?.provider &&
@@ -247,6 +258,10 @@ export function fetchEarnSwapQuote({
         cancelOnGlobalStop: false,
       })
       .catch((error: unknown) => {
+        if (distinguishQuoteErrors && best) {
+          finishRef.current();
+          return;
+        }
         let quoteError =
           error instanceof Error ? error : new EarnSwapError('noRoute');
         if (distinguishQuoteErrors && !(error instanceof Error)) {
@@ -271,12 +286,8 @@ async function prepareEarnSwapApprovals({
   amount: string;
   account: IEarnSwapAccount;
 }): Promise<IApproveInfo[]> {
-  if (fromToken.isNative) {
-    return [];
-  }
-  const spender =
-    quote.allowanceResult?.allowanceTarget ??
-    quote.approvedInfo?.allowanceTarget;
+  const spender = getEarnSwapSpender(fromToken, quote);
+  if (spender === null) return [];
   if (!spender) {
     throw new EarnSwapError('unsupported');
   }
@@ -631,10 +642,18 @@ export async function prepareEarnSwap({
   if (!buildRes) {
     throw new EarnSwapError('noRoute');
   }
+  const approvalQuote =
+    buildRes.result.allowanceResult || buildRes.result.approvedInfo
+      ? buildRes.result
+      : quote;
   if (
     buildRes.result.info.provider !== quote.info.provider ||
     !isUsableEarnSwapQuote({
-      quote: buildRes.result,
+      quote: {
+        ...buildRes.result,
+        allowanceResult: approvalQuote.allowanceResult,
+        approvedInfo: approvalQuote.approvedInfo,
+      },
       fromToken,
       toToken,
       amount,
@@ -676,10 +695,7 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('unsupported');
   }
   const approvesInfo = await prepareEarnSwapApprovals({
-    quote:
-      buildRes.result.allowanceResult || buildRes.result.approvedInfo
-        ? buildRes.result
-        : quote,
+    quote: approvalQuote,
     fromToken,
     amount,
     account,

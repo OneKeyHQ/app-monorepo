@@ -911,6 +911,7 @@ export function EarnRouterSwapDepositForm({
   // form do: the line says what it would bring, the alert why it can't, and
   // a dash keeps meaning no route
   const [rawQuoteState, setQuoteState] = useState<IQuoteState>(NO_QUOTE);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const quoteStateRef = useRef(rawQuoteState);
   quoteStateRef.current = rawQuoteState;
   // The quotes on screen as the box moved off their amounts (emptied, or a
@@ -1060,6 +1061,7 @@ export function EarnRouterSwapDepositForm({
     canQuote,
     externalOwner,
     isIdle,
+    previewAttempt,
     quoteScope,
     quoteCacheKey,
     quoteScopeGuard,
@@ -1077,10 +1079,14 @@ export function EarnRouterSwapDepositForm({
   const quote =
     quoteState.amount === amount ? quoteState.quote : takenBackQuote;
   const isQuoting =
-    isIdle && canQuote && !quote && quoteState.reason === undefined;
+    isIdle &&
+    canQuote &&
+    !quote &&
+    (quoteState.amount !== amount || quoteState.reason === undefined);
   const hasNoRoute =
     isIdle &&
     canQuote &&
+    quoteState.amount === amount &&
     !quoteState.isLoading &&
     quoteState.reason !== undefined;
 
@@ -2179,6 +2185,23 @@ export function EarnRouterSwapDepositForm({
   // There as the form mounts, it shows at once (decided once: the height
   // transition lays its content out by it)
   const [routeAlertFromStart] = useState(showsRouteAlert);
+  const canRetryPreview =
+    platformEnv.isDesktop &&
+    hasNoRoute &&
+    quoteState.reason === 'unknown' &&
+    !isLocked &&
+    !isSwitchingOffer;
+  const retryPreview = () => {
+    if (
+      !canRetryPreview ||
+      !quoteScopeGuard.isCurrent() ||
+      quoteStateRef.current !== quoteState ||
+      (requiresExternalOwner && !externalOwner?.isCurrent())
+    )
+      return;
+    setQuoteState({ scope: quoteScope, amount, isLoading: true });
+    setPreviewAttempt((previous) => previous + 1);
+  };
   const routeAlert = (
     <Alert
       icon="InfoCircleOutline"
@@ -2186,6 +2209,14 @@ export function EarnRouterSwapDepositForm({
       title={intl.formatMessage({
         id: routeAlertMessageRef.current,
       })}
+      action={
+        canRetryPreview
+          ? {
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
+              onPrimaryPress: retryPreview,
+            }
+          : undefined
+      }
     />
   );
 

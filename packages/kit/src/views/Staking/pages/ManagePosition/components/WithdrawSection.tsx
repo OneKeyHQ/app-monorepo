@@ -80,11 +80,13 @@ import {
 
 import type { IManagePositionFooterAction } from './ManagePositionContent';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
+import type { IEarnOutcome } from '../../../components/UniversalStake/EarnFormSummary';
 import type { IUniversalWithdrawWorkflowHandoff } from '../../../earnWithdrawTask/types';
 
 // What a withdrawal took, for whoever opened the form
 export type IWithdrawSuccessInfo = {
   amount?: string;
+  receiptOutcome?: IEarnOutcome;
   // The token, for a deposit's done view
   symbol?: string;
   logoURI?: string;

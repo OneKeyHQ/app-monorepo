@@ -162,7 +162,13 @@ function RewardPillToken({
 }
 
 // "Claim 0.52 MORPHO": the reward's own button, with what it pays
-function RewardPill({ row }: { row: IEarnDesktopTileRow }) {
+function RewardPill({
+  row,
+  readOnly,
+}: {
+  row: IEarnDesktopTileRow;
+  readOnly: boolean;
+}) {
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const media = useMedia();
   const isDesktopWide = Boolean(platformEnv.isDesktop && media.gtMd);
@@ -183,7 +189,14 @@ function RewardPill({ row }: { row: IEarnDesktopTileRow }) {
   }) => (
     <PillFrame
       testID={`earn-desktop-reward-pill-${row.key}`}
-      disabled={disabled || (platformEnv.isDesktop && loading)}
+      disabled={
+        disabled ||
+        readOnly ||
+        (platformEnv.isDesktop &&
+          action.source === 'airdrop' &&
+          action.asset.readOnly) ||
+        (platformEnv.isDesktop && loading)
+      }
       onPress={onPress}
     >
       {loading ? (
@@ -247,7 +260,9 @@ function RewardPill({ row }: { row: IEarnDesktopTileRow }) {
 export function EarnDesktopRewardPills({
   rows,
   onOpenMore,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   rows: IEarnDesktopTileRow[];
   onOpenMore: () => void;
 }) {
@@ -260,7 +275,7 @@ export function EarnDesktopRewardPills({
   return (
     <XStack gap="$2" flexWrap="wrap">
       {shown.map((row) => (
-        <RewardPill key={row.key} row={row} />
+        <RewardPill key={row.key} row={row} readOnly={readOnly} />
       ))}
       {moreCount > 0 ? (
         <PillFrame

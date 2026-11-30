@@ -10,6 +10,7 @@ import type {
   IEarnWorkflowTask,
   IEarnWorkflowTaskStep,
 } from '../../Earn/tasks/earnWorkflowTaskState';
+import type { IEarnOutcome } from '../components/UniversalStake/EarnFormSummary';
 
 export type IStakeWorkflowIdentity = IEarnTaskScope & {
   action: 'stake';
@@ -81,6 +82,8 @@ export type IDirectDepositTaskConfig = {
 };
 
 export type IEarnStakeConfirmParams = IApproveConfirmFnParams & {
+  /** Quoted earnings for this specific submission, captured before signing. */
+  receiptOutcome?: IEarnOutcome;
   workflowHandoff?: IStakeWorkflowHandoff;
   workflowSpenderAddress?: string;
   stakefishSignTask?: IStakefishSignTaskConfig;

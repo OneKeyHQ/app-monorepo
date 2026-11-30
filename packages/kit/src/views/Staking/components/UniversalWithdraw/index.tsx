@@ -102,6 +102,7 @@ import {
 import { CalculationListItem } from '../CalculationList';
 import { EarnFormFooter } from '../EarnFormFooter';
 import { EstimateNetworkFee } from '../EstimateNetworkFee';
+import { NativeFeeTopUp } from '../EstimateNetworkFee/NativeFeeTopUp';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
@@ -292,13 +293,13 @@ function WithdrawPathCards({
   selectedIndex,
   onSelect,
   disabled,
-  renderInlineClaim,
+  renderInlineAction,
 }: {
   boxes: IWithdrawPathBox[];
   selectedIndex: number;
   onSelect: (index: number) => void;
   disabled?: boolean;
-  renderInlineClaim?: (box: IWithdrawPathBox, index: number) => ReactNode;
+  renderInlineAction?: (box: IWithdrawPathBox, index: number) => ReactNode;
 }) {
   if (platformEnv.isDesktop) {
     return (
@@ -306,7 +307,7 @@ function WithdrawPathCards({
         {boxes.map((box, index) => {
           const isSelected = index === selectedIndex;
           const isDisabled = Boolean(box.disabled) || Boolean(disabled);
-          const claim = renderInlineClaim?.(box, index);
+          const action = renderInlineAction?.(box, index);
           const handlePress = () => {
             if (!isDisabled) onSelect(index);
           };
@@ -364,7 +365,7 @@ function WithdrawPathCards({
                       {box.subtitleDescription.text}
                     </SizableText>
                   ) : null}
-                  {!claim || !box.disabled ? (
+                  {!action || !box.disabled ? (
                     <Icon
                       name={
                         isSelected
@@ -378,9 +379,9 @@ function WithdrawPathCards({
                   ) : null}
                 </XStack>
               </YStack>
-              {claim ? (
+              {action ? (
                 <XStack pr="$3" flexShrink={0}>
-                  {claim}
+                  {action}
                 </XStack>
               ) : null}
             </XStack>
@@ -1740,6 +1741,18 @@ export function UniversalWithdraw({
         allowance,
       ])
     : 'other-provider';
+  const feeFundingKey = JSON.stringify([
+    estimateFeeScopeKey,
+    transactionConfirmationRequestKey,
+    amountForRequest,
+    estimateAction,
+    estimateWithdrawAll,
+    isDisabled,
+    skipWithdrawFeeEstimate,
+    selectedWithdrawType,
+    accountAddress,
+    balance,
+  ]);
   const estimateFeeScope = useCommittedEarnScopeGuard(estimateFeeScopeKey);
   const committedEstimateFeeScope = useRef<typeof estimateFeeScope | undefined>(
     undefined,
@@ -1823,7 +1836,12 @@ export function UniversalWithdraw({
           withdrawType: selectedWithdrawType,
         })
         .catch(markFeeFailure);
-      return { scope: estimateFeeScope, value: resp };
+      return {
+        scope: estimateFeeScope,
+        value: resp,
+        feeFundingKey,
+        feePayerAddress: account.address,
+      };
     },
     [
       amountValue,
@@ -1846,6 +1864,7 @@ export function UniversalWithdraw({
       transactionOutputTokenAddress,
       selectedWithdrawType,
       isCancelWithdrawal,
+      feeFundingKey,
       estimateFeeScope,
       isEtherFiShareWithdrawal,
     ],
@@ -3390,7 +3409,29 @@ export function UniversalWithdraw({
           selectedIndex={effectiveSelectedWithdrawPathIndex}
           onSelect={handleSelectWithdrawPath}
           disabled={Boolean(isDisabled) || showWithdrawPathPlaceholder}
-          renderInlineClaim={(box, index) => {
+          renderInlineAction={(box, index) => {
+            const tip = box.tip;
+            if (
+              tip?.button?.type === EStakingActionType.CancelWithdrawal &&
+              isTransactionConfirmationCurrent
+            ) {
+              return (
+                <Button
+                  testID={`earn-withdraw-path-cancel-${box.withdrawType ?? index}`}
+                  size="small"
+                  variant="tertiary"
+                  disabled={
+                    tip.button.disabled ||
+                    isDisabled ||
+                    isTransacting ||
+                    !protocolInfo?.earnAccount?.accountId
+                  }
+                  onPress={() => void handleTipAction(tip)}
+                >
+                  {tip.button.text.text}
+                </Button>
+              );
+            }
             const claimButton = box.tip?.button;
             if (
               !canInlinePathClaim(box) ||
@@ -3601,6 +3642,17 @@ export function UniversalWithdraw({
           ))}
         </>
       ) : null}
+      <NativeFeeTopUp
+        accountId={accountId}
+        networkId={networkId}
+        feePayerAddress={estimateFeeResult?.feePayerAddress}
+        feeFiatValue={
+          estimateFeeResult?.feeFundingKey === feeFundingKey &&
+          (!isEtherFiShareWithdrawal || isTransactionConfirmationCurrent)
+            ? estimateFeeResp?.feeFiatValue
+            : undefined
+        }
+      />
       <EarnFormSummary
         outcome={outcome}
         isLoading={isSummaryUpdating}

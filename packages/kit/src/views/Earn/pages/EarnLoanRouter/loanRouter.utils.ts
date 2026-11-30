@@ -23,6 +23,7 @@ import {
   EARN_ASSET_CLASS_ORDER,
   isInAssetPick,
   listAssetSelectNetworks,
+  matchesAssetPickContract,
   scopeAssetSelectTokens,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 
@@ -77,10 +78,17 @@ const isSameSymbol = (a: string, b: string) =>
 export const isSameReserve = (
   a: { reserveAddress?: string; symbol: string },
   b: { reserveAddress?: string; symbol: string },
+  networkId: string,
 ) =>
   a.reserveAddress || b.reserveAddress
-    ? (a.reserveAddress ?? '').toLowerCase() ===
-      (b.reserveAddress ?? '').toLowerCase()
+    ? normalizeTokenContractAddress({
+        networkId,
+        contractAddress: a.reserveAddress,
+      }) ===
+      normalizeTokenContractAddress({
+        networkId,
+        contractAddress: b.reserveAddress,
+      })
     : isSameSymbol(a.symbol, b.symbol);
 
 export type ILoanRouterToken = {
@@ -243,8 +251,29 @@ export const scopeLoanPick = (
   const scope = networkId ? { networkId } : {};
   return pick.kind === 'class'
     ? { kind: 'class', assetClass: pick.assetClass, ...scope }
-    : { kind: 'token', symbol: pick.symbol, ...scope };
+    : {
+        kind: 'token',
+        symbol: pick.symbol,
+        ...scope,
+        ...(pick.contractAddress &&
+        pick.networkId &&
+        (!networkId || networkId === pick.networkId)
+          ? { networkId: pick.networkId, contractAddress: pick.contractAddress }
+          : undefined),
+      };
 };
+
+/** A deliberate change of the shared network releases the old chain's contract. */
+export function changeLoanPickNetwork(
+  pick: IEarnAssetPick,
+  networkId?: string,
+): IEarnAssetPick {
+  return pick.kind === 'token' &&
+    pick.contractAddress &&
+    pick.networkId !== networkId
+    ? { kind: 'token', symbol: pick.symbol, networkId }
+    : { ...pick, networkId };
+}
 
 /**
  * Every market and pair the two picks take in: a token on a side, or any
@@ -269,6 +298,7 @@ export function buildLoanRoutesForPicks({
     const supplied = assets.collateral.filter((asset) =>
       isInAssetPick({
         symbol: asset.token.symbol,
+        contractAddress: asset.token.address,
         networkId,
         pick: collateral,
         stableSymbols,
@@ -277,6 +307,7 @@ export function buildLoanRoutesForPicks({
     const lent = assets.borrow.filter((asset) =>
       isInAssetPick({
         symbol: asset.token.symbol,
+        contractAddress: asset.token.address,
         networkId,
         pick: borrow,
         stableSymbols,
@@ -305,11 +336,13 @@ function gatherSelectToken({
   asset,
   market,
   stableSymbols,
+  borrowRate,
 }: {
   bySymbol: Map<string, IEarnAssetSelectToken>;
   asset: IMarketAsset;
   market: IEarnDesktopMarketReserves['market'];
   stableSymbols: Set<string>;
+  borrowRate?: number;
 }): IEarnAssetSelectTokenNetwork {
   const key = asset.token.symbol.toUpperCase();
   let draft = bySymbol.get(key);
@@ -338,18 +371,24 @@ function gatherSelectToken({
     networkId: market.networkId,
     contractAddress: address,
   });
-  if (
-    address &&
-    !draft.addresses.some(
+  if (address) {
+    let contract = draft.addresses.find(
       (item) =>
         item.networkId === market.networkId &&
         normalizeTokenContractAddress({
           networkId: item.networkId,
           contractAddress: item.address,
         }) === normalizedAddress,
+    );
+    if (!contract) {
+      contract = { networkId: market.networkId, address };
+      draft.addresses.push(contract);
+    }
+    if (
+      borrowRate &&
+      (contract.rate === undefined || borrowRate < contract.rate)
     )
-  ) {
-    draft.addresses.push({ networkId: market.networkId, address });
+      contract.rate = borrowRate;
   }
   return network;
 }
@@ -400,6 +439,8 @@ export function buildLoanSelectTokens({
       ? assets.collateral.filter((asset) =>
           isInAssetPick({
             symbol: asset.token.symbol,
+            networkId: entry.market.networkId,
+            contractAddress: asset.token.address,
             pick: collateral,
             stableSymbols,
           }),
@@ -416,13 +457,14 @@ export function buildLoanSelectTokens({
       ) {
         return;
       }
+      const apy = toNumber(asset.apyDetail?.apy);
       const network = gatherSelectToken({
         bySymbol,
         asset,
         market: entry.market,
         stableSymbols,
+        borrowRate: apy > 0 ? apy : undefined,
       });
-      const apy = toNumber(asset.apyDetail?.apy);
       if (apy > 0 && (network.rate === undefined || apy < network.rate)) {
         network.rate = apy;
       }
@@ -664,7 +706,14 @@ export function pickLoanBorrowPick({
   );
   const keeps =
     current.kind === 'token'
-      ? lent.some((token) => isSameSymbol(token.symbol, current.symbol))
+      ? lent.some(
+          (token) =>
+            isSameSymbol(token.symbol, current.symbol) &&
+            (!current.contractAddress ||
+              token.addresses.some((item) =>
+                matchesAssetPickContract(current, item.networkId, item.address),
+              )),
+        )
       : lent.some((token) => token.type === current.assetClass);
   if (keeps) {
     return current;
@@ -673,7 +722,12 @@ export function pickLoanBorrowPick({
   // rate there goes last
   const rateOf = (token: IEarnAssetSelectToken) =>
     token.rate ?? Number.POSITIVE_INFINITY;
-  const [first] = lent.toSorted(
+  // A different contract with the same ticker must be chosen explicitly.
+  const alternatives =
+    current.kind === 'token' && current.contractAddress
+      ? lent.filter((token) => !isSameSymbol(current.symbol, token.symbol))
+      : lent;
+  const [first] = alternatives.toSorted(
     (a, b) =>
       Number(b.type === 'stable') - Number(a.type === 'stable') ||
       (networkId ? Math.sign(rateOf(a) - rateOf(b)) || 0 : 0) ||

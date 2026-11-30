@@ -13,6 +13,7 @@ import {
   SearchBar,
   SizableText,
   Skeleton,
+  Spinner,
   Stack,
   XStack,
   YStack,
@@ -1307,6 +1308,8 @@ export type ILoanPickSide = {
   pick: IEarnAssetPick;
   tokens: IEarnAssetSelectToken[];
   purpose: IEarnAssetSelectPurpose;
+  disabled?: boolean;
+  loading?: boolean;
   // The token's logo before the list is in
   fallbackLogoURI?: string;
   onPress: () => void;
@@ -1354,6 +1357,9 @@ function LoanPickHalf({
     <YStack
       testID={testID}
       role="button"
+      disabled={side.disabled}
+      aria-disabled={side.disabled}
+      opacity={side.disabled ? 0.5 : 1}
       // The logos' rings follow its color as it is hovered
       group
       flex={1}
@@ -1364,14 +1370,14 @@ function LoanPickHalf({
       pl={isTrailing ? seamPadding : '$3.5'}
       pr={isTrailing ? '$3.5' : seamPadding}
       bg="$bgSubdued"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      hoverStyle={side.disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={side.disabled ? undefined : { bg: '$bgActive' }}
       borderRadius="$3"
       borderCurve="continuous"
       userSelect="none"
-      cursor="pointer"
-      onPress={onPress}
-      {...buildKeyboardPressProps(onPress, 2)}
+      cursor={side.disabled ? 'default' : 'pointer'}
+      onPress={side.disabled ? undefined : onPress}
+      {...buildKeyboardPressProps(side.disabled ? undefined : onPress, 2)}
     >
       {/* The side's role, then where it is, as Swap's boxes say "From" and
           the network */}
@@ -1412,13 +1418,17 @@ function LoanPickHalf({
         <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
           {label}
         </SizableText>
-        <Icon
-          name="ChevronDownSmallOutline"
-          size="$5"
-          color="$iconSubdued"
-          flexShrink={0}
-          ml="$-1"
-        />
+        {side.loading ? (
+          <Spinner size="small" />
+        ) : (
+          <Icon
+            name="ChevronDownSmallOutline"
+            size="$5"
+            color="$iconSubdued"
+            flexShrink={0}
+            ml="$-1"
+          />
+        )}
       </XStack>
     </YStack>
   );
@@ -1448,6 +1458,8 @@ function LoanPickCell({ side }: { side: ILoanPickSide }) {
       : undefined;
   return (
     <EarnHeaderPickCell
+      disabled={side.disabled}
+      loading={side.loading}
       testID={testID}
       label={caption}
       logo={
@@ -1471,10 +1483,12 @@ function LoanPickCell({ side }: { side: ILoanPickSide }) {
 // markets' column. Its menu lists where the collateral can be supplied and
 // changes the network alone; the token lists are the picks' own (11-11)
 export function LoanPickNetwork({
+  disabled,
   network,
   networks,
   onSelect,
 }: {
+  disabled?: boolean;
   // None, every network
   network?: IEarnAssetSelectNetwork;
   networks: IEarnAssetSelectNetwork[];
@@ -1483,6 +1497,7 @@ export function LoanPickNetwork({
   return (
     <EarnHeaderNetworkMenu
       testID="earn-loan-pick-network"
+      disabled={disabled}
       selectedId={network?.id}
       selected={network}
       networks={networks}
@@ -1580,7 +1595,7 @@ export function LoanPairTitle({
   collateral,
   borrow,
 }: {
-  collateral: { symbol: string; logoURI?: string };
+  collateral?: { symbol: string; logoURI?: string };
   borrow?: { symbol: string; logoURI?: string };
 }) {
   const intl = useIntl();
@@ -1597,21 +1612,23 @@ export function LoanPairTitle({
   );
   return (
     <XStack gap="$2" ai="center" minWidth={0}>
-      {side(intl.formatMessage({ id: ETranslations.defi_supply }), collateral)}
-      {borrow ? (
-        <>
-          <Icon
-            name="ArrowRightOutline"
-            size="$4"
-            color="$iconSubdued"
-            flexShrink={0}
-          />
-          {side(
-            intl.formatMessage({ id: ETranslations.global_borrow }),
-            borrow,
-          )}
-        </>
+      {collateral
+        ? side(
+            intl.formatMessage({ id: ETranslations.defi_supply }),
+            collateral,
+          )
+        : null}
+      {collateral && borrow ? (
+        <Icon
+          name="ArrowRightOutline"
+          size="$4"
+          color="$iconSubdued"
+          flexShrink={0}
+        />
       ) : null}
+      {borrow
+        ? side(intl.formatMessage({ id: ETranslations.global_borrow }), borrow)
+        : null}
     </XStack>
   );
 }

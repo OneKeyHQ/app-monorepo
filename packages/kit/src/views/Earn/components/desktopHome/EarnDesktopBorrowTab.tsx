@@ -683,16 +683,16 @@ function BasicEarnDesktopBorrowTab({
   // loan most take. "In your wallet" is one pick away
   const [pickedCollateral, setPickedCollateral] = useState<IAssetFilter>();
   const [pickedBorrow, setPickedBorrow] = useState<IAssetFilter>();
-  const collateralFilter =
-    pickedCollateral === 'wallet' && !isWalletLoaded
-      ? 'all'
-      : (pickedCollateral ?? 'all');
+  const collateralFilter = pickedCollateral ?? 'all';
+  const walletFilterUnavailable =
+    collateralFilter === 'wallet' && !isWalletLoaded;
   const borrowFilter = pickedBorrow ?? 'stable';
   const needsStableList = [borrowFilter, collateralFilter].some(
     (filter) => filter === 'stable' || filter === 'other',
   );
   const hasMarketError = Boolean(
     hasListError ||
+    (walletFilterUnavailable && hasWalletError) ||
     failedMarketNames.length ||
     (needsStableList && hasStableListError),
   );
@@ -709,16 +709,20 @@ function BasicEarnDesktopBorrowTab({
     const types = new Set(pairs.map((pair) => pair.collateral.type));
     return [
       'all',
-      ...(isWalletLoaded && walletPairs.length ? (['wallet'] as const) : []),
+      ...((isWalletLoaded && walletPairs.length) ||
+      pickedCollateral === 'wallet'
+        ? (['wallet'] as const)
+        : []),
       ...ASSET_TYPE_ORDER.filter((type) => types.has(type)),
     ];
-  }, [isWalletLoaded, pairs, walletPairs.length]);
+  }, [isWalletLoaded, pairs, pickedCollateral, walletPairs.length]);
   const borrowOptions = useMemo<IAssetFilter[]>(() => {
     const types = new Set(pairs.map((pair) => pair.borrow.type));
     return ['all', ...ASSET_TYPE_ORDER.filter((type) => types.has(type))];
   }, [pairs]);
 
   const typedPairs = useMemo(() => {
+    if (walletFilterUnavailable) return [];
     const base = collateralFilter === 'wallet' ? walletPairs : pairs;
     return base.filter(
       (pair) =>
@@ -727,7 +731,13 @@ function BasicEarnDesktopBorrowTab({
           pair.collateral.type === collateralFilter) &&
         (borrowFilter === 'all' || pair.borrow.type === borrowFilter),
     );
-  }, [borrowFilter, collateralFilter, pairs, walletPairs]);
+  }, [
+    borrowFilter,
+    collateralFilter,
+    pairs,
+    walletFilterUnavailable,
+    walletPairs,
+  ]);
 
   const { availableNetworkIds, networkPairCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -794,6 +804,7 @@ function BasicEarnDesktopBorrowTab({
   };
   const isLoading =
     (!isLoaded && !pairs.length) ||
+    (walletFilterUnavailable && !hasWalletError) ||
     Boolean(
       platformEnv.isDesktop &&
       needsStableList &&
@@ -852,7 +863,9 @@ function BasicEarnDesktopBorrowTab({
     };
   }, [areLogosWarm, shownLogosKey]);
   const collateralLabel = intl.formatMessage({
-    id: ETranslations.defi_collateral,
+    id: platformEnv.isDesktop
+      ? ETranslations.defi_supply
+      : ETranslations.defi_collateral,
   });
   const borrowLabel = intl.formatMessage({ id: ETranslations.global_borrow });
   const supplyApyLabel = intl.formatMessage({
@@ -1121,6 +1134,8 @@ function BasicEarnDesktopBorrowTab({
             </ListItem>
             {isSearchEmpty ? (
               <EarnDesktopSearchEmpty
+                query={searchText}
+                kind="pairs"
                 testID="earn-desktop-loans-clear-search"
                 onClear={() => {
                   setSearchText('');

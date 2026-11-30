@@ -30,8 +30,21 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({ title }: { title?: string }) => (
-    <div data-testid="alert">{title}</div>
+  Alert: ({
+    title,
+    action,
+  }: {
+    title?: string;
+    action?: { primary: string; onPrimaryPress: () => void };
+  }) => (
+    <div data-testid="alert">
+      <span>{title}</span>
+      {action ? (
+        <button type="button" onClick={action.onPrimaryPress}>
+          {action.primary}
+        </button>
+      ) : null}
+    </div>
   ),
   HeightTransition: ({
     hide,
@@ -132,12 +145,14 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     onChange,
     balanceProps,
     enableMaxAmount,
+    tokenSelectorTriggerProps,
     onSelectPercentageStage,
   }: {
     value: string;
     onChange: (value: string) => void;
     balanceProps: { onPress?: () => void };
     enableMaxAmount?: boolean;
+    tokenSelectorTriggerProps: { disabled?: boolean; onPress?: () => void };
     onSelectPercentageStage: (n: number) => void;
   }) => (
     <div>
@@ -146,6 +161,13 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
+      <button
+        type="button"
+        disabled={tokenSelectorTriggerProps.disabled}
+        onClick={tokenSelectorTriggerProps.onPress}
+      >
+        Pay with
+      </button>
       <button
         data-testid="max"
         disabled={!balanceProps.onPress || !enableMaxAmount}
@@ -515,11 +537,43 @@ it('does not carry a no-route alert to a different token pair', async () => {
   expect(screen.queryByTestId('alert')).toBeNull();
 });
 
-it('shows a generic error when the desktop quote request fails', async () => {
+it('keeps the payment-token picker available for an authoritative desktop no-route result', async () => {
   const wasDesktop = platformEnv.isDesktop;
   platformEnv.isDesktop = true;
   try {
-    mockQuote.mockRejectedValueOnce(new Error('network unavailable'));
+    const { EarnSwapError } =
+      jest.requireMock<typeof import('./earnRouterSwap')>('./earnRouterSwap');
+    mockQuote.mockRejectedValueOnce(new EarnSwapError('noRoute'));
+    const openPayWith = jest.fn();
+    render(
+      <EarnRouterSwapDepositForm {...props} onOpenPayWith={openPayWith} />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(
+      screen.getByText('swap_page.alert.no_provider_supports_trade'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
+    expect(openPayWith).toHaveBeenCalledTimes(1);
+    expect(mockQuote).toHaveBeenCalledTimes(1);
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('retries the same desktop preview without editing the amount or starting the swap', async () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const quote = Promise.withResolvers<IFetchQuoteResult>();
+    mockQuote
+      .mockRejectedValueOnce(new Error('network unavailable'))
+      .mockReturnValueOnce(quote.promise);
     render(<EarnRouterSwapDepositForm {...props} />);
     await act(async () => {
       await Promise.resolve();
@@ -529,9 +583,25 @@ it('shows a generic error when the desktop quote request fails', async () => {
       jest.advanceTimersByTime(500);
       await Promise.resolve();
     });
-    expect(screen.getByTestId('alert').textContent).toBe(
-      'global.an_error_occurred',
+    expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'global.retry' }));
+    expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockQuote).toHaveBeenCalledTimes(2);
+    expect(mockQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({ amount: '1', distinguishQuoteErrors: true }),
     );
+    await act(async () => {
+      quote.resolve({ toAmount: '5' } as IFetchQuoteResult);
+      await quote.promise;
+    });
+    expect(screen.queryByTestId('alert')).toBeNull();
+    expect(
+      screen.getByTestId('earn-router-swap-deposit-amount').textContent,
+    ).toContain('5');
+    expect(props.onSwapped).not.toHaveBeenCalled();
   } finally {
     platformEnv.isDesktop = wasDesktop;
   }

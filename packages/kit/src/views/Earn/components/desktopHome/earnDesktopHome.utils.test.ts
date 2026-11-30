@@ -34,6 +34,7 @@ import {
   parseCompactFiatText,
   pickLoanPreviewPairs,
   pickTileOffers,
+  pickWalletLoanPairs,
   sortLoanPairs,
   sumBorrowedFiat,
   sumHoldRows,
@@ -1823,6 +1824,33 @@ describe('loan pairs', () => {
       ],
     }),
   };
+
+  it('opens the held collateral in the same market as its grouped row', () => {
+    const pairs = buildLoanPairs({
+      markets: [aaveCore],
+      stableSymbols: stable,
+    });
+    const rows = pickWalletLoanPairs(
+      pairs,
+      new Set([`${aaveCore.market.networkId}|CBBTC`]),
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const original = pairs.find(
+        (pair) =>
+          pair.borrow.symbol === row.borrow.symbol &&
+          pair.collateral.symbol === 'WBTC',
+      );
+      expect(original).toBeDefined();
+      expect(row.collateral.symbol).toBe('cbBTC');
+      expect(row.key).toBe(
+        original?.key.replace(
+          `|${original.collateral.reserveAddress || original.collateral.symbol}|`,
+          `|${row.collateral.reserveAddress || row.collateral.symbol}|`,
+        ),
+      );
+    }
+  });
 
   it('pairs each collateral with each asset the market lends', () => {
     const pairs = buildLoanPairs({

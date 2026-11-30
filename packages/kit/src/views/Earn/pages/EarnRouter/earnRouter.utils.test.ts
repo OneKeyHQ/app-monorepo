@@ -14,12 +14,14 @@ import {
   earnRouterSwapReducer,
   findOffer,
   findPayToken,
+  getEarnContractBalance,
   getEarnOfferTipText,
   getEarnSwapDepositAmount,
   getEarnSwapFee,
   getEarnSwapMinutes,
   getEarnSwapPayMax,
   getEarnSwapSlippage,
+  getEarnSwapSpender,
   getPayTokenAddress,
   getPayTokenAddressesForNetwork,
   isEarnBridge,
@@ -48,6 +50,7 @@ import type {
 } from './earnRouter.utils';
 import type {
   IEarnDesktopHoldOffer,
+  IEarnDesktopWalletNetworkGroup,
   IEarnDesktopWalletTokenGroup,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 
@@ -127,6 +130,32 @@ describe('getEarnOfferTipText', () => {
     expect(getEarnOfferTipText('See <bold>the details.')).toBe(
       'See <bold>the details.',
     );
+  });
+});
+
+it('sums balances only for the selected contract and network', () => {
+  const groups: IEarnDesktopWalletNetworkGroup[] = [
+    {
+      accountId: 'a',
+      networkId: 'evm--1',
+      ...ethereumWallet,
+      tokens: [...ethereumWallet.tokens, walletToken('USDC', 'namesake')],
+      map: { ...ethereumWallet.map, namesake: walletFiat('768', '768') },
+    },
+    {
+      accountId: 'b',
+      networkId: 'evm--8453',
+      tokens: [walletToken('USDC', USDC)],
+      map: { [USDC]: walletFiat('345', '345') },
+    },
+  ];
+  expect(getEarnContractBalance(groups, 'evm--1', USDC.toUpperCase())).toEqual({
+    balance: '4.025784',
+    fiatValue: 4.02,
+  });
+  expect(getEarnContractBalance(groups, 'evm--8453', USDC)).toEqual({
+    balance: '345',
+    fiatValue: 345,
   });
 });
 
@@ -1406,6 +1435,38 @@ describe('isUsableEarnSwapQuote', () => {
     expect(check({ isWrapped: true })).toBe(false);
     expect(check({ errorMessage: 'No liquidity' })).toBe(false);
     expect(check({ toAmount: '0' })).toBe(false);
+  });
+
+  it('accepts self-contained SPL payments and permits ERC20 providers to supply the spender at build time', () => {
+    const spl = {
+      ...USDC_TOKEN,
+      networkId: 'sol--101',
+      contractAddress: 'SolMint',
+    };
+    const checkPayer = (
+      fromToken: typeof USDC_TOKEN,
+      extra: Partial<IFetchQuoteResult> = {},
+    ) =>
+      isUsableEarnSwapQuote({
+        fromToken,
+        toToken: ETH_TOKEN,
+        amount: '0.001',
+        quote: quote({
+          fromTokenInfo: fromToken,
+          toTokenInfo: ETH_TOKEN,
+          ...extra,
+        }),
+      });
+    expect(checkPayer(spl)).toBe(true);
+    expect(getEarnSwapSpender(spl, {})).toBeNull();
+    const allowanceResult = { allowanceTarget: '0xspender', amount: '1' };
+    expect(checkPayer(spl, { allowanceResult })).toBe(false);
+    expect(checkPayer(USDC_TOKEN)).toBe(true);
+    expect(getEarnSwapSpender(USDC_TOKEN, {})).toBeUndefined();
+    expect(checkPayer(USDC_TOKEN, { allowanceResult })).toBe(true);
+    expect(getEarnSwapSpender(USDC_TOKEN, { allowanceResult })).toBe(
+      '0xspender',
+    );
   });
 
   it('leaves out a quote for another token or amount', () => {

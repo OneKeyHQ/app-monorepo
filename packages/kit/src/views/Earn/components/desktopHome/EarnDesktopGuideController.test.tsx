@@ -413,7 +413,7 @@ it('undoes only the original skipped account and ignores an older toast', () => 
   expect(mockSetSkipped).toHaveBeenCalledWith('account-a', true);
   expect(mockToast).toHaveBeenCalledWith(
     expect.objectContaining({
-      title: ETranslations.label_skipped,
+      title: ETranslations.earn_guide_hidden__msg,
       actions: [
         expect.objectContaining({
           label: `translated:${ETranslations.menu_undo}`,

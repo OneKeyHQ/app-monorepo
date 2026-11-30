@@ -55,6 +55,7 @@ interface INetworkFilterControlProps {
   /** 'pill' only: what the list's numbers count ("Tokens"), over them */
   countLabel?: string;
   keepSheetLayout?: boolean;
+  closeOnSelectAll?: boolean;
 }
 
 type INetworkFilterContent = Pick<
@@ -192,6 +193,7 @@ function NetworkFilterControl({
   keepSheetLayout,
   triggerProps,
   countLabel,
+  closeOnSelectAll,
 }: INetworkFilterControlProps) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
@@ -239,7 +241,8 @@ function NetworkFilterControl({
 
   const handleReset = useCallback(() => {
     onSelectionChange([]);
-  }, [onSelectionChange]);
+    if (closeOnSelectAll) setIsOpen(false);
+  }, [closeOnSelectAll, onSelectionChange]);
 
   const hasActiveFilter = selectedNetworkIds.length > 0;
   const isCompact = variant === 'compact';

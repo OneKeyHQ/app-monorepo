@@ -13,6 +13,7 @@ import {
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { hasRecording } from '../../earnDepositTask/finishRetainedRecording';
 import { queryRetainedTaskStatus } from '../../earnDepositTask/queryRetainedTaskStatus';
 import { depositTaskRegistry } from '../../earnDepositTask/registry';
 import { isRetryableDepositRecordingStatus } from '../../earnDepositTask/state';
@@ -49,6 +50,7 @@ export function RetainedTaskFallback({
   const recording = retainedTask.task.recording;
   const canFinish = Boolean(
     recording &&
+    hasRecording(retainedTask.task) &&
     ['succeeded', 'superseded', 'notTracked', 'remoteUnknown'].includes(
       recording.status,
     ),

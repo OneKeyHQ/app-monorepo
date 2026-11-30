@@ -1,4 +1,5 @@
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
+import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -20,6 +21,7 @@ import { getEarnFunding } from './earnFundingRegistry';
 import {
   confirmEarnSwap,
   fetchEarnSwapQuote,
+  prepareEarnSwap,
   waitForEarnSwap,
 } from './earnRouterSwap';
 
@@ -29,6 +31,8 @@ const mockFetchState = jest.fn<
   Promise<{ state: ESwapTxHistoryStatus; dealReceiveAmount?: string }>,
   [unknown]
 >();
+const mockBuildSwap = jest.fn<Promise<unknown>, [unknown]>();
+const mockCheckAllowance = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchReceipt = jest.fn<Promise<null>, [unknown]>();
 const mockFetchQuote = jest.fn<Promise<void>, [IFetchSwapQuoteParams]>();
 const mockCancelQuote = jest.fn<Promise<void>, [string]>();
@@ -39,6 +43,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchHistoryTxDetails: (params: unknown) => mockFetchReceipt(params),
     },
     serviceSwap: {
+      fetchBuildTx: (params: unknown) => mockBuildSwap(params),
+      fetchApproveAllowanceForDisplay: (params: unknown) =>
+        mockCheckAllowance(params),
       fetchTxState: (params: unknown) => mockFetchState(params),
       fetchQuotesEvents: (params: IFetchSwapQuoteParams) =>
         mockFetchQuote(params),
@@ -517,6 +524,59 @@ it('treats malformed quote data followed by completion as an error on desktop', 
   await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
 });
 
+it.each([
+  { rows: [], reason: 'noRoute' },
+  { rows: [{}], reason: 'unknown' },
+  { rows: [{ info: { provider: 'fixture' } }], reason: 'unknown' },
+  { rows: [null], reason: 'unknown' },
+])(
+  'classifies a completed desktop result list ($rows) as $reason',
+  async ({ rows, reason }) => {
+    const quote = fetchEarnSwapQuote({
+      fromToken,
+      toToken,
+      amount: '1',
+      account: payer,
+      distinguishQuoteErrors: true,
+    });
+    emitQuoteEvent({
+      type: 'message',
+      data: JSON.stringify({ data: rows }),
+      lastEventId: null,
+      url: '',
+    });
+    emitQuoteEvent({ type: 'done' });
+    await expect(quote).rejects.toMatchObject({ reason });
+  },
+);
+
+it('keeps a usable quote following a broken row if the stream request subsequently rejects', async () => {
+  const request = Promise.withResolvers<void>();
+  mockFetchQuote.mockReturnValueOnce(request.promise);
+  const quote = fetchEarnSwapQuote({
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    distinguishQuoteErrors: true,
+  });
+  const valid = {
+    info: { provider: 'fixture', providerName: 'Fixture' },
+    fromTokenInfo: fromToken,
+    toTokenInfo: toToken,
+    fromAmount: '1',
+    toAmount: '2',
+  };
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ data: [null, valid] }),
+    lastEventId: null,
+    url: '',
+  });
+  request.reject(new Error('stream closed'));
+  await expect(quote).resolves.toMatchObject(valid);
+});
+
 it('keeps the previous error behavior for callers that do not opt in', async () => {
   const quote = fetchEarnSwapQuote({
     fromToken,
@@ -808,3 +868,46 @@ it('keeps a mixed batch unknown when transaction IDs are ambiguous', async () =>
   await confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'duplicate' });
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
 });
+
+it.each(['sol--101', 'evm--1'])(
+  'builds a swap after an initial quote without a spender on %s',
+  async (networkId) => {
+    const fixture = prepareSwapFixture();
+    const source = { ...fromToken, networkId };
+    const target = { ...toToken, networkId };
+    const quote = {
+      ...fixture.buildRes.result,
+      fromTokenInfo: source,
+      toTokenInfo: target,
+      fromAmount: '1',
+      toAmount: '4',
+    };
+    const evm = networkId === 'evm--1';
+    mockCheckAllowance.mockClear().mockResolvedValue({ isApproved: true });
+    mockBuildSwap.mockResolvedValue({
+      result: {
+        ...quote,
+        ...(evm
+          ? { allowanceResult: { amount: '1', allowanceTarget: '0xspender' } }
+          : {}),
+      },
+    });
+    jest.mocked(isTaskAccountCurrent).mockResolvedValue(true);
+    jest
+      .mocked(buildMarketExecutionPayload)
+      .mockResolvedValue(fixture.execution);
+    const result = await prepareEarnSwap({
+      quote,
+      fromToken: source,
+      toToken: target,
+      amount: '1',
+      account: { ...payer, networkId },
+    });
+    expect(result.approvesInfo).toEqual([]);
+    if (evm)
+      expect(mockCheckAllowance).toHaveBeenCalledWith(
+        expect.objectContaining({ spenderAddress: '0xspender', networkId }),
+      );
+    else expect(mockCheckAllowance).not.toHaveBeenCalled();
+  },
+);

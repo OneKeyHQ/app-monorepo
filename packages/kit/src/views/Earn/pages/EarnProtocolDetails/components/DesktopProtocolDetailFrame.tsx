@@ -75,6 +75,7 @@ export function DesktopProtocolDetailFrame({
   loading,
   error,
   onRefresh,
+  isVault = false,
   symbol,
   logoURI,
   networkId,
@@ -83,6 +84,7 @@ export function DesktopProtocolDetailFrame({
   loading: boolean;
   error: boolean;
   onRefresh: () => void;
+  isVault?: boolean;
   symbol: string;
   logoURI?: string;
   networkId?: string;
@@ -136,7 +138,11 @@ export function DesktopProtocolDetailFrame({
         </YStack>
         <YStack ai="center" mt="$1" gap="$3">
           <SizableText size="$headingSm" textAlign="center">
-            {intl.formatMessage({ id: ETranslations.global_an_error_occurred })}
+            {intl.formatMessage({
+              id: isVault
+                ? ETranslations.earn_vault_load_failed__msg
+                : ETranslations.global_an_error_occurred,
+            })}
           </SizableText>
           <Button
             testID="earn-desktop-detail-retry"

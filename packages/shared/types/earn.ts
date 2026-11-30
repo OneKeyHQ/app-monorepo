@@ -157,6 +157,7 @@ export type IEarnAvailableAssetAprRangeInfo = Pick<
 >;
 
 export interface IEarnAvailableAssetBadge {
+  tagKey?: string;
   tag: string;
   badgeType: string;
 }

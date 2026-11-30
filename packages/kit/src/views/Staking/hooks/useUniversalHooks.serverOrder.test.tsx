@@ -44,7 +44,14 @@ const mockFetchAllowance = jest.fn(async () => ({ allowanceParsed: '0' }));
 const mockAccountAddress = jest.fn(async () => '0xaccount');
 const mockWaitForOrder = jest.fn<Promise<unknown>, [unknown]>();
 const mockShowOrder = jest.fn<
-  Promise<{ status: 'failed'; errorMessage: string } | undefined>,
+  Promise<
+    | {
+        status: 'pending' | 'created' | 'success' | 'failed';
+        txId?: string;
+        errorMessage?: string;
+      }
+    | undefined
+  >,
   [unknown]
 >();
 const mockBuildInternal = jest.fn<Promise<unknown>, unknown[]>();
@@ -121,7 +128,7 @@ beforeEach(() => {
   mockAssertApproval.mockResolvedValue(undefined);
   mockAccountAddress.mockResolvedValue('0xaccount');
   mockWaitForOrder.mockResolvedValue({ status: 'timeout' });
-  mockShowOrder.mockResolvedValue(undefined);
+  mockShowOrder.mockResolvedValue({ status: 'success' });
 });
 
 it('tracks an accepted stake against the original account when its response arrives after switching accounts', async () => {
@@ -144,6 +151,23 @@ it('tracks an accepted stake against the original account when its response arri
   expect(onSuccess).not.toHaveBeenCalled();
   expect(onFail).not.toHaveBeenCalled();
 });
+
+it.each([
+  undefined,
+  { status: 'pending' as const },
+  { status: 'created' as const },
+])(
+  'continues tracking after dismissing an order without a submission receipt',
+  async (snapshot) => {
+    mockShowOrder.mockResolvedValueOnce(snapshot);
+    mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    await expect(result.current({ ...stake, onSuccess })).resolves.toBe(false);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
+  },
+);
 
 it('keeps the normal server stake dialog and callback when the scope is current', async () => {
   mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });

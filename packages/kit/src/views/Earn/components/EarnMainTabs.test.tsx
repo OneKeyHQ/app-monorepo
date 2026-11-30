@@ -289,6 +289,8 @@ const portfolioData: IUseEarnPortfolioReturn = {
   cachedOverviewEarnings24h: undefined,
   isLoading: false,
   isSettled: true,
+  hasUnpricedPrincipal: false,
+  principalRead: 'complete',
   refresh: async () => undefined,
 };
 const props = { faqList: [], portfolioData };

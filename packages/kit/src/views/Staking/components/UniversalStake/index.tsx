@@ -139,6 +139,7 @@ import {
   useShowStakeEstimateGasAlert,
   waitForStakeEstimateGasAlert,
 } from '../EstimateNetworkFee';
+import { NativeFeeTopUp } from '../EstimateNetworkFee/NativeFeeTopUp';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
@@ -224,6 +225,54 @@ function ClosingDepositLine() {
 
 function withRewardUnit(text: string, rewardUnit: string): string {
   return /\s*(APY|APR)\s*$/i.test(text) ? text : `${text} ${rewardUnit}`;
+}
+
+function getStakeOutcome({
+  confirmation,
+  isMarket,
+  withoutValues,
+  annualLabel,
+  maturityLabel,
+  tokens,
+}: {
+  confirmation?: IStakeTransactionConfirmation;
+  isMarket: boolean;
+  withoutValues: boolean;
+  annualLabel: string;
+  maturityLabel: string;
+  tokens?: string[];
+}): IEarnOutcome | undefined {
+  if (isMarket) {
+    const { outcomeRow } = splitPendleRewardRows(
+      (confirmation?.rewards ?? []).filter((reward) =>
+        Boolean(
+          reward?.title?.text?.trim() && reward.description?.text?.trim(),
+        ),
+      ),
+    );
+    const value = withoutValues
+      ? undefined
+      : buildOutcomeValueFromText(outcomeRow?.description);
+    return {
+      label: outcomeRow?.title.text.trim() || maturityLabel,
+      tooltip: outcomeRow?.tooltip,
+      values: value ? [value] : [],
+      isEarning: true,
+      hasNoteLine: true,
+    };
+  }
+  if (
+    confirmation &&
+    !hasStakingRewardsSummary({ transactionConfirmation: confirmation })
+  ) {
+    return undefined;
+  }
+  return buildRewardsOutcome({
+    transactionConfirmation: confirmation,
+    placeholderLabel: annualLabel,
+    withoutValues,
+    offerTokens: tokens,
+  });
 }
 
 export function getProtocolAprDisplay({
@@ -1023,6 +1072,7 @@ export function UniversalStake({
     preparationPolicy,
   ]);
   const [displayFee, setDisplayFee] = useState<{
+    feePayerAddress?: string;
     scope: string;
     amount: string;
     fee?: IEarnEstimateFeeResp;
@@ -1211,7 +1261,7 @@ export function UniversalStake({
     ? protocolInfo?.vault || ''
     : undefined;
 
-  const fetchEstimateFeeResp = useCallback(
+  const fetchEstimateWithPayer = useCallback(
     async (
       amount?: string,
       action = confirmationAction,
@@ -1261,7 +1311,9 @@ export function UniversalStake({
         stakeType: deposit?.stakeType ?? stakeType,
         ...permitParams,
       });
-      return resp;
+      return resp
+        ? { fee: resp, feePayerAddress: account?.address }
+        : undefined;
     },
     [
       accountId,
@@ -1278,6 +1330,11 @@ export function UniversalStake({
     ],
   );
 
+  const fetchEstimateFeeResp = useCallback(
+    async (...params: Parameters<typeof fetchEstimateWithPayer>) =>
+      (await fetchEstimateWithPayer(...params))?.fee,
+    [fetchEstimateWithPayer],
+  );
   const estimateFeeRequestIdRef = useRef(0);
   const debouncedFetchEstimateFeeResp = useDebouncedCallback(
     async (amount?: string) => {
@@ -1302,13 +1359,15 @@ export function UniversalStake({
         return;
       }
       try {
-        const resp = await fetchEstimateFeeResp(amount);
+        const estimate = await fetchEstimateWithPayer(amount);
+        const resp = estimate?.fee;
         if (isCurrentScope() && requestId === estimateFeeRequestIdRef.current) {
           setEstimateFeeResp(resp);
           setDisplayFee({
             scope: feeDisplayScopeKey,
             amount: amount ?? '',
             fee: resp,
+            feePayerAddress: estimate?.feePayerAddress,
           });
         }
       } catch (error) {
@@ -2774,6 +2833,21 @@ export function UniversalStake({
     stakefishPermitAddressRef.current = undefined;
   }, [setAmountValue, updateAmountValidation]);
 
+  const getReceiptOutcome = useCallback(
+    (quote?: IStakeTransactionConfirmation) => {
+      if (!platformEnv.isDesktop || !quote) return undefined;
+      const projected = getStakeOutcome({
+        confirmation: quote,
+        isMarket: stakePresentation.transactionLayout === 'market',
+        withoutValues: false,
+        annualLabel: earnCopy.estAnnualRewards,
+        maturityLabel: earnCopy.atMaturityYouGet,
+      });
+      return projected?.values.length ? projected : undefined;
+    },
+    [earnCopy, stakePresentation.transactionLayout],
+  );
+
   const submitStake = useCallback(
     async (
       freshFee?: IEarnEstimateFeeResp,
@@ -2877,6 +2951,15 @@ export function UniversalStake({
         }
       }
 
+      const hasCurrentQuote =
+        displayQuote?.fetchConfirmation === fetchTransactionConfirmation &&
+        displayQuote?.amount === amountValue &&
+        displayQuote.confirmation === transactionConfirmation &&
+        !(
+          failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
+          failedQuote.amount === amountValue
+        );
+      let fetchedSubmissionQuote = false;
       let depositConfirmation = transactionConfirmation;
       if (preparationPolicy || requiresCurrentStakeQuote) {
         try {
@@ -2891,7 +2974,11 @@ export function UniversalStake({
                 fetchTransactionConfirmation &&
               transactionConfirmationDataScopeRef.current?.amount ===
                 amountValue,
-            fetchConfirmation: () => fetchTransactionConfirmation(amountValue),
+            fetchConfirmation: async () => {
+              const fresh = await fetchTransactionConfirmation(amountValue);
+              fetchedSubmissionQuote = true;
+              return fresh;
+            },
           });
         } catch (error) {
           if (isCurrent()) {
@@ -3008,6 +3095,10 @@ export function UniversalStake({
           const started = await onConfirm?.(
             {
               amount: amountValue,
+              receiptOutcome:
+                hasCurrentQuote || fetchedSubmissionQuote
+                  ? getReceiptOutcome(depositConfirmation)
+                  : undefined,
               effectiveApy: depositConfirmation?.effectiveApy,
               stakeType,
               taskMode: isWrapStake ? 'deposit' : undefined,
@@ -3252,6 +3343,9 @@ export function UniversalStake({
       approveType,
       allowance,
       estimateFeeResp,
+      displayQuote,
+      failedQuote,
+      getReceiptOutcome,
       shouldApprove,
       onConfirm,
       amountValue,
@@ -3351,6 +3445,18 @@ export function UniversalStake({
         const started = await onConfirm(
           {
             amount: amountValue,
+            receiptOutcome:
+              !resumeTaskState &&
+              displayQuote?.fetchConfirmation ===
+                fetchTransactionConfirmation &&
+              displayQuote?.amount === amountValue &&
+              !(
+                failedQuote?.fetchConfirmation ===
+                  fetchTransactionConfirmation &&
+                failedQuote.amount === amountValue
+              )
+                ? getReceiptOutcome(displayQuote.confirmation)
+                : undefined,
             stakeType: 'normal',
             taskMode: 'deposit',
             taskAccountAddress,
@@ -3480,6 +3586,10 @@ export function UniversalStake({
       approvalScopeGuard,
       isAccountSelectionCurrent,
       precisionScope,
+      displayQuote,
+      failedQuote,
+      fetchTransactionConfirmation,
+      getReceiptOutcome,
       approveTarget,
       onConfirm,
       accountId,
@@ -5409,31 +5519,16 @@ export function UniversalStake({
     vault: protocolInfo?.vault,
     enabled: !isPendleLikeLayout && !hideYieldPreview,
   });
-  let outcome: IEarnOutcome | undefined;
-  if (!hideYieldPreview && isPendleLikeLayout) {
-    const row = pendleSummaryRows.outcomeRow;
-    const value = hasSummaryValues
-      ? buildOutcomeValueFromText(row?.description)
-      : undefined;
-    outcome = {
-      label: row?.title.text.trim() || earnCopy.atMaturityYouGet,
-      tooltip: row?.tooltip,
-      values: value ? [value] : [],
-      isEarning: true,
-      hasNoteLine: true,
-    };
-  } else if (
-    !hideYieldPreview &&
-    (!shownConfirmation ||
-      hasStakingRewardsSummary({ transactionConfirmation: shownConfirmation }))
-  ) {
-    outcome = buildRewardsOutcome({
-      transactionConfirmation: shownConfirmation,
-      placeholderLabel: earnCopy.estAnnualRewards,
-      withoutValues: !hasSummaryValues,
-      offerTokens: offerRewardTokens,
-    });
-  }
+  const outcome = hideYieldPreview
+    ? undefined
+    : getStakeOutcome({
+        confirmation: shownConfirmation,
+        isMarket: isPendleLikeLayout,
+        withoutValues: !hasSummaryValues,
+        annualLabel: earnCopy.estAnnualRewards,
+        maturityLabel: earnCopy.atMaturityYouGet,
+        tokens: offerRewardTokens,
+      });
   const formSummaryRows: ReactElement[] = [];
   const isPendleRowsReserved =
     isPendleLikeLayout &&
@@ -6015,6 +6110,16 @@ export function UniversalStake({
           })}
         />
       ) : null}
+      <NativeFeeTopUp
+        accountId={accountId}
+        networkId={networkId}
+        feePayerAddress={scopedDisplayFee?.feePayerAddress}
+        feeFiatValue={
+          isPositiveAmount && !isFeeUpdating && !isRetainedTask
+            ? scopedDisplayFee?.fee?.feeFiatValue
+            : undefined
+        }
+      />
       {beforeFooter}
       {isInModalContext ? (
         <EarnFormFooter

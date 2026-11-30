@@ -280,6 +280,40 @@ beforeEach(() => {
     .mockResolvedValue(EOnChainHistoryTxStatus.Success);
 });
 
+it.each([
+  ['.5', '0.5'],
+  ['1.', '1'],
+])(
+  'reserves a canonical on-chain amount for input %s',
+  async (entered, expected) => {
+    jest
+      .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+      .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+    jest
+      .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+      .mockResolvedValue(ownerAccount);
+    confirm.mockResolvedValue(undefined);
+    const { result } = renderHook(() =>
+      useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+    );
+    let running: Promise<void> | undefined;
+    act(() => {
+      running = result.current.start({
+        ...plan,
+        collateralAmount: entered,
+        borrowAmount: '',
+      });
+    });
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(reserveEarnFunding).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ amount: expected }),
+    );
+    act(() => confirm.mock.calls[0][0].onCancel?.());
+    await act(async () => running);
+  },
+);
+
 it('rejects a plan whose displayed position belongs to a different address', async () => {
   const fetchAllowance = jest.spyOn(
     backgroundApiProxy.serviceStaking,

@@ -37,6 +37,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
+import { EarnAccountMarketsError } from '../../../Earn/components/desktopHome/EarnAccountMarketsError';
 import {
   EARN_HEADER_PICK_STYLE,
   EarnHeaderOffersSide,
@@ -53,7 +54,7 @@ import {
 } from '../../../Earn/earnWindowReturn';
 import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevision';
 import { EarnAssetPickTrigger } from '../../../Earn/pages/EarnAssetSelect/EarnAssetPickTrigger';
-import { isNetworkInPick } from '../../../Earn/pages/EarnAssetSelect/earnAssetSelect.utils';
+import { useDeferredAssetSelect } from '../../../Earn/pages/EarnAssetSelect/useDeferredAssetSelect';
 import { EarnDepositDone } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
 import {
   EarnOfferSwitcher,
@@ -74,7 +75,7 @@ import {
 } from '../../../Earn/pages/EarnRouter/EarnRouterOffer';
 import { EarnWithdrawDone } from '../../../Earn/pages/EarnRouter/EarnWithdrawDone';
 import {
-  getOfferNetworkId,
+  matchesOfferAssetPick,
   useEarnNetworkAssets,
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
@@ -281,6 +282,8 @@ const ManagePositionPage = () => {
   // On every network where the entry asks for it (a home row, by token since
   // 11-05), else on the route's network
   const [assetPick, setAssetPick] = useState<IEarnAssetPick>(() => {
+    if (route.params.earnOffers?.assetPick)
+      return route.params.earnOffers.assetPick;
     const pickNetworkId = route.params.earnOffers?.allNetworks
       ? undefined
       : route.params.networkId;
@@ -409,8 +412,7 @@ const ManagePositionPage = () => {
         pick.kind === 'class' ||
         (
           networkAssets.offersBySymbol.get(pick.symbol.toLowerCase()) ?? []
-        ).filter((offer) => isNetworkInPick(pick, getOfferNetworkId(offer)))
-          .length > 1;
+        ).filter((offer) => matchesOfferAssetPick(offer, pick)).length > 1;
       if (earnOffers?.wide || !listsOffers) {
         handleAssetPick(pick);
         return;
@@ -462,22 +464,47 @@ const ManagePositionPage = () => {
         // way the Loans window's lists carry their fields' words (11-11)
         title: intl.formatMessage({ id: ETranslations.earn_title }),
         tokens: networkAssets.tokens,
+        resolveContract: networkAssets.resolveContract,
+        getContractBalance: networkAssets.getContractBalance,
+        incompleteCatalogNetworks: networkAssets.incompleteCatalogNetworks,
         networks: networkAssets.networks,
         selected: assetPick,
-        onSelect: handlePickAsset,
+        onSelect: (pick: IEarnAssetPick) => {
+          if (isSideReceiptCurrent()) handlePickAsset(pick);
+        },
       },
     });
   }, [
     assetPick,
     handlePickAsset,
+    isSideReceiptCurrent,
     intl,
     navigation,
     networkAssets.networks,
+    networkAssets.resolveContract,
+    networkAssets.getContractBalance,
+    networkAssets.incompleteCatalogNetworks,
     networkAssets.tokens,
   ]);
   // Details closes the window for an offer's page. Back from that page opens
   // it again as it was left: what the title picked, the offer, the amount
   // and Pay with's token (demo 10-30)
+  const isPickCatalogReady = useCallback(
+    () =>
+      Boolean(networkAssets.catalogSettled ?? networkAssets.isLoaded) &&
+      (!networkAssets.hasCatalogError || networkAssets.tokens.length > 0),
+    [networkAssets],
+  );
+  const { pending: pendingAssetPick, request: requestAssetPick } =
+    useDeferredAssetSelect({
+      scope: JSON.stringify([accountId, indexedAccountId, windowScope]),
+      ready: isPickCatalogReady,
+      open: handleOpenAssetSelect,
+    });
+  const openReadyAssetSelect = useCallback(
+    () => requestAssetPick('earn'),
+    [requestAssetPick],
+  );
   const handleLeaveForDetails = useCallback(
     (
       page:
@@ -535,6 +562,7 @@ const ManagePositionPage = () => {
               assetClass:
                 assetPick.kind === 'class' ? assetPick.assetClass : undefined,
               allNetworks: !assetPick.networkId,
+              assetPick,
             },
           },
         },
@@ -641,8 +669,9 @@ const ManagePositionPage = () => {
           targetLogoURI: positionOffer
             ? getOfferLogo(positionOffer)
             : undefined,
-          // The form's carried estimate is not bound to this submission.
-          outcome: platformEnv.isDesktop ? undefined : sideOutcomeCarry.current,
+          outcome: platformEnv.isDesktop
+            ? info?.receiptOutcome
+            : sideOutcomeCarry.current,
         },
         platformEnv.isDesktop ? isCurrentSideReceipt : undefined,
       );
@@ -751,15 +780,24 @@ const ManagePositionPage = () => {
           fallbackLogoURI={offersEntry.tokenImageUri ?? tokenImageUri}
           networkLogoURI={pickNetwork?.logoURI}
           networkName={pickNetwork?.name}
-          onPress={handleOpenAssetSelect}
+          onPress={openReadyAssetSelect}
+          loading={Boolean(pendingAssetPick && !networkAssets.hasCatalogError)}
           onPickNetwork={(networkId) =>
-            handlePickAsset({ ...assetPick, networkId })
+            handlePickAsset(
+              assetPick.kind === 'token' &&
+                assetPick.contractAddress &&
+                networkId !== assetPick.networkId
+                ? { kind: 'token', symbol: assetPick.symbol, networkId }
+                : { ...assetPick, networkId },
+            )
           }
         />
       ) : undefined,
     [
       assetPick,
-      handleOpenAssetSelect,
+      openReadyAssetSelect,
+      pendingAssetPick,
+      networkAssets.hasCatalogError,
       handlePickAsset,
       isRouter,
       networkAssets.networks,
@@ -956,6 +994,17 @@ const ManagePositionPage = () => {
             transition="quick"
             animateOnly={ANIMATE_ONLY_OPACITY}
           >
+            {(pendingAssetPick ||
+              (isRouter &&
+                !depositDone &&
+                networkAssets.incompleteCatalogNetworks)) &&
+            networkAssets.hasCatalogError &&
+            networkAssets.retryCatalog ? (
+              <EarnAccountMarketsError
+                onRetry={networkAssets.retryCatalog}
+                testID="earn-asset-catalog-retry"
+              />
+            ) : null}
             {body}
           </YStack>
         </Page.Body>

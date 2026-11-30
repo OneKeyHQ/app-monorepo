@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -126,8 +126,10 @@ export function EarnHeaderNetworkMenu({
   onSelect,
   showLabel = true,
   desktopEarn = false,
+  disabled = false,
 }: {
   testID: string;
+  disabled?: boolean;
   // None, every network
   selectedId?: string;
   // The network in use where the list doesn't name it (yet)
@@ -141,15 +143,20 @@ export function EarnHeaderNetworkMenu({
 }) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
-  const open = useCallback(() => setIsOpen(true), []);
+  useEffect(() => {
+    if (disabled) setIsOpen(false);
+  }, [disabled]);
+  const open = useCallback(() => {
+    if (!disabled) setIsOpen(true);
+  }, [disabled]);
   const pick = useCallback(
     (networkId?: string) => {
       setIsOpen(false);
-      if (networkId !== selectedId) {
+      if (!disabled && networkId !== selectedId) {
         onSelect(networkId);
       }
     },
-    [onSelect, selectedId],
+    [disabled, onSelect, selectedId],
   );
   const label = intl.formatMessage({ id: ETranslations.global_network });
   const allNetworksName = intl.formatMessage({
@@ -159,13 +166,14 @@ export function EarnHeaderNetworkMenu({
   return (
     <Popover
       title={label}
-      open={isOpen}
-      onOpenChange={setIsOpen}
+      open={!disabled && isOpen}
+      onOpenChange={disabled ? undefined : setIsOpen}
       placement="bottom-start"
       floatingPanelProps={{ width: MENU_WIDTH }}
       renderTrigger={
         <EarnHeaderPickCell
           testID={testID}
+          disabled={disabled}
           label={label}
           showLabel={showLabel}
           logo={

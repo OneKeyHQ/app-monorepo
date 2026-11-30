@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import { useCallback, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -37,12 +38,14 @@ function BasicTradeOrBuy({
   networkId,
   containerStyle,
   actionGuard,
+  receiveAction,
 }: {
   token: IToken;
   accountId: string;
   networkId: string;
   containerStyle?: IXStackProps;
   actionGuard?: IFundingActionGuard;
+  receiveAction?: ReactElement;
 }) {
   const {
     activeAccount: { wallet },
@@ -87,7 +90,7 @@ function BasicTradeOrBuy({
 
   const isHiddenComponent = networkId === networkIdsMap.cosmoshub;
 
-  if (isHiddenComponent) {
+  if (isHiddenComponent && !receiveAction) {
     return null;
   }
 
@@ -99,30 +102,44 @@ function BasicTradeOrBuy({
           { token: token.symbol },
         )}
       </SizableText>
-      <XStack gap="$2">
-        <Button
-          size="small"
-          onPress={handleOnSwap}
-          disabled={isSwapUnsupported}
-          testID="staking-is-hidden-component-btn"
-        >
-          {intl.formatMessage({ id: ETranslations.global_trade })}
-        </Button>
-        <ActionBuy
-          hiddenIfDisabled
-          showButtonStyle
-          size="small"
-          label={intl.formatMessage({ id: ETranslations.global_buy })}
-          networkId={networkId}
-          accountId={accountId}
-          walletType={actionGuard ? actionGuard.walletType : wallet?.type}
-          walletId={actionGuard ? actionGuard.walletId : (wallet?.id ?? '')}
-          tokenAddress={token.address}
-          tokenSymbol={token.symbol}
-          source="earn"
-          buyOnly={Boolean(actionGuard)}
-          actionGuard={actionGuard}
-        />
+      <XStack
+        gap="$2"
+        {...(receiveAction
+          ? {
+              flexShrink: 1,
+              flexWrap: 'wrap' as const,
+              jc: 'flex-end' as const,
+            }
+          : undefined)}
+      >
+        {isHiddenComponent ? null : (
+          <>
+            <Button
+              size="small"
+              onPress={handleOnSwap}
+              disabled={isSwapUnsupported}
+              testID="staking-is-hidden-component-btn"
+            >
+              {intl.formatMessage({ id: ETranslations.global_trade })}
+            </Button>
+            <ActionBuy
+              hiddenIfDisabled
+              showButtonStyle
+              size="small"
+              label={intl.formatMessage({ id: ETranslations.global_buy })}
+              networkId={networkId}
+              accountId={accountId}
+              walletType={actionGuard ? actionGuard.walletType : wallet?.type}
+              walletId={actionGuard ? actionGuard.walletId : (wallet?.id ?? '')}
+              tokenAddress={token.address}
+              tokenSymbol={token.symbol}
+              source="earn"
+              buyOnly={Boolean(actionGuard)}
+              actionGuard={actionGuard}
+            />
+          </>
+        )}
+        {receiveAction}
       </XStack>
     </XStack>
   );
@@ -134,12 +151,14 @@ export function TradeOrBuy({
   networkId,
   containerStyle,
   actionGuard,
+  receiveAction,
 }: {
   token: IToken;
   accountId: string;
   networkId: string;
   containerStyle?: IXStackProps;
   actionGuard?: IFundingActionGuard;
+  receiveAction?: ReactElement;
 }) {
   return (
     <HomeTokenListProviderMirror>
@@ -149,6 +168,7 @@ export function TradeOrBuy({
         networkId={networkId}
         containerStyle={containerStyle}
         actionGuard={actionGuard}
+        receiveAction={receiveAction}
       />
     </HomeTokenListProviderMirror>
   );

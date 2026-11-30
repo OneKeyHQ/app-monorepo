@@ -1837,6 +1837,7 @@ const StakeSectionContent = ({
         unsignedMessage,
         message,
         effectiveApy,
+        receiptOutcome,
         validatorPubkey,
         stakeType: confirmStakeType,
         taskMode,
@@ -2011,6 +2012,7 @@ const StakeSectionContent = ({
             }
             onSuccess?.({
               amount,
+              receiptOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
             });
@@ -2290,6 +2292,7 @@ const StakeSectionContent = ({
       const {
         amount,
         accountAddress: approvalAccountAddress,
+        receiptOutcome,
         workflowHandoff,
         isSubmitCurrent,
       } = params;
@@ -2408,6 +2411,7 @@ const StakeSectionContent = ({
             }
             onSuccess?.({
               amount,
+              receiptOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
             });

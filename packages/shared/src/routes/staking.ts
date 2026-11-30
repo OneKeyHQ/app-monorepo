@@ -6,6 +6,8 @@ import type {
 } from '../../types/earn';
 import type {
   IEarnAssetClass,
+  IEarnAssetContractBalance,
+  IEarnAssetContractResolver,
   IEarnAssetPick,
   IEarnAssetSelectNetwork,
   IEarnAssetSelectPurpose,
@@ -178,6 +180,7 @@ export type IModalStakingParamList = {
       // 11-05), or the route's network alone (unset). Offers on another
       // network than Pay with's bridge first
       allNetworks?: boolean;
+      assetPick?: IEarnAssetPick;
       // Pay with's token, with the amount typed in it (back from the page
       // the window's Details opened: the window as it was left)
       payKey?: string;
@@ -237,6 +240,8 @@ export type IModalStakingParamList = {
     borrow: string;
     // A kind of token on that side in place of the token: its every token
     // compared (the Loans button opens the loan side on Stable Tokens)
+    collateralContractAddress?: string;
+    borrowContractAddress?: string;
     collateralClass?: IEarnAssetClass;
     borrowClass?: IEarnAssetClass;
     // The one network both sides are on (a loan is one market's); unset,
@@ -261,6 +266,9 @@ export type IModalStakingParamList = {
     purpose: IEarnAssetSelectPurpose;
     title: string;
     tokens: IEarnAssetSelectToken[];
+    resolveContract?: IEarnAssetContractResolver;
+    getContractBalance?: IEarnAssetContractBalance;
+    incompleteCatalogNetworks?: string[] | 'all';
     // What the window is on: a token or a kind, on one network or on all
     // (the pick's networkId), which the list opens on
     selected?: IEarnAssetPick;

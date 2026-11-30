@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { IntlShape } from 'react-intl';
 
@@ -255,7 +256,11 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     assetSelectNoEarn: (network: string) =>
       format(ETranslations.earn_asset_select_no_earn__msg, { network }),
     get assetSelectNoLoan() {
-      return format(ETranslations.earn_asset_select_no_loan__msg);
+      return format(
+        platformEnv.isDesktop
+          ? ETranslations.earn_loan_no_market_for_token__msg
+          : ETranslations.earn_asset_select_no_loan__msg,
+      );
     },
     earnClassHint: (kind: string) =>
       format(ETranslations.earn_earn_class_hint__action, { kind }),

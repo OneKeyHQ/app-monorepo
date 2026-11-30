@@ -353,14 +353,18 @@ beforeEach(() => {
   mockRefreshRewards.mockClear();
 });
 
-it('hides the desktop filter only on the initial empty loading state', () => {
+it('hides the empty desktop filter and keeps the selected network recoverable', () => {
   mockPositionsError = false;
   mockPositionsLoading = true;
   const view = render(<MyPortfolioPage tableLayout />);
   expect(screen.queryByText('network filter')).toBeNull();
   mockPositionsLoading = false;
   view.rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.queryByText('network filter')).toBeNull();
+  mockHasPosition = true;
+  view.rerender(<MyPortfolioPage tableLayout />);
   fireEvent.click(screen.getByText('network filter'));
+  mockHasPosition = false;
   mockPositionsLoading = true;
   view.rerender(<MyPortfolioPage tableLayout />);
   expect(screen.getByText('network filter')).toBeTruthy();
@@ -385,12 +389,16 @@ it('does not add the desktop positions failure state to the non-desktop page', (
 
 it('clears the selected network from the desktop empty state', () => {
   mockPositionsError = false;
-  render(<MyPortfolioPage tableLayout />);
-  expect(screen.getByText('market.no_positions')).toBeTruthy();
+  mockHasPosition = true;
+  const view = render(<MyPortfolioPage tableLayout />);
   fireEvent.click(screen.getByText('network filter'));
+  mockHasPosition = false;
+  view.rerender(<MyPortfolioPage tableLayout />);
   expect(screen.queryByText(/empty:/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'global.clear' }));
-  expect(screen.getByText('market.no_positions')).toBeTruthy();
+  expect(
+    screen.getByText('earn_portfolio_no_positions_yet__title'),
+  ).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'global.clear' })).toBeNull();
 });
 
@@ -398,7 +406,9 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
   const { rerender } = render(<MyPortfolioPage tableLayout />);
   expect(screen.getByText('global.failed')).toBeTruthy();
   expect(screen.queryByText(/empty:/)).toBeNull();
-  expect(screen.queryByText('market.no_positions')).toBeNull();
+  expect(
+    screen.queryByText('earn_portfolio_no_positions_yet__title'),
+  ).toBeNull();
   expect(screen.queryByText('net worth')).toBeNull();
   expect(screen.queryByText('rewards figure')).toBeNull();
   fireEvent.click(screen.getByText('global.retry'));
@@ -407,7 +417,9 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
   expect(mockRefreshRewards).not.toHaveBeenCalled();
   mockPositionsError = false;
   rerender(<MyPortfolioPage tableLayout />);
-  expect(screen.getByText('market.no_positions')).toBeTruthy();
+  expect(
+    screen.getByText('earn_portfolio_no_positions_yet__title'),
+  ).toBeTruthy();
   expect(screen.queryByText('global.failed')).toBeNull();
 });
 

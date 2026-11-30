@@ -37,7 +37,11 @@ let mockCurrentForm: {
   footerActionOverride?: { disabled?: boolean; allowStatusQuery?: boolean };
   onDeposited?: (
     amount?: string,
-    info?: { amount?: string; symbol?: string },
+    info?: {
+      amount?: string;
+      symbol?: string;
+      receiptOutcome?: IEarnDepositDoneInfo['outcome'];
+    },
   ) => void;
   onAmountChange?: (amount: string) => void;
   initialAmount?: string;
@@ -303,6 +307,9 @@ jest.mock('./EarnRouterOffer', () => ({
   useEarnRouterOffers: () => ({ offers: mockVisibleOffers, isLoaded: true }),
 }));
 jest.mock('./useEarnNetworkAssets', () => ({
+  ...jest.requireActual<typeof import('./useEarnNetworkAssets')>(
+    './useEarnNetworkAssets',
+  ),
   getOfferNetwork: () => ({}),
   getOfferNetworkId: () => 'evm--1',
 }));
@@ -356,6 +363,38 @@ it.each(['switcher', 'routes'] as const)(
     expect(mockCurrentForm.onAmountChange).toBeDefined();
   },
 );
+
+it('switches between same-chain namesakes only on the newly verified vault and releases the previous receipt owner', () => {
+  const onOfferChange = jest.fn();
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+  };
+  const pick = {
+    kind: 'token' as const,
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    contractAddress: '0xaaaa',
+    protocolOfferKeys: ['a'],
+  };
+  const view = render(<EarnOffersDeposit {...props} assetPick={pick} />);
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+  view.rerender(
+    <EarnOffersDeposit
+      {...props}
+      assetPick={{
+        ...pick,
+        contractAddress: '0xbbbb',
+        protocolOfferKeys: ['b'],
+      }}
+    />,
+  );
+  expect(onOfferChange.mock.calls).toEqual([['a'], ['b']]);
+  expect(screen.getByTestId('deposit-form')).toBeTruthy();
+  expect(screen.queryByText('defi.select_protocol')).toBeNull();
+});
 
 it('opens the originally requested offer if it arrives before the user chooses', () => {
   mockVisibleOffers = [mockOffers[1]];
@@ -859,6 +898,32 @@ it('does not use a later form estimate as the desktop submitted amount outcome',
   expect(mockOnDeposited).toHaveBeenCalledWith(
     '1',
     expect.objectContaining({ amount: '1', outcome: undefined }),
+    expect.any(Function),
+  );
+});
+
+it('uses the submission estimate after a newer amount has rendered', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const outcome = { label: 'annual earnings', values: [{ main: '0.05 USDC' }] };
+  const submitted = mockCurrentForm.onDeposited;
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    if (mockCarry)
+      mockCarry.current = {
+        label: 'annual earnings',
+        values: [{ main: '0.1 USDC' }],
+      };
+    submitted?.('1', { amount: '1', symbol: 'USDC', receiptOutcome: outcome });
+  });
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ amount: '1', outcome }),
     expect.any(Function),
   );
 });

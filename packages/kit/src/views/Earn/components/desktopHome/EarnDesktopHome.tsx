@@ -12,6 +12,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
+import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { EarnNavigation } from '../../earnUtils';
 import { EarnHomeBanner } from '../EarnHomeBanner';
 import { FAQContent } from '../FAQContent';
@@ -31,6 +33,7 @@ import {
   collectTileRows,
   computeNetWorth,
   estimateBorrowInterest24h,
+  getAirdropPrincipal,
   sumBorrowedFiat,
   sumPortfolioDeposits,
 } from './earnDesktopHome.utils';
@@ -39,6 +42,7 @@ import { EarnDesktopRewardPills } from './EarnDesktopRewardPills';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
 import { useEarnDesktopOpenYourLoan } from './EarnDesktopYourLoans';
 import {
+  clearHomeNetWorth,
   getHomeNetWorthAccountKey,
   publishHomeNetWorth,
 } from './earnNetWorthStore';
@@ -337,13 +341,28 @@ export function EarnDesktopHome({
     );
   }, [marketNetworksKey, onBorrowNetworksChange]);
 
+  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
+  const airdropPrincipal = useMemo(
+    () => getAirdropPrincipal(platformEnv.isDesktop ? investments : []),
+    [investments],
+  );
   const shares = useMemo(
     () =>
       buildProtocolShares({
-        investments,
+        investments: investments.map((investment) => {
+          const extra = airdropPrincipal.byInvestment.get(investment);
+          return extra
+            ? {
+                ...investment,
+                totalFiatValue: extra
+                  .plus(investment.totalFiatValue || 0)
+                  .toFixed(),
+              }
+            : investment;
+        }),
         lendingSupplies: lending.lendingSupplies,
       }),
-    [investments, lending.lendingSupplies],
+    [investments, lending.lendingSupplies, airdropPrincipal],
   );
   const borrowedTotal = useMemo(
     () => sumBorrowedFiat(accountMarkets.loans),
@@ -354,7 +373,9 @@ export function EarnDesktopHome({
     [accountMarkets.loans],
   );
   const totalFiatValue = computeNetWorth({
-    depositsFiatValue: displayTotalFiatValue,
+    depositsFiatValue: airdropPrincipal.value
+      .plus(displayTotalFiatValue || 0)
+      .toFixed(),
     lendingTotal: lending.lendingTotal,
     borrowedTotal,
   });
@@ -374,15 +395,70 @@ export function EarnDesktopHome({
       ),
     [investments],
   );
-  const hasPositions =
-    investments.length > 0 ||
-    lending.lendingTotal > 0 ||
-    accountMarkets.loans.length > 0;
+  const hasUnpricedLending =
+    platformEnv.isDesktop &&
+    accountMarkets.entries.some(({ market, reserves }) => {
+      const marketKey = buildBorrowMarketKey(market);
+      return (
+        reserves?.supplied?.assets?.some(
+          (asset) =>
+            lending.supplied.has(
+              `${marketKey}:${asset.reserveAddress.toLowerCase()}`,
+            ) &&
+            hasPositiveBorrowBalance(asset.suppliedAmount) &&
+            !new BigNumber(asset.suppliedAmount.fiatValue ?? '').gt(0),
+        ) ||
+        reserves?.borrowed?.assets?.some(
+          (asset) =>
+            hasPositiveBorrowBalance(asset.borrowedAmount) &&
+            !new BigNumber(asset.borrowedAmount.fiatValue ?? '').gt(0),
+        )
+      );
+    });
+  const hasPositions = platformEnv.isDesktop
+    ? airdropPrincipal.hasPrincipal ||
+      lending.lendingTotal > 0 ||
+      investments.some(
+        (investment) =>
+          investment.assets.length > 0 ||
+          new BigNumber(investment.totalFiatValue).gt(0),
+      ) ||
+      accountMarkets.entries.some(({ reserves }) =>
+        reserves?.supplied?.assets?.some((asset) =>
+          hasPositiveBorrowBalance(asset.suppliedAmount),
+        ),
+      ) ||
+      accountMarkets.loans.length > 0
+    : investments.length > 0 ||
+      lending.lendingTotal > 0 ||
+      accountMarkets.loans.length > 0;
+  const isPrincipalVerified =
+    !platformEnv.isDesktop || portfolioData.principalRead === 'complete';
+  const hasPrincipalError =
+    platformEnv.isDesktop &&
+    (portfolioData.principalRead === 'failed' ||
+      portfolioData.principalRead === 'airdropIncomplete');
+  const hasUnavailableTotal =
+    hasUnpricedLending ||
+    airdropPrincipal.hasMissingPrice ||
+    portfolioData.hasUnpricedPrincipal ||
+    hasPrincipalError;
 
-  // Without positions the hero shows what the wallet's tokens that can earn
-  // here are worth, from the rows of Earns on your holding
-  const canShowReadyToEarn =
+  // The wide desktop's empty portfolio is independent of the guide's
+  // visibility and of the separate wallet holdings lookup.
+  const showEmptyPortfolioHome =
+    isWideDesktop &&
+    activeAccount.ready &&
     !hasPositions &&
+    (hasNoWallet ||
+      (isPortfolioSettled &&
+        isPrincipalVerified &&
+        accountMarkets.hasPositionSnapshot &&
+        !accountMarkets.hasError));
+  const canShowReadyToEarn =
+    !isWideDesktop &&
+    !hasPositions &&
+    isPrincipalVerified &&
     isPortfolioSettled &&
     hold.isLoaded &&
     hold.rows.length > 0 &&
@@ -404,19 +480,31 @@ export function EarnDesktopHome({
   const isHeroLoading =
     !hasNoWallet &&
     (!isPortfolioSettled ||
+      !isPrincipalVerified ||
       !accountMarkets.isLoaded ||
       (!hasPositions && !hasMissingAssetError && !hold.isLoaded));
   // A retained Ready to earn total is for this hero only. Publishing wallet
   // net worth still waits for the current account-market read.
-  const isHeroDisplayLoading =
-    !readyToEarn && (isHeroLoading || (canShowReadyToEarn && marketsPending));
+  const isHeroDisplayLoading = platformEnv.isDesktop
+    ? !hasNoWallet &&
+      !readyToEarn &&
+      (!isPortfolioSettled ||
+        !isPrincipalVerified ||
+        !accountMarkets.hasPositionSnapshot ||
+        (!hasPositions &&
+          !showEmptyPortfolioHome &&
+          !hasMissingAssetError &&
+          !hold.isLoaded))
+    : !readyToEarn && (isHeroLoading || (canShowReadyToEarn && marketsPending));
   const { scope: currentGuideScope, isPending: isGuideScopePending } =
     useEarnDesktopGuideScope({
       accountId: activeAccount.account?.id,
       indexedAccountId: activeAccount.indexedAccount?.id,
     });
   const guidePositionsLoading = platformEnv.isDesktop
-    ? !isPortfolioSettled || !accountMarkets.hasPositionSnapshot
+    ? !isPortfolioSettled ||
+      !isPrincipalVerified ||
+      !accountMarkets.hasPositionSnapshot
     : isHeroLoading;
   const { guide, handleOpenGuide } = useEarnDesktopGuide({
     accountId: activeAccount.account?.id,
@@ -458,7 +546,8 @@ export function EarnDesktopHome({
   // What the tiles slot shows: the holdings section (loading or loaded) or,
   // for a wallet with nothing to earn on, the offer cards
   const showsHoldings =
-    (!hasNoWallet && !hold.isLoaded) || hold.rows.length > 0;
+    !showEmptyPortfolioHome &&
+    ((!hasNoWallet && !hold.isLoaded) || hold.rows.length > 0);
   // My portfolio's total shows this figure, once it is whole
   const netWorthAccountKey = getHomeNetWorthAccountKey({
     accountId: activeAccount.account?.id,
@@ -469,7 +558,9 @@ export function EarnDesktopHome({
   });
   const { id: netWorthCurrencyId } = useCurrency();
   useEffect(() => {
-    if (!isHeroLoading && !hasNoWallet && netWorthAccountKey) {
+    if (hasUnavailableTotal && netWorthAccountKey) {
+      clearHomeNetWorth(netWorthAccountKey, netWorthCurrencyId);
+    } else if (!isHeroLoading && !hasNoWallet && netWorthAccountKey) {
       publishHomeNetWorth({
         accountKey: netWorthAccountKey,
         currencyId: netWorthCurrencyId,
@@ -483,6 +574,7 @@ export function EarnDesktopHome({
     borrowInterest24h,
     earnings24h,
     hasNoWallet,
+    hasUnavailableTotal,
     isHeroLoading,
     netWorthAccountKey,
     netWorthCurrencyId,
@@ -678,14 +770,18 @@ export function EarnDesktopHome({
     : BANNER_MIN_HEIGHT;
   const pendingTxsValue = useMemo(() => ({ onRefresh: refresh }), [refresh]);
   // One element across renders, so the memoized hero keeps it
+  const rewardsReadOnly = Boolean(
+    platformEnv.isDesktop && portfolioData.principalRead === 'failed',
+  );
   const rewardPills = useMemo(
     () => (
       <EarnDesktopRewardPills
         rows={claimableRewards}
+        readOnly={rewardsReadOnly}
         onOpenMore={onOpenRewards}
       />
     ),
-    [claimableRewards, onOpenRewards],
+    [claimableRewards, onOpenRewards, rewardsReadOnly],
   );
 
   const hasHoldError = Boolean(hold.failedSymbols?.length);
@@ -704,18 +800,32 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  const homeReadError =
+    accountMarkets.hasError || wallet.hasError || hasPrincipalError ? (
+      <EarnAccountMarketsError
+        testID="earn-home-data-retry"
+        onRetry={async () => {
+          await Promise.all([
+            ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
+            ...(wallet.hasError ? [wallet.refresh()] : []),
+            ...(hasPrincipalError ? [refresh()] : []),
+          ]);
+        }}
+      />
+    ) : null;
   // A phone-wide screen gets the phone's arrangement of the same data
   if (!media.gtMd) {
     const phoneHero = accountMarkets.hasError ? (
-      <EarnAccountMarketsError onRetry={accountMarkets.refresh} />
+      homeReadError
     ) : (
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
+        hasUnpricedPosition={hasUnavailableTotal}
         earnings24h={earnings24h}
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={isHeroDisplayLoading}
+        isLoading={isHeroDisplayLoading && !hasPrincipalError}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -739,7 +849,12 @@ export function EarnDesktopHome({
                 onOpen={handleOpenGuide}
               />
             ) : (
-              phoneHero
+              <>
+                {phoneHero}
+                {hasPrincipalError && !accountMarkets.hasError
+                  ? homeReadError
+                  : null}
+              </>
             )
           }
           banner={
@@ -794,23 +909,16 @@ export function EarnDesktopHome({
 
   const desktopHero =
     accountMarkets.hasError || wallet.hasError ? (
-      <EarnAccountMarketsError
-        testID="earn-home-data-retry"
-        onRetry={async () => {
-          await Promise.all([
-            ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
-            ...(wallet.hasError ? [wallet.refresh()] : []),
-          ]);
-        }}
-      />
+      homeReadError
     ) : (
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
+        hasUnpricedPosition={hasUnavailableTotal}
         earnings24h={earnings24h}
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={isHeroDisplayLoading}
+        isLoading={isHeroDisplayLoading && !hasPrincipalError}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -895,10 +1003,15 @@ export function EarnDesktopHome({
               />
             </YStack>
           ) : null}
+          {hasPrincipalError && !accountMarkets.hasError && !wallet.hasError
+            ? homeReadError
+            : null}
           {assetError}
           <EarnDesktopTiles
-            holdRows={hold.rows}
-            isLoading={!hasNoWallet && !hold.isLoaded}
+            holdRows={showEmptyPortfolioHome ? [] : hold.rows}
+            isLoading={
+              !showEmptyPortfolioHome && !hasNoWallet && !hold.isLoaded
+            }
             markets={markets}
             isMarketsLoaded={isMarketsLoaded}
             trendingAssets={trendingAssets}
@@ -929,7 +1042,9 @@ export function EarnDesktopHome({
               deposits={portfolioDeposits}
               lendingOffers={lendingOffers}
               walletHoldings={wallet.holdings}
-              hasWallet={!hasNoWallet}
+              showWalletColumn={
+                !hasNoWallet && (!platformEnv.isDesktop || hasPositions)
+              }
               openRequest={openRequest}
               categoryRequest={categoryRequest}
             />

@@ -40,6 +40,7 @@ export type IUniversalBorrowActionParams = {
 
 export type IUniversalBorrowActionState = {
   estimateFeeResp?: IEarnEstimateFeeResp;
+  feePayerAddress?: string;
   transactionConfirmation?: IBorrowTransactionConfirmation;
   // Until the first answer of a form opened with an amount: the market's
   // rows for an empty amount, as last read, to lay its rows out by
@@ -183,9 +184,10 @@ export function useUniversalBorrowAction({
   // or a new one: the form keeps its figures and its button for them and
   // asks nothing new
   const amount = getTypedAmountValue(typedAmount);
-  const [estimateFeeResp, setEstimateFeeResp] = useState<
-    IEarnEstimateFeeResp | undefined
-  >();
+  const [estimatedFee, setEstimatedFee] = useState<{
+    requestKey: string;
+    value: IEarnEstimateFeeResp & { feePayerAddress?: string };
+  }>();
   const [transactionConfirmationState, setTransactionConfirmationState] =
     useState<IBorrowTransactionConfirmationState>(() =>
       createEmptyBorrowTransactionConfirmationState({
@@ -534,18 +536,18 @@ export function useUniversalBorrowAction({
   );
 
   const debouncedFetchEstimateFeeResp = useDebouncedCallback(
-    async (value: string, requestNonce: number) => {
+    async (value: string, requestNonce: number, requestKey: string) => {
       if (estimateFeeRequestNonceRef.current !== requestNonce) {
         return;
       }
       try {
         const resp = await fetchEstimateFeeResp(value);
         if (estimateFeeRequestNonceRef.current === requestNonce) {
-          setEstimateFeeResp(resp);
+          setEstimatedFee(resp ? { requestKey, value: resp } : undefined);
         }
       } catch {
         if (estimateFeeRequestNonceRef.current === requestNonce) {
-          setEstimateFeeResp(undefined);
+          setEstimatedFee(undefined);
         }
       }
     },
@@ -556,7 +558,7 @@ export function useUniversalBorrowAction({
     debouncedFetchEstimateFeeResp.cancel();
     estimateFeeRequestNonceRef.current += 1;
     const requestNonce = estimateFeeRequestNonceRef.current;
-    setEstimateFeeResp(undefined);
+    setEstimatedFee(undefined);
 
     if (!isReady || isDisabled) {
       return;
@@ -566,7 +568,11 @@ export function useUniversalBorrowAction({
       return;
     }
 
-    void debouncedFetchEstimateFeeResp(amount, requestNonce);
+    void debouncedFetchEstimateFeeResp(
+      amount,
+      requestNonce,
+      transactionConfirmationRequestKey,
+    );
     return () => {
       debouncedFetchEstimateFeeResp.cancel();
       estimateFeeRequestNonceRef.current += 1;
@@ -575,6 +581,7 @@ export function useUniversalBorrowAction({
     accountId,
     action,
     amount,
+    transactionConfirmationRequestKey,
     debouncedFetchEstimateFeeResp,
     isDisabled,
     isReady,
@@ -756,8 +763,13 @@ export function useUniversalBorrowAction({
       ? readFirstFrame<IBorrowTransactionConfirmation>(supplyEmptyKey)
       : undefined;
 
+  const estimateFeeResp =
+    estimatedFee?.requestKey === transactionConfirmationRequestKey
+      ? estimatedFee.value
+      : undefined;
   return {
     estimateFeeResp,
+    feePayerAddress: estimateFeeResp?.feePayerAddress,
     transactionConfirmation,
     transactionConfirmationStandIn,
     transactionConfirmationLoading:

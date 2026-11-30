@@ -808,6 +808,39 @@ const WITHDRAWAL_KINDS = new Set<IPortfolioRow['kind']>([
   'unstaking',
 ]);
 
+/** Airdrop aggregates include rewards. Only classified principal changes net worth. */
+export function getAirdropPrincipal(investments: IEarnPortfolioInvestment[]) {
+  let value = new BigNumber(0);
+  let hasPrincipal = false;
+  let hasMissingPrice = false;
+  const byInvestment = new Map<IEarnPortfolioInvestment, BigNumber>();
+  investments.forEach((investment) => {
+    investment.airdropAssets?.forEach((asset) => {
+      asset.airdropAssets?.forEach((row) => {
+        const amount = new BigNumber(row.amount ?? '');
+        if (
+          !WITHDRAWAL_KINDS.has(row.kind) ||
+          !amount.isFinite() ||
+          !amount.gt(0)
+        )
+          return;
+        hasPrincipal = true;
+        const fiat = new BigNumber(row.fiatValue ?? '');
+        if (!fiat.isFinite() || !fiat.gt(0)) {
+          hasMissingPrice = true;
+          return;
+        }
+        value = value.plus(fiat);
+        byInvestment.set(
+          investment,
+          fiat.plus(byInvestment.get(investment) ?? 0),
+        );
+      });
+    });
+  });
+  return { value, hasPrincipal, hasMissingPrice, byInvestment };
+}
+
 // The server files rows by meaning (`kind`), not by list: a principal ready to
 // claim can sit under rewardAssets, a pending reward under assetsStatus, and an
 // airdrop carries both. Rows without a kind come from older servers.
@@ -1435,6 +1468,9 @@ export function pickWalletLoanPairs(
     return [
       {
         ...pair,
+        key: `${buildBorrowMarketKey(pair.market)}|${held.reserveAddress || held.symbol}|${
+          pair.borrow.reserveAddress || pair.borrow.symbol
+        }`,
         collateral: held,
         moreCollateral: forms.filter((form) => form !== held),
       },
@@ -2092,20 +2128,22 @@ export function buildNetworkView({
   );
   // A badge an offer carries (Spark's Bonus) is that offer's: it stays only
   // with an offer here carrying it. One no offer carries is the token's own
+  const badgeIdentity = (badge: IEarnAvailableAssetBadge) =>
+    badge.tagKey ? `key:${badge.tagKey}` : `label:${badge.tag}`;
   const offerTags = new Set(
-    protocols.flatMap(
-      (item) => item.provider.badges?.map((badge) => badge.tag) ?? [],
-    ),
+    protocols.flatMap((item) => item.provider.badges?.map(badgeIdentity) ?? []),
   );
   const tagsHere = new Set(
     offers.flatMap((offer) =>
       offer.kind === 'protocol'
-        ? (offer.item.provider.badges?.map((badge) => badge.tag) ?? [])
+        ? (offer.item.provider.badges?.map(badgeIdentity) ?? [])
         : [],
     ),
   );
   const shownBadges = badges?.filter(
-    (badge) => !offerTags.has(badge.tag) || tagsHere.has(badge.tag),
+    (badge) =>
+      !offerTags.has(badgeIdentity(badge)) ||
+      tagsHere.has(badgeIdentity(badge)),
   );
   // In the row's own order, then any network only the offers name
   const ordered = Array.from(

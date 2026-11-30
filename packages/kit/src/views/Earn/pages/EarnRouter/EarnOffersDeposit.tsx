@@ -39,6 +39,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabEarnRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 
 import { EarnFormActionPlacementContext } from '../../../Staking/components/EarnFormFooter';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
@@ -101,7 +102,11 @@ import {
   getOfferTarget,
   useEarnRouterOffers,
 } from './EarnRouterOffer';
-import { getOfferNetwork, getOfferNetworkId } from './useEarnNetworkAssets';
+import {
+  getOfferNetwork,
+  getOfferNetworkId,
+  matchesOfferAssetPick,
+} from './useEarnNetworkAssets';
 import { useEscapeFoldsList } from './useEscapeFoldsList';
 import { warmFormData } from './useWarmOffersDeposit';
 
@@ -437,6 +442,7 @@ function EarnClassHint({
   rate: number;
   onPress: () => void;
 }) {
+  const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   return (
     <XStack
@@ -464,7 +470,10 @@ function EarnClassHint({
         {copy.earnClassHint(label)}
       </SizableText>
       <SizableText size="$bodyMdMedium" flexShrink={0}>
-        {`${rate.toFixed(2)}%`}
+        {intl.formatMessage(
+          { id: ETranslations.earn_offer_up_to_rate__title },
+          { rate: `${rate.toFixed(2)}%` },
+        )}
       </SizableText>
       <Icon
         name="ChevronRightSmallOutline"
@@ -787,9 +796,8 @@ function EarnOffersDepositContent({
   // network's offers for it, Pay with bridging where its token is elsewhere
   const scopeNetworkId = assetPick?.networkId;
   const isInScope = useCallback(
-    (offer: IEarnDesktopHoldOffer) =>
-      !scopeNetworkId || getOfferNetworkId(offer) === scopeNetworkId,
-    [scopeNetworkId],
+    (offer: IEarnDesktopHoldOffer) => matchesOfferAssetPick(offer, assetPick),
+    [assetPick],
   );
   const { offers: tokenOffers, isLoaded: isTokenLoaded } = useEarnRouterOffers({
     symbol: tokenSymbol,
@@ -891,10 +899,12 @@ function EarnOffersDepositContent({
   }
   const offers = useMemo(
     () =>
-      offerOnly && offerKey
-        ? allOffers.filter((offer) => offer.key === offerKey)
-        : allOffers,
-    [allOffers, offerKey, offerOnly],
+      allOffers.filter(
+        (offer) =>
+          isInScope(offer) &&
+          (!offerOnly || !offerKey || offer.key === offerKey),
+      ),
+    [allOffers, offerKey, offerOnly, isInScope],
   );
   const { result: network } = usePromiseResult(
     () => backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId }),
@@ -1072,9 +1082,17 @@ function EarnOffersDepositContent({
   const { selectedAccount: completionSelection } = useSelectedAccount({
     num: 0,
   });
+  const contractAddress =
+    assetPick?.kind === 'token' && assetPick.networkId
+      ? normalizeTokenContractAddress({
+          networkId: assetPick.networkId,
+          contractAddress: assetPick.contractAddress,
+        })
+      : undefined;
   const pickScope = JSON.stringify([
     pickId,
     scopeNetworkId,
+    contractAddress,
     networkId,
     completionSelection.walletId,
     completionSelection.indexedAccountId,
@@ -1082,7 +1100,7 @@ function EarnOffersDepositContent({
     activeAccountId,
     activeAccount.account?.address,
   ]);
-  const openingAsset = useRef({ pickId, scopeNetworkId });
+  const openingAsset = useRef({ pickId, scopeNetworkId, contractAddress });
   const committedOffer = useRef<
     { scope: string; offer: IEarnDesktopHoldOffer } | undefined
   >(undefined);
@@ -1102,7 +1120,8 @@ function EarnOffersDepositContent({
     offerKey &&
     pickedKey === offerKey &&
     openingAsset.current.pickId === pickId &&
-    openingAsset.current.scopeNetworkId === scopeNetworkId,
+    openingAsset.current.scopeNetworkId === scopeNetworkId &&
+    openingAsset.current.contractAddress === contractAddress,
   );
   // A refresh can remove a listed offer while its confirmation is open. Keep
   // that form mounted so its receipt still belongs to the original protocol.
@@ -1221,9 +1240,9 @@ function EarnOffersDepositContent({
                 targetLogoURI: platformEnv.isDesktop
                   ? selectedReceiptLogo
                   : currentLogo,
-                // Carried estimates can belong to a different amount or offer.
+                // The desktop receipt takes the quote captured by the submitting form.
                 outcome: platformEnv.isDesktop
-                  ? undefined
+                  ? info?.receiptOutcome
                   : outcomeCarry.current,
               },
               platformEnv.isDesktop
@@ -1491,6 +1510,7 @@ function EarnOffersDepositContent({
           vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
             ? offer.item.provider.vault
             : undefined,
+          vaultName: offer.item.provider.vaultName,
           logoURI: logoOf(offerSymbol) ?? logoURI,
           ...carried,
         });

@@ -240,57 +240,79 @@ it('reports an account mismatch when finishing a retained recording', async () =
   }
 });
 
-it('warns about unknown remote sync and finishes only after checking the transaction', async () => {
-  mockAddress.mockReset().mockResolvedValue('0xowner');
-  mockReceipt.mockReset().mockResolvedValue(EOnChainHistoryTxStatus.Success);
-  let task = createDepositTask({
-    taskId: 'fallback-unknown',
-    identity: makeState().getTask().identity,
-    steps: [{ id: 'deposit', kind: 'deposit' }],
-  });
-  const event = {
-    taskId: task.taskId,
-    stepId: 'deposit',
-    attemptId: 'attempt',
-  };
-  task = reduceDepositTask(task, { ...event, type: 'start' });
-  task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
-  task = reduceDepositTask(task, { ...event, type: 'sendStarted' });
-  task = reduceDepositTask(task, {
-    ...event,
-    type: 'submitted',
-    txid: 'deposit-tx',
-  });
-  task = reduceDepositTask(task, { ...event, type: 'handoff' });
-  task = {
-    ...task,
-    recording: { txid: 'deposit-tx', status: 'remoteUnknown' },
-  };
-  const state = createDepositTaskState(task);
-  const token = depositTaskRegistry.reserve(ownerKey, state);
-  expect(token).toBeDefined();
-  if (!token) return;
-  const onFinished = jest.fn();
-  try {
-    const view = render(
-      <RetainedTaskFallback
-        ownerKey={ownerKey}
-        retainedTask={{ state, task, token }}
-        assetsLoading={false}
-        onRetryAssets={() => undefined}
-        onFinished={onFinished}
-      />,
-    );
-    expect(view.getByText(/global.sync_error/)).toBeTruthy();
-    fireEvent.click(view.getByText('global.done'));
-    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
-    expect(onFinished).toHaveBeenCalledWith('remoteUnknown');
-    expect(mockReceipt).toHaveBeenCalledWith(
-      expect.objectContaining({ txid: 'deposit-tx', maxAttempts: 1 }),
-    );
-    expect(depositTaskRegistry.find(ownerKey)).toBeUndefined();
-    view.unmount();
-  } finally {
-    depositTaskRegistry.release(ownerKey, token);
-  }
-});
+it.each([true, false])(
+  'recovers a remote-unknown deposit and finishes only after handoff, initially handed off: %s',
+  async (alreadyHandedOff) => {
+    mockAddress.mockReset().mockResolvedValue('0xowner');
+    mockReceipt.mockReset().mockResolvedValue(EOnChainHistoryTxStatus.Success);
+    let task = createDepositTask({
+      taskId: 'fallback-unknown',
+      identity: makeState().getTask().identity,
+      steps: [{ id: 'deposit', kind: 'deposit' }],
+    });
+    const event = {
+      taskId: task.taskId,
+      stepId: 'deposit',
+      attemptId: 'attempt',
+    };
+    task = reduceDepositTask(task, { ...event, type: 'start' });
+    task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
+    task = reduceDepositTask(task, { ...event, type: 'sendStarted' });
+    task = reduceDepositTask(task, {
+      ...event,
+      type: 'submitted',
+      txid: 'deposit-tx',
+    });
+    task = reduceDepositTask(task, {
+      ...event,
+      type: alreadyHandedOff ? 'handoff' : 'fail',
+    });
+    task = {
+      ...task,
+      recording: { txid: 'deposit-tx', status: 'remoteUnknown' },
+    };
+    const state = createDepositTaskState(task);
+    const token = depositTaskRegistry.reserve(ownerKey, state);
+    expect(token).toBeDefined();
+    if (!token) return;
+    const onFinished = jest.fn();
+    try {
+      const view = render(
+        <RetainedTaskFallback
+          ownerKey={ownerKey}
+          retainedTask={{ state, task, token }}
+          assetsLoading={false}
+          onRetryAssets={() => undefined}
+          onFinished={onFinished}
+        />,
+      );
+      expect(view.getByText(/global.sync_error/)).toBeTruthy();
+      if (!alreadyHandedOff) {
+        expect(view.queryByText('global.done')).toBeNull();
+        fireEvent.click(view.getByText('global.retry'));
+        await waitFor(() =>
+          expect(state.getTask().steps.at(-1)?.status.type).toBe('handedOff'),
+        );
+        view.rerender(
+          <RetainedTaskFallback
+            ownerKey={ownerKey}
+            retainedTask={{ state, task: state.getTask(), token }}
+            assetsLoading={false}
+            onRetryAssets={() => undefined}
+            onFinished={onFinished}
+          />,
+        );
+      }
+      fireEvent.click(view.getByText('global.done'));
+      await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+      expect(onFinished).toHaveBeenCalledWith('remoteUnknown');
+      expect(mockReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ txid: 'deposit-tx', maxAttempts: 1 }),
+      );
+      expect(depositTaskRegistry.find(ownerKey)).toBeUndefined();
+      view.unmount();
+    } finally {
+      depositTaskRegistry.release(ownerKey, token);
+    }
+  },
+);

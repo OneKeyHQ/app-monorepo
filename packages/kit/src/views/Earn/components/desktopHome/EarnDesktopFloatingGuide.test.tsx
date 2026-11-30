@@ -143,6 +143,7 @@ jest.mock('../../pages/EarnRouter/EarnRouterOffer', () => ({
 jest.mock('./earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
     guideSteps: ['Add ETH', 'Choose vault', 'Deposit USDC', 'View portfolio'],
+    guideGasTitle: 'Add ETH on Base',
     guideGasBody: (amount: string) => `Gas estimate ${amount}`,
     guideGoToPortfolio: 'My portfolio',
   }),
@@ -444,11 +445,13 @@ it('moves focus after an explicit toggle without stealing focus for automatic co
 
 it('announces completed steps without marking the current or future step done', () => {
   render(<EarnDesktopFloatingGuide {...props()} state={step(3)} />);
-  expect(screen.getByLabelText('Add ETH, global.done')).toBeTruthy();
+  expect(screen.getByLabelText('Add ETH on Base, global.done')).toBeTruthy();
   expect(screen.getByText('Deposit USDC').hasAttribute('aria-label')).toBe(
     false,
   );
-  expect(screen.getByText('View portfolio').hasAttribute('aria-label')).toBe(
-    false,
-  );
+  expect(
+    screen
+      .getByText(ETranslations.earn_guide_view_your_portfolio__title)
+      .hasAttribute('aria-label'),
+  ).toBe(false);
 });

@@ -34,6 +34,7 @@ const mockState = {
   isAmountInvalid: false,
   isInsufficientBalance: false,
   balance: '0.1',
+  debtBalance: '2',
   decimals: 6,
   token: { address: '0xtoken', symbol: 'USDC', networkId: 'evm--1' },
   tokenInfo: {
@@ -140,6 +141,29 @@ it('does not replace the transaction button during an approval', () => {
     const view = render(
       <ActionFooter isAmountFocused={false} isInModalContext />,
     );
+    expect(view.queryByRole('button', { name: /Add/ })).toBeNull();
+  } finally {
+    platformEnv.isDesktop = wasDesktop;
+  }
+});
+
+it('offers only the wallet shortfall on a repay within the verified debt', () => {
+  const wasDesktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    mockState.action = 'repay';
+    mockState.isEarnForm = false;
+    mockState.isInsufficientBalance = true;
+    const view = render(
+      <ActionFooter isAmountFocused={false} isInModalContext />,
+    );
+    expect(view.getByRole('button', { name: 'Add 0.9' })).toBeTruthy();
+    mockState.amountValue = '3';
+    view.rerender(<ActionFooter isAmountFocused={false} isInModalContext />);
+    expect(view.queryByRole('button', { name: /Add/ })).toBeNull();
+    mockState.amountValue = '1';
+    mockState.accountId = 'account-b';
+    view.rerender(<ActionFooter isAmountFocused={false} isInModalContext />);
     expect(view.queryByRole('button', { name: /Add/ })).toBeNull();
   } finally {
     platformEnv.isDesktop = wasDesktop;

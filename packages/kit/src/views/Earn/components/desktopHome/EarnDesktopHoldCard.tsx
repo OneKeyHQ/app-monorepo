@@ -51,6 +51,7 @@ import {
   usePressableSurface,
 } from './earnDesktopPressable';
 import { EarnMoreToggle } from './EarnMoreToggle';
+import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
 import type {
@@ -310,11 +311,16 @@ function BasicHoldRow({
   const [best] = row.offers;
   const symbol = row.token.symbol;
   const badge = getOfferBadge(best);
-  const badgeElement = badge ? (
-    <Badge badgeType={badge.badgeType} badgeSize="sm" flexShrink={0}>
-      <Badge.Text>{badge.tag}</Badge.Text>
-    </Badge>
-  ) : null;
+  const badges =
+    best?.kind === 'protocol' ? best.item.provider.badges : undefined;
+  const badgeElement =
+    platformEnv.isDesktop && hasEarnBadgeKeys(badges)
+      ? renderEarnBonusMark(badges)
+      : badge && (
+          <Badge badgeType={badge.badgeType} badgeSize="sm" flexShrink={0}>
+            <Badge.Text>{badge.tag}</Badge.Text>
+          </Badge>
+        );
   const symbolText = (
     <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
       {symbol}

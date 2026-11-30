@@ -24,6 +24,38 @@ describe('account-scoped borrow reads', () => {
     jest.restoreAllMocks();
   });
 
+  it('does not certify an empty Earn portfolio when a compatible account address is missing', async () => {
+    const eth = {
+      networkId: 'evm--1',
+      accountId: request.accountId,
+      apiAddress: '',
+    };
+    const getAllNetworkAccounts = jest
+      .fn()
+      .mockResolvedValue({ accountsInfo: [eth] });
+    const service = new ServiceStaking({
+      backgroundApi: { serviceAllNetwork: { getAllNetworkAccounts } },
+    });
+    const scope = { accountId: request.accountId, networkId: 'evm--1' };
+    await expect(service.getEarnAvailableAccounts(scope)).resolves.toEqual([
+      eth,
+    ]);
+    await expect(
+      service.getEarnAvailableAccounts({ ...scope, requireComplete: true }),
+    ).rejects.toThrow('Earn account address is unavailable');
+    expect(getAllNetworkAccounts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requireComplete: true, skipCache: true }),
+    );
+    // memoizee removes a rejected promise on the next turn.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    getAllNetworkAccounts.mockResolvedValue({ accountsInfo: [] });
+    await expect(
+      service.getEarnAvailableAccounts({ ...scope, requireComplete: true }),
+    ).resolves.toEqual([]);
+  });
+
   it.each(['reserves', 'health'] as const)(
     'rejects a changed address before the %s request',
     async (kind) => {

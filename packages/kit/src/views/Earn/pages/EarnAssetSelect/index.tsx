@@ -20,6 +20,7 @@ import {
   Page,
   ScrollView,
   SizableText,
+  Spinner,
   Stack,
   XStack,
   YStack,
@@ -52,6 +53,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import type { IEarnAssetContractMatch } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import { swapNetworksCommonCountMD } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
@@ -62,12 +64,15 @@ import { EarnAssetKindLogos, EarnAssetLogos } from './EarnAssetLogos';
 import {
   buildAssetSelectGroups,
   buildAssetSelectView,
+  getAssetSearchRecovery,
   getAssetSelectOpening,
   isAddressKeyword,
   isSameAssetPick,
   listAssetSelectHeldNetworks,
   listAssetSelectNetworks,
+  matchesAssetPickContract,
   orderAssetSelectPhoneNetworks,
+  scopeAssetSelectContract,
   scopeAssetSelectTokens,
   splitClassMembers,
 } from './earnAssetSelect.utils';
@@ -316,8 +321,14 @@ function TokenRow({
   onPick: (pick: IEarnAssetPick) => void;
 }) {
   const press = useCallback(
-    () => onPick({ kind: 'token', symbol: token.symbol, networkId }),
-    [networkId, onPick, token.symbol],
+    () =>
+      onPick({
+        kind: 'token',
+        symbol: token.symbol,
+        networkId,
+        ...(matchedAddress ? { contractAddress: matchedAddress } : {}),
+      }),
+    [networkId, matchedAddress, onPick, token.symbol],
   );
   // On one network the logo carries its badge, as does a token offered on
   // one network alone; one on several has their logos after its name
@@ -563,6 +574,9 @@ function EarnRouterAssetSelectPage() {
     networks,
     modalHeight,
     externalOwner,
+    resolveContract,
+    getContractBalance,
+    incompleteCatalogNetworks,
     onSelect,
   } = route.params;
   const isCapturedOwnerCurrent = useSyncExternalStore(
@@ -604,6 +618,67 @@ function EarnRouterAssetSelectPage() {
   );
   const [networkId, setNetworkId] = useState(opening.networkId);
   const [keyword, setKeyword] = useState('');
+  const addressQuery =
+    resolveContract && isAddressKeyword(keyword) ? keyword.trim() : undefined;
+  const [attempt, setAttempt] = useState(0);
+  const resolutionKey = JSON.stringify([addressQuery, networkId, attempt]);
+  const [resolution, setResolution] = useState<{
+    key: string;
+    matches: IEarnAssetContractMatch[];
+    incomplete: boolean;
+  }>();
+  useEffect(() => {
+    if (!addressQuery || !resolveContract) return undefined;
+    const controller = new AbortController();
+    void resolveContract(addressQuery, networkId, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted)
+          setResolution({ key: resolutionKey, ...result });
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setResolution({ key: resolutionKey, matches: [], incomplete: true });
+      },
+    );
+    return () => controller.abort();
+  }, [addressQuery, networkId, resolutionKey, resolveContract]);
+  const currentResolution =
+    addressQuery && resolution?.key === resolutionKey ? resolution : undefined;
+  const searchTokens = useMemo(() => {
+    if (!currentResolution?.matches.length) return tokens;
+    return tokens.map((token) => {
+      const addresses = [...token.addresses];
+      currentResolution.matches.forEach((match) => {
+        if (match.symbol !== token.symbol.toLowerCase()) return;
+        const found = addresses.findIndex((item) =>
+          matchesAssetPickContract(
+            {
+              kind: 'token',
+              symbol: match.symbol,
+              networkId: match.networkId,
+              contractAddress: match.address,
+            },
+            item.networkId,
+            item.address,
+          ),
+        );
+        if (found >= 0) {
+          const existing = addresses[found];
+          addresses[found] = {
+            ...existing,
+            rate: Math.max(existing.rate ?? 0, match.rate),
+          };
+        } else {
+          addresses.push({
+            networkId: match.networkId,
+            address: match.address,
+            rate: match.rate,
+          });
+        }
+      });
+      return { ...token, addresses };
+    });
+  }, [currentResolution, tokens]);
   // The phone's row of networks shows one picked from the full list up front
   const [phoneLeadId, setPhoneLeadId] = useState(opening.networkId);
 
@@ -611,13 +686,14 @@ function EarnRouterAssetSelectPage() {
   const view = useMemo(
     () =>
       buildAssetSelectView({
-        tokens,
+        tokens: searchTokens,
         purpose,
         networkId,
         category: 'all',
         keyword,
+        getClassLabel: (type) => getEarnAssetClassLabel(intl, type),
       }),
-    [keyword, networkId, purpose, tokens],
+    [intl, keyword, networkId, purpose, searchTokens],
   );
   const network = networkList.find((item) => item.id === networkId);
   const isSearching = keyword.trim().length > 0;
@@ -636,6 +712,18 @@ function EarnRouterAssetSelectPage() {
 
   const handlePick = useCallback(
     (pick: IEarnAssetPick) => {
+      const match =
+        pick.kind === 'token' && pick.contractAddress
+          ? currentResolution?.matches.find(
+              (item) =>
+                item.symbol === pick.symbol.toLowerCase() &&
+                matchesAssetPickContract(pick, item.networkId, item.address),
+            )
+          : undefined;
+      const selectedPick =
+        match && pick.kind === 'token'
+          ? { ...pick, protocolOfferKeys: match.protocolOfferKeys }
+          : pick;
       if (externalOwner) {
         if (ownerSelectionPending.current || !screenNavigation.isFocused())
           return;
@@ -654,7 +742,7 @@ function EarnRouterAssetSelectPage() {
             )
               return;
             navigation.popStack();
-            onSelect(pick);
+            onSelect(selectedPick);
           } finally {
             if (revision === ownerSelectionRevision.current)
               ownerSelectionPending.current = false;
@@ -663,9 +751,9 @@ function EarnRouterAssetSelectPage() {
         return;
       }
       navigation.popStack();
-      onSelect(pick);
+      onSelect(selectedPick);
     },
-    [externalOwner, navigation, onSelect, screenNavigation],
+    [currentResolution, externalOwner, navigation, onSelect, screenNavigation],
   );
   const isPicked = (pick: IEarnAssetPick) =>
     Boolean(selected && isSameAssetPick(selected, pick));
@@ -828,50 +916,110 @@ function EarnRouterAssetSelectPage() {
     }
   }
 
-  const list: ReactNode = view.rows.length ? (
-    view.rows.map((item) =>
-      item.type === 'class' ? (
-        <ClassRow
-          key={`class-${item.row.assetClass}`}
-          row={item.row}
-          purpose={purpose}
-          networkId={networkId}
-          isSelected={isPicked({
-            kind: 'class',
-            assetClass: item.row.assetClass,
-            networkId,
-          })}
-          isWide={isWide}
-          isSearching={isSearching}
-          onPick={handlePick}
-        />
-      ) : (
-        <TokenRow
-          key={`token-${item.token.symbol}`}
-          token={item.token}
-          purpose={purpose}
-          networkId={networkId}
-          isSelected={isPicked({
-            kind: 'token',
-            symbol: item.token.symbol,
-            networkId,
-          })}
-          isWide={isWide}
-          matchedAddress={item.matchedAddress}
-          onPick={handlePick}
-        />
-      ),
-    )
-  ) : (
-    <SearchEmpty
-      title={
-        isDesktopLoanSupplyAddressEmpty
-          ? earnCopy.assetSelectNoLoan
-          : intl.formatMessage({ id: ETranslations.empty_no_tokens_found })
-      }
-      description={emptyDescription}
-    />
-  );
+  const recovery = getAssetSearchRecovery({
+    incompleteCatalogNetworks,
+    networkId,
+    searching: isSearching,
+    contractLookupFailed: currentResolution?.incomplete,
+  });
+  const recoverSearch = recovery ? (
+    <YStack ai="center" gap="$2" py="$3">
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {intl.formatMessage({ id: ETranslations.global_an_error_occurred })}
+      </SizableText>
+      <Button
+        testID={
+          recovery === 'catalog'
+            ? 'earn-asset-select-return-to-catalog'
+            : 'earn-asset-select-retry-contract'
+        }
+        size="small"
+        onPress={
+          recovery === 'catalog'
+            ? () => navigation.popStack()
+            : () => setAttempt((value) => value + 1)
+        }
+      >
+        {intl.formatMessage({
+          id:
+            recovery === 'catalog'
+              ? ETranslations.global_back
+              : ETranslations.global_retry,
+        })}
+      </Button>
+    </YStack>
+  ) : null;
+  let list: ReactNode;
+  if (addressQuery && !currentResolution) {
+    list = (
+      <YStack ai="center" py="$6">
+        <Spinner />
+      </YStack>
+    );
+  } else if (view.rows.length) {
+    list = (
+      <>
+        {view.rows.map((item) =>
+          item.type === 'class' ? (
+            <ClassRow
+              key={`class-${item.row.assetClass}`}
+              row={item.row}
+              purpose={purpose}
+              networkId={networkId}
+              isSelected={isPicked({
+                kind: 'class',
+                assetClass: item.row.assetClass,
+                networkId,
+              })}
+              isWide={isWide}
+              isSearching={isSearching}
+              onPick={handlePick}
+            />
+          ) : (
+            <TokenRow
+              key={`token-${item.token.symbol}-${item.matchedNetworkId ?? ''}`}
+              token={
+                item.matchedAddress && item.matchedNetworkId
+                  ? scopeAssetSelectContract(
+                      item.token,
+                      item.matchedNetworkId,
+                      item.matchedAddress,
+                      getContractBalance?.(
+                        item.matchedNetworkId,
+                        item.matchedAddress,
+                      ),
+                    )
+                  : item.token
+              }
+              purpose={purpose}
+              networkId={item.matchedNetworkId ?? networkId}
+              isSelected={isPicked({
+                kind: 'token',
+                symbol: item.token.symbol,
+                networkId: item.matchedNetworkId ?? networkId,
+                contractAddress: item.matchedAddress,
+              })}
+              isWide={isWide}
+              matchedAddress={item.matchedAddress}
+              onPick={handlePick}
+            />
+          ),
+        )}
+        {recoverSearch}
+      </>
+    );
+  } else {
+    list = recoverSearch ?? (
+      <SearchEmpty
+        title={
+          isDesktopLoanSupplyAddressEmpty
+            ? earnCopy.assetSelectNoLoan
+            : intl.formatMessage({ id: ETranslations.empty_no_tokens_found })
+        }
+        description={emptyDescription}
+      />
+    );
+  }
 
   const chips = classChips.length ? (
     <XStack

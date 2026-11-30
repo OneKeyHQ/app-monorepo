@@ -1,6 +1,31 @@
 import BigNumber from 'bignumber.js';
 
-import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
+import type {
+  IEarnInvestmentItemV2,
+  IEarnPortfolioInvestment,
+} from '@onekeyhq/shared/types/staking';
+
+export function hasUnpricedInvestmentPrincipal(
+  investment: Pick<IEarnInvestmentItemV2, 'totalFiatValue' | 'assets'>,
+) {
+  const total = new BigNumber(investment.totalFiatValue ?? '');
+  if (total.isFinite() && !total.isZero()) return false;
+  return investment.assets.some((asset) =>
+    [...(asset.assetsStatus ?? []), ...(asset.rewardAssets ?? [])].some(
+      (row) => {
+        if (
+          row.kind !== 'active' &&
+          row.kind !== 'pendingActivation' &&
+          row.kind !== 'unstaking' &&
+          row.kind !== 'claimablePrincipal'
+        )
+          return false;
+        const amount = new BigNumber(row.amount ?? '');
+        return amount.isFinite() && amount.gt(0);
+      },
+    ),
+  );
+}
 
 export type IEarnPortfolioInvestmentSource = 'normal' | 'airdrop';
 

@@ -1,6 +1,12 @@
 import type { ComponentProps, ReactNode } from 'react';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Icon,
+  SizableText,
+  Spinner,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { Page } from '@onekeyhq/components';
 
 import { buildKeyboardPressProps } from './earnDesktopPressable';
@@ -27,6 +33,8 @@ export function EarnHeaderPickCell({
   value,
   onPress,
   showLabel = true,
+  disabled = false,
+  loading,
 }: {
   testID?: string;
   label: string;
@@ -34,11 +42,15 @@ export function EarnHeaderPickCell({
   value: string;
   onPress: () => void;
   showLabel?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
 }) {
   return (
     <YStack
       testID={testID}
       role="button"
+      aria-disabled={disabled}
+      disabled={disabled}
       aria-label={
         showLabel ? undefined : [label, value].filter(Boolean).join(', ')
       }
@@ -49,11 +61,12 @@ export function EarnHeaderPickCell({
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"
-      cursor="pointer"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
-      onPress={onPress}
-      {...buildKeyboardPressProps(onPress, 2)}
+      cursor={disabled ? 'default' : 'pointer'}
+      opacity={disabled ? 0.5 : 1}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
+      onPress={disabled ? undefined : onPress}
+      {...buildKeyboardPressProps(disabled ? undefined : onPress, 2)}
     >
       {showLabel ? (
         <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
@@ -65,13 +78,17 @@ export function EarnHeaderPickCell({
         <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
           {value}
         </SizableText>
-        <Icon
-          name="ChevronDownSmallOutline"
-          size="$4"
-          color="$iconSubdued"
-          flexShrink={0}
-          ml="$-0.5"
-        />
+        {loading ? (
+          <Spinner size="small" />
+        ) : (
+          <Icon
+            name="ChevronDownSmallOutline"
+            size="$4"
+            color="$iconSubdued"
+            flexShrink={0}
+            ml="$-0.5"
+          />
+        )}
       </XStack>
     </YStack>
   );

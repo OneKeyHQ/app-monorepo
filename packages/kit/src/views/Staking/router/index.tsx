@@ -235,7 +235,7 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     component: EarnPayWithTokenSelect,
     // It covers the deposit form it opens over: it opens as a modal over a
     // page does, and the form under it stays still (no grow, no peek)
-    disableStackAnimation: true,
+    stackBackdrop: 'shared',
     // Declared on the route, as Swap's picker does: the navigator grows a
     // modal out of the one under it only when it knows the size as it
     // opens. The size goes here, as the navigator sets it over the options.
@@ -260,7 +260,7 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     // Opens as Pay with's picker does, over the router it picks for: at its
     // own size (Swap's token selector's, for the network column), the form
     // under it still. Narrow windows keep it full screen
-    disableStackAnimation: true,
+    stackBackdrop: 'separate',
     modalContentMaxWidth: EARN_ASSET_SELECT_SIZE.width,
     options: ({ route }) => ({
       modalContentMaxHeight:

@@ -30,6 +30,7 @@ import {
   hidesPositionNotHeld,
   useBorrowReserveFormScope,
 } from '../../reserveFormScope';
+import { getAnnualSupplyValue } from '../../utils';
 
 import { CollateralInfo } from './CollateralInfo';
 import { FeeInfo } from './FeeInfo';
@@ -268,20 +269,14 @@ export function EarnLendingSummary({
       },
     ];
   } else if (isPositiveAmount && apy.gt(0)) {
-    const yearly = amountBN.times(apy).div(100);
-    const yearlyFiat = Number(price) > 0 ? yearly.times(price ?? '0') : null;
     outcome.values = [
-      {
-        main: `${numberFormat(yearly.toFixed(), {
-          formatter: 'balance',
-        })} ${tokenSymbol ?? ''}`.trim(),
-        suffix: yearlyFiat
-          ? numberFormat(yearlyFiat.toFixed(), {
-              formatter: 'value',
-              formatterOptions: { currency: currencySymbol },
-            })
-          : undefined,
-      },
+      getAnnualSupplyValue({
+        amount: amountBN,
+        apy,
+        price,
+        symbol: tokenSymbol,
+        currencySymbol,
+      }),
     ];
   }
 

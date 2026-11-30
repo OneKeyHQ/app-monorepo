@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { TradeOrBuy } from '@onekeyhq/kit/src/views/Staking/components/TradeOrBuy';
+import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 import { EarnAddFunds } from './EarnAddFunds.desktop';
 
@@ -20,24 +23,58 @@ let mockGuard:
     }
   | undefined;
 const mockRefresh = jest.fn();
+const mockReceivePush = jest.fn();
+let mockReceiveDisabled = false;
+let mockFocused = true;
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
+  pushModal: mockReceivePush,
+}));
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ isFocused: () => mockFocused }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Home/components/WalletActions/WalletActionReceive',
+  () => ({
+    WalletActionReceive: ({
+      customization,
+      renderTrigger,
+    }: {
+      customization: { onPress: () => void };
+      renderTrigger: (props: {
+        disabled: boolean;
+        onPress: () => void;
+      }) => ReactNode;
+    }) =>
+      renderTrigger({
+        disabled: mockReceiveDisabled,
+        onPress: customization.onPress,
+      }),
+  }),
+);
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: (_: unknown, values?: { amount?: string }) =>
-      values?.amount ?? 'Retry',
+    formatMessage: ({ id }: { id: string }, values?: { amount?: string }) =>
+      values?.amount ?? (id === 'global.trade' ? 'Trade' : id),
   }),
 }));
 jest.mock('@onekeyhq/components', () => ({
   Button: ({
     children,
     onPress,
+    disabled,
   }: {
     children: ReactNode;
     onPress: () => void;
+    disabled?: boolean;
   }) => (
-    <button type="button" onClick={onPress}>
+    <button type="button" disabled={disabled} onClick={onPress}>
       {children}
     </button>
+  ),
+  XStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SizableText: ({ children }: { children: ReactNode }) => (
+    <span>{children}</span>
   ),
   YStack: ({ children, id }: { children: ReactNode; id: string }) => (
     <div id={id}>{children}</div>
@@ -64,6 +101,8 @@ jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
     earnAccount: {
       accountId: mockAccountId,
+      accountAddress: '0xverified',
+      account: { indexedAccountId: 'indexed-a' },
       networkId: 'evm--1',
       walletId: 'wallet-a',
     },
@@ -101,12 +140,48 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
     </>
   ),
 }));
-jest.mock('@onekeyhq/kit/src/views/Staking/components/TradeOrBuy', () => ({
-  TradeOrBuy: ({ actionGuard }: { actionGuard: typeof mockGuard }) => {
-    mockGuard = actionGuard;
-    return <button type="button">Trade</button>;
-  },
+jest.mock('@onekeyhq/kit/src/views/Staking/components/TradeOrBuy', () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Staking/components/TradeOrBuy')
+  >('@onekeyhq/kit/src/views/Staking/components/TradeOrBuy');
+  return {
+    TradeOrBuy: (args: ComponentProps<typeof actual.TradeOrBuy>) => {
+      mockGuard = args.actionGuard;
+      return <actual.TradeOrBuy {...args} />;
+    },
+  };
+});
+jest.mock(
+  '@onekeyhq/kit/src/views/Home/components/HomeTokenListProvider/HomeTokenListProviderMirror',
+  () => ({
+    HomeTokenListProviderMirror: ({ children }: { children: ReactNode }) => (
+      <>{children}</>
+    ),
+  }),
+);
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({
+    result: { isSupportSwap: true, isSupportCrossChain: false },
+  }),
 }));
+jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useHandleSwap', () => ({
+  useHandleSwap: () => ({ handleSwap: jest.fn() }),
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: { wallet: { id: 'wallet-a', type: 'hd' } },
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  serviceSwap: { checkSupportSwap: jest.fn() },
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/ActionBuy',
+  () => ({
+    __esModule: true,
+    default: () => <button type="button">Buy</button>,
+  }),
+);
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard',
   () => {
@@ -145,6 +220,9 @@ beforeEach(() => {
   mockError = false;
   mockGuard = undefined;
   mockRefresh.mockReset();
+  mockReceivePush.mockClear();
+  mockReceiveDisabled = false;
+  mockFocused = true;
 });
 
 it('expands the existing options and invalidates old actions on collapse and reopen', () => {
@@ -233,4 +311,129 @@ it('does not enable funding for an unresolved or different account', () => {
   mockLoading = false;
   view.rerender(<EarnAddFunds {...props} />);
   expect(button.hasAttribute('disabled')).toBe(false);
+});
+
+it('opens the standard receive page locked to the funding account, network and exact token after owner verification', async () => {
+  const verified = Promise.withResolvers<boolean>();
+  const verifyCurrent = jest.fn(() => verified.promise);
+  render(
+    <EarnAddFunds
+      {...props}
+      ownerCapability={{ isCurrent: () => true, verifyCurrent }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '0.9 USDC' }));
+  const receive = screen.getByRole('button', { name: 'global.receive' });
+  fireEvent.click(receive);
+  fireEvent.click(receive);
+  expect(verifyCurrent).toHaveBeenCalledTimes(1);
+  expect(mockReceivePush).not.toHaveBeenCalled();
+  await act(async () => {
+    verified.resolve(true);
+    await verified.promise;
+  });
+  expect(mockReceivePush.mock.calls).toEqual([
+    [
+      EModalRoutes.ReceiveModal,
+      {
+        screen: EModalReceiveRoutes.ReceiveToken,
+        params: {
+          networkId: props.networkId,
+          accountId: props.accountId,
+          walletId: 'wallet-a',
+          indexedAccountId: 'indexed-a',
+          token: props.token,
+          disableSelector: true,
+          source: 'earn',
+        },
+      },
+    ],
+  ]);
+});
+it.each([
+  'changed owner',
+  'closed menu',
+  'lost focus',
+  'denied owner',
+] as const)(
+  'does not open receive across %s during external owner verification',
+  async (reason) => {
+    const verified = Promise.withResolvers<boolean>();
+    const owner = {
+      isCurrent: () => true,
+      verifyCurrent: () => verified.promise,
+    };
+    const view = render(<EarnAddFunds {...props} ownerCapability={owner} />);
+    const toggle = screen.getByRole('button', { name: '0.9 USDC' });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'global.receive' }));
+    if (reason === 'changed owner') {
+      mockVersion += 1;
+      view.rerender(<EarnAddFunds {...props} ownerCapability={owner} />);
+    }
+    if (reason === 'closed menu') fireEvent.click(toggle);
+    if (reason === 'lost focus') mockFocused = false;
+    await act(async () => {
+      verified.resolve(reason !== 'denied owner');
+      await verified.promise;
+    });
+    expect(mockReceivePush).not.toHaveBeenCalled();
+  },
+);
+it('retains the wallet Receive restriction while Trade remains accessible', () => {
+  mockReceiveDisabled = true;
+  render(<EarnAddFunds {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: '0.9 USDC' }));
+  const receive = screen.getByRole('button', { name: 'global.receive' });
+  expect(receive.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(receive);
+  expect(mockReceivePush).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole('button', { name: 'Trade' }).hasAttribute('disabled'),
+  ).toBe(false);
+});
+
+it('keeps the existing standard Trade and Buy menu for callers without a Receive action', () => {
+  render(
+    <TradeOrBuy
+      accountId={props.accountId}
+      networkId={props.networkId}
+      token={props.token}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Trade' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'global.receive' })).toBeNull();
+});
+it('requires a contract for a non-native asset and accepts the network native token with no contract', async () => {
+  const token = { ...props.token, address: '' };
+  const view = render(<EarnAddFunds {...props} token={token} />);
+  fireEvent.click(screen.getByRole('button', { name: '0.9 USDC' }));
+  expect(
+    screen
+      .getByRole('button', { name: 'global.receive' })
+      .hasAttribute('disabled'),
+  ).toBe(true);
+  view.rerender(
+    <EarnAddFunds
+      {...props}
+      token={{ ...token, isNative: true, symbol: 'ETH' }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '0.9 ETH' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'global.receive' }));
+  });
+  expect(mockReceivePush).toHaveBeenCalledWith(
+    EModalRoutes.ReceiveModal,
+    expect.objectContaining({
+      params: expect.objectContaining({
+        token: expect.objectContaining({
+          symbol: 'ETH',
+          isNative: true,
+          address: '',
+        }),
+      }),
+    }),
+  );
 });

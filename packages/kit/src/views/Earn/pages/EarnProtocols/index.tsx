@@ -298,6 +298,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
           })
             ? protocol.provider.vault
             : undefined,
+          vaultName: protocol.provider.vaultName,
           logoURI,
         });
       } catch (_error) {

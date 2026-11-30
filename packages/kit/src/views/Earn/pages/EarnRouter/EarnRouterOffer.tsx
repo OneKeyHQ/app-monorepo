@@ -74,7 +74,10 @@ export function useEarnRouterOffers({
     }
     return collectNetworkOffers({
       networkId,
-      protocols,
+      // Older symbol-scoped responses omit the symbol on each protocol.
+      protocols: protocols.map((item) =>
+        item.symbol ? item : { ...item, symbol },
+      ),
       lendingOffers:
         collectLendingOffers({ markets: offerMarkets }).get(
           symbol.toLowerCase(),

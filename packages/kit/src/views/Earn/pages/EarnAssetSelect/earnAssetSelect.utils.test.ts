@@ -1,6 +1,7 @@
 import {
   buildAssetSelectGroups,
   buildAssetSelectView,
+  getAssetSearchRecovery,
   getAssetSelectOpening,
   isAddressKeyword,
   isInAssetPick,
@@ -11,6 +12,7 @@ import {
   listAssetSelectNetworks,
   listClassesWithRows,
   orderAssetSelectPhoneNetworks,
+  scopeAssetSelectContract,
   scopeAssetSelectToken,
   scopeAssetSelectTokens,
   searchAssetSelect,
@@ -156,6 +158,16 @@ describe('searchAssetSelect', () => {
     expect(result.tokens.map((item) => item.token.symbol)).toEqual(['cbBTC']);
   });
 
+  it('matches the category label displayed in the active locale', () => {
+    const result = searchAssetSelect({
+      groups,
+      keyword: '稳定币',
+      purpose: 'earn',
+      getClassLabel: (type) => (type === 'stable' ? '稳定币' : type),
+    });
+    expect(result.classRows.map((row) => row.assetClass)).toEqual(['stable']);
+  });
+
   it('finds a pasted contract address, in any letter case', () => {
     const result = searchAssetSelect({
       groups,
@@ -185,7 +197,9 @@ describe('searchAssetSelect', () => {
         keyword: ` ${mint} `,
         purpose: 'earn',
       }).tokens,
-    ).toEqual([{ token: solanaUsdc, matchedAddress: mint }]);
+    ).toEqual([
+      { token: solanaUsdc, matchedAddress: mint, matchedNetworkId: 'sol--101' },
+    ]);
     expect(
       searchAssetSelect({
         groups: solanaGroups,
@@ -283,6 +297,53 @@ describe('picks with a network (11-05)', () => {
     rate: 5.19,
     balance: '14',
     fiatValue: 14,
+  });
+
+  it('shows the exact contract balance, rate and explorer target without inheriting a namesake on the same chain', () => {
+    const original = {
+      ...usdc,
+      rate: 99,
+      balance: '999',
+      fiatValue: 999,
+      addresses: [
+        { networkId: BASE.id, address: '0xaaa', rate: 4 },
+        { networkId: BASE.id, address: '0xbbb', rate: 8 },
+      ],
+    };
+    expect(
+      scopeAssetSelectContract(original, BASE.id, '0xAAA', {
+        balance: '2',
+        fiatValue: 2,
+      }),
+    ).toMatchObject({
+      rate: 4,
+      balance: '2',
+      fiatValue: 2,
+      addresses: [{ networkId: BASE.id, address: '0xaaa', rate: 4 }],
+    });
+    expect(
+      scopeAssetSelectContract(original, BASE.id, '0xbbb').balance,
+    ).toBeUndefined();
+  });
+
+  it('checks only the selected contract, even for a same-network namesake', () => {
+    const grouped = {
+      kind: 'token',
+      symbol: 'USDC',
+      networkId: BASE.id,
+    } as const;
+    const exact = { ...grouped, contractAddress: '0xaBc' };
+    expect(isSameAssetPick(exact, { ...exact, contractAddress: '0xAbC' })).toBe(
+      true,
+    );
+    expect(isSameAssetPick(exact, { ...exact, contractAddress: '0xdef' })).toBe(
+      false,
+    );
+    expect(isSameAssetPick(exact, { ...exact, networkId: ARBITRUM.id })).toBe(
+      false,
+    );
+    expect(isSameAssetPick(exact, grouped)).toBe(false);
+    expect(isSameAssetPick(grouped, exact)).toBe(false);
   });
 
   it('tells one network from every network', () => {
@@ -677,5 +738,48 @@ describe('where a pick can go (11-11)', () => {
         purpose: 'earn',
       }),
     ).toEqual({ all: { rate: undefined, fiatValue: undefined }, networks: [] });
+  });
+});
+
+describe('recovering a search over an incomplete market catalog', () => {
+  const incompleteCatalogNetworks = ['sol--101'];
+  it('sends an affected search back to retry the failed market on the owning form', () => {
+    expect(
+      getAssetSearchRecovery({ incompleteCatalogNetworks, searching: true }),
+    ).toBe('catalog');
+    expect(
+      getAssetSearchRecovery({
+        incompleteCatalogNetworks,
+        networkId: 'sol--101',
+        searching: true,
+      }),
+    ).toBe('catalog');
+    expect(
+      getAssetSearchRecovery({
+        incompleteCatalogNetworks: 'all',
+        networkId: 'evm--1',
+        searching: true,
+      }),
+    ).toBe('catalog');
+  });
+  it('retains complete network searches and an independent contract retry', () => {
+    const scope = {
+      incompleteCatalogNetworks,
+      networkId: 'evm--1',
+      searching: true,
+    };
+    expect(getAssetSearchRecovery(scope)).toBeUndefined();
+    expect(
+      getAssetSearchRecovery({ ...scope, contractLookupFailed: true }),
+    ).toBe('contract');
+    expect(
+      getAssetSearchRecovery({ incompleteCatalogNetworks, searching: false }),
+    ).toBeUndefined();
+    expect(
+      getAssetSearchRecovery({
+        incompleteCatalogNetworks: [],
+        searching: true,
+      }),
+    ).toBeUndefined();
   });
 });

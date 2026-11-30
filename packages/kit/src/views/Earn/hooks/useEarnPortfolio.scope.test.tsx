@@ -2,6 +2,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IEarnAccountTokenResponse,
   IEarnInvestmentItemV2,
@@ -17,16 +18,26 @@ const mockStaking = {
   getEarnAvailableAccountsParams: jest.fn(),
   fetchInvestmentBatchDetail: jest.fn(),
   fetchInvestmentDetailV2: jest.fn(),
+  fetchAirdropInvestmentDetail: jest.fn(),
 };
 const mockSetCache = jest.fn();
 let mockEarnAccounts: Record<string, IEarnAccountTokenResponse> = {};
 let mockCache: Record<
   string,
-  { accountScope: string; investments: IEarnPortfolioInvestment[] }
+  {
+    accountScope: string;
+    investments: IEarnPortfolioInvestment[];
+    principalRead?: 'complete' | 'failed' | 'airdropIncomplete';
+  }
 > = {};
 const mockActions = {
   current: { getEarnAccount: jest.fn(), updateEarnAccounts: jest.fn() },
 };
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isDesktop: true },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const { useDeferredPromise } = jest.requireActual<
@@ -159,6 +170,52 @@ describe('desktop Earn portfolio account ownership', () => {
       }),
     );
   });
+
+  it.each(['catalog', 'single', 'batch', 'batch item'] as const)(
+    'requires a successful full principal read after a cold %s failure',
+    async (failure) => {
+      const asset = {
+        type: 'normal',
+        networkId: 'evm--1',
+        provider: 'pendle',
+        symbol: 'ETH',
+        vault: 'vault',
+        enableBatch: failure !== 'single',
+      };
+      mockStaking.getAvailableAssetsV2.mockResolvedValue([asset]);
+      if (failure === 'catalog')
+        mockStaking.getAvailableAssetsV2.mockRejectedValueOnce(
+          new Error('catalog'),
+        );
+      if (failure === 'single')
+        mockStaking.fetchInvestmentDetailV2
+          .mockRejectedValueOnce(new Error('single'))
+          .mockResolvedValue(investment('10'));
+      if (failure === 'batch')
+        mockStaking.fetchInvestmentBatchDetail.mockRejectedValueOnce(
+          new Error('batch'),
+        );
+      if (failure === 'batch item')
+        mockStaking.fetchInvestmentBatchDetail.mockResolvedValueOnce({
+          items: [],
+          errors: [{ symbol: 'ETH', vault: 'vault' }],
+        });
+      const view = renderHook(() => useEarnPortfolio());
+      await waitFor(() =>
+        expect(view.result.current.principalRead).toBe('failed'),
+      );
+      expect(view.result.current.isSettled).toBe(true);
+      expect(mockCache.a?.principalRead).not.toBe('complete');
+      await act(async () =>
+        view.result.current.refresh({ provider: 'pendle' }),
+      );
+      expect(view.result.current.principalRead).toBe('failed');
+      await act(async () => view.result.current.refresh());
+      expect(view.result.current.principalRead).toBe('complete');
+      expect(mockCache.a?.principalRead).toBe('complete');
+      view.unmount();
+    },
+  );
 
   it('starts one automatic request when Earn becomes active', async () => {
     let resolveAssets = () => {};
@@ -756,6 +813,239 @@ describe('desktop Earn portfolio account ownership', () => {
       await old;
     });
     expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    view.unmount();
+  });
+
+  it('keeps a positive normal staking principal when its fiat is unavailable, without counting a positive reward as principal', async () => {
+    const position = investment('0');
+    const row = {
+      kind: 'active' as const,
+      amount: '9',
+      title: { text: '' },
+      description: { text: '' },
+    };
+    position.assets[0].assetsStatus = [row];
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [position],
+      errors: [],
+    });
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    expect(
+      view.result.current.investments[0]?.assets[0].assetsStatus[0].amount,
+    ).toBe('9');
+    position.assets[0].assetsStatus = [{ ...row, kind: 'pendingReward' }];
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.investments).toHaveLength(0);
+    view.unmount();
+  });
+
+  it('keeps an unpriced vault visible in the valuation scope of a priced sibling', async () => {
+    const catalog = {
+      type: 'normal',
+      networkId: 'evm--1',
+      provider: 'pendle',
+      symbol: 'ETH',
+      enableBatch: true,
+    };
+    const priced = investment('100');
+    const unpriced = investment('0');
+    unpriced.protocol.vault = 'another-vault';
+    unpriced.assets[0].assetsStatus = [
+      {
+        kind: 'active',
+        amount: '2',
+        title: { text: '' },
+        description: { text: '' },
+      },
+    ];
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([
+      { ...catalog, vault: priced.protocol.vault },
+      { ...catalog, vault: unpriced.protocol.vault },
+    ]);
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [priced, unpriced],
+      errors: [],
+    });
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    expect(view.result.current.investments).toHaveLength(1);
+    expect(view.result.current.investments[0].assets).toHaveLength(2);
+    expect(view.result.current.hasUnpricedPrincipal).toBe(true);
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [priced, { ...unpriced, totalFiatValue: '10' }],
+      errors: [],
+    });
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.hasUnpricedPrincipal).toBe(false);
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('110');
+    view.unmount();
+  });
+
+  it('retains same-owner principal when an airdrop read fails and only verifies empty after that read succeeds', async () => {
+    const airdrop = {
+      type: 'airdrop',
+      networkId: 'evm--1',
+      provider: 'pendle',
+      symbol: 'USDe',
+    };
+    const ordinary = {
+      type: 'normal',
+      networkId: 'evm--1',
+      provider: 'pendle',
+      symbol: 'ETH',
+      vault: 'vault',
+      enableBatch: true,
+    };
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([ordinary, airdrop]);
+    mockStaking.fetchAirdropInvestmentDetail.mockRejectedValue(
+      new Error('70018'),
+    );
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('airdropIncomplete'),
+    );
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    expect(view.result.current.investments).toHaveLength(1);
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([airdrop]);
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.investments).toHaveLength(0);
+    expect(view.result.current.principalRead).toBe('airdropIncomplete');
+    mockStaking.fetchAirdropInvestmentDetail.mockResolvedValue({
+      totalFiatValue: '0',
+      protocol: {
+        providerDetail: { code: 'pendle', name: 'Pendle', logoURI: '' },
+      },
+      network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+      assets: [],
+    });
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.principalRead).toBe('complete');
+    view.unmount();
+  });
+
+  it('retains exactly the failing airdrop source read-only until its next successful response', async () => {
+    const symbols = ['USDe', 'KAT'];
+    mockStaking.getAvailableAssetsV2.mockResolvedValue(
+      symbols.map((symbol) => ({
+        type: 'airdrop',
+        networkId: 'evm--1',
+        provider: 'pendle',
+        symbol,
+      })),
+    );
+    let failed = false;
+    let delayNext = false;
+    let release: (() => void) | undefined;
+    mockStaking.fetchAirdropInvestmentDetail.mockImplementation(
+      async ({ symbol }: { symbol: string }) => {
+        if (failed && symbol === 'USDe') throw new OneKeyLocalError('70018');
+        if (delayNext && symbol === 'USDe') {
+          delayNext = false;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return {
+          totalFiatValue: '5',
+          protocol: {
+            providerDetail: { code: 'pendle', name: 'Pendle', logoURI: '' },
+          },
+          network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+          assets: [
+            {
+              token: { info: { symbol, logoURI: '' } },
+              airdropAssets: [
+                {
+                  kind: 'reward',
+                  amount: '5',
+                  fiatValue: '5',
+                  title: { text: '5' },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    );
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    const source = (symbol: string) =>
+      view.result.current.investments
+        .flatMap((item) => item.airdropAssets)
+        .find((asset) => asset.token.info.symbol === symbol);
+    delayNext = true;
+    const earlier = view.result.current.refresh();
+    await waitFor(() => expect(release).toBeDefined());
+    failed = true;
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.principalRead).toBe('airdropIncomplete');
+    expect(source('USDe')?.readOnly).toBe(true);
+    expect(source('KAT')).toBeDefined();
+    expect(source('KAT')?.readOnly).toBeUndefined();
+    await act(async () => {
+      release?.();
+      await earlier;
+    });
+    expect(source('USDe')?.readOnly).toBe(true);
+    expect(view.result.current.principalRead).toBe('airdropIncomplete');
+    failed = false;
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(source('USDe')).toBeDefined();
+    expect(source('USDe')?.readOnly).toBeUndefined();
+    view.unmount();
+  });
+
+  it('keeps a verified empty owner settled on remount until its full refresh succeeds or fails', async () => {
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([]);
+    const first = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(first.result.current.principalRead).toBe('complete'),
+    );
+    first.unmount();
+    let rejectRefresh = (_error: Error) => {};
+    mockStaking.getAvailableAssetsV2.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectRefresh = reject;
+      }),
+    );
+    const view = renderHook(() => useEarnPortfolio());
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(view.result.current.isSettled).toBe(true);
+    await waitFor(() =>
+      expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      rejectRefresh(new Error('catalog unavailable'));
+    });
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('failed'),
+    );
+    expect(mockCache.a.principalRead).toBe('failed');
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(mockCache.a.principalRead).toBe('complete');
     view.unmount();
   });
 

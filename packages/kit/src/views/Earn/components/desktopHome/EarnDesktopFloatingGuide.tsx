@@ -154,11 +154,16 @@ function GasHint() {
             '0 4px 6px -4px rgba(0, 0, 0, 0.10), 0 10px 15px -3px rgba(0, 0, 0, 0.10)',
         },
       }}
-      renderContent={<SizableText size="$bodyMd">{body}</SizableText>}
+      renderContent={
+        <YStack gap="$1">
+          <SizableText size="$bodyMdMedium">{copy.guideGasTitle}</SizableText>
+          <SizableText size="$bodyMd">{body}</SizableText>
+        </YStack>
+      }
       renderTrigger={
         <XStack
           tabIndex={0}
-          aria-label={`${label}. ${body}`}
+          aria-label={`${copy.guideGasTitle}. ${label}. ${body}`}
           alignSelf="flex-start"
           onPointerEnter={(event) => {
             if (event.nativeEvent.pointerType !== 'touch') {
@@ -323,7 +328,13 @@ export function EarnDesktopFloatingGuide({
   const title = intl.formatMessage({
     id: ETranslations.wallet_defi_portfolio_empty_cta,
   });
-  const steps = [copy.guideSteps[0], copy.guideSteps[2], copy.guideSteps[3]];
+  const steps = [
+    copy.guideGasTitle,
+    copy.guideSteps[2],
+    intl.formatMessage({
+      id: ETranslations.earn_guide_view_your_portfolio__title,
+    }),
+  ];
   const animationProps = reduceMotion
     ? undefined
     : {

@@ -142,7 +142,9 @@ it('uses the desktop empty design without changing loading, error or other platf
     expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
     view.rerender(<DeFiAssetsDesktopTab {...props} isLoading={false} />);
     expect(screen.getByTestId('earn-desktop-portfolio-empty')).toBeTruthy();
-    expect(screen.getByText('market.no_positions')).toBeTruthy();
+    expect(
+      screen.getByText('earn_portfolio_no_positions_yet__title'),
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'global.clear' })).toBeNull();
     expect(
       screen

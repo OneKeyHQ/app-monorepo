@@ -42,6 +42,7 @@ function desktopKeyboardProps(onPress: () => void) {
     },
     onKeyDown: (event: {
       key: string;
+      repeat?: boolean;
       target?: unknown;
       currentTarget?: unknown;
       preventDefault: () => void;
@@ -49,7 +50,7 @@ function desktopKeyboardProps(onPress: () => void) {
       if (event.target !== event.currentTarget) return;
       if (event.key === ' ' || event.key === 'Enter') {
         event.preventDefault();
-        onPress();
+        if (!event.repeat) onPress();
       }
     },
   } as const;

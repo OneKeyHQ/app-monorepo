@@ -33,6 +33,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnTestIDs } from '../../testIDs';
 
@@ -172,6 +173,7 @@ function RewardsRow({
 
 function BasicEarnDesktopHero({
   totalFiatValue,
+  hasUnpricedPosition,
   earnings24h,
   borrowInterest24h,
   shares,
@@ -190,6 +192,7 @@ function BasicEarnDesktopHero({
   useDesktopHomeHint,
 }: {
   totalFiatValue: string;
+  hasUnpricedPosition?: boolean;
   earnings24h: string;
   borrowInterest24h: number;
   shares: IEarnDesktopShares;
@@ -232,7 +235,7 @@ function BasicEarnDesktopHero({
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
   // Net worth grows by the earnings less what the loans accrue
   const change24h = earnings - borrowInterest24h;
-  const isTicking = isActive && !isHidden && !isLoading;
+  const isTicking = isActive && !isHidden && !isLoading && !hasUnpricedPosition;
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const isReadyToEarn = !isLoading && !hasPositions && Boolean(readyToEarn);
   const toShownCurrency = (usd: number) =>
@@ -312,7 +315,7 @@ function BasicEarnDesktopHero({
   let earningsRow: ReactNode = null;
   if (isLoading) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
-  } else if (hasPositions) {
+  } else if (hasPositions && !hasUnpricedPosition) {
     earningsRow = (
       <EarnEarnings24hLine
         earnings24h={earnings24h}
@@ -380,8 +383,23 @@ function BasicEarnDesktopHero({
     );
   }
 
+  const renderNetWorth = (size: ITotalFontSize) =>
+    hasUnpricedPosition ? (
+      <SizableText fontSize={size} fontWeight="600">
+        {isHidden ? '****' : '—'}
+      </SizableText>
+    ) : (
+      <TickingTotalValue
+        total={total}
+        change24h={change24h}
+        isRunning={isTicking}
+        currency={currency}
+        fontSize={size}
+        isHidden={isHidden}
+      />
+    );
   let split: ReactNode = null;
-  if (hidesSplit) {
+  if (hidesSplit || hasUnpricedPosition) {
     split = null;
   } else if (isLoading) {
     split = <ProtocolSplitSkeleton />;
@@ -436,14 +454,7 @@ function BasicEarnDesktopHero({
               isHidden={isHidden}
             />
           ) : (
-            <TickingTotalValue
-              total={total}
-              change24h={change24h}
-              isRunning={isTicking}
-              currency={currency}
-              fontSize={TOTAL_FONT_SIZE}
-              isHidden={isHidden}
-            />
+            renderNetWorth(TOTAL_FONT_SIZE)
           )}
         </XStack>
       )}
@@ -534,14 +545,7 @@ function BasicEarnDesktopHero({
                   minWidth={0}
                   flexShrink={1}
                 >
-                  <TickingTotalValue
-                    total={total}
-                    change24h={change24h}
-                    isRunning={isTicking}
-                    currency={currency}
-                    fontSize={fontSize}
-                    isHidden={isHidden}
-                  />
+                  {renderNetWorth(fontSize)}
                 </YStack>
                 <Icon
                   name="ChevronRightSmallOutline"
@@ -576,7 +580,7 @@ function BasicEarnDesktopHero({
         onHasRow={handleHasRewards}
         onEase={handleRewardsEase}
       >
-        {isReadyToEarn ? null : rewards}
+        {isReadyToEarn && !platformEnv.isDesktop ? null : rewards}
       </RewardsRow>
       {split}
     </YStack>

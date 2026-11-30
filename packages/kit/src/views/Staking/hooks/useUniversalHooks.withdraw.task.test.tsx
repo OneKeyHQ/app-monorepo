@@ -645,6 +645,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
             provider,
             taskAccountAddress: owner,
             useEthenaCooldown: ethena,
+            utm: { utmSource: 'campaign' },
             workflowHandoff,
           });
         },
@@ -658,6 +659,14 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
         'prepareBusiness',
         ...plan.steps.map(({ id }) => id),
       ]);
+      if (provider === 'stakefish' || ethena) {
+        expect(mockBuildUnstake.mock.calls.length).toBeGreaterThan(0);
+        for (const [request] of mockBuildUnstake.mock.calls) {
+          expect(request).toEqual(
+            expect.objectContaining({ utmSource: 'campaign' }),
+          );
+        }
+      }
       expect(mockNavigate).toHaveBeenCalledTimes(ethena ? 2 : 1);
       expect(mockSignMessage).toHaveBeenCalledTimes(lido ? 1 : 0);
     },

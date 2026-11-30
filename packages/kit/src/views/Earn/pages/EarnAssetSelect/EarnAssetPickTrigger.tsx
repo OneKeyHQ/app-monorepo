@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { Icon, SizableText, Spinner, XStack } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -50,6 +50,7 @@ export function EarnAssetPickTrigger({
   lead,
   testID = 'earn-asset-pick-trigger',
   onPress,
+  loading,
   onPickNetwork,
 }: {
   // The wide Earn window's header, fields without boxes: 'header' is the
@@ -76,6 +77,7 @@ export function EarnAssetPickTrigger({
   lead?: string;
   testID?: string;
   onPress: () => void;
+  loading?: boolean;
   // 'headerNetwork': the pick moved to another network (none, every one)
   onPickNetwork?: (networkId?: string) => void;
 }) {
@@ -157,6 +159,7 @@ export function EarnAssetPickTrigger({
             )
           }
           value={label}
+          loading={loading}
           onPress={onPress}
         />
       </EarnHeaderPickRow>
@@ -242,13 +245,17 @@ export function EarnAssetPickTrigger({
             </SizableText>
           ) : null}
         </SizableText>
-        <Icon
-          name="ChevronDownSmallOutline"
-          size="$5"
-          color="$iconSubdued"
-          flexShrink={0}
-          ml="$-1"
-        />
+        {loading ? (
+          <Spinner size="small" />
+        ) : (
+          <Icon
+            name="ChevronDownSmallOutline"
+            size="$5"
+            color="$iconSubdued"
+            flexShrink={0}
+            ml="$-1"
+          />
+        )}
       </XStack>
     );
   }
@@ -285,12 +292,16 @@ export function EarnAssetPickTrigger({
       <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
         {label}
       </SizableText>
-      <Icon
-        name="ChevronDownSmallOutline"
-        size="$5"
-        color="$iconSubdued"
-        flexShrink={0}
-      />
+      {loading ? (
+        <Spinner size="small" />
+      ) : (
+        <Icon
+          name="ChevronDownSmallOutline"
+          size="$5"
+          color="$iconSubdued"
+          flexShrink={0}
+        />
+      )}
     </XStack>
   );
 }

@@ -81,6 +81,8 @@ export const { atom: earnAssetRequestsAtom, use: useEarnAssetRequestsAtom } =
 export const { atom: earnLoadingStatesAtom, use: useEarnLoadingStatesAtom } =
   contextAtom<Record<string, boolean>>({});
 
+export type IEarnPrincipalRead = 'complete' | 'failed' | 'airdropIncomplete';
+
 export const {
   atom: earnPortfolioInvestmentsAtom,
   use: useEarnPortfolioInvestmentsAtom,
@@ -90,6 +92,7 @@ export const {
     {
       accountScope: string;
       investments: IEarnPortfolioInvestment[];
+      principalRead?: IEarnPrincipalRead;
     }
   >
 >({});

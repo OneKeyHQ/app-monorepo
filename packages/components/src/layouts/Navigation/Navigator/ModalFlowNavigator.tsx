@@ -52,9 +52,10 @@ export interface IModalFlowNavigatorConfig<
   disableEnterExitAnimation?: boolean;
   /**
    * Web-only, wide windows: opened over another modal, this one opens as
-   * over a page, and the one under it stays as it is. Ignored on native.
+   * over a page, and the one under it stays in place. A separate backdrop dims the parent
+   * and everything behind it. A shared backdrop leaves the parent at full brightness.
    */
-  disableStackAnimation?: boolean;
+  stackBackdrop?: 'shared' | 'separate';
 }
 
 interface IModalFlowNavigatorProps<
@@ -176,7 +177,7 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
             modalContentMaxWidth,
             disableEnterScaleAnimation,
             disableEnterExitAnimation,
-            disableStackAnimation,
+            stackBackdrop,
           }) => {
             const staticOptions: IModalNavigationOptions = {
               ...(typeof options === 'function' ? {} : options),
@@ -186,7 +187,7 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
               modalContentMaxWidth,
               disableEnterScaleAnimation,
               disableEnterExitAnimation,
-              disableStackAnimation,
+              stackBackdrop,
               title: translationId
                 ? intl.formatMessage({
                     id: translationId as ETranslations,

@@ -796,7 +796,7 @@ describe('borrowActionServiceUtils', () => {
         amount: '4.00',
         withdrawAll: true,
       }),
-    ).resolves.toEqual(fee);
+    ).resolves.toEqual({ ...fee, feePayerAddress: accountAddress });
     expect(get).toHaveBeenCalledWith('/earn/v1/borrow/estimate-fee', {
       params: {
         networkId: 'evm--1',

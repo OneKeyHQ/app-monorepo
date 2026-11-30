@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -6,8 +6,14 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
+import type {
+  IEarnAssetContractBalance,
+  IEarnAssetContractResolver,
+} from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -22,15 +28,23 @@ import {
 import {
   getEarnAssetType,
   listAssetSelectNetworks,
+  matchesAssetPickContract,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 
-import { listEarnNetworkIds, listPayTokens } from './earnRouter.utils';
+import {
+  getEarnContractBalance,
+  listEarnNetworkIds,
+  listPayTokens,
+} from './earnRouter.utils';
+import { readEarnAssetProtocols } from './readEarnAssetProtocols';
+import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 
 import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopLendingOffer,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 import type {
+  IEarnAssetPick,
   IEarnAssetSelectNetwork,
   IEarnAssetSelectToken,
   IEarnAssetSelectTokenNetwork,
@@ -40,6 +54,12 @@ const NO_PROTOCOLS: IStakeProtocolListItem[] = [];
 const NO_ASSETS: IEarnAvailableAsset[] = [];
 
 export type IEarnNetworkAssets = {
+  resolveContract?: IEarnAssetContractResolver;
+  getContractBalance?: IEarnAssetContractBalance;
+  catalogSettled?: boolean;
+  hasCatalogError?: boolean;
+  incompleteCatalogNetworks?: string[] | 'all';
+  retryCatalog?: () => Promise<void>;
   // Every token Earn pays on, as the selector lists them: once each, with
   // its figures on each network it is offered on
   tokens: IEarnAssetSelectToken[];
@@ -67,6 +87,23 @@ export const getOfferNetworkId = (offer: IEarnDesktopHoldOffer) =>
     ? offer.offer.market.networkId
     : offer.item.network.networkId;
 
+export function matchesOfferAssetPick(
+  offer: IEarnDesktopHoldOffer,
+  pick?: IEarnAssetPick,
+) {
+  const networkId = getOfferNetworkId(offer);
+  if (pick?.networkId && pick.networkId !== networkId) return false;
+  if (pick?.kind !== 'token' || !pick.contractAddress) return true;
+  if (pick.networkId !== networkId) return false;
+  if (offer.kind === 'lending') {
+    return matchesAssetPickContract(pick, networkId, offer.offer.tokenAddress);
+  }
+  return (
+    offer.item.symbol?.toLowerCase() === pick.symbol.toLowerCase() &&
+    Boolean(pick.protocolOfferKeys?.includes(offer.key))
+  );
+}
+
 /** The network an offer takes deposits on, named, from the offer itself */
 export const getOfferNetwork = (
   offer: IEarnDesktopHoldOffer,
@@ -88,8 +125,6 @@ type IHeldOnNetwork = {
   fiatValueUsd: BigNumber;
   name: string;
   logoURI: string;
-  address: string;
-  isNative: boolean;
 };
 
 /**
@@ -137,34 +172,34 @@ export function useEarnNetworkAssets({
         .join(','),
     [assets, networkId],
   );
-  const { result: protocols = NO_PROTOCOLS } = usePromiseResult(async () => {
-    if (!enabled) {
-      return NO_PROTOCOLS;
-    }
-    const all = await backgroundApiProxy.serviceStaking
-      .getAllProtocolList()
-      .catch(() => NO_PROTOCOLS);
-    if (all.length) {
-      return all;
-    }
-    const symbols = assetSymbolsKey ? assetSymbolsKey.split(',') : [];
-    const lists = await Promise.all(
-      symbols.map((symbol) =>
-        backgroundApiProxy.serviceStaking
-          .getProtocolList({ symbol, accountId, networkId: accountNetworkId })
-          .then((items) => items.map((item) => ({ ...item, symbol })))
-          .catch(() => NO_PROTOCOLS),
-      ),
-    );
-    return lists.flat();
-  }, [accountId, accountNetworkId, assetSymbolsKey, enabled]);
-
+  const catalogScope = JSON.stringify([
+    accountId,
+    accountNetworkId,
+    assetSymbolsKey,
+  ]);
+  const { result: catalog, run: retryProtocols } =
+    usePromiseResult(async () => {
+      if (!enabled) return undefined;
+      const data = await readEarnAssetProtocols(
+        assetSymbolsKey ? assetSymbolsKey.split(',') : [],
+        accountId,
+        accountNetworkId,
+      );
+      return { ...data, scope: catalogScope };
+    }, [accountId, accountNetworkId, assetSymbolsKey, catalogScope, enabled]);
+  const protocolResult = catalog?.scope === catalogScope ? catalog : undefined;
+  const protocols = protocolResult?.items ?? NO_PROTOCOLS;
   const {
     offerMarkets,
     marketList,
     isLoaded: isMarketsLoaded,
+    hasListError,
+    hasFailedReserves,
+    retryList,
+    retryFailedReserves,
   } = useEarnDesktopMarkets({
     isActive: enabled,
+    useStrictDesktop: Boolean(platformEnv.isDesktop),
   });
   const lendingOffers = useMemo(
     () => collectLendingOffers({ markets: offerMarkets }),
@@ -206,6 +241,41 @@ export function useEarnNetworkAssets({
     isActive: enabled,
     refreshNetworkIds,
   });
+  const { hasError: walletHasError, refresh: refreshWallet } = wallet;
+  const hasCatalogError = Boolean(
+    protocolResult?.hasError ||
+    hasListError ||
+    hasFailedReserves ||
+    walletHasError,
+  );
+  const incompleteCatalogNetworks = useMemo(() => {
+    if (!platformEnv.isDesktop) return undefined;
+    if (protocolResult?.hasError || hasListError) {
+      return networkId ? [networkId] : ('all' as const);
+    }
+    const missing = offerMarkets
+      .filter((entry) => !entry.reserves)
+      .map((entry) => entry.market.networkId)
+      .filter((id) => !networkId || id === networkId);
+    return missing.length ? [...new Set(missing)] : undefined;
+  }, [hasListError, networkId, offerMarkets, protocolResult?.hasError]);
+  const retryCatalog = useCallback(async () => {
+    await Promise.all([
+      protocolResult?.hasError ? retryProtocols() : undefined,
+      hasListError ? retryList() : undefined,
+      hasFailedReserves ? retryFailedReserves() : undefined,
+      walletHasError ? refreshWallet() : undefined,
+    ]);
+  }, [
+    hasFailedReserves,
+    hasListError,
+    protocolResult?.hasError,
+    retryFailedReserves,
+    retryList,
+    retryProtocols,
+    walletHasError,
+    refreshWallet,
+  ]);
   // What the wallet holds, by lowercased symbol, then network
   const held = useMemo(() => {
     const bySymbol = new Map<string, Map<string, IHeldOnNetwork>>();
@@ -225,8 +295,6 @@ export function useEarnNetworkAssets({
           ),
           name: kept?.name || item.token.name,
           logoURI: kept?.logoURI || item.token.logoURI || '',
-          address: kept?.address || item.token.address,
-          isNative: kept?.isNative ?? Boolean(item.token.isNative),
         });
         bySymbol.set(key, byNetwork);
       });
@@ -309,14 +377,23 @@ export function useEarnNetworkAssets({
             ? heldHere.fiatValueUsd.toNumber()
             : undefined,
         });
-        const address =
-          (heldHere && !heldHere.isNative ? heldHere.address : undefined) ||
-          lending.find(
-            (offer) => offer.market.networkId === id && offer.tokenAddress,
-          )?.tokenAddress;
-        if (address) {
-          addresses.push({ networkId: id, address });
-        }
+        // A wallet may hold a namesake. Only a market's own token can bind
+        // an exact contract search to a deposit offer.
+        const seenAddresses = new Set<string>();
+        onNetwork.forEach((offer) => {
+          const address =
+            offer.kind === 'lending' ? offer.offer.tokenAddress : undefined;
+          if (!address) return;
+          const keyAddress = normalizeTokenContractAddress({
+            networkId: id,
+            contractAddress: address,
+          });
+          // collectNetworkOffers is sorted by descending APR.
+          if (keyAddress && !seenAddresses.has(keyAddress)) {
+            seenAddresses.add(keyAddress);
+            addresses.push({ networkId: id, address, rate: offer.apr });
+          }
+        });
       });
       if (!offers.length) {
         return;
@@ -371,6 +448,27 @@ export function useEarnNetworkAssets({
     });
     return {
       tokens,
+      hasCatalogError,
+      incompleteCatalogNetworks,
+      catalogSettled:
+        protocols !== NO_PROTOCOLS &&
+        (isMarketsLoaded || hasListError) &&
+        (Boolean(networkId) || isWalletLoaded || wallet.hasError),
+      getContractBalance: (id: string, address: string) =>
+        getEarnContractBalance(wallet.networkGroups, id, address),
+      retryCatalog,
+      resolveContract: (
+        address: string,
+        selectedNetworkId: string | undefined,
+        signal: AbortSignal,
+      ) =>
+        resolveEarnAssetContracts({
+          address,
+          selectedNetworkId,
+          signal,
+          offersBySymbol,
+          holdings: wallet.networkGroups,
+        }),
       offersBySymbol,
       heldNetworkIdsBySymbol,
       networks,
@@ -388,6 +486,12 @@ export function useEarnNetworkAssets({
     accountNetworkIds,
     assets,
     held,
+    wallet.networkGroups,
+    incompleteCatalogNetworks,
+    hasCatalogError,
+    hasListError,
+    wallet.hasError,
+    retryCatalog,
     isMarketsLoaded,
     isWalletLoaded,
     lendingOffers,

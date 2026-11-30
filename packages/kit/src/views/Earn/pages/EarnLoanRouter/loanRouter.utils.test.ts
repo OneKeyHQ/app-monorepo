@@ -9,6 +9,7 @@ import {
   buildLoanRoutes,
   buildLoanRoutesForPicks,
   buildLoanSelectTokens,
+  changeLoanPickNetwork,
   getLoanBorrowOptions,
   getLoanCardMetrics,
   getLoanDoneLine,
@@ -22,6 +23,7 @@ import {
   getLoanSteps,
   hasLoanSupplySettled,
   isLoanPlanStopped,
+  isSameReserve,
   listLoanSelectNetworks,
   loanFundingGroup,
   parseLoanFigure,
@@ -390,6 +392,63 @@ const WBTC: IEarnAssetPick = { kind: 'token', symbol: 'WBTC' };
 const USDC: IEarnAssetPick = { kind: 'token', symbol: 'USDC' };
 
 describe('the network both picks are on', () => {
+  it('retains the exact deposit and borrow contract and never silently substitutes their same-chain namesakes', () => {
+    const exactSupply = {
+      ...WBTC,
+      networkId: 'evm--1',
+      contractAddress: '0xaaaa',
+    } as const;
+    const exactBorrow = {
+      ...USDC,
+      networkId: 'evm--1',
+      contractAddress: '0xbbbb',
+    } as const;
+    const source = (
+      name: string,
+      collateralAddress: string,
+      borrowAddress: string,
+    ) =>
+      market(
+        name,
+        name,
+        [{ ...supplyAsset('WBTC'), token: token('WBTC', collateralAddress) }],
+        [{ ...borrowAsset('USDC'), token: token('USDC', borrowAddress) }],
+      );
+    const good = source('good', '0xAAAA', '0xBBBB');
+    const wrongCollateral = source('wrong collateral', '0xdifferent', '0xbbbb');
+    const wrongBorrow = source('wrong borrow', '0xaaaa', '0xdifferent');
+    expect(scopeLoanPick(exactSupply)).toEqual(exactSupply);
+    expect(scopeLoanPick(exactBorrow, 'evm--1')).toEqual(exactBorrow);
+    expect(changeLoanPickNetwork(exactBorrow, BASE_ID)).toEqual({
+      ...USDC,
+      networkId: BASE_ID,
+    });
+    const routes = buildLoanRoutesForPicks({
+      markets: [good, wrongCollateral, wrongBorrow],
+      collateral: exactSupply,
+      borrow: exactBorrow,
+      stableSymbols: STABLES,
+    });
+    expect(routes.map((route) => route.market.name)).toEqual(['good']);
+    const choose = (markets: IEarnDesktopMarketReserves[]) =>
+      pickLoanBorrowPick({
+        markets,
+        collateral: exactSupply,
+        current: exactBorrow,
+        stableSymbols: STABLES,
+      });
+    expect(choose([good, wrongBorrow])).toEqual(exactBorrow);
+    expect(choose([wrongBorrow])).toBeUndefined();
+    expect(choose([wrongCollateral])).toBeUndefined();
+  });
+
+  it('compares reserve addresses according to the market network', () => {
+    const a = { reserveAddress: 'AbC', symbol: 'USDC' };
+    const b = { ...a, reserveAddress: 'abc' };
+    expect(isSameReserve(a, b, 'sol--101')).toBe(false);
+    expect(isSameReserve(a, b, 'evm--1')).toBe(true);
+  });
+
   it('puts a pick on one network, or back on every network', () => {
     expect(scopeLoanPick(WBTC, BASE_ID)).toEqual({
       kind: 'token',

@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
@@ -135,6 +136,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   // stale. A partial refresh rides alongside whatever is in flight, so a
   // claim's refresh of one provider never cancels a full load.
   const requestIdRef = useRef(0);
+  const hasCompleteRead = useRef(false);
   // Reads of one scope land in the order they were sent: a read takes the
   // next number as it goes out, and a scope records the number of the read
   // it shows. A read sent earlier than the one shown is dropped, so a full
@@ -236,7 +238,11 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
       }
       // Only an empty page shows the spinner; cached rows stay on screen
       // while the scopes behind them refresh.
-      if (fullRead && resultsRef.current.size === 0) {
+      if (
+        fullRead &&
+        resultsRef.current.size === 0 &&
+        !hasCompleteRead.current
+      ) {
         setIsLoadingState(true);
       }
       try {
@@ -256,6 +262,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           [assets, accounts] = await Promise.all([
             backgroundApiProxy.serviceStaking.getAvailableAssetsV2(),
             backgroundApiProxy.serviceStaking.getEarnAvailableAccountsParams({
+              ...(platformEnv.isDesktop && { requireComplete: true }),
               accountId,
               networkId: getNetworkIdsMap().onekeyall,
               indexedAccountId,
@@ -403,7 +410,11 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 resultsRef.current.set(
                   request.key,
                   previous
-                    ? keepFailedVaultPositions({ previous, response })
+                    ? keepFailedVaultPositions({
+                        previous,
+                        response,
+                        keepVaultSnapshot: Boolean(platformEnv.isDesktop),
+                      })
                     : response,
                 );
                 publish();
@@ -426,6 +437,9 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
             }),
           ),
         );
+        if (fullRead && !isStale() && !hasFailures(failuresRef.current)) {
+          hasCompleteRead.current = true;
+        }
       } finally {
         if (fullRead && !isStale()) {
           setIsLoadingState(false);
@@ -457,6 +471,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     shownSeqRef.current = new Map();
     scopeDiscoverySeqRef.current = new Map();
     membershipRef.current = { seq: 0, since: new Map() };
+    hasCompleteRead.current = false;
     setResultsState({ accountKey, results: seed });
     setIsLoadingState(Object.keys(seed).length === 0);
   }, [accountKey, isActive, publishFailures]);

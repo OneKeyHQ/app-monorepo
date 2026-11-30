@@ -1198,7 +1198,28 @@ export function useLoanRouterRun({
       const isCurrent = scope.capture();
       let securedPlan: ILoanExecutionPlan;
       try {
-        securedPlan = { ...plan, isCurrent, isSendCurrent };
+        const canonicalAmount = (value: string, decimals: number) => {
+          if (!value) return value;
+          if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value))
+            throw new OneKeyLocalError('Invalid loan amount');
+          const parsed = new BigNumber(value);
+          if (!parsed.isFinite() || (parsed.decimalPlaces() ?? 0) > decimals)
+            throw new OneKeyLocalError('Invalid loan amount');
+          return parsed.toFixed();
+        };
+        securedPlan = {
+          ...plan,
+          collateralAmount: canonicalAmount(
+            plan.collateralAmount,
+            (plan.supplyToken ?? plan.route.collateral).decimals,
+          ),
+          borrowAmount: canonicalAmount(
+            plan.borrowAmount,
+            plan.route.borrow.decimals,
+          ),
+          isCurrent,
+          isSendCurrent,
+        };
         assertLoanSendCurrent(securedPlan);
         if (
           securedPlan.supplyToken &&

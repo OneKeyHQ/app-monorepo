@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 /* eslint-disable import/first */
 
-import { StrictMode } from 'react';
+import { type ReactNode, StrictMode } from 'react';
 
 import EarnLoanRouter from '.';
 
@@ -31,6 +31,7 @@ const mockOwnerVerify = jest.fn<Promise<boolean>, [() => boolean]>(
   async (current) => current(),
 );
 let mockPageFocused = true;
+let mockHeaderTitle: (() => ReactNode) | undefined;
 const mockPushModal = jest.fn<
   void,
   [
@@ -181,7 +182,10 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
   }) => React.createElement('div', { 'data-testid': testID }, children);
   const Page = Object.assign(View, {
-    Header: () => null,
+    Header: ({ headerTitle }: { headerTitle?: () => ReactNode }) => {
+      mockHeaderTitle = headerTitle;
+      return null;
+    },
     Body: View,
     Footer: View,
     FooterActions: () => null,
@@ -285,6 +289,26 @@ jest.mock(
 jest.mock('../../EarnProviderMirror', () => ({
   EarnProviderMirror: ({ children }: { children: React.ReactNode }) => children,
 }));
+jest.mock(
+  '../../../Borrow/components/ManagePosition/modules/EarnAddFunds',
+  () => ({
+    EarnAddFunds: ({
+      accountId,
+      networkId,
+      token,
+      shortfall,
+    }: {
+      accountId: string;
+      networkId: string;
+      token: { symbol: string };
+      shortfall: string;
+    }) => (
+      <button type="button" data-testid="loan-add-funds">
+        {[accountId, networkId, token.symbol, shortfall].join('|')}
+      </button>
+    ),
+  }),
+);
 jest.mock('../../../Staking/components/EarnFormFooter', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -470,15 +494,39 @@ jest.mock('./LoanLegends', () => ({
   LoanLtvLegend: () => null,
 }));
 jest.mock('./LoanLtvBar', () => ({ LoanLtvBar: () => null }));
+jest.mock('../EarnRouter/EarnOfferOptionCard', () => ({
+  OfferMark: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('./LoanRouterParts', () => ({
   LoanMarketLinks: () => null,
-  LoanPairTitle: () => null,
+  LoanPairTitle: (
+    props: import('react').ComponentProps<
+      typeof import('./LoanRouterParts').LoanPairTitle
+    >,
+  ) => {
+    const { LoanPairTitle } =
+      jest.requireActual<typeof import('./LoanRouterParts')>(
+        './LoanRouterParts',
+      );
+    return <LoanPairTitle {...props} />;
+  },
   LoanPickBar: ({
     supply,
   }: {
-    supply: { testID: string; pick: { symbol?: string }; onPress: () => void };
+    supply: {
+      testID: string;
+      pick: { symbol?: string };
+      disabled?: boolean;
+      onPress: () => void;
+    };
   }) => (
-    <button type="button" data-testid={supply.testID} onClick={supply.onPress}>
+    <button
+      type="button"
+      data-testid={supply.testID}
+      disabled={supply.disabled}
+      onClick={supply.onPress}
+    >
       {supply.pick.symbol}
     </button>
   ),
@@ -620,6 +668,26 @@ it('keeps loan amounts apart when one external account switches addresses', () =
   mockExternalOwnerToken = 'owner-a';
   view.rerender(<EarnLoanRouter />);
   expect(input.value).toBe('10');
+});
+
+it('waits for a current market response on a cold selector click and opens after failed reserves recover', async () => {
+  mockIsDesktop = true;
+  mockMarketsLoaded = false;
+  mockRun.fundedSupplyAmount = undefined;
+  const view = render(<EarnLoanRouter />);
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-pick'));
+  expect(mockPushModal).not.toHaveBeenCalled();
+  mockMarketsLoaded = true;
+  mockReservesUnavailable = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPushModal).not.toHaveBeenCalled();
+  mockReservesUnavailable = false;
+  view.rerender(<EarnLoanRouter />);
+  await waitFor(() => expect(mockPushModal).toHaveBeenCalledTimes(1));
+  expect(mockPushModal.mock.calls[0]?.[1].params).toMatchObject({
+    purpose: 'loanSupply',
+    tokens: [],
+  });
 });
 
 it('ignores an asset selector callback captured before an external owner switch', async () => {
@@ -928,6 +996,40 @@ it('keeps the active transaction owner while account facts are revalidated', () 
   );
   expect(mockStart).not.toHaveBeenCalled();
 });
+
+it.each([
+  { supplied: false, borrowAmount: '2', title: 'global.borrowUSDC' },
+  { supplied: true, borrowAmount: '0', title: 'defi.supplyETH' },
+  {
+    supplied: true,
+    borrowAmount: '2',
+    title: 'defi.supplyETHglobal.borrowUSDC',
+  },
+])(
+  'titles the completed loan by the submitted operations ($title)',
+  ({ supplied, borrowAmount, title }) => {
+    mockIsDesktop = true;
+    render(<EarnLoanRouter />);
+    const params = mockRunParams.mock.lastCall?.[0] as {
+      onDone: (done: unknown) => void;
+    };
+    act(() =>
+      params.onDone({
+        plan: {
+          route: mockRoute,
+          networkAccountId: 'account',
+          accountAddress: '0xowner',
+          collateralAmount: '10',
+          borrowAmount,
+        },
+        supplied,
+      }),
+    );
+    expect(screen.getByTestId('earn-loan-done')).toBeTruthy();
+    const view = render(<>{mockHeaderTitle?.()}</>);
+    expect(view.container.textContent).toBe(title);
+  },
+);
 
 it('hides an already completed receipt until its owner is verified again', () => {
   const view = render(<EarnLoanRouter />);
@@ -1558,4 +1660,30 @@ it('preserves the in-flight collateral amount while the borrow step is running',
   expect(mockMetrics).toHaveBeenLastCalledWith(
     expect.objectContaining({ collateralAmount: '7' }),
   );
+});
+
+it('offers collateral funding only for the current direct payer and amount', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockFacts.walletBalance = '0.1';
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '1' },
+  });
+  expect(screen.getByTestId('loan-add-funds').textContent).toBe(
+    'account|evm--1|ETH|0.9',
+  );
+  mockFactsCurrent = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryByTestId('loan-add-funds')).toBeNull();
+});
+
+it('locks the collateral selector while the loan is executing', () => {
+  mockRun.phase = 'borrowing';
+  mockRun.isRunning = true;
+  render(<EarnLoanRouter />);
+  const pick = screen.getByTestId('earn-loan-collateral-pick');
+  expect(pick.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(pick);
+  expect(mockPushModal).not.toHaveBeenCalled();
 });

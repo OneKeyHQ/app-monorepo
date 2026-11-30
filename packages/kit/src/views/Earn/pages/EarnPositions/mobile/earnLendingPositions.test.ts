@@ -136,6 +136,26 @@ describe('withLendingMarketPositions', () => {
     healthFactor: HEALTH,
   };
 
+  it('keeps supplied and borrowed quantities when their fiat prices are unavailable', () => {
+    const response = withLendingMarketPositions({
+      response: EMPTY,
+      entries: [
+        {
+          ...loan,
+          reserves: reserves({
+            supplied: [['ETH', '2', '0']],
+            borrowed: [['USDC', '4', '']],
+          }),
+        },
+      ],
+    });
+    const [unpriced] = response.positions['evm--1'];
+    expect(unpriced.assets[0].amount).toBe('2');
+    expect(unpriced.debts[0].amount).toBe('4');
+    const { protocols } = buildEarnPortfolioView({ response, translate });
+    expect(protocols[0].value.hasUnavailableValue).toBe(true);
+  });
+
   it('keeps a missing or conflicting market owner unverified', () => {
     const bound = { ...loan, accountId: 'id', accountAddress: '0xAaA' };
     expect(

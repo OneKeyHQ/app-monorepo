@@ -63,11 +63,35 @@ export const isSameAssetPickAsset = (a: IEarnAssetPick, b: IEarnAssetPick) =>
 
 /** The same token or kind on the same network, or both on every network */
 export const isSameAssetPick = (a: IEarnAssetPick, b: IEarnAssetPick) =>
-  isSameAssetPickAsset(a, b) && (a.networkId ?? '') === (b.networkId ?? '');
+  isSameAssetPickAsset(a, b) &&
+  (a.networkId ?? '') === (b.networkId ?? '') &&
+  (a.kind !== 'token' ||
+    b.kind !== 'token' ||
+    (!a.contractAddress && !b.contractAddress) ||
+    (!!a.contractAddress &&
+      matchesAssetPickContract(a, b.networkId, b.contractAddress)));
 
 /** Whether a network is in the pick: its own, or any where it has none */
 export const isNetworkInPick = (pick: IEarnAssetPick, networkId: string) =>
   !pick.networkId || pick.networkId === networkId;
+
+export function matchesAssetPickContract(
+  pick: IEarnAssetPick | undefined,
+  networkId?: string,
+  address?: string,
+) {
+  if (pick?.kind !== 'token' || !pick.contractAddress) return true;
+  return (
+    !!networkId &&
+    networkId === pick.networkId &&
+    !!address &&
+    normalizeTokenContractAddress({ networkId, contractAddress: address }) ===
+      normalizeTokenContractAddress({
+        networkId,
+        contractAddress: pick.contractAddress,
+      })
+  );
+}
 
 /**
  * The token as the pick's networks see it: its figures on that network, or
@@ -91,6 +115,35 @@ export function scopeAssetSelectToken(
     rate: network.rate,
     balance: network.balance,
     fiatValue: network.fiatValue,
+  };
+}
+
+/** Narrow all figures and the explorer/copy menu to an exact search result. */
+export function scopeAssetSelectContract(
+  token: IEarnAssetSelectToken,
+  networkId: string,
+  address: string,
+  balance?: { balance?: string; fiatValue?: number },
+): IEarnAssetSelectToken {
+  const contract = token.addresses.find((item) =>
+    matchesAssetPickContract(
+      {
+        kind: 'token',
+        symbol: token.symbol,
+        networkId,
+        contractAddress: address,
+      },
+      item.networkId,
+      item.address,
+    ),
+  );
+  return {
+    ...token,
+    networks: token.networks.filter((network) => network.id === networkId),
+    addresses: contract ? [contract] : [],
+    rate: contract?.rate,
+    balance: balance?.balance,
+    fiatValue: balance?.fiatValue,
   };
 }
 
@@ -135,17 +188,20 @@ export function listAssetSelectNetworks(
  * token's network, also only on the pick's network where it has one
  */
 export const isInAssetPick = ({
+  contractAddress,
   symbol,
   networkId,
   pick,
   stableSymbols,
 }: {
   symbol: string;
+  contractAddress?: string;
   networkId?: string;
   pick: IEarnAssetPick;
   stableSymbols: Set<string>;
 }) =>
   (networkId === undefined || isNetworkInPick(pick, networkId)) &&
+  matchesAssetPickContract(pick, networkId, contractAddress) &&
   (pick.kind === 'token'
     ? isSameSymbol(symbol, pick.symbol)
     : getEarnAssetType(symbol, stableSymbols) === pick.assetClass);
@@ -299,6 +355,30 @@ const CLASS_KEYWORDS: Record<IEarnAssetClass, string[]> = {
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/i;
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
+// A selector receives a snapshot. Its parent owns retrying missing markets
+// after the selector closes; a public metadata lookup can retry in place.
+export function getAssetSearchRecovery({
+  incompleteCatalogNetworks,
+  networkId,
+  searching,
+  contractLookupFailed,
+}: {
+  incompleteCatalogNetworks?: string[] | 'all';
+  networkId?: string;
+  searching: boolean;
+  contractLookupFailed?: boolean;
+}): 'catalog' | 'contract' | undefined {
+  if (
+    searching &&
+    (incompleteCatalogNetworks === 'all' ||
+      (networkId
+        ? incompleteCatalogNetworks?.includes(networkId)
+        : incompleteCatalogNetworks?.length))
+  )
+    return 'catalog';
+  return contractLookupFailed ? 'contract' : undefined;
+}
+
 export const isAddressKeyword = (keyword: string) => {
   const value = keyword.trim();
   return EVM_ADDRESS.test(value) || BASE58_ADDRESS.test(value);
@@ -308,6 +388,7 @@ export type IEarnAssetSearchToken = {
   token: IEarnAssetSelectToken;
   // The contract the pasted address matched, shown under the name
   matchedAddress?: string;
+  matchedNetworkId?: string;
 };
 
 export type IEarnAssetSearchResult = {
@@ -325,7 +406,9 @@ export function searchAssetSelect({
   groups,
   keyword,
   purpose,
+  getClassLabel,
 }: {
+  getClassLabel?: (assetClass: IEarnAssetClass) => string;
   groups: IEarnAssetSelectGroup[];
   keyword: string;
   purpose: IEarnAssetSelectPurpose;
@@ -340,7 +423,7 @@ export function searchAssetSelect({
     return {
       classRows: [],
       tokens: tokens.flatMap((token) => {
-        const matched = token.addresses.find(
+        const matches = token.addresses.filter(
           (item) =>
             normalizeTokenContractAddress({
               networkId: item.networkId,
@@ -351,7 +434,11 @@ export function searchAssetSelect({
               contractAddress: addressQuery,
             }),
         );
-        return matched ? [{ token, matchedAddress: matched.address }] : [];
+        return matches.map((match) => ({
+          token,
+          matchedAddress: match.address,
+          matchedNetworkId: match.networkId,
+        }));
       }),
     };
   }
@@ -361,7 +448,10 @@ export function searchAssetSelect({
       return [];
     }
     const words = CLASS_KEYWORDS[row.assetClass];
-    return words.some((word) => word.startsWith(query)) ? [row] : [];
+    return words.some((word) => word.startsWith(query)) ||
+      getClassLabel?.(row.assetClass).toLowerCase().startsWith(query)
+      ? [row]
+      : [];
   });
   const rank = (token: IEarnAssetSelectToken) => {
     const symbol = token.symbol.toLowerCase();
@@ -414,6 +504,7 @@ export type IEarnAssetSelectRow =
       token: IEarnAssetSelectToken;
       // The contract a pasted address matched
       matchedAddress?: string;
+      matchedNetworkId?: string;
     };
 
 export type IEarnAssetSelectView = {
@@ -443,7 +534,9 @@ export function buildAssetSelectView({
   networkId,
   category,
   keyword,
+  getClassLabel,
 }: {
+  getClassLabel?: (assetClass: IEarnAssetClass) => string;
   tokens: IEarnAssetSelectToken[];
   purpose: IEarnAssetSelectPurpose;
   networkId?: string;
@@ -487,7 +580,7 @@ export function buildAssetSelectView({
       ],
     };
   }
-  const search = searchAssetSelect({ groups, keyword, purpose });
+  const search = searchAssetSelect({ groups, keyword, purpose, getClassLabel });
   const tabs = tabsOf(
     new Set<IEarnDesktopLoanAssetType>([
       ...search.classRows.map((row) => row.assetClass),

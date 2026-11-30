@@ -462,7 +462,13 @@ function getCollapsedDescriptionText(description: string, target: number) {
   return cut.trimEnd();
 }
 
-function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
+export function ExpandableDescription({
+  text,
+  testID = EarnTestIDs.protocolIntroDescriptionToggle,
+}: {
+  text: IEarnProtocolIntroText;
+  testID?: string;
+}) {
   const intl = useIntl();
   const containerRef = useRef<IElement>(null);
   const description = getText(text) || '';
@@ -497,9 +503,8 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
         height <= DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1 &&
         typeof HTMLElement !== 'undefined' &&
         container instanceof HTMLElement &&
-        container.querySelector(
-          `[data-testid="${EarnTestIDs.protocolIntroDescriptionToggle}"]`,
-        ) === document.activeElement
+        container.querySelector(`[data-testid="${testID}"]`) ===
+          document.activeElement
       ) {
         container.focus({ preventScroll: true });
       }
@@ -510,7 +515,7 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
           : prev,
       );
     },
-    [description],
+    [description, testID],
   );
 
   const handleToggle = useCallback(
@@ -596,7 +601,7 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
   const showToggle = hasOverflow && (!expanded || platformEnv.isDesktop);
   const toggleControl = showToggle ? (
     <SizableText
-      testID={EarnTestIDs.protocolIntroDescriptionToggle}
+      testID={testID}
       size="$bodyMd"
       lineHeight={DESCRIPTION_LINE_HEIGHT}
       color={color}

@@ -75,7 +75,7 @@ export function EarnDesktopGuideController({
     const revision = skipRevisionRef.current;
     earnGuideStore.setSkipped(scope, true);
     const toast = Toast.message({
-      title: ETranslations.label_skipped,
+      title: ETranslations.earn_guide_hidden__msg,
       actions: [
         {
           testID: 'earn-floating-guide-undo',

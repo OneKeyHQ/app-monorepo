@@ -252,6 +252,7 @@ export async function readLoanRoutePosition({
       isSameReserve(
         { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
         collateralKey,
+        market.networkId,
       )
     ) {
       const amount =
@@ -284,6 +285,7 @@ export async function readLoanRoutePosition({
     isSameReserve(
       { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
       borrowKey,
+      market.networkId,
     ),
   );
   const supplyAssets = reserves.supply?.assets ?? [];
@@ -291,6 +293,7 @@ export async function readLoanRoutePosition({
     isSameReserve(
       { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
       collateralKey,
+      market.networkId,
     ),
   );
   const wrapped =

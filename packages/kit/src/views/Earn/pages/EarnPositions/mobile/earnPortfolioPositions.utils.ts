@@ -1,4 +1,5 @@
 import type { IEarnPortfolioReadFailures } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnPortfolioPosition,
@@ -76,13 +77,16 @@ export const EMPTY_POSITIONS_RESPONSE: IEarnPortfolioPositionsResponse = {
 };
 
 function isFailedVault(
+  networkId: string,
   position: IEarnPortfolioPosition,
   response: IEarnPortfolioPositionsResponse,
 ) {
   return response.errors.some(
     (error) =>
       sameKey(error.symbol, position.earn.symbol) &&
-      sameKey(error.vault, position.earn.vault),
+      (networkUtils.isEvmNetwork({ networkId })
+        ? sameKey(error.vault, position.earn.vault)
+        : (error.vault ?? '') === (position.earn.vault ?? '')),
   );
 }
 
@@ -96,9 +100,9 @@ export function getReadOnlyPortfolioPositions(
   Object.entries(byScope).forEach(([key, response]) => {
     const wholeScope = failures?.discovery || unavailable.has(key);
     if (!wholeScope && !response.errors.length) return;
-    Object.values(response.positions).forEach((positions) => {
+    Object.entries(response.positions).forEach(([networkId, positions]) => {
       positions.forEach((position) => {
-        if (wholeScope || isFailedVault(position, response))
+        if (wholeScope || isFailedVault(networkId, position, response))
           readOnly.add(position);
       });
     });
@@ -116,8 +120,10 @@ export function getReadOnlyPortfolioPositions(
 export function keepFailedVaultPositions({
   previous,
   response,
+  keepVaultSnapshot = false,
 }: {
   previous: IEarnPortfolioPositionsResponse;
+  keepVaultSnapshot?: boolean;
   response: IEarnPortfolioPositionsResponse;
 }): IEarnPortfolioPositionsResponse {
   if (!response.errors.length) {
@@ -126,13 +132,34 @@ export function keepFailedVaultPositions({
   const kept = Object.entries(previous.positions).flatMap(
     ([networkId, positions]) =>
       positions
-        .filter((position) => isFailedVault(position, response))
+        .filter((position) => isFailedVault(networkId, position, response))
         .map((position) => [networkId, position] as const),
   );
   if (!kept.length) {
     return response;
   }
+  // A partial response does not identify whether principal, rewards or an
+  // individual withdrawal failed. Keep one complete generation per vault.
   const positions = { ...response.positions };
+  if (keepVaultSnapshot) {
+    const identity = (networkId: string, item: IEarnPortfolioPosition) => {
+      const evm = networkUtils.isEvmNetwork({ networkId });
+      const vault = item.earn.vault ?? '';
+      return JSON.stringify([
+        networkId,
+        item.earn.symbol.toLowerCase(),
+        evm ? vault.toLowerCase() : vault,
+      ]);
+    };
+    const keptKeys = new Set(
+      kept.map(([network, item]) => identity(network, item)),
+    );
+    for (const [network, items] of Object.entries(positions)) {
+      positions[network] = items.filter(
+        (item) => !keptKeys.has(identity(network, item)),
+      );
+    }
+  }
   kept.forEach(([networkId, position]) => {
     positions[networkId] = [...(positions[networkId] ?? []), position];
   });

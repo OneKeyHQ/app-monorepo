@@ -18,10 +18,14 @@ export function EarnDesktopEmptyPlaceholder({
 export function EarnDesktopSearchEmpty({
   children,
   onClear,
+  query,
+  kind,
   testID,
 }: {
   children: ReactNode;
   onClear: () => void;
+  query: string;
+  kind: 'tokens' | 'pairs';
   testID: string;
 }) {
   const intl = useIntl();
@@ -40,9 +44,15 @@ export function EarnDesktopSearchEmpty({
       </YStack>
       <YStack ai="center" pt="$1" pb="$8" gap="$3">
         <SizableText size="$headingMd" textAlign="center">
-          {intl.formatMessage({
-            id: ETranslations.global_search_no_results_title,
-          })}
+          {intl.formatMessage(
+            {
+              id:
+                kind === 'tokens'
+                  ? ETranslations.earn_search_no_tokens_match__title
+                  : ETranslations.earn_search_no_pairs_match__title,
+            },
+            { query: query.trim() },
+          )}
         </SizableText>
         <Button
           testID={testID}
@@ -50,7 +60,7 @@ export function EarnDesktopSearchEmpty({
           variant="secondary"
           onPress={onClear}
         >
-          {intl.formatMessage({ id: ETranslations.global_clear })}
+          {intl.formatMessage({ id: ETranslations.earn_clear_search__action })}
         </Button>
       </YStack>
     </YStack>

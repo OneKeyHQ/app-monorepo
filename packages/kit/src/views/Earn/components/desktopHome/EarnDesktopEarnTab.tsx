@@ -96,6 +96,7 @@ import {
   warmEarnLendingDetails,
   warmEarnProtocolDetails,
 } from './earnDesktopWarm';
+import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
@@ -779,6 +780,7 @@ function TokenOffers({
         vault: shouldSendVault(item.provider.name)
           ? item.provider.vault
           : undefined,
+        vaultName: item.provider.vaultName,
         logoURI: asset.logoURI,
       });
     },
@@ -966,15 +968,18 @@ function TokenOffers({
                           providerName
                         : providerName}
                     </SizableText>
-                    {item.provider.badges?.map((badge) => (
-                      <Badge
-                        key={badge.tag}
-                        badgeType={badge.badgeType}
-                        badgeSize="sm"
-                      >
-                        <Badge.Text>{badge.tag}</Badge.Text>
-                      </Badge>
-                    ))}
+                    {platformEnv.isDesktop &&
+                    hasEarnBadgeKeys(item.provider.badges)
+                      ? renderEarnBonusMark(item.provider.badges)
+                      : item.provider.badges?.map((badge) => (
+                          <Badge
+                            key={badge.tag}
+                            badgeType={badge.badgeType}
+                            badgeSize="sm"
+                          >
+                            <Badge.Text>{badge.tag}</Badge.Text>
+                          </Badge>
+                        ))}
                   </XStack>
                   {subtitle ? (
                     <SizableText
@@ -1315,17 +1320,24 @@ function BasicTokenRowCard({
               </SizableText>
               {/* With networks picked, a badge an offer carries shows only
                   with that offer among the picked networks */}
-              {(networkFilter ? networkFilter.badges : asset.badges)?.map(
-                (badge) => (
-                  <Badge
-                    key={badge.tag}
-                    badgeType={badge.badgeType}
-                    badgeSize="sm"
-                  >
-                    <Badge.Text>{badge.tag}</Badge.Text>
-                  </Badge>
-                ),
-              )}
+              {platformEnv.isDesktop &&
+              hasEarnBadgeKeys(
+                networkFilter ? networkFilter.badges : asset.badges,
+              )
+                ? renderEarnBonusMark(
+                    networkFilter ? networkFilter.badges : asset.badges,
+                  )
+                : (networkFilter ? networkFilter.badges : asset.badges)?.map(
+                    (badge) => (
+                      <Badge
+                        key={badge.tag}
+                        badgeType={badge.badgeType}
+                        badgeSize="sm"
+                      >
+                        <Badge.Text>{badge.tag}</Badge.Text>
+                      </Badge>
+                    ),
+                  )}
             </XStack>
             {/* Fixed rate reads as the token's second line rather than a
                 pill after its name, so the names keep one straight edge.
@@ -1441,7 +1453,7 @@ function BasicEarnDesktopEarnTab({
   deposits,
   lendingOffers,
   walletHoldings,
-  hasWallet,
+  showWalletColumn,
   openRequest,
   categoryRequest,
 }: {
@@ -1452,7 +1464,7 @@ function BasicEarnDesktopEarnTab({
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
   /** False once it's known no wallet is connected */
-  hasWallet: boolean;
+  showWalletColumn: boolean;
   openRequest?: IEarnDesktopOpenRequest;
   categoryRequest?: IEarnDesktopCategoryRequest;
 }) {
@@ -1875,7 +1887,7 @@ function BasicEarnDesktopEarnTab({
         />
       ) : (
         <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
-          <WalletColumnContext.Provider value={hasWallet}>
+          <WalletColumnContext.Provider value={showWalletColumn}>
             <YStack mx="$-5">
               <ListItem gap={ROW_GAP} minHeight="$8">
                 <Stack {...COLUMNS.asset}>
@@ -1910,6 +1922,8 @@ function BasicEarnDesktopEarnTab({
               <YStack ref={listRef}>
                 {isSearchEmpty ? (
                   <EarnDesktopSearchEmpty
+                    query={searchText}
+                    kind="tokens"
                     testID="earn-desktop-earn-clear-search"
                     onClear={() => setSearchText('')}
                   >

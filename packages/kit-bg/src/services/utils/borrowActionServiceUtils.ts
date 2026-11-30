@@ -402,7 +402,8 @@ export async function getBorrowEstimateFee(
       accountAddress,
     },
   });
-  return response.data.data;
+  const fee = response.data.data;
+  return fee ? { ...fee, feePayerAddress: accountAddress } : undefined;
 }
 
 export async function getBorrowReserveDetails(

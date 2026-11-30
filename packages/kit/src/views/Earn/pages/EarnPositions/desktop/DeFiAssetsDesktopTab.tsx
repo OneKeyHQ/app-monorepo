@@ -29,7 +29,13 @@ import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
-function EmptyDesktopPortfolio({ onClear }: { onClear?: () => void }) {
+function EmptyDesktopPortfolio({
+  isFiltered,
+  onClear,
+}: {
+  isFiltered: boolean;
+  onClear?: () => void;
+}) {
   const intl = useIntl();
   return (
     <YStack testID="earn-desktop-portfolio-empty" mt="$4">
@@ -92,7 +98,11 @@ function EmptyDesktopPortfolio({ onClear }: { onClear?: () => void }) {
         ))}
       </YStack>
       <SizableText mt="$2" size="$headingMd" textAlign="center">
-        {intl.formatMessage({ id: ETranslations.market_no_positions })}
+        {intl.formatMessage({
+          id: isFiltered
+            ? ETranslations.market_no_positions
+            : ETranslations.earn_portfolio_no_positions_yet__title,
+        })}
       </SizableText>
       {onClear ? (
         <Button
@@ -199,6 +209,7 @@ function BasicDeFiAssetsDesktopTab({
     } else if (platformEnv.isDesktop) {
       placeholder = (
         <EmptyDesktopPortfolio
+          isFiltered={isNetworkFiltered}
           onClear={isNetworkFiltered ? onClearNetworkFilter : undefined}
         />
       );

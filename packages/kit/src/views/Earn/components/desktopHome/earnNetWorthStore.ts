@@ -47,6 +47,13 @@ export function getHomeNetWorthAccountKey({
   return indexedAccountId || accountId || '';
 }
 
+export function clearHomeNetWorth(accountKey: string, currencyId: string) {
+  if (current?.accountKey === accountKey && current.currencyId === currencyId) {
+    current = undefined;
+    listeners.forEach((listener) => listener());
+  }
+}
+
 export function publishHomeNetWorth(next: IHomeNetWorth) {
   if (
     current?.accountKey === next.accountKey &&

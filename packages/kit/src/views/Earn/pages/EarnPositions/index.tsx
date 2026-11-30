@@ -188,7 +188,11 @@ export default function EarnPositions() {
         {route.params?.returnScope ? (
           <ScopedEarnWindowReturn scope={route.params.returnScope} />
         ) : null}
-        {isMyPortfolioLayout || gtMd || marketRequest || tabRequest ? (
+        {isMyPortfolioLayout ||
+        gtMd ||
+        focusRequest ||
+        marketRequest ||
+        tabRequest ? (
           <MyPortfolioPage
             tableLayout={gtMd}
             focusRequest={focusRequest}

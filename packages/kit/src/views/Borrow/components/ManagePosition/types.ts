@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IXStackProps } from '@onekeyhq/components';
+import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import type {
   EApproveType,
   IBorrowAsset,
@@ -31,6 +32,7 @@ export type IManagePositionOwnerCapability = {
 // ============================================================================
 
 export interface IManagePositionConfirmParams {
+  receiptOutcome?: IEarnOutcome;
   amount: string;
   withdrawAll?: boolean;
   repayAll?: boolean;

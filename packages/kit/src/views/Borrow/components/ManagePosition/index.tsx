@@ -7,8 +7,12 @@ import {
   useState,
 } from 'react';
 
+import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
+
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
+import { NativeFeeTopUp } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee/NativeFeeTopUp';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import {
   EarnFormCompactContext,
@@ -16,6 +20,8 @@ import {
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getTypedAmountValue } from '@onekeyhq/kit/src/views/Staking/utils/utils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useUniversalBorrowAction } from '../UniversalBorrowAction';
 
@@ -27,6 +33,7 @@ import { ManagePositionContext } from './ManagePositionContext';
 import { ActionFooter } from './modules/ActionFooter';
 import { AmountInputSection } from './modules/AmountInputSection';
 import { InfoDisplaySection } from './modules/InfoDisplaySection';
+import { getAnnualSupplyValue } from './utils';
 
 import type {
   IManagePositionActions,
@@ -38,6 +45,7 @@ import type {
 import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask';
 
 export function ManagePosition(props: IManagePositionProps) {
+  const intl = useIntl();
   const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const isCompact = useContext(EarnFormCompactContext);
   const {
@@ -262,8 +270,39 @@ export function ManagePosition(props: IManagePositionProps) {
         return;
       }
 
+      const amount = getTypedAmountValue(amountValue);
+      const supplied = new BigNumber(amount);
+      const apy = new BigNumber(
+        actionResult.transactionConfirmation?.apyDetail?.apy ?? '',
+      );
+      const receiptOutcome =
+        platformEnv.isDesktop &&
+        props.isEarnForm &&
+        action === 'supply' &&
+        supplied.isFinite() &&
+        supplied.gt(0) &&
+        apy.isFinite() &&
+        apy.gt(0) &&
+        !actionResult.transactionConfirmationLoading
+          ? {
+              label: intl.formatMessage({
+                id: ETranslations.earn_est_annual_rewards__title,
+              }),
+              values: [
+                getAnnualSupplyValue({
+                  amount: supplied,
+                  apy,
+                  price: baseState.price,
+                  symbol: tokenSymbol ?? baseState.token?.symbol,
+                  currencySymbol: baseState.currencySymbol,
+                }),
+              ],
+              isEarning: true,
+            }
+          : undefined;
       const started = await onConfirm({
-        amount: getTypedAmountValue(amountValue),
+        amount,
+        receiptOutcome,
         withdrawAll: baseState.isWithdrawAll,
         repayAll: baseState.isRepayAll,
         accountAddress,
@@ -284,6 +323,15 @@ export function ManagePosition(props: IManagePositionProps) {
       amountValue,
       baseState.isWithdrawAll,
       baseState.isRepayAll,
+      baseState.price,
+      baseState.token?.symbol,
+      baseState.currencySymbol,
+      tokenSymbol,
+      actionResult.transactionConfirmation,
+      actionResult.transactionConfirmationLoading,
+      intl,
+      action,
+      props.isEarnForm,
       setAmountValue,
       ownerCapability,
       submitScope,
@@ -463,6 +511,12 @@ export function ManagePosition(props: IManagePositionProps) {
         ) : (
           <InfoDisplaySection showSwapOrBridge={props.showSwapOrBridge} />
         )}
+        <NativeFeeTopUp
+          accountId={accountId}
+          networkId={networkId}
+          feePayerAddress={actionResult.feePayerAddress}
+          feeFiatValue={actionResult.estimateFeeResp?.feeFiatValue}
+        />
         <ActionFooter
           autoSubmitKey={props.autoSubmitKey}
           autoSubmitAmount={props.autoSubmitAmount}

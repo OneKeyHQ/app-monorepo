@@ -213,6 +213,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
               throw new OneKeyLocalError('Withdrawal action expired');
             const stakingInfo: IStakingInfo = {
               label: EEarnLabels.Withdraw,
+              withdrawType: 'cancel',
               protocol: earnUtils.getEarnProviderName({
                 providerName: provider,
               }),

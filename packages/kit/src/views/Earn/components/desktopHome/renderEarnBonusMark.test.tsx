@@ -1,0 +1,47 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { render, screen } from '@testing-library/react';
+
+import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
+
+jest.mock('@onekeyhq/components', () => ({
+  Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
+  Stack: ({
+    children,
+    role,
+    'aria-label': label,
+  }: {
+    children: ReactNode;
+    role: string;
+    'aria-label': string;
+  }) => (
+    <span role={role} aria-label={label}>
+      {children}
+    </span>
+  ),
+  Icon: ({ name }: { name: string }) => <span>{name}</span>,
+}));
+
+it('uses the configured Bonus key even when another French tag has the same label', () => {
+  const prime = { tag: 'Prime', tagKey: 'defi_pendle_prime' };
+  const bonus = { tag: 'Prime', tagKey: 'earn_bonus' };
+  const view = render(renderEarnBonusMark([prime, bonus]));
+  expect(screen.getByRole('img', { name: 'Prime' }).textContent).toBe(
+    'StarSolid',
+  );
+  view.rerender(
+    renderEarnBonusMark([
+      prime,
+      { tag: 'Bonus' },
+      { tag: '持有即赚取', tagKey: 'earn_hold_to_earn' },
+    ]),
+  );
+  expect(screen.queryByRole('img')).toBeNull();
+});
+
+it('keeps the existing translated label display for older list responses', () => {
+  expect(hasEarnBadgeKeys([{ tag: 'Prime' }])).toBe(false);
+  expect(hasEarnBadgeKeys([{ tag: 'Prime', tagKey: 'earn_bonus' }])).toBe(true);
+});

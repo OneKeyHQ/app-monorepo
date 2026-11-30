@@ -18,6 +18,10 @@ export type IEarnAssetPick =
   | {
       kind: 'token';
       symbol: string;
+      /** Set only for an exact contract search on this network. */
+      contractAddress?: string;
+      /** Protocol offers whose public asset metadata matched this exact contract. */
+      protocolOfferKeys?: string[];
       // One network; unset, every network ("All Networks")
       networkId?: string;
     };
@@ -26,6 +30,25 @@ export type IEarnAssetPick =
  * What a list is for: what the deposit modal earns on, or a side of the
  * Loans window. It decides the figure on each row's right and the order
  */
+export type IEarnAssetContractMatch = {
+  symbol: string;
+  networkId: string;
+  address: string;
+  protocolOfferKeys: string[];
+  rate: number;
+};
+
+export type IEarnAssetContractBalance = (
+  networkId: string,
+  address: string,
+) => { balance?: string; fiatValue?: number };
+
+export type IEarnAssetContractResolver = (
+  address: string,
+  networkId: string | undefined,
+  signal: AbortSignal,
+) => Promise<{ matches: IEarnAssetContractMatch[]; incomplete: boolean }>;
+
 export type IEarnAssetSelectPurpose = 'earn' | 'loanSupply' | 'loanBorrow';
 
 export type IEarnAssetSelectNetwork = {
@@ -52,7 +75,7 @@ export type IEarnAssetSelectToken = {
   networks: IEarnAssetSelectTokenNetwork[];
   // Its contract on each network, for a pasted address and the row's menu;
   // a network's own coin has none
-  addresses: { networkId: string; address: string }[];
+  addresses: { networkId: string; address: string; rate?: number }[];
   // Across its networks, in %: the best rate Earn pays on it, or the lowest
   // a loan of it costs
   rate?: number;

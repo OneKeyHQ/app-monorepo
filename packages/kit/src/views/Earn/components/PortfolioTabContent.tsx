@@ -281,7 +281,7 @@ const WrappedActionButtonCmp = ({
   });
 
   const onPress = useCallback(() => {
-    if (isClaimIdentityUnavailable) {
+    if (isPending || loading || isClaimIdentityUnavailable) {
       return;
     }
     if (accountResolutionFailed) {
@@ -321,11 +321,14 @@ const WrappedActionButtonCmp = ({
     stakedSymbolForRefresh,
     rewardSymbol,
     isClaimIdentityUnavailable,
+    loading,
+    isPending,
     onBeforeAction,
   ]);
   const isDesktopLayout = useIsDesktopLayout();
 
   const buttonDisabled =
+    isPending ||
     accountUnavailable ||
     isClaimIdentityUnavailable ||
     getRewardButtonDisabled(reward.button);

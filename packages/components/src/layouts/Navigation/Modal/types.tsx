@@ -61,7 +61,7 @@ export type IModalNavigationOptions = IStackNavigationOptions & {
    * deposit form). Hoisted to the whole inner stack, like
    * `disableEnterScaleAnimation`.
    */
-  disableStackAnimation?: boolean;
+  stackBackdrop?: 'shared' | 'separate';
 };
 
 export type IModalNavigationEventMap = {

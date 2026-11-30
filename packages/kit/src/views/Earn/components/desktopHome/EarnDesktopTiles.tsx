@@ -60,6 +60,7 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
+import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
 import type {
@@ -366,8 +367,9 @@ function NetworkOfferRow({
   const [best] = row.offers;
   const symbol = earnUtils.getDisplaySymbol(row.asset);
   // The rate shown is the best offer's, so its badge (a bonus) is too
-  const badge =
-    best.kind === 'protocol' ? best.item.provider.badges?.[0] : undefined;
+  const badges =
+    best.kind === 'protocol' ? best.item.provider.badges : undefined;
+  const badge = badges?.[0];
   return (
     <TileRow
       testID={`earn-desktop-offer-${row.networkId}-${row.asset.symbol}`}
@@ -385,11 +387,13 @@ function NetworkOfferRow({
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
             {symbol}
           </SizableText>
-          {badge ? (
-            <Badge badgeType={badge.badgeType} badgeSize="sm">
-              <Badge.Text>{badge.tag}</Badge.Text>
-            </Badge>
-          ) : null}
+          {platformEnv.isDesktop && hasEarnBadgeKeys(badges)
+            ? renderEarnBonusMark(badges)
+            : badge && (
+                <Badge badgeType={badge.badgeType} badgeSize="sm">
+                  <Badge.Text>{badge.tag}</Badge.Text>
+                </Badge>
+              )}
         </XStack>
       }
       secondary={

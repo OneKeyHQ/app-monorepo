@@ -88,6 +88,7 @@ export type IStakingInfo = {
   protocol: string;
   protocolLogoURI?: string;
   label: EEarnLabels;
+  withdrawType?: IEarnWithdrawType;
   tags: IStakeTag[]; // used for filtering
   send?: { amount: string; token: IToken };
   receive?: { amount: string; token: IToken };
@@ -1999,6 +2000,7 @@ export type IStakeProtocolListItem = {
     vaultName?: string;
     tvl?: string;
     badges?: Array<{
+      tagKey?: string;
       badgeType: IBadgeType;
       tag: string;
     }>;
@@ -2437,6 +2439,8 @@ export type IEarnPortfolioClaimSymbolStatus =
 
 export type IEarnPortfolioAirdropAsset =
   IEarnAirdropInvestmentItemV2['assets'][number] & {
+    /** This account's last read for this source failed; retain the row for display only. */
+    readOnly?: boolean;
     // Metadata containing protocol and network information for this airdrop asset
     metadata: {
       protocol: IEarnAirdropInvestmentItemV2['protocol'] & {

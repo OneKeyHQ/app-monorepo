@@ -135,6 +135,8 @@ it('allows keyboard acknowledgement without enabling confirmation prematurely', 
   fireEvent.keyDown(checkbox, { key: ' ' });
   expect(checkbox.getAttribute('aria-checked')).toBe('true');
   expect(confirm).toHaveProperty('disabled', false);
+  fireEvent.keyDown(checkbox, { key: ' ', repeat: true });
+  expect(checkbox.getAttribute('aria-checked')).toBe('true');
   fireEvent.keyDown(checkbox, { key: ' ' });
   expect(checkbox.getAttribute('aria-checked')).toBe('false');
   expect(confirm).toHaveProperty('disabled', true);
@@ -151,6 +153,8 @@ it('allows keyboard acknowledgement without enabling confirmation prematurely', 
   terms.focus();
   fireEvent.keyDown(terms, { key: 'Enter' });
   await waitFor(() => expect(mockOpenUrl).toHaveBeenCalledTimes(2));
+  fireEvent.keyDown(terms, { key: 'Enter', repeat: true });
+  expect(mockOpenUrl).toHaveBeenCalledTimes(2);
   expect(checkbox.getAttribute('aria-checked')).toBe('false');
   expect(confirm).toHaveProperty('disabled', true);
 });

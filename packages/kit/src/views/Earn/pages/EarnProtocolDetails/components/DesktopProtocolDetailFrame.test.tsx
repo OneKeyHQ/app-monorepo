@@ -93,10 +93,11 @@ describe('desktop protocol detail failure', () => {
     mockNetworkLogo.mockClear();
     platformEnv.isDesktop = true;
   });
-  const view = (loading: boolean, error: boolean) => (
+  const view = (loading: boolean, error: boolean, isVault = false) => (
     <DesktopProtocolDetailFrame
       loading={loading}
       error={error}
+      isVault={isVault}
       symbol="USDC"
       logoURI="https://example.com/token.png"
       networkId="evm--1"
@@ -109,6 +110,7 @@ describe('desktop protocol detail failure', () => {
   it('shows the route identity and retries a settled desktop failure', () => {
     render(view(false, true));
     expect(screen.getByText('USDC')).toBeTruthy();
+    expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
     expect(screen.getByTestId('route-token').getAttribute('data-logo')).toBe(
       'https://example.com/token.png',
     );
@@ -121,6 +123,11 @@ describe('desktop protocol detail failure', () => {
     expect(screen.queryByText('loaded detail')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'global.retry' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('identifies the failed vault when a vault was requested', () => {
+    render(view(false, true, true));
+    expect(screen.getByText('earn_vault_load_failed__msg')).toBeTruthy();
   });
 
   it('keeps loading and successful views, including while an error is stale', () => {

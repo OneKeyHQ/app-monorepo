@@ -161,6 +161,43 @@ describe('useUniversalBorrowAction', () => {
     }
   });
 
+  it('only exposes the fee payer of the current amount and account', async () => {
+    const oldFee = createDeferred<{
+      feePayerAddress: string;
+      feeFiatValue: string;
+    }>();
+    const fees = backgroundMock.serviceStaking.getBorrowEstimateFee;
+    fees.mockReturnValueOnce(oldFee.promise).mockResolvedValueOnce({
+      feePayerAddress: '0xcurrent',
+      feeFiatValue: '3',
+    });
+    const { result, rerender } = renderHook(
+      ({ accountId, amount }: { accountId: string; amount: string }) =>
+        useUniversalBorrowAction({
+          ...baseParams,
+          reserveAddress: 'reserve',
+          accountId,
+          amount,
+        }),
+      { initialProps: { accountId: 'before', amount: '1' } },
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    rerender({ accountId: 'after', amount: '2' });
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(result.current.feePayerAddress).toBe('0xcurrent');
+    await act(async () => {
+      oldFee.resolve({ feePayerAddress: '0xstale', feeFiatValue: '8' });
+    });
+    expect(result.current.feePayerAddress).toBe('0xcurrent');
+    rerender({ accountId: 'after', amount: '' });
+    expect(result.current.feePayerAddress).toBeUndefined();
+    expect(result.current.estimateFeeResp).toBeUndefined();
+  });
+
   it('ignores stale checkAmount responses after the reserve changes', async () => {
     const firstCheck = createDeferred<{
       code: number;
