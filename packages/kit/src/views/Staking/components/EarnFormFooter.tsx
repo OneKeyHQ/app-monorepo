@@ -44,9 +44,11 @@ const PATH_INSET = '$3.5';
 // their space closes
 function FooterPath({
   progress,
+  animate,
   children,
 }: {
   progress?: ReactNode;
+  animate: boolean;
   children: (path: ReactNode) => ReactNode;
 }) {
   const lastRef = useRef(progress);
@@ -56,6 +58,7 @@ function FooterPath({
   const path = progress || lastRef.current;
   // Steps there as the form opens show at once; later ones ease in
   const [isThereAtOpen] = useState(Boolean(progress));
+  if (!animate) return progress ? children(progress) : null;
   return (
     <HeightTransition
       hide={!progress}
@@ -77,6 +80,7 @@ function FooterPath({
 export function EarnFormFooter({
   isInModalContext,
   progress,
+  animateProgress = true,
   confirmText,
   confirmButtonProps,
   keyboardStage,
@@ -84,6 +88,7 @@ export function EarnFormFooter({
 }: {
   isInModalContext: boolean;
   progress?: ReactNode;
+  animateProgress?: boolean;
   confirmText?: string;
   confirmButtonProps: IButtonProps;
   keyboardStage?: ReactNode;
@@ -102,7 +107,7 @@ export function EarnFormFooter({
     return (
       <YStack bg="$bgApp">
         {extraContent}
-        <FooterPath progress={progress}>
+        <FooterPath progress={progress} animate={animateProgress}>
           {(path) => (
             <Stack px={PATH_INSET} pb="$3">
               {path}
@@ -127,7 +132,7 @@ export function EarnFormFooter({
       <EarnFooterFade>
         <YStack bg="$bgApp">
           {extraContent}
-          <FooterPath progress={progress}>
+          <FooterPath progress={progress} animate={animateProgress}>
             {(path) => (
               <Stack px="$5" pt="$5">
                 <Stack px={PATH_INSET}>{path}</Stack>

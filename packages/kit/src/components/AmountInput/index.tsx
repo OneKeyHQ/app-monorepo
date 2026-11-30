@@ -103,6 +103,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
       showNetworkIconBorder?: boolean;
       loading?: boolean;
       disabled?: boolean;
+      showDisabledChevron?: boolean;
       popover?: ITokenSelectorPopoverProps;
     } & IXStackProps;
     reversible?: boolean;
@@ -251,6 +252,7 @@ export function AmountInput({
       showNetworkIconBorder = true,
       loading,
       disabled,
+      showDisabledChevron,
       onPress,
       ...triggerStackProps
     } = tokenSelectorTriggerProps ?? {};
@@ -391,7 +393,7 @@ export function AmountInput({
           {selectedTokenSymbol ||
             intl.formatMessage({ id: ETranslations.token_selector_title })}
         </SizableText>
-        {hasOnPress && !disabled ? (
+        {hasOnPress && (!disabled || showDisabledChevron) ? (
           <Icon
             flexShrink={0}
             name="ChevronDownSmallOutline"

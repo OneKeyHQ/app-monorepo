@@ -1026,6 +1026,15 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
+      if (
+        platformEnv.isDesktop &&
+        offer.kind === 'protocol' &&
+        earnUtils.isProtocolExecutedStake({
+          providerName: offer.item.provider.name,
+        })
+      ) {
+        return undefined;
+      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;

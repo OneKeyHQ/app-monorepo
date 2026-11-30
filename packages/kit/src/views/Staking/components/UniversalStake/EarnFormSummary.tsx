@@ -1192,6 +1192,7 @@ export function EarnFormSummary({
   rows = [],
   footnote,
   detailsPlaceholder,
+  detailsReady,
   isLendingMarket,
 }: {
   outcome?: IEarnOutcome;
@@ -1207,6 +1208,8 @@ export function EarnFormSummary({
   // The rows are stand-ins for ones that will fold: "Details" holds its
   // place under them
   detailsPlaceholder?: boolean;
+  // A swap estimate may reserve rows before any of their values can be read.
+  detailsReady?: boolean;
   // A lending market's form (My supply, Health factor), whose rows are not
   // a vault's
   isLendingMarket?: boolean;
@@ -1315,7 +1318,11 @@ export function EarnFormSummary({
     ) : null;
   }
   if (isCompact && part === 'details') {
-    const folded = shownRows.length && !hasNothingToSay;
+    const folded =
+      shownRows.length > 0 &&
+      (detailsReady === undefined
+        ? !hasNothingToSay
+        : detailsReady || Boolean(carriedRows?.length));
     if (!folded && !footnote) {
       return null;
     }

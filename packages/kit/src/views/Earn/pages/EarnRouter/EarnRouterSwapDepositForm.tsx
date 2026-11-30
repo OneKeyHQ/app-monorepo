@@ -570,6 +570,7 @@ export function EarnRouterSwapDepositForm({
   payNetworkId,
   actionLabel,
   depositLineLabel,
+  supportsSwapFunding = true,
   isDisabled,
   apr,
   payToken,
@@ -607,6 +608,7 @@ export function EarnRouterSwapDepositForm({
   /** The line under the Pay with box, in the same word: "You deposit", or
    * "You supply" */
   depositLineLabel: string;
+  supportsSwapFunding?: boolean;
   /** The provider takes no deposits now (paused, capped) */
   isDisabled?: boolean;
   /** The provider's rate, in percent, when known */
@@ -884,10 +886,11 @@ export function EarnRouterSwapDepositForm({
     JSON.stringify([fundingKey, ownerScope]),
   );
   const retainedFunding = useEarnFunding(fundingKey);
-  // Swap carries no rebasing token's scaled balance
-  const isSwappable = !tokenRebaseUtils.isScalingBalanceMultiplier(
-    payToken.token.balanceMultiplier,
-  );
+  const isSwappable =
+    supportsSwapFunding &&
+    !tokenRebaseUtils.isScalingBalanceMultiplier(
+      payToken.token.balanceMultiplier,
+    );
 
   // USD to the currency the app shows
   const toFiat = useCallback(
@@ -1019,6 +1022,16 @@ export function EarnRouterSwapDepositForm({
         signal: controller.signal,
         distinguishQuoteErrors: platformEnv.isDesktop,
         onBest: (quote) => {
+          // Refresh a settled desktop preview atomically. Interim routes can
+          // have entirely different fees, durations and received amounts.
+          if (
+            platformEnv.isDesktop &&
+            shown.scope === quoteScope &&
+            shown.amount === amount &&
+            shown.quote &&
+            !shown.isLoading
+          )
+            return;
           if (isCurrent())
             setQuoteState({
               scope: quoteScope,
@@ -1387,7 +1400,7 @@ export function EarnRouterSwapDepositForm({
       }
       return;
     }
-    if (existing) {
+    if (existing || !supportsSwapFunding) {
       if (runRef.current === run) runRef.current = undefined;
       return;
     }
@@ -1413,12 +1426,13 @@ export function EarnRouterSwapDepositForm({
         signal,
       });
       assertCurrent();
-      setQuoteState({
+      const freshPreview = {
         scope: quoteScope,
         amount,
         quote: freshQuote,
         isLoading: false,
-      });
+      };
+      if (!platformEnv.isDesktop) setQuoteState(freshPreview);
       const mayProceed =
         !beforeSwap ||
         (await beforeSwap(
@@ -1430,6 +1444,7 @@ export function EarnRouterSwapDepositForm({
         dispatch({ type: 'stop' });
         return;
       }
+      if (platformEnv.isDesktop) setQuoteState(freshPreview);
       const prepared = await prepareEarnSwap({
         quote: freshQuote,
         fromToken,
@@ -1562,6 +1577,7 @@ export function EarnRouterSwapDepositForm({
     account,
     amount,
     beforeSwap,
+    supportsSwapFunding,
     currencyInfo,
     navigationToTxConfirm,
     depositToken.decimals,
@@ -1659,6 +1675,7 @@ export function EarnRouterSwapDepositForm({
         (answeredSummary.lendingLoading ||
           answeredSummary.lendingAmount !== depositAmount)));
   const canStart =
+    isSwappable &&
     !isDisabled &&
     !retainedFunding &&
     hasAmount &&
@@ -2016,6 +2033,7 @@ export function EarnRouterSwapDepositForm({
         isLoading={isSummaryLoading}
         isDimmed={isHoldingSettledSummary}
         rows={rows}
+        detailsReady={platformEnv.isDesktop ? !isSummaryPlaceholder : undefined}
       />
     );
   } else {
@@ -2078,6 +2096,7 @@ export function EarnRouterSwapDepositForm({
         isLoading={isSummaryLoading}
         isDimmed={isHoldingSettledSummary}
         rows={rows}
+        detailsReady={platformEnv.isDesktop ? !isSummaryPlaceholder : undefined}
       />
     );
   }
@@ -2175,7 +2194,9 @@ export function EarnRouterSwapDepositForm({
       (hasAmount && !isSwappable) ||
       (routeAlertShownRef.current &&
         (isNextQuoteComing || isRouteAlertEmptiedRef.current)));
-  if (hasNoRoute || (hasAmount && !isSwappable)) {
+  if (hasAmount && !supportsSwapFunding) {
+    routeAlertMessageRef.current = ETranslations.global_not_available;
+  } else if (hasNoRoute || (hasAmount && !isSwappable)) {
     routeAlertMessageRef.current =
       platformEnv.isDesktop && quoteState.reason === 'unknown'
         ? ETranslations.global_an_error_occurred
@@ -2292,21 +2313,31 @@ export function EarnRouterSwapDepositForm({
     </HeightTransition>
   );
 
+  const showFundingNotice = platformEnv.isDesktop
+    ? isIdle &&
+      (retainedFunding?.status === 'unknown' ||
+        retainedFunding?.status === 'submitted')
+    : retainedFunding && retainedFunding.status !== 'funded';
   return (
     <StakingFormWrapper>
       <YStack>
-        {retainedFunding && retainedFunding.status !== 'funded' ? (
+        {showFundingNotice ? (
           <Alert
+            testID="earn-router-funding-notice"
+            mb={platformEnv.isDesktop ? '$3' : undefined}
             icon="InfoCircleOutline"
             type="warning"
             title={intl.formatMessage({
-              id: ETranslations.earn_pending_transactions_data_out_of_sync,
+              id: platformEnv.isDesktop
+                ? ETranslations.global_pending
+                : ETranslations.earn_pending_transactions_data_out_of_sync,
             })}
           />
         ) : null}
         <StakingAmountInput
           title={copy.payWith}
           disabled={isLocked}
+          keepControlsVisible={Boolean(platformEnv.isDesktop && isBusy)}
           hasError={isInsufficient}
           value={typedAmount}
           onChange={onChangeAmount}
@@ -2316,6 +2347,7 @@ export function EarnRouterSwapDepositForm({
             selectedTokenSymbol: payToken.token.symbol,
             selectedNetworkImageUri: network?.logoURI,
             disabled: isLocked,
+            showDisabledChevron: Boolean(platformEnv.isDesktop && isBusy),
             onPress: onOpenPayWith,
             ...buildKeyboardPressProps(
               isLocked
@@ -2371,6 +2403,7 @@ export function EarnRouterSwapDepositForm({
       )}
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
+        animateProgress={!(platformEnv.isDesktop && isCompact)}
         // Compact, the button names the steps; the tracker comes with the
         // press, and stays where a step after the first is still to run
         progress={

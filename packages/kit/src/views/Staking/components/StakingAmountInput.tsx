@@ -117,6 +117,7 @@ export function StakingAmountInput({
   inputProps,
   disabled,
   forceSubduedBackground,
+  keepControlsVisible,
   usePercentageKeyboardAccessory,
   onAmountFocusChange,
   onSelectPercentageStage,
@@ -132,6 +133,7 @@ export function StakingAmountInput({
 }: IAmountInputFormItemProps & {
   title: string;
   forceSubduedBackground?: boolean;
+  keepControlsVisible?: boolean;
   usePercentageKeyboardAccessory?: boolean;
   onAmountFocusChange?: (inputId: string, focused: boolean) => void;
   onSelectPercentageStage: (percent: number) => void;
@@ -322,7 +324,9 @@ export function StakingAmountInput({
       testID={boxTestID}
       borderRadius="$3"
       backgroundColor={
-        disabled && !forceSubduedBackground ? '$bgDisabled' : '$bgSubdued'
+        disabled && !forceSubduedBackground && !keepControlsVisible
+          ? '$bgDisabled'
+          : '$bgSubdued'
       }
       borderWidth="$0"
     >
@@ -334,7 +338,9 @@ export function StakingAmountInput({
             focus; as it mounts (another protocol's form) they show as they
             are */}
         <AnimatePresence initial={false}>
-          {!platformEnv.isNative && !disabled && !hideStages ? (
+          {!platformEnv.isNative &&
+          (!disabled || keepControlsVisible) &&
+          !hideStages ? (
             <XStack
               transition="quick"
               animateOnly={ANIMATE_ONLY_OPACITY_TRANSFORM}
@@ -362,8 +368,11 @@ export function StakingAmountInput({
                   key={`swap-percentage-input-stage-${stage}`}
                   stage={stage}
                   isActive={stage === activeStage}
+                  disabled={disabled}
                   onSelectStage={handleSelectStage}
-                  {...buildKeyboardPressProps(() => handleSelectStage(stage))}
+                  {...buildKeyboardPressProps(
+                    disabled ? undefined : () => handleSelectStage(stage),
+                  )}
                 />
               ))}
             </XStack>

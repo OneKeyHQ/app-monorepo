@@ -25,6 +25,7 @@ let mockPayToken:
   | undefined;
 let mockPayHeldTokens: import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils').IEarnRouterPayToken[] =
   [];
+let mockAvailablePayTokens: typeof mockPayHeldTokens | undefined;
 const mockSwapRender = jest.fn<
   void,
   [
@@ -86,7 +87,7 @@ jest.mock(
       mockRememberPickedPayToken(...args);
     },
     usePayTokens: () => ({
-      tokens: mockPayToken ? [mockPayToken] : [],
+      tokens: mockAvailablePayTokens ?? (mockPayToken ? [mockPayToken] : []),
       heldTokens: mockPayHeldTokens,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
@@ -565,7 +566,10 @@ import {
   waitFor,
 } from '@testing-library/react';
 
-import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
+import {
+  EthereumUSDT,
+  EthereumWETH,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -653,6 +657,7 @@ beforeEach(() => {
   mockPayOwnerMissing = false;
   mockPayToken = undefined;
   mockPayHeldTokens = [];
+  mockAvailablePayTokens = undefined;
   mockSwapRender.mockReset();
   mockPayOwner.revision = '1';
   mockPayOwner.isCurrent = () => true;
@@ -947,6 +952,102 @@ it.each([
     ),
   );
 });
+
+it.each([undefined, 'USDT'])(
+  'defaults Unitas to the deposit chain and preserves an explicit cross-chain choice (preferred symbol %s)',
+  async (preferSymbol) => {
+    platformEnv.isDesktop = true;
+    const usdt: IEarnTokenInfo['token'] = {
+      address: EthereumUSDT,
+      symbol: 'USDT',
+      name: 'Tether',
+      decimals: 6,
+      uniqueKey: 'ethereum-usdt',
+      networkId: 'evm--1',
+      isNative: false,
+      coingeckoId: 'tether',
+      logoURI: '',
+      totalSupply: '0',
+      riskLevel: 0,
+    };
+    const deposit = {
+      key: 'ethereum-usdt',
+      token: { ...usdt, $key: 'ethereum-usdt' },
+      networkId: 'evm--1',
+      accountId: 'account-1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    const otherChain = {
+      ...deposit,
+      key: 'arbitrum-usdt',
+      token: {
+        ...usdt,
+        $key: 'arbitrum-usdt',
+        networkId: 'evm--42161',
+        address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+      },
+      networkId: 'evm--42161',
+      amount: '20',
+      fiatValueUsd: '20',
+      isDepositToken: false,
+    };
+    mockPayToken = otherChain;
+    mockPayHeldTokens = [otherChain, deposit];
+    mockAvailablePayTokens = mockPayHeldTokens;
+    const onTokenChange = jest.fn();
+    const onSelectedKeyChange = jest.fn();
+    const form = (provider: string, selectedKey?: string) => (
+      <StakeSection
+        accountId="account-1"
+        networkId={deposit.networkId}
+        tokenInfo={{ ...tokenInfo, token: usdt }}
+        protocolInfo={{ ...nativeProtocol, provider, symbol: usdt.symbol }}
+        payWith={{
+          acrossNetworks: true,
+          preferSymbol,
+          selectedKey,
+          onSelectedKeyChange,
+          onTokenChange,
+        }}
+      />
+    );
+    const view = render(form('unitas'));
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+    );
+    expect(onTokenChange).toHaveBeenLastCalledWith({
+      symbol: 'USDT',
+      networkId: deposit.networkId,
+      isPicked: false,
+    });
+    expect(mockSwapRender).not.toHaveBeenCalled();
+
+    await act(async () => view.rerender(form('unitas', otherChain.key)));
+    expect(onTokenChange).toHaveBeenLastCalledWith({
+      symbol: 'USDT',
+      networkId: otherChain.networkId,
+      isPicked: true,
+    });
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payNetworkId: otherChain.networkId,
+        supportsSwapFunding: false,
+      }),
+    );
+    expect(screen.queryByTestId('stake-form')).toBeNull();
+
+    await act(async () => view.rerender(form('spark')));
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payNetworkId: otherChain.networkId,
+        supportsSwapFunding: true,
+      }),
+    );
+  },
+);
 
 it('does not let an earlier source-account lookup replace a later pay-token choice', async () => {
   mockPayExternal = true;

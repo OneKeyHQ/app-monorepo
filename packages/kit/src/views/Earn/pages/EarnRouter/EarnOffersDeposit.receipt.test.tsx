@@ -178,6 +178,9 @@ jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
   __esModule: true,
   default: {
     isPendleProvider: () => false,
+    isProtocolExecutedStake: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/earnUtils')
+    >('@onekeyhq/shared/src/utils/earnUtils').default.isProtocolExecutedStake,
     shouldSendEarnProtocolVault: () => true,
   },
 }));
@@ -741,6 +744,57 @@ it('ignores a hidden form amount callback while its external owner is being reva
     screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
   ).toBe('swap');
 });
+
+it.each([
+  ['USDC', 'evm--1', null],
+  ['USDT', 'evm--1', 'swap'],
+  ['USDC', 'evm--56', 'bridge'],
+  ['USDT', 'evm--56', 'bridge'],
+] as const)(
+  'only labels available desktop funding routes for %s on %s',
+  (symbol, networkId, expectedRoute) => {
+    const [first, second] = mockOffers;
+    mockVisibleOffers = [
+      {
+        ...first,
+        item: {
+          ...first.item,
+          provider: { ...first.item.provider, name: 'Unitas' },
+        },
+      },
+      second,
+    ];
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        networkAssets={{
+          tokens: [],
+          offersBySymbol: new Map(),
+          heldNetworkIdsBySymbol: new Map(),
+          networks: [],
+          networkById: new Map(),
+          stableSymbols: new Set(),
+          isLoaded: false,
+        }}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol,
+        networkId,
+        isPicked: true,
+      });
+    });
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId('offer-card-b').getAttribute('data-pay-route'),
+    ).toBe(expectedRoute);
+  },
+);
 
 it('drops old receipt callbacks synchronously when selection changes away and back', () => {
   render(

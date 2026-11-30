@@ -580,6 +580,9 @@ const StakeSectionContent = ({
   const [ownPayKey, setOwnPayKey] = useState<string>();
   const payKey = payWith?.onSelectedKeyChange ? payWith.selectedKey : ownPayKey;
   const setPayKey = payWith?.onSelectedKeyChange ?? setOwnPayKey;
+  const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
+    providerName,
+  });
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
@@ -591,6 +594,13 @@ const StakeSectionContent = ({
     // Comparing a kind: the token Pay with stays on. Across networks, where
     // the wallet holds most of it, as a token's own default is (11-05)
     const preferSymbol = payWith?.preferSymbol?.toLowerCase();
+    if (
+      platformEnv.isDesktop &&
+      protocolExecutesStake &&
+      (!preferSymbol || preferSymbol === depositSymbol.toLowerCase())
+    ) {
+      return pay.tokens.find((item) => item.isDepositToken);
+    }
     const preferred = preferSymbol
       ? pay.heldTokens.find(
           (item) => item.token.symbol.toLowerCase() === preferSymbol,
@@ -627,6 +637,7 @@ const StakeSectionContent = ({
     canPayWith,
     depositSymbol,
     isPayAcrossNetworks,
+    protocolExecutesStake,
     pay.defaultToken,
     pay.heldTokens,
     pay.tokens,
@@ -2066,7 +2077,7 @@ const StakeSectionContent = ({
   // what will reach it, so swapped tokens are never left without a deposit
   const handleBeforeSwap = useCallback(
     async (expectedAmount: string) => {
-      if (earnUtils.isProtocolExecutedStake({ providerName })) {
+      if (protocolExecutesStake) {
         Toast.error({
           title: intl.formatMessage({ id: ETranslations.global_not_available }),
         });
@@ -2202,6 +2213,7 @@ const StakeSectionContent = ({
       stakeType,
       networkId,
       pendleSlippage,
+      protocolExecutesStake,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
@@ -2705,6 +2717,7 @@ const StakeSectionContent = ({
         }
         actionLabel={actionLabel}
         depositLineLabel={depositLineLabel}
+        supportsSwapFunding={!platformEnv.isDesktop || !protocolExecutesStake}
         isDisabled={
           isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
         }
