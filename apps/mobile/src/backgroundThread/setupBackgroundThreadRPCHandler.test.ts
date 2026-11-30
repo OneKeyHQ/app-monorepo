@@ -9,6 +9,9 @@ import { createSwapReviewQuoteExpiredError } from '@onekeyhq/shared/src/errors/s
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { createNativeStorageMigrationInconsistentErrorMessage } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
+import { isLeverageUpdateNotApplied } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+
+import type { IBackgroundThreadResponsePayload } from './rpcProtocol';
 
 const mockSharedRPCWrite = jest.fn();
 const mockSharedRPCRegisterReadinessKey = jest.fn();
@@ -327,6 +330,60 @@ describe('background thread RPC handler', () => {
       });
     },
   );
+
+  it.each([
+    {
+      message: 'Cannot lower leverage with an open position',
+      data: { leverageUpdateNotApplied: true, detail: 'must-not-cross' },
+      notApplied: true,
+    },
+    { message: 'Connection reset', data: undefined, notApplied: false },
+  ])(
+    'transports the leverage outcome for "$message"',
+    async ({ message, data, notApplied }) => {
+      const { setBackgroundThreadRequestExecutor } =
+        await import('./setupBackgroundThreadRPCHandler');
+      const error = Object.assign(new Error(message), { data });
+      setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+      dispatchServiceRequest(
+        'leverage',
+        'serviceHyperliquidExchange.updateLeverage',
+        [],
+      );
+      await flushRequest();
+
+      const response = getResponse(
+        'leverage',
+      ) as IBackgroundThreadResponsePayload;
+      expect(response.error?.message).toBe(message);
+      expect(isLeverageUpdateNotApplied(response.error)).toBe(notApplied);
+      expect(response.error?.data).toStrictEqual(
+        notApplied ? { leverageUpdateNotApplied: true } : undefined,
+      );
+    },
+  );
+
+  it('drops the leverage marker from an unrelated service method', async () => {
+    const { setBackgroundThreadRequestExecutor } =
+      await import('./setupBackgroundThreadRPCHandler');
+    const error = Object.assign(new Error('Margin update failed'), {
+      data: { leverageUpdateNotApplied: true },
+    });
+    setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+    dispatchServiceRequest(
+      'margin',
+      'serviceHyperliquidExchange.updateIsolatedMargin',
+      [],
+    );
+    await flushRequest();
+
+    const response = getResponse('margin');
+    expect(response).toMatchObject({
+      ok: false,
+      error: { message: error.message },
+    });
+    expect(response).not.toHaveProperty('error.data');
+  });
 
   it('drops forged swap expiry data and locally created errors for unrelated methods', async () => {
     const { setBackgroundThreadRequestExecutor } =
