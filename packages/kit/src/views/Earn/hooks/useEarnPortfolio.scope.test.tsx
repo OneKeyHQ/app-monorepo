@@ -2,6 +2,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { EthereumSUSDe } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IEarnAccountTokenResponse,
@@ -1096,6 +1097,77 @@ describe('desktop Earn portfolio account ownership', () => {
     view.unmount();
   });
 
+  it('settles a confirmed empty cooldown without dropping normal principal for the same vault', async () => {
+    const position = {
+      provider: 'pendle',
+      networkId: 'evm--1',
+      symbol: 'USDe',
+      vault: EthereumSUSDe,
+    };
+    const normal = investment('12.34');
+    normal.protocol = {
+      ...normal.protocol,
+      symbol: position.symbol,
+      vault: position.vault,
+    };
+    normal.assets = [];
+    normal.earnings24hFiatValue = '0.002';
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([
+      { ...position, type: 'normal', enableBatch: true },
+      { ...position, type: 'airdrop' },
+    ]);
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [normal],
+      errors: [],
+    });
+    mockStaking.fetchAirdropInvestmentDetail.mockResolvedValue({
+      totalFiatValue: '3',
+      protocol: normal.protocol,
+      network: normal.network,
+      assets: [
+        {
+          token: { info: { symbol: position.symbol, logoURI: '' } },
+          airdropAssets: [
+            {
+              kind: 'unstaking',
+              amount: '3',
+              fiatValue: '3',
+              title: { text: 'Unstaking' },
+            },
+          ],
+        },
+      ],
+    });
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    expect(view.result.current.investments[0].airdropAssets).toHaveLength(1);
+
+    mockStaking.fetchAirdropInvestmentDetail.mockResolvedValue(null);
+    await act(() => view.result.current.refresh());
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(view.result.current.investments).toHaveLength(1);
+    expect(view.result.current.investments[0].airdropAssets).toEqual([]);
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('12.34');
+    expect(view.result.current.earnTotalEarnings24hFiatValue.toFixed()).toBe(
+      '0.002',
+    );
+
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [],
+      errors: [],
+    });
+    await act(() => view.result.current.refresh());
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(view.result.current.isSettled).toBe(true);
+    expect(view.result.current.investments).toEqual([]);
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('0');
+    expect(mockCache.a.principalRead).toBe('complete');
+    expect(mockCache.a.investments).toEqual([]);
+    view.unmount();
+  });
+
   it('retains exactly the failing airdrop source read-only until its next successful response', async () => {
     const symbols = ['USDe', 'KAT'];
     mockStaking.getAvailableAssetsV2.mockResolvedValue(
@@ -1276,6 +1348,97 @@ describe('desktop Earn portfolio account ownership', () => {
     });
     expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('20');
     expect(mockCache.b.investments[0].totalFiatValue).toBe('20');
+    view.unmount();
+  });
+
+  it.each([true, false])(
+    'uses the newer provider airdrop outcome when an older full refresh settles last (newer empty: %s)',
+    async (newerEmpty) => {
+      const entry = {
+        type: 'airdrop',
+        networkId: 'evm--1',
+        provider: 'pendle',
+        symbol: 'USDe',
+        vault: EthereumSUSDe,
+      };
+      mockStaking.getAvailableAssetsV2.mockResolvedValue([entry]);
+      mockStaking.fetchAirdropInvestmentDetail.mockResolvedValue(null);
+      const view = renderHook(() => useEarnPortfolio());
+      await waitFor(() =>
+        expect(view.result.current.principalRead).toBe('complete'),
+      );
+      const older = Promise.withResolvers<null>();
+      mockStaking.fetchAirdropInvestmentDetail.mockReturnValueOnce(
+        older.promise,
+      );
+      let full: Promise<void> | undefined;
+      act(() => {
+        full = view.result.current.refresh();
+      });
+      await waitFor(() =>
+        expect(mockStaking.fetchAirdropInvestmentDetail).toHaveBeenCalledTimes(
+          2,
+        ),
+      );
+      if (newerEmpty) {
+        mockStaking.fetchAirdropInvestmentDetail.mockResolvedValueOnce(null);
+      } else {
+        mockStaking.fetchAirdropInvestmentDetail.mockRejectedValueOnce(
+          new OneKeyLocalError('cooldown unavailable'),
+        );
+      }
+      await act(async () => {
+        await view.result.current.refresh({ provider: 'pendle' });
+      });
+      const expected = newerEmpty ? 'complete' : 'airdropIncomplete';
+      expect(view.result.current.principalRead).toBe(expected);
+      await act(async () => {
+        if (newerEmpty)
+          older.reject(new OneKeyLocalError('cooldown unavailable'));
+        else older.resolve(null);
+        await full;
+      });
+      expect(view.result.current.principalRead).toBe(expected);
+      expect(mockCache.a?.principalRead).toBe(expected);
+      expect(view.result.current.investments).toHaveLength(0);
+      view.unmount();
+    },
+  );
+
+  it('keeps independent airdrop failures until recovery or a full catalog removes their source', async () => {
+    const pendle = {
+      type: 'airdrop',
+      networkId: 'evm--1',
+      provider: 'pendle',
+      symbol: 'USDe',
+      vault: EthereumSUSDe,
+    };
+    const morpho = {
+      type: 'airdrop',
+      networkId: 'evm--1',
+      provider: 'morpho',
+      symbol: 'MORPHO',
+    };
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([pendle, morpho]);
+    mockStaking.fetchAirdropInvestmentDetail.mockRejectedValue(
+      new OneKeyLocalError('source unavailable'),
+    );
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('airdropIncomplete'),
+    );
+    mockStaking.fetchAirdropInvestmentDetail.mockResolvedValueOnce(null);
+    await act(async () => {
+      await view.result.current.refresh({ provider: 'pendle' });
+    });
+    expect(view.result.current.principalRead).toBe('airdropIncomplete');
+    mockStaking.getAvailableAssetsV2.mockResolvedValue([pendle]);
+    mockStaking.fetchAirdropInvestmentDetail.mockResolvedValue(null);
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.principalRead).toBe('complete');
+    expect(mockCache.a?.principalRead).toBe('complete');
     view.unmount();
   });
 });

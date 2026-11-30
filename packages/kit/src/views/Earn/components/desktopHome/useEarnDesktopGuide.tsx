@@ -105,16 +105,17 @@ export function useEarnDesktopGuide({
     walletId,
   ]);
   const guide = useEarnGuide();
-  // The guide can't be put away: an account back to no positions after
-  // finishing it starts over
-  const isFinishedWithoutPositions = shouldResetCompletedGuide({
-    isDesktop: Boolean(platformEnv.isDesktop),
-    isPreview: guide.isPreview,
-    isLoading: isLoading || Boolean(isScopePending),
-    hasWallet,
-    hasPositions,
-    saved: guide.saved,
-  });
+  // The store's live scope follows the account in an effect.
+  const isFinishedWithoutPositions =
+    guide.scope === guideScope &&
+    shouldResetCompletedGuide({
+      isDesktop: Boolean(platformEnv.isDesktop),
+      isPreview: guide.isPreview,
+      isLoading: isLoading || Boolean(isScopePending),
+      hasWallet,
+      hasPositions,
+      saved: guide.saved,
+    });
   useEffect(() => {
     if (isFinishedWithoutPositions) {
       earnGuideStore.reset(guideScope);

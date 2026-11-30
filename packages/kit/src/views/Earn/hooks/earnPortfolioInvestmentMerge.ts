@@ -104,9 +104,14 @@ const clearAirdropInvestment = (
   return { ...rest, airdropAssets: [] };
 };
 
-const hasEarnPortfolioNormalAssets = (
-  investment: IEarnPortfolioInvestment | undefined,
-) => Boolean(investment?.assets.length);
+const hasEarnPortfolioNormalPosition = (
+  investment: IEarnPortfolioInvestment,
+) => {
+  const principal = new BigNumber(investment.totalFiatValue);
+  return (
+    investment.assets.length > 0 || (principal.isFinite() && principal.gt(0))
+  );
+};
 
 export const removeEarnPortfolioInvestmentSource = ({
   requestMap,
@@ -128,7 +133,7 @@ export const removeEarnPortfolioInvestmentSource = ({
       : clearAirdropInvestment(existing);
 
   if (
-    hasEarnPortfolioNormalAssets(nextInvestment) ||
+    hasEarnPortfolioNormalPosition(nextInvestment) ||
     hasEarnPortfolioAirdropAssets(nextInvestment)
   ) {
     requestMap.set(key, nextInvestment);
@@ -220,8 +225,13 @@ export const applyEarnPortfolioFetchResult = ({
   if (result.remove) {
     sourceUpdatedKeys.add(result.key);
 
-    if (
-      result.source === 'normal' &&
+    if (result.source === 'airdrop') {
+      removeEarnPortfolioInvestmentSource({
+        requestMap,
+        key: result.key,
+        source: result.source,
+      });
+    } else if (
       preserveAirdropOnNormalRemove &&
       existing &&
       hasEarnPortfolioAirdropAssets(existing)

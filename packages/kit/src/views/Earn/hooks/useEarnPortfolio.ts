@@ -352,6 +352,13 @@ async function fetchSingleInvestment(
         params,
       );
 
+    if (result === null) {
+      return {
+        key: createEarnPortfolioRequestKey(params),
+        source: 'airdrop',
+        remove: true,
+      };
+    }
     return normalizeAirdropInvestmentResult(
       params,
       result,
@@ -631,6 +638,7 @@ export const useEarnPortfolio = ({
 
   const lastSyncedValuesRef = useRef({ totalFiatValue: '', earnings24h: '' });
   const sourceVersionsRef = useRef(new Map<string, number>());
+  const failedAirdropKeysRef = useRef(new Set<string>());
   const metadataVersionRef = useRef(0);
   const hasSettledSnapshotRef = useRef(cachedInvestments !== undefined);
   const latestFullKeysRef = useRef<
@@ -673,6 +681,7 @@ export const useEarnPortfolio = ({
       setDisplayScope(accountScope);
       lastSyncedValuesRef.current = { totalFiatValue: '', earnings24h: '' };
       sourceVersionsRef.current.clear();
+      failedAirdropKeysRef.current.clear();
       metadataVersionRef.current = 0;
       hasSettledSnapshotRef.current = false;
       principalReadRef.current = undefined;
@@ -852,17 +861,23 @@ export const useEarnPortfolio = ({
           requests: batchCandidateRequests,
         });
 
-        const applyResult = (result: IEarnPortfolioInvestmentFetchResult) => {
+        const isSourceOutdated = (
+          key: string,
+          source: 'normal' | 'airdrop',
+        ) => {
           const latestFull = latestFullKeysRef.current;
-          if (
-            latestFull &&
-            latestFull.sequence > requestId.sequence &&
-            !latestFull[result.source].has(result.key)
-          )
-            return;
-          const versionKey = JSON.stringify([result.key, result.source]);
-          const lastVersion = sourceVersionsRef.current.get(versionKey) ?? 0;
-          if (lastVersion > requestId.sequence) return;
+          return (
+            (sourceVersionsRef.current.get(JSON.stringify([key, source])) ??
+              0) > requestId.sequence ||
+            Boolean(
+              latestFull &&
+              latestFull.sequence > requestId.sequence &&
+              !latestFull[source].has(key),
+            )
+          );
+        };
+        const applyResult = (result: IEarnPortfolioInvestmentFetchResult) => {
+          if (isSourceOutdated(result.key, result.source)) return;
           const requestMap = new Map(investmentMapRef.current);
           const shouldPreserveAirdrop = result.source === 'normal';
 
@@ -879,7 +894,12 @@ export const useEarnPortfolio = ({
             return;
           }
 
-          sourceVersionsRef.current.set(versionKey, requestId.sequence);
+          sourceVersionsRef.current.set(
+            JSON.stringify([result.key, result.source]),
+            requestId.sequence,
+          );
+          if (result.source === 'airdrop')
+            failedAirdropKeysRef.current.delete(result.key);
           investmentMapRef.current = requestMap;
           if (isMountedRef.current) {
             throttledUIUpdate();
@@ -1104,11 +1124,22 @@ export const useEarnPortfolio = ({
           }
 
           if (platformEnv.isDesktop) {
+            if (!isPartialRefresh && isLatestFull(requestId)) {
+              // A failed read can leave no investment row to prune above.
+              failedAirdropKeysRef.current.forEach((key) => {
+                if (
+                  !airdropKeysToFetch.has(key) &&
+                  !isSourceOutdated(key, 'airdrop')
+                ) {
+                  failedAirdropKeysRef.current.delete(key);
+                }
+              });
+            }
             airdropKeysFailedInThisSession.forEach((key) => {
+              if (isSourceOutdated(key, 'airdrop')) return;
               const versionKey = JSON.stringify([key, 'airdrop']);
-              const version = sourceVersionsRef.current.get(versionKey) ?? 0;
-              if (version > requestId.sequence) return;
               sourceVersionsRef.current.set(versionKey, requestId.sequence);
+              failedAirdropKeysRef.current.add(key);
               const cached = requestMap.get(key);
               if (!cached?.airdropAssets.length) return;
               requestMap.set(key, {
@@ -1125,12 +1156,14 @@ export const useEarnPortfolio = ({
 
           updateInvestments(new Map(requestMap), true);
 
+          const hasFailedAirdrop = platformEnv.isDesktop
+            ? failedAirdropKeysRef.current.size > 0
+            : airdropKeysFailedInThisSession.size > 0;
           if (!isPartialRefresh && isLatestFull(requestId)) {
             hasSettledSnapshotRef.current = true;
             let status: IEarnPrincipalRead = 'complete';
             if (normalKeysFailedInThisSession.size) status = 'failed';
-            else if (airdropKeysFailedInThisSession.size)
-              status = 'airdropIncomplete';
+            else if (hasFailedAirdrop) status = 'airdropIncomplete';
             const snapshot = {
               scope: accountScope,
               status,
@@ -1144,12 +1177,30 @@ export const useEarnPortfolio = ({
             setSettledScope(accountScope);
             finishLoadingNewAccount();
             setIsLoading(false);
+          } else if (isPartialRefresh && platformEnv.isDesktop) {
+            const previous = principalReadRef.current;
+            // A partial read may recover its source once a full read has
+            // established coverage. An old cache may omit which source failed.
+            if (
+              previous &&
+              previous.status !== 'failed' &&
+              (latestFullKeysRef.current || hasFailedAirdrop)
+            ) {
+              const status = hasFailedAirdrop
+                ? 'airdropIncomplete'
+                : 'complete';
+              if (status !== previous.status) {
+                const snapshot = { ...previous, status } as const;
+                principalReadRef.current = snapshot;
+                setPrincipalSnapshot(snapshot);
+              }
+            }
           }
 
           if (earnAccountKey && hasSettledSnapshotRef.current) {
-            const principalRead = principalReadRef.current;
             setPortfolioCache((prev) => {
               if (isRequestStale(requestId)) return prev;
+              const principalRead = principalReadRef.current;
               return {
                 ...prev,
                 [earnAccountKey]: {

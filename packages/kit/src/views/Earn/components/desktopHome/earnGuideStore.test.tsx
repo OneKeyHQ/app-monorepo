@@ -5,8 +5,25 @@ import { act, renderHook } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { earnGuideStore, useEarnGuide } from './earnGuideStore';
+import { useEarnDesktopGuide } from './useEarnDesktopGuide';
 
 import type { IEarnGuideSaved } from './earnGuide.utils';
+
+jest.mock('react-native-reanimated', () => ({
+  useReducedMotion: () => true,
+}));
+jest.mock('@onekeyhq/components/src/shared/imperativeOverlayMount', () => ({}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({}),
+}));
+jest.mock('@onekeyhq/kit/src/routes/Modal/lazyModalNavigator', () => ({
+  preloadModalNavigator: async () => {},
+}));
+jest.mock('../../../Staking/router', () => ({
+  preloadEarnGuide: async () => {},
+}));
+jest.mock('./EarnGuideGhost', () => ({}));
 
 let mockPersisted: Record<string, IEarnGuideSaved> = {};
 let mockIsDesktop = true;
@@ -161,6 +178,40 @@ it('resets completed progress while retaining display preferences', () => {
   earnGuideStore.save('legacy-reset', { completed: true });
   earnGuideStore.reset('legacy-reset');
   expect(earnGuideStore.getSnapshot().saved['legacy-reset']).toBeUndefined();
+});
+
+it('resets legacy completion only for the wallet whose empty portfolio is shown', () => {
+  const first = 'legacy-guide-owner';
+  const second = 'completed-guide-owner';
+  const currentProgress = {
+    flowVersion: 2 as const,
+    completed: true,
+    depositedAt: 123,
+    skipped: true,
+  };
+  earnGuideStore.save(first, { completed: true, collapsed: true });
+  earnGuideStore.save(second, currentProgress);
+  const view = renderHook(
+    ({ accountId, hasPositions }) =>
+      useEarnDesktopGuide({
+        accountId,
+        hasWallet: true,
+        hasPositions,
+        isLoading: false,
+        walletNetworkGroups: [],
+        isActive: true,
+        isWide: true,
+      }),
+    { initialProps: { accountId: first, hasPositions: true } },
+  );
+  view.rerender({ accountId: second, hasPositions: false });
+  expect(earnGuideStore.getSnapshot().saved[second]).toEqual(currentProgress);
+  expect(view.result.current.guide.isShown).toBe(false);
+  view.rerender({ accountId: first, hasPositions: false });
+  expect(earnGuideStore.getSnapshot().saved[first]).toEqual({
+    collapsed: true,
+  });
+  view.unmount();
 });
 
 it.each(['web', 'native'])(

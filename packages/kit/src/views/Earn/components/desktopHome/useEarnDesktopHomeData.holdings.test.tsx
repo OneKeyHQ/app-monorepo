@@ -239,6 +239,57 @@ it('keeps a failed fresh network visible as an error until retry succeeds', asyn
   expect(view.result.current.isLoaded).toBe(true);
 });
 
+it('uses verified Base balances for the guide while another external network has failed', async () => {
+  const base = 'evm--8453';
+  const networks = [base, 'evm--1'];
+  const accounts = {
+    accountsInfo: networks.map((networkId) => ({
+      accountId,
+      networkId,
+      apiAddress: '0xaaa',
+    })),
+  };
+  mockGetAllNetworkAccounts
+    .mockResolvedValueOnce(accounts)
+    .mockResolvedValueOnce(accounts);
+  const cached = networks.map((networkId) => ({ ...local('1')[0], networkId }));
+  mockGetAccountsLocalTokens
+    .mockResolvedValueOnce(cached)
+    .mockResolvedValueOnce(cached);
+  const baseRead = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens
+    .mockReturnValueOnce(baseRead.promise)
+    .mockRejectedValue(new Error('unavailable'));
+
+  const view = renderHook(() =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: networks,
+    }),
+  );
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
+  expect(view.result.current.isGuideBalanceReady).toBe(false);
+  await act(async () => {
+    baseRead.resolve(fresh('0'));
+    await baseRead.promise;
+  });
+  await waitFor(() =>
+    expect(view.result.current.isGuideBalanceReady).toBe(true),
+  );
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.hasError).toBe(true);
+  expect(
+    view.result.current.networkGroups.map(({ networkId }) => networkId),
+  ).toEqual([base]);
+
+  await act(async () => view.result.current.refresh());
+  await waitFor(() =>
+    expect(view.result.current.isGuideBalanceReady).toBe(false),
+  );
+  expect(view.result.current.hasError).toBe(true);
+  expect(view.result.current.networkGroups).toHaveLength(0);
+});
+
 it('does not publish an old fresh response after switching A to B to A', async () => {
   const old = Promise.withResolvers<ReturnType<typeof fresh>>();
   mockFetchAccountTokens

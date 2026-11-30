@@ -14,6 +14,7 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EtherFiLiquidReferContract,
+  EthereumSUSDe,
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -2172,18 +2173,72 @@ class ServiceStaking extends ServiceBase {
 
     const { accountId, ...rest } = params;
 
-    const response = await client.get<{ data: IEarnAirdropInvestmentItemV2 }>(
-      `/earn/v1/investment/airdrop-detail`,
-      {
-        params: rest,
-        headers:
-          await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
-            accountId,
-          }),
-      },
-    );
+    const headers =
+      await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+        accountId,
+      });
+    try {
+      const response = await client.get<{ data: IEarnAirdropInvestmentItemV2 }>(
+        '/earn/v1/investment/airdrop-detail',
+        { params: rest, headers },
+      );
+      if (!response.data.data) {
+        throw new OneKeyLocalError('Missing airdrop investment detail');
+      }
+      return response.data.data;
+    } catch (error) {
+      if (
+        platformEnv.isDesktop &&
+        error instanceof OneKeyServerApiError &&
+        error.code === 70_018 &&
+        params.networkId === getNetworkIdsMap().eth &&
+        params.provider.toLowerCase() === 'pendle' &&
+        params.symbol === 'USDe' &&
+        params.vault?.toLowerCase() === EthereumSUSDe.toLowerCase() &&
+        !params.ptAddress &&
+        // An unavailable second read leaves the original detail error in force.
+        (await this.isEmptyEthenaCooldown(params.accountAddress).catch(
+          () => false,
+        ))
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
 
-    return response.data.data;
+  private async isEmptyEthenaCooldown(accountAddress: string) {
+    // This legacy Pendle entry only represents the account's sUSDe cooldown.
+    // Its amount stays in the contract after the wallet's token balance is zero.
+    const { Interface } = await import('@ethersproject/abi');
+    const contract = new Interface([
+      'function cooldowns(address) view returns (uint104 cooldownEnd, uint152 underlyingAmount)',
+    ]);
+    const method = 'cooldowns';
+    const [read] = await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>({
+      networkId: getNetworkIdsMap().eth,
+      origin: 'onekey://earn',
+      request: {
+        id: 0,
+        jsonrpc: '2.0',
+        method: 'eth_call',
+        params: [
+          {
+            to: EthereumSUSDe,
+            data: contract.encodeFunctionData(method, [accountAddress]),
+          },
+          'latest',
+        ],
+      },
+    });
+    const result = await read;
+    if (typeof result !== 'string' || result.length !== 130) return false;
+    const [cooldownEnd] = contract.decodeFunctionResult(method, result);
+    // Require an exact ABI tuple with zero principal, including canonical padding.
+    return (
+      contract.encodeFunctionResult(method, [cooldownEnd, 0]) ===
+      result.toLowerCase()
+    );
   }
 
   _getAvailableAssets = memoizee(

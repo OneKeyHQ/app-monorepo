@@ -532,20 +532,28 @@ export function Carousel<T>({
     ? layout.width
     : `${layout.width}-${layout.height}`;
 
+  // A desktop banner can resize while its artwork is visible. Use the
+  // declared height on the same render instead of waiting for onLayout.
+  const viewportHeight =
+    preservePageOnHeightChange && typeof containerStyle?.height === 'number'
+      ? containerStyle.height
+      : layout.height;
   const containerSizeStyle = useMemo(
     () => ({
       width: pageWidthProp || layout.width,
-      height: pageWidthProp ? '100%' : layout.height,
+      height: pageWidthProp ? '100%' : viewportHeight,
     }),
-    [pageWidthProp, layout.width, layout.height],
+    [pageWidthProp, layout.width, viewportHeight],
   );
 
   const pagerViewStyle = useMemo(
     () => ({
       width: (pageWidthProp || layout.width) as number,
-      height: (pageWidthProp ? '100%' : layout.height) as number | `${number}%`,
+      height: (pageWidthProp ? '100%' : viewportHeight) as
+        | number
+        | `${number}%`,
     }),
-    [pageWidthProp, layout.width, layout.height],
+    [pageWidthProp, layout.width, viewportHeight],
   );
 
   const pageItemStyle = useMemo(

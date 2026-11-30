@@ -603,7 +603,7 @@ export function EarnDesktopHome({
     hasPositions,
     isLoading:
       !activeAccount.ready ||
-      (!hasNoWallet && (guidePositionsLoading || !wallet.isLoaded)),
+      (!hasNoWallet && (guidePositionsLoading || !wallet.isGuideBalanceReady)),
     walletNetworkGroups: wallet.networkGroups,
     isActive,
     isWide: media.gtMd,
@@ -907,6 +907,7 @@ export function EarnDesktopHome({
       />
     ) : null;
   const canShowPortfolioValue =
+    showEmptyPortfolioHome ||
     isValueUpdating ||
     (hasCurrentDesktopOwner &&
       !hasNoWallet &&

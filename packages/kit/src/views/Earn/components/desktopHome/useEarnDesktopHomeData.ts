@@ -43,6 +43,7 @@ import {
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import { sumWalletHoldings } from './earnDesktopHome.utils';
+import { getEarnGuideNetworkId } from './earnGuide.utils';
 import { useContentStable } from './useContentStable';
 import { useEarnBorrowMarketList } from './useEarnBorrowMarketList';
 
@@ -1659,6 +1660,17 @@ export function useEarnDesktopWalletHoldings({
     (!isExternal || (isOwnerCurrent() && !hasError)) &&
     visibleCache.scope === scope &&
     (visibleCache.hasTokens || !refreshKey || visibleFresh.scope === scope);
+  // The guide needs only Base. A local token list alone cannot establish
+  // its balance; networkGroups already excludes revoked owners and failures.
+  const isGuideBalanceReady = isExternal
+    ? visibleFresh.scope === scope &&
+      networkGroups.some(
+        (group) =>
+          group.accountId === ownerAccountId &&
+          group.networkId === getEarnGuideNetworkId() &&
+          visibleFresh.groups.has(walletGroupKey(group)),
+      )
+    : isLoaded;
 
   const accounts =
     ownerReady &&
@@ -1672,6 +1684,7 @@ export function useEarnDesktopWalletHoldings({
     accounts,
     accountNetworkIds,
     isLoaded,
+    isGuideBalanceReady,
     hasError,
     refresh,
     isExternalOwner: isExternal,

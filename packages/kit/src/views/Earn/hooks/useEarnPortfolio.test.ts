@@ -98,6 +98,27 @@ const assets = ['market-a', 'market-b'].map((vault) => ({
 }));
 
 describe('portfolio normal and airdrop source merging', () => {
+  it('clears the airdrop valuation while retaining normal principal reported without asset rows', () => {
+    const position: IEarnPortfolioInvestment = {
+      ...investment('vault', '12.34'),
+      earnings24hFiatValue: '0.002',
+      assets: [],
+      airdropAssets: [],
+      airdropFiatValue: '3',
+    };
+    const requestMap = new Map([['position', position]]);
+    applyEarnPortfolioFetchResult({
+      requestMap,
+      result: { key: 'position', source: 'airdrop', remove: true },
+      normalKeysUpdatedInSession: new Set(),
+      airdropKeysUpdatedInSession: new Set(),
+    });
+    expect(requestMap.get('position')).toEqual({
+      ...position,
+      airdropFiatValue: undefined,
+    });
+  });
+
   it.each(['normal-first', 'airdrop-first'] as const)(
     'preserves the airdrop value when both sources arrive %s',
     (order) => {
