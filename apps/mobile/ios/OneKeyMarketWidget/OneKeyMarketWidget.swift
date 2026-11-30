@@ -218,14 +218,17 @@ struct MarketWidgetView: View {
           MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
             .padding(.top, 17)
           Spacer(minLength: 10)
-          HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
-              .font(.system(size: 14, weight: .medium)).lineLimit(1)
-            change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
-            Spacer(minLength: 0)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
+                .font(.system(size: 14, weight: .medium)).lineLimit(1)
+              change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
+                .layoutPriority(1)
+              Spacer(minLength: 0)
+            }
+            quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
+              .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
           }
-          quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
-            .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
         } else { emptyState }
       }
       .padding(17)
