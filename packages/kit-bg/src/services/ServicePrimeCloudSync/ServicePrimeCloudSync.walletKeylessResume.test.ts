@@ -360,8 +360,14 @@ it.each([
     if (scenario === 'pending-local-metadata') {
       const name = 'Newer unsynced wallet name';
       const dataTime = baseTime + 500;
+      await localDb.setWalletNameAndAvatar({
+        walletId: wallet.id,
+        name,
+        avatar: { img: 'cat' },
+        skipSaveLocalSyncItem: true,
+      });
       const candidate = await prime.syncManagers.wallet.buildSyncItemByDBQuery({
-        dbRecord: { ...wallet, name, avatar: '{"img":"cat"}' },
+        dbRecord: await localDb.getWallet({ walletId: wallet.id }),
         syncCredential: credential,
         isDeleted: false,
         dataTime,
@@ -377,12 +383,6 @@ it.each([
       });
       if (!rawData)
         throw new OneKeyLocalError('Missing pending wallet metadata');
-      await localDb.setWalletNameAndAvatar({
-        walletId: wallet.id,
-        name,
-        avatar: { img: 'cat' },
-        skipSaveLocalSyncItem: true,
-      });
       await localDb.updateSyncItem({
         ids: [key.key],
         updater: (current) => ({ ...current, rawData }),
@@ -390,7 +390,7 @@ it.each([
       const downloaded = await localDb.getSyncItem({ id: key.key });
       if (!downloaded) throw new OneKeyLocalError('Missing wallet row');
       await prime.syncManagers.wallet.syncToScene({
-        items: [downloaded],
+        items: [{ ...downloaded }],
         syncCredential: credential,
         forceSync: true,
       });
