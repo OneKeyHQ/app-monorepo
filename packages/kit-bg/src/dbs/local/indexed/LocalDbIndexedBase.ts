@@ -23,6 +23,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
+import { getAppResetSummaryRecorder } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
@@ -438,6 +439,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   // ---------------------------------------------- public methods
 
   async deleteIndexedDb(onBlocked?: (bucket: string) => void) {
+    const recordSummary = getAppResetSummaryRecorder();
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
@@ -445,25 +447,33 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         const storageBuckets = (globalThis.navigator as INavigator | undefined)
           ?.storageBuckets;
         const operationId = generateUUID();
-        const pending = new Set<string>();
-        const log = (name: string, event: string, deadlineMs?: number) =>
+        const pending = new Map<string, number>();
+        const log = (name: string, event: string, deadlineMs?: number) => {
+          const stage = `walletDatabase:${name}`;
+          const start = pending.get(name);
+          recordSummary(
+            stage,
+            event,
+            start === undefined ? undefined : Date.now() - start,
+          );
           defaultLogger.setting.page.appResetStage({
             operationId,
-            stage: `walletDatabase:${name}`,
+            stage,
             event,
             ...(deadlineMs === undefined ? {} : { deadlineMs }),
           });
+        };
         // Observe delayed databases without changing their cleanup outcome.
         const reportAfterMs = 5000;
         const timer = setTimeout(() => {
-          for (const name of pending) log(name, 'timeout', reportAfterMs);
+          for (const name of pending.keys()) log(name, 'timeout', reportAfterMs);
         }, reportAfterMs);
         const results = await Promise.allSettled(
           bucketNames.map(async (bucketName) => {
             const name = storageBuckets
               ? bucketName
               : indexedDBUtils.buildDbName(bucketName);
-            pending.add(name);
+            pending.set(name, Date.now());
             log(name, 'start');
             try {
               if (storageBuckets) {
