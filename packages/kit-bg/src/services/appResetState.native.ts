@@ -71,6 +71,23 @@ export async function consumeAppRecoveryTestFault(
   return true;
 }
 
+// Native reset diagnostics use the existing file logger.
+export function getAppResetSummaryRecorder() {
+  return (_stage: string, _event: string, _elapsedMs?: number) => {};
+}
+
+export const beginAppResetSummary = getAppResetSummaryRecorder;
+
+export function saveAppResetSummary(
+  _outcome?: 'cleanup-completed' | 'reset-failed',
+): Promise<void> {
+  return Promise.resolve();
+}
+
+export function getAppResetSummaryLog(): Promise<string> {
+  return Promise.resolve('');
+}
+
 export function listenForAppReset(_onIsolate: () => void) {}
 
 export function broadcastAppReset(_stage: 'isolating' | 'completed') {}

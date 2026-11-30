@@ -118,6 +118,7 @@ type IResetStageLogger = (
 ) => void;
 
 const resetStageErrorDetails = new WeakMap<Error, string>();
+const RESET_SWEEP_DEADLINE_REACHED = Symbol('reset sweep deadline reached');
 
 function createResetStageError(
   message: string,
@@ -519,11 +520,12 @@ class ServiceApp extends ServiceBase {
               // Give the matching cached assets a chance to be removed first.
               await cacheCleanup;
             }
-            if (!canContinue() || Date.now() >= deadline) return;
+            if (!canContinue()) return;
+            if (Date.now() >= deadline) throw RESET_SWEEP_DEADLINE_REACHED;
             await IndexedDBPromised.clearDatabaseForReset(
               indexedDB,
               name,
-              () => log(stage, 'blocked', { detail: name }),
+              () => log(`optionalIndexedDB:${name}`, 'blocked'),
               canContinue,
               name === BROWSER_LOG_DATABASE
                 ? (transaction) => {
@@ -555,21 +557,22 @@ class ServiceApp extends ServiceBase {
         };
         for (const { name } of databases) {
           if (Date.now() >= dispatchDeadline) break;
-          if (!name || name === APP_RESET_CONTROL_NAME) continue;
-          pending.add(name);
-          log(`deleteIndexedDB:${name}`, 'start');
-          try {
-            // Do not await or retry. An issued request may remain queued.
-            const request = indexedDB.deleteDatabase(name);
-            request.onblocked = () => log(`deleteIndexedDB:${name}`, 'blocked');
-            request.onsuccess = () => finish(name, 'cleared');
-            request.onerror = (event) => {
-              event.preventDefault();
-              event.stopPropagation();
+          if (name && name !== APP_RESET_CONTROL_NAME) {
+            pending.add(name);
+            log(`deleteIndexedDB:${name}`, 'start');
+            try {
+              // Do not await or retry. An issued request may remain queued.
+              const request = indexedDB.deleteDatabase(name);
+              request.onblocked = () => log(`deleteIndexedDB:${name}`, 'blocked');
+              request.onsuccess = () => finish(name, 'cleared');
+              request.onerror = (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                finish(name, 'failed');
+              };
+            } catch {
               finish(name, 'failed');
-            };
-          } catch {
-            finish(name, 'failed');
+            }
           }
         }
         if (pending.size) {
@@ -754,7 +757,16 @@ class ServiceApp extends ServiceBase {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     log(stage, 'start', { deadlineMs });
+    const makeTimeoutError = () => {
+      timedOut = true;
+      log(stage, 'timeout', { elapsedMs: Date.now() - start, deadlineMs });
+      return createResetStageError(
+        `App reset timed out at ${stage}. Retry Reset App.`,
+        'timed out',
+      );
+    };
     try {
+      if (deadlineMs <= 0) throw makeTimeoutError();
       // Rejoin a native or database operation after its deadline.
       // Starting another delete could leave it queued behind a successful retry.
       const pending =
@@ -771,24 +783,13 @@ class ServiceApp extends ServiceBase {
       const result = await Promise.race([
         pending,
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            log(stage, 'timeout', {
-              elapsedMs: Date.now() - start,
-              deadlineMs,
-            });
-            reject(
-              createResetStageError(
-                `App reset timed out at ${stage}. Retry Reset App.`,
-                'timed out',
-              ),
-            );
-          }, deadlineMs);
+          timer = setTimeout(() => reject(makeTimeoutError()), deadlineMs);
         }),
       ]);
       log(stage, 'completed', { elapsedMs: Date.now() - start });
       return result;
     } catch (error) {
+      if (error === RESET_SWEEP_DEADLINE_REACHED) throw makeTimeoutError();
       const detail = this.formatResetErrorDetail(error);
       log(stage, 'failed', {
         elapsedMs: Date.now() - start,
@@ -911,8 +912,8 @@ class ServiceApp extends ServiceBase {
       try {
         await this.resetAppInternal(currentMarker, tryRemote && !pendingMarker);
       } catch (error) {
-        this.backgroundApi.serviceLogger?.markResetFailed?.();
         await saveAppResetSummary('reset-failed');
+        this.backgroundApi.serviceLogger?.markResetFailed?.();
         throw error;
       }
     });

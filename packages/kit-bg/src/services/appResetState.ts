@@ -105,12 +105,12 @@ export function getAppResetSummaryRecorder() {
       return;
     }
     const { entries } = summary;
-    const result =
-      event === 'start'
-        ? 'started-result-unknown'
-        : event === 'clear_failed' || event === 'cancel_failed'
-          ? 'failed'
-          : event;
+    let result = event;
+    if (event === 'start') {
+      result = 'started-result-unknown';
+    } else if (event === 'clear_failed' || event === 'cancel_failed') {
+      result = 'failed';
+    }
     if (!entries.has(stage) && entries.size >= SUMMARY_MAX_ENTRIES) {
       summary.truncated = true;
       if (

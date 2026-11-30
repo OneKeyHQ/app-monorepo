@@ -164,7 +164,10 @@ class ServiceLogger extends ServiceBase {
         await loggerUtils.flushPendingRepeat();
         // resetDiagnosticBuffer is already capped at 256 KiB (below both export limits).
         const snapshot = new Blob(
-          this.resetDiagnosticBuffer.map((item) => item.message),
+          [
+            ...this.resetDiagnosticBuffer.map((item) => item.message),
+            await getAppResetSummaryLog(),
+          ],
           { type: 'text/plain' },
         );
         return createLogArchive(snapshot, isCancelled);
