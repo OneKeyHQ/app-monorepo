@@ -83,6 +83,7 @@ import {
   settingsPersistAtom,
 } from '../states/jotai/atoms';
 import { perpTokenFavoritesPersistAtom } from '../states/jotai/atoms/perps';
+import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
 import ServiceBase from './ServiceBase';
 import { MOCK_MARKET_BANNER_LIST } from './ServiceMarketV2.const';
@@ -547,7 +548,11 @@ class ServiceMarketV2 extends ServiceBase {
     cursor?: string;
     timeFrom?: number;
     timeTo?: number;
-  }) {
+  }): Promise<IMarketAccountTokenTransactionsResponse> {
+    // Such a chain's addresses never reach address-scoped backend endpoints.
+    if (await isAddressWithheldFromBackend({ networkId })) {
+      return { list: [] };
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       code: number;

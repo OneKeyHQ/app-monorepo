@@ -1,5 +1,7 @@
 import axios from 'axios';
 
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
+
 import ServiceMarketV2 from './ServiceMarketV2';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
@@ -56,5 +58,19 @@ describe('ServiceMarketV2 account transactions', () => {
       '/utility/v2/market/account/token/transactions',
       { params: { ...params, currency: 'usd' } },
     );
+  });
+
+  it('never sends an address the chain withholds from the backend', async () => {
+    const service = new ServiceMarketV2({ backgroundApi: {} });
+    const getClient = jest.spyOn(service, 'getClient');
+
+    await expect(
+      service.fetchMarketAccountTokenTransactions({
+        ...params,
+        networkId: presetNetworksMap.xmr.id,
+        tokenAddress: '',
+      }),
+    ).resolves.toEqual({ list: [] });
+    expect(getClient).not.toHaveBeenCalled();
   });
 });
