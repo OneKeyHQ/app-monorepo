@@ -202,6 +202,7 @@ import {
   getForeignAccountDeletion,
   getOfflinePublicAccountSnapshotFill,
   hasPublicAccountSnapshotWriteGuard,
+  isLocalAccountRecreation,
   isPreparedAccountDeletion,
   isRejectedPublicAccountSnapshotWrite,
   isUnsyncedPublicAccountSnapshotRemoval,
@@ -5657,10 +5658,31 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (!updateItem) {
       return;
     }
+    const replacesDeletionWithLocalCreation =
+      isLocalAccountRecreation(updateItem) &&
+      item.id === updateItem.id &&
+      item.dataType === EPrimeCloudSyncDataType.Account &&
+      updateItem.dataType === EPrimeCloudSyncDataType.Account &&
+      Boolean(item.isDeleted || item.pendingPublicAccountDeletionAt) &&
+      !updateItem.isDeleted &&
+      !updateItem.data &&
+      !updateItem.pwdHash &&
+      !updateItem.serverUploaded &&
+      Boolean(updateItem.rawData) &&
+      (updateItem.dataTime ?? 0) >
+        Math.max(item.dataTime ?? 0, item.pendingPublicAccountDeletionAt ?? 0);
+    if (
+      isLocalAccountRecreation(updateItem) &&
+      !replacesDeletionWithLocalCreation
+    ) {
+      rejectPublicAccountSnapshotWrite(updateItem);
+      return;
+    }
     // Ordinary pool writes cannot replace a deletion that still needs its
-    // original Cloud key. A validated local edit uses the same snapshot CAS.
+    // original Cloud key. Explicit recreation uses fresh local public data.
     if (
       item.pendingPublicAccountDeletionAt &&
+      !replacesDeletionWithLocalCreation &&
       (item.pwdHash !== updateItem.pwdHash ||
         !hasPublicAccountSnapshotWriteGuard(updateItem) ||
         updateItem.serverUploaded ||
@@ -5765,7 +5787,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const tempUpdateItem: IDBCloudSyncItem = {
       // base fields
       id: item.id, // key
-      rawKey: item.rawKey,
+      rawKey: replacesDeletionWithLocalCreation
+        ? updateItem.rawKey
+        : item.rawKey,
       dataType: item.dataType,
       // update fields
       rawData: updateItem.rawData,
@@ -5785,6 +5809,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         updateItem.pendingPublicAccountDeletionHash,
     };
 
+    if (replacesDeletionWithLocalCreation && !('record' in item)) {
+      delete item.remoteHardwareAccountTombstoneProof;
+    }
     Object.keys(tempUpdateItem).forEach((key) => {
       if (!['id'].includes(key)) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -11164,8 +11191,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                     !isPublicAccountCreationContext(
                       publicAccountCreationContext,
                     ) ||
-                    Array.from(explicitRestores.values()).some((restored) =>
-                      isRejectedPublicAccountSnapshotWrite(restored.item),
+                    Array.from(explicitRestores.values()).some(
+                      ({ item }) =>
+                        !isLocalAccountRecreation(item) &&
+                        isRejectedPublicAccountSnapshotWrite(item),
                     )
                   ) {
                     throw new OneKeyLocalError(
@@ -11505,9 +11534,17 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           return addResults0;
         },
       );
-      if (deferredRestoreKeys.size) {
+      const pendingEncryptionCount = Array.from(
+        explicitRestores.values(),
+      ).filter(
+        ({ item }) =>
+          isLocalAccountRecreation(item) &&
+          !isRejectedPublicAccountSnapshotWrite(item),
+      ).length;
+      if (deferredRestoreKeys.size || pendingEncryptionCount) {
         defaultLogger.cloudSync.account.localCreationCommitted({
           deferredRestoreCount: deferredRestoreKeys.size,
+          pendingEncryptionCount,
         });
       }
       // Never cache before commit: a failed transaction must retry the repair.

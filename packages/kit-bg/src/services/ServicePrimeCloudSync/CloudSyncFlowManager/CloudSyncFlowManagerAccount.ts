@@ -39,6 +39,7 @@ import {
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
 import {
+  rememberLocalAccountRecreation,
   rememberPreparedAccountDeletion,
   rememberPublicAccountSnapshotWrite,
   removeUnsyncedPublicAccountSnapshot,
@@ -314,35 +315,52 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     });
     if (!existing?.isDeleted && !existing?.pendingPublicAccountDeletionAt)
       return undefined;
-    const deferRestore = (
+    const existingDataTime = Math.max(
+      existing.dataTime ?? 0,
+      existing.pendingPublicAccountDeletionAt ?? 0,
+    );
+    const buildLocalCreation = async (
       reason: 'credential_missing' | 'credential_mismatch' | 'decrypt_failed',
     ) => {
-      onDeferred?.(key);
+      const name = snapshot.account.name;
+      const item = await super.buildSyncItem({
+        target: { ...target, account: { ...target.account, name } },
+        syncCredential: undefined,
+        isDeleted: false,
+        dataTime: undefined,
+        existingDataTime,
+      });
+      const canQueue = Boolean(
+        item?.rawData && item.dataTime && item.dataTime > existingDataTime,
+      );
       defaultLogger.cloudSync.account.restoreDeferred({
         reason,
         hasDeletionMarker: existing.isDeleted,
         hasPendingDeletion: Boolean(existing.pendingPublicAccountDeletionAt),
+        queuedLocalCreation: canQueue,
       });
+      if (!item || !canQueue) {
+        onDeferred?.(key);
+        return undefined;
+      }
+      return { item: rememberLocalAccountRecreation(item, existing), name };
     };
     if (!syncCredential) {
-      deferRestore('credential_missing');
-      return undefined;
+      return buildLocalCreation('credential_missing');
     }
     if (
       existing.pwdHash &&
       cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash
     ) {
-      deferRestore('credential_mismatch');
-      return undefined;
+      return buildLocalCreation('credential_mismatch');
     }
     const decrypted = await cloudSyncItemBuilder
       .decryptSyncItem({ item: { ...existing }, syncCredential })
       .catch((error: unknown) => {
         if (!(error instanceof IncorrectMasterPassword)) throw error;
-        deferRestore('decrypt_failed');
         return undefined;
       });
-    if (!decrypted) return undefined;
+    if (!decrypted) return buildLocalCreation('decrypt_failed');
     const parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
@@ -410,10 +428,6 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         // naming metadata is missing or cannot be read with this Cloud key.
       }
     }
-    const existingDataTime = Math.max(
-      existing.dataTime ?? 0,
-      existing.pendingPublicAccountDeletionAt ?? 0,
-    );
     const item = await super.buildSyncItem({
       target: { ...target, account: { ...target.account, name } },
       syncCredential,

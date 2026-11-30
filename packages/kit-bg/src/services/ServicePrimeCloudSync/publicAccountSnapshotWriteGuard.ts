@@ -101,6 +101,23 @@ export function hasPublicAccountSnapshotWriteGuard(
   return previousVersions.has(item) || walletTies.has(item);
 }
 
+// Only an explicit local creation may replace an unreadable tombstone with
+// fresh, unsigned public account data.
+const localAccountRecreations = new WeakSet<IDBCloudSyncItem>();
+
+export function rememberLocalAccountRecreation(
+  item: IDBCloudSyncItem,
+  previous: IDBCloudSyncItem,
+) {
+  rememberPublicAccountSnapshotWrite(item, previous);
+  localAccountRecreations.add(item);
+  return item;
+}
+
+export function isLocalAccountRecreation(item: IDBCloudSyncItem) {
+  return localAccountRecreations.has(item);
+}
+
 // Operation-local proof of a prepared, authenticated same-key deletion.
 const preparedAccountDeletions = new WeakSet<IDBCloudSyncItem>();
 

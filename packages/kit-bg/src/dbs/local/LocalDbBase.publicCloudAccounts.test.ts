@@ -20,7 +20,10 @@ import {
   publicAccountAllChainWallet,
 } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.allChains.test-utils';
 import { publicAccountTestSnapshot } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
-import { rememberPublicAccountSnapshotWrite } from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
+import {
+  rememberLocalAccountRecreation,
+  rememberPublicAccountSnapshotWrite,
+} from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
 
 import { EDBAccountType } from './consts';
 import { LocalDbBase } from './LocalDbBase';
@@ -1922,13 +1925,26 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
     },
   );
 
-  it('creates the local account without writing or scheduling an inaccessible tombstone', async () => {
+  it('replaces the pending deletion with the latest local creation in the same sync row', async () => {
     const db = new PublicAccountTestDb();
     const value = account(1);
     const source = db.prepareSources([value]).get(value.id);
     if (!source) throw new OneKeyLocalError('Missing test source');
-    const tombstone = { ...source, isDeleted: true };
+    const tombstone = { ...source, pendingPublicAccountDeletionAt: 3 };
     db.put(ELocalDBStoreNames.CloudSyncItem, tombstone);
+    const queued = rememberLocalAccountRecreation(
+      {
+        ...source,
+        rawData: 'locally-built-public-snapshot',
+        data: undefined,
+        dataTime: 4,
+        isDeleted: false,
+        pwdHash: '',
+        serverUploaded: false,
+        localSceneUpdated: true,
+      },
+      tombstone,
+    );
     const syncWrites = jest.fn();
     db.setBackgroundApi({
       serviceKeylessCloudSync: {
@@ -1944,24 +1960,27 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
               newSyncItems: [source],
               existingSyncItemsInfo: {},
             }),
-            buildSyncItemForExplicitAccountCreation: async ({
-              onDeferred,
-            }: {
-              onDeferred: (key: string) => void;
-            }) => {
-              onDeferred(tombstone.id);
-              return undefined;
-            },
+            buildSyncItemForExplicitAccountCreation: async () => ({
+              item: queued,
+              name: value.name,
+            }),
             txWithSyncFlowOfDBRecordCreating: async ({
+              tx,
               newSyncItems,
               existingSyncItems,
               runDbTxFn,
             }: {
+              tx: ILocalDBTransaction;
               newSyncItems: IDBCloudSyncItem[];
               existingSyncItems: IDBCloudSyncItem[];
               runDbTxFn: () => ReturnType<LocalDbBase['addAccountsToWallet']>;
             }) => {
               syncWrites(newSyncItems, existingSyncItems);
+              await db.txAddAndUpdateSyncItems({
+                tx,
+                items: newSyncItems,
+                skipUploadToServer: true,
+              });
               return runDbTxFn();
             },
           },
@@ -1976,13 +1995,19 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
         skipEventEmit: true,
       }),
     );
-    expect(syncWrites).toHaveBeenCalledWith([], []);
+    expect(syncWrites).toHaveBeenCalledWith([queued], []);
     expect(
       db.stores.get(ELocalDBStoreNames.Account)?.get(value.id),
     ).toMatchObject({ id: value.id });
     expect(
       db.stores.get(ELocalDBStoreNames.CloudSyncItem)?.get(source.id),
-    ).toEqual(tombstone);
+    ).toMatchObject({
+      isDeleted: false,
+      dataTime: 4,
+      data: undefined,
+      pwdHash: '',
+      pendingPublicAccountDeletionAt: undefined,
+    });
   });
 });
 

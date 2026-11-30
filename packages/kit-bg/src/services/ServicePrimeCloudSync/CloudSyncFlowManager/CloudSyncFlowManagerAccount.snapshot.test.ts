@@ -644,7 +644,7 @@ describe('public account snapshot Cloud scene integration', () => {
   });
 
   test.each(['missing', 'mismatch', 'decrypt-failed'] as const)(
-    'explicit re-add defers a tombstone when its credential is %s',
+    'explicit re-add records local creation when its credential is %s',
     async (scenario) => {
       const h = harness();
       const snapshot = publicAccountTestSnapshot();
@@ -654,6 +654,10 @@ describe('public account snapshot Cloud scene integration', () => {
       if (scenario === 'decrypt-failed') record.data = 'invalid-ciphertext';
       h.pool.set(record.id, record);
       const saved = { ...record };
+      const creationTime = 1_750_000_000_100;
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        creationTime,
+      );
       const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
       const onDeferred = jest.fn();
       await withPublicAccountCreationContext(async (creationContext) => {
@@ -668,9 +672,19 @@ describe('public account snapshot Cloud scene integration', () => {
             creationContext,
             onDeferred,
           }),
-        ).resolves.toBeUndefined();
+        ).resolves.toMatchObject({
+          item: {
+            id: record.id,
+            dataTime: creationTime,
+            isDeleted: false,
+            pwdHash: '',
+            data: undefined,
+            serverUploaded: false,
+            localSceneUpdated: true,
+          },
+        });
       });
-      expect(onDeferred).toHaveBeenCalledWith(record.id);
+      expect(onDeferred).not.toHaveBeenCalled();
       expect(h.pool.get(record.id)).toEqual(saved);
     },
   );
