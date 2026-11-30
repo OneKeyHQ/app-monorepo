@@ -6,12 +6,14 @@ import { cloneDeep, set } from 'lodash';
 import { utils as tronUtils } from 'tronweb';
 
 import { initBitcoinEcc } from '@onekeyhq/core/src/chains/btc/sdkBtc';
+import { pubkeyToAddressDetail } from '@onekeyhq/core/src/chains/cosmos/sdkCosmos/address';
 
 import fixtures from './__fixtures__/signingAccounts.json';
 import ProviderApiAlgo from './ProviderApiAlgo';
 import ProviderApiAptos from './ProviderApiAptos';
 import ProviderApiBfc from './ProviderApiBfc';
 import ProviderApiBtc from './ProviderApiBtc';
+import ProviderApiCosmos from './ProviderApiCosmos';
 import ProviderApiEthereum from './ProviderApiEthereum';
 import ProviderApiNear from './ProviderApiNear';
 import ProviderApiNostr from './ProviderApiNostr';
@@ -40,6 +42,7 @@ const providers = {
   aptos: ProviderApiAptos,
   bfc: ProviderApiBfc,
   btc: ProviderApiBtc,
+  cosmos: ProviderApiCosmos,
   evm: ProviderApiEthereum,
   near: ProviderApiNear,
   nostr: ProviderApiNostr,
@@ -422,6 +425,74 @@ it('validates owned BTC derivations and preflights legacy batch identities', asy
       ],
     });
   }
+});
+const cosmosAminoSignDoc = {
+  chain_id: 'bbn-1',
+  account_number: '1',
+  sequence: '1',
+  fee: { amount: [], gas: '1' },
+  msgs: [],
+  memo: '',
+};
+const cosmosHdPub = `02${'11'.repeat(32)}`;
+const cosmosForeignPub = `03${'22'.repeat(32)}`;
+
+function cosmosDirect(signer: string) {
+  return {
+    signer,
+    signDoc: {
+      chainId: 'bbn-1',
+      accountNumber: '1',
+      bodyBytes: '0a00',
+      authInfoBytes: '0a00',
+    },
+  };
+}
+
+function cosmosArbitrary(signer: string) {
+  return { chainId: 'bbn-1', signer, data: 'claim' };
+}
+
+it('authorizes a Cosmos signer by its 20-byte address', async () => {
+  const own = pubkeyToAddressDetail({
+    curve: 'secp256k1',
+    publicKey: cosmosHdPub,
+    addressPrefix: 'bbn',
+  });
+  const osmo = pubkeyToAddressDetail({
+    curve: 'secp256k1',
+    publicKey: cosmosHdPub,
+    addressPrefix: 'osmo',
+  });
+  const foreign = pubkeyToAddressDetail({
+    curve: 'secp256k1',
+    publicKey: cosmosForeignPub,
+    addressPrefix: 'bbn',
+  });
+  const hd = setup('cosmos', own.baseAddress);
+  await hd.accepts('signDirect', cosmosDirect(own.address));
+  await hd.accepts('signAmino', {
+    signer: own.address,
+    signDoc: cosmosAminoSignDoc,
+  });
+  await hd.accepts('signArbitrary', cosmosArbitrary(own.address));
+  await hd.accepts('signDirect', cosmosDirect(osmo.address));
+  await hd.accepts('signDirect', cosmosDirect(own.baseAddress));
+  await hd.accepts(
+    'signDirect',
+    cosmosDirect(`0x${own.baseAddress.toUpperCase()}`),
+  );
+
+  hd.approve.mockClear();
+  await hd.rejects('signDirect', cosmosDirect(foreign.address));
+  await hd.rejects('signAmino', {
+    signer: 'not-an-address',
+    signDoc: cosmosAminoSignDoc,
+  });
+  await hd.rejects('signArbitrary', cosmosArbitrary('bbn1'));
+
+  const watchOnly = setup('cosmos', own.address);
+  await watchOnly.accepts('signDirect', cosmosDirect(own.address));
 });
 it.each(['btc', 'sol'] as const)(
   '%s rejects a changed signing account',
