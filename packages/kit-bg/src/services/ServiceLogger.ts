@@ -24,6 +24,7 @@ import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 
+import { getAppResetSummaryLog } from './appResetState';
 import { BrowserLogExport } from './logger/BrowserLogExport';
 import { createLogArchive } from './logger/createLogArchive';
 import createLogStore from './logger/createLogStore';
@@ -177,10 +178,16 @@ class ServiceLogger extends ServiceBase {
     return this.logExport.begin(async (isCancelled) => {
       // Web shares the UI heap; extension background must also flush its own tail.
       await loggerUtils.flushPendingRepeat();
-      const snapshot = await store.snapshot(
-        scope === 'full' ? BROWSER_LOG_MAX_BYTES : RECENT_LOG_EXPORT_BYTES,
+      const summary = new Blob([await getAppResetSummaryLog()], {
+        type: 'text/plain',
+      });
+      const limit =
+        scope === 'full' ? BROWSER_LOG_MAX_BYTES : RECENT_LOG_EXPORT_BYTES;
+      const snapshot = await store.snapshot(Math.max(0, limit - summary.size));
+      return createLogArchive(
+        new Blob([snapshot, summary], { type: 'text/plain' }),
+        isCancelled,
       );
-      return createLogArchive(snapshot, isCancelled);
     });
   }
 
