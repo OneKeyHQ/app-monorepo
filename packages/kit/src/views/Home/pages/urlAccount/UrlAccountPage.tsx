@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { cloneDeep } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Page, SizableText, Spinner, Stack } from '@onekeyhq/components';
+import {
+  NavBackButton,
+  Page,
+  SizableText,
+  Spinner,
+  Stack,
+  rootNavigationRef,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -18,6 +25,7 @@ import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { useDebugComponentRemountLog } from '@onekeyhq/shared/src/utils/debug/debugUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -88,6 +96,27 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
     selectedAccount?.othersWalletAccountId,
   ]);
 
+  const handleBack = useCallback(() => {
+    if (platformEnv.isWebDappMode) {
+      rootNavigationRef.current?.navigate(
+        ETabRoutes.Market,
+        {
+          screen: ETabMarketRoutes.TabMarket,
+        },
+        {
+          pop: true,
+        },
+      );
+    } else {
+      urlAccountNavigation.goBack(navigation);
+    }
+  }, [navigation]);
+
+  const renderHeaderLeft = useCallback(
+    () => <NavBackButton onPress={handleBack} />,
+    [handleBack],
+  );
+
   useEffect(() => {
     if (
       !platformEnv.isDev &&
@@ -149,14 +178,27 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
           fixNetworkParams(network);
         }
       }
-      if (!networkId || !routeAddress) {
+      if (!network || !networkId || !routeAddress) {
         hasError = true;
+      } else {
+        try {
+          const vaultSettings =
+            await backgroundApiProxy.serviceNetwork.getVaultSettings({
+              networkId,
+            });
+          if (!vaultSettings?.watchingAccountEnabled) {
+            hasError = true;
+          }
+        } catch {
+          hasError = true;
+        }
       }
       const prevAccount = getPrevUrlAccount();
       const urlAccountInDb =
         await backgroundApiProxy.serviceAccount.getUrlDBAccountSafe();
 
       if (
+        !hasError &&
         networkId &&
         routeAddress &&
         (!urlAccountInDb ||
@@ -226,14 +268,11 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
   if (urlAccountStatus === 'invalid') {
     return (
       <Page>
-        {/* <Page.Header headerLeft={renderHeaderLeft} /> */}
+        <Page.Header headerShown title="" headerLeft={renderHeaderLeft} />
         <Stack flex={1} ai="center" jc="center">
           <SizableText size="$headingXl">
             {intl.formatMessage({ id: ETranslations.global_404_message })}
           </SizableText>
-          {/* {process.env.NODE_ENV !== 'production' ? (
-            <SizableText my="$6">{JSON.stringify(routeParams)}</SizableText>
-          ) : null} */}
         </Stack>
       </Page>
     );

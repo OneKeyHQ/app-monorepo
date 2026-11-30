@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { rpc, sc, tx, u, wallet } from '@cityofzion/neon-core';
-import { ContractParam } from '@cityofzion/neon-core/lib/sc';
+import { CONST, rpc, sc, tx, u, wallet } from '@cityofzion/neon-core';
 import BigNumber from 'bignumber.js';
 import { isEmpty } from 'lodash';
 
@@ -379,7 +378,7 @@ export default class Vault extends VaultBase {
   }
 
   override validateAddress(address: string): Promise<IAddressValidation> {
-    if (wallet.isAddress(address)) {
+    if (wallet.isAddress(address, CONST.DEFAULT_ADDRESS_VERSION)) {
       return Promise.resolve({
         isValid: true,
         normalizedAddress: address,
@@ -467,7 +466,7 @@ export default class Vault extends VaultBase {
           return sc.ContractParam.hash160(item.value.toString());
         }
         if (item) {
-          return ContractParam.fromJson(item).toJson();
+          return sc.ContractParam.fromJson(item).toJson();
         }
         return null;
       }),

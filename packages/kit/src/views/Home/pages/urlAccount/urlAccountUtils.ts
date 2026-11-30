@@ -199,7 +199,7 @@ export function isCurrentlyInUrlAccountPage(): boolean {
 }
 
 export const urlAccountNavigation = {
-  goBack(navigation: IAppNavigation) {
+  goBack(navigation: Pick<IAppNavigation, 'dispatch'>) {
     navigation.dispatch(({ index, key, routes }) => {
       // Skip consecutive address results while keeping the page that opened them.
       const previousPageIndex = findLastIndex(
