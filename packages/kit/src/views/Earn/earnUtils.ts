@@ -16,7 +16,6 @@ import {
   ETabDiscoveryRoutes,
   ETabEarnRoutes,
   ETabRoutes,
-  type IEarnExternalDraftOwner,
   type IEarnWindowScope,
   type IModalStakingParamList,
   type ITabEarnParamList,
@@ -622,19 +621,7 @@ export const EarnNavigation = {
 
   async pushToEarnProtocolDetails(
     navigation: IAppNavigation,
-    params: {
-      networkId: string;
-      symbol: string;
-      provider: string;
-      vault?: string;
-      logoURI?: string;
-      vaultName?: string;
-      scrollToPortfolio?: boolean;
-      // From the Earn window's Details: its amount and Pay with token
-      amount?: string;
-      payKey?: string;
-      draftOwner?: IEarnExternalDraftOwner;
-    },
+    params: ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetails],
   ) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnProtocolDetails, {
       networkId: params.networkId,
@@ -643,6 +630,7 @@ export const EarnNavigation = {
       vault: params.vault,
       logoURI: params.logoURI,
       ...(params.vaultName ? { vaultName: params.vaultName } : {}),
+      ...(params.fromPortfolio ? { fromPortfolio: true } : {}),
       ...(params.scrollToPortfolio ? { scrollToPortfolio: true } : {}),
       ...(params.amount ? { amount: params.amount } : {}),
       ...(params.payKey ? { payKey: params.payKey } : {}),

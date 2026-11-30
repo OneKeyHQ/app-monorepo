@@ -1399,6 +1399,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     vaultName?: string;
     logoURI?: string;
     scrollToPortfolio?: boolean;
+    fromPortfolio?: boolean;
     utm?: IEarnUtmParams;
     amount?: string;
     payKey?: string;
@@ -1457,6 +1458,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       vaultName: routeParams.vaultName,
       logoURI,
       scrollToPortfolio,
+      fromPortfolio: routeParams.fromPortfolio === true,
       utm: earnUtils.normalizeEarnUtmParams(routeParams),
       amount,
       payKey,
@@ -1495,6 +1497,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     provider,
     vault,
     includeAccountContext,
+    validatePositionAccount:
+      resolvedParams.fromPortfolio &&
+      earnUtils.isPendleProvider({ providerName: provider }),
     revalidateOnFocus: showWideCampaignBonus,
   });
   const wideBonusProgress = showWideCampaignBonus

@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
     earnAccount: mockAccount.address
-      ? { accountAddress: mockAccount.address }
+      ? { accountAddress: mockAccount.address, accountId: 'eth-account' }
       : undefined,
     refreshAccount: mockRefreshAccount,
     isLoading: mockAccount.loading,
@@ -103,6 +103,60 @@ beforeEach(() => {
   getWithTimestamp.mockClear();
 });
 
+it('validates a Pendle holding with its chain account before loading public details', async () => {
+  mockAccount.loading = true;
+  const { result, rerender } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: false,
+      validatePositionAccount: true,
+    }),
+  );
+  await act(async () => {});
+  expect(getDetails).not.toHaveBeenCalled();
+
+  mockAccount.loading = false;
+  mockAccount.address = '0xA';
+  rerender(undefined);
+  await waitFor(() => expect(result.current.detailInfo).toEqual({}));
+  expect(getDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      accountId: 'eth-account',
+      expectedAccountAddress: '0xA',
+      accountForValidationOnly: true,
+    }),
+  );
+  getDetails.mockRejectedValueOnce(new Error('Earn protocol is unavailable'));
+  await act(async () => result.current.refreshData());
+  expect(result.current.detailInfo).toBeUndefined();
+  expect(result.current.isError).toBe(true);
+});
+
+it('loads personalized Pendle details with the resolved chain account on phones', async () => {
+  mockAccount.address = '0xA';
+  renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: true,
+      validatePositionAccount: true,
+    }),
+  );
+
+  await waitFor(() =>
+    expect(getDetails).toHaveBeenCalledWith({
+      networkId: detailParams.networkId,
+      symbol: detailParams.symbol,
+      provider: 'pendle',
+      vault: detailParams.vault,
+      accountId: 'eth-account',
+      indexedAccountId: detailParams.indexedAccountId,
+      expectedAccountAddress: '0xA',
+    }),
+  );
+});
+
 it('reruns in a new cache scope after locale or currency changes', async () => {
   const { rerender } = renderHook(() =>
     useProtocolDetailData({
@@ -125,6 +179,32 @@ it('reruns in a new cache scope after locale or currency changes', async () => {
   expect(getWithTimestamp).toHaveBeenLastCalledWith(
     expect.stringContaining(':zh-cn:cny'),
   );
+});
+
+it('ignores a late holding detail after switching to an account without the position', async () => {
+  const pending = Promise.withResolvers<IStakeEarnDetail>();
+  getDetails
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error('Earn protocol is unavailable'));
+  mockAccount.address = '0xA';
+  const { result, rerender } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: false,
+      validatePositionAccount: true,
+    }),
+  );
+  await waitFor(() => expect(getDetails).toHaveBeenCalledTimes(1));
+  mockAccount.address = '0xB';
+  rerender(undefined);
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(getDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ expectedAccountAddress: '0xB' }),
+  );
+  await act(async () => pending.resolve(progress('1')));
+  expect(result.current.detailInfo).toBeUndefined();
+  expect(result.current.isError).toBe(true);
 });
 
 it('replaces the detail when the same indexed account resolves a different address', async () => {

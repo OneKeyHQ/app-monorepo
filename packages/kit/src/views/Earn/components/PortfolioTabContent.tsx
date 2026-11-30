@@ -1037,6 +1037,7 @@ const PortfolioItemComponent = ({
         symbol,
         provider: asset.metadata.protocol.providerDetail.code,
         vault: asset.metadata.protocol.vault,
+        fromPortfolio: true,
       });
     },
     [appNavigation, isAssetNavigationDisabled],

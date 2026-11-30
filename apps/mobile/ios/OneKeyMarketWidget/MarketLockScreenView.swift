@@ -85,14 +85,13 @@ struct MarketLockScreenView: View {
   private var largePrice: some View {
     VStack(alignment: .leading, spacing: 5) {
       if let row {
-        let isCached = row.lockScreenCacheDate(at: entry.date) != nil
         HStack(spacing: 3) {
-          if !isCached { direction(row, size: 10) }
-          Text(symbol(row)).lineLimit(1).minimumScaleFactor(0.65)
-          if !isCached {
-            Text(MarketLockScreenFormatting.change(row.quote?.change24h, locale: locale))
-              .lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
+          if row.lockScreenCacheDate(at: entry.date) == nil {
+            direction(row, size: 10)
           }
+          Text(symbol(row)).lineLimit(1).minimumScaleFactor(0.65)
+          Text(MarketLockScreenFormatting.change(row.quote?.change24h, locale: locale))
+            .lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
         }
         .font(.system(size: 13, weight: .medium))
         Text(price(row, currency: true, fixedDecimals: true))

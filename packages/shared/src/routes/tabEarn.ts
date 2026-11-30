@@ -96,6 +96,7 @@ export type ITabEarnParamList = {
     provider: string;
     vault?: string;
     vaultName?: string;
+    fromPortfolio?: boolean;
     // OK-59304: the token logo the entry list already had on screen. The page
     // otherwise has no logo until getProtocolDetailsV2 resolves and renders
     // the placeholder icon in the meantime.

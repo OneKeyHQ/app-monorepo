@@ -642,6 +642,7 @@ export function MyPortfolioPage({
     (target: IEarnPositionManageTarget) => {
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
         ...target,
+        fromPortfolio: true,
         scrollToPortfolio: true,
       });
     },
