@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import type { PropsWithChildren, ReactNode } from 'react';
 
 import {
-  Badge,
   Button,
   Dialog,
   Divider,
@@ -140,13 +139,6 @@ function deviceTitle(device: IPro2BleDevice) {
 
 function formatKilobytes(byteLength: number) {
   return `${(byteLength / 1024).toFixed(1)} KB`;
-}
-
-function isInstalledBleVersion(installed: string | undefined, version: string) {
-  return (
-    Boolean(installed) &&
-    (installed === version || installed?.endsWith(`-${version}`))
-  );
 }
 
 function Section({
@@ -485,6 +477,7 @@ export default function PagePro2BleFirmwareSwitch() {
         { label: 'Bootloader', value: deviceInfo.bootloader },
       ].filter((item) => item.value)
     : [];
+  const deviceHashes = deviceInfo?.hashes ?? [];
 
   return (
     <Page scrollEnabled>
@@ -621,6 +614,50 @@ export default function PagePro2BleFirmwareSwitch() {
                   ))}
                 </YStack>
               ) : null}
+              {deviceHashes.length > 0 ? (
+                <>
+                  <Divider />
+                  <YStack px="$4" py="$3" gap="$3">
+                    <SizableText size="$headingSm">Hashes</SizableText>
+                    {deviceHashes.map((item) => (
+                      <YStack
+                        key={item.key}
+                        gap="$1"
+                        testID={`find-my-hash-${item.key}`}
+                      >
+                        <XStack justifyContent="space-between" gap="$2">
+                          <SizableText size="$bodyMdMedium">
+                            {item.label}
+                          </SizableText>
+                          {item.version ? (
+                            <SizableText size="$bodyMd" color="$textSubdued">
+                              {item.version}
+                            </SizableText>
+                          ) : null}
+                        </XStack>
+                        {item.hash ? (
+                          <SizableText
+                            size="$bodySm"
+                            fontFamily="$monoRegular"
+                            selectable
+                          >
+                            {item.hash}
+                          </SizableText>
+                        ) : null}
+                        {item.buildId ? (
+                          <SizableText
+                            size="$bodySm"
+                            color="$textSubdued"
+                            selectable
+                          >
+                            {`Build ${item.buildId}`}
+                          </SizableText>
+                        ) : null}
+                      </YStack>
+                    ))}
+                  </YStack>
+                </>
+              ) : null}
             </>
           ) : null}
         </Section>
@@ -669,25 +706,14 @@ export default function PagePro2BleFirmwareSwitch() {
             ) : null}
           </YStack>
           {variantFirmwares.map((firmware) => {
-            const installed = isInstalledBleVersion(
-              deviceInfo?.ble,
-              firmware.version,
-            );
             return (
               <YStack key={firmware.id}>
                 <Divider />
                 <XStack px="$4" py="$3" gap="$3" alignItems="center">
                   <YStack flex={1} gap="$0.5">
-                    <XStack gap="$2" alignItems="center">
-                      <SizableText size="$bodyLgMedium">
-                        {`v${firmware.version}`}
-                      </SizableText>
-                      {installed ? (
-                        <Badge badgeType="success" badgeSize="sm">
-                          Installed
-                        </Badge>
-                      ) : null}
-                    </XStack>
+                    <SizableText size="$bodyLgMedium">
+                      {`v${firmware.version}`}
+                    </SizableText>
                     <SizableText
                       size="$bodySm"
                       color="$textSubdued"
@@ -700,7 +726,7 @@ export default function PagePro2BleFirmwareSwitch() {
                   </YStack>
                   <Button
                     size="small"
-                    variant={installed ? 'secondary' : 'primary'}
+                    variant="primary"
                     loading={busyKey === firmware.id}
                     disabled={settingsDisabled}
                     onPress={() => {
@@ -719,7 +745,7 @@ export default function PagePro2BleFirmwareSwitch() {
                     }}
                     testID={`pro2-ble-firmware-install-${firmware.id}`}
                   >
-                    {installed ? 'Reinstall' : 'Install'}
+                    Install
                   </Button>
                 </XStack>
               </YStack>

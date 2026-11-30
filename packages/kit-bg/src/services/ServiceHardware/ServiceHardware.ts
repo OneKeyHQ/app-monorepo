@@ -124,6 +124,7 @@ import {
 import { copyWalletSessionUiMetadata } from './hardwareUiPayloadUtils';
 import { HardwareVerifyManager } from './HardwareVerifyManager';
 import {
+  buildFindMyDevFirmwareHashes,
   buildPro2CoprocessorFirmwareUpdateParams,
   decodePro2BleFirmwareBase64,
   pickFindMyDevDeviceSettings,
@@ -2488,8 +2489,13 @@ class ServiceHardware extends ServiceBase {
       connectProtocol: 'V2',
       hardwareCallContext: EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
     });
+    // `firmware` refreshes versions and hashes; `settings` then refreshes the
+    // settings section. Run them one after another on the same device.
+    const firmwareState = await convertDeviceResponse(() =>
+      hardwareSDK.getDeviceState(connectId, { scope: 'firmware' }),
+    );
     const state = await convertDeviceResponse(() =>
-      hardwareSDK.getDeviceState(connectId),
+      hardwareSDK.getDeviceState(connectId, { scope: 'settings' }),
     );
     return {
       settings: pickFindMyDevDeviceSettings({
@@ -2504,6 +2510,10 @@ class ServiceHardware extends ServiceBase {
         bootloader: state?.versions?.bootloader ?? undefined,
         unlocked: state?.status?.unlocked ?? undefined,
         initialized: state?.status?.initialized ?? undefined,
+        hashes: buildFindMyDevFirmwareHashes({
+          verification: firmwareState?.verification ?? state?.verification,
+          versions: firmwareState?.versions ?? state?.versions,
+        }),
       },
     };
   }
