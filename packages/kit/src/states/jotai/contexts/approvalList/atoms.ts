@@ -9,12 +9,14 @@ import { createJotaiContext } from '../../utils/createJotaiContext';
 
 const {
   Provider: ProviderJotaiContextApprovalList,
+  useContextData: useApprovalListContextData,
   withProvider: withApprovalListProvider,
   contextAtom,
   contextAtomMethod,
 } = createJotaiContext();
 export {
   ProviderJotaiContextApprovalList,
+  useApprovalListContextData,
   contextAtomMethod,
   withApprovalListProvider,
 };

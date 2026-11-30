@@ -47,6 +47,7 @@ import Eip7702DelegationList, {
 } from '../../../components/ApprovalListView/Eip7702DelegationList';
 import RevokeSuggestionPill from '../../../components/ApprovalListView/RevokeSuggestionPill';
 import { useApprovalListRequest } from '../../../components/ApprovalListView/useApprovalListRequest';
+import { useMarkApprovalsReviewed } from '../../../components/ApprovalListView/useMarkApprovalsReviewed';
 import { ListItem } from '../../../components/ListItem';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -57,6 +58,7 @@ import {
   ProviderJotaiContextApprovalList,
   useApprovalListActions,
   useApprovalListAtom,
+  useApprovalListContextData,
   useApprovalListStateAtom,
   useContractMapAtom,
   useTokenMapAtom,
@@ -184,6 +186,8 @@ function ApprovalListPageContent() {
   const walletId = paramWalletId ?? wallet?.id;
   const indexedAccountId = paramIndexedAccountId ?? account?.indexedAccountId;
 
+  useMarkApprovalsReviewed(accountId, networkId, indexedAccountId);
+
   const intl = useIntl();
   const media = useMedia();
   const [nativeContentWidth, setNativeContentWidth] = useState(0);
@@ -196,6 +200,7 @@ function ApprovalListPageContent() {
   const navigation = useAppNavigation();
   const tabBarHeight = useScrollContentTabBarOffset();
 
+  const { store } = useApprovalListContextData();
   const approvalListActions = useApprovalListActions();
   const [{ approvals, delegations }] = useApprovalListAtom();
   const [{ tokenMap }] = useTokenMapAtom();
@@ -365,27 +370,48 @@ function ApprovalListPageContent() {
     );
   }, [intl, handleOnManage]);
 
-  const renderTokenActions = () =>
-    isEip7702List ? null : (
-      <XStack alignItems="center" gap="$2">
-        {isWatchingWallet || isBulkRevokeApprovalEnabled !== true ? null : (
-          <RevokeSuggestionPill
-            accountId={accountId ?? ''}
-            networkId={networkId ?? ''}
-            indexedAccountId={indexedAccountId}
-            riskyDelegationsCount={
-              delegations.filter((d) => !!d.riskReason).length
-            }
-            onViewDelegations={() => setListType(EApprovalListType.Eip7702)}
-          />
-        )}
-        {renderManageButton()}
-      </XStack>
-    );
+  const renderTokenActions = useCallback(
+    () =>
+      isEip7702List ? null : (
+        <XStack alignItems="center" gap="$2">
+          {isWatchingWallet || isBulkRevokeApprovalEnabled !== true ? null : (
+            <RevokeSuggestionPill
+              accountId={accountId ?? ''}
+              networkId={networkId ?? ''}
+              indexedAccountId={indexedAccountId}
+              riskyDelegationsCount={
+                delegations.filter((d) => !!d.riskReason).length
+              }
+              onViewDelegations={() => setListType(EApprovalListType.Eip7702)}
+            />
+          )}
+          {renderManageButton()}
+        </XStack>
+      ),
+    [
+      isEip7702List,
+      isWatchingWallet,
+      isBulkRevokeApprovalEnabled,
+      accountId,
+      networkId,
+      indexedAccountId,
+      delegations,
+      renderManageButton,
+    ],
+  );
+  // The navigator mounts headerRight outside the page's approval list provider.
+  const renderHeaderRight = useCallback(
+    () => (
+      <ProviderJotaiContextApprovalList store={store}>
+        {renderTokenActions()}
+      </ProviderJotaiContextApprovalList>
+    ),
+    [store, renderTokenActions],
+  );
   return (
     <Page>
       {media.gtMd ? null : (
-        <Page.Header title={pageTitle} headerRight={renderTokenActions} />
+        <Page.Header title={pageTitle} headerRight={renderHeaderRight} />
       )}
       <ApprovalListBar />
       <Page.Body>

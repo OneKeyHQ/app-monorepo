@@ -37,6 +37,7 @@ import Eip7702DelegationList, {
 } from '../../../components/ApprovalListView/Eip7702DelegationList';
 import RevokeSuggestionPill from '../../../components/ApprovalListView/RevokeSuggestionPill';
 import { useApprovalListRequest } from '../../../components/ApprovalListView/useApprovalListRequest';
+import { useMarkApprovalsReviewed } from '../../../components/ApprovalListView/useMarkApprovalsReviewed';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import {
   ProviderJotaiContextApprovalList,
@@ -73,6 +74,8 @@ function ApprovalList() {
     tokenMap: tokenMapProp,
     contractMap: contractMapProp,
   } = route.params;
+
+  useMarkApprovalsReviewed(accountId, networkId, indexedAccountId);
 
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -123,6 +126,9 @@ function ApprovalList() {
     );
   }, []);
 
+  const canQuerySingletonWallet =
+    accountUtils.isWatchingWallet({ walletId }) ||
+    accountUtils.isImportedWallet({ walletId });
   const queryNetworkId = networkUtils.isAllNetwork({ networkId })
     ? networkId
     : searchNetworkId;
@@ -134,8 +140,7 @@ function ApprovalList() {
     const sequence = request.current;
     if (
       !queryNetworkId ||
-      (!availableWallets?.length &&
-        !accountUtils.isWatchingWallet({ walletId }))
+      (!availableWallets?.length && !canQuerySingletonWallet)
     ) {
       return;
     }
@@ -188,7 +193,7 @@ function ApprovalList() {
     }
   }, [
     availableWallets,
-    walletId,
+    canQuerySingletonWallet,
     request,
     updateApprovalListState,
     accountId,
@@ -479,7 +484,7 @@ function ApprovalList() {
   if (
     availableWallets &&
     availableWallets.length === 0 &&
-    !accountUtils.isWatchingWallet({ walletId })
+    !canQuerySingletonWallet
   ) {
     return (
       <Page>
