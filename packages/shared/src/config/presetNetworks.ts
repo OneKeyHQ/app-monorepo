@@ -1901,26 +1901,6 @@ const astar: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
-const manta: IServerNetwork = {
-  'chainId': 'manta',
-  'code': 'manta',
-  'decimals': 18,
-  'id': 'dot--manta',
-  'impl': 'dot',
-  'isTestnet': false,
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/manta-atlantic.png',
-  'name': 'Manta Atlantic',
-  'shortcode': 'manta',
-  'shortname': 'MANTA',
-  'symbol': 'MANTA',
-  'feeMeta': {
-    'decimals': 18,
-    'symbol': 'MANTA',
-  },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
-};
-
 const hydradx: IServerNetwork = {
   'chainId': 'hydration',
   'code': 'hydration',
@@ -2429,7 +2409,6 @@ export const presetNetworksMap = {
 
   // polkadot
   astar,
-  manta,
   hydradx,
   bifrost,
   bifrostDot,
@@ -2600,7 +2579,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
 
     // polkadot
     astar,
-    manta,
     hydradx,
     bifrost,
     bifrostDot,

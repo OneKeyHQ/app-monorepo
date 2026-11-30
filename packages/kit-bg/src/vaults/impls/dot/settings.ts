@@ -82,13 +82,6 @@ const settings: IVaultSettings = {
       genesisHash:
         '0x9eb76c5184c4ab8679d2d5d819fdf90b9c001403e9e17da2e14b6d8aec4029c6',
     },
-    'dot--manta': {
-      curve: 'ed25519',
-      addressPrefix: '77',
-      nativeTokenAddress: 'MANTA',
-      genesisHash:
-        '0xf3c7ad88f6a80f366c4be216691411ef0622e8b809b1046ea297ef106058d4eb',
-    },
     'dot--joystream': {
       curve: 'ed25519',
       addressPrefix: '126',
