@@ -60,6 +60,8 @@ import simpleDb from '../dbs/simple/simpleDb';
 import { v4appStorage } from '../migrations/v4ToV5Migration/v4appStorage';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import v4dbHubs from '../migrations/v4ToV5Migration/v4dbHubs';
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
+import { V4_INDEXED_DB_NAME } from '../migrations/v4ToV5Migration/v4local/v4localDBConsts';
 import { appIsLocked } from '../states/jotai/atoms';
 import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 
@@ -93,6 +95,14 @@ const WALLET_CONNECT_INDEXED_DB_NAME = 'WALLET_CONNECT_V2_INDEXED_DB';
 const WORKBOX_EXPIRATION_INDEXED_DB_NAME = 'workbox-expiration';
 const UI_SNAPSHOT_DATABASE = 'onekey-ui-snapshot';
 const BROWSER_LOG_DATABASE = 'OneKeyDiagnosticLogs';
+const V5_WALLET_DATABASES = Object.values(EIndexedDBBucketNames).map(
+  INDEXED_DB_NAME,
+);
+const WALLET_DATABASES = new Set([
+  V4_INDEXED_DB_NAME,
+  LEGACY_INDEXED_DB_NAME,
+  ...V5_WALLET_DATABASES,
+]);
 const OPTIONAL_RESET_BUCKETS = new Set([
   'diagnostic-logs_onekey-bucket',
   UI_SNAPSHOT_DATABASE,
@@ -230,8 +240,11 @@ class ServiceApp extends ServiceBase {
     log: IResetStageLogger = () => {},
     failedStages = new Map<string, unknown>(),
   ) {
-    const runCleanup = (stage: string, task: () => unknown) =>
-      this.runResetCleanup(log, failedStages, stage, task);
+    const runCleanup = (
+      stage: string,
+      task: () => unknown,
+      deadlineMs?: number,
+    ) => this.runResetCleanup(log, failedStages, stage, task, deadlineMs);
     if (!this.completedResetCleanups.has('logPersistence')) {
       await this.runOptionalResetCleanup(log, 'logPersistence', async () => {
         await this.backgroundApi.serviceLogger.stopPersistenceForReset(
@@ -306,10 +319,28 @@ class ServiceApp extends ServiceBase {
       this.resetNativeLocalSecretEnvelopeKeys(),
     );
 
+    const walletCleanups = [
+      runCleanup(
+        'legacyWalletDatabase',
+        async () => {
+          if (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) {
+            await v4dbHubs.v4localDb.reset();
+          }
+        },
+        RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
+      ),
+    ];
     // The wallet records may still be needed to locate Keyless credentials.
     if (!failedStages.has('keylessStorage')) {
-      await runCleanup('walletDatabase', () =>
-        localDb.reset((bucket) => log('walletDatabase', `blocked:${bucket}`)),
+      walletCleanups.push(
+        runCleanup(
+          'walletDatabase',
+          () =>
+            localDb.reset((bucket) =>
+              log('walletDatabase', 'blocked', { detail: bucket }),
+            ),
+          RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
+        ),
       );
       if (!platformEnv.isNative && globalThis.indexedDB) {
         const indexedDB = globalThis.indexedDB;
@@ -319,27 +350,26 @@ class ServiceApp extends ServiceBase {
         // even when the active wallet database is in a named bucket.
         const names = [
           LEGACY_INDEXED_DB_NAME,
-          ...(storageBuckets
-            ? Object.values(EIndexedDBBucketNames).map(INDEXED_DB_NAME)
-            : []),
+          ...(storageBuckets ? V5_WALLET_DATABASES : []),
         ];
-        await Promise.all(
-          names.map((name) => {
+        walletCleanups.push(
+          ...names.map((name) => {
             const stage = `legacyV5WalletDatabase:${name}`;
-            return runCleanup(stage, () =>
-              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
-                log(stage, 'blocked'),
-              ),
+            return runCleanup(
+              stage,
+              () =>
+                IndexedDBPromised.clearDatabaseForReset(
+                  indexedDB,
+                  name,
+                  () => log(stage, 'blocked'),
+                ),
+              RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
             );
           }),
         );
       }
     }
-    await runCleanup('legacyWalletDatabase', async () => {
-      if (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) {
-        await v4dbHubs.v4localDb.reset();
-      }
-    });
+    await Promise.all(walletCleanups);
 
     if (!platformEnv.isNative) {
       // Origin deletion closes the handles earlier stages may need on retry.
@@ -347,35 +377,46 @@ class ServiceApp extends ServiceBase {
         !failedStages.size &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        await runCleanup('storageBuckets', async () => {
-          const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
-          if (!buckets) return;
-          const names = await buckets.keys();
-          const results = await Promise.allSettled(
-            names.map(async (name) => {
+        const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
+        if (buckets) {
+          const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
+          let names: string[] = [];
+          try {
+            names = await this.runResetStage(
+              log,
+              'listStorageBuckets',
+              () => buckets.keys(),
+              RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
+            );
+          } catch (error) {
+            failedStages.set('listStorageBuckets', error);
+          }
+          await Promise.all(
+            names.map((name) => {
+              const deadlineMs = Math.max(0, deadline - Date.now());
               if (OPTIONAL_RESET_BUCKETS.has(name)) {
-                await this.runOptionalResetCleanup(
+                return this.runOptionalResetCleanup(
                   log,
                   `optionalBucket:${name}`,
                   () => buckets.delete(name),
+                  false,
+                  deadlineMs,
                 );
-              } else {
-                await buckets.delete(name);
               }
+              return runCleanup(
+                `storageBucket:${name}`,
+                () => buckets.delete(name),
+                deadlineMs,
+              );
             }),
           );
-          const failed = results.findIndex(
-            (result) => result.status === 'rejected',
-          );
-          if (failed >= 0) {
-            throw new OneKeyLocalError(
-              `Unable to erase storage bucket ${names[failed]}`,
-            );
-          }
-        });
-        if (!platformEnv.isDesktop) {
-          await this.clearRemainingBrowserData(log);
         }
+      }
+      if (
+        !platformEnv.isDesktop &&
+        (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+      ) {
+        await this.clearRemainingBrowserData(log, failedStages.size > 0);
       }
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
@@ -424,7 +465,10 @@ class ServiceApp extends ServiceBase {
 
   private deleteClearedBrowserDatabases?: () => void;
 
-  private async clearRemainingBrowserData(log: IResetStageLogger) {
+  private async clearRemainingBrowserData(
+    log: IResetStageLogger,
+    skipWalletDatabases = false,
+  ) {
     const indexedDB = globalThis.indexedDB;
     const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
     const cacheCleanup = this.clearBrowserCacheStorage(log);
@@ -448,7 +492,13 @@ class ServiceApp extends ServiceBase {
     await Promise.all([
       cacheCleanup,
       ...databases.map(async ({ name }) => {
-        if (!name || name === APP_RESET_CONTROL_NAME) return;
+        if (
+          !name ||
+          name === APP_RESET_CONTROL_NAME ||
+          (skipWalletDatabases && WALLET_DATABASES.has(name))
+        ) {
+          return;
+        }
         let stage = 'otherIndexedDBs';
         if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
           stage = 'walletConnectIndexedDB';
@@ -490,20 +540,47 @@ class ServiceApp extends ServiceBase {
     if (indexedDB) {
       this.deleteClearedBrowserDatabases = () => {
         const dispatchDeadline = Date.now() + RESET_DATABASE_DELETE_WINDOW_MS;
+        const pending = new Set<string>();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const finish = (name: string, event: 'cleared' | 'failed') => {
+          if (!pending.delete(name)) return;
+          log(`deleteIndexedDB:${name}`, event);
+          if (!pending.size) clearTimeout(timer);
+        };
         for (const { name } of databases) {
           if (Date.now() >= dispatchDeadline) break;
-          if (name && name !== APP_RESET_CONTROL_NAME) {
-            try {
-              // Do not await or retry. The browser may keep an already-issued
-              // delete queued beyond this dispatch window.
-              indexedDB.deleteDatabase(name).onerror = (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              };
-            } catch {
-              // A best-effort delete does not affect reset success.
-            }
+          if (
+            !name ||
+            name === APP_RESET_CONTROL_NAME ||
+            (skipWalletDatabases && WALLET_DATABASES.has(name))
+          ) {
+            continue;
           }
+          pending.add(name);
+          log(`deleteIndexedDB:${name}`, 'start');
+          try {
+            // Do not await or retry. An issued request may remain queued.
+            const request = indexedDB.deleteDatabase(name);
+            request.onblocked = () => log(`deleteIndexedDB:${name}`, 'blocked');
+            request.onsuccess = () => finish(name, 'cleared');
+            request.onerror = (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              finish(name, 'failed');
+            };
+          } catch {
+            finish(name, 'failed');
+          }
+        }
+        if (pending.size) {
+          timer = setTimeout(() => {
+            for (const name of pending) {
+              log(`deleteIndexedDB:${name}`, 'timeout', {
+                deadlineMs: RESET_DATABASE_DELETE_WINDOW_MS,
+              });
+            }
+            pending.clear();
+          }, Math.max(0, dispatchDeadline - Date.now()));
         }
       };
     }
@@ -603,13 +680,19 @@ class ServiceApp extends ServiceBase {
     failedStages: Map<string, unknown>,
     stage: string,
     task: () => unknown,
+    deadlineMs?: number,
   ) {
     if (this.completedResetCleanups.has(stage)) return;
     try {
-      await this.runResetStage(log, stage, async () => {
-        await task();
-        this.completedResetCleanups.add(stage);
-      });
+      await this.runResetStage(
+        log,
+        stage,
+        async () => {
+          await task();
+          this.completedResetCleanups.add(stage);
+        },
+        deadlineMs,
+      );
     } catch (error) {
       failedStages.set(stage, error);
     }
