@@ -107,7 +107,6 @@ function BasicToastHost() {
   // the bottom corner and never meet what hangs from the top.
   const landsAtTop = platformEnv.isNative || media.md;
   const obstruction = useToastTopObstruction(landsAtTop);
-  const isWide = media.gtMd;
   const isDark = themeName.startsWith('dark');
 
   const context = useMemo<IToastStyleContext>(() => {
@@ -126,12 +125,11 @@ function BasicToastHost() {
       fontFamily: resolveFontFamily(),
       fontFaces: resolveFontFaces(),
       intl,
-      isWide,
       isRTL: I18nManager.isRTL,
     };
     // The theme object is stable; its values follow the theme name.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intl, theme, themeName, isWide]);
+  }, [intl, theme, themeName]);
 
   useLayoutEffect(() => {
     setToastStyleContext(context);
@@ -142,9 +140,8 @@ function BasicToastHost() {
       position: landsAtTop ? 'top-center' : 'bottom-right',
       theme: isDark ? 'dark' : 'light',
       cardColor: context.colors.bg,
-      cardBorderColor: isDark
-        ? 'rgba(255, 255, 255, 0.09)'
-        : 'rgba(0, 0, 0, 0.06)',
+      // The Dialog's outline: $neutral3 light, $neutral5 dark.
+      cardBorderColor: isDark ? '#ffffff22' : '#0000000f',
       contentWidth:
         Math.min(pageWidth, NATIVE_CONTENT_MAX_PAGE_WIDTH) -
         NATIVE_CONTENT_MARGIN,

@@ -14,6 +14,8 @@ jest.mock('@onekeyhq/components', () => ({
   AnimatePresence: ({ children }: { children?: ReactNode }) => children,
   Spinner: () => null,
   YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  // `@onekeyhq/components/src/actions/Toast` maps to this same mock.
+  setToastsSuppressed: () => {},
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,

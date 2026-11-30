@@ -2,7 +2,7 @@
 /* eslint-disable jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions, react-perf/jsx-no-new-function-as-prop */
 import type { ReactNode } from 'react';
 
-import { Toast, ToastContent } from '.';
+import { Toast, ToastContent, setToastsSuppressed } from '.';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -188,7 +188,6 @@ function createContext(): IToastStyleContext {
   return {
     colors,
     fonts,
-    isWide: false,
     isRTL: false,
     // The line is its own default message; plain text passes through.
     intl: {
@@ -236,6 +235,12 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+// Status toasts draw a plain 20 solid icon; errors use a round cross.
+const STATUS_ICON_NAMES = {
+  success: 'CheckRadioSolid',
+  error: 'XCircleSolid',
+} as const;
+
 it.each(['success', 'error'] as const)(
   'settles a loading toast as %s in place and resets its lifetime once',
   (status) => {
@@ -252,8 +257,8 @@ it.each(['success', 'error'] as const)(
     expect(before?.spec).toMatchObject({
       id: toastId,
       icon: { kind: 'spinner' },
-      statusIcon: { kind: 'status', status: 'loading', size: 36 },
     });
+    expect(before?.spec).not.toHaveProperty('statusIcon');
 
     expect(Toast.success({ title: 'Duplicate', toastId })).toBeUndefined();
     expect(
@@ -268,7 +273,11 @@ it.each(['success', 'error'] as const)(
     const items = realToastStore.getSnapshot().items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
-      spec: { id: toastId, duration: 2300, statusIcon: { status } },
+      spec: {
+        id: toastId,
+        duration: 2300,
+        icon: { name: STATUS_ICON_NAMES[status] },
+      },
     });
     expect(textOf(items[0]?.spec.title)).toBe('Result');
     expect(items[0]?.generation).not.toBe(before?.generation);
@@ -286,23 +295,55 @@ it.each(['success', 'error'] as const)(
 );
 
 it.each(['success', 'error'] as const)(
-  'gives a native %s result its own front card and keeps the loading handle',
+  'settles a native %s result in place on the loading card',
   (status) => {
     const detach = realToastStore.attachRenderer();
-    const onClose = jest.fn();
     const toastId = 'native-settlement';
+    try {
+      const loading = Toast.loading({ title: 'Submitting', toastId });
+      const before = realToastStore.getSnapshot().items[0];
+      expect(loading?.settle(status, { title: 'Result' })).toBe(true);
+
+      // Same card, new generation: the renderer redraws it and announces it.
+      const items = realToastStore.getSnapshot().items;
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        visible: true,
+        spec: {
+          id: toastId,
+          // Success 4 s, error 6 s.
+          duration: status === 'success' ? 4000 : 6000,
+          icon: { name: STATUS_ICON_NAMES[status] },
+        },
+      });
+      expect(items[0]?.generation).not.toBe(before?.generation);
+      expect(mockDismiss).not.toHaveBeenCalled();
+    } finally {
+      detach();
+    }
+  },
+);
+
+it.each([true, false])(
+  'gives a covered result a new front card only when asked (showAtFront=%s)',
+  (showAtFront) => {
+    const detach = realToastStore.attachRenderer();
+    const onClose = jest.fn();
+    const toastId = 'covered-settlement';
     try {
       const loading = Toast.loading({ title: 'Submitting', toastId, onClose });
       Toast.notification({ title: 'Newer notification', duration: Infinity });
-      expect(loading?.settle(status, { title: 'Result' })).toBe(true);
+      expect(
+        loading?.settle('success', { title: 'Result' }, { showAtFront }),
+      ).toBe(true);
 
       const resultId = latest().spec.id;
+      if (!showAtFront) {
+        expect(resultId).toBe(toastId);
+        return;
+      }
       expect(resultId).not.toBe(toastId);
-      expect(realToastStore.getSnapshot().items[0]?.spec).toMatchObject({
-        id: resultId,
-        duration: 5000,
-        statusIcon: { status },
-      });
+      expect(realToastStore.getSnapshot().items[0]?.spec.id).toBe(resultId);
       realToastStore.handleEvent({
         type: 'close',
         id: toastId,
@@ -310,10 +351,6 @@ it.each(['success', 'error'] as const)(
       });
       expect(onClose).not.toHaveBeenCalled();
       expect(Toast.success({ title: 'Duplicate', toastId })).toBeUndefined();
-
-      setToastStyleContext(createContext());
-      expect(mockShow).toHaveBeenCalledTimes(3);
-      expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
       loading?.close();
       expect(mockDismiss).toHaveBeenLastCalledWith(resultId);
       realToastStore.handleEvent({
@@ -351,7 +388,7 @@ it.each([true, false])(
         loading?.settle(
           'success',
           { title: 'Submitted' },
-          { showAtFrontOnWeb: true },
+          { showAtFront: true },
         ),
       ).toBe(true);
 
@@ -384,7 +421,7 @@ it('settles Toast.promise in place and preserves custom web position', async () 
   expect(items[0]?.spec).toMatchObject({
     position: 'top-center',
     duration: 3200,
-    statusIcon: { status: 'success' },
+    icon: { name: STATUS_ICON_NAMES.success },
   });
   expect(textOf(items[0]?.spec.title)).toBe('Confirmed');
   expect(textOf(items[0]?.spec.message)).toBe('0xabc');
@@ -402,11 +439,7 @@ it.each([true, false])(
     Toast.notification({ title: 'Unrelated', position: 'bottom-right' });
     if (covered) Toast.notification({ title: 'New', position: 'top-center' });
     expect(
-      loading?.settle(
-        'success',
-        { title: 'Submitted' },
-        { showAtFrontOnWeb: true },
-      ),
+      loading?.settle('success', { title: 'Submitted' }, { showAtFront: true }),
     ).toBe(true);
     const result = realToastStore
       .getSnapshot()
@@ -433,8 +466,11 @@ it('gives a concurrent task with the same toast ID no feedback of its own', asyn
   resolve(2);
   await expect(original).resolves.toBe(2);
   expect(mockShow).toHaveBeenCalledTimes(2);
-  expect(latest().spec).toMatchObject({ statusIcon: { status: 'success' } });
-  expect(latest().spec.id).not.toBe(options.toastId);
+  expect(latest().spec).toMatchObject({
+    icon: { name: STATUS_ICON_NAMES.success },
+  });
+  // The result settles on the loading card.
+  expect(latest().spec.id).toBe(options.toastId);
   expect(realToastStore.getSnapshot().items).toHaveLength(1);
   expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
 });
@@ -456,7 +492,7 @@ it('settles a synchronous task failure at the loading position', async () => {
   ).rejects.toBe(error);
   expect(latest().spec).toMatchObject({
     position: 'top-center',
-    statusIcon: { status: 'error' },
+    icon: { name: STATUS_ICON_NAMES.error },
   });
 });
 
@@ -478,18 +514,6 @@ it('preserves resolved and rejected task outcomes if a toast formatter throws', 
     error,
   );
   expect(realToastStore.getSnapshot().items).toHaveLength(0);
-});
-
-it('uses high-contrast solid caution colors for warning status tiles', () => {
-  Toast.warning({ title: 'High gas fee' });
-  expect(latest().spec).toMatchObject({
-    statusIcon: {
-      kind: 'status',
-      status: 'warning',
-      backgroundColor: 'color-bgCautionStrong',
-      color: 'color-iconOnBrightColor',
-    },
-  });
 });
 
 it('ignores a result while the loading toast is leaving', () => {
@@ -514,8 +538,8 @@ it('shows only the result if a request finishes before the toast host mounts', (
   setToastStyleContext(createContext());
   expect(mockShow).toHaveBeenCalledTimes(1);
   expect(latest().spec).toMatchObject({
-    duration: 5000,
-    statusIcon: { status: 'success' },
+    duration: 4000,
+    icon: { name: STATUS_ICON_NAMES.success },
   });
   expect(textOf(latest().spec.title)).toBe('Result');
   expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
@@ -540,7 +564,8 @@ it.each([true, false])(
     });
     const { spec } = latest();
     expect(spec.layout).toBe('notification');
-    expect(spec.actionsAlign).toBe('left');
+    // Actions always sit on the right, whatever the caller asks.
+    expect(spec.actionsAlign).toBe('right');
     expect(spec.actions?.map((action) => action.label)).toEqual([
       'View conversation',
     ]);
@@ -587,7 +612,13 @@ it('matches a diagnostic only in message and preserves existing actions', async 
   Toast.error({
     title: 'Original title',
     message: jotaiError,
-    actions: { label: 'Copy diagnostic', testID: 'copy', onPress: copy },
+    // Copying keeps the card up, so Retry can still be pressed after it.
+    actions: {
+      label: 'Copy diagnostic',
+      testID: 'copy',
+      keepOpen: true,
+      onPress: copy,
+    },
     nativeStorageRecoveryTestSessionId: 'storage-repair-test-123-abc',
   });
   expect(latest().spec.actions?.map((action) => action.label)).toEqual([
@@ -859,15 +890,92 @@ it('passes raw notification badge and thumbnail image URIs to the overlay spec',
   const { spec } = latest();
   expect(spec.layout).toBe('notification');
   if (spec.layout === 'notification') {
-    expect(spec.icon).toEqual({
-      kind: 'image',
-      uri: rawUri,
-      size: 18,
+    expect(spec.icon).toMatchObject({ kind: 'image', uri: rawUri });
+    expect(spec.image).toMatchObject({ uri: rawUri });
+  }
+});
+
+it('closes the toast after an action unless the action keeps it open', () => {
+  const view = jest.fn();
+  Toast.success({
+    title: 'Image saved',
+    actions: { label: 'View', testID: 'toast-view', onPress: view },
+  });
+  const viewToast = latest().spec.id;
+  pressAction('toast-view');
+  expect(view).toHaveBeenCalledTimes(1);
+  expect(mockDismiss).toHaveBeenCalledWith(viewToast);
+
+  mockDismiss.mockClear();
+  const retry = jest.fn();
+  Toast.error({
+    title: 'Could not load',
+    actions: {
+      label: 'Retry',
+      testID: 'toast-retry',
+      keepOpen: true,
+      onPress: retry,
+    },
+  });
+  pressAction('toast-retry');
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(mockDismiss).not.toHaveBeenCalled();
+});
+
+it('reuses the card of the same message shown within 3 s', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+  Toast.success({ title: 'Address copied' });
+  const first = latest().spec.id;
+  now.mockReturnValue(2500);
+  Toast.success({ title: 'Address copied' });
+  // Shown again under the same id, which restarts its lifetime.
+  expect(mockShow).toHaveBeenCalledTimes(2);
+  expect(latest().spec.id).toBe(first);
+  expect(realToastStore.getSnapshot().items).toHaveLength(1);
+  now.mockReturnValue(6000);
+  Toast.success({ title: 'Address copied' });
+  expect(latest().spec.id).not.toBe(first);
+  // A toast with its own action or cleanup is never merged into another.
+  const second = latest().spec.id;
+  Toast.success({ title: 'Address copied', onClose: jest.fn() });
+  expect(latest().spec.id).not.toBe(second);
+});
+
+it('clears toasts when the app locks and drops new ones until it unlocks', async () => {
+  Toast.success({ title: 'Before the lock' });
+  expect(realToastStore.getSnapshot().items).toHaveLength(1);
+  setToastsSuppressed(true);
+  try {
+    expect(realToastStore.getSnapshot().items).toHaveLength(0);
+    // A dropped toast still runs its caller's cleanup.
+    const onClose = jest.fn();
+    expect(Toast.success({ title: 'While locked', onClose })).toBeUndefined();
+    expect(Toast.notification({ title: 'Support reply' })).toBeUndefined();
+    expect(realToastStore.getSnapshot().items).toHaveLength(0);
+    await Promise.resolve();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    setToastsSuppressed(false);
+  }
+  expect(Toast.success({ title: 'After unlocking' })).toBeDefined();
+});
+
+it('makes the appended repair the primary action next to a caller action', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const env = platformEnv as { isDev?: boolean };
+  env.isDev = true;
+  try {
+    Toast.error({
+      title: 'Original title',
+      message: jotaiError,
+      actions: { label: 'Copy diagnostic', testID: 'copy' },
     });
-    expect(spec.image).toEqual({
-      uri: rawUri,
-      size: 48,
-      borderRadius: 4,
-    });
+    const [copy, repair] = latest().spec.actions ?? [];
+    expect(copy?.label).toBe('Copy diagnostic');
+    expect(repair?.testID).toBe(RECOVERY_TEST_ID);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    env.isDev = false;
+    warn.mockRestore();
   }
 });

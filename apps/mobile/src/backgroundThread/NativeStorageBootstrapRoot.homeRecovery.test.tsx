@@ -121,7 +121,6 @@ const mockToastError = jest.fn(
     setToastStyleContext({
       colors,
       fonts,
-      isWide: false,
       isRTL: false,
       intl: {
         formatMessage: ({ defaultMessage }: { defaultMessage?: string }) =>
