@@ -105,10 +105,10 @@ struct MarketWidgetQuoteReloadTests {
     let homeQuote = MarketWidgetQuote(asset: btc, price: "123", change24h: "2.5", fetchedAt: Date())
     try store.saveQuote(homeQuote)
     let service = MarketWidgetService(store: store)
-    let refreshed = try await service.price(for: btc, locale: "en-US", force: true)
+    let refreshed = try await service.price(for: btc, locale: "en-US", maximumCacheAge: 15)
     precondition(refreshed.price == homeQuote.price, "The Home quote cache remains usable after a registry write failure")
     do {
-      _ = try await service.price(for: otherBTC, locale: "en-US", force: true)
+      _ = try await service.price(for: otherBTC, locale: "en-US", maximumCacheAge: 15)
       preconditionFailure("An unsuccessful permission write must not authorize a request")
     } catch MarketWidgetError.invalidConfiguration {}
     try FileManager.default.removeItem(at: registry)
