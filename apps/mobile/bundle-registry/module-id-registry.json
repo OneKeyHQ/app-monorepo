@@ -26185,6 +26185,7 @@
     "packages/kit/src/views/Perp/components/PerpTips.tsx": 5126,
     "packages/kit/src/views/Perp/components/PerpsActivityCenterAction.tsx": 5534,
     "packages/kit/src/views/Perp/components/PerpsAmountKeypadKey.native.tsx": 14433,
+    "packages/kit/src/views/Perp/components/PerpsAmountKeypadKey.tsx": 3431,
     "packages/kit/src/views/Perp/components/PerpsCampaignIllustration.tsx": 19968,
     "packages/kit/src/views/Perp/components/PerpsGlobalEffects.tsx": 23272,
     "packages/kit/src/views/Perp/components/PerpsGlobalEffects.utils.ts": 16167,
