@@ -665,8 +665,14 @@ function BasicEarnDesktopBorrowTab({
   const reduceMotion = useReducedMotion();
   const isWide = media.gtMd;
 
+  const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const failedMarketNames = markets
-    .filter((entry) => entry.reservesUnavailable)
+    .filter(
+      ({ market, reservesUnavailable }) =>
+        reservesUnavailable &&
+        (!selectedNetworkIds.length ||
+          selectedNetworkIds.includes(market.networkId)),
+    )
     .map(({ market }) => market.name || market.provider);
   const { pairs, isStableListIn, hasStableListError, retryStableList } =
     useEarnDesktopLoanPairs(markets);
@@ -684,19 +690,17 @@ function BasicEarnDesktopBorrowTab({
   const [pickedCollateral, setPickedCollateral] = useState<IAssetFilter>();
   const [pickedBorrow, setPickedBorrow] = useState<IAssetFilter>();
   const collateralFilter = pickedCollateral ?? 'all';
-  const walletFilterUnavailable =
-    collateralFilter === 'wallet' && !isWalletLoaded;
+  const walletFilterFailed = collateralFilter === 'wallet' && hasWalletError;
   const borrowFilter = pickedBorrow ?? 'stable';
   const needsStableList = [borrowFilter, collateralFilter].some(
     (filter) => filter === 'stable' || filter === 'other',
   );
   const hasMarketError = Boolean(
     hasListError ||
-    (walletFilterUnavailable && hasWalletError) ||
+    walletFilterFailed ||
     failedMarketNames.length ||
     (needsStableList && hasStableListError),
   );
-  const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const [searchText, setSearchText] = useState('');
   const [sort, setSort] = useState<{
     key: IEarnDesktopLoanSort;
@@ -709,20 +713,26 @@ function BasicEarnDesktopBorrowTab({
     const types = new Set(pairs.map((pair) => pair.collateral.type));
     return [
       'all',
-      ...((isWalletLoaded && walletPairs.length) ||
+      ...(walletPairs.length ||
+      (hasWalletError && retryWallet) ||
       pickedCollateral === 'wallet'
         ? (['wallet'] as const)
         : []),
       ...ASSET_TYPE_ORDER.filter((type) => types.has(type)),
     ];
-  }, [isWalletLoaded, pairs, pickedCollateral, walletPairs.length]);
+  }, [
+    hasWalletError,
+    pairs,
+    pickedCollateral,
+    retryWallet,
+    walletPairs.length,
+  ]);
   const borrowOptions = useMemo<IAssetFilter[]>(() => {
     const types = new Set(pairs.map((pair) => pair.borrow.type));
     return ['all', ...ASSET_TYPE_ORDER.filter((type) => types.has(type))];
   }, [pairs]);
 
   const typedPairs = useMemo(() => {
-    if (walletFilterUnavailable) return [];
     const base = collateralFilter === 'wallet' ? walletPairs : pairs;
     return base.filter(
       (pair) =>
@@ -731,13 +741,7 @@ function BasicEarnDesktopBorrowTab({
           pair.collateral.type === collateralFilter) &&
         (borrowFilter === 'all' || pair.borrow.type === borrowFilter),
     );
-  }, [
-    borrowFilter,
-    collateralFilter,
-    pairs,
-    walletFilterUnavailable,
-    walletPairs,
-  ]);
+  }, [borrowFilter, collateralFilter, pairs, walletPairs]);
 
   const { availableNetworkIds, networkPairCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -804,7 +808,10 @@ function BasicEarnDesktopBorrowTab({
   };
   const isLoading =
     (!isLoaded && !pairs.length) ||
-    (walletFilterUnavailable && !hasWalletError) ||
+    (collateralFilter === 'wallet' &&
+      !isWalletLoaded &&
+      !hasWalletError &&
+      !rows.length) ||
     Boolean(
       platformEnv.isDesktop &&
       needsStableList &&
@@ -974,14 +981,17 @@ function BasicEarnDesktopBorrowTab({
 
   return (
     <YStack>
-      <EarnDesktopYourLoans {...yourLoans} />
+      <EarnDesktopYourLoans
+        {...yourLoans}
+        onRetry={hasListError && retryList ? undefined : yourLoans.onRetry}
+      />
       {needsStableList && hasStableListError ? (
         <EarnAccountMarketsError
           testID="earn-loans-stable-retry"
           onRetry={retryStableList}
         />
       ) : null}
-      {hasWalletError && retryWallet ? (
+      {walletFilterFailed && retryWallet ? (
         <EarnAccountMarketsError
           onRetry={retryWallet}
           testID="earn-loans-wallet-retry"

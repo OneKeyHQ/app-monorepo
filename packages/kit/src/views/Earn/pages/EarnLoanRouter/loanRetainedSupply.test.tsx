@@ -55,6 +55,7 @@ let mockSelectorStorageReady = true;
 let mockMarketsLoaded = true;
 let mockReservesUnavailable = false;
 let mockFactsLoaded = true;
+let mockHasFailedRoutes = false;
 let mockFactsCurrent = true;
 let mockIdentityRevision = 0;
 let mockAddressMatches = true;
@@ -563,7 +564,7 @@ jest.mock('./useLoanRouterFacts', () => ({
       byRoute: new Map(mockHasFacts ? [['route', mockFacts]] : []),
       trackingByRoute: new Map([['route', mockFacts]]),
       isLoaded: mockFactsLoaded,
-      hasFailedRoutes: false,
+      hasFailedRoutes: mockHasFailedRoutes,
       factsRevision: mockFactsRevision,
       nextFactsRevision: () => mockFactsRevision + 1,
       isFactsCurrent: () =>
@@ -637,6 +638,7 @@ beforeEach(() => {
   mockMarketsLoaded = true;
   mockReservesUnavailable = false;
   mockFactsLoaded = true;
+  mockHasFailedRoutes = false;
   mockFactsCurrent = true;
   mockIdentityRevision = 0;
   mockAddressMatches = true;
@@ -1309,7 +1311,15 @@ it('waits for refreshed market facts after completing retained supply', async ()
     (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
       .disabled,
   ).toBe(true);
-  expect(screen.getByTestId('loan-refresh-positions')).toBeDefined();
+  expect(screen.getByTestId('loan-refresh-positions').textContent).toBe(
+    'global.refresh',
+  );
+  mockHasFailedRoutes = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.getByTestId('loan-refresh-positions').textContent).toBe(
+    'global.failed · global.refresh',
+  );
+  mockHasFailedRoutes = false;
   mockFacts = { ...mockFacts, walletBalance: '0' };
   mockFactsRevision += 1;
   view.rerender(<EarnLoanRouter />);
@@ -1379,7 +1389,9 @@ it('refreshes the exact WETH balance before opening Max and supply again', async
   ) as HTMLButtonElement;
   expect(max.disabled).toBe(true);
 
-  fireEvent.click(screen.getByTestId('loan-refresh-positions'));
+  const refresh = screen.getByTestId('loan-refresh-positions');
+  expect(refresh.textContent).toBe('global.refresh');
+  fireEvent.click(refresh);
   expect(mockRefreshFacts).toHaveBeenCalledTimes(2);
   mockFacts = {
     ...mockFacts,

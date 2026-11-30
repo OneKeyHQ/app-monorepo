@@ -275,7 +275,7 @@ export type IEarnDesktopYourLoansProps = {
   /** The account's markets are read; until then a known count holds */
   isLoaded: boolean;
   hasError: boolean;
-  onRetry: () => Promise<void>;
+  onRetry?: () => Promise<void>;
   accountScope: string;
   onOpenMarket: (market: IBorrowMarketItem) => void;
 };
@@ -408,14 +408,16 @@ function BasicEarnDesktopYourLoans({
   return (
     // The cards come and go with the room under them, easing the list below
     <EasedSection>
-      {grid || hasError ? (
+      {grid || (hasError && onRetry) ? (
         <YStack testID="earn-desktop-your-loans" gap="$3" pb="$8">
           <SizableText size="$headingMd">{earnCopy.yourLoans}</SizableText>
           {grid}
           {!isLoaded && !hasError && sortedLoans.length > 0 ? (
             <Spinner size="small" />
           ) : null}
-          {hasError ? <EarnAccountMarketsError onRetry={onRetry} /> : null}
+          {hasError && onRetry ? (
+            <EarnAccountMarketsError onRetry={onRetry} />
+          ) : null}
         </YStack>
       ) : null}
     </EasedSection>

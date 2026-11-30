@@ -893,7 +893,7 @@ export function EarnDesktopHome({
 
   const hasHoldError = Boolean(hold.failedSymbols?.length);
   const assetError =
-    hasAssetError || hasHoldError || hasFailedReserves ? (
+    hasAssetError || hasHoldError ? (
       <EarnAccountMarketsError
         testID="earn-assets-retry"
         details={hold.failedSymbols?.join(', ')}
@@ -901,7 +901,6 @@ export function EarnDesktopHome({
           await Promise.all([
             ...(hasAssetError ? [retryAssets()] : []),
             ...(hasHoldError ? [hold.retry()] : []),
-            ...(hasFailedReserves ? [retryFailedReserves()] : []),
           ]);
         }}
         isRetrying={isRetryingAssets || hold.isRetrying}

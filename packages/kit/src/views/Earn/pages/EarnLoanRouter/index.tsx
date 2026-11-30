@@ -3413,7 +3413,9 @@ function EarnLoanRouterPage() {
             });
           }}
         >
-          {intl.formatMessage({ id: ETranslations.global_failed })} ·{' '}
+          {hasFailedRoutes
+            ? `${intl.formatMessage({ id: ETranslations.global_failed })} · `
+            : null}
           {intl.formatMessage({ id: ETranslations.global_refresh })}
         </Button>
       ) : null,
