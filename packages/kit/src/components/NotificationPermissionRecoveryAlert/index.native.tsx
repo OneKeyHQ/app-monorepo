@@ -195,7 +195,11 @@ function BasicNotificationPermissionRecoveryAlert({
         })}
         closable={scene === 'home'}
         onClose={handleClose}
+        // In some languages the button alone nearly fills the bar, so it goes
+        // under the text in both scenes.
+        actionLayout="vertical"
         action={{
+          primaryVariant: 'secondary',
           isPrimaryLoading: isActionLoading,
           primary: intl.formatMessage({
             id: isPermissionDenied

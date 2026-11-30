@@ -415,12 +415,8 @@ function ConfirmStep({
         <YStack gap="$2" testID="deletion-warning-items">
           {warningItems.map((id) => (
             <XStack key={id} gap="$2">
-              <SizableText color="$textCautionStrong" aria-hidden>
-                •
-              </SizableText>
-              <SizableText color="$textCautionStrong" flex={1}>
-                {intl.formatMessage({ id })}
-              </SizableText>
+              <SizableText aria-hidden>•</SizableText>
+              <SizableText flex={1}>{intl.formatMessage({ id })}</SizableText>
             </XStack>
           ))}
         </YStack>

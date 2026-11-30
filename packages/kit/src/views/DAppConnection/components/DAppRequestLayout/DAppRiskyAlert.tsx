@@ -102,7 +102,6 @@ function DAppRiskyAlert({
             }
           : undefined
       }
-      borderTopWidth={0}
       {...alertProps}
     />
   );

@@ -16,7 +16,6 @@ function DAppSignMessageAlert({
       type="critical"
       title={intl.formatMessage({ id: ETranslations.dapp_connect_risk_sign })}
       icon="ErrorSolid"
-      borderTopWidth={0}
       {...signMessageAlertProps}
     />
   );

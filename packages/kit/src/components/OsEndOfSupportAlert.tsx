@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Alert, Button, Stack } from '@onekeyhq/components';
+import { Alert, Stack } from '@onekeyhq/components';
 import { useOsEndOfSupportNoticePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -83,7 +83,6 @@ function BasicOsEndOfSupportAlert() {
       <Alert
         type="warning"
         icon="InfoCircleOutline"
-        alignItems="flex-start"
         title={intl.formatMessage(
           { id: ETranslations.os_end_of_support_notice__title },
           { osName: notice.minSupportedName },
@@ -93,20 +92,19 @@ function BasicOsEndOfSupportAlert() {
         })}
         closable
         onClose={handleClose}
+        action={
+          learnMoreUrl
+            ? {
+                primary: intl.formatMessage({
+                  id: ETranslations.global_learn_more,
+                }),
+                primaryTestID: 'os-end-of-support-learn-more-btn',
+                onPrimaryPress: handleLearnMore,
+              }
+            : undefined
+        }
         testID="os-end-of-support-alert"
-      >
-        {learnMoreUrl ? (
-          <Button
-            testID="os-end-of-support-learn-more-btn"
-            size="small"
-            variant="tertiary"
-            alignSelf="flex-start"
-            onPress={handleLearnMore}
-          >
-            {intl.formatMessage({ id: ETranslations.global_learn_more })}
-          </Button>
-        ) : null}
-      </Alert>
+      />
     </Stack>
   );
 }

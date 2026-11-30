@@ -91,6 +91,7 @@ function BasicNotificationEnableAlert({
   const alertAction = useMemo(
     () => ({
       primary: intl.formatMessage({ id: ETranslations.global_enable }),
+      primaryVariant: 'secondary' as const,
       onPrimaryPress: handleEnablePress,
     }),
     [intl, handleEnablePress],

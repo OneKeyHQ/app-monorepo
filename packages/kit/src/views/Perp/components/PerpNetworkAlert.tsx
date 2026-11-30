@@ -64,6 +64,17 @@ function PerpNetworkAlertComponent() {
                     size="small"
                     variant="secondary"
                     flexShrink={0}
+                    // Keep the row one text line tall so the alert's icon
+                    // stays on it.
+                    my={-5}
+                    // The fill the alert gives its own buttons.
+                    bg="$neutral5"
+                    {...(refreshing
+                      ? undefined
+                      : {
+                          hoverStyle: { bg: '$neutral6' },
+                          pressStyle: { bg: '$neutral7' },
+                        })}
                     testID="perp-network-alert-refresh"
                     onPress={handleRefresh}
                     loading={refreshing}
