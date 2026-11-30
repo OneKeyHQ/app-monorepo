@@ -13,7 +13,7 @@ actor MarketWidgetService {
   private let session: URLSession
   private var trendingRequest: Task<MarketWidgetCatalog, Error>?
   private var requests: [String: Task<MarketWidgetQuote, Error>] = [:]
-  private var iconRequests: [String: (timeout: TimeInterval, task: Task<Bool, Never>)] = [:]
+  private var iconRequests: [String: (id: UUID, timeout: TimeInterval, task: Task<Bool, Never>)] = [:]
   private var chartRequests: [String: Task<MarketWidgetQuote, Error>] = [:]
   private var searchRequests: [String: (id: UUID, task: Task<MarketWidgetSearchResult, Error>)] = [:]
   private var searchCache: [String: (assets: [MarketWidgetAsset], fetchedAt: Date)] = [:]
@@ -77,9 +77,16 @@ actor MarketWidgetService {
   func cacheIcon(for asset: MarketWidgetAsset, quoteAsset: MarketWidgetAsset? = nil,
                  detailLocale: String? = nil, timeout: TimeInterval = 6) async -> Bool {
     if let request = iconRequests[asset.id] {
-      return request.timeout <= timeout ? await request.task.value : false
+      if request.timeout > timeout { return false }
+      if await request.task.value { return true }
+      guard request.timeout < timeout || quoteAsset != nil || detailLocale != nil else { return false }
+      if iconRequests[asset.id]?.id == request.id { iconRequests[asset.id] = nil }
+      if let active = iconRequests[asset.id] {
+        return active.timeout <= timeout ? await active.task.value : false
+      }
     }
     guard store.permitsRequests(for: asset), store.icon(for: asset) == nil else { return false }
+    let requestID = UUID()
     let request = Task {
       let deadline = ProcessInfo.processInfo.systemUptime + timeout
       func remainingTime() -> TimeInterval {
@@ -98,15 +105,18 @@ actor MarketWidgetService {
       }
       let detailTimeout = remainingTime()
       guard let detailLocale, detailTimeout > 0,
+            !store.hasRecentMetadata(for: asset),
             let quote = try? await Self.fetch(asset: asset, locale: detailLocale, store: store,
-              session: session, timeout: detailTimeout),
-            let url = Self.validIconURL(quote.asset.logoURL), attempted.insert(url).inserted else { return false }
+              session: session, timeout: detailTimeout) else { return false }
+      // Record the detail lookup so logo-less assets do not re-hit detail on every snapshot.
+      try? store.saveMetadata(quote.asset)
+      guard let url = Self.validIconURL(quote.asset.logoURL), attempted.insert(url).inserted else { return false }
       let remaining = remainingTime()
       guard remaining > 0 else { return false }
       return await Self.fetchIcon(from: url, for: asset, store: store, session: session, timeout: remaining)
     }
-    iconRequests[asset.id] = (timeout: timeout, task: request)
-    defer { iconRequests[asset.id] = nil }
+    iconRequests[asset.id] = (id: requestID, timeout: timeout, task: request)
+    defer { if iconRequests[asset.id]?.id == requestID { iconRequests[asset.id] = nil } }
     return await request.value
   }
 

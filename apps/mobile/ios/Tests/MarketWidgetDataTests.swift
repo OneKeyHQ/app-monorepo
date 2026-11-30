@@ -589,6 +589,52 @@ struct MarketWidgetDataTests {
       && store.icon(for: solanaUSDC) != store.icon(for: ethereumUSDC)
       && MarketWidgetTestURLProtocol.recordedPaths == ["/ethereum-usdc.png", "/utility/v2/market/token/detail", "/solana-usdc.png"],
       "Same-symbol tokens get separate logos, keeping cached prices during an icon-only detail lookup")
+
+    let noLogo = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0x000000000000000000000000000000000000nolo", isNative: false,
+      symbol: "NOLO", name: "No Logo")
+    let coalesced = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0x000000000000000000000000000000000000coal", isNative: false,
+      symbol: "COAL", name: "Coalesced", logoURL: "https://uni.onekey-asset.com/missing-coal.png")
+    let extendedConfig = MarketWidgetConfiguration(schemaVersion: 1,
+      assets: [pump, ethereumUSDC, solanaUSDC, noLogo, coalesced], greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: try JSONEncoder().encode(extendedConfig), as: UTF8.self))
+    try store.saveQuote(MarketWidgetQuote(asset: noLogo, price: "1", change24h: nil, fetchedAt: Date()))
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: noLogo))
+    MarketWidgetTestURLProtocol.configure { request in
+      guard request.url?.path == "/utility/v2/market/token/detail" else { throw URLError(.unsupportedURL) }
+      return json(#"{"code":0,"data":{"token":{"networkId":"evm--1","address":"0x000000000000000000000000000000000000nolo","symbol":"NOLO","price":"1"}}}"#)
+    }
+    _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(store.icon(for: noLogo) == nil
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v2/market/token/detail"],
+      "A logo-less token caches its recent detail lookup instead of re-fetching on every snapshot")
+
+    let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
+    let releaseMissing = DispatchSemaphore(value: 0)
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/missing-coal.png" {
+        enteredContinuation.yield()
+        enteredContinuation.finish()
+        _ = releaseMissing.wait(timeout: .now() + 2)
+        throw URLError(.resourceUnavailable)
+      }
+      if request.url?.path == "/pump.png", let png = icons["/pump.png"] {
+        return Data(base64Encoded: png)!
+      }
+      throw URLError(.unsupportedURL)
+    }
+    var coalescedWithLogo = coalesced
+    coalescedWithLogo.logoURL = "https://uni.onekey-asset.com/pump.png"
+    let weakIcon = Task { await service.cacheIcon(for: coalesced, quoteAsset: nil, detailLocale: nil, timeout: 2) }
+    for await _ in enteredStream { break }
+    let strongIcon = Task { await service.cacheIcon(for: coalesced, quoteAsset: coalescedWithLogo, detailLocale: nil, timeout: 6) }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    releaseMissing.signal()
+    let (weakResult, strongResult) = await (weakIcon.value, strongIcon.value)
+    expect(!weakResult && strongResult && store.icon(for: coalesced) != nil,
+      "A stronger concurrent icon request retries with its quoteAsset when an in-flight weaker request fails")
   }
 
   private static func testHomeQuoteExpiry() async throws {

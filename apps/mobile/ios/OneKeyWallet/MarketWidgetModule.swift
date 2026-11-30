@@ -296,11 +296,20 @@ final class MarketWidgetModule: NSObject {
             catch { MarketWidgetDiagnostics.event("instance.reconciliation_failed", error: error) }
           }
           let widgets = try await installedMarketWidgets()
-          let assets = MarketWidgetQuoteReloader.assetsForForegroundRefresh(configurations: widgets, store: store)
-          guard !assets.isEmpty, let configuration = store.configuration().configuration,
+          let lockScreenWidgets = widgets.filter { $0.kind.hasPrefix("OneKeyMarketLockScreen") }
+          let lockScreenAssets = MarketWidgetQuoteReloader.assetsForForegroundRefresh(
+            configurations: lockScreenWidgets, store: store)
+          let hasHomeAssets = widgets.contains {
+            !$0.kind.hasPrefix("OneKeyMarketLockScreen")
+              && !MarketWidgetQuoteReloader.selectedAssets(for: $0, store: store).isEmpty
+          }
+          guard (!lockScreenAssets.isEmpty || hasHomeAssets),
+                let configuration = store.configuration().configuration,
                 configuration.privacyMasked != true else { return }
-          await MarketWidgetService.shared.refreshPrices(assets: assets, locale: configuration.locale)
-          // Cached prices must be committed before WidgetKit asks any size for a new timeline.
+          if !lockScreenAssets.isEmpty {
+            // Lock Screen timelines reuse recent cached quotes; Home timelines fetch live quotes to detect offline state.
+            await MarketWidgetService.shared.refreshPrices(assets: lockScreenAssets, locale: configuration.locale)
+          }
           for kind in Set(widgets.map(\.kind)).filter({ $0.hasPrefix("OneKeyMarket") }) {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
           }
