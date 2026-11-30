@@ -14,6 +14,7 @@ import {
   deserializeTx,
   encodeSecp256k1Pubkey,
   getAminoSignDoc,
+  isValidAddress,
 } from '@onekeyhq/core/src/chains/cosmos/sdkCosmos';
 import {
   backgroundClass,
@@ -39,6 +40,7 @@ import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnecti
 import { EMessageTypesCommon } from '@onekeyhq/shared/types/message';
 
 import { vaultFactory } from '../vaults/factory';
+import { getVaultSettingsNetworkInfo } from '../vaults/settings';
 
 import ProviderApiBase from './ProviderApiBase';
 
@@ -54,8 +56,8 @@ interface ISignOptions {
   readonly disableBalanceCheck?: boolean;
 }
 
-// HD accounts store the 20-byte pubkey hash. dApps send that same account
-// as bech32 (any prefix) or as hex.
+// HD accounts store the 20-byte pubkey hash. Transaction requests may send
+// that account as bech32 with any prefix, or as 40-character hex.
 const COSMOS_ACCOUNT_ADDRESS_BYTES = 20;
 
 function normalizeCosmosSigningAddress(value: string): string {
@@ -583,6 +585,14 @@ class ProviderApiCosmos extends ProviderApiBase {
         params.signer,
         normalizeCosmosSigningAddress,
       );
+      // ADR-36 stores this signer string and leaves chain id empty. The
+      // confirmation shows the requested network, so the prefix must match it.
+      const { addressPrefix } = await getVaultSettingsNetworkInfo({
+        networkId,
+      });
+      if (!addressPrefix || !isValidAddress(params.signer, addressPrefix)) {
+        throw web3Errors.provider.unauthorized();
+      }
 
       await this._switchNetwork(request, networkId);
 

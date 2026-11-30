@@ -490,9 +490,12 @@ it('authorizes a Cosmos signer by its 20-byte address', async () => {
     signDoc: cosmosAminoSignDoc,
   });
   await hd.rejects('signArbitrary', cosmosArbitrary('bbn1'));
+  await hd.rejects('signArbitrary', cosmosArbitrary(osmo.address));
+  await hd.rejects('signArbitrary', cosmosArbitrary(own.baseAddress));
 
   const watchOnly = setup('cosmos', own.address);
   await watchOnly.accepts('signDirect', cosmosDirect(own.address));
+  await watchOnly.accepts('signArbitrary', cosmosArbitrary(own.address));
 });
 it.each(['btc', 'sol'] as const)(
   '%s rejects a changed signing account',
