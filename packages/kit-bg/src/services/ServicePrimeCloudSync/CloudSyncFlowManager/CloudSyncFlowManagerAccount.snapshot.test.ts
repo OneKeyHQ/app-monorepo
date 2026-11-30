@@ -689,7 +689,7 @@ describe('public account snapshot Cloud scene integration', () => {
     },
   );
 
-  test('explicit re-add rejects an unknown tombstone, a changed identity or a timestamp that does not advance', async () => {
+  test('explicit re-add does not use old sync payloads that cannot be validated', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();
     const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
@@ -708,7 +708,7 @@ describe('public account snapshot Cloud scene integration', () => {
           syncCredential: credential,
           creationContext,
         }),
-      ).rejects.toThrow('compatible App version');
+      ).resolves.toBeUndefined();
       const known = await encryptedItem(h.manager, snapshot);
       known.isDeleted = true;
       h.pool.set(known.id, known);
@@ -724,14 +724,14 @@ describe('public account snapshot Cloud scene integration', () => {
           syncCredential: credential,
           creationContext,
         }),
-      ).rejects.toThrow('different public data');
+      ).resolves.toBeUndefined();
       await expect(
         h.manager.buildSyncItemForExplicitAccountCreation({
           target,
           syncCredential: credential,
           creationContext,
         }),
-      ).rejects.toThrow('newer Cloud timestamp');
+      ).resolves.toBeUndefined();
     });
   });
 

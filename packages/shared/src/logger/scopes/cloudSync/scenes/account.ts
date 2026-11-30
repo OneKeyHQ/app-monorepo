@@ -1,6 +1,18 @@
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
 
+import type { ILocalMutationCloudFallbackReason } from './localMutationCloudTypes';
+
+export type ICloudAccountRestoreDeferredReason =
+  | 'credential_missing'
+  | 'credential_mismatch'
+  | 'decrypt_failed'
+  | 'unsupported_snapshot'
+  | 'snapshot_identity_mismatch'
+  | 'timestamp_unavailable';
+
+type ILocalAccountMutation = 'create_account' | 'rename_account' | 'edit_wallet';
+
 export class AccountScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public restoreDeferred({
@@ -9,7 +21,7 @@ export class AccountScene extends BaseScene {
     hasPendingDeletion,
     queuedLocalCreation,
   }: {
-    reason: 'credential_missing' | 'credential_mismatch' | 'decrypt_failed';
+    reason: ICloudAccountRestoreDeferredReason;
     hasDeletionMarker: boolean;
     hasPendingDeletion: boolean;
     queuedLocalCreation: boolean;
@@ -26,5 +38,25 @@ export class AccountScene extends BaseScene {
     pendingEncryptionCount: number;
   }) {
     return { deferredRestoreCount, pendingEncryptionCount };
+  }
+
+  @LogToLocal({ level: 'info' })
+  public localMutationFallback({
+    operation,
+    reason,
+  }: {
+    operation: ILocalAccountMutation;
+    reason: ILocalMutationCloudFallbackReason;
+  }) {
+    return { operation, reason };
+  }
+
+  @LogToLocal({ level: 'info' })
+  public localMutationCommittedWithoutSync({
+    operation,
+  }: {
+    operation: ILocalAccountMutation;
+  }) {
+    return { operation };
   }
 }

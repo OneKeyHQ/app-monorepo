@@ -7,6 +7,7 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { ICloudAccountRestoreDeferredReason } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/account';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -298,11 +299,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     syncCredential,
     creationContext,
     onDeferred,
+    requestedAt,
   }: {
     target: ICloudSyncTargetAccount;
     syncCredential: ICloudSyncCredential | undefined;
     creationContext: IPublicAccountCreationContext | undefined;
     onDeferred?: (syncItemId: string) => void;
+    requestedAt?: number;
   }): Promise<{ item: IDBCloudSyncItem; name: string } | undefined> {
     if (!isPublicAccountCreationContext(creationContext)) return undefined;
     const snapshot = await this.snapshotForTarget(target);
@@ -320,14 +323,15 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       existing.pendingPublicAccountDeletionAt ?? 0,
     );
     const buildLocalCreation = async (
-      reason: 'credential_missing' | 'credential_mismatch' | 'decrypt_failed',
+      reason: ICloudAccountRestoreDeferredReason,
     ) => {
       const name = snapshot.account.name;
       const item = await super.buildSyncItem({
         target: { ...target, account: { ...target.account, name } },
         syncCredential: undefined,
         isDeleted: false,
-        dataTime: undefined,
+        dataTime: requestedAt,
+        allowHistoricalTime: requestedAt !== undefined,
         existingDataTime,
       });
       const canQueue = Boolean(
@@ -361,7 +365,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         return undefined;
       });
     if (!decrypted) return buildLocalCreation('decrypt_failed');
-    const parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
+    let parsed: ReturnType<typeof normalizePublicAccountSnapshotRecord>;
+    try {
+      parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
+    } catch {
+      return buildLocalCreation('unsupported_snapshot');
+    }
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
     });
@@ -371,10 +380,9 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         publicAccountSnapshotToAccount(parsed.snapshot, walletId),
         target.account,
       )
-    )
-      throw new OneKeyLocalError(
-        'The deleted account has different public data. Existing data has been preserved.',
-      );
+    ) {
+      return buildLocalCreation('snapshot_identity_mismatch');
+    }
     let name = parsed.snapshot.account.name;
     const indexedManager =
       this.backgroundApi.servicePrimeCloudSync.syncManagers?.indexedAccount;
@@ -432,13 +440,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       target: { ...target, account: { ...target.account, name } },
       syncCredential,
       isDeleted: false,
-      dataTime: undefined,
+      dataTime: requestedAt,
+      allowHistoricalTime: requestedAt !== undefined,
       existingDataTime,
     });
     if (!item?.data || !item.dataTime || item.dataTime <= existingDataTime) {
-      throw new OneKeyLocalError(
-        'A newer Cloud timestamp is required to restore this account.',
-      );
+      return buildLocalCreation('timestamp_unavailable');
     }
     item.rawData = '';
     rememberPublicAccountSnapshotWrite(item, existing);
