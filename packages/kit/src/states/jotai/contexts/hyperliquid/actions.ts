@@ -4384,6 +4384,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         coin: string;
         oid: number;
         newPrice: string;
+        expiresAfter: number;
         expectedAccountAddress: string;
       },
     ) => {
@@ -4418,23 +4419,33 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           ) {
             return undefined;
           }
-          return backgroundApiProxy.serviceHyperliquidExchange.amendOrderPriceByOid(
-            {
+          return backgroundApiProxy.serviceHyperliquidExchange
+            .amendOrderPriceByOid({
               coin: params.coin,
               tradingUiMode: params.tradingUiMode,
               oid: params.oid,
               newPrice: params.newPrice,
+              expiresAfter: params.expiresAfter,
               isBuy: existing.side === 'B',
               size: existing.sz,
               reduceOnly: existing.reduceOnly,
               amendKind,
               cloid: existing.cloid,
               expectedAccountAddress: params.expectedAccountAddress,
-            },
-          );
+            })
+            .catch((error: unknown) => {
+              if (
+                (error as OneKeyLocalError | null)?.key ===
+                ETranslations.buy_error_quote_expired__msg
+              ) {
+                return 'expired' as const;
+              }
+              throw error;
+            });
         },
         actionType: EActionType.MODIFY_ORDER,
-        shouldShowSuccess: (result) => result !== undefined,
+        shouldShowSuccess: (result) =>
+          result !== undefined && result !== 'expired',
       });
     },
   );

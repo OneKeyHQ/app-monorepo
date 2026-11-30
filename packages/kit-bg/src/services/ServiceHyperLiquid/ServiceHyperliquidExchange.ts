@@ -140,7 +140,10 @@ import {
   buildCoinScopedOrderOpenParams,
   getOrderOpenGrouping,
 } from './utils/coinScopedOrder';
-import { createLoggedHyperLiquidClient } from './utils/logHyperLiquidApiFailure';
+import {
+  createLoggedHyperLiquidClient,
+  isHyperLiquidErrorResult,
+} from './utils/logHyperLiquidApiFailure';
 import {
   buildHyperliquidModifyOrder,
   buildHyperliquidModifyRequest,
@@ -1597,7 +1600,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async modifyOrder(
     params: IModifyOrderParams,
-    options: IOrderAccountGuardOptions = {},
+    options: IOrderAccountGuardOptions & { expiresAfter?: number } = {},
   ): Promise<IModifyResponse> {
     const expectedAccountAddress =
       await this._resolveExpectedAccountAddress(options);
@@ -1624,7 +1627,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     try {
       const response = await convertHyperLiquidResponse(() => {
         this._assertExchangeUserAddress(expectedAccountAddress);
-        return client.modify(requestPayload);
+        return options.expiresAfter === undefined
+          ? client.modify(requestPayload)
+          : client.modify(requestPayload, {
+              expiresAfter: options.expiresAfter,
+            });
       });
       defaultLogger.perp.hyperliquid.modifyOrder({
         ...context,
@@ -1636,6 +1643,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       });
       return response;
     } catch (error) {
+      const sdkError = error as IApiErrorResponse | undefined;
       defaultLogger.perp.hyperliquid.modifyOrder({
         ...context,
         tradingUiMode: options.tradingUiMode ?? 'pro',
@@ -1647,6 +1655,17 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         extra,
         ...buildHyperLiquidLogResult({ startedAt, error }),
       });
+      // The UI bridge preserves the error key but drops the raw exchange response.
+      if (
+        options.expiresAfter !== undefined &&
+        sdkError?.name === 'ApiRequestError' &&
+        isHyperLiquidErrorResult(sdkError.response) &&
+        sdkError.response.response === 'Action already expired'
+      ) {
+        throw new OneKeyLocalError({
+          key: ETranslations.buy_error_quote_expired__msg,
+        });
+      }
       throw error;
     }
   }
@@ -2039,6 +2058,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     cloid?: IHex | null;
     slippage?: number;
     alwaysPlace?: true;
+    expiresAfter?: number;
     expectedAccountAddress?: string;
   }): Promise<IModifyResponse> {
     const symbolMeta =
@@ -2110,6 +2130,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       {
         expectedAccountAddress: params.expectedAccountAddress,
         tradingUiMode: params.tradingUiMode,
+        expiresAfter: params.expiresAfter,
       },
     );
   }

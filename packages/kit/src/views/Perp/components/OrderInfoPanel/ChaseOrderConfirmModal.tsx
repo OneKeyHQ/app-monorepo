@@ -88,20 +88,19 @@ function ChaseOrderConfirmContent({
         minBboTime: fallbackQuote.time,
       })
     : undefined;
-  // Equal exchange timestamps must retain the age of the rendered quote.
-  const quoteForAge =
+  const displayedQuote =
     liveQuote && liveQuote.time > fallbackQuote.time
       ? liveQuote
       : fallbackQuote;
   const displayedTargetPrice = formatPriceToSignificantDigits(
-    liveQuote?.price ?? quoteForAge.price,
+    displayedQuote.price,
     szDecimals,
   );
   useLayoutEffect(() => {
-    const renderedQuote = { ...quoteForAge, price: displayedTargetPrice };
+    const renderedQuote = { ...displayedQuote, price: displayedTargetPrice };
     lastRenderedQuote.current = renderedQuote;
     onQuoteRendered(renderedQuote, setQuote);
-  }, [quoteForAge, displayedTargetPrice, onQuoteRendered, quote]);
+  }, [displayedQuote, displayedTargetPrice, onQuoteRendered, quote]);
   const [perpsCustomSettings, setPerpsCustomSettings] =
     usePerpsCustomSettingsAtom();
   const assetDisplayName = getOrderAssetDisplayName(order.coin, {});

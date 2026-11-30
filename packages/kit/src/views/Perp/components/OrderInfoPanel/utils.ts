@@ -14,7 +14,6 @@ import {
   parseDexCoin,
   resolveBboOrderPrice,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import { getLocalMonotonicTimeMs } from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type {
   IPerpsFrontendOrder,
   ITwapState,
@@ -434,9 +433,7 @@ export type IChaseOrderQuote = {
   price: string;
   time: number;
   source: 'live' | 'rest';
-  ageAtReceiptMs: number;
-  receivedAtWallTime: number;
-  receivedAtMonotonic?: number;
+  receivedAt: number;
 };
 
 export function getChaseQueuePrice(
@@ -467,15 +464,13 @@ export function resolveLiveChaseOrderQuote({
   szDecimals: number;
   minBboTime?: number;
 }): IChaseOrderQuote | undefined {
-  const now = Date.now();
   if (
     bbo?.coin !== order.coin ||
     (minBboTime !== undefined && bbo.time < minBboTime) ||
-    (bbo.localReceivedAt !== undefined && bbo.localReceivedAt > now) ||
+    bbo.localReceivedAt === undefined ||
     !isPerpsBboInteractive({
       bboTime: bbo.time,
       bboReceivedAt: bbo.localReceivedAt,
-      now,
     })
   )
     return undefined;
@@ -491,9 +486,7 @@ export function resolveLiveChaseOrderQuote({
     price,
     time: bbo.time,
     source: 'live',
-    ageAtReceiptMs: Math.max(0, now - (bbo.localReceivedAt ?? bbo.time)),
-    receivedAtWallTime: now,
-    receivedAtMonotonic: getLocalMonotonicTimeMs(),
+    receivedAt: bbo.localReceivedAt,
   };
 }
 

@@ -9,7 +9,6 @@ import {
   useHyperliquidActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { useGetBboForOrderPrice } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import type { IPerpsL2BookWorkerTiming } from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquid';
 import {
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
@@ -17,12 +16,7 @@ import {
 import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
-import {
-  type IServerTimeBounds,
-  getLocalMonotonicTimeMs,
-} from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
@@ -41,109 +35,9 @@ import { useChasingOrderTask } from './useChasingOrderTask';
 
 import type { IntlShape } from 'react-intl';
 
-function getRestChaseQuoteAgeAtReceipt({
-  bookTime,
-  clock,
-  workerTiming,
-  requestedAt,
-  receivedAt,
-  receivedAtWallTime,
-}: {
-  bookTime: number;
-  clock: IServerTimeBounds | undefined;
-  workerTiming: IPerpsL2BookWorkerTiming | undefined;
-  requestedAt: number;
-  receivedAt: number;
-  receivedAtWallTime: number;
-}): number | undefined {
-  if (!clock || receivedAt < requestedAt) {
-    return undefined;
-  }
-
-  const { earliestMs, latestMs, localTimeMs, localMonotonicTimeMs } = clock;
-  if (
-    !Number.isSafeInteger(bookTime) ||
-    bookTime <= 0 ||
-    !Number.isSafeInteger(earliestMs) ||
-    !Number.isSafeInteger(latestMs) ||
-    earliestMs <= 0 ||
-    earliestMs > latestMs ||
-    !Number.isSafeInteger(localTimeMs)
-  ) {
-    return undefined;
-  }
-
-  // Compare both clocks over the same segment. Time before the sample is
-  // outside the quote window and cannot cancel a discontinuity after it.
-  let minDelivery: number;
-  let maxDelivery: number;
-  if (platformEnv.isExtension) {
-    if (!workerTiming) return undefined;
-    // Worker and UI origins can change independently. Only durations within
-    // this reply constrain how much of the UI round trip followed the sample.
-    const { beforeSampleMs, afterSampleMs } = workerTiming;
-    const remaining = receivedAt - requestedAt - beforeSampleMs;
-    if (
-      !Number.isFinite(beforeSampleMs) ||
-      !Number.isFinite(afterSampleMs) ||
-      beforeSampleMs < 0 ||
-      afterSampleMs < 0 ||
-      remaining < afterSampleMs - 1
-    )
-      return undefined;
-    minDelivery = afterSampleMs;
-    maxDelivery = Math.max(afterSampleMs, remaining);
-  } else {
-    if (
-      localMonotonicTimeMs === undefined ||
-      !Number.isFinite(localMonotonicTimeMs) ||
-      localMonotonicTimeMs < requestedAt - 1 ||
-      localMonotonicTimeMs > receivedAt + 1
-    )
-      return undefined;
-    minDelivery = receivedAt - localMonotonicTimeMs;
-    maxDelivery = minDelivery;
-  }
-  const wallElapsed = receivedAtWallTime - localTimeMs;
-  if (
-    !(wallElapsed >= minDelivery - 1000 && wallElapsed <= maxDelivery + 1000)
-  ) {
-    return undefined;
-  }
-  // Round outwards to allow for millisecond clock precision at either end.
-  const longestElapsed = Math.max(
-    0,
-    Math.ceil(Math.max(maxDelivery, wallElapsed) + 1),
-  );
-  const shortestElapsed = Math.max(
-    0,
-    Math.floor(Math.min(minDelivery, wallElapsed) - 1),
-  );
-  const latestAtReceipt = latestMs + longestElapsed;
-  const oldestAge = latestAtReceipt - bookTime;
-  if (
-    !Number.isSafeInteger(latestAtReceipt) ||
-    longestElapsed > PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS ||
-    oldestAge > PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS ||
-    bookTime - (earliestMs + shortestElapsed) >
-      PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS
-  ) {
-    return undefined;
-  }
-  return Math.max(0, oldestAge);
-}
-
 function isChaseOrderQuoteFresh(quote: IChaseOrderQuote) {
-  const wallElapsed = Date.now() - quote.receivedAtWallTime;
-  const monotonicElapsed =
-    quote.receivedAtMonotonic === undefined
-      ? wallElapsed
-      : (getLocalMonotonicTimeMs() ?? NaN) - quote.receivedAtMonotonic;
-  // Sleep can pause the monotonic clock; a wall-clock rollback cannot renew a quote.
-  const elapsed = Math.max(wallElapsed, monotonicElapsed);
   return (
-    elapsed >= 0 &&
-    quote.ageAtReceiptMs + elapsed <= PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS &&
+    Date.now() - quote.receivedAt <= PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS &&
     (quote.source === 'rest' || getCurrentPerpsMarketDataFreshness().isReady)
   );
 }
@@ -294,33 +188,16 @@ export function useOpenOrderActions(
           bbo: getBbo(),
           order,
           szDecimals,
-          minBboTime: after,
         });
         if (quote && (after === undefined || quote.time > after)) {
           return quote;
         }
       }
 
-      const requestedAt = getLocalMonotonicTimeMs();
-      if (requestedAt === undefined) {
-        throw getChasePriceUnavailableError(intl);
-      }
       const book = await backgroundApiProxy.serviceHyperliquid
-        .fetchL2BookByCoin({ coin: order.coin, includeServerTime: true })
+        .fetchL2BookByCoin({ coin: order.coin })
         .catch(() => null);
-      const receivedAt = getLocalMonotonicTimeMs();
-      const receivedAtWallTime = Date.now();
-      const ageAtReceiptMs =
-        book && receivedAt !== undefined
-          ? getRestChaseQuoteAgeAtReceipt({
-              bookTime: book.time,
-              clock: book.serverTimeBounds,
-              workerTiming: book.workerTiming,
-              requestedAt,
-              receivedAt,
-              receivedAtWallTime,
-            })
-          : undefined;
+      const receivedAt = Date.now();
       const price = getChaseQueuePrice(
         order,
         szDecimals,
@@ -331,8 +208,8 @@ export function useOpenOrderActions(
         !book ||
         book.coin !== order.coin ||
         !price ||
-        receivedAt === undefined ||
-        ageAtReceiptMs === undefined ||
+        !Number.isSafeInteger(book.time) ||
+        book.time <= 0 ||
         (after !== undefined && book.time <= after)
       ) {
         throw getChasePriceUnavailableError(intl);
@@ -341,9 +218,7 @@ export function useOpenOrderActions(
         price,
         time: book.time,
         source: 'rest',
-        ageAtReceiptMs,
-        receivedAtWallTime,
-        receivedAtMonotonic: receivedAt,
+        receivedAt,
       };
     },
     [getBbo, intl],
@@ -398,16 +273,17 @@ export function useOpenOrderActions(
           const expectedAccountAddress = assertCurrentAccount();
           if (isOpen && !isOpen()) return true;
           if (!isChaseOrderQuoteFresh(target)) return false;
-          await actions.current
+          const result = await actions.current
             .chaseOrder({
               tradingUiMode,
               coin,
               oid,
               newPrice: target.price,
+              expiresAfter: target.time + PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS,
               expectedAccountAddress,
             })
             .catch(() => undefined);
-          return true;
+          return result !== 'expired';
         };
 
         if (perpsCustomSettings.skipOrderConfirm) {
@@ -415,21 +291,32 @@ export function useOpenOrderActions(
             throw getChasePriceUnavailableError(intl);
           return;
         }
+        // A failed refresh must not make an exchange-rejected quote eligible again.
+        let expiredQuoteTime: number | undefined;
         showChaseOrderConfirmDialog({
           order,
           targetQuote: quote,
           szDecimals,
           intl,
           onConfirm: async (rendered, updateQuote, isOpen) => {
-            let expired = false;
             const started = await runTask(async () => {
-              if (await submitIfFresh(rendered, isOpen)) return;
-              expired = true;
-              const replacement = await resolveQuote(rendered.time);
-              assertCurrentAccount();
-              updateQuote(replacement);
+              if (
+                rendered.time !== expiredQuoteTime &&
+                (await submitIfFresh(rendered, isOpen))
+              ) {
+                return;
+              }
+              expiredQuoteTime = rendered.time;
+              if (!isOpen()) return;
+              try {
+                const replacement = await resolveQuote(rendered.time);
+                assertCurrentAccount();
+                updateQuote(replacement);
+              } catch (error) {
+                if (isOpen()) throw error;
+              }
             });
-            return started && !expired;
+            return started && rendered.time !== expiredQuoteTime;
           },
         });
       });

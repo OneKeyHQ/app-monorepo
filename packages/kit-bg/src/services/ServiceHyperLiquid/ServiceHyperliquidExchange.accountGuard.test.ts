@@ -291,36 +291,17 @@ describe('ServiceHyperliquidExchange account guard', () => {
     globalThis.$onekeyIsInBackground = previousScope;
   });
 
-  it.each([
-    ['pro', true, '100'],
-    ['pro', false, '103'],
-    ['simple', true, '102'],
-    ['simple', false, '101'],
-  ] as const)(
-    'sends the reviewed %s Chase price as ALO (isBuy=%s, price=%s)',
-    async (tradingUiMode, isBuy, newPrice) => {
-      await service.amendOrderPriceByOid({
-        coin: 'BTC',
-        oid: 7,
-        newPrice,
-        isBuy,
-        size: '0.1',
-        reduceOnly: false,
-        amendKind: { kind: 'limit', tif: 'Alo' },
-        expectedAccountAddress: ADDRESS_A,
-        tradingUiMode,
-      });
-
-      expect(mockExchangeClients[0].modify).toHaveBeenCalledWith({
-        oid: 7,
-        order: expect.objectContaining({
-          b: isBuy,
-          p: newPrice,
-          t: { limit: { tif: 'Alo' } },
-        }),
-      });
-    },
-  );
+  it('sends an ordinary limit amendment without an SDK deadline option', async () => {
+    await service.amendOrderPriceByOid(chaseParams);
+    expect(mockExchangeClients[0].modify).toHaveBeenCalledWith({
+      oid: chaseParams.oid,
+      a: true,
+      order: expect.objectContaining({
+        p: chaseParams.newPrice,
+        t: { limit: { tif: 'Gtc' } },
+      }),
+    });
+  });
 
   describe.each(['simple', 'pro', undefined] as const)(
     'analytics mode %s',

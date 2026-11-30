@@ -3933,6 +3933,7 @@ describe('useHyperliquidActions.chaseOrder', () => {
         await result.current.current.chaseOrder({
           coin: order.coin,
           oid: order.oid,
+          expiresAfter: Date.now() + 30_000,
           newPrice,
           expectedAccountAddress: accountAddress,
         });
@@ -3968,6 +3969,7 @@ describe('useHyperliquidActions.chaseOrder', () => {
         result.current.current.chaseOrder({
           coin: order.coin,
           oid: order.oid,
+          expiresAfter: Date.now() + 30_000,
           newPrice: '100.00',
           expectedAccountAddress:
             scenario === 'changed account' ? '0xdef0' : accountAddress,
