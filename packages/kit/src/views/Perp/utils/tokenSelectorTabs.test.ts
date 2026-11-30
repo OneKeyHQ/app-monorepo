@@ -12,6 +12,7 @@ import {
   getPerpTokenSelectorHotTab,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorAllTab,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
@@ -681,6 +682,17 @@ describe('tokenSelectorTabs', () => {
         }).map((item) => item.id),
       ).toEqual(['spot-btc']);
     });
+  });
+
+  it.each([
+    [{ dayNtlVlm: '1234.5' }, 1234.5],
+    [{ dayNtlVlm: 42 }, 42],
+    // Mids fill a context with a price only.
+    [{ dayNtlVlm: undefined }, 0],
+    [{ dayNtlVlm: '' }, 0],
+    [undefined, 0],
+  ])('reads the 24h volume of the spot context %j', (ctx, expected) => {
+    expect(getSpotTokenSelectorVolume24h(ctx)).toBe(expected);
   });
 
   describe('filterPerpTokenSelectorSpotItemsByVolume', () => {

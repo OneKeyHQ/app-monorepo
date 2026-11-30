@@ -67,6 +67,7 @@ import type {
 import {
   filterPerpTokenSelectorSpotItemsBySearch,
   filterPerpTokenSelectorSpotItemsByVolume,
+  getSpotTokenSelectorVolume24h,
 } from '../../utils/tokenSelectorTabs';
 
 import { TradingModeBadge } from './PerpTokenSelectorRow';
@@ -172,7 +173,7 @@ export function getPerpChartTokenItems({
       filterPerpTokenSelectorSpotItemsByVolume({
         items: universe.spot,
         getVolume24h: (pair) =>
-          Number(universe.spotAssetCtxs[pair.name]?.dayNtlVlm || 0),
+          getSpotTokenSelectorVolume24h(universe.spotAssetCtxs[pair.name]),
       }),
     );
     const favoriteSpot = new Set(spotFavorites);

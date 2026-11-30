@@ -115,6 +115,7 @@ import {
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
   isPerpTokenSelectorFavoritesTabUserSort,
@@ -137,7 +138,7 @@ function hasSpotVolumeData(
   spotPriceMap: Record<string, { dayNtlVlm?: string | number } | undefined>,
 ) {
   return Object.values(spotPriceMap).some(
-    (ctx) => Number(ctx?.dayNtlVlm || 0) > 0,
+    (ctx) => getSpotTokenSelectorVolume24h(ctx) > 0,
   );
 }
 
@@ -855,7 +856,7 @@ function MobileTokenSelectorModal({
       const prevDayPx = Number(ctx?.prevDayPx || 0);
       const change24hPercent =
         prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-      const volume24h = Number(ctx?.dayNtlVlm || 0);
+      const volume24h = getSpotTokenSelectorVolume24h(ctx);
       const marketCapValue = getSpotMarketCapValue(
         ctx,
         u.baseName,

@@ -406,6 +406,13 @@ function filterPerpTokenSelectorSpotItemsBySearch<
   });
 }
 
+/** A spot pair's 24h volume in USDC; 0 while its context carries none. */
+function getSpotTokenSelectorVolume24h(
+  ctx: { dayNtlVlm?: string | number } | undefined,
+): number {
+  return Number(ctx?.dayNtlVlm || 0);
+}
+
 /**
  * The spot pairs a token list offers: those trading at least the minimum a
  * day. Every pair while no volume has arrived, so a list never empties for
@@ -558,6 +565,7 @@ export {
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorAllTab,
   isPerpTokenSelectorFavoritesTab,
