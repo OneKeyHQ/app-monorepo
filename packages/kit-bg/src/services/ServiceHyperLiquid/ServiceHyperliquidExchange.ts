@@ -37,7 +37,10 @@ import type {
   IHyperLiquidOrderRequestPayload,
 } from '@onekeyhq/shared/src/logger/scopes/perp/scenes/hyperliquid';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { convertHyperLiquidResponse } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+import {
+  convertHyperLiquidResponse,
+  markLeverageUpdateNotApplied,
+} from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import { isUnifiedPortfolioMode } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import {
   assertValidScaleOrderLegs,
@@ -640,36 +643,52 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     params: ILeverageUpdateRequest,
     options: IOrderAccountGuardOptions = {},
   ): Promise<void> {
-    const expectedAccountAddress =
-      await this._resolveExpectedAccountAddress(options);
-    await this.checkAccountCanTrade();
-
-    const client = await this.getExchangeClientForTrading({
-      expectedAccountAddress,
-    });
-    const context = await this._buildLogContext();
-    const startedAt = Date.now();
+    let notApplied = true;
     try {
-      await convertHyperLiquidResponse(() => {
-        this._assertExchangeUserAddress(expectedAccountAddress);
-        return client.updateLeverage(params);
+      const expectedAccountAddress =
+        await this._resolveExpectedAccountAddress(options);
+      await this.checkAccountCanTrade();
+
+      const client = await this.getExchangeClientForTrading({
+        expectedAccountAddress,
       });
-      defaultLogger.perp.hyperliquid.updateLeverage({
-        ...context,
-        tradingUiMode: options.tradingUiMode ?? 'pro',
-        request: params,
-        response: { success: true },
-        ...buildHyperLiquidLogResult({ startedAt }),
-      });
+      const context = await this._buildLogContext();
+      const startedAt = Date.now();
+      try {
+        await convertHyperLiquidResponse(() => {
+          this._assertExchangeUserAddress(expectedAccountAddress);
+          notApplied = false;
+          return client.updateLeverage(params).catch((error: unknown) => {
+            // Classify before convertHyperLiquidResponse unwraps signing errors.
+            const sdkError = error as IApiErrorResponse | undefined;
+            notApplied =
+              sdkError?.name === 'ValidationError' ||
+              sdkError?.name === 'AbstractWalletError' ||
+              (sdkError?.name === 'ApiRequestError' &&
+                isHyperLiquidErrorResult(sdkError.response));
+            throw error;
+          });
+        });
+        defaultLogger.perp.hyperliquid.updateLeverage({
+          ...context,
+          tradingUiMode: options.tradingUiMode ?? 'pro',
+          request: params,
+          response: { success: true },
+          ...buildHyperLiquidLogResult({ startedAt }),
+        });
+      } catch (error) {
+        defaultLogger.perp.hyperliquid.updateLeverage({
+          ...context,
+          tradingUiMode: options.tradingUiMode ?? 'pro',
+          request: params,
+          response: extractHyperLiquidErrorResponse<IApiErrorResponse>(error),
+          error: serializeHyperLiquidError(error),
+          ...buildHyperLiquidLogResult({ startedAt, error }),
+        });
+        throw error;
+      }
     } catch (error) {
-      defaultLogger.perp.hyperliquid.updateLeverage({
-        ...context,
-        tradingUiMode: options.tradingUiMode ?? 'pro',
-        request: params,
-        response: extractHyperLiquidErrorResponse<IApiErrorResponse>(error),
-        error: serializeHyperLiquidError(error),
-        ...buildHyperLiquidLogResult({ startedAt, error }),
-      });
+      if (notApplied) markLeverageUpdateNotApplied(error);
       throw error;
     }
   }

@@ -66,7 +66,6 @@ import {
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
   perpsAllMidsAtom,
-  perpsSimplePendingLeverageAtom,
   tradeRouteViewStateAtom,
   tradingFormAtom,
   tradingFormEnvAtom,
@@ -4240,55 +4239,6 @@ describe('reviewed trading account propagation', () => {
         result.current.current.updateIsolatedMargin({ ...margin, ...options }),
       );
       expect(mockUpdateIsolatedMargin).toHaveBeenCalledWith(margin, options);
-    },
-  );
-
-  it.each([false, true])(
-    'preserves the latest same-owner leverage when Easy synchronized during a Pro write: %s',
-    async (easySynchronized) => {
-      const store = createStore();
-      const old = { type: 'cross' as const, value: 10 };
-      const initial = { type: 'cross' as const, value: 2, previous: [old] };
-      store.set(perpsSimplePendingLeverageAtom(), {
-        '0xowner:0': initial,
-        '0xother:0': initial,
-        '0xowner:1': initial,
-      });
-      const { result } = renderHook(() => useHyperliquidActions(), {
-        wrapper: createWrapper(store),
-      });
-      const signed = createDeferred<void>();
-      const started = createDeferred<void>();
-      mockUpdateLeverage.mockImplementationOnce(() => {
-        started.resolve();
-        return signed.promise;
-      });
-      await act(async () => {
-        const update = result.current.current.updateLeverage({
-          asset: 0,
-          expectedAccountAddress: '0xOWNER',
-          leverage: 5,
-          isCross: false,
-        });
-        await started.promise;
-        if (easySynchronized) {
-          store.set(perpsSimplePendingLeverageAtom(), {
-            '0xother:0': initial,
-            '0xowner:1': initial,
-          });
-        }
-        signed.resolve();
-        await update;
-      });
-      expect(store.get(perpsSimplePendingLeverageAtom())).toEqual({
-        '0xowner:0': {
-          type: 'isolated',
-          value: 5,
-          previous: [old, { type: 'cross', value: 2 }],
-        },
-        '0xother:0': initial,
-        '0xowner:1': initial,
-      });
     },
   );
 

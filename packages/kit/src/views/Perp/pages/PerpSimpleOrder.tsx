@@ -40,7 +40,6 @@ import {
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -48,10 +47,7 @@ import {
   useActiveTradeInstrumentAtom,
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import {
-  usePerpsSimpleDraftAtom,
-  usePerpsSimplePendingLeverageAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { usePerpsSimpleDraftAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   type ISendAmountAutoSizeInputRef,
   SendAutoSizeAmountInput,
@@ -62,7 +58,6 @@ import {
   usePerpsActiveAccountSummaryAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetCtxAtom,
-  usePerpsActiveAssetDataAtom,
   usePerpsCommonConfigPersistAtom,
   usePerpsCustomSettingsAtom,
   usePerpsTradingPreferencesAtom,
@@ -77,8 +72,6 @@ import {
 } from '@onekeyhq/shared/src/routes/perp';
 import {
   computeMaxTradeSize,
-  estimateLiquidationPrice,
-  getValidPerpsPrice,
   parseDexCoin,
   resolveTradingSizeBN,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -100,9 +93,13 @@ import {
   useSubmitReviewedPerpsOrder,
 } from '../components/TradingPanel/modals/OrderConfirmModal';
 import { useGetAggressiveLimitPriceWarning } from '../hooks/useAggressiveLimitPriceWarning';
-import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
+import {
+  hasTradeCapacity,
+  sameLeverage,
+  useLiquidationPrice,
+  usePerpsOrderAssetData,
+} from '../hooks/useLiquidationPrice';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
-import { usePerpsCrossAvailableAfterMaintenance } from '../hooks/usePerpsCrossAvailableAfterMaintenance';
 import { getCurrentPerpsMarketDataFreshness } from '../hooks/usePerpsMarketDataFreshness';
 import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
@@ -110,7 +107,6 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { isPerpsAccountScopedDataReady } from '../utils/accountScopedData';
 import { shouldShowOrderConfirm } from '../utils/aggressiveLimitPrice';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import {
@@ -316,7 +312,6 @@ function SimpleOrderContent() {
   const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
   const nativeNavigation =
     useNavigation<StackNavigationProp<IModalPerpParamList>>();
-  const submitReviewed = useSubmitReviewedPerpsOrder();
   const scope = useSimpleScope();
   const [openedScope, setOpenedScope] = useState<string>();
   const [orderSettings, setOrderSettings] = useState<
@@ -392,13 +387,15 @@ function SimpleOrderContent() {
   ]);
   const [asset] = usePerpsActiveAssetAtom();
   const [assetCtx] = usePerpsActiveAssetCtxAtom();
-  const [assetData] = usePerpsActiveAssetDataAtom();
+  const {
+    liveData: assetData,
+    capacity,
+    pending,
+    scope: leverageScope,
+    setRequests: setPendingLeverage,
+  } = usePerpsOrderAssetData(true, route.params.coin, account.accountAddress);
+  const submitReviewed = useSubmitReviewedPerpsOrder(capacity?.leverage);
   const [summary] = usePerpsActiveAccountSummaryAtom();
-  const { activePositions: positions, accountAddress: positionsOwner } =
-    usePerpsAccountScopedPositionsState();
-  const crossAvailableAfterMaintenance = usePerpsCrossAvailableAfterMaintenance(
-    route.params.coin,
-  );
   const getAggressiveLimitPriceWarning = useGetAggressiveLimitPriceWarning();
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('tradingPanel');
@@ -406,7 +403,7 @@ function SimpleOrderContent() {
   const { midPrice = '' } = useTradingPrice({
     perpCoin: route.params.coin,
   });
-  const accountAddress = account.accountAddress;
+  const accountAddress = account.accountAddress ?? undefined;
   const assetId = asset.assetId;
   const scopeReady =
     scope === openedScope &&
@@ -416,41 +413,18 @@ function SimpleOrderContent() {
     assetId !== undefined &&
     assetId === instrument.assetId &&
     asset.universe?.szDecimals !== undefined &&
-    assetData?.coin === route.params.coin &&
+    Boolean(assetData) &&
     (!assetCtx || assetCtx.coin === route.params.coin) &&
-    Boolean(accountAddress) &&
-    assetData.accountAddress.toLowerCase() === accountAddress?.toLowerCase() &&
     summary?.accountAddress?.toLowerCase() === accountAddress?.toLowerCase() &&
     selectionResolved;
-  const pageRef = useRef({
+  const pageState = {
     scope,
     scopeReady,
     pageActive,
     submitting,
-  });
-  pageRef.current = { scope, scopeReady, pageActive, submitting };
-  useLayoutEffect(() => {
-    if (!pageActive || !scopeReady) return;
-    const cancelPendingQuote = () => {
-      const request = directSubmitLock.current;
-      if (request?.phase === 'quote') request.phase = 'cancelled';
-    };
-    const unsubscribeBlur = nativeNavigation.addListener(
-      'blur',
-      cancelPendingQuote,
-    );
-    const unsubscribeTransition = nativeNavigation.addListener(
-      'transitionStart',
-      ({ data }) => {
-        if (data.closing) cancelPendingQuote();
-      },
-    );
-    return () => {
-      unsubscribeBlur();
-      unsubscribeTransition();
-      cancelPendingQuote();
-    };
-  }, [nativeNavigation, pageActive, scopeReady, scope, instrument.assetId]);
+  };
+  const pageRef = useRef(pageState);
+  pageRef.current = pageState;
   useEffect(() => {
     if (!pageActive || (openedScope && scope !== openedScope))
       closePageDialogs();
@@ -475,94 +449,61 @@ function SimpleOrderContent() {
     scopedDraft?.inputUnit ?? tradingPreferences.simpleSizeInputUnit ?? 'usd';
   const amountDecimals =
     inputUnit === 'token' ? (asset.universe?.szDecimals ?? 0) : 2;
-  const [pendingLeverage, setPendingLeverage] =
-    usePerpsSimplePendingLeverageAtom();
-  const leverageScope = `${accountAddress?.toLowerCase()}:${asset.assetId}`;
-  const pending = pendingLeverage[leverageScope];
-  const leverageMatchesFeed =
-    !pending ||
-    (assetData !== pending.previousFrame &&
-      assetData?.leverage.value === pending.value &&
-      assetData.leverage.type === pending.type);
-  // Use a scoped refresh only until the next subscription frame arrives.
-  const refreshedCapacity =
-    pending?.previousFrame === assetData ? pending?.refresh : undefined;
-  const capacity = leverageMatchesFeed ? assetData : refreshedCapacity;
+  const liveCapacityReady = hasTradeCapacity(assetData, side);
+  // The matching frame at acknowledgement can still belong to an earlier write.
+  const targetConfirmed =
+    pending &&
+    !pending.writing &&
+    assetData !== pending.frameAtAck &&
+    scopeReady &&
+    liveCapacityReady &&
+    sameLeverage(pending.target, assetData?.leverage);
+  useLayoutEffect(() => {
+    if (!targetConfirmed) return;
+    setPendingLeverage((scopes) => {
+      if (scopes[leverageScope] !== pending) return scopes;
+      const remaining = { ...scopes };
+      delete remaining[leverageScope];
+      return remaining;
+    });
+  }, [leverageScope, pending, setPendingLeverage, targetConfirmed]);
   const sideCapacity = new BigNumber(
     capacity?.maxTradeSzs?.[side === 'long' ? 0 : 1] ?? '',
   );
-  const sizingMarkPriceBN = new BigNumber(capacity?.markPx ?? 0);
-  const capacityReady =
-    sideCapacity.isFinite() &&
-    sideCapacity.gte(0) &&
-    sizingMarkPriceBN.isFinite() &&
-    sizingMarkPriceBN.gt(0);
-  const liveLeverage = assetData?.leverage.value;
-  const liveMode = assetData?.leverage.type;
-  const previouslyObserved = pending?.previous.some(
-    (setting) => setting.value === liveLeverage && setting.type === liveMode,
-  );
-  const verifyExternalChange = Boolean(
-    pending &&
-    !leverageMatchesFeed &&
-    pending.previousFrame !== assetData &&
-    (!previouslyObserved || pending.refresh),
-  );
-  useEffect(() => {
-    if (!pending || !scopeReady || !accountAddress || !pageActive) return;
-    const clearPending = () => {
-      setPendingLeverage((scopes) => {
-        if (scopes[leverageScope] !== pending) return scopes;
-        const remaining = { ...scopes };
-        delete remaining[leverageScope];
-        return remaining;
-      });
+  const leverage = liveCapacityReady ? (capacity?.leverage.value ?? 0) : 0;
+  const dialogSetting = pending?.target ?? assetData?.leverage;
+  const mode = dialogSetting?.type;
+  useLayoutEffect(() => {
+    if (!pageActive || !scopeReady) return;
+    const cancelPendingQuote = () => {
+      const request = directSubmitLock.current;
+      if (request?.phase === 'quote') request.phase = 'cancelled';
     };
-    if (leverageMatchesFeed && capacityReady) {
-      clearPending();
-      return;
-    }
-    if (!verifyExternalChange) return;
-    // A second client can change leverage before this page sees its own ACK
-    // on the subscription. Corroborate the conflicting frame with a scoped read.
-    let current = true;
-    void backgroundApiProxy.serviceHyperliquid
-      .getActiveAssetDataByCoin({
-        coin: route.params.coin,
-        user: accountAddress,
-      })
-      .then((snapshot) => {
-        if (
-          current &&
-          snapshot?.coin === route.params.coin &&
-          snapshot.user.toLowerCase() === accountAddress.toLowerCase() &&
-          snapshot.leverage.value === liveLeverage &&
-          snapshot.leverage.type === liveMode
-        )
-          clearPending();
-      })
-      .catch(() => {
-        // A later matching subscription frame can still release the sizing guard.
-      });
+    const unsubscribeBlur = nativeNavigation.addListener(
+      'blur',
+      cancelPendingQuote,
+    );
+    const unsubscribeTransition = nativeNavigation.addListener(
+      'transitionStart',
+      ({ data }) => {
+        if (data.closing) cancelPendingQuote();
+      },
+    );
     return () => {
-      current = false;
+      unsubscribeBlur();
+      unsubscribeTransition();
+      cancelPendingQuote();
+      void confirmDialogRef.current?.close();
     };
   }, [
-    accountAddress,
-    capacityReady,
-    leverageMatchesFeed,
-    leverageScope,
-    liveLeverage,
-    liveMode,
+    nativeNavigation,
     pageActive,
-    pending,
-    route.params.coin,
     scopeReady,
-    setPendingLeverage,
-    verifyExternalChange,
+    scope,
+    instrument.assetId,
+    leverage,
+    mode,
   ]);
-  const leverage = pending?.value ?? assetData?.leverage.value ?? 0;
-  const mode = pending?.type ?? assetData?.leverage.type;
   const maxSize = computeMaxTradeSize({
     side,
     price: orderPrice,
@@ -750,9 +691,6 @@ function SimpleOrderContent() {
     ),
     [intl, showSettings, submitting],
   );
-  const position = positions.find(
-    (item) => item.position.coin === route.params.coin,
-  )?.position;
   const preview = getSimpleOrderPreview({
     // The rounded fiat display must not be converted back into the order size.
     inputAmount: percent !== undefined ? percentTokenAmount.toFixed() : amount,
@@ -764,14 +702,13 @@ function SimpleOrderContent() {
   });
   // Keep the form usable during transient disconnects; validate live market
   // data when reviewing an order, just like the professional trading panel.
-  const previewReady =
+  const ready =
     pageActive &&
     scopeReady &&
     leverage > 0 &&
     Boolean(mode) &&
     orderPriceBN.isFinite() &&
     orderPriceBN.gt(0);
-  const ready = previewReady && capacityReady;
   const validation =
     ready && hasPositiveMargin && preview.error
       ? ORDER_VALIDATION[preview.error]
@@ -827,34 +764,26 @@ function SimpleOrderContent() {
         id: ETranslations.perp_simple_insufficient_margin_top_up__action,
       })
     : undefined;
-  const liqPrice =
-    ready &&
-    mode &&
-    !preview.error &&
-    isPerpsAccountScopedDataReady({
-      activeAccountAddress: accountAddress,
-      dataAccountAddress: positionsOwner,
-    })
-      ? estimateLiquidationPrice({
-          orderSize: preview.size,
-          priceMode: orderType,
-          orderPrice: orderPriceBN,
-          markPrice: new BigNumber(
-            getValidPerpsPrice(assetCtx?.ctx?.markPrice) ?? sizingMarkPriceBN,
-          ),
-          side,
-          leverage,
-          marginMode: mode,
-          marginTiers: asset.margin?.marginTiers,
-          maxLeverage: asset.universe?.maxLeverage ?? 1,
-          existingPositionSize: new BigNumber(position?.szi ?? 0),
-          isolatedRawUsd:
-            position?.leverage?.type === 'isolated'
-              ? new BigNumber(position.leverage.rawUsd)
-              : undefined,
-          crossAvailableAfterMaintenance,
-        })
-      : null;
+  const formData: ITradingFormData = {
+    side,
+    type: orderType,
+    orderMode: 'standard',
+    price: orderPrice,
+    size: preview.size.toFixed(),
+    sizeInputMode: EPerpsSizeInputMode.MANUAL,
+    sizePercent: 0,
+    leverage,
+    hasTpsl: false,
+    tpTriggerPx: '',
+    slTriggerPx: '',
+    tpGainPercent: '',
+    slLossPercent: '',
+  };
+  const liqPrice = useLiquidationPrice({
+    side,
+    size: preview.size,
+    formDataOverride: formData,
+  });
   useLayoutEffect(
     () =>
       nativeNavigation.addListener('beforeRemove', (event) => {
@@ -904,21 +833,6 @@ function SimpleOrderContent() {
     }
     amountInputRef.current?.blur();
     void dismissKeyboardWithDelay();
-    const formData: ITradingFormData = {
-      side,
-      type: orderType,
-      orderMode: 'standard',
-      price: orderPrice,
-      size: preview.size.toFixed(),
-      sizeInputMode: EPerpsSizeInputMode.MANUAL,
-      sizePercent: 0,
-      leverage,
-      hasTpsl: false,
-      tpTriggerPx: '',
-      slTriggerPx: '',
-      tpGainPercent: '',
-      slLossPercent: '',
-    };
     const onOrderSuccess = () => {
       orderSubmittedRef.current = true;
       setDraft((current) => (current?.scope === scope ? undefined : current));
@@ -1031,11 +945,10 @@ function SimpleOrderContent() {
           showSimpleLeverageDialog(
             {
               scope: leverageScope,
-              awaitingConfirmation: Boolean(pending),
               coin: route.params.coin,
               accountAddress,
               assetId,
-              leverage,
+              leverage: dialogSetting.value,
               mode,
               maxLeverage: asset.universe?.maxLeverage ?? 1,
               onlyIsolated: Boolean(
@@ -1052,8 +965,8 @@ function SimpleOrderContent() {
       childrenAsText={false}
     >
       <SizableText size="$bodyMdMedium" color={leverageTextColor}>
-        {scopeReady && mode && leverage > 0
-          ? `${marginModeLabel} ${leverage}×`
+        {scopeReady && dialogSetting
+          ? `${marginModeLabel} ${dialogSetting.value}×`
           : '--'}
       </SizableText>
       <Icon
@@ -1184,7 +1097,7 @@ function SimpleOrderContent() {
                   id: ETranslations.perp_size_input_usd_order_size,
                 })}
                 value={
-                  previewReady && preview.value.isFinite() && hasPositiveMargin
+                  ready && preview.value.isFinite() && hasPositiveMargin
                     ? simpleUsd(preview.value)
                     : '--'
                 }
@@ -1194,7 +1107,11 @@ function SimpleOrderContent() {
                 label={intl.formatMessage({
                   id: ETranslations.perp_est_liq_price,
                 })}
-                value={liqPrice?.gt(0) ? simplePrice(liqPrice) : '--'}
+                value={
+                  ready && !preview.error && liqPrice
+                    ? simplePrice(liqPrice)
+                    : '--'
+                }
               />
             </YStack>
             <YStack gap="$1">

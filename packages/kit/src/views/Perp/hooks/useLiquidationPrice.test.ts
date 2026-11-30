@@ -87,7 +87,12 @@ let mockCrossAvailable: BigNumber | undefined;
 // Mock leaf modules directly — in the harness, Metro's `export *` creates
 // non-configurable getter descriptors on barrel modules, so mutating the barrel
 // fails silently. Mocking the leaf ensures the getter chain resolves to our mock.
+jest.mock('./usePerpsTradingUiMode', () => ({
+  usePerpsTradingUiMode: () => 'pro',
+}));
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
+  usePerpsSimplePendingLeverageAtom: () => [{}],
   useTradingFormAtom: () => [mockFormData],
   usePerpsActivePositionAtom: () => [
     {

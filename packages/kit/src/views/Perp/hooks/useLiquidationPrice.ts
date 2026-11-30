@@ -8,12 +8,25 @@ import {
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsSimplePendingLeverage,
+  perpsSimplePendingLeverageAtom,
+  usePerpsSimplePendingLeverageAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
+import {
+  EJotaiContextStoreNames,
+  perpsActiveAssetDataAtom,
   usePerpsActiveAccountAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetCtxAtom,
   usePerpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { estimateLiquidationPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import {
+  estimateLiquidationPrice,
+  getValidPerpsPrice,
+} from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IPerpsActiveAssetData } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { isPerpsAccountScopedDataReady } from '../utils/accountScopedData';
@@ -22,6 +35,86 @@ import { useOrderPrice } from './useOrderPrice';
 import { usePerpsAccountScopedPositionsState } from './usePerpsAccountScopedActivePositions';
 import { useIsPerpsAccountSelectionResolved } from './usePerpsAccountScopedCacheAddress';
 import { usePerpsCrossAvailableAfterMaintenance } from './usePerpsCrossAvailableAfterMaintenance';
+import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
+
+type ILeverageSetting = IPerpsSimplePendingLeverage['target'];
+
+export function sameLeverage(
+  setting: ILeverageSetting,
+  other?: ILeverageSetting,
+) {
+  return setting.value === other?.value && setting.type === other.type;
+}
+
+export function hasTradeCapacity(
+  capacity: Pick<IPerpsActiveAssetData, 'markPx' | 'maxTradeSzs'> | undefined,
+  side: 'long' | 'short',
+) {
+  const size = new BigNumber(
+    capacity?.maxTradeSzs?.[side === 'long' ? 0 : 1] ?? '',
+  );
+  const mark = new BigNumber(capacity?.markPx ?? 0);
+  return size.isFinite() && size.gte(0) && mark.isFinite() && mark.gt(0);
+}
+
+function scopedOrderAssetData(
+  live: IPerpsActiveAssetData | undefined,
+  coin: string | undefined,
+  address: string | null | undefined,
+) {
+  return live &&
+    address &&
+    live.coin === coin &&
+    live.accountAddress.toLowerCase() === address.toLowerCase()
+    ? live
+    : undefined;
+}
+
+export function getLiveOrderAssetData(
+  coin: string | undefined,
+  address: string | undefined,
+) {
+  return scopedOrderAssetData(
+    jotaiDefaultStore.get(perpsActiveAssetDataAtom.atom()),
+    coin,
+    address,
+  );
+}
+
+export function getSimpleLeverageRequests() {
+  return jotaiContextStore
+    .getStore({ storeName: EJotaiContextStoreNames.perps })
+    ?.get(perpsSimplePendingLeverageAtom());
+}
+
+export function getCurrentSimpleOrderCapacity(
+  coin: string | undefined,
+  address: string | undefined,
+) {
+  const requests = getSimpleLeverageRequests();
+  return requests && !requests[`${address?.toLowerCase()}:${coin}`]
+    ? getLiveOrderAssetData(coin, address)
+    : undefined;
+}
+
+export function usePerpsOrderAssetData(
+  simple: boolean,
+  coin: string | undefined,
+  address: string | null,
+) {
+  const [requests, setRequests] = usePerpsSimplePendingLeverageAtom();
+  const scope = `${address?.toLowerCase()}:${coin}`;
+  const pending = simple ? requests[scope] : undefined;
+  const [frame] = usePerpsActiveAssetDataAtom();
+  const liveData = scopedOrderAssetData(frame, coin, address);
+  return {
+    liveData,
+    capacity: pending ? undefined : liveData,
+    pending,
+    scope,
+    setRequests,
+  };
+}
 
 export function useLiquidationPrice({
   side,
@@ -41,7 +134,18 @@ export function useLiquidationPrice({
   const isAccountSelectionResolved = useIsPerpsAccountSelectionResolved();
   const [activeAsset] = usePerpsActiveAssetAtom();
   const [activeAssetCtx] = usePerpsActiveAssetCtxAtom();
-  const [activeAssetData] = usePerpsActiveAssetDataAtom();
+  const simple = usePerpsTradingUiMode() === 'simple';
+  const { capacity: activeAssetData } = usePerpsOrderAssetData(
+    simple,
+    activeAsset.coin,
+    activeAccount.accountAddress,
+  );
+  const mark = activeAssetCtx?.ctx?.markPrice;
+  const markPriceValue = simple
+    ? (getValidPerpsPrice(
+        activeAssetCtx?.coin === activeAsset.coin ? mark : undefined,
+      ) ?? activeAssetData?.markPx)
+    : mark;
   const { activePositions: perpsPositions, accountAddress: positionsOwner } =
     usePerpsAccountScopedPositionsState();
   const positionsReady = isPerpsAccountScopedDataReady({
@@ -74,20 +178,16 @@ export function useLiquidationPrice({
     ) {
       return null;
     }
-    const accountAddress = activeAccount?.accountAddress?.toLowerCase();
     const leverageType = activeAssetData?.leverage?.type;
     if (
-      !accountAddress ||
       !activeAssetData ||
-      activeAssetData.accountAddress?.toLowerCase() !== accountAddress ||
-      activeAssetData.coin !== coin ||
       (leverageType !== 'cross' && leverageType !== 'isolated')
     ) {
       return null;
     }
     const leverage =
       activeAssetData.leverage.value || activeAsset?.universe?.maxLeverage;
-    const markPrice = new BigNumber(activeAssetCtx?.ctx?.markPrice ?? 0);
+    const markPrice = new BigNumber(markPriceValue ?? 0);
     if (!leverage || !markPrice.isFinite() || markPrice.lte(0)) {
       return null;
     }
@@ -135,12 +235,10 @@ export function useLiquidationPrice({
     });
     return liquidationPrice?.gt(0) ? liquidationPrice : null;
   }, [
-    activeAccount?.accountAddress,
     activeAsset?.universe?.maxLeverage,
-    activeAssetCtx?.ctx?.markPrice,
+    markPriceValue,
     activeAssetData,
     activeTradeInstrument.mode,
-    coin,
     crossAvailableAfterMaintenance,
     currentCoinPosition,
     formData.executionPrice,

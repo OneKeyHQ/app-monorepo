@@ -32,7 +32,10 @@ import {
   useHyperliquidActions,
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { perpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  type IPerpsSimplePendingLeverage,
+  perpsActivePositionAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
   EJotaiContextStoreNames,
@@ -64,6 +67,11 @@ import {
 
 import { useOrderConfirm, useTradingCalculationsForSide } from '../../../hooks';
 import { useActiveTradeDisplay } from '../../../hooks/useActiveTradeDisplay';
+import {
+  getCurrentSimpleOrderCapacity,
+  hasTradeCapacity,
+  sameLeverage,
+} from '../../../hooks/useLiquidationPrice';
 import { useIsPerpsAccountSelectionResolved } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { getCurrentPerpsMarketDataFreshness } from '../../../hooks/usePerpsMarketDataFreshness';
 import { useTradingPrice } from '../../../hooks/useTradingPrice';
@@ -111,6 +119,7 @@ function formatOrderPriceDisplay({
 
 interface IOrderConfirmContentProps {
   isDialogClosedRef: { current: boolean };
+  reviewedLeverage?: IPerpsSimplePendingLeverage['target'];
   onClose?: () => void;
   beforeDeposit?: () => void;
   overrideSide?: 'long' | 'short';
@@ -153,7 +162,9 @@ function getOrderConfirmAccountKey(account: IOrderConfirmAccountForKey) {
   return `${accountId ?? ''}:${account.accountAddress ?? ''}`;
 }
 
-export function useSubmitReviewedPerpsOrder() {
+export function useSubmitReviewedPerpsOrder(
+  reviewedLeverage: IPerpsSimplePendingLeverage['target'] | undefined,
+) {
   const actions = useHyperliquidActions();
   const intl = useIntl();
   return useCallback(
@@ -235,6 +246,25 @@ export function useSubmitReviewedPerpsOrder() {
           return false;
         }
       }
+      if (order.tradingUiMode === 'simple') {
+        const capacity = getCurrentSimpleOrderCapacity(
+          coin,
+          order.expectedAccountAddress,
+        );
+        if (
+          !reviewedLeverage ||
+          reviewedLeverage.value !== order.formData.leverage ||
+          !sameLeverage(reviewedLeverage, capacity?.leverage) ||
+          !hasTradeCapacity(capacity, order.formData.side)
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.target_market_data_changed__msg,
+            }),
+          });
+          return false;
+        }
+      }
       onDispatch?.();
       await actions.current.submitOrder({
         ...order,
@@ -244,12 +274,13 @@ export function useSubmitReviewedPerpsOrder() {
       });
       return true;
     },
-    [actions, intl],
+    [actions, intl, reviewedLeverage],
   );
 }
 
 function OrderConfirmContent({
   isDialogClosedRef,
+  reviewedLeverage,
   onClose,
   beforeDeposit,
   overrideSide,
@@ -309,7 +340,7 @@ function OrderConfirmContent({
     currentAccountKeyRef.current = currentAccountKey;
   }, [currentAccountKey]);
 
-  const submitReviewed = useSubmitReviewedPerpsOrder();
+  const submitReviewed = useSubmitReviewedPerpsOrder(reviewedLeverage);
   const [isOverrideSubmitting, setIsOverrideSubmitting] = useState(false);
   const overrideSubmitLock = useRef(false);
   const { isSubmitting: atomIsSubmitting, handleConfirm: confirmOrder } =
@@ -1241,6 +1272,14 @@ export function showOrderConfirmDialog({
             <PerpsProviderMirror>
               <OrderConfirmContent
                 isDialogClosedRef={isDialogClosedRef}
+                reviewedLeverage={
+                  tradingUiMode === 'simple'
+                    ? getCurrentSimpleOrderCapacity(
+                        expectedCoin,
+                        expectedAccountAddress,
+                      )?.leverage
+                    : undefined
+                }
                 onClose={() => {
                   void dialogInstance.close();
                 }}

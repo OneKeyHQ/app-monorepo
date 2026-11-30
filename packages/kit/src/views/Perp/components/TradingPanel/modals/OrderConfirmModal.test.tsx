@@ -5,6 +5,7 @@ import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
+import { atom, createStore } from 'jotai';
 import { createIntl } from 'react-intl';
 
 import type { ITradingFormData } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
@@ -27,6 +28,7 @@ const formData: ITradingFormData = {
   orderMode: 'standard',
   price: '100',
   size: '1',
+  leverage: 10,
   sizeInputMode: EPerpsSizeInputMode.MANUAL,
   sizePercent: 0,
   hasTpsl: false,
@@ -95,7 +97,21 @@ const mocks = {
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
     useActiveAccount: () => ({ activeAccount: { ready: true } }),
   },
+  '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore': {
+    jotaiContextStore: { getStore: () => createStore() },
+  },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    EJotaiContextStoreNames: { perps: 'perps' },
+    perpsActiveAssetDataAtom: {
+      atom: () =>
+        atom({
+          coin: 'BTC',
+          accountAddress,
+          leverage: { value: 10, type: 'cross' },
+          markPx: '100',
+          maxTradeSzs: ['10', '10'],
+        }),
+    },
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     perpsActiveAccountAtom: { get: async () => ({ accountAddress }) },
     usePerpsActiveAccountAtom: () => [

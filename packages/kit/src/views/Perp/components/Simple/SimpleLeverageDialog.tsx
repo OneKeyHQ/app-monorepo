@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -11,7 +11,6 @@ import {
   YStack,
   useDialogInstance,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimplePendingLeverageAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
@@ -20,8 +19,14 @@ import {
   usePerpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isLeverageUpdateNotApplied } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import {
+  getLiveOrderAssetData,
+  getSimpleLeverageRequests,
+  sameLeverage,
+} from '../../hooks/useLiquidationPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../PerpDialogLayout';
@@ -40,7 +45,6 @@ type ISettings = {
   mode: 'cross' | 'isolated';
   maxLeverage: number;
   onlyIsolated: boolean;
-  awaitingConfirmation: boolean;
 };
 
 function SimpleLeverageContent({ settings }: { settings: ISettings }) {
@@ -49,9 +53,8 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
   const [mode, setMode] = useState(
     settings.onlyIsolated ? 'isolated' : settings.mode,
   );
-  const [, setPendingLeverage] = usePerpsSimplePendingLeverageAtom();
-  const [loading, setLoading] = useState(false);
-  const lock = useRef(false);
+  const [pending, setPendingLeverage] = usePerpsSimplePendingLeverageAtom();
+  const loading = pending[settings.scope]?.writing ?? false;
   const [account] = usePerpsActiveAccountAtom();
   const [asset] = usePerpsActiveAssetAtom();
   const [data] = usePerpsActiveAssetDataAtom();
@@ -67,18 +70,30 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       settings.accountAddress.toLowerCase();
   const disabled = loading || !current;
   const confirm = async () => {
-    if (disabled || lock.current) return;
-    lock.current = true;
+    const live = getLiveOrderAssetData(settings.coin, settings.accountAddress);
+    const requests = getSimpleLeverageRequests();
+    const previous = requests?.[settings.scope];
+    if (!current || !live || !requests || previous?.writing) return;
+    const target = { value, type: mode };
+    if (!previous && sameLeverage(target, live.leverage)) {
+      await dialog.close();
+      return;
+    }
+    setPendingLeverage((scopes) => ({
+      ...scopes,
+      [settings.scope]: { target, writing: true },
+    }));
+    const waitForTargetFrame = () => {
+      const frameAtAck = getLiveOrderAssetData(
+        settings.coin,
+        settings.accountAddress,
+      );
+      setPendingLeverage((scopes) => ({
+        ...scopes,
+        [settings.scope]: { target, writing: false, frameAtAck },
+      }));
+    };
     try {
-      if (
-        !settings.awaitingConfirmation &&
-        data?.leverage.value === value &&
-        data.leverage.type === mode
-      ) {
-        await dialog.close();
-        return;
-      }
-      setLoading(true);
       await actions.current.updateLeverage({
         tradingUiMode: 'simple',
         asset: settings.assetId,
@@ -86,57 +101,21 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         leverage: value,
         isCross: mode === 'cross',
       });
-      const pending = {
-        value,
-        type: mode,
-        previousFrame: data,
-        previous: [
-          { value: settings.leverage, type: settings.mode },
-          ...(settings.awaitingConfirmation && data ? [data.leverage] : []),
-        ],
-      };
-      setPendingLeverage((scopes) => ({
-        ...scopes,
-        [settings.scope]: pending,
-      }));
-      if (data) {
-        void backgroundApiProxy.serviceHyperliquid
-          .getActiveAssetDataByCoin({
-            coin: settings.coin,
-            user: settings.accountAddress,
-          })
-          .then((snapshot) => {
-            if (
-              snapshot?.coin !== settings.coin ||
-              snapshot.user.toLowerCase() !==
-                settings.accountAddress.toLowerCase() ||
-              snapshot.leverage.value !== value ||
-              snapshot.leverage.type !== mode
-            )
-              return;
-            setPendingLeverage((scopes) =>
-              scopes[settings.scope] === pending
-                ? {
-                    ...scopes,
-                    [settings.scope]: {
-                      ...pending,
-                      refresh: snapshot,
-                    },
-                  }
-                : scopes,
-            );
-          })
-          .catch(() => {
-            // The subscription can still provide the confirmed leverage and capacity.
-          });
+    } catch (error) {
+      if (!isLeverageUpdateNotApplied(error)) {
+        waitForTargetFrame();
+        return;
       }
-      await dialog.close();
-    } catch {
-      // The existing action reports exchange errors through its toast handler.
-    } finally {
-      lock.current = false;
-      setLoading(false);
+      setPendingLeverage((scopes) => {
+        const restored = { ...scopes };
+        if (previous) restored[settings.scope] = previous;
+        else delete restored[settings.scope];
+        return restored;
+      });
+      return;
     }
+    waitForTargetFrame();
+    await dialog.close();
   };
   return (
     <YStack gap="$4">

@@ -1062,14 +1062,10 @@ export function useGetPerpsCtxByAssetId() {
   );
 }
 
-type IPerpsLeverageSetting = Pick<
-  HL.IActiveAssetData['leverage'],
-  'type' | 'value'
->;
-export type IPerpsSimplePendingLeverage = IPerpsLeverageSetting & {
-  previous: IPerpsLeverageSetting[];
-  previousFrame?: HL.IPerpsActiveAssetData;
-  refresh?: Pick<HL.IActiveAssetData, 'markPx' | 'maxTradeSzs'>;
+export type IPerpsSimplePendingLeverage = {
+  target: Pick<HL.IActiveAssetData['leverage'], 'type' | 'value'>;
+  writing: boolean;
+  frameAtAck?: HL.IPerpsActiveAssetData;
 };
 export const {
   atom: perpsSimplePendingLeverageAtom,

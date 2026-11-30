@@ -129,7 +129,6 @@ import {
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
-  perpsSimplePendingLeverageAtom,
   perpsTokenSearchAliasesAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
@@ -4170,16 +4169,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ): Promise<{ leverage: number; isCross: boolean }> => {
       return withToast({
         asyncFn: async () => {
-          const scope =
-            params.tradingUiMode !== 'simple' && params.expectedAccountAddress
-              ? `${params.expectedAccountAddress.toLowerCase()}:${params.asset}`
-              : undefined;
-          const prior = scope
-            ? get(perpsSimplePendingLeverageAtom())[scope]
-            : undefined;
-          const beforeUpdate = prior
-            ? await perpsActiveAssetDataAtom.get()
-            : undefined;
           await backgroundApiProxy.serviceHyperliquidExchange.updateLeverage(
             {
               asset: params.asset,
@@ -4192,20 +4181,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             },
           );
 
-          if (scope && prior) {
-            set(perpsSimplePendingLeverageAtom(), (scopes) => ({
-              ...scopes,
-              [scope]: {
-                value: params.leverage,
-                type: params.isCross ? 'cross' : 'isolated',
-                previousFrame: beforeUpdate ?? prior.previousFrame,
-                previous: [
-                  ...prior.previous,
-                  { value: prior.value, type: prior.type },
-                ],
-              },
-            }));
-          }
           const formData = get(tradingFormAtom());
           set(tradingFormAtom(), { ...formData, leverage: params.leverage });
 
