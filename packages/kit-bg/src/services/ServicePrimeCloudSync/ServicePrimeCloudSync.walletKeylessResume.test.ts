@@ -385,7 +385,10 @@ it.each([
         throw new OneKeyLocalError('Missing pending wallet metadata');
       await localDb.updateSyncItem({
         ids: [key.key],
-        updater: (current) => ({ ...current, rawData }),
+        updater: (current) => {
+          current.rawData = rawData;
+          return current;
+        },
       });
       const downloaded = await localDb.getSyncItem({ id: key.key });
       if (!downloaded) throw new OneKeyLocalError('Missing wallet row');
