@@ -335,9 +335,15 @@ function SignatureAssetDetailItem({
     // A lone NFT's name of words takes lines of even length, on the web and Android (iOS has no such break).
     const isNameBalanced =
       isLoneName && Boolean(heroName) && isBalancedHeroName(heroName ?? '');
+    const hasSign =
+      isSigned &&
+      (transferDirection === ETransferDirection.Out ||
+        transferDirection === ETransferDirection.In);
     let labelGap = '  ';
     if (heroStep) {
-      labelGap = hasAmount ? ' ' : '\u00A0';
+      // A name alone on its line starts where the line does, level with the amounts above and below it.
+      const signGap = hasSign ? '\u00A0' : '';
+      labelGap = hasAmount ? ' ' : signGap;
     }
 
     const amountLine = (
