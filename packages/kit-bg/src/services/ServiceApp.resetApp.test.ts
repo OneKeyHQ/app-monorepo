@@ -1637,6 +1637,49 @@ describe('ServiceApp privacy database reset ordering', () => {
     }
   });
 
+  it('logs final delete success, failure, and timeout without awaiting them', async () => {
+    jest.useFakeTimers();
+    const indexedDB = globalThis.indexedDB;
+    jest.spyOn(indexedDB, 'databases').mockResolvedValue([
+      { name: 'deleted-db' },
+      { name: 'failed-db' },
+      { name: 'queued-db' },
+    ]);
+    jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockResolvedValue(undefined);
+    const requests = new Map<string, Partial<IDBOpenDBRequest>>();
+    jest.spyOn(indexedDB, 'deleteDatabase').mockImplementation((name) => {
+      const request: Partial<IDBOpenDBRequest> = {};
+      requests.set(name, request);
+      return request as IDBOpenDBRequest;
+    });
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+      finishAppReset: (logger: () => void) => Promise<void>;
+    };
+    try {
+      const log = jest.fn();
+      await service.clearRemainingBrowserData(log);
+      // Finish writes the control marker via fake-indexeddb's timers.
+      const finish = service.finishAppReset(log);
+      await jest.advanceTimersByTimeAsync(100);
+      await finish;
+      const deleted = requests.get('deleted-db') as IDBOpenDBRequest;
+      deleted.onsuccess?.(new Event('success'));
+      const failed = requests.get('failed-db') as IDBOpenDBRequest;
+      failed.onerror?.(new Event('error'));
+      await jest.advanceTimersByTimeAsync(3000);
+      expect(log).toHaveBeenCalledWith('deleteIndexedDB:deleted-db', 'cleared');
+      expect(log).toHaveBeenCalledWith('deleteIndexedDB:failed-db', 'failed');
+      expect(log).toHaveBeenCalledWith('deleteIndexedDB:queued-db', 'timeout', {
+        deadlineMs: 3000,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('continues reset when an unrecognized database cannot be cleared', async () => {
     jest
       .spyOn(globalThis.indexedDB, 'databases')
