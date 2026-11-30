@@ -51,21 +51,20 @@ class CloudSyncItemBuilder {
           rawData?: string;
         };
       };
-      const pending = value?.pendingWalletMetadata;
+      const {
+        walletId,
+        dataTime,
+        rawData: payload,
+      } = value?.pendingWalletMetadata ?? {};
       if (
-        typeof pending?.walletId === 'string' &&
-        pending.walletId &&
-        typeof pending.dataTime === 'number' &&
-        this.normalizeDataTime(pending.dataTime) === pending.dataTime &&
-        typeof pending.rawData === 'string' &&
-        pending.rawData
-      ) {
-        return {
-          walletId: pending.walletId,
-          dataTime: pending.dataTime,
-          rawData: pending.rawData,
-        };
-      }
+        typeof walletId === 'string' &&
+        walletId &&
+        typeof dataTime === 'number' &&
+        this.normalizeDataTime(dataTime) === dataTime &&
+        typeof payload === 'string' &&
+        payload
+      )
+        return { walletId, dataTime, rawData: payload };
     } catch {
       // Unrelated or legacy data is not a pending wallet edit.
     }
