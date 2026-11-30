@@ -190,7 +190,7 @@ struct MarketWidgetView: View {
   @ViewBuilder private var content: some View {
     if entry.isWatchlist {
       VStack(alignment: .leading, spacing: 0) {
-        header.padding(.bottom, 4)
+        header().padding(.bottom, 4)
         if entry.rows.isEmpty { emptyState }
         else {
           ForEach(Array(entry.rows.enumerated()), id: \.offset) { index, row in
@@ -207,8 +207,17 @@ struct MarketWidgetView: View {
       .padding(.vertical, 8)
     } else {
       VStack(alignment: .leading, spacing: 0) {
-        header
-        if let row = entry.rows.first {
+        let row = entry.rows.first
+        let needsRetry = row.map { $0.failed || $0.quote == nil } ?? false
+        header(lastQuoteDate: needsRetry ? row?.priceDate : nil)
+        if needsRetry {
+          VStack(spacing: 8) {
+            Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
+            Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
+          }
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let row {
           MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
             .padding(.top, 17)
           Spacer(minLength: 10)
@@ -221,23 +230,28 @@ struct MarketWidgetView: View {
           Text(price(row.quote?.price)).font(.system(size: 28, weight: .semibold))
             .minimumScaleFactor(0.5).lineLimit(1).monospacedDigit()
             .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
-          quoteStatus(row, size: 10)
         } else { emptyState }
       }
       .padding(17)
     }
   }
 
-  private var header: some View {
+  private func header(lastQuoteDate: Date? = nil) -> some View {
     HStack(spacing: 10) {
-      Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
-        ? "market_widget_market_closed__title" : entry.isWatchlist ? "market_widget_list__title"
-        : entry.manualSelection ? "market_widget_single__title"
-        : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
-        .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
-        .lineLimit(1).minimumScaleFactor(0.65)
-        .allowsTightening(true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      Group {
+        if let lastQuoteDate {
+          Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
+        } else {
+          Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
+            ? "market_widget_market_closed__title" : entry.isWatchlist ? "market_widget_list__title"
+            : entry.manualSelection ? "market_widget_single__title"
+            : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
+        }
+      }
+      .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
+      .lineLimit(1).minimumScaleFactor(0.65)
+      .allowsTightening(true)
+      .frame(maxWidth: .infinity, alignment: lastQuoteDate == nil ? .leading : .trailing)
       if let number = entry.instanceNumber {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()

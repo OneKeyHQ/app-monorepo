@@ -8,6 +8,8 @@ struct MarketWidgetViewTests {
   @MainActor static func main() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     testQuoteAnnouncements(at: now)
+    testSingleQuoteFailure(at: now)
+    testLockScreenCachedChange(at: now)
     for size in [CGSize(width: 292, height: 141), CGSize(width: 305.5, height: 141),
                  CGSize(width: 321, height: 148), CGSize(width: 329, height: 155)] {
       for scheme in [ColorScheme.light, .dark] {
@@ -38,6 +40,47 @@ struct MarketWidgetViewTests {
       }
     }
     print("PASS: per-row daily change and timestamp at minimum, SE and regular sizes in both themes")
+  }
+
+  @MainActor private static func testSingleQuoteFailure(at now: Date) {
+    let size = CGSize(width: 141, height: 141)
+    for scheme in [ColorScheme.light, .dark] {
+      let fresh = render(change: "2.5", age: 0, failed: false, at: now, scheme: scheme, size: size, isWatchlist: false)
+      let delayed = render(change: "2.5", age: 1800, failed: false, at: now, scheme: scheme, size: size, isWatchlist: false)
+      precondition(fresh == delayed, "The single widget must show the quote without a timestamp until a refresh fails")
+
+      let failed = render(change: "2.5", age: 0, failed: true, at: now, scheme: scheme, size: size, isWatchlist: false)
+      let otherQuote = render(change: "-9.25", age: 0, failed: true, at: now, scheme: scheme, size: size,
+        isWatchlist: false, price: "987.65")
+      precondition(failed == otherQuote, "A failed single widget must hide both the cached price and daily change")
+      precondition(failed != fresh, "The single widget must show the retry state until a successful refresh")
+
+      let failedWithOlderQuote = render(change: "2.5", age: 7200, failed: true, at: now, scheme: scheme, size: size,
+        isWatchlist: false)
+      precondition(failed != failedWithOlderQuote, "The retry state must show the last quote's timestamp")
+    }
+    print("PASS: single coin hides cached values after a failed refresh in both themes")
+  }
+
+  @MainActor private static func testLockScreenCachedChange(at now: Date) {
+    let asset = MarketWidgetAsset.defaults[0]
+    let size = CGSize(width: 168, height: 70)
+    func renderQuote(change: String, age: TimeInterval, failed: Bool) -> Data {
+      let quote = MarketWidgetQuote(asset: asset, price: "59923.49", change24h: change,
+        fetchedAt: now.addingTimeInterval(-age))
+      let row = MarketWidgetRow(asset: asset, quote: quote, failed: failed)
+      let entry = MarketWidgetEntry(date: now, configuration: .initial, rows: [row],
+        isWatchlist: false, selectionUnavailable: false, isGalleryPreview: true)
+      return renderImage(MarketLockScreenView(entry: entry, style: .price), scheme: .dark, size: size)
+    }
+    for (age, failed) in [(900.0, false), (0.0, true)] {
+      let cached = renderQuote(change: "2.5", age: age, failed: failed)
+      let otherChange = renderQuote(change: "-9.25", age: age, failed: failed)
+      let older = renderQuote(change: "2.5", age: age + 3600, failed: failed)
+      precondition(cached != otherChange, "The cached lock screen quote must show its daily change")
+      precondition(cached == older, "The cached lock screen quote must hide its timestamp")
+    }
+    print("PASS: expired and failed lock screen quotes keep the daily change without a timestamp")
   }
 
   @MainActor private static func testQuoteAnnouncements(at now: Date) {
@@ -75,19 +118,24 @@ struct MarketWidgetViewTests {
   }
 
   @MainActor private static func render(change: String, age: TimeInterval, failed: Bool,
-                                        at now: Date, scheme: ColorScheme, size: CGSize, changedRow: Int? = nil) -> Data {
-    let rows = MarketWidgetAsset.defaults.enumerated().map { index, asset in
+                                        at now: Date, scheme: ColorScheme, size: CGSize, changedRow: Int? = nil,
+                                        isWatchlist: Bool = true, price: String = "123.45") -> Data {
+    let rows = MarketWidgetAsset.defaults.prefix(isWatchlist ? 3 : 1).enumerated().map { index, asset in
       let selected = changedRow == nil || changedRow == index
-      return MarketWidgetRow(asset: asset, quote: MarketWidgetQuote(asset: asset, price: "123.45",
+      return MarketWidgetRow(asset: asset, quote: MarketWidgetQuote(asset: asset, price: price,
         change24h: selected ? change : "2.5", fetchedAt: now.addingTimeInterval(-(selected ? age : 1800))), failed: failed)
     }
     let entry = MarketWidgetEntry(date: now, configuration: .initial, rows: rows,
-      isWatchlist: true, selectionUnavailable: false, isGalleryPreview: true)
-    let renderer = ImageRenderer(content: MarketWidgetView(entry: entry)
+      isWatchlist: isWatchlist, selectionUnavailable: false, isGalleryPreview: true)
+    return renderImage(MarketWidgetView(entry: entry), scheme: scheme, size: size)
+  }
+
+  @MainActor private static func renderImage(_ view: some View, scheme: ColorScheme, size: CGSize) -> Data {
+    let renderer = ImageRenderer(content: view
       .frame(width: size.width, height: size.height).environment(\.colorScheme, scheme))
     renderer.scale = 3
     guard let image = renderer.uiImage, let data = image.pngData() else {
-      preconditionFailure("Unable to render the market list")
+      preconditionFailure("Unable to render the market widget")
     }
     return data
   }
