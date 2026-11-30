@@ -47,12 +47,14 @@ import type {
   IPrimeWebCheckoutPendingSession,
 } from '@onekeyhq/shared/types/prime/primeTypes';
 
+import { INDEXED_DB_NAME, LEGACY_INDEXED_DB_NAME } from '../dbs/local/consts';
 import localDb from '../dbs/local/localDb';
 import {
   DEFAULT_SECURE_STORAGE_LSE_GLOBAL_KEY_REF,
   deleteMmkvProfileKeyForLocalSecretEnvelope,
   localSecretEnvelopeService,
 } from '../dbs/local/localSecretEnvelope';
+import { EIndexedDBBucketNames } from '../dbs/local/types';
 import simpleDb from '../dbs/simple/simpleDb';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { v4appStorage } from '../migrations/v4ToV5Migration/v4appStorage';
@@ -83,6 +85,7 @@ import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppS
 const RESET_REMOTE_DEADLINE_MS = 10_000;
 const RESET_LOCAL_STAGE_DEADLINE_MS = 15_000;
 const RESET_OPTIONAL_CLEANUP_DEADLINE_MS = 1000;
+const RESET_INDEXEDDB_SWEEP_DEADLINE_MS = 5000;
 const RESET_DATABASE_DELETE_WINDOW_MS = 3000;
 const RESET_RECOVERY_STAGE_DEADLINE_MS = 30_000;
 const LIVE_ACTIVITY_RESET_TIMEOUT_MS = 3000;
@@ -90,12 +93,6 @@ const WALLET_CONNECT_INDEXED_DB_NAME = 'WALLET_CONNECT_V2_INDEXED_DB';
 const WORKBOX_EXPIRATION_INDEXED_DB_NAME = 'workbox-expiration';
 const UI_SNAPSHOT_DATABASE = 'onekey-ui-snapshot';
 const BROWSER_LOG_DATABASE = 'OneKeyDiagnosticLogs';
-const OPTIONAL_RESET_DATABASES = new Set([
-  WORKBOX_EXPIRATION_INDEXED_DB_NAME,
-  BROWSER_LOG_DATABASE,
-  UI_SNAPSHOT_DATABASE,
-  'sentry-offline',
-]);
 const OPTIONAL_RESET_BUCKETS = new Set([
   'diagnostic-logs_onekey-bucket',
   UI_SNAPSHOT_DATABASE,
@@ -314,6 +311,29 @@ class ServiceApp extends ServiceBase {
       await runCleanup('walletDatabase', () =>
         localDb.reset((bucket) => log('walletDatabase', `blocked:${bucket}`)),
       );
+      if (!platformEnv.isNative && globalThis.indexedDB) {
+        const indexedDB = globalThis.indexedDB;
+        const storageBuckets = (globalThis.navigator as INavigator | undefined)
+          ?.storageBuckets;
+        // Old migration sources and fallback copies can hold wallet records
+        // even when the active wallet database is in a named bucket.
+        const names = [
+          LEGACY_INDEXED_DB_NAME,
+          ...(storageBuckets
+            ? Object.values(EIndexedDBBucketNames).map(INDEXED_DB_NAME)
+            : []),
+        ];
+        await Promise.all(
+          names.map((name) => {
+            const stage = `legacyV5WalletDatabase:${name}`;
+            return runCleanup(stage, () =>
+              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
+                log(stage, 'blocked'),
+              ),
+            );
+          }),
+        );
+      }
     }
     await runCleanup('legacyWalletDatabase', async () => {
       if (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) {
@@ -354,9 +374,7 @@ class ServiceApp extends ServiceBase {
           }
         });
         if (!platformEnv.isDesktop) {
-          await runCleanup('otherIndexedDBs', () =>
-            this.clearRemainingBrowserData(log),
-          );
+          await this.clearRemainingBrowserData(log);
         }
       }
       if (platformEnv.isRuntimeBrowser) {
@@ -408,16 +426,26 @@ class ServiceApp extends ServiceBase {
 
   private async clearRemainingBrowserData(log: IResetStageLogger) {
     const indexedDB = globalThis.indexedDB;
+    const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
+    const cacheCleanup = this.clearBrowserCacheStorage(log);
     let databases: IDBDatabaseInfo[] = [];
     if (indexedDB?.databases) {
-      databases = await indexedDB.databases();
+      await this.runOptionalResetCleanup(
+        log,
+        'listIndexedDBs',
+        async (canContinue) => {
+          const listed = await indexedDB.databases();
+          if (canContinue()) databases = listed;
+        },
+        false,
+        Math.max(0, deadline - Date.now()),
+      );
     } else if (indexedDB) {
       databases = [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({
         name,
       }));
     }
-    const cacheCleanup = this.clearBrowserCacheStorage(log);
-    const results = await Promise.allSettled([
+    await Promise.all([
       cacheCleanup,
       ...databases.map(async ({ name }) => {
         if (!name || name === APP_RESET_CONTROL_NAME) return;
@@ -427,19 +455,20 @@ class ServiceApp extends ServiceBase {
         } else if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
           stage = 'workboxExpirationIndexedDB';
         }
-        try {
-          if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
-            // Give the matching cached assets a chance to be removed first.
-            await cacheCleanup;
-          }
-          // Verify erasure without waiting for other connections to close.
-          const clear = async (canClear?: () => boolean) => {
-            const onBlocked = () => log(stage, 'blocked', { detail: name });
+        await this.runOptionalResetCleanup(
+          log,
+          `optionalIndexedDB:${name}`,
+          async (canContinue) => {
+            if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
+              // Give the matching cached assets a chance to be removed first.
+              await cacheCleanup;
+            }
+            if (!canContinue() || Date.now() >= deadline) return;
             await IndexedDBPromised.clearDatabaseForReset(
               indexedDB,
               name,
-              onBlocked,
-              canClear,
+              () => log(stage, 'blocked', { detail: name }),
+              canContinue,
               name === BROWSER_LOG_DATABASE
                 ? (transaction) => {
                     // Keep the retained logger schema ready for fresh writes.
@@ -449,35 +478,20 @@ class ServiceApp extends ServiceBase {
                   }
                 : undefined,
             );
-            if (!canClear || canClear()) {
+            if (canContinue()) {
               log(stage, 'cleared', { detail: name });
             }
-          };
-          if (OPTIONAL_RESET_DATABASES.has(name)) {
-            await this.runOptionalResetCleanup(
-              log,
-              `optionalIndexedDB:${name}`,
-              clear,
-              false,
-            );
-          } else {
-            await clear();
-          }
-        } catch (error) {
-          log(stage, 'clear_failed', {
-            detail: `${name}: ${this.formatResetErrorDetail(error)}`,
-          });
-          throw error;
-        }
+          },
+          false,
+          Math.max(0, deadline - Date.now()),
+        );
       }),
     ]);
-    const failure = results.find((result) => result.status === 'rejected');
-    if (failure) throw failure.reason;
     if (indexedDB) {
       this.deleteClearedBrowserDatabases = () => {
-        const deadline = Date.now() + RESET_DATABASE_DELETE_WINDOW_MS;
+        const dispatchDeadline = Date.now() + RESET_DATABASE_DELETE_WINDOW_MS;
         for (const { name } of databases) {
-          if (Date.now() >= deadline) break;
+          if (Date.now() >= dispatchDeadline) break;
           if (name && name !== APP_RESET_CONTROL_NAME) {
             try {
               // Do not await or retry. The browser may keep an already-issued
@@ -566,6 +580,7 @@ class ServiceApp extends ServiceBase {
     stage: string,
     task: (canContinue: () => boolean) => unknown,
     rejoinPending = true,
+    deadlineMs = RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
   ) {
     let active = true;
     try {
@@ -573,7 +588,7 @@ class ServiceApp extends ServiceBase {
         log,
         stage,
         () => task(() => active),
-        RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
+        deadlineMs,
         rejoinPending,
       );
     } catch {
@@ -766,9 +781,7 @@ class ServiceApp extends ServiceBase {
       await runWithAppResetLock(async () => {
         resetUtils.startResetting();
         const log = this.buildResetLogger(marker);
-        await this.runResetStage(log, 'otherIndexedDBs', () =>
-          this.clearRemainingBrowserData(log),
-        );
+        await this.clearRemainingBrowserData(log);
         await this.finishAppReset(log);
         resetUtils.endResetting();
       });
