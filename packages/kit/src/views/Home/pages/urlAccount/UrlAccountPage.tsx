@@ -20,7 +20,9 @@ import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/acco
 import { useAccountSelectorLazyAction } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy';
 import { useJotaiContextRootStore } from '@onekeyhq/kit/src/states/jotai/utils/useJotaiContextRootStore';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -164,7 +166,9 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
       }
 
       let hasError = false;
-      // routeParams?.networkId may be networkCode
+      const isEvmAlias = networkId === IMPL_EVM;
+      const evmLookupNetworkId = getNetworkIdsMap().eth;
+      // routeParams?.networkId may be networkCode or the `evm` alias from All Networks search
       let network = await backgroundApiProxy.serviceNetwork.getNetworkSafe({
         code: networkCode,
       });
@@ -172,19 +176,22 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
         fixNetworkParams(network);
       } else {
         network = await backgroundApiProxy.serviceNetwork.getNetworkSafe({
-          networkId,
+          networkId: isEvmAlias ? evmLookupNetworkId : networkId,
         });
-        if (network) {
+        if (network && !isEvmAlias) {
           fixNetworkParams(network);
         }
       }
-      if (!network || !networkId || !routeAddress) {
+      const vaultSettingsNetworkId = isEvmAlias
+        ? evmLookupNetworkId
+        : networkId;
+      if (!network || !vaultSettingsNetworkId || !routeAddress) {
         hasError = true;
       } else {
         try {
           const vaultSettings =
             await backgroundApiProxy.serviceNetwork.getVaultSettings({
-              networkId,
+              networkId: vaultSettingsNetworkId,
             });
           if (!vaultSettings?.watchingAccountEnabled) {
             hasError = true;

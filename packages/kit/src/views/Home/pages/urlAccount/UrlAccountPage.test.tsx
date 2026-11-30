@@ -8,6 +8,10 @@ import { UrlAccountPageContainer } from './UrlAccountPage';
 
 const mockGoBack = jest.fn<void, [unknown]>();
 const mockAddWatchingAccount = jest.fn<Promise<unknown>, [unknown]>();
+const mockRunAccountSelectorAction = jest.fn<
+  Promise<unknown>,
+  [string, unknown]
+>();
 const mockGetVaultSettings = jest.fn<
   Promise<{ watchingAccountEnabled: boolean }>,
   [unknown]
@@ -125,7 +129,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy',
   () => ({
-    useAccountSelectorLazyAction: () => jest.fn(),
+    useAccountSelectorLazyAction: () => mockRunAccountSelectorAction,
   }),
 );
 
@@ -232,5 +236,50 @@ describe('UrlAccountPage invalid state recovery', () => {
     const backBtn = screen.getByTestId('nav-back-btn');
     fireEvent.click(backBtn);
     expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the evm route alias when resolving and opening an external EVM URL account', async () => {
+    const evmAddress = '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e';
+    mockRouteParams = {
+      address: evmAddress,
+      networkId: 'evm',
+    };
+    mockGetNetworkSafe.mockImplementation(async (params) => {
+      const p = params as { code?: string; networkId?: string };
+      if (p.networkId === 'evm--1') {
+        return { id: 'evm--1', code: 'eth' };
+      }
+      return undefined;
+    });
+    mockGetVaultSettings.mockResolvedValue({ watchingAccountEnabled: true });
+    mockAddWatchingAccount.mockResolvedValue({
+      accounts: [{ id: 'watching--evm-url-account' }],
+    });
+    mockRunAccountSelectorAction.mockResolvedValue(undefined);
+
+    render(<UrlAccountPageContainer />);
+
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+      await Promise.resolve();
+    });
+
+    expect(mockGetVaultSettings).toHaveBeenCalledWith({
+      networkId: 'evm--1',
+    });
+    expect(mockAddWatchingAccount).toHaveBeenCalledWith({
+      input: evmAddress,
+      networkId: 'evm',
+      deriveType: undefined,
+      isUrlAccount: true,
+    });
+    expect(mockRunAccountSelectorAction).toHaveBeenCalledWith(
+      'updateSelectedAccountForSingletonAccount',
+      expect.objectContaining({
+        networkId: 'evm',
+        othersWalletAccountId: 'watching--evm-url-account',
+      }),
+    );
+    expect(screen.getByTestId('home-page-view')).toBeTruthy();
   });
 });
