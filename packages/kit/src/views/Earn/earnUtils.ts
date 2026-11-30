@@ -528,14 +528,7 @@ export const EarnNavigation = {
 
   async pushToEarnProtocolDetails(
     navigation: IAppNavigation,
-    params: {
-      networkId: string;
-      symbol: string;
-      provider: string;
-      vault?: string;
-      logoURI?: string;
-      scrollToPortfolio?: boolean;
-    },
+    params: ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetails],
   ) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnProtocolDetails, {
       networkId: params.networkId,
@@ -543,6 +536,7 @@ export const EarnNavigation = {
       provider: params.provider,
       vault: params.vault,
       logoURI: params.logoURI,
+      ...(params.fromPortfolio ? { fromPortfolio: true } : {}),
       ...(params.scrollToPortfolio ? { scrollToPortfolio: true } : {}),
     });
   },
