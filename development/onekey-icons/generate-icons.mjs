@@ -42,6 +42,22 @@ const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 // stays small, so they remain exposed to the same first-paint gap.
 const INLINE_SYMBOL_MAX_BYTES = 4096;
 const INLINE_SYMBOL_EXCLUDED_DIRECTORY = 'illus';
+// Preload both variants of the main routes and the sidebar's overflow button.
+// The route icons are configured in packages/kit/src/routes/Tab/router.ts.
+const DESKTOP_SIDEBAR_ICONS = new Set(
+  [
+    'CodeBrackets',
+    'Coins',
+    'Compass',
+    'DotHor',
+    'Gift',
+    'Phone',
+    'SwitchHor',
+    'Trade',
+    'TradingViewCandles',
+    'Wallet4',
+  ].flatMap((name) => [`${name}Outline`, `${name}Solid`]),
+);
 
 export function loadTools(appRoot) {
   const appRequire = createRequire(
@@ -341,6 +357,7 @@ export async function generateOutputs(
   const manifest = {};
   const urls = [];
   const inlineSymbols = [];
+  const desktopSidebarSymbols = [];
   const diagnostics = [];
   for (const entry of entries) {
     const result = compileSource(
@@ -366,6 +383,7 @@ export async function generateOutputs(
       });
     if (web) {
       const webAsset = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${result.symbol}</svg>\n`;
+      const markup = JSON.stringify(webAsset.trimEnd());
       outputs.set(
         path.join(outputRoot, 'web/assets', `${entry.name}.svg`),
         webAsset,
@@ -375,9 +393,10 @@ export async function generateOutputs(
         !entry.source.startsWith(`${INLINE_SYMBOL_EXCLUDED_DIRECTORY}/`) &&
         Buffer.byteLength(webAsset) <= INLINE_SYMBOL_MAX_BYTES
       )
-        inlineSymbols.push(
-          `  ${entry.name}: ${JSON.stringify(webAsset.trimEnd())},`,
-        );
+        inlineSymbols.push(`  ${entry.name}: ${markup},`);
+      if (DESKTOP_SIDEBAR_ICONS.has(entry.name)) {
+        desktopSidebarSymbols.push(`    ${entry.name}: ${markup},`);
+      }
       urls.push(
         `  ${entry.name}: () => new URL('./assets/${entry.name}.svg', import.meta.url).href,`,
       );
@@ -517,6 +536,15 @@ function injectSymbolMarkup(symbolId: string, markup: string): boolean {
     useNode.setAttribute('href', \`#\${symbolId}\`);
   }
   return true;
+}
+
+export function preloadDesktopSidebarIcons(): void {
+  const symbols = {
+${desktopSidebarSymbols.join('\n')}
+  };
+  for (const [name, markup] of Object.entries(symbols)) {
+    injectSymbolMarkup(symbolIdFor(name), markup);
+  }
 }
 
 function ensureDocumentSymbol(name: string, assetUrl: string): string {

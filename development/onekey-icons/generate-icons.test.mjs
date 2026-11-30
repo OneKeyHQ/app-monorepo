@@ -623,6 +623,22 @@ test('web assetUrls provider uses external href on same-origin and injects in-do
       },
     },
   );
+  fileProvider.preloadDesktopSidebarIcons();
+  for (const name of [
+    'Wallet4Solid',
+    'Wallet4Outline',
+    'TradingViewCandlesSolid',
+    'TradingViewCandlesOutline',
+    'SwitchHorSolid',
+    'SwitchHorOutline',
+    'DotHorSolid',
+    'DotHorOutline',
+  ]) {
+    const id = `onekey-${name}`;
+    assert.ok(fileDom.window.document.getElementById(id));
+    assert.equal(fileProvider.iconResourceHref(name), `#${id}`);
+  }
+  assert.deepEqual(fileFetchCalls, []);
   assert.equal(
     fileProvider.iconResourceHref('DotVerSolid'),
     '#onekey-DotVerSolid',
