@@ -150,6 +150,26 @@ describe('universal address search', () => {
     expect(validateAddressBatch).not.toHaveBeenCalled();
   });
 
+  test('ignores a saved address index entry that maps another chain to this network', async () => {
+    const { service, serviceAccount } = makeService({
+      networks: [NEO],
+      accounts: [{ id: 'hd-1--0--neo', impl: 'neo' }],
+    });
+    serviceAccount.getAccountNameFromAddress.mockResolvedValue([
+      { accountId: 'hd-1--0', walletName: 'Wallet', accountName: 'Account' },
+    ]);
+    serviceAccount.getAccountsInSameIndexedAccountId.mockResolvedValue({
+      accounts: [
+        { id: 'hd-1--0--tron', impl: 'tron', address: TRON_ADDRESS },
+        { id: 'hd-1--0--neo', impl: 'neo', address: 'NeoAddress' },
+      ],
+    });
+    const result = await service.universalSearchOfAddress({
+      input: TRON_ADDRESS,
+    });
+    expect(result.items).toEqual([]);
+  });
+
   test('keeps a new EVM address on an indexed network when the current one is not', async () => {
     const { service } = makeService({ networks: [OTHER_EVM, ETH] });
     const result = await service.universalSearchOfAddress({

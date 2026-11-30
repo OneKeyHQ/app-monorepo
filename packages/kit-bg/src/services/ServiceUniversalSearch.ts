@@ -821,6 +821,18 @@ class ServiceUniversalSearch extends ServiceBase {
             accountId: accountItem.accountId,
             networkId: networkId || '',
           });
+          // Address index entries written by older versions may map an
+          // address of another chain to this network.
+          if (
+            account &&
+            !accountUtils.isAccountCompatibleWithNetwork({
+              account,
+              networkId: networkId || '',
+            })
+          ) {
+            // eslint-disable-next-line no-continue
+            continue;
+          }
           if (account?.id) {
             // Watch-only / imported / external accounts are bound to the
             // network they were created on (createAtNetwork). When the same
@@ -870,9 +882,21 @@ class ServiceUniversalSearch extends ServiceBase {
               indexedAccountId: accountItem.accountId,
             });
           const normalizedAddress = address.toLowerCase();
-          let matchedDbAccount = allDbAccounts.find(
+          const exactMatches = allDbAccounts.filter(
             (a) => a.address?.toLowerCase() === normalizedAddress,
           );
+          let matchedDbAccount = exactMatches.find((a) =>
+            accountUtils.isAccountCompatibleWithNetwork({
+              account: a,
+              networkId: networkId || '',
+            }),
+          );
+          // The address belongs to this account on another chain only: a
+          // cross-chain address index entry written by an older version.
+          if (!matchedDbAccount && exactMatches.length > 0) {
+            // eslint-disable-next-line no-continue
+            continue;
+          }
 
           if (!matchedDbAccount) {
             const compatibles = allDbAccounts.filter((a) =>
