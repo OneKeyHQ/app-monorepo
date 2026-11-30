@@ -587,11 +587,15 @@ class ServiceApp extends ServiceBase {
   }
 
   private async clearBrowserCacheStorage(log: IResetStageLogger) {
+    log('cacheStorage', 'start');
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     const clearCaches = async () => {
       const { caches } = globalThis;
-      if (!caches) return;
+      if (!caches) {
+        log('cacheStorage', 'skipped');
+        return;
+      }
       const names = await caches.keys();
       // A late enumeration must not start deleting caches after reset.
       if (timedOut) return;
@@ -941,7 +945,6 @@ class ServiceApp extends ServiceBase {
     this.deleteClearedBrowserDatabases = undefined;
     deleteDatabases?.();
     log('localCleanup', 'reset_completed');
-    await saveAppResetSummary();
     broadcastAppReset('completed');
   }
 
@@ -953,11 +956,14 @@ class ServiceApp extends ServiceBase {
     }
 
     resetUtils.startResetting();
-    void this.backgroundApi.servicePrimeCloudSync
-      ?.clearCachedSyncCredential()
-      .catch(() => {
-        log('cloudSync', 'cancel_failed');
-      });
+    const cloudSync = this.backgroundApi.servicePrimeCloudSync;
+    if (cloudSync) {
+      log('cloudSync', 'start');
+      void cloudSync.clearCachedSyncCredential().then(
+        () => log('cloudSync', 'completed'),
+        () => log('cloudSync', 'cancel_failed'),
+      );
+    }
     markIdentityRecoveryFailed(marker.operationId);
     appEventBus.emit(EAppEventBusNames.AppResetIsolating, undefined);
     broadcastAppReset('isolating');
@@ -996,6 +1002,8 @@ class ServiceApp extends ServiceBase {
         }
         return auth.revoke(signal);
       });
+    } else {
+      log('remote', 'skipped');
     }
 
     let recoveryErasureFailed = false;
@@ -1071,12 +1079,15 @@ class ServiceApp extends ServiceBase {
     // is now holding stale state and bundle moduleIds may have re-keyed via
     // OTA. mode=All forces both runtimes cold so nothing reads from the
     // dead state.
-    await this.runResetStage(log, 'restart', () =>
-      this.restartApp({
+    await this.runResetStage(log, 'restart', async () => {
+      // Persist the attempt before the old runtime is torn down. Completion
+      // cannot be inferred from a restart request.
+      await saveAppResetSummary();
+      await this.restartApp({
         mode: EAppRestartMode.All,
         reason: 'auth.resetData',
-      }),
-    );
+      });
+    });
   }
 
   @backgroundMethod()
