@@ -66,6 +66,8 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 const sdkOrder = perpsTestSdk.order;
 const sdkUpdateLeverage = perpsTestSdk.updateLeverage;
 const exchangeUpdateLeverage = jest.fn();
+const fetchL2BookByCoin = jest.fn().mockResolvedValue(undefined);
+const getActiveAssetDataByCoin = jest.fn();
 const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
@@ -386,6 +388,8 @@ const mocks = {
       simpleDb: { perp: { getExpectMaxBuilderFee: async () => 0 } },
       serviceHyperliquid: {
         getMarketOrderReferencePrice,
+        fetchL2BookByCoin,
+        getActiveAssetDataByCoin,
       },
       serviceHyperliquidExchange: {
         orderOpen,
@@ -458,6 +462,7 @@ const mocks = {
     },
     perpsCommonConfigPersistAtom: { get: async () => ({ perpConfigCommon }) },
     perpsActiveAccountAtom: {
+      atom: () => atom({ accountAddress: activeAddress }),
       get: async () => ({ accountAddress: activeAddress }),
     },
     EJotaiContextStoreNames: { perps: 'perps' },
@@ -1093,43 +1098,60 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it('waits for a new target frame after the exchange response body is interrupted', async () => {
-    const page = renderMarginOrder();
-    const ack = Promise.withResolvers<unknown>();
-    sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
-    const dialog = openLeverageDialog(page);
-    await applySelectedLeverage(dialog);
-    expect(sdkUpdateLeverage).toHaveBeenCalledWith({
-      asset: 0,
-      leverage: 2,
-      isCross: true,
-    });
-    await act(async () =>
-      ack.reject(
-        Object.assign(new Error('Response body interrupted'), {
-          name: 'HttpRequestError',
-          cause: new TypeError('terminated'),
-        }),
-      ),
-    );
-    expect(
-      dialog
-        .getByTestId('perps-simple-leverage-confirm')
-        .hasAttribute('disabled'),
-    ).toBe(false);
-    fireEvent.click(dialog.getByText('Dismiss dialog'));
-    await publishAssetFrame();
-    await expectWaiting(page);
-    exchangeLeverage = 2;
-    await publishAssetFrame();
-    expect(page.getByText('$200.00')).toBeTruthy();
-    await submit(page);
-    expect(sdkOrder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orders: [expect.objectContaining({ s: '2' })],
-      }),
-    );
-  });
+  it.each([10, 2])(
+    'resumes orders at %s× after an interrupted leverage write expires',
+    async (finalLeverage) => {
+      jest.useFakeTimers();
+      try {
+        const bookTime = Date.now() - 3000;
+        fetchL2BookByCoin.mockResolvedValueOnce({ time: bookTime });
+        const page = renderMarginOrder();
+        const dialog = openLeverageDialog(page);
+        const ack = Promise.withResolvers<unknown>();
+        sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
+        await applySelectedLeverage(dialog);
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(200);
+          ack.reject(
+            Object.assign(new TypeError('Response body interrupted'), {
+              name: 'HttpRequestError',
+            }),
+          );
+        });
+        exchangeLeverage = finalLeverage;
+        getActiveAssetDataByCoin.mockResolvedValueOnce(buildAssetData());
+        await publishAssetFrame();
+        await act(async () => jest.advanceTimersByTimeAsync(11_799));
+        expect(
+          dialog
+            .getByTestId('perps-simple-leverage-confirm')
+            .hasAttribute('disabled'),
+        ).toBe(true);
+        fireEvent.click(dialog.getByTestId('perps-simple-leverage-confirm'));
+        fireEvent.click(dialog.getByText('Dismiss dialog'));
+        await expectWaiting(page);
+        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
+        await act(async () => jest.advanceTimersByTimeAsync(1));
+        await submit(page);
+        expect(sdkOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            orders: [expect.objectContaining({ s: String(finalLeverage) })],
+          }),
+        );
+        expect(getActiveAssetDataByCoin.mock.calls).toEqual([
+          [{ coin: 'BTC', user: accountA }],
+        ]);
+        expect(sdkUpdateLeverage.mock.calls).toEqual([
+          [
+            { asset: 0, leverage: 2, isCross: true },
+            { expiresAfter: bookTime + 10_000 },
+          ],
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it.each([true, false])(
     'keeps a reviewed size out of the SDK after leverage changes during the quote (skip confirmation: %s)',

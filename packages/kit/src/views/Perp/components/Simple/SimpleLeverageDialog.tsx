@@ -11,8 +11,12 @@ import {
   YStack,
   useDialogInstance,
 } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsSimplePendingLeverageAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  type IPerpsSimplePendingLeverage,
+  usePerpsSimplePendingLeverageAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAssetAtom,
@@ -20,11 +24,13 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isLeverageUpdateNotApplied } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
   getLiveOrderAssetData,
   getSimpleLeverageRequests,
+  hasTradeCapacity,
   sameLeverage,
 } from '../../hooks/useLiquidationPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
@@ -35,6 +41,8 @@ import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { LeverageRuler } from './LeverageRuler';
 
 import type { IntlShape } from 'react-intl';
+
+const LEVERAGE_WRITE_TTL_MS = 10_000;
 
 type ISettings = {
   scope: string;
@@ -79,39 +87,80 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       await dialog.close();
       return;
     }
-    setPendingLeverage((scopes) => ({
-      ...scopes,
-      [settings.scope]: { target, writing: true },
-    }));
+    const request = { target, writing: true };
+    const replacePending = (
+      expected: IPerpsSimplePendingLeverage | undefined,
+      next?: IPerpsSimplePendingLeverage,
+    ) =>
+      setPendingLeverage((scopes) => {
+        if (scopes[settings.scope] !== expected) return scopes;
+        if (next) return { ...scopes, [settings.scope]: next };
+        const remaining = { ...scopes };
+        delete remaining[settings.scope];
+        return remaining;
+      });
+    replacePending(previous, request);
+    const rollback = () => replacePending(request, previous);
     const waitForTargetFrame = () => {
       const frameAtAck = getLiveOrderAssetData(
         settings.coin,
         settings.accountAddress,
       );
-      setPendingLeverage((scopes) => ({
-        ...scopes,
-        [settings.scope]: { target, writing: false, frameAtAck },
-      }));
+      replacePending(request, { target, writing: false, frameAtAck });
     };
+    const book = await backgroundApiProxy.serviceHyperliquid
+      .fetchL2BookByCoin({ coin: settings.coin })
+      .catch(() => undefined);
+    const receivedAt = Date.now();
+    const expiresAfter =
+      book && Number.isSafeInteger(book.time) && book.time > 0
+        ? book.time + LEVERAGE_WRITE_TTL_MS
+        : undefined;
     try {
       await actions.current.updateLeverage({
         tradingUiMode: 'simple',
         asset: settings.assetId,
         expectedAccountAddress: settings.accountAddress,
+        expiresAfter,
         leverage: value,
         isCross: mode === 'cross',
       });
     } catch (error) {
-      if (!isLeverageUpdateNotApplied(error)) {
-        waitForTargetFrame();
+      if (isLeverageUpdateNotApplied(error)) {
+        rollback();
         return;
       }
-      setPendingLeverage((scopes) => {
-        const restored = { ...scopes };
-        if (previous) restored[settings.scope] = previous;
-        else delete restored[settings.scope];
-        return restored;
-      });
+      if (expiresAfter !== undefined) {
+        // The exchange can still apply the signed write until its deadline.
+        await timerUtils.wait(
+          Math.max(0, receivedAt + LEVERAGE_WRITE_TTL_MS + 2000 - Date.now()),
+        );
+        const actual = await backgroundApiProxy.serviceHyperliquid
+          .getActiveAssetDataByCoin({
+            coin: settings.coin,
+            user: settings.accountAddress,
+          })
+          .catch(() => undefined);
+        if (actual) {
+          if (!sameLeverage(target, actual.leverage)) {
+            rollback();
+            return;
+          }
+          const frame = getLiveOrderAssetData(
+            settings.coin,
+            settings.accountAddress,
+          );
+          if (
+            sameLeverage(target, frame?.leverage) &&
+            hasTradeCapacity(frame, 'long') &&
+            hasTradeCapacity(frame, 'short')
+          ) {
+            replacePending(request);
+            return;
+          }
+        }
+      }
+      waitForTargetFrame();
       return;
     }
     waitForTargetFrame();

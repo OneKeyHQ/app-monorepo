@@ -446,26 +446,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
-  it('rejects leverage changes if the account switches during log preparation', async () => {
-    jest
-      .spyOn(
-        service as unknown as { _buildLogContext: () => Promise<object> },
-        '_buildLogContext',
-      )
-      .mockImplementationOnce(async () => {
-        await switchTo(ADDRESS_B);
-        return {};
-      });
-    await expect(
-      service.updateLeverage(
-        { asset: 0, leverage: 5, isCross: true },
-        { expectedAccountAddress: ADDRESS_A },
-      ),
-    ).rejects.toThrow(accountChangedMessage);
-    for (const client of mockExchangeClients)
-      expect(client.updateLeverage).not.toHaveBeenCalled();
-  });
-
   const selectAccount = (address: string) => {
     mockActiveAccountState.value = {
       accountAddress: address,
@@ -614,6 +594,57 @@ describe('ServiceHyperliquidExchange account guard', () => {
 
   const margin = { asset: 0, isBuy: true, ntli: 100 };
 
+  it.each([
+    ['open', () => service.orderOpen(confirmedOrder)],
+    [
+      'close',
+      () =>
+        service.ordersClose(
+          [{ assetId: 0, isBuy: true, size: '0.1', limitPx: '100' }],
+          { expectedAccountAddress: ADDRESS_A },
+        ),
+    ],
+    [
+      'leverage',
+      () => service.updateLeverage({ asset: 0, isCross: true, leverage: 5 }),
+    ],
+    [
+      'margin',
+      () =>
+        service.updateIsolatedMargin(margin, {
+          expectedAccountAddress: ADDRESS_A,
+        }),
+    ],
+  ] as const)(
+    'blocks %s dispatch when only the selection changes during preparation',
+    async (operation, dispatch) => {
+      jest
+        .spyOn(
+          service as unknown as { _buildLogContext: () => Promise<object> },
+          '_buildLogContext',
+        )
+        .mockImplementationOnce(async () => {
+          selectAccount(ADDRESS_B);
+          return {};
+        });
+      const result = await dispatch().catch((error: unknown) => error);
+      const [client] = mockExchangeClients;
+      expect([
+        orderCalls(),
+        client.updateLeverage.mock.calls.length,
+        client.updateIsolatedMargin.mock.calls.length,
+      ]).toEqual([0, 0, 0]);
+      expect(result).toMatchObject({
+        message: expect.stringContaining(accountChangedMessage),
+      });
+      if (operation === 'leverage') {
+        expect(result).toMatchObject({
+          data: { leverageUpdateNotApplied: true },
+        });
+      }
+    },
+  );
+
   it('blocks isolated margin when the installed signer serves another user', async () => {
     await service.setup({
       userAddress: ADDRESS_B,
@@ -689,6 +720,59 @@ describe('ServiceHyperliquidExchange account guard', () => {
       }
     },
   );
+
+  it('stops enable-trading signing when the selection changes during signer address lookup', async () => {
+    selectAccount(ADDRESS_A);
+    const signMessage = jest.fn().mockResolvedValue(`0x${'11'.repeat(64)}1b`);
+    const request = jest.fn().mockResolvedValue(approvalSuccess);
+    const api = {
+      ...backgroundApi,
+      serviceSend: { signMessage },
+      serviceAccount: {
+        getAccount: jest
+          .fn()
+          .mockResolvedValueOnce({ address: ADDRESS_A })
+          .mockImplementationOnce(async () => {
+            selectAccount(ADDRESS_B);
+            return { address: ADDRESS_A };
+          }),
+      },
+    };
+    Object.assign(service, {
+      backgroundApi: {
+        ...api,
+        serviceHyperliquidWallet: new ServiceHyperliquidWallet({
+          backgroundApi: api as unknown as IBackgroundApi,
+        }),
+      },
+    });
+    // Load the ESM SDK with Node so the test exercises its signing and transport sequence.
+    const loadSdk = process
+      .getBuiltinModule('module')
+      .createRequire(__filename);
+    const { ExchangeClient: SdkClient } = loadSdk(
+      '@nktkas/hyperliquid',
+    ) as typeof import('@nktkas/hyperliquid');
+    jest.mocked(ExchangeClient).mockImplementationOnce(
+      (config) =>
+        new SdkClient({
+          ...config,
+          transport: { isTestnet: false, request },
+        }),
+    );
+    const result = await service
+      .setAbstractionWithUserWallet({
+        userAccountId: ADDRESS_A,
+        userAddress: ADDRESS_A,
+        checkSeq: 1,
+        abstraction: 'unifiedAccount',
+      })
+      .catch((error: unknown) => error);
+    expect([signMessage.mock.calls.length, request.mock.calls.length]).toEqual([
+      0, 0,
+    ]);
+    expect(result).toMatchObject({ message: accountChangedMessage });
+  });
 
   it('dispatches a cancellation for A once if only the selection changes to B during preparation', async () => {
     jest

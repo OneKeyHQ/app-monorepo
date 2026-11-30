@@ -579,6 +579,18 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  private _assertSelectedAccountAddress(owner?: string) {
+    if (!owner) return;
+    const account = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    if (account.accountAddress?.toLowerCase() !== owner.toLowerCase()) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async setReferrerCode(
     params: ISetReferrerRequest,
@@ -641,7 +653,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async updateLeverage(
     params: ILeverageUpdateRequest,
-    options: IOrderAccountGuardOptions = {},
+    options: IOrderAccountGuardOptions & { expiresAfter?: number } = {},
   ): Promise<void> {
     let notApplied = true;
     try {
@@ -657,8 +669,15 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       try {
         await convertHyperLiquidResponse(() => {
           this._assertExchangeUserAddress(expectedAccountAddress);
+          this._assertSelectedAccountAddress(expectedAccountAddress);
           notApplied = false;
-          return client.updateLeverage(params).catch((error: unknown) => {
+          const write =
+            options.expiresAfter === undefined
+              ? client.updateLeverage(params)
+              : client.updateLeverage(params, {
+                  expiresAfter: options.expiresAfter,
+                });
+          return write.catch((error: unknown) => {
             // Classify before convertHyperLiquidResponse unwraps signing errors.
             const sdkError = error as IApiErrorResponse | undefined;
             notApplied =
@@ -710,6 +729,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     try {
       const response = await convertHyperLiquidResponse(() => {
         this._assertExchangeUserAddress(expectedAccountAddress);
+        this._assertSelectedAccountAddress(expectedAccountAddress);
         return client.updateIsolatedMargin(params);
       });
       defaultLogger.perp.hyperliquid.updateIsolatedMargin({
@@ -1096,6 +1116,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       typeof isFirstTime === 'boolean' ? { isFirstTime } : {};
     const startedAt = Date.now();
     this._assertExchangeUserAddress(expectedAccountAddress);
+    this._assertSelectedAccountAddress(options.expectedAccountAddress);
     try {
       const response = await convertHyperLiquidResponse(() =>
         client.order({
@@ -2271,25 +2292,16 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     abstraction: 'disabled' | 'unifiedAccount' | 'portfolioMargin';
   }): Promise<void> {
     await this.checkAccountCanTrade();
-    const wallet =
-      await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
-        userAccountId: params.userAccountId,
-        expectedUserAddress: params.userAddress,
-      });
-    if (params.checkSeq !== undefined) {
-      if (
-        !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-          params.checkSeq,
-        )
-      ) {
-        return;
-      }
-      // A selection can change before its next status check starts. Read it
-      // synchronously so a switch cannot land between this guard and dispatch.
+    const { checkSeq } = params;
+    const assertCurrentAccount = (signingSeq?: number) => {
       const activeAccount = jotaiDefaultStore.get(
         perpsActiveAccountAtom.atom(),
       );
       if (
+        (signingSeq !== undefined &&
+          !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
+            signingSeq,
+          )) ||
         activeAccount.accountId !== params.userAccountId ||
         activeAccount.accountAddress?.toLowerCase() !==
           params.userAddress.toLowerCase()
@@ -2300,6 +2312,24 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           }),
         );
       }
+    };
+    const wallet =
+      await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
+        userAccountId: params.userAccountId,
+        expectedUserAddress: params.userAddress,
+        assertBeforeSign:
+          checkSeq === undefined
+            ? undefined
+            : () => assertCurrentAccount(checkSeq),
+      });
+    if (checkSeq !== undefined) {
+      if (
+        !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
+          checkSeq,
+        )
+      )
+        return;
+      assertCurrentAccount();
     }
     const exchangeClient = this._createLoggedExchangeClient(
       new ExchangeClient({

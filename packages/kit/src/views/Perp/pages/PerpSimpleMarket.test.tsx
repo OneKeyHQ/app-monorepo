@@ -3,7 +3,7 @@
 import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
-import { createStore } from 'jotai';
+import { atom, createStore } from 'jotai';
 
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
@@ -185,7 +185,10 @@ const mocks = {
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
-    perpsActiveAccountAtom: { get: async () => ({ accountAddress }) },
+    perpsActiveAccountAtom: {
+      atom: () => atom({ accountAddress }),
+      get: async () => ({ accountAddress }),
+    },
     perpsActiveAccountStatusAtom: {
       get: async () => ({ canTrade: true, details: { agentOk: true } }),
     },

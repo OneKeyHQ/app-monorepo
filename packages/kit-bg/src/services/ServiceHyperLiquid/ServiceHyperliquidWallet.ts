@@ -129,6 +129,7 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
     accountId: string,
     backgroundApi: IBackgroundApi,
     readonly expectedUserAddress?: string,
+    private readonly assertBeforeSign?: () => void,
   ) {
     this.accountId = accountId;
     this.backgroundApi = backgroundApi;
@@ -187,6 +188,7 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
       payload: [address, JSON.stringify(typedDataPayload)],
     };
 
+    this.assertBeforeSign?.();
     const result = await this.backgroundApi.serviceSend.signMessage({
       unsignedMessage,
       accountId: this.accountId,
@@ -264,8 +266,17 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
   async getOnekeyWallet(params: {
     userAccountId: string;
     expectedUserAddress?: string;
+    assertBeforeSign?: () => void;
   }): Promise<WalletHyperliquidOnekey> {
     const expectedUserAddress = params.expectedUserAddress?.toLowerCase();
+    if (params.assertBeforeSign) {
+      return new WalletHyperliquidOnekey(
+        params.userAccountId,
+        this.backgroundApi,
+        expectedUserAddress,
+        params.assertBeforeSign,
+      );
+    }
     let wallet = this.onekeyWalletCache.get(params.userAccountId);
     if (!wallet || wallet.expectedUserAddress !== expectedUserAddress) {
       wallet = new WalletHyperliquidOnekey(
