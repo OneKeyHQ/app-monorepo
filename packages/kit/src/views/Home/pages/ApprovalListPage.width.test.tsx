@@ -9,6 +9,7 @@ import ApprovalListPage from './ApprovalListPage';
 import type { LayoutChangeEvent } from 'react-native';
 
 let mockHeaderRight: () => ReactNode;
+let mockHeaderShown = false;
 let mockFetchList: () => Promise<void>;
 let mockNetworkId = 'evm--1';
 const mockMarkReviewed = jest
@@ -69,7 +70,14 @@ jest.mock('@onekeyhq/components', () => {
     Page: Object.assign(Box, {
       Body: Box,
       Container,
-      Header: ({ headerRight }: { headerRight: () => ReactNode }) => {
+      Header: ({
+        headerRight,
+        headerShown,
+      }: {
+        headerRight: () => ReactNode;
+        headerShown?: boolean;
+      }) => {
+        mockHeaderShown = headerShown ?? mockHeaderShown;
         mockHeaderRight = headerRight;
         return null;
       },
@@ -259,6 +267,7 @@ function setPageInitialized(initialized: boolean) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockNetworkId = 'evm--1';
+  mockHeaderShown = false;
   mockIsNative = true;
   mockGtLg = false;
   mockDelegations = [];
@@ -353,8 +362,11 @@ it('marks a direct visit reviewed while the list is still loading', () => {
 it('opens the delegation list from an independently mounted compact header', () => {
   mockIsNative = false;
   mockInitialized = true;
-  mockDelegations = [{ riskReason: 'Flagged' }];
+  mockGtLg = true;
   render(<ApprovalListPage />);
+  mockGtLg = false;
+  act(() => mockSetDelegations([{ riskReason: 'Flagged' }]));
+  expect(mockHeaderShown).toBe(true);
   const header = render(mockHeaderRight());
   const pill = header.getByTestId('approval-list-revoke-suggestion-pill');
   expect(pill.textContent).toContain('approval__risky_count__msg');

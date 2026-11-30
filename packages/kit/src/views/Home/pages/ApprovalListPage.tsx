@@ -411,7 +411,12 @@ function ApprovalListPageContent() {
   return (
     <Page>
       {media.gtMd ? null : (
-        <Page.Header title={pageTitle} headerRight={renderHeaderRight} />
+        <Page.Header
+          headerShown
+          title={pageTitle}
+          headerTitle={pageTitle}
+          headerRight={renderHeaderRight}
+        />
       )}
       <ApprovalListBar />
       <Page.Body>
