@@ -1065,7 +1065,11 @@ it.each([
       silentEnable: true,
     });
     expect(config.isCloudSyncEnabledKeyless).toBe(false);
+    expect(config.currentCloudSyncKeylessWalletId).toBe(wallet.id);
     expect(remove).toHaveBeenCalledTimes(1);
+    const syncItemBeforeOfflineEdit = await localDb.getSyncItem({
+      id: key.key,
+    });
 
     // Use the real out-of-sync local Wallet edit path; do not manufacture a
     // Wallet sync timestamp from ordinary display metadata.
@@ -1094,6 +1098,9 @@ it.each([
       data: acknowledged.data,
       dataTime: baseTime,
     });
+    expect(await localDb.getSyncItem({ id: key.key })).toEqual(
+      syncItemBeforeOfflineEdit,
+    );
     expect(upload).not.toHaveBeenCalled();
 
     // Exercise archival fallback even when ordinary post-commit history had
