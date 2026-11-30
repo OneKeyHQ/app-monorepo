@@ -173,15 +173,39 @@ describe('local shell artifact cache', () => {
     },
   );
 
-  it('excludes Android instrumentation tests from the APK input key', () => {
+  it.each([
+    'apps/mobile/android/app/src/androidTest/FooTest.java',
+    'apps/mobile/android/app/src/detox/AndroidManifest.xml',
+    'apps/mobile/android/app/src/google/AndroidManifest.xml',
+    'apps/mobile/android/app/src/huawei/AndroidManifest.xml',
+    'apps/mobile/android/app/src/release/java/MainApplication.java',
+    'development/onekey-icons/README.md',
+    'development/onekey-icons/generate-icons.test.mjs',
+  ])('excludes %s from the Android APK input key', (relativePath) => {
     writeShellInputFixture('android');
-    const file = path.join(
-      directory,
-      'apps/mobile/android/app/src/androidTest/FooTest.java',
-    );
+    const file = path.join(directory, relativePath);
     const before = getBuildDigest('android', { repoRoot: directory });
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, 'class FooTest {}');
+    fs.writeFileSync(file, 'ignored non-prodDebug input');
+    expect(getBuildDigest('android', { repoRoot: directory })).toBe(before);
+  });
+
+  it('excludes iOS-only Objective-C header patches from the Android APK input key', () => {
+    writeShellInputFixture('android');
+    const before = getBuildDigest('android', { repoRoot: directory });
+    const patchFile = path.join(
+      directory,
+      'patches/react-native+0.88.0+ios-only.patch',
+    );
+    fs.mkdirSync(path.dirname(patchFile), { recursive: true });
+    fs.writeFileSync(
+      patchFile,
+      [
+        'diff --git a/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h b/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+        '--- a/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+        '+++ b/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+      ].join('\n'),
+    );
     expect(getBuildDigest('android', { repoRoot: directory })).toBe(before);
   });
 

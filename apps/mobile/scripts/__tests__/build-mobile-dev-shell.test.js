@@ -281,6 +281,13 @@ SPEC CHECKSUMS:
       expect(source).toContain("- 'apps/mobile/package.json'");
       expect(source).toContain("- 'apps/mobile/dev-vendor.config.js'");
       expect(source).toContain("- 'apps/mobile/native/mmkv/**'");
+      expect(source).toContain("- 'development/onekey-icons/**'");
+      expect(source).toContain(
+        "- 'development/scripts/prepare-mmkv-source.js'",
+      );
+      expect(source).toContain("- 'packages/components/svg/**'");
+      expect(source).not.toContain("- 'apps/web-embed/**'");
+      expect(source).not.toContain("- 'packages/kit/**'");
       expect(source).toContain("ONEKEY_FONTS_FORCE_FALLBACK: '1'");
       expect(source).toContain("- 'patches/**'");
       expect(source).toContain("- 'yarn.lock'");

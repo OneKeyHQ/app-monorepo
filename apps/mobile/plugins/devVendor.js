@@ -172,6 +172,13 @@ function listShellInputRepoFiles(repoRoot, inputScopes) {
   ].toSorted();
 }
 
+function isIgnoredShellInputFile(relativePath) {
+  const baseName = path.posix.basename(relativePath);
+  return (
+    baseName.toLowerCase() === 'readme.md' || /\.test\.[^/]+$/iu.test(baseName)
+  );
+}
+
 function getNativePatchInputPaths(
   platform,
   repoRoot = REPO_ROOT,
@@ -181,6 +188,10 @@ function getNativePatchInputPaths(
     platform === 'android'
       ? /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu
       : /(?:^|\/)(?:apple|ios)(?:\/|$)|\.(?:m|mm|podspec|swift)$/iu;
+  const otherPlatformPathPattern =
+    platform === 'android'
+      ? /(?:^|\/)(?:apple|ios|React\/Fabric|ReactApple)(?:\/|$)|(?:^|\/)RCT[^/]+\.h$|\.(?:m|mm|podspec|swift)$/iu
+      : /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu;
   const sharedNativePathPattern =
     /(?:^|\/)(?:common\/cpp|cpp)(?:\/|$)|\.(?:c|cc|cpp|h|hpp)$/iu;
   return shellInputFiles.filter((relativePath) => {
@@ -196,7 +207,8 @@ function getNativePatchInputPaths(
         ? [match[1], match[2]].some(
             (patchPath) =>
               platformPathPattern.test(patchPath) ||
-              sharedNativePathPattern.test(patchPath),
+              (!otherPlatformPathPattern.test(patchPath) &&
+                sharedNativePathPattern.test(patchPath)),
           )
         : false;
     });
@@ -328,6 +340,7 @@ function getShellInputPaths(platform, repoRoot = REPO_ROOT) {
     )
     .filter(
       (relativePath) =>
+        !isIgnoredShellInputFile(relativePath) &&
         !ignoredDirectories.some((ignoredDirectory) =>
           relativePath.startsWith(ignoredDirectory),
         ),
@@ -1001,7 +1014,7 @@ function getNativeContractDescriptor(platform, repoRoot = REPO_ROOT) {
       listShellInputRepoFiles(
         repoRoot,
         devVendorConfig.nativeIconResourceDirectories,
-      ),
+      ).filter((relativePath) => !isIgnoredShellInputFile(relativePath)),
       repoRoot,
     ),
     dependencies: dependencyNames.map((name) =>

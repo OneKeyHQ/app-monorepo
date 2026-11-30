@@ -220,7 +220,6 @@ const nativeIconResourceDirectories = [
 const shellInputDirectories = {
   android: [
     'apps/mobile/android/app/src',
-    'apps/mobile/android/app-update-noop/src',
     'apps/mobile/android/build-logic',
     'apps/mobile/android/mmkv',
   ],
@@ -263,11 +262,9 @@ const shellInputDirectories = {
 const shellInputFiles = {
   android: [
     '.github/workflows/mobile-dev-shell-android.yml',
-    'apps/mobile/android/app-update-noop/build.gradle',
     'apps/mobile/android/app/build.gradle',
     'apps/mobile/android/app/debug.keystore',
     'apps/mobile/android/app/google-services.json',
-    'apps/mobile/android/app/proguard-rules.pro',
     'apps/mobile/android/build.gradle',
     'apps/mobile/android/gradle.properties',
     'apps/mobile/android/gradle/wrapper/gradle-wrapper.jar',
@@ -283,7 +280,6 @@ const shellInputFiles = {
     'apps/mobile/ios/OneKeyWallet.xcodeproj/project.pbxproj',
     'apps/mobile/ios/OneKeyWallet.xcodeproj/xcshareddata/xcschemes/OneKeyWallet.xcscheme',
     'apps/mobile/ios/OneKeyWallet.xcworkspace/contents.xcworkspacedata',
-    'apps/mobile/ios/OneKeyWallet.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist',
     'apps/mobile/ios/Podfile',
     'apps/mobile/ios/Podfile.lock',
     'apps/mobile/ios/Podfile.properties.json',
@@ -363,6 +359,10 @@ module.exports = {
   shellInputFiles,
   shellInputIgnoredDirectories: [
     'apps/mobile/android/app/src/androidTest',
+    'apps/mobile/android/app/src/detox',
+    'apps/mobile/android/app/src/google',
+    'apps/mobile/android/app/src/huawei',
+    'apps/mobile/android/app/src/release',
     'apps/mobile/android/app/src/main/assets/web-embed',
     'apps/mobile/ios/OneKeyWallet/web-embed',
   ],
