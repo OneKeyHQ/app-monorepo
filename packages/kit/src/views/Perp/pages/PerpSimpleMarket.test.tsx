@@ -406,8 +406,10 @@ it.each(['Easy', 'Pro'] as const)(
             expect.objectContaining({
               a: 0,
               b: false,
+              p: '46000',
               r: true,
               s: positionItem.position.szi,
+              t: { limit: { tif: 'FrontendMarket' } },
             }),
           ],
         }),

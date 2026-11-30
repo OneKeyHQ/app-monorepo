@@ -144,18 +144,11 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
     onLocaleChange: () => () => {},
   },
 }));
-const mockExchangeLog = jest.fn<void, [string, unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     perp: {
       agentLifeCycle: { trackReason: jest.fn() },
-      hyperliquid: new Proxy(
-        {},
-        {
-          get: (_target, event) => (params: unknown) =>
-            mockExchangeLog(String(event), params),
-        },
-      ),
+      hyperliquid: new Proxy({}, { get: () => () => undefined }),
     },
   },
 }));

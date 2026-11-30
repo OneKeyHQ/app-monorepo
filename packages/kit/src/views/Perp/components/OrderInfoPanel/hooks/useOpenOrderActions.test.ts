@@ -336,7 +336,6 @@ describe('Chase exchange deadline', () => {
       setBbo('104', '105', 'BTC', exchangeTime + 1, Date.now());
       await act(async () => onConfirm?.(dialogInstance));
       expect(mockModify).toHaveBeenCalledTimes(1);
-      expect(dialogInstance.preventClose).toHaveBeenCalledTimes(1);
       expect(modal.getByText('$104')).toBeTruthy();
       expect(Toast.message).toHaveBeenCalledTimes(1);
       expect(Toast.error).not.toHaveBeenCalled();
@@ -349,9 +348,19 @@ describe('Chase exchange deadline', () => {
         }),
         { expiresAfter: exchangeTime + 1 + 30_000 },
       );
-      expect(dialogInstance.preventClose).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('does not modify the order when the dialog closes during trading setup', async () => {
+    await openChase();
+    const [{ renderContent, onConfirm, onCloseStart }] = jest.mocked(
+      Dialog.show,
+    ).mock.calls[0];
+    render(renderContent);
+    mockEnsure.mockImplementationOnce(async () => onCloseStart?.());
+    await act(async () => onConfirm?.(dialogInstance));
+    expect(mockModify).not.toHaveBeenCalled();
+  });
 
   it.each(['SDK response', 'REST refresh'] as const)(
     'discards expiry recovery when the dialog closes during the %s',

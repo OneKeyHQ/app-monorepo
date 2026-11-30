@@ -612,7 +612,9 @@ beforeEach(() => {
   });
   route.params.addPositionAccountAddress = undefined;
   jest.clearAllMocks();
-  getMarketOrderReferencePrice.mockImplementation(async () => midPrice);
+  getMarketOrderReferencePrice.mockImplementation(async (coin) =>
+    coin === 'BTC' ? midPrice : undefined,
+  );
   midPrice = '50000';
   maxTradeSize = '1';
   shortMaxTradeSize = undefined;
@@ -1191,13 +1193,23 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it.each([false, true])(
-    'keeps the $10 draft out of the SDK after a quote drop with skip confirmation %s',
-    async (direct) => {
+  it.each([
+    [false, '85'],
+    [true, '85'],
+    [true, undefined],
+  ] as const)(
+    'retries the $10 draft with skip confirmation %s after a BTC quote of %s',
+    async (direct, firstQuote) => {
       midPrice = '100';
       setManualAmount('10');
       skipOrderConfirm = direct;
-      getMarketOrderReferencePrice.mockResolvedValue('85');
+      const quotes = new Map([
+        ['BTC', firstQuote],
+        ['ETH', '200'],
+      ]);
+      getMarketOrderReferencePrice.mockImplementation(async (coin) =>
+        quotes.get(coin),
+      );
       const { page, dialog } = direct
         ? { page: render(<PerpSimpleOrder />), dialog: undefined }
         : await reviewWithDialog();
@@ -1207,11 +1219,13 @@ describe('Easy orders at the exchange SDK', () => {
       await act(async () => fireEvent.click(button));
       expect(sdkOrder).not.toHaveBeenCalled();
       expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
-        title: `${ETranslations.perp_simple_minimum_order_value__msg} $10`,
+        title: firstQuote
+          ? `${ETranslations.perp_simple_minimum_order_value__msg} $10`
+          : ETranslations.perp_offline,
       });
       expect(page.getByText('10')).toBeTruthy();
 
-      getMarketOrderReferencePrice.mockResolvedValue('120');
+      quotes.set('BTC', '120');
       await act(async () => fireEvent.click(button));
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(
