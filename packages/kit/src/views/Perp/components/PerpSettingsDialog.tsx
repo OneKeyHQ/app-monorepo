@@ -337,6 +337,7 @@ function PerpSettingsMainContent({
   showActivityCenterEntry = false,
   showChartPositionSetting = false,
   showGuideEntry = false,
+  showSigningManagementEntry = false,
   onOpenActivityCenter,
   onOpenLayoutSettings,
   onOpenSigningManagement,
@@ -344,8 +345,9 @@ function PerpSettingsMainContent({
   showDevSettings = true,
   onOpenGuide,
 }: Omit<IPerpSettingsPopoverContentProps, 'closePopover'> & {
+  showSigningManagementEntry?: boolean;
   onOpenLayoutSettings?: () => void;
-  onOpenSigningManagement: () => void;
+  onOpenSigningManagement?: () => void;
   referralContent?: ReactNode;
   showDevSettings?: boolean;
 }) {
@@ -394,11 +396,13 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
-      {platformEnv.isDev ? (
+      {showSigningManagementEntry && onOpenSigningManagement ? (
         <ListItem
           mx="$0"
           px="$3"
-          title="交易签名管理"
+          title={intl.formatMessage({
+            id: ETranslations.perp_trade_signing__title,
+          })}
           titleProps={{ size: '$bodyMdMedium' }}
           onPress={onOpenSigningManagement}
           testID="perp-signing-management"
@@ -546,16 +550,18 @@ function PerpSettingsMenuContent({
     });
   };
 
+  const openSigningManagement = () =>
+    closeThenOpen(() => showPerpSigningManagementDialog(intl));
+
   const renderSettingsContent = (referralContent?: ReactNode) => (
     <PerpSettingsMainContent
       referralContent={referralContent}
       showDevSettings={!isPopover}
       showGuideEntry={isPopover && showGuideEntry}
       showChartPositionSetting={isPopover && showChartPositionSetting}
+      showSigningManagementEntry={isPopover && platformEnv.isDev}
       onOpenGuide={() => closeThenOpen(onOpenGuide ?? showGuide)}
-      onOpenSigningManagement={() =>
-        closeThenOpen(showPerpSigningManagementDialog)
-      }
+      onOpenSigningManagement={openSigningManagement}
       onOpenLayoutSettings={() =>
         closeThenOpen(() => {
           showPerpLayoutSettingsDialog({
@@ -625,6 +631,9 @@ function PerpSettingsMenuContent({
       popoverFooter={showActivityCenterEntry ? undefined : devSettingsFooter}
       onOpenPortfolio={
         onOpenPortfolio ? () => closeThenOpen(onOpenPortfolio) : undefined
+      }
+      onOpenSigningManagement={
+        platformEnv.isDev && !isPopover ? openSigningManagement : undefined
       }
       renderActivityCenter={
         showActivityCenterEntry

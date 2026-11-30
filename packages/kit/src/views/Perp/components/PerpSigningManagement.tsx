@@ -1,59 +1,93 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
   Dialog,
+  Divider,
   Icon,
-  IconButton,
-  Input,
+  SegmentControl,
   SizableText,
+  Skeleton,
   Toast,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useHyperLiquidAgentPasswordStatusAtom,
+  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useRequestEnableTradingWithDepositFallback } from '../hooks/useEnableTradingWithDepositFallback';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { getTradingButtonStyleValues } from '../utils/styleUtils';
 
-type ISigningMode = 'agent' | 'main' | 'multi';
+import { usePerpDialogButtonSize } from './PerpDialogLayout';
+
+import type { IntlShape } from 'react-intl';
+
+type ISigningMode = 'agent' | 'main';
+type ISigningView = 'main' | 'replace' | 'list';
+
+const formatShortAddress = (address?: string) =>
+  address ? `${address.slice(0, 8)}…${address.slice(-6)}` : '--';
 
 const OPTIONS: {
   value: ISigningMode;
-  label: string;
+  labelId: ETranslations;
 }[] = [
   {
     value: 'agent',
-    label: '代理钱包',
+    labelId: ETranslations.perp_agent_wallet__title,
   },
   {
     value: 'main',
-    label: '主钱包',
-  },
-  {
-    value: 'multi',
-    label: '多签钱包',
+    labelId: ETranslations.perp_main_wallet__title,
   },
 ];
 
 function PerpSigningManagementContent() {
   const [account] = usePerpsActiveAccountAtom();
+  const [accountLoadingInfo] = usePerpsAccountLoadingInfoAtom();
+  const missingAtomAccount = !account.accountId || !account.accountAddress;
+  // On split-runtime mobile (iOS/Android), a main-only reload can start with
+  // the in-memory atom at initialValue while bg already holds the active account.
+  const { result: bgAccount, isLoading: bgAccountLoading } = usePromiseResult(
+    async () => {
+      if (!missingAtomAccount) return undefined;
+      try {
+        return await backgroundApiProxy.serviceHyperliquid.getActivePerpsAccount();
+      } catch {
+        return undefined;
+      }
+    },
+    [missingAtomAccount],
+    { watchLoading: true },
+  );
+  const resolvedAccountId =
+    account.accountId ?? bgAccount?.accountId ?? undefined;
+  const resolvedAccountAddress =
+    account.accountAddress ?? bgAccount?.accountAddress ?? undefined;
+  const isAccountResolving = Boolean(
+    accountLoadingInfo?.selectAccountLoading ||
+    (missingAtomAccount && bgAccountLoading),
+  );
   return (
     <PerpSigningManagementAccountContent
-      key={`${account.accountId ?? ''}:${account.accountAddress ?? ''}`}
-      accountId={account.accountId ?? undefined}
-      accountAddress={account.accountAddress ?? undefined}
+      key={`${resolvedAccountId ?? ''}:${resolvedAccountAddress ?? ''}`}
+      accountId={resolvedAccountId}
+      accountAddress={resolvedAccountAddress}
+      isAccountResolving={isAccountResolving}
     />
   );
 }
@@ -61,71 +95,45 @@ function PerpSigningManagementContent() {
 function PerpSigningManagementAccountContent({
   accountId,
   accountAddress,
+  isAccountResolving,
 }: {
   accountId?: string;
   accountAddress?: IHex;
+  isAccountResolving: boolean;
 }) {
   const intl = useIntl();
+  const { md } = useMedia();
+  const { height: windowHeight } = useWindowDimensions();
+  const dialogButtonSize = usePerpDialogButtonSize();
+  const cardLabelSize = md ? '$bodySm' : '$bodyMd';
+  const cardValueSize = md ? '$bodySmMedium' : '$bodyMdMedium';
+  const listScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.52));
+  const mainScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.55));
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
   const locked = passwordStatus.requiresPasswordSetupOrVerify;
   const isMounted = useIsMounted();
   const [selected, setSelected] = useState<ISigningMode>('agent');
   // Preview only: this selection never changes the trading signer.
   const [previewMode, setPreviewMode] = useState<ISigningMode | null>(null);
-  const [members, setMembers] = useState([
-    { id: 1, address: '' },
-    { id: 2, address: '' },
-  ]);
-  const [multiExpanded, setMultiExpanded] = useState(false);
-  const nextMemberId = useRef(3);
-  const [threshold, setThreshold] = useState(2);
-  const [multiStep, setMultiStep] = useState<'edit' | 'review' | 'done'>(
-    'edit',
-  );
-  const memberAddresses = members.map((member) => member.address.trim());
-  const validMembers =
-    memberAddresses.every((address) => /^0x[0-9a-fA-F]{40}$/.test(address)) &&
-    new Set(memberAddresses.map((address) => address.toLowerCase())).size ===
-      members.length;
-  const {
-    result: roleResult,
-    isLoading: roleLoading,
-    run: refreshRole,
-  } = usePromiseResult(
-    async () => {
-      if (selected !== 'multi' || !accountAddress) return undefined;
-      try {
-        const role =
-          await backgroundApiProxy.serviceHyperliquid.getSigningAccountRole({
-            accountAddress,
-          });
-        return { role, error: false };
-      } catch {
-        return { role: undefined, error: true };
-      }
-    },
-    [accountAddress, selected],
-    { watchLoading: true, undefinedResultIfReRun: true },
-  );
-  const roleLabels = {
-    user: '普通账户',
-    multiSig: '多签账户',
-    missing: '未激活',
-    agent: '代理账户',
-    vault: '金库账户',
-    subAccount: '子账户',
-  };
-  let accountRoleLabel = '—';
-  if (accountAddress) {
-    accountRoleLabel = '查询中…';
-    if (roleResult?.error) accountRoleLabel = '查询失败';
-    else if (roleResult?.role) accountRoleLabel = roleLabels[roleResult.role];
-  }
-  let thresholdLabel = roleResult?.role === 'user' ? '1/1' : '—';
-  if (validMembers) thresholdLabel = `${threshold}/${members.length}`;
-  const [creating, setCreating] = useState(false);
+  const [view, setView] = useState<ISigningView>('main');
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const [revokingKey, setRevokingKey] = useState<string | null>(null);
+  const [revokeAllProgress, setRevokeAllProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const forceRefreshAgentRef = useRef(false);
+  const forceRefreshExtraAgentsRef = useRef(false);
+  const [preparedRotation, setPreparedRotation] = useState<{
+    token: string;
+    nextAgentAddress: IHex;
+  } | null>(null);
+  const [preparingRotation, setPreparingRotation] = useState(false);
+  const [prepareRotationError, setPrepareRotationError] = useState(false);
+  const [rotationAttempt, setRotationAttempt] = useState(0);
+  const [contentMinHeight, setContentMinHeight] = useState(0);
+  const lastContentWidthRef = useRef(0);
   const requestEnableTrading = useRequestEnableTradingWithDepositFallback();
   const { result, isLoading, run } = usePromiseResult(
     async () => {
@@ -136,10 +144,13 @@ function PerpSigningManagementAccountContent({
           await backgroundApiProxy.servicePassword.refreshHyperLiquidAgentPasswordStatus();
         if (status.requiresPasswordSetupOrVerify)
           return { agent: null, error: false };
+        const forceRefresh = forceRefreshAgentRef.current;
+        forceRefreshAgentRef.current = false;
         const agent =
           await backgroundApiProxy.serviceHyperliquid.getActiveAgentInfo({
             accountId,
             accountAddress,
+            forceRefresh,
           });
         return { agent, error: false };
       } catch {
@@ -153,23 +164,122 @@ function PerpSigningManagementAccountContent({
     },
   );
   const agent = locked ? null : result?.agent;
+  const agentName = agent?.agentName;
+  const agentAddress = agent?.agentAddress;
   const hasAccount = Boolean(accountId && accountAddress);
+
+  useEffect(() => {
+    if (view === 'replace' && !isLoading && result && !agent) {
+      setView('main');
+    }
+  }, [view, isLoading, result, agent]);
+
+  const {
+    result: extraAgentsResult,
+    isLoading: extraAgentsLoading,
+    run: runExtraAgents,
+  } = usePromiseResult(
+    async () => {
+      if (!accountId || !accountAddress) {
+        return undefined;
+      }
+      const forceRefresh = forceRefreshExtraAgentsRef.current;
+      forceRefreshExtraAgentsRef.current = false;
+      try {
+        const agents =
+          await backgroundApiProxy.serviceHyperliquid.listExtraAgents({
+            accountId,
+            accountAddress,
+            forceRefresh,
+          });
+        return { agents, error: false };
+      } catch {
+        return { agents: [], error: true };
+      }
+    },
+    [accountId, accountAddress],
+    {
+      watchLoading: true,
+      undefinedResultIfReRun: false,
+    },
+  );
+
+  const refreshExtraAgents = async (forceRefresh = true) => {
+    forceRefreshExtraAgentsRef.current = forceRefresh;
+    await runExtraAgents();
+  };
+
+  useEffect(() => {
+    if (
+      view !== 'replace' ||
+      !accountId ||
+      !accountAddress ||
+      !agentName ||
+      !agentAddress
+    ) {
+      setPreparedRotation(null);
+      setPreparingRotation(false);
+      setPrepareRotationError(false);
+      return;
+    }
+    let active = true;
+    let createdToken: string | undefined;
+    setPreparedRotation(null);
+    setPrepareRotationError(false);
+    setPreparingRotation(true);
+    void backgroundApiProxy.serviceHyperliquid
+      .prepareAgentRotation({
+        accountId,
+        accountAddress,
+        agentName,
+        agentAddress,
+      })
+      .then((prepared) => {
+        if (!active) {
+          void backgroundApiProxy.serviceHyperliquid.clearPendingAgentRotation({
+            token: prepared.token,
+          });
+          return;
+        }
+        createdToken = prepared.token;
+        setPreparedRotation(prepared);
+      })
+      .catch(() => {
+        if (active) {
+          setPreparedRotation(null);
+          setPrepareRotationError(true);
+        }
+      })
+      .finally(() => {
+        if (active) setPreparingRotation(false);
+      });
+    return () => {
+      active = false;
+      if (createdToken) {
+        void backgroundApiProxy.serviceHyperliquid.clearPendingAgentRotation({
+          token: createdToken,
+        });
+      }
+    };
+  }, [
+    view,
+    accountId,
+    accountAddress,
+    agentName,
+    agentAddress,
+    rotationAttempt,
+  ]);
   const expired = Boolean(agent && agent.validUntil <= Date.now());
   let enableDisabled = Boolean(
     locked || !hasAccount || agent || pending || isLoading || !result,
   );
-  if (selected === 'multi') {
-    enableDisabled =
-      pending ||
-      !hasAccount ||
-      (multiExpanded && !validMembers) ||
-      (multiStep === 'done' && previewMode === 'multi');
-  } else if (selected !== 'agent' || previewMode !== null) {
+  if (selected !== 'agent' || previewMode !== null) {
     enableDisabled = pending || !hasAccount || selected === previewMode;
   }
   const buttonStyles = getTradingButtonStyleValues('long');
 
-  const refreshAgent = async () => {
+  const refreshAgent = async (forceRefresh = false) => {
+    forceRefreshAgentRef.current = forceRefresh;
     await run();
   };
 
@@ -192,19 +302,34 @@ function PerpSigningManagementAccountContent({
   };
 
   const handleCreate = async () => {
-    if (!agent || !accountId || !accountAddress || pendingRef.current) return;
+    if (
+      !agent ||
+      !accountId ||
+      !accountAddress ||
+      !preparedRotation ||
+      pendingRef.current
+    )
+      return;
     pendingRef.current = true;
     setPending(true);
+    let succeeded = false;
     try {
       await backgroundApiProxy.serviceHyperliquid.rotateActiveAgent({
         accountId,
         accountAddress,
         agentName: agent.agentName,
         agentAddress: agent.agentAddress,
+        preparedRotationToken: preparedRotation.token,
+        expectedNextAgentAddress: preparedRotation.nextAgentAddress,
       });
+      succeeded = true;
       if (isMounted.current) {
-        setCreating(false);
-        Toast.success({ title: '代理钱包已换新' });
+        setView('main');
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.perp_agent_replaced__msg,
+          }),
+        });
       }
     } catch {
       // The background method displays signing and authorization errors.
@@ -212,593 +337,947 @@ function PerpSigningManagementAccountContent({
       pendingRef.current = false;
       if (isMounted.current) {
         setPending(false);
-        await refreshAgent();
+        if (!succeeded) {
+          setRotationAttempt((previous) => previous + 1);
+        }
+        await Promise.all([refreshAgent(true), refreshExtraAgents(true)]);
       }
     }
   };
 
-  if (creating && agent) {
-    return (
-      <YStack gap="$5">
-        <YStack gap="$2">
-          <SizableText size="$headingMd">更换代理钱包</SizableText>
-          <SizableText color="$textSubdued">
-            使用主钱包签名授权新的代理钱包。授权成功后，当前代理将失效，并使用新代理继续交易。
-          </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued">
-            取消签名不会替换当前代理，也不会影响其他客户端的代理钱包。
-          </SizableText>
-        </YStack>
-        <XStack gap="$3">
-          <Button
-            testID="perp-signing-create-cancel"
-            flex={1}
-            disabled={pending}
-            onPress={() => setCreating(false)}
-          >
-            取消
-          </Button>
-          <Button
-            testID="perp-signing-create-confirm"
-            flex={1}
-            variant="primary"
-            loading={pending}
-            disabled={pending}
-            onPress={handleCreate}
-          >
-            授权并更换
-          </Button>
-        </XStack>
-      </YStack>
-    );
-  }
-
-  let enableLabel = selected === 'main' ? '切换为主钱包签名' : '切换为多签';
-  if (selected === 'agent' && previewMode === null) {
-    enableLabel = '启用交易';
-    if (agent && !expired) enableLabel = '已启用';
-    if (expired) enableLabel = '代理已过期，请换新';
-    if (!hasAccount) enableLabel = '请先选择钱包';
-    if (isLoading || !result) enableLabel = '加载中…';
-    if (result?.error) enableLabel = '重新加载';
-    if (locked) enableLabel = '请先解锁查看';
-  } else {
-    if (selected === 'agent') enableLabel = '切换为代理钱包签名';
-    if (selected === previewMode) enableLabel = '已启用';
-    if (!hasAccount) enableLabel = '请先选择钱包';
-  }
-  if (selected === 'multi' && hasAccount) {
-    if (!multiExpanded && !validMembers) enableLabel = '配置多签';
-    else if (multiStep === 'edit') enableLabel = '下一步';
-    else if (multiStep === 'review') enableLabel = '确认启用多签';
-    else enableLabel = previewMode === 'multi' ? '已启用' : '切换为多签';
-  }
-  const multiTitles = {
-    edit: '配置多签',
-    review: '确认多签配置',
-    done: '多签账户',
-  };
-  const multiProgress = {
-    edit: '1 / 2',
-    review: '2 / 2',
-    done: `${threshold} / ${members.length} 签名`,
+  const handleRevoke = async (item: { name: string; address: IHex }) => {
+    if (!accountId || !accountAddress || pendingRef.current) return;
+    const key = `${item.name}:${item.address.toLowerCase()}`;
+    pendingRef.current = true;
+    setRevokingKey(key);
+    try {
+      await backgroundApiProxy.serviceHyperliquid.revokeExtraAgent({
+        accountId,
+        accountAddress,
+        agentName: item.name,
+        agentAddress: item.address,
+      });
+      if (isMounted.current) {
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.perp_agent_revoked__msg,
+          }),
+        });
+      }
+    } catch {
+      // The background method displays signing and revocation errors.
+    } finally {
+      if (isMounted.current) {
+        await Promise.all([refreshExtraAgents(), refreshAgent(true)]);
+        if (isMounted.current) {
+          setRevokingKey(null);
+        }
+      }
+      pendingRef.current = false;
+    }
   };
 
-  return (
-    <YStack gap="$6">
-      <XStack gap="$2" role="tablist" aria-label="签名方式">
-        {OPTIONS.map((option) => {
-          const isSelected = selected === option.value;
-          return (
-            <YStack
-              key={option.value}
-              testID={`perp-signing-mode-${option.value}`}
-              role="tab"
-              accessibilityRole="tab"
-              accessibilityLabel={option.label}
-              accessibilityState={{ selected: isSelected }}
-              aria-selected={isSelected}
-              accessible
-              focusable
-              flex={1}
-              minWidth={0}
-              px="$3"
-              minHeight="$11"
-              py="$2"
-              alignItems="center"
-              justifyContent="center"
-              borderWidth="$px"
-              borderRadius="$3"
-              borderColor={isSelected ? '$borderActive' : '$borderSubdued'}
-              hoverStyle={{
-                borderColor: isSelected ? '$borderActive' : '$borderStrong',
-              }}
-              pressStyle={{ borderColor: '$borderActive' }}
-              onPress={() => setSelected(option.value)}
-            >
-              <SizableText size="$bodySmMedium">{option.label}</SizableText>
-            </YStack>
-          );
+  const handleRevokeAll = async (items: { name: string; address: IHex }[]) => {
+    if (!accountId || !accountAddress || !items.length || pendingRef.current) {
+      return;
+    }
+    pendingRef.current = true;
+    let revokedCount = 0;
+    try {
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        const key = `${item.name}:${item.address.toLowerCase()}`;
+        if (isMounted.current) {
+          setRevokingKey(key);
+          setRevokeAllProgress({
+            current: index + 1,
+            total: items.length,
+          });
+        }
+        await backgroundApiProxy.serviceHyperliquid.revokeExtraAgent({
+          accountId,
+          accountAddress,
+          agentName: item.name,
+          agentAddress: item.address,
+          skipPostReconcile: index < items.length - 1,
+        });
+        revokedCount += 1;
+      }
+      if (isMounted.current) {
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.perp_agents_revoked__msg,
+          }),
+        });
+      }
+    } catch {
+      // Stop sequentially on cancellation/error and report partial progress.
+      if (isMounted.current && revokedCount > 0) {
+        Toast.success({
+          title: intl.formatMessage(
+            { id: ETranslations.perp_agents_revoked_count__msg },
+            { count: revokedCount, total: items.length },
+          ),
+        });
+      }
+    } finally {
+      if (revokedCount > 0 && revokedCount < items.length) {
+        await backgroundApiProxy.serviceHyperliquid
+          .checkPerpsAccountStatus()
+          .catch(() => undefined);
+      }
+      if (isMounted.current) {
+        await Promise.all([refreshExtraAgents(), refreshAgent(true)]);
+        if (isMounted.current) {
+          setRevokingKey(null);
+          setRevokeAllProgress(null);
+        }
+      }
+      pendingRef.current = false;
+    }
+  };
+
+  const isReplacing = Boolean(view === 'replace' && agent);
+  const isListing = view === 'list';
+  const subViewTitle = intl.formatMessage({
+    id: isReplacing
+      ? ETranslations.perp_replace_agent__title
+      : ETranslations.perp_all_agents__title,
+  });
+  const subViewHeader = useMemo(
+    () => (
+      <XStack
+        testID="perp-signing-subview-back"
+        alignSelf="flex-start"
+        alignItems="center"
+        gap="$2"
+        cursor="pointer"
+        userSelect="none"
+        hoverStyle={{ opacity: 0.8 }}
+        pressStyle={{ opacity: 0.6 }}
+        accessibilityRole="button"
+        accessibilityLabel={intl.formatMessage({
+          id: ETranslations.global_back,
         })}
+        onPress={() => setView('main')}
+      >
+        <Icon name="ChevronLeftSmallOutline" size="$5" color="$icon" />
+        <Dialog.Title>{subViewTitle}</Dialog.Title>
       </XStack>
+    ),
+    [intl, subViewTitle],
+  );
+  const dialogHeader =
+    isReplacing || isListing ? (
+      <Dialog.Header>{subViewHeader}</Dialog.Header>
+    ) : (
+      <Dialog.Header
+        title={intl.formatMessage({
+          id: ETranslations.perp_trade_signing__title,
+        })}
+      />
+    );
 
-      <YStack gap="$4">
-        {selected === 'agent' ? (
-          <>
-            <SizableText size="$bodySm" color="$textSubdued">
-              授权代理钱包在有效期内代为签署交易，无需主钱包逐笔签名。授权到期后需重新授权。
-            </SizableText>
-            <YStack p="$4" gap="$3" borderRadius="$3" bg="$bgSubdued">
-              <XStack
-                justifyContent="space-between"
-                alignItems="center"
-                gap="$3"
-              >
-                <SizableText size="$bodySm" color="$textSubdued" flexShrink={0}>
-                  代理钱包
-                </SizableText>
-                <XStack
-                  gap="$2"
-                  alignItems="center"
-                  justifyContent="flex-end"
-                  flexWrap="wrap"
-                  flex={1}
-                  minWidth={0}
+  const segmentOptions = useMemo(
+    () =>
+      OPTIONS.map((option) => {
+        const text = intl.formatMessage({ id: option.labelId });
+        return {
+          value: option.value,
+          testID: `perp-signing-mode-${option.value}`,
+          label: md
+            ? ({ color }: { color: string }) => (
+                <SizableText
+                  size="$bodySmMedium"
+                  textAlign="center"
+                  numberOfLines={1}
+                  color={color}
                 >
-                  <SizableText size="$bodySmMedium">
-                    {agent
-                      ? `${agent.agentAddress.slice(0, 8)}…${agent.agentAddress.slice(-6)}`
-                      : '—'}
-                  </SizableText>
+                  {text}
+                </SizableText>
+              )
+            : text,
+        };
+      }),
+    [intl, md],
+  );
+
+  if (isListing) {
+    const agents = extraAgentsResult?.agents ?? [];
+    // Only show skeleton on initial load or retry after an error; keep the
+    // existing list mounted during post-revoke refreshes to avoid sheet bounce.
+    const listLoading =
+      !extraAgentsResult || (extraAgentsResult.error && extraAgentsLoading);
+    let listBody = (
+      <Dialog.ScrollView
+        maxHeight={listScrollMaxHeight}
+        showsVerticalScrollIndicator={false}
+      >
+        <YStack gap="$3">
+          {agents.map((item) => {
+            const itemKey = `${item.name}:${item.address.toLowerCase()}`;
+            const isCurrentActive = Boolean(
+              agent &&
+              agent.agentAddress.toLowerCase() === item.address.toLowerCase() &&
+              agent.agentName === item.name,
+            );
+            const isRevokingThis = revokingKey === itemKey;
+            const isRevokeDisabled = Boolean(revokingKey) || pending;
+            let revokeTextColor:
+              | '$textCritical'
+              | '$textSubdued'
+              | '$textDisabled' = '$textCritical';
+            if (isRevokingThis) {
+              revokeTextColor = '$textSubdued';
+            } else if (isRevokeDisabled) {
+              revokeTextColor = '$textDisabled';
+            }
+            return (
+              <YStack
+                key={itemKey}
+                p="$4"
+                gap="$2.5"
+                borderRadius="$3"
+                bg="$bgSubdued"
+              >
+                <XStack
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap="$2"
+                >
+                  <XStack gap="$2" alignItems="center" flex={1} minWidth={0}>
+                    <SizableText size={cardValueSize} numberOfLines={1}>
+                      {formatShortAddress(item.address)}
+                    </SizableText>
+                    {isCurrentActive ? (
+                      <YStack
+                        px="$1.5"
+                        py="$0.5"
+                        borderRadius="$1.5"
+                        bg="$bgSuccess"
+                        flexShrink={0}
+                      >
+                        <SizableText size="$bodySmMedium" color="$textSuccess">
+                          {intl.formatMessage({
+                            id: ETranslations.global_current,
+                          })}
+                        </SizableText>
+                      </YStack>
+                    ) : null}
+                  </XStack>
                   <SizableText
-                    testID="perp-signing-agent-action"
-                    size="$bodySmMedium"
-                    color={
-                      hasAccount && !pending && !isLoading
-                        ? '$textInfo'
-                        : '$textDisabled'
+                    testID={`perp-signing-revoke-${item.name || 'default'}`}
+                    size={cardValueSize}
+                    color={revokeTextColor}
+                    cursor={isRevokeDisabled ? 'not-allowed' : 'pointer'}
+                    userSelect="none"
+                    hoverStyle={
+                      !isRevokeDisabled ? { opacity: 0.75 } : undefined
                     }
-                    textDecorationLine="underline"
+                    pressStyle={
+                      !isRevokeDisabled ? { opacity: 0.55 } : undefined
+                    }
                     accessibilityRole="button"
                     accessibilityState={{
-                      disabled: !hasAccount || pending || Boolean(isLoading),
+                      disabled: isRevokeDisabled,
                     }}
-                    onPress={async () => {
-                      if (!hasAccount || pending || isLoading) return;
-                      if (agent) {
-                        setCreating(true);
-                      } else {
-                        await handleUnlock();
-                      }
+                    onPress={() => {
+                      if (isRevokeDisabled) return;
+                      void handleRevoke(item);
                     }}
                   >
-                    {agent ? '更换' : '解锁查看'}
+                    {intl.formatMessage({
+                      id: isRevokingThis
+                        ? ETranslations.perp_revoking_agent__msg
+                        : ETranslations.global_revoke,
+                    })}
                   </SizableText>
                 </XStack>
-              </XStack>
-              <XStack justifyContent="space-between" gap="$2">
-                <SizableText size="$bodySm" color="$textSubdued">
-                  有效期至
-                </SizableText>
-                <SizableText size="$bodySmMedium">
-                  {agent
-                    ? intl.formatDate(agent.validUntil, {
-                        year: 'numeric',
-                        month: '2-digit',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : '—'}
-                </SizableText>
-              </XStack>
-              <XStack gap="$2" alignItems="center" mt="$2">
-                <Icon name="LockOutline" size="$4" color="$iconSubdued" />
-                <SizableText size="$bodySm" color="$textSubdued" flex={1}>
-                  代理钱包私钥已加密保存在本设备。
-                </SizableText>
-              </XStack>
-            </YStack>
-          </>
-        ) : (
-          <>
-            <SizableText size="$bodySm" color="$textSubdued">
-              {selected === 'main'
-                ? '使用主钱包签署交易，下单、撤单等操作均需手动确认。使用硬件钱包时，每次签名需连接设备并在设备上确认。'
-                : '将当前账户设为 Hyperliquid 多签账户，由授权成员共同管理，达到签名门槛后执行操作。'}
-            </SizableText>
-            <YStack p="$4" gap="$2" borderRadius="$3" bg="$bgSubdued">
-              {selected === 'main' ? (
+                {item.name ? (
+                  <XStack
+                    justifyContent="space-between"
+                    alignItems="flex-start"
+                    gap="$3"
+                  >
+                    <SizableText
+                      size={cardLabelSize}
+                      color="$textSubdued"
+                      flexShrink={0}
+                    >
+                      {intl.formatMessage({ id: ETranslations.global_name })}
+                    </SizableText>
+                    <SizableText
+                      size={cardValueSize}
+                      flex={1}
+                      minWidth={0}
+                      textAlign="right"
+                    >
+                      {item.name}
+                    </SizableText>
+                  </XStack>
+                ) : null}
                 <XStack
-                  alignItems="center"
                   justifyContent="space-between"
+                  alignItems="flex-start"
                   gap="$3"
                 >
                   <SizableText
-                    size="$bodySm"
+                    size={cardLabelSize}
                     color="$textSubdued"
                     flexShrink={0}
                   >
-                    主钱包
+                    {intl.formatMessage({
+                      id: ETranslations.tx_confirm_order_valid_until__title,
+                    })}
                   </SizableText>
-                  <SizableText size="$bodySmMedium">
-                    {accountAddress
-                      ? `${accountAddress.slice(0, 8)}…${accountAddress.slice(-6)}`
-                      : '—'}
+                  <SizableText
+                    size={cardValueSize}
+                    flex={1}
+                    minWidth={0}
+                    textAlign="right"
+                  >
+                    {item.validUntil
+                      ? intl.formatDate(item.validUntil, {
+                          year: 'numeric',
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '--'}
                   </SizableText>
                 </XStack>
-              ) : (
-                <>
-                  {!multiExpanded ? (
-                    <YStack gap="$3">
-                      <XStack
-                        justifyContent="space-between"
-                        alignItems="center"
-                        gap="$2"
+              </YStack>
+            );
+          })}
+        </YStack>
+      </Dialog.ScrollView>
+    );
+    if (listLoading) {
+      listBody = (
+        <YStack gap="$3">
+          {[0, 1].map((index) => (
+            <YStack
+              key={index}
+              p="$4"
+              gap="$2.5"
+              borderRadius="$3"
+              bg="$bgSubdued"
+            >
+              <XStack
+                justifyContent="space-between"
+                alignItems="center"
+                gap="$2"
+              >
+                <Skeleton width={132} height={18} />
+                <Skeleton width={36} height={18} />
+              </XStack>
+              <XStack
+                justifyContent="space-between"
+                alignItems="center"
+                gap="$2"
+              >
+                <Skeleton width={40} height={16} />
+                <Skeleton width={88} height={16} />
+              </XStack>
+              <XStack
+                justifyContent="space-between"
+                alignItems="center"
+                gap="$2"
+              >
+                <Skeleton width={56} height={16} />
+                <Skeleton width={120} height={16} />
+              </XStack>
+            </YStack>
+          ))}
+        </YStack>
+      );
+    } else if (extraAgentsResult.error) {
+      listBody = (
+        <YStack
+          p="$5"
+          gap="$3"
+          borderRadius="$3"
+          bg="$bgSubdued"
+          alignItems="center"
+        >
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.perp_agents_load_failed__msg,
+            })}
+          </SizableText>
+          <Button
+            testID="perp-signing-list-retry"
+            size="small"
+            variant="secondary"
+            onPress={() => {
+              void refreshExtraAgents();
+            }}
+          >
+            {intl.formatMessage({ id: ETranslations.global_retry })}
+          </Button>
+        </YStack>
+      );
+    } else if (agents.length === 0) {
+      listBody = (
+        <YStack p="$5" borderRadius="$3" bg="$bgSubdued" alignItems="center">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.perp_no_authorized_agents__msg,
+            })}
+          </SizableText>
+        </YStack>
+      );
+    }
+    const isAnyRevoking = Boolean(revokingKey) || Boolean(revokeAllProgress);
+    return (
+      <>
+        {dialogHeader}
+        <YStack gap="$4">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.perp_authorized_agents__desc,
+            })}
+          </SizableText>
+          {listBody}
+          {!listLoading && !extraAgentsResult.error && agents.length > 0 ? (
+            <Button
+              testID="perp-signing-revoke-all"
+              size={dialogButtonSize}
+              variant="secondary"
+              loading={Boolean(revokeAllProgress)}
+              disabled={isAnyRevoking || pending}
+              onPress={() => {
+                void handleRevokeAll(agents);
+              }}
+            >
+              {revokeAllProgress
+                ? intl.formatMessage(
+                    { id: ETranslations.perp_revoke_agents_progress__msg },
+                    {
+                      current: revokeAllProgress.current,
+                      total: revokeAllProgress.total,
+                    },
+                  )
+                : intl.formatMessage(
+                    { id: ETranslations.perp_revoke_all_agents__action },
+                    { count: agents.length },
+                  )}
+            </Button>
+          ) : null}
+        </YStack>
+      </>
+    );
+  }
+
+  if (view === 'replace' && agent) {
+    let nextAgentLabel = '--';
+    if (preparedRotation) {
+      nextAgentLabel = formatShortAddress(preparedRotation.nextAgentAddress);
+    } else if (preparingRotation) {
+      nextAgentLabel = intl.formatMessage({
+        id: ETranslations.perp_agent_generating__msg,
+      });
+    } else if (prepareRotationError) {
+      nextAgentLabel = intl.formatMessage({
+        id: ETranslations.perp_agent_generation_failed__msg,
+      });
+    }
+
+    return (
+      <>
+        {dialogHeader}
+        <YStack gap="$5">
+          <YStack gap="$4">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.perp_replace_agent__desc,
+              })}
+            </SizableText>
+            <YStack bg="$bgSubdued" borderRadius="$3" overflow="hidden">
+              <XStack
+                p="$4"
+                gap="$3"
+                justifyContent="space-between"
+                alignItems="center"
+              >
+                <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
+                  {intl.formatMessage({
+                    id: ETranslations.perp_current_agent__title,
+                  })}
+                </SizableText>
+                <SizableText
+                  size="$bodyMdMedium"
+                  textAlign="right"
+                  flexShrink={1}
+                >
+                  {formatShortAddress(agent.agentAddress)}
+                </SizableText>
+              </XStack>
+              <YStack>
+                <Divider
+                  borderColor="$bg"
+                  borderBottomWidth="$0.5"
+                  maxHeight="$0.5"
+                />
+                <YStack
+                  position="absolute"
+                  top={0}
+                  bottom={0}
+                  left={0}
+                  right={0}
+                  alignItems="center"
+                  justifyContent="center"
+                  pointerEvents="none"
+                >
+                  <YStack p="$0.5" bg="$bg" borderRadius="$3" flexShrink={0}>
+                    <YStack
+                      width="$7"
+                      height="$6"
+                      bg="$bgSubdued"
+                      borderRadius="$2.5"
+                      alignItems="center"
+                      justifyContent="center"
+                    >
+                      <Icon
+                        name="ArrowBottomOutline"
+                        size="$3.5"
+                        color="$iconSubdued"
+                      />
+                    </YStack>
+                  </YStack>
+                </YStack>
+              </YStack>
+              <XStack
+                p="$4"
+                gap="$3"
+                justifyContent="space-between"
+                alignItems="center"
+              >
+                <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
+                  {intl.formatMessage({
+                    id: ETranslations.perp_new_agent__title,
+                  })}
+                </SizableText>
+                <XStack gap="$2" alignItems="center" flexShrink={1}>
+                  <SizableText size="$bodyMdMedium" textAlign="right">
+                    {nextAgentLabel}
+                  </SizableText>
+                  {prepareRotationError && !preparingRotation ? (
+                    <SizableText
+                      size="$bodyMdMedium"
+                      color="$textInfo"
+                      cursor="pointer"
+                      userSelect="none"
+                      textDecorationLine="underline"
+                      accessibilityRole="button"
+                      onPress={() =>
+                        setRotationAttempt((previous) => previous + 1)
+                      }
+                    >
+                      {intl.formatMessage({ id: ETranslations.global_retry })}
+                    </SizableText>
+                  ) : null}
+                </XStack>
+              </XStack>
+            </YStack>
+          </YStack>
+          <XStack gap="$3">
+            <Button
+              testID="perp-signing-create-cancel"
+              size={dialogButtonSize}
+              flex={1}
+              flexBasis={0}
+              minWidth={0}
+              disabled={pending}
+              onPress={() => setView('main')}
+            >
+              {intl.formatMessage({ id: ETranslations.global_cancel })}
+            </Button>
+            <Button
+              testID="perp-signing-create-confirm"
+              size={dialogButtonSize}
+              flex={1}
+              flexBasis={0}
+              minWidth={0}
+              variant="primary"
+              color={buttonStyles.textColor}
+              bg={buttonStyles.bg}
+              hoverStyle={
+                !pending && Boolean(preparedRotation)
+                  ? { bg: buttonStyles.hoverBg }
+                  : undefined
+              }
+              pressStyle={
+                !pending && Boolean(preparedRotation)
+                  ? { bg: buttonStyles.pressBg }
+                  : undefined
+              }
+              disabledStyle={
+                pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
+              }
+              opacity={pending ? 1 : undefined}
+              loading={pending}
+              disabled={pending || preparingRotation || !preparedRotation}
+              onPress={handleCreate}
+            >
+              {intl.formatMessage({
+                id: ETranslations.global_confirm,
+              })}
+            </Button>
+          </XStack>
+        </YStack>
+      </>
+    );
+  }
+
+  let enableLabelId: ETranslations =
+    ETranslations.perp_switch_main_signing__action;
+  if (selected === 'agent' && previewMode === null) {
+    enableLabelId = ETranslations.perp_trade_button_enable_trading;
+    if (agent && !expired) enableLabelId = ETranslations.global_enabled;
+    if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
+    if (!hasAccount) {
+      enableLabelId = isAccountResolving
+        ? ETranslations.tray_loading_title
+        : ETranslations.global_select_wallet;
+    }
+    if (hasAccount && (isLoading || !result))
+      enableLabelId = ETranslations.tray_loading_title;
+    if (result?.error) enableLabelId = ETranslations.explore_reload;
+    if (locked) enableLabelId = ETranslations.perp_unlock_to_view__action;
+  } else {
+    if (selected === 'agent')
+      enableLabelId = ETranslations.perp_switch_agent_signing__action;
+    if (selected === previewMode) enableLabelId = ETranslations.global_enabled;
+    if (!hasAccount) {
+      enableLabelId = isAccountResolving
+        ? ETranslations.tray_loading_title
+        : ETranslations.global_select_wallet;
+    }
+  }
+
+  return (
+    <>
+      {dialogHeader}
+      <YStack gap="$5">
+        <SegmentControl
+          testID="perp-signing-mode-segment"
+          alignSelf="flex-start"
+          value={selected}
+          onChange={(value) => setSelected(value as ISigningMode)}
+          options={segmentOptions}
+          segmentControlItemStyleProps={{
+            minWidth: md ? 80 : 88,
+            py: 0,
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
+        />
+
+        <Dialog.ScrollView
+          maxHeight={mainScrollMaxHeight}
+          showsVerticalScrollIndicator={false}
+        >
+          <YStack minHeight={contentMinHeight || undefined}>
+            <YStack
+              gap="$4"
+              onLayout={(event) => {
+                const { width, height } = event.nativeEvent.layout;
+                if (height <= 0) return;
+                if (Math.abs(width - lastContentWidthRef.current) > 1) {
+                  lastContentWidthRef.current = width;
+                  setContentMinHeight(height);
+                  return;
+                }
+                setContentMinHeight((previous) =>
+                  height > previous ? height : previous,
+                );
+              }}
+            >
+              {selected === 'agent' ? (
+                <YStack gap="$3">
+                  <YStack p="$4" gap="$3.5" borderRadius="$3" bg="$bgSubdued">
+                    <XStack
+                      justifyContent="space-between"
+                      alignItems="flex-start"
+                      gap="$3"
+                    >
+                      <SizableText
+                        size={cardLabelSize}
+                        color="$textSubdued"
+                        flexShrink={0}
                       >
-                        <SizableText size="$bodySm" color="$textSubdued">
-                          主钱包状态
-                        </SizableText>
-                        <XStack gap="$2" alignItems="center">
-                          <SizableText size="$bodySmMedium">
-                            {accountRoleLabel}
-                          </SizableText>
-                          {roleResult?.error ? (
-                            <SizableText
-                              size="$bodySmMedium"
-                              color="$textInfo"
-                              textDecorationLine="underline"
-                              accessibilityRole="button"
-                              onPress={() => {
-                                if (!roleLoading) void refreshRole();
-                              }}
-                            >
-                              重试
-                            </SizableText>
-                          ) : null}
-                        </XStack>
-                      </XStack>
+                        {intl.formatMessage({
+                          id: ETranslations.perp_agent_wallet__title,
+                        })}
+                      </SizableText>
                       <XStack
-                        justifyContent="space-between"
-                        alignItems="center"
                         gap="$2"
-                      >
-                        <SizableText size="$bodySm" color="$textSubdued">
-                          签名门槛
-                        </SizableText>
-                        <SizableText size="$bodySmMedium">
-                          {thresholdLabel}
-                        </SizableText>
-                      </XStack>
-                      <XStack
-                        justifyContent="space-between"
                         alignItems="center"
-                        gap="$2"
+                        justifyContent="flex-end"
+                        flexWrap="wrap"
+                        flex={1}
+                        minWidth={0}
                       >
-                        <SizableText size="$bodySm" color="$textSubdued">
-                          授权成员
+                        <SizableText size={cardValueSize} textAlign="right">
+                          {formatShortAddress(agent?.agentAddress)}
                         </SizableText>
-                        <XStack alignItems="center" gap="$2">
-                          <SizableText size="$bodySmMedium">
-                            {validMembers
-                              ? `${members.length} 名成员`
-                              : '未配置'}
-                          </SizableText>
+                        {agent || locked ? (
                           <SizableText
-                            testID="perp-multi-configure"
-                            size="$bodySmMedium"
-                            color="$textInfo"
+                            testID="perp-signing-agent-action"
+                            size={cardValueSize}
+                            color={
+                              hasAccount && !pending && !isLoading
+                                ? '$textInfo'
+                                : '$textDisabled'
+                            }
+                            cursor={
+                              hasAccount && !pending && !isLoading
+                                ? 'pointer'
+                                : 'not-allowed'
+                            }
+                            userSelect="none"
                             textDecorationLine="underline"
                             accessibilityRole="button"
-                            onPress={() => {
-                              setMultiStep(
-                                previewMode === 'multi' ? 'done' : 'edit',
-                              );
-                              setMultiExpanded(true);
+                            accessibilityState={{
+                              disabled:
+                                !hasAccount || pending || Boolean(isLoading),
+                            }}
+                            onPress={async () => {
+                              if (!hasAccount || pending || isLoading) return;
+                              if (agent) {
+                                setView('replace');
+                              } else {
+                                await handleUnlock();
+                              }
                             }}
                           >
-                            {previewMode === 'multi' ? '查看' : '配置'}
-                          </SizableText>
-                        </XStack>
-                      </XStack>
-                    </YStack>
-                  ) : null}
-                  {multiExpanded ? (
-                    <YStack gap="$4">
-                      <XStack
-                        justifyContent="space-between"
-                        alignItems="center"
-                      >
-                        <SizableText size="$bodySmMedium">
-                          {multiTitles[multiStep]}
-                        </SizableText>
-                        <SizableText size="$bodySm" color="$textSubdued">
-                          {multiProgress[multiStep]}
-                        </SizableText>
-                      </XStack>
-                      <XStack justifyContent="space-between" gap="$2">
-                        <SizableText size="$bodySm" color="$textSubdued">
-                          账户地址
-                        </SizableText>
-                        <SizableText size="$bodySmMedium">
-                          {accountAddress
-                            ? `${accountAddress.slice(0, 8)}…${accountAddress.slice(-6)}`
-                            : '—'}
-                        </SizableText>
-                      </XStack>
-                      {multiStep === 'edit' ? (
-                        <>
-                          <YStack gap="$2">
-                            <XStack
-                              alignItems="center"
-                              justifyContent="space-between"
-                            >
-                              <SizableText size="$bodySmMedium">
-                                授权成员
-                              </SizableText>
-                              <SizableText
-                                testID="perp-multi-add"
-                                size="$bodySmMedium"
-                                color={
-                                  members.length >= 10
-                                    ? '$textDisabled'
-                                    : '$textInfo'
-                                }
-                                textDecorationLine="underline"
-                                accessibilityRole="button"
-                                accessibilityState={{
-                                  disabled: members.length >= 10,
-                                }}
-                                onPress={() => {
-                                  if (members.length >= 10) return;
-                                  const id = nextMemberId.current;
-                                  nextMemberId.current += 1;
-                                  setMembers((previous) => [
-                                    ...previous,
-                                    { id, address: '' },
-                                  ]);
-                                }}
-                              >
-                                添加成员
-                              </SizableText>
-                            </XStack>
-                            {members.map((member, index) => {
-                              const address = member.address.trim();
-                              const invalid =
-                                Boolean(address) &&
-                                !/^0x[0-9a-fA-F]{40}$/.test(address);
-                              const duplicate =
-                                Boolean(address) &&
-                                memberAddresses.some(
-                                  (other, otherIndex) =>
-                                    otherIndex !== index &&
-                                    other.toLowerCase() ===
-                                      address.toLowerCase(),
-                                );
-                              return (
-                                <YStack key={member.id} gap="$1">
-                                  <XStack gap="$2" alignItems="center">
-                                    <Input
-                                      testID={`perp-multi-member-${member.id}`}
-                                      size="medium"
-                                      containerProps={{ flex: 1, minWidth: 0 }}
-                                      error={invalid || duplicate}
-                                      value={member.address}
-                                      placeholder={`成员 ${index + 1} 地址（0x…）`}
-                                      autoCapitalize="none"
-                                      autoCorrect={false}
-                                      onChangeText={(value) =>
-                                        setMembers((previous) =>
-                                          previous.map((item) =>
-                                            item.id === member.id
-                                              ? { ...item, address: value }
-                                              : item,
-                                          ),
-                                        )
-                                      }
-                                    />
-                                    <IconButton
-                                      size="small"
-                                      icon="CrossedSmallOutline"
-                                      accessibilityLabel={`移除成员 ${index + 1}`}
-                                      flexShrink={0}
-                                      variant="tertiary"
-                                      testID={`perp-multi-remove-${member.id}`}
-                                      disabled={members.length <= 1}
-                                      onPress={() => {
-                                        setMembers((previous) =>
-                                          previous.filter(
-                                            (item) => item.id !== member.id,
-                                          ),
-                                        );
-                                        setThreshold((previous) =>
-                                          Math.min(
-                                            previous,
-                                            members.length - 1,
-                                          ),
-                                        );
-                                      }}
-                                    />
-                                  </XStack>
-                                  {invalid || duplicate ? (
-                                    <SizableText
-                                      size="$bodySm"
-                                      color="$textCritical"
-                                    >
-                                      {invalid
-                                        ? '请输入有效的 EVM 地址'
-                                        : '成员地址不能重复'}
-                                    </SizableText>
-                                  ) : null}
-                                </YStack>
-                              );
+                            {intl.formatMessage({
+                              id: agent
+                                ? ETranslations.perp_replace_agent__action
+                                : ETranslations.perp_unlock_to_view__action,
                             })}
-
-                            <SizableText size="$bodySm" color="$textSubdued">
-                              最多 10 名成员，须为已有的 Hyperliquid 用户。
-                            </SizableText>
-                          </YStack>
-                          <XStack
-                            alignItems="center"
-                            justifyContent="space-between"
-                            gap="$2"
-                          >
-                            <SizableText size="$bodySmMedium">
-                              签名门槛
-                            </SizableText>
-                            <XStack alignItems="center" gap="$3">
-                              <Button
-                                size="small"
-                                testID="perp-multi-threshold-decrease"
-                                disabled={threshold <= 1}
-                                onPress={() =>
-                                  setThreshold((previous) => previous - 1)
-                                }
-                              >
-                                −
-                              </Button>
-                              <SizableText size="$bodySmMedium">
-                                {threshold} / {members.length}
-                              </SizableText>
-                              <Button
-                                size="small"
-                                testID="perp-multi-threshold-increase"
-                                disabled={threshold >= members.length}
-                                onPress={() =>
-                                  setThreshold((previous) => previous + 1)
-                                }
-                              >
-                                +
-                              </Button>
-                            </XStack>
-                          </XStack>
-                        </>
-                      ) : (
-                        <>
-                          <YStack gap="$2">
-                            {members.map((member, index) => (
-                              <XStack
-                                key={member.id}
-                                justifyContent="space-between"
-                                gap="$2"
-                              >
-                                <SizableText
-                                  size="$bodySm"
-                                  color="$textSubdued"
-                                >
-                                  成员 {index + 1}
-                                </SizableText>
-                                <SizableText size="$bodySmMedium">
-                                  {member.address.trim().slice(0, 8)}…
-                                  {member.address.trim().slice(-6)}
-                                </SizableText>
-                              </XStack>
-                            ))}
-                          </YStack>
-                          <SizableText size="$bodySm" color="$textSubdued">
-                            每次操作需 {members.length} 名成员中的 {threshold}{' '}
-                            名签署。
                           </SizableText>
-                          {multiStep === 'review' ? (
-                            <>
-                              <SizableText size="$bodySm" color="$textSubdued">
-                                启用后，修改成员、门槛或恢复普通账户也需要多签授权。
-                              </SizableText>
-                              <Button
-                                size="small"
-                                variant="tertiary"
-                                testID="perp-multi-edit"
-                                onPress={() => setMultiStep('edit')}
-                              >
-                                返回修改
-                              </Button>
-                            </>
-                          ) : null}
-                        </>
-                      )}
-                      <SizableText size="$bodySm" color="$textSubdued">
-                        交互预览，不提交真实授权。
+                        ) : null}
+                      </XStack>
+                    </XStack>
+                    <XStack
+                      alignItems="flex-start"
+                      justifyContent="space-between"
+                      gap="$3"
+                    >
+                      <SizableText
+                        size={cardLabelSize}
+                        color="$textSubdued"
+                        flexShrink={0}
+                      >
+                        {intl.formatMessage({
+                          id: ETranslations.tx_confirm_order_valid_until__title,
+                        })}
                       </SizableText>
-                    </YStack>
+                      <SizableText
+                        size={cardValueSize}
+                        flex={1}
+                        minWidth={0}
+                        textAlign="right"
+                      >
+                        {agent
+                          ? intl.formatDate(agent.validUntil, {
+                              year: 'numeric',
+                              month: '2-digit',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '--'}
+                      </SizableText>
+                    </XStack>
+                    <XStack
+                      alignItems="flex-start"
+                      justifyContent="space-between"
+                      gap="$3"
+                    >
+                      <SizableText
+                        size={cardLabelSize}
+                        color="$textSubdued"
+                        flexShrink={0}
+                      >
+                        {intl.formatMessage({
+                          id: ETranslations.perp_signing_method__title,
+                        })}
+                      </SizableText>
+                      <SizableText
+                        size={cardValueSize}
+                        flex={1}
+                        minWidth={0}
+                        textAlign="right"
+                      >
+                        {intl.formatMessage({
+                          id: ETranslations.perp_agent_signing__desc,
+                        })}
+                      </SizableText>
+                    </XStack>
+                  </YStack>
+                  {hasAccount ? (
+                    <XStack
+                      testID="perp-signing-all-agents"
+                      px="$4"
+                      py="$3"
+                      borderRadius="$3"
+                      bg="$bgSubdued"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      gap="$2"
+                      cursor="pointer"
+                      userSelect="none"
+                      hoverStyle={{ bg: '$bgHover' }}
+                      pressStyle={{ bg: '$bgActive' }}
+                      accessibilityRole="button"
+                      onPress={() => setView('list')}
+                    >
+                      <SizableText size={cardLabelSize} color="$text">
+                        {intl.formatMessage({
+                          id: ETranslations.perp_manage_agents__action,
+                        })}
+                      </SizableText>
+                      <XStack alignItems="center" gap="$1.5">
+                        {extraAgentsResult && !extraAgentsResult.error ? (
+                          <SizableText
+                            size={cardValueSize}
+                            color="$textSubdued"
+                          >
+                            {extraAgentsResult.agents.length}
+                          </SizableText>
+                        ) : null}
+                        <Icon
+                          name="ChevronRightOutline"
+                          size="$4"
+                          color="$iconSubdued"
+                        />
+                      </XStack>
+                    </XStack>
                   ) : null}
-                </>
+                </YStack>
+              ) : (
+                <YStack p="$4" gap="$3.5" borderRadius="$3" bg="$bgSubdued">
+                  <XStack
+                    alignItems="flex-start"
+                    justifyContent="space-between"
+                    gap="$3"
+                  >
+                    <SizableText
+                      size={cardLabelSize}
+                      color="$textSubdued"
+                      flexShrink={0}
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_main_wallet__title,
+                      })}
+                    </SizableText>
+                    <SizableText
+                      size={cardValueSize}
+                      flex={1}
+                      minWidth={0}
+                      textAlign="right"
+                    >
+                      {formatShortAddress(accountAddress)}
+                    </SizableText>
+                  </XStack>
+                  <XStack
+                    alignItems="flex-start"
+                    justifyContent="space-between"
+                    gap="$3"
+                  >
+                    <SizableText
+                      size={cardLabelSize}
+                      color="$textSubdued"
+                      flexShrink={0}
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_signing_method__title,
+                      })}
+                    </SizableText>
+                    <SizableText
+                      size={cardValueSize}
+                      flex={1}
+                      minWidth={0}
+                      textAlign="right"
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_main_signing__desc,
+                      })}
+                    </SizableText>
+                  </XStack>
+                </YStack>
               )}
             </YStack>
-          </>
-        )}
-      </YStack>
+          </YStack>
+        </Dialog.ScrollView>
 
-      <YStack gap="$3">
-        <Button
-          testID="perp-signing-enable"
-          size="large"
-          variant="primary"
-          color={buttonStyles.textColor}
-          bg={buttonStyles.bg}
-          hoverStyle={
-            !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
-          }
-          pressStyle={
-            !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
-          }
-          disabled={enableDisabled}
-          disabledStyle={
-            pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
-          }
-          opacity={pending ? 1 : undefined}
-          loading={pending}
-          onPress={async () => {
-            if (pendingRef.current) return;
-            if (selected === 'multi') {
-              if (!hasAccount) return;
-              if (!multiExpanded) {
-                setMultiStep(validMembers ? 'review' : 'edit');
-                setMultiExpanded(true);
+        <YStack gap="$3">
+          <Button
+            testID="perp-signing-enable"
+            size={dialogButtonSize}
+            variant="primary"
+            color={buttonStyles.textColor}
+            bg={buttonStyles.bg}
+            hoverStyle={
+              !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
+            }
+            pressStyle={
+              !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
+            }
+            disabled={enableDisabled}
+            disabledStyle={
+              pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
+            }
+            opacity={pending ? 1 : undefined}
+            loading={pending}
+            onPress={async () => {
+              if (pendingRef.current) return;
+              if (selected !== 'agent' || previewMode !== null) {
+                setPreviewMode(selected);
                 return;
               }
-              if (!validMembers) return;
-              if (multiStep === 'edit') {
-                setMultiStep('review');
-              } else {
-                setMultiStep('done');
-                setMultiExpanded(false);
-                setPreviewMode('multi');
+              if (result?.error) {
+                await Promise.all([
+                  refreshAgent(true),
+                  refreshExtraAgents(true),
+                ]);
+                return;
               }
-              return;
-            }
-            if (selected !== 'agent' || previewMode !== null) {
-              setPreviewMode(selected);
-              return;
-            }
-            if (result?.error) {
-              await refreshAgent();
-              return;
-            }
-            pendingRef.current = true;
-            setPending(true);
-            try {
-              await requestEnableTrading();
-            } finally {
-              pendingRef.current = false;
-              if (isMounted.current) {
-                setPending(false);
-                await refreshAgent();
+              pendingRef.current = true;
+              setPending(true);
+              try {
+                await requestEnableTrading();
+              } finally {
+                pendingRef.current = false;
+                if (isMounted.current) {
+                  setPending(false);
+                  await Promise.all([
+                    refreshAgent(true),
+                    refreshExtraAgents(true),
+                  ]);
+                }
               }
-            }
-          }}
-        >
-          {enableLabel}
-        </Button>
+            }}
+          >
+            {intl.formatMessage({ id: enableLabelId })}
+          </Button>
+        </YStack>
       </YStack>
-    </YStack>
+    </>
   );
 }
 
-export function showPerpSigningManagementDialog() {
+export function showPerpSigningManagementDialog(intl: IntlShape) {
   return Dialog.show({
-    title: '交易签名管理',
+    title: intl.formatMessage({
+      id: ETranslations.perp_trade_signing__title,
+    }),
     showFooter: false,
-    floatingPanelProps: { width: 600, maxWidth: '100%' },
+    sheetDragArea: 'header',
     renderContent: (
       <PerpsProviderMirror>
         <PerpSigningManagementContent />

@@ -34,6 +34,7 @@ export function PerpMenu({
   onOpenGuide,
   onOpenHelp,
   onOpenPortfolio,
+  onOpenSigningManagement,
   settingsContent,
   popoverFooter,
   renderActivityCenter,
@@ -48,6 +49,7 @@ export function PerpMenu({
   onOpenGuide?: () => void;
   onOpenHelp?: () => void;
   onOpenPortfolio?: () => void;
+  onOpenSigningManagement?: () => void;
   settingsContent: ReactNode;
   popoverFooter?: ReactNode;
   renderActivityCenter?: (shortcuts?: ReactNode) => ReactNode;
@@ -62,19 +64,21 @@ export function PerpMenu({
   } = useSpotlight(ESpotlightTour.perpLayoutSettings);
   const shortcuts: {
     id: string;
-    label: ETranslations;
+    label: string;
     icon: IKeyOfIcons;
     onPress?: () => void;
   }[] = [
     {
       id: 'settings',
-      label: ETranslations.global_preferences,
+      label: intl.formatMessage({ id: ETranslations.global_preferences }),
       icon: 'SettingsOutline',
       onPress: () => setPage('preferences'),
     },
     {
       id: 'layout',
-      label: ETranslations.perps_layout_settings__title,
+      label: intl.formatMessage({
+        id: ETranslations.perps_layout_settings__title,
+      }),
       icon: 'LayoutDashboardOutline',
       onPress: layoutSettings
         ? () => {
@@ -87,27 +91,35 @@ export function PerpMenu({
     },
     {
       id: 'history',
-      label: ETranslations.global_history,
+      label: intl.formatMessage({ id: ETranslations.global_history }),
       icon: 'ClockTimeHistoryOutline',
       onPress: onOpenHistory,
     },
     {
       id: 'portfolio',
-      label: ETranslations.global_portfolio,
+      label: intl.formatMessage({ id: ETranslations.global_portfolio }),
       icon: 'ChartColumnarOutline',
       onPress: onOpenPortfolio,
     },
     {
       id: 'help',
-      label: ETranslations.settings_contact_us,
+      label: intl.formatMessage({ id: ETranslations.settings_contact_us }),
       icon: 'HelpSupportOutline',
       onPress: onOpenHelp,
     },
     {
       id: 'guide',
-      label: ETranslations.perp_guide_title,
+      label: intl.formatMessage({ id: ETranslations.perp_guide_title }),
       icon: 'BookOpenOutline',
       onPress: onOpenGuide,
+    },
+    {
+      id: 'signing',
+      label: intl.formatMessage({
+        id: ETranslations.perp_trade_signing__title,
+      }),
+      icon: 'SignatureOutline',
+      onPress: onOpenSigningManagement,
     },
   ];
 
@@ -129,7 +141,7 @@ export function PerpMenu({
       <ActivityShortcutCard
         key={item.id}
         testID={`perp-mobile-menu-shortcut-${item.id}`}
-        title={intl.formatMessage({ id: item.label })}
+        title={item.label}
         iconName={item.icon}
         iconBadge={
           item.id === 'layout' && isLayoutSettingsFirstVisit ? (
