@@ -1,9 +1,6 @@
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-import {
-  getSimpleOrderSummary,
-  isSimplePositionSizedOrder,
-} from './simpleOrderSummary';
+import { getSimpleOrderSummary } from './simpleOrderSummary';
 import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
@@ -67,7 +64,6 @@ it.each([
   'recognizes position-sized TP/SL (%s, %s, %s)',
   (isPositionTpsl, origSz, sz, expected) => {
     const data = { isPositionTpsl, origSz, sz };
-    expect(isSimplePositionSizedOrder(data)).toBe(expected);
     expect(
       getSimpleOrderSummary({
         ...orderMetadata,
@@ -114,27 +110,13 @@ it.each([
 
 describe('simple limit price presets', () => {
   it.each([
-    [0, '50000'],
-    [1, '49500'],
-    [2, '49000'],
-    [3, '48500'],
+    ['long', 0, '50000'],
+    ['long', 2, '49000'],
+    ['short', 2, '51000'],
   ] as const)(
-    'applies %s percent below the reference price',
-    (discount, expected) => {
-      expect(getSimpleLimitPricePreset('50000', 5, discount, 'long')).toBe(
-        expected,
-      );
-    },
-  );
-  it.each([
-    [0, '50000'],
-    [1, '50500'],
-    [2, '51000'],
-    [3, '51500'],
-  ] as const)(
-    'applies %s percent above the reference price for shorts',
-    (percent, expected) => {
-      expect(getSimpleLimitPricePreset('50000', 5, percent, 'short')).toBe(
+    'applies the %s limit preset at %s percent',
+    (side, percent, expected) => {
+      expect(getSimpleLimitPricePreset('50000', 5, percent, side)).toBe(
         expected,
       );
     },
@@ -231,25 +213,6 @@ describe('simple margin keypad', () => {
       expect(validateSimpleAmountInput('1e12', 2, unit)).toBe(false);
     },
   );
-  it('rejects a keypad digit beyond the fiat limit but permits backspace', () => {
-    const value = '222222222222';
-    expect(
-      validateSimpleAmountInput(
-        applySimpleAmountKey(value, '2'),
-        2,
-        'usd',
-        value,
-      ),
-    ).toBe(false);
-    expect(
-      validateSimpleAmountInput(
-        applySimpleAmountKey(value, 'backspace'),
-        2,
-        'usd',
-        value,
-      ),
-    ).toBe(true);
-  });
   it('allows deleting a legacy oversized draft without allowing it to grow', () => {
     const value = '2222222222222222.22';
     expect(

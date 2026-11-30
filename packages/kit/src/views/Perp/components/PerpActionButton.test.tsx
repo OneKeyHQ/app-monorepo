@@ -2,8 +2,6 @@
 
 import { render } from '@testing-library/react';
 
-import { getTradingButtonStyleProps } from '../utils/styleUtils';
-
 import { PerpActionButton } from './PerpActionButton';
 
 jest.mock('@onekeyhq/components', () => ({
@@ -41,87 +39,33 @@ jest.mock('@onekeyhq/components', () => ({
   }) => <span data-color={color}>{children}</span>,
 }));
 
-it('keeps the primary palette while a deposit action is disabled or loading', () => {
-  const { container } = render(
-    <PerpActionButton variant="primary" disabled loading>
-      Deposit
-    </PerpActionButton>,
-  );
-  expect(container.firstElementChild?.getAttribute('data-bg')).toBe(
-    '$bgPrimary',
-  );
-  expect(container.firstElementChild?.getAttribute('data-hover')).toBe(
-    '$bgPrimaryHover',
-  );
-  expect(container.firstElementChild?.getAttribute('data-press')).toBe(
-    '$bgPrimaryActive',
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
-    '$textInverse',
-  );
-});
-
-it('keeps background, interaction and label colors paired for accent and destructive actions', () => {
-  const { container, rerender } = render(
-    <PerpActionButton variant="accent">Long BTC</PerpActionButton>,
-  );
-  expect(container.firstElementChild?.getAttribute('data-bg')).toBe(
-    '$bgAccent',
-  );
-  expect(container.firstElementChild?.getAttribute('data-hover')).toBe(
-    '$bgAccentHover',
-  );
-  expect(container.firstElementChild?.getAttribute('data-press')).toBe(
-    '$bgAccentActive',
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
-    '$textInverse',
-  );
-  rerender(<PerpActionButton variant="accent">Deposit</PerpActionButton>);
-  expect(container.querySelector('span')?.textContent).toBe('Deposit');
-  expect(container.firstElementChild?.getAttribute('data-bg')).toBe(
-    '$bgAccent',
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
-    '$textInverse',
-  );
-  rerender(
-    <PerpActionButton variant="destructive">Short BTC</PerpActionButton>,
-  );
-  expect(container.firstElementChild?.getAttribute('data-bg')).toBe(
+it.each([
+  ['primary', 'Deposit', '$bgPrimary', '$textInverse', true, true],
+  ['accent', 'Long BTC', '$bgAccent', '$textInverse', true, false],
+  [
+    'destructive',
+    'Short BTC',
     '$bgCriticalStrong',
-  );
-  expect(container.firstElementChild?.getAttribute('data-hover')).toBe(
-    '$bgCriticalStrongHover',
-  );
-  expect(container.firstElementChild?.getAttribute('data-press')).toBe(
-    '$bgCriticalStrongActive',
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
     '$textOnColor',
-  );
-  expect(getTradingButtonStyleProps('long').textColor).toBe('$textInverse');
-  expect(getTradingButtonStyleProps('short').textColor).toBe('$textOnColor');
-  rerender(
-    <PerpActionButton variant="accent" disabled>
-      Long BTC
-    </PerpActionButton>,
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
-    '$textInverse',
-  );
-  expect(container.firstElementChild?.getAttribute('data-disabled')).toBe(
-    'true',
-  );
-  rerender(
-    <PerpActionButton variant="destructive" loading>
-      Short BTC
-    </PerpActionButton>,
-  );
-  expect(container.firstElementChild?.getAttribute('data-loading')).toBe(
-    'true',
-  );
-  expect(container.querySelector('span')?.getAttribute('data-color')).toBe(
-    '$textOnColor',
-  );
-});
+    false,
+    true,
+  ],
+] as const)(
+  'keeps the %s action palette and state',
+  (variant, label, bg, color, disabled, loading) => {
+    const { getByText } = render(
+      <PerpActionButton variant={variant} disabled={disabled} loading={loading}>
+        {label}
+      </PerpActionButton>,
+    );
+    const text = getByText(label);
+    expect(text.dataset.color).toBe(color);
+    expect(text.parentElement?.dataset).toMatchObject({
+      bg,
+      hover: `${bg}Hover`,
+      press: `${bg}Active`,
+      disabled: String(disabled),
+      loading: String(loading),
+    });
+  },
+);

@@ -62,52 +62,23 @@ describe('current market readiness at order review and confirmation', () => {
     expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
   });
 
-  it('allows the liveness update grace window but rejects data after it expires', () => {
-    jest.advanceTimersByTime(5001);
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-
-    jest.advanceTimersByTime(999);
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-
-    jest.advanceTimersByTime(1);
-    expect(getCurrentPerpsMarketDataFreshness().reason).toBe('stale');
-  });
-
-  it('preserves an explicitly requested freshness threshold', () => {
-    jest.advanceTimersByTime(5001);
-    expect(getCurrentPerpsMarketDataFreshness(5000).reason).toBe('stale');
-  });
-
-  it('checks the latest socket and network state on each press', () => {
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-
-    mockSocketOpen = false;
-    expect(getCurrentPerpsMarketDataFreshness().reason).toBe('socket_not_open');
-
-    mockSocketOpen = true;
-    mockConnected = false;
-    expect(getCurrentPerpsMarketDataFreshness().reason).toBe(
-      'network_disconnected',
-    );
-
-    mockConnected = true;
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-  });
-
-  it('keeps mounted controls and confirmation aligned through the grace boundary', () => {
-    jest.setSystemTime(mockLastMessageAt + 5500);
-    const { result } = renderHook(() => usePerpsMarketDataFreshness());
-    expect(result.current.isReady).toBe(true);
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-
-    act(() => jest.advanceTimersByTime(500));
-    expect(result.current.isReady).toBe(true);
-    expect(getCurrentPerpsMarketDataFreshness().isReady).toBe(true);
-
-    act(() => jest.advanceTimersByTime(1));
-    expect(result.current.reason).toBe('stale');
-    expect(getCurrentPerpsMarketDataFreshness().reason).toBe('stale');
-  });
+  it.each([
+    { staleMs: undefined, boundary: 6000 },
+    { staleMs: 3000, boundary: 3000 },
+  ])(
+    'keeps the control and confirmation ready through $boundary ms',
+    ({ staleMs, boundary }) => {
+      const { result } = renderHook(() =>
+        usePerpsMarketDataFreshness({ staleMs }),
+      );
+      act(() => jest.advanceTimersByTime(boundary));
+      expect(result.current.isReady).toBe(true);
+      expect(getCurrentPerpsMarketDataFreshness(staleMs).isReady).toBe(true);
+      act(() => jest.advanceTimersByTime(1));
+      expect(result.current.reason).toBe('stale');
+      expect(getCurrentPerpsMarketDataFreshness(staleMs).reason).toBe('stale');
+    },
+  );
 
   it('rearms the controls expiry timer when fresh market data arrives', () => {
     const { result } = renderHook(() => usePerpsMarketDataFreshness());
@@ -124,27 +95,22 @@ describe('current market readiness at order review and confirmation', () => {
     expect(result.current.reason).toBe('stale');
   });
 
-  it('honors an explicit controls threshold without adding another grace period', () => {
-    const { result } = renderHook(() =>
-      usePerpsMarketDataFreshness({ staleMs: 3000 }),
-    );
-    act(() => jest.advanceTimersByTime(3000));
-    expect(result.current.isReady).toBe(true);
-    act(() => jest.advanceTimersByTime(1));
-    expect(result.current.reason).toBe('stale');
-    expect(getCurrentPerpsMarketDataFreshness(3000).reason).toBe('stale');
-  });
-
   it('immediately blocks mounted controls on socket or network loss', () => {
     const { result } = renderHook(() => usePerpsMarketDataFreshness());
     act(() => {
       mockSocketOpen = false;
+      expect(getCurrentPerpsMarketDataFreshness().reason).toBe(
+        'socket_not_open',
+      );
       mockSubscribers.forEach((callback) => callback());
     });
     expect(result.current.reason).toBe('socket_not_open');
     act(() => {
       mockSocketOpen = true;
       mockConnected = false;
+      expect(getCurrentPerpsMarketDataFreshness().reason).toBe(
+        'network_disconnected',
+      );
       mockSubscribers.forEach((callback) => callback());
     });
     expect(result.current.reason).toBe('network_disconnected');

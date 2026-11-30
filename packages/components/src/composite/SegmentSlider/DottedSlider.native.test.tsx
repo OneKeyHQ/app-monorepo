@@ -158,34 +158,30 @@ function releaseTap(x: number) {
   send('finalize', x, 0, true, 'tap');
 }
 
+function cancelActiveDrag() {
+  send('begin', 89);
+  send('start', 89);
+  send('finalize', 89, 0, false, 'tap');
+  send('update', 100, 11);
+  send('end', 114, 25, false);
+  send('finalize', 114, 25, false);
+}
+
 describe('native dotted slider gestures', () => {
-  it('emits only the snapped value for a tap, including small finger jitter', () => {
-    const change = setup();
-    send('begin', 41);
-    expect(change).not.toHaveBeenCalled();
-    releaseTap(42);
-    expect(change.mock.calls).toEqual([[25]]);
-  });
-
-  it.each([14, 39, 64, 89, 114])(
-    'commits a successful stationary tap at x=%s without a pan end callback',
-    (x) => {
-      const change = setup();
-      send('begin', x);
+  it.each([
+    { start: 14, end: 14, snap: true, expected: 0 },
+    { start: 114, end: 114, snap: true, expected: 100 },
+    { start: 41, end: 42, snap: true, expected: 25 },
+    { start: 41, end: 42, snap: false, expected: 27 },
+    { start: 47, end: 47, snap: true, expected: 33 },
+  ])(
+    'commits $expected percent on tap release at $end (snap=$snap)',
+    ({ start, end, snap, expected }) => {
+      const change = setup(snap);
+      send('begin', start);
       expect(change).not.toHaveBeenCalled();
-      releaseTap(x);
-      expect(change.mock.calls).toEqual([[x - 14]]);
-    },
-  );
-
-  it.each([27, 47, 80, 101])(
-    'selects the exact percentage between mark hot zones at x=%s',
-    (x) => {
-      const change = setup();
-      send('begin', x);
-      releaseTap(x);
-      expect(change.mock.calls).toEqual([[x - 14]]);
-      expect(change).toHaveBeenCalledTimes(1);
+      releaseTap(end);
+      expect(change.mock.calls).toEqual([[expected]]);
     },
   );
 
@@ -243,14 +239,6 @@ describe('native dotted slider gestures', () => {
     expect(change.mock.calls).toEqual([[33], [64]]);
   });
 
-  it('commits a successful tap when snapping is disabled', () => {
-    const change = setup(false);
-    send('begin', 47);
-    expect(change).not.toHaveBeenCalled();
-    releaseTap(47);
-    expect(change.mock.calls).toEqual([[33]]);
-  });
-
   it('does not commit a gesture that fails before activation', () => {
     const complete = jest.fn();
     const change = setup(true, 50, complete);
@@ -264,12 +252,7 @@ describe('native dotted slider gestures', () => {
   it('restores the starting value when an active drag is cancelled', () => {
     const complete = jest.fn();
     const change = setup(true, 50, complete);
-    send('begin', 89);
-    send('start', 89);
-    send('finalize', 89, 0, false, 'tap');
-    send('update', 100, 11);
-    send('end', 114, 25, false);
-    send('finalize', 114, 25, false);
+    cancelActiveDrag();
     expect(change.mock.calls).toEqual([[75], [86], [50]]);
     expect(complete).toHaveBeenCalledTimes(1);
   });
@@ -294,12 +277,7 @@ describe('native dotted slider gestures', () => {
 it('delegates cancelled drag restoration to the full-draft callback', () => {
   const cancel = jest.fn();
   const change = setup(true, 0, undefined, undefined, cancel);
-  send('begin', 89);
-  send('start', 89);
-  send('finalize', 89, 0, false, 'tap');
-  send('update', 100, 11);
-  send('end', 114, 25, false);
-  send('finalize', 114, 25, false);
+  cancelActiveDrag();
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(change.mock.calls).toEqual([[75], [86]]);
 });

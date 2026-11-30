@@ -9,8 +9,6 @@ import { SegmentSlider } from '.';
 import { fireEvent, render } from '@testing-library/react';
 import { colord } from 'colord';
 
-import { resolveDottedSliderColor } from './dottedSliderUtils';
-
 jest.mock('../../hooks/useStyle', () => ({
   useTheme: () => ({
     bgPrimary: { val: '#ffffff' },
@@ -27,15 +25,31 @@ jest.mock('../../hooks/useStyle', () => ({
   }),
 }));
 
+function preparePointerTrack(
+  slider: HTMLElement,
+  width: number,
+  left = 0,
+  top = 0,
+  height = 28,
+) {
+  const track = slider.firstElementChild as HTMLElement;
+  jest.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  });
+  slider.setPointerCapture = jest.fn();
+  slider.releasePointerCapture = jest.fn();
+}
+
 describe('SegmentSlider integer-aligned segment marks', () => {
   it('flattens translucent theme colors so the fill and both sides of the thumb match', () => {
-    expect(
-      resolveDottedSliderColor(
-        'rgba(0, 255, 0, 0.5)',
-        'rgba(255, 255, 255, 0.5)',
-        '#000000',
-      ),
-    ).toBe('#40bf40');
     const { getByRole } = render(
       <SegmentSlider
         appearance="dotted"
@@ -72,19 +86,7 @@ describe('SegmentSlider integer-aligned segment marks', () => {
     const fill = track.querySelector(
       '[data-testid="segment-slider-fill"]',
     ) as HTMLDivElement;
-    jest.spyOn(track, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      left: 0,
-      top: 0,
-      right: 600,
-      bottom: 20,
-      width: 600,
-      height: 20,
-      toJSON: () => ({}),
-    });
-    slider.setPointerCapture = jest.fn();
-    slider.releasePointerCapture = jest.fn();
+    preparePointerTrack(slider, 600, 0, 0, 20);
 
     fireEvent(
       slider,
@@ -135,19 +137,7 @@ describe('SegmentSlider integer-aligned segment marks', () => {
     );
     const slider = getByRole('slider');
     const track = slider.firstElementChild as HTMLDivElement;
-    jest.spyOn(track, 'getBoundingClientRect').mockReturnValue({
-      x: 14,
-      y: 8,
-      left: 14,
-      top: 8,
-      right: 314,
-      bottom: 36,
-      width: 300,
-      height: 28,
-      toJSON: () => ({}),
-    });
-    slider.setPointerCapture = jest.fn();
-    slider.releasePointerCapture = jest.fn();
+    preparePointerTrack(slider, 300, 14, 8, 28);
     const label = getAllByText('25%')[0];
     expect(label.style.opacity).toBe('0');
     fireEvent(
@@ -193,8 +183,7 @@ describe('SegmentSlider integer-aligned segment marks', () => {
     expect(bubble.style.opacity).toBe('1');
     expect(slider.style.transform).toBe('scale(1.04)');
     expect(onChange).not.toHaveBeenCalled();
-    slider.setPointerCapture = jest.fn();
-    slider.releasePointerCapture = jest.fn();
+    preparePointerTrack(slider, 100);
     fireEvent(slider, new MouseEvent('pointerdown', { bubbles: true }));
     fireEvent(slider, new MouseEvent('pointerout', { bubbles: true }));
     expect(bubble.style.opacity).toBe('1');
@@ -329,20 +318,7 @@ it.each([
     />,
   );
   const slider = getByRole('slider');
-  const track = slider.firstElementChild as HTMLDivElement;
-  jest.spyOn(track, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    right: 100,
-    bottom: 20,
-    width: 100,
-    height: 20,
-    toJSON: () => ({}),
-  });
-  slider.setPointerCapture = jest.fn();
-  slider.releasePointerCapture = jest.fn();
+  preparePointerTrack(slider, 100, 0, 0, 20);
   fireEvent(slider, new MouseEvent('pointerdown', { bubbles: true, clientX }));
   fireEvent(
     slider,
@@ -353,19 +329,6 @@ it.each([
     new MouseEvent('pointerup', { bubbles: true, clientX: clientX + 1 }),
   );
   expect(onChange.mock.calls).toEqual([[expected]]);
-  fireEvent(
-    slider,
-    new MouseEvent('pointerdown', { bubbles: true, clientX: 25 }),
-  );
-  fireEvent(
-    slider,
-    new MouseEvent('pointermove', { bubbles: true, clientX: 48 }),
-  );
-  fireEvent(
-    slider,
-    new MouseEvent('pointerup', { bubbles: true, clientX: 48 }),
-  );
-  expect(onChange).toHaveBeenLastCalledWith(48);
 });
 
 function renderDottedPointerSlider() {
@@ -387,19 +350,7 @@ function renderDottedPointerSlider() {
   );
   const slider = getByRole('slider');
   const track = slider.firstElementChild as HTMLDivElement;
-  jest.spyOn(track, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    right: 100,
-    bottom: 28,
-    width: 100,
-    height: 28,
-    toJSON: () => ({}),
-  });
-  slider.setPointerCapture = jest.fn();
-  slider.releasePointerCapture = jest.fn();
+  preparePointerTrack(slider, 100);
   const quarterMark = getAllByText('25%')[0].parentElement as HTMLElement;
   const bubble = track.lastElementChild as HTMLElement;
   return {

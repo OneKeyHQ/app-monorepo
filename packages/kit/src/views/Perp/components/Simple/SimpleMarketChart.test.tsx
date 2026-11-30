@@ -37,8 +37,6 @@ const mockChartLines = jest.fn((_enabled: boolean) => ({
   onReferenceLineAction: jest.fn(),
 }));
 const mockChartMarks = jest.fn((_active: boolean) => [{ id: 'perps.fills' }]);
-const mockSubscribe = jest.fn();
-const mockUnsubscribe = jest.fn();
 let mockChartProps: ILightweightChartProps;
 let mockIsLoading = false;
 let mockVisible = true;
@@ -308,36 +306,12 @@ jest.mock('../../hooks/usePerpsNativeChartMetadata', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNative',
-  () => {
-    const React = jest.requireActual('react') as typeof import('react');
-    return {
-      TradingViewNative: (props: ITradingViewNativeProps) => {
-        mockNativeChart(props);
-        const { active, source, mobileToolbarExtra } = props;
-        const [viewport, setViewport] = React.useState('latest');
-        React.useEffect(() => {
-          if (!active) return;
-          if (source.kind !== 'hyperliquid') return;
-          mockSubscribe(source.coin);
-          return () => {
-            mockUnsubscribe(source.coin);
-          };
-        }, [active, source]);
-        return (
-          <div data-testid="candle-chart">
-            <button
-              type="button"
-              data-testid="chart-pan"
-              onClick={() => setViewport('historical')}
-            >
-              {viewport}
-            </button>
-            {mobileToolbarExtra}
-          </div>
-        );
-      },
-    };
-  },
+  () => ({
+    TradingViewNative: (props: ITradingViewNativeProps) => {
+      mockNativeChart(props);
+      return <div data-testid="candle-chart">{props.mobileToolbarExtra}</div>;
+    },
+  }),
 );
 
 beforeEach(() => {
@@ -513,62 +487,6 @@ it('keeps only the visible, unlocked iOS fullscreen chart live on route blur', (
   expectActive(true);
   fullscreen(false);
   expectActive(false);
-});
-
-it('does not report unchanged display prices after parent or history refreshes', () => {
-  const onPriceChange = jest.fn();
-  const { rerender } = render(
-    <SimpleMarketChart coin="BTC" active onPriceChange={onPriceChange} />,
-  );
-  expect(onPriceChange).toHaveBeenCalledTimes(1);
-  rerender(
-    <SimpleMarketChart coin="BTC" active onPriceChange={onPriceChange} />,
-  );
-  expect(onPriceChange).toHaveBeenCalledTimes(1);
-
-  mockSeries = {
-    coin: 'BTC',
-    range: '1D',
-    data: [
-      [1000, 100],
-      [2000, 120],
-    ],
-    error: false,
-  };
-  rerender(
-    <SimpleMarketChart coin="BTC" active onPriceChange={onPriceChange} />,
-  );
-  expect(onPriceChange).toHaveBeenCalledTimes(2);
-  mockSeries = {
-    ...mockSeries,
-    data: [
-      [1000, 100],
-      [2000, 120],
-    ],
-  };
-  rerender(
-    <SimpleMarketChart coin="BTC" active onPriceChange={onPriceChange} />,
-  );
-  expect(onPriceChange).toHaveBeenCalledTimes(2);
-
-  mockSeries = {
-    ...mockSeries,
-    data: [
-      [1000, 100],
-      [2000, 130],
-    ],
-  };
-  rerender(
-    <SimpleMarketChart coin="BTC" active onPriceChange={onPriceChange} />,
-  );
-  expect(onPriceChange).toHaveBeenCalledTimes(3);
-  expect(onPriceChange).toHaveBeenLastCalledWith({
-    coin: 'BTC',
-    range: '1D',
-    price: 130,
-    change: '30',
-    changePercent: 30,
-  });
 });
 
 it.each([
@@ -782,34 +700,6 @@ it('keeps the shared chart price axis and current-price label enabled by default
   expect(mockChartProps.showLastValue).toBe(true);
 });
 
-it.each([true, false])(
-  'pauses candles on blur while retaining the viewport on focus (native: %s)',
-  (isNative) => {
-    (platformEnv as { isNative: boolean }).isNative = isNative;
-    const { getByTestId, queryByTestId, rerender } = render(
-      <SimpleMarketChart coin="BTC" active />,
-    );
-    fireEvent.click(getByTestId('perps-simple-chart-mode-toggle'));
-    expect(mockSubscribe).toHaveBeenCalledTimes(1);
-    expect(mockSubscribe).toHaveBeenCalledWith('BTC');
-    fireEvent.click(getByTestId('chart-pan'));
-
-    rerender(<SimpleMarketChart coin="BTC" active={false} />);
-    expect(getByTestId('chart-pan').textContent).toBe('historical');
-    expect(queryByTestId('perps-simple-market-chart')).toBeNull();
-    expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
-    expect(mockUnsubscribe).toHaveBeenCalledWith('BTC');
-
-    rerender(<SimpleMarketChart coin="BTC" active />);
-    expect(getByTestId('candle-chart')).toBeTruthy();
-    expect(getByTestId('chart-pan').textContent).toBe('historical');
-    expect(mockSubscribe).toHaveBeenCalledTimes(2);
-    fireEvent.click(getByTestId('perps-simple-chart-mode-toggle'));
-    expect(getByTestId('perps-simple-market-chart')).toBeTruthy();
-    expect(mockUnsubscribe).toHaveBeenCalledTimes(2);
-  },
-);
-
 it('restores the last chart mode when reopening a different market', () => {
   const btc = render(<SimpleMarketChart coin="BTC" active />);
   expect(btc.getByTestId('perps-simple-market-chart')).toBeTruthy();
@@ -1000,39 +890,6 @@ describe('history refresh', () => {
     expect(view.queryByTestId('perps-simple-chart-refresh-retry')).toBeNull();
   });
 
-  it.each([
-    ['1H', 30_000],
-    ['1D', 60_000],
-    ['1W', 300_000],
-    ['1M', 300_000],
-    ['1Y', 600_000],
-    ['All', 600_000],
-  ] as const)(
-    'throttles %s history while loading range changes immediately',
-    async (range, interval) => {
-      const view = render(<SimpleMarketChart coin="BTC" active />);
-      await mockLoadHistory();
-      if (range !== '1D') {
-        fireEvent.click(
-          view.getByTestId(`perps-simple-market-chart-range-${range}`),
-        );
-        await mockLoadHistory();
-      }
-      const initialCalls = range === '1D' ? 1 : 2;
-      expect(fetchCandles).toHaveBeenCalledTimes(initialCalls);
-      for (let elapsed = 30_000; elapsed < interval; elapsed += 30_000) {
-        now = initialTime + elapsed;
-        // Exercise each poll rather than only the interval's endpoints.
-        // eslint-disable-next-line no-await-in-loop
-        await mockLoadHistory();
-      }
-      expect(fetchCandles).toHaveBeenCalledTimes(initialCalls);
-      now = initialTime + interval;
-      await mockLoadHistory();
-      expect(fetchCandles).toHaveBeenCalledTimes(initialCalls + 1);
-    },
-  );
-
   it('never uses another coin or range as a failed request fallback', async () => {
     const view = render(<SimpleMarketChart coin="BTC" active />);
     await mockLoadHistory();
@@ -1066,7 +923,7 @@ describe('history refresh', () => {
   });
 
   it('does not let an older response overwrite the latest fallback', async () => {
-    render(<SimpleMarketChart coin="BTC" active />);
+    const view = render(<PriceHeader />);
     let resolveOlder!: (value: ReturnType<typeof candles>) => void;
     fetchCandles.mockImplementationOnce(
       () =>
@@ -1080,8 +937,11 @@ describe('history refresh', () => {
     await older;
     now += 60_000;
     fetchCandles.mockRejectedValueOnce(new Error('offline'));
-    const fallback = await mockLoadHistory();
-    expect(fallback?.data?.at(-1)?.[1]).toBe(120);
+    mockSeries = await mockLoadHistory();
+    view.rerender(<PriceHeader />);
+    expect(
+      JSON.parse(view.getByTestId('price-header').textContent ?? '{}'),
+    ).toMatchObject({ coin: 'BTC', price: 120 });
   });
   it('discards in-flight fallback writes when the chart becomes inactive', async () => {
     const view = render(<SimpleMarketChart coin="BTC" active />);

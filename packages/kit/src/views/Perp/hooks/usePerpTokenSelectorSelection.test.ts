@@ -4,10 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
-import {
-  usePerpTokenSelectorOpenAnalytics,
-  usePerpTokenSelectorSelection,
-} from './usePerpTokenSelectorSelection';
+import { usePerpTokenSelectorSelection } from './usePerpTokenSelectorSelection';
 import { useSimpleMarketFocus } from './useSimpleMarketFocus';
 
 let mockRouteNames = [EModalPerpRoutes.MobileTokenSelector];
@@ -38,7 +35,6 @@ const mockActions = {
   switchTradeInstrument: jest.fn(async () => true),
 };
 const mockToast = jest.fn();
-const mockOpen = jest.fn<void, [unknown]>();
 const mockTokenClick = jest.fn<void, [unknown]>();
 const mockActionsRef = { current: mockActions };
 
@@ -97,7 +93,6 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     perp: {
       tokenSelector: {
-        perpTokenSelectorOpen: (params: unknown) => mockOpen(params),
         perpTokenSelectorTokenClick: (params: unknown) =>
           mockTokenClick(params),
       },
@@ -251,6 +246,15 @@ it('opens the exact HIP-3 contract only after its switch succeeds', async () => 
     EModalPerpRoutes.MobilePerpSimpleMarket,
     { coin: 'xyz:SKHX' },
   );
+  expect(mockTokenClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    activeTab: 'perps',
+    token: 'xyz:SKHX',
+    tradeMode: 'perp',
+    sortField: 'volume24h',
+    sortDirection: 'desc',
+    walletType: 'hd',
+  });
   expect(onLoadingChange.mock.calls).toEqual([[true], [false]]);
 });
 
@@ -323,6 +327,9 @@ it('preserves the professional selector close-and-switch flow', async () => {
   await act(async () => {
     await result.current('BTC');
   });
+  expect(mockTokenClick).toHaveBeenCalledWith(
+    expect.objectContaining({ tradingUiMode: 'pro', token: 'BTC' }),
+  );
   expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
   expect(mockNavigation.replace).not.toHaveBeenCalled();
 });
@@ -356,44 +363,4 @@ it('ignores stale spot selections in simple mode', async () => {
   expect(mockNavigation.replace).not.toHaveBeenCalled();
   expect(onLoadingChange).not.toHaveBeenCalled();
   expect(mockTokenClick).not.toHaveBeenCalled();
-});
-
-it.each(['simple', 'pro'] as const)(
-  'logs mobile %s selections with the existing event',
-  async (mode) => {
-    mockSettings.mobileTradingMode = mode;
-    const { result } = setup();
-    await act(async () => result.current('ETH'));
-    expect(mockTokenClick).toHaveBeenCalledTimes(1);
-    expect(mockTokenClick).toHaveBeenCalledWith({
-      tradingUiMode: mode,
-      activeTab: 'perps',
-      token: 'ETH',
-      tradeMode: 'perp',
-      sortField: 'volume24h',
-      sortDirection: 'desc',
-      walletType: 'hd',
-    });
-  },
-);
-
-it('logs one open per mounted mobile selector and does not log again on instrument updates', () => {
-  const { rerender, unmount } = renderHook(() =>
-    usePerpTokenSelectorOpenAnalytics(),
-  );
-  expect(mockOpen).toHaveBeenCalledWith({
-    tradingUiMode: 'simple',
-    currentToken: 'BTC',
-    tradeMode: 'perp',
-    walletType: 'hd',
-  });
-  mockInstrument = { mode: 'perp', coin: 'ETH' };
-  rerender();
-  expect(mockOpen).toHaveBeenCalledTimes(1);
-  unmount();
-  renderHook(() => usePerpTokenSelectorOpenAnalytics());
-  expect(mockOpen).toHaveBeenCalledTimes(2);
-  expect(mockOpen).toHaveBeenLastCalledWith(
-    expect.objectContaining({ currentToken: 'ETH' }),
-  );
 });

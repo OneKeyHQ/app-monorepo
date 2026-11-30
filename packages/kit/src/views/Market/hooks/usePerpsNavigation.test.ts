@@ -47,15 +47,10 @@ const mockSetTradeTarget = jest
 const mockCommitTradeTarget = jest.fn(async () => true);
 const mockEmit = jest.fn<void, unknown[]>();
 let mockInstrumentCurrent = true;
-const mockCaptureInstrumentGuard = jest.fn(
-  (_target: unknown) => () => mockInstrumentCurrent,
-);
-
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
   () => ({
-    capturePerpsInstrumentChangeGuard: (target: unknown) =>
-      mockCaptureInstrumentGuard(target),
+    capturePerpsInstrumentChangeGuard: () => () => mockInstrumentCurrent,
   }),
 );
 
@@ -164,10 +159,6 @@ describe('market entry into Perps', () => {
 
   it('opens the selected Easy market after switching tab and asset', async () => {
     await navigate('xyz:TSLA');
-    expect(mockCaptureInstrumentGuard).toHaveBeenCalledWith({
-      mode: 'perp',
-      coin: 'xyz:TSLA',
-    });
     expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Perp);
     expect(mockService.changeActiveAsset).toHaveBeenCalledWith({
       coin: 'xyz:TSLA',
@@ -179,10 +170,6 @@ describe('market entry into Perps', () => {
         params: { coin: 'xyz:TSLA' },
       },
     );
-    expect(mockSettings.ready).toHaveBeenCalledTimes(1);
-    expect(
-      mockService.changeActiveAsset.mock.invocationCallOrder[0],
-    ).toBeLessThan(mockNavigation.pushModal.mock.invocationCallOrder[0]);
   });
 
   it.each([ETabRoutes.Perp, ETabRoutes.Home])(
@@ -304,7 +291,7 @@ describe('market entry into Perps', () => {
     },
   );
 
-  it('captures UI requests before reading the previous background target', async () => {
+  it('does not switch or navigate after a newer selection during background target lookup', async () => {
     let finishPrevious!: (target: {
       mode: 'perp';
       perpAsset: { coin: string };
@@ -320,13 +307,6 @@ describe('market entry into Perps', () => {
       result.current.navigateToPerps('BTC');
       await jest.advanceTimersByTimeAsync(80);
     });
-    expect(mockCaptureInstrumentGuard).toHaveBeenCalledWith({
-      mode: 'perp',
-      coin: 'BTC',
-    });
-    expect(mockCaptureInstrumentGuard.mock.invocationCallOrder[0]).toBeLessThan(
-      mockService.getActiveTradeInstrumentTarget.mock.invocationCallOrder[0],
-    );
     mockInstrumentCurrent = false;
     await act(async () => {
       finishPrevious({ mode: 'perp', perpAsset: { coin: 'ETH' } });

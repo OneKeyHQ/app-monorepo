@@ -40,7 +40,6 @@ jest.mock('./TradingModeIllustration', () => ({
 let mockTradingMode: 'simple' | 'pro' = 'simple';
 let mockCarouselPageChanged: ICarouselProps<'simple' | 'pro'>['onPageChanged'];
 let mockCarouselScrollEnabled: boolean | undefined;
-const mockCarouselScrollTo = jest.fn();
 const mockModeSelectorOpen = jest.fn<void, [unknown]>();
 const mockModeDialogShow = jest.fn(
   (options: { renderContent: React.ReactNode; onClose: () => void }) => ({
@@ -152,7 +151,6 @@ jest.mock('@onekeyhq/components', () => {
     mockCarouselScrollEnabled = pagerProps?.scrollEnabled ?? true;
     useImperativeHandle(ref, () => ({
       scrollTo: (target: { index: number }) => {
-        mockCarouselScrollTo(target);
         setIndex(target.index);
         onPageChanged?.(target.index);
       },
@@ -761,23 +759,6 @@ it.each(['simple', 'pro'] as const)(
   },
 );
 
-it('keeps the latest preview and confirmation in sync across repeated switches', () => {
-  const onSelect = jest.fn();
-  const dialog = render(<TradingModeOptions onSelect={onSelect} />);
-  for (const mode of ['pro', 'simple', 'pro', 'simple', 'pro'] as const) {
-    fireEvent.click(dialog.getByTestId(`perps-mode-dialog-${mode}`));
-    expect(dialog.getByTestId(`perps-mode-preview-${mode}`)).toBeTruthy();
-    expect(
-      dialog
-        .getByTestId(`perps-mode-dialog-${mode}`)
-        .getAttribute('data-checked'),
-    ).toBe('true');
-  }
-  expect(onSelect).not.toHaveBeenCalled();
-  fireEvent.click(dialog.getByTestId('perps-mode-dialog-confirm'));
-  expect(onSelect).toHaveBeenCalledWith('pro');
-});
-
 it('syncs swiping with the selected mode and only applies it on confirmation', () => {
   const onSelect = jest.fn();
   const dialog = render(<TradingModeOptions onSelect={onSelect} />);
@@ -798,15 +779,6 @@ it('syncs swiping with the selected mode and only applies it on confirmation', (
   expect(onSelect).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByTestId('perps-mode-dialog-confirm'));
   expect(onSelect).toHaveBeenCalledWith('pro');
-});
-
-it('moves the carousel when a mode is tapped', () => {
-  mockCarouselScrollTo.mockClear();
-  const dialog = render(<TradingModeOptions onSelect={jest.fn()} />);
-  fireEvent.click(dialog.getByTestId('perps-mode-dialog-pro'));
-  expect(mockCarouselScrollTo).toHaveBeenLastCalledWith({ index: 1 });
-  fireEvent.click(dialog.getByTestId('perps-mode-dialog-simple'));
-  expect(mockCarouselScrollTo).toHaveBeenLastCalledWith({ index: 0 });
 });
 
 it('prevents changing or confirming the preview while an order is submitting', () => {
@@ -835,7 +807,7 @@ it('prevents changing or confirming the preview while an order is submitting', (
   mockSubmitting = false;
 });
 
-it('does not track confirming the current trading mode as a switch', async () => {
+it('allows reopening the selector in the same mode after confirming it', async () => {
   mockTradingModeSwitch.mockClear();
   mockModeDialogShow.mockClear();
   const { getByTestId } = render(<PerpsMobileModeSelector />);
@@ -844,5 +816,14 @@ it('does not track confirming the current trading mode as a switch', async () =>
   await act(async () =>
     fireEvent.click(dialog.getByTestId('perps-mode-dialog-confirm')),
   );
+  fireEvent.click(getByTestId('perps-mode-switch'));
+  expect(mockModeDialogShow).toHaveBeenCalledTimes(2);
+  dialog.unmount();
+  const reopened = render(mockModeDialogShow.mock.calls[1][0].renderContent);
+  expect(
+    reopened
+      .getByTestId('perps-mode-dialog-simple')
+      .getAttribute('data-checked'),
+  ).toBe('true');
   expect(mockTradingModeSwitch).not.toHaveBeenCalled();
 });

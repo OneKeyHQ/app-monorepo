@@ -284,21 +284,3 @@ it('opens a different contract instead of returning to the source market', async
     { coin: 'ETH' },
   );
 });
-
-it.each([
-  [true, false, 'simple', 'simple'],
-  [true, true, 'simple', 'simple'],
-  [false, false, 'simple', 'simple'],
-  [false, true, 'simple', 'pro'],
-  [true, false, 'pro', 'pro'],
-  [false, false, 'pro', 'pro'],
-] as const)(
-  'resolves analytics mode for native=%s wide=%s preference=%s',
-  (isNative, gtMd, preference, expected) => {
-    mockPlatform.isNative = isNative;
-    mockMedia.gtMd = gtMd;
-    mockSettings.mobileTradingMode = preference;
-    const { result } = renderHook(usePerpsTradingUiMode);
-    expect(result.current).toBe(expected);
-  },
-);

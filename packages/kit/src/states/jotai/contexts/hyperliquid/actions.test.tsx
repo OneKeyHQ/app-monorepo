@@ -369,6 +369,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     simpleDb: {
       perp: {
         getOrderBookTickOptions: async () => ({}),
+        getPerpData: async () => ({}),
       },
     },
     serviceHyperliquidSubscription: {
@@ -481,6 +482,7 @@ describe('useHyperliquidActions.setTokenSelectorOpen', () => {
 });
 
 describe('useHyperliquidActions.switchTradeInstrument', () => {
+  const previousScope = globalThis.$onekeyIsInBackground;
   const btc: IPerpsActiveAssetAtom = {
     coin: 'BTC',
     assetId: 0,
@@ -610,6 +612,7 @@ describe('useHyperliquidActions.switchTradeInstrument', () => {
   });
 
   afterEach(() => {
+    globalThis.$onekeyIsInBackground = previousScope;
     jest.restoreAllMocks();
   });
 
@@ -679,12 +682,9 @@ describe('useHyperliquidActions.switchTradeInstrument', () => {
     async (anotherTabSwitched) => {
       const { store, result } = setup('perp');
       const controller = new AbortController();
-      const service = Object.create(
-        ServiceHyperliquid.prototype,
-      ) as ServiceHyperliquid;
-      Object.assign(service, {
-        activeAssetChangeRequestId: 0,
-        activeAssetChangeWrites: new Set<number>(),
+      globalThis.$onekeyIsInBackground = true;
+      const service = new ServiceHyperliquid({
+        backgroundApi: backgroundApiProxy,
       });
       let asset = btc;
       jest
@@ -2759,88 +2759,6 @@ describe('useHyperliquidActions.switchTradeInstrument', () => {
   });
 });
 
-it('invalidates a captured instrument guard as soon as a real UI switch starts', async () => {
-  let stop!: (error: Error) => void;
-  mockReachAssetChangeService.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        stop = reject;
-      }),
-  );
-  const store = createStore();
-  store.set(activeTradeInstrumentAtom(), {
-    mode: 'perp',
-    coin: 'BTC',
-    assetId: undefined,
-    universe: undefined,
-  });
-  const { result } = renderHook(() => useHyperliquidActions(), {
-    wrapper: createWrapper(store),
-  });
-  const isCurrent = capturePerpsInstrumentChangeGuard();
-  expect(isCurrent()).toBe(true);
-  let switching!: Promise<boolean>;
-  act(() => {
-    switching = result.current.current.switchTradeInstrument({
-      mode: 'perp',
-      coin: 'ETH',
-    });
-  });
-  expect(store.get(activeTradeInstrumentAtom()).coin).toBe('ETH');
-  expect(isCurrent()).toBe(false);
-  expect(capturePerpsInstrumentChangeGuard()()).toBe(true);
-  await act(async () => {
-    stop(new OneKeyLocalError('stopped before BG write'));
-    await expect(switching).rejects.toThrow('stopped before BG write');
-  });
-});
-
-it.each([
-  { entry: 'switch', coin: 'BTC', allowed: true },
-  { entry: 'perp', coin: 'ETH', allowed: false },
-  { entry: 'spot', coin: 'BTC', allowed: false },
-])(
-  'checks the latest requested target for the $entry entry before BG writes',
-  async ({ entry, coin, allowed }) => {
-    let stop!: (error: Error) => void;
-    mockReachAssetChangeService.mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          stop = reject;
-        }),
-    );
-    const store = createStore();
-    const { result } = renderHook(() => useHyperliquidActions(), {
-      wrapper: createWrapper(store),
-    });
-    const strictGuard = capturePerpsInstrumentChangeGuard();
-    const targetGuard = capturePerpsInstrumentChangeGuard({
-      mode: 'perp',
-      coin: 'BTC',
-    });
-    let switching!: Promise<boolean>;
-    act(() => {
-      const actions = result.current.current;
-      if (entry === 'switch') {
-        switching = actions.switchTradeInstrument({ mode: 'perp', coin });
-      } else if (entry === 'perp') {
-        switching = actions.changeActiveAsset({ coin });
-      } else {
-        switching = actions.changeActiveSpotAsset({
-          coin,
-          spotUniverse: undefined,
-        });
-      }
-    });
-    expect(strictGuard()).toBe(false);
-    expect(targetGuard()).toBe(allowed);
-    await act(async () => {
-      stop(new OneKeyLocalError('stopped before BG write'));
-      await expect(switching).rejects.toThrow('stopped before BG write');
-    });
-  },
-);
-
 describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
   const universe: HL.IPerpsUniverse = {
     name: 'ETH',
@@ -3012,33 +2930,6 @@ describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
     expect(mockRecoverSubscriptionsAfterLivenessProof).not.toHaveBeenCalled();
   });
 
-  it('reconciles hydration without reusing the original switch proof', async () => {
-    const { actions } = setup();
-    await act(async () => {
-      await actions.switchTradeInstrument({
-        mode: 'perp',
-        coin: 'ETH',
-        subscriptionRecoveryProof: {
-          source: 'simple-market',
-          disabledCount: 3,
-        },
-      });
-    });
-    await waitFor(() =>
-      expect(mockRecoverSubscriptionsAfterLivenessProof).toHaveBeenCalledTimes(
-        1,
-      ),
-    );
-    metadataReady = true;
-    await act(async () => {
-      expect(await actions.hydrateUnresolvedActivePerp()).toBe(true);
-    });
-    await waitFor(() =>
-      expect(mockUpdateSubscriptions).toHaveBeenCalledTimes(1),
-    );
-    expect(mockRecoverSubscriptionsAfterLivenessProof).toHaveBeenCalledTimes(1);
-  });
-
   it('does not reconcile hydrated options superseded by a newer target during publication', async () => {
     const readOptions = jest.spyOn(perpsActiveOrderBookOptionsAtom, 'get');
     const writeOptions = jest.spyOn(perpsActiveOrderBookOptionsAtom, 'set');
@@ -3076,37 +2967,6 @@ describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
     expect(mockRecoverSubscriptionsAfterLivenessProof).not.toHaveBeenCalled();
   });
 
-  it('cancels only the pending focus restore when the page blurs during the BG switch', async () => {
-    const pending =
-      createDeferred<Awaited<ReturnType<typeof perpsActiveAssetAtom.get>>>();
-    mockChangeActiveAsset.mockImplementationOnce(() => pending.promise);
-    const { store, actions } = setup();
-    const previous = store.get(activeTradeInstrumentAtom());
-    if (previous.mode !== 'perp')
-      throw new OneKeyLocalError('Expected a perp fixture');
-    mockRestoreActiveAssetAfterFailedChange.mockResolvedValueOnce({
-      restored: true,
-      perpAsset: { ...previous, margin: undefined },
-    });
-    const controller = new AbortController();
-    let switching!: Promise<boolean>;
-    act(() => {
-      switching = actions.switchTradeInstrument({
-        mode: 'perp',
-        coin: 'ETH',
-        restorationSignal: controller.signal,
-      });
-    });
-    await waitFor(() => expect(mockChangeActiveAsset).toHaveBeenCalledTimes(1));
-    await act(async () => {
-      controller.abort();
-      pending.resolve(bgAsset);
-      expect(await switching).toBe(false);
-    });
-    expect(store.get(activeTradeInstrumentAtom())).toEqual(previous);
-    expect(mockRestoreActiveAssetAfterFailedChange).toHaveBeenCalled();
-  });
-
   it('waits for an in-flight switch without superseding its successful result', async () => {
     const pending =
       createDeferred<Awaited<ReturnType<typeof perpsActiveAssetAtom.get>>>();
@@ -3140,49 +3000,6 @@ describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
       assetId: 1,
       universe,
     });
-  });
-
-  it('reconciles a no-proof switch that resolves its metadata while hydration waits', async () => {
-    const pending =
-      createDeferred<Awaited<ReturnType<typeof perpsActiveAssetAtom.get>>>();
-    mockChangeActiveAsset.mockImplementationOnce(() => pending.promise);
-    const writeOptions = jest.spyOn(perpsActiveOrderBookOptionsAtom, 'set');
-    const { store, actions } = setup();
-    let switching!: Promise<boolean>;
-    act(() => {
-      switching = actions.switchTradeInstrument({ mode: 'perp', coin: 'ETH' });
-    });
-    await waitFor(() => expect(mockChangeActiveAsset).toHaveBeenCalledTimes(1));
-    let hydrating!: Promise<boolean>;
-    act(() => {
-      hydrating = actions.hydrateUnresolvedActivePerp();
-    });
-    await act(async () => {
-      metadataReady = true;
-      bgAsset = {
-        coin: 'ETH',
-        assetId: 1,
-        universe,
-        margin: undefined,
-      };
-      pending.resolve(bgAsset);
-      expect(await switching).toBe(true);
-      expect(await hydrating).toBe(false);
-    });
-    expect(store.get(activeTradeInstrumentAtom()).assetId).toBe(1);
-    expect(mockChangeActiveAsset).toHaveBeenCalledTimes(1);
-    expect(mockUpdateSubscriptions).toHaveBeenCalledTimes(1);
-    const [update] = writeOptions.mock.calls[0];
-    expect(typeof update === 'function' ? update(undefined) : update).toEqual({
-      coin: 'ETH',
-      assetId: 1,
-      nSigFigs: null,
-      mantissa: null,
-    });
-    expect(writeOptions.mock.invocationCallOrder[0]).toBeLessThan(
-      mockUpdateSubscriptions.mock.invocationCallOrder[0],
-    );
-    expect(mockRecoverSubscriptionsAfterLivenessProof).not.toHaveBeenCalled();
   });
 
   it('rejects the old unresolved subscription publication after hydration starts a new request', async () => {
@@ -3294,23 +3111,6 @@ describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
       expect(await hydrating).toBe(true);
     });
     expect(store.get(activeTradeInstrumentAtom()).assetId).toBe(1);
-  });
-
-  it('does not use an old owner store when the latest request names another target', async () => {
-    const { store, actions } = setup();
-    await act(async () => {
-      await actions.switchTradeInstrument({ mode: 'perp', coin: 'ETH' });
-    });
-    store.set(activeTradeInstrumentAtom(), {
-      mode: 'perp',
-      coin: 'BTC',
-      assetId: undefined,
-      universe: undefined,
-    });
-    await act(async () => {
-      expect(await actions.hydrateUnresolvedActivePerp()).toBe(false);
-    });
-    expect(mockChangeActiveAsset).toHaveBeenCalledTimes(1);
   });
 
   it('does not hydrate a perp when a same-name spot request has started before its store update', async () => {

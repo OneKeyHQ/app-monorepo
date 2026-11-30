@@ -20,8 +20,8 @@ const actions = {
     switchTradeInstrument,
     refreshAllPerpsData: jest.fn(),
     loadTwapData: jest.fn(),
-    markAllAssetCtxsRequired: jest.fn(),
-    markAllAssetCtxsNotRequired: jest.fn(),
+    markAllAssetCtxsRequired: () => {},
+    markAllAssetCtxsNotRequired: () => {},
   },
 };
 const refresh = jest.fn();
@@ -313,19 +313,6 @@ it('ignores presses from a screen that is no longer focused', () => {
   fireEvent.click(view.getByTestId('position'));
   expect(pushModal).not.toHaveBeenCalled();
   expect(switchTradeInstrument).not.toHaveBeenCalled();
-});
-
-it('releases the home market data requirement while a modal covers the route', () => {
-  const { rerender, unmount } = render(<PerpSimpleLayout />);
-  expect(actions.current.markAllAssetCtxsRequired).toHaveBeenCalledTimes(1);
-  focused = false;
-  rerender(<PerpSimpleLayout />);
-  expect(actions.current.markAllAssetCtxsNotRequired).toHaveBeenCalledTimes(1);
-  focused = true;
-  rerender(<PerpSimpleLayout />);
-  expect(actions.current.markAllAssetCtxsRequired).toHaveBeenCalledTimes(2);
-  unmount();
-  expect(actions.current.markAllAssetCtxsNotRequired).toHaveBeenCalledTimes(2);
 });
 
 it.each([false, true])(

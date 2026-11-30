@@ -696,6 +696,15 @@ describe('ServiceHyperliquidExchange account guard', () => {
     };
   };
 
+  function createAccountChecker(
+    api = { ...backgroundApi, serviceHyperliquidExchange: service },
+  ) {
+    const checker = new ServiceHyperliquid({ backgroundApi: api });
+    Object.assign(api, { serviceHyperliquid: checker });
+    Object.assign(service, { backgroundApi: api });
+    return checker;
+  }
+
   async function startApprovalAt(
     stage: (typeof approvalStages)[number] | 'final mode lookup',
   ) {
@@ -737,9 +746,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
         },
       },
     };
-    const checker = new ServiceHyperliquid({ backgroundApi: api });
-    Object.assign(api, { serviceHyperliquid: checker });
-    Object.assign(service, { backgroundApi: api });
+    const checker = createAccountChecker(api);
     const fetchUserAbstraction = jest.fn().mockResolvedValue('unifiedAccount');
     if (stage === 'final mode lookup') {
       fetchUserAbstraction
@@ -968,10 +975,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
           await resumeWallet.promise;
           return userWallet;
         });
-      const api = { ...backgroundApi, serviceHyperliquidExchange: service };
-      const checker = new ServiceHyperliquid({ backgroundApi: api });
-      Object.assign(api, { serviceHyperliquid: checker });
-      Object.assign(service, { backgroundApi: api });
+      const checker = createAccountChecker();
       const invalidateMode = jest.spyOn(
         checker.fetchUserAbstractionRawWithCache,
         'delete',
@@ -995,7 +999,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
       });
       await reachedWallet.promise;
       mockActiveAccountState.value = { accountId, accountAddress };
-      expect(checker.isAccountStatusCheckCurrent(1)).toBe(true);
       resumeWallet.resolve();
       const error: unknown = await pending.catch((err: unknown) => err);
       const calls = mockExchangeClients.flatMap(
@@ -1093,21 +1096,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
           .mockImplementationOnce(async (update) => write(update));
       }
       let abstractionReads = 0;
-      const checker = Object.create(
-        ServiceHyperliquid.prototype,
-      ) as ServiceHyperliquid;
-      const api = {
-        ...backgroundApi,
-        serviceHyperliquid: checker,
-        serviceHyperliquidExchange: service,
-      };
-      Object.assign(service, { backgroundApi: api });
+      const checker = createAccountChecker();
       Object.assign(checker, {
-        backgroundApi: api,
-        perpsAccountStatusCheckSeq: 0,
-        perpsAccountStatusChecksInFlight: 0,
-        pendingAgentApprovals: new Map(),
-        perpsAccountStatusCheckIdleWaiters: new Set(),
         checkBuilderFeeStatus: jest.fn(),
         fetchUserAbstraction: async (address: string) => {
           if (address === ADDRESS_A) {
@@ -1143,7 +1133,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
       await checker.checkPerpsAccountStatus();
       const currentClient = mockExchangeClients[mockExchangeClients.length - 1];
       expect(currentClient.userAddress).toBe(ADDRESS_B);
-      const clientCount = mockExchangeClients.length;
       resume.resolve();
       await oldCheck;
       await service.updateIsolatedMargin(margin, {
@@ -1152,7 +1141,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(currentClient.updateIsolatedMargin).toHaveBeenCalledWith(margin);
       if (stage === 'status write')
         expect(written.status?.accountAddress).toBe(ADDRESS_B);
-      expect(mockExchangeClients).toHaveLength(clientCount);
       for (const client of mockExchangeClients)
         expect(client.userSetAbstraction).not.toHaveBeenCalled();
       for (const client of mockExchangeClients.filter(

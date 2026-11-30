@@ -6,6 +6,7 @@ import { act, render, renderHook } from '@testing-library/react';
 import { createStore } from 'jotai';
 
 import { Dialog, Toast } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IPerpsActiveTwapOrder } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions';
 import {
@@ -13,13 +14,17 @@ import {
   perpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import type { IPerpsBboWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
-import type { IBackgroundApi } from '@onekeyhq/kit-bg/src/apis/IBackgroundApi';
-import ServiceHyperliquidExchange from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidExchange';
+import type ServiceHyperliquidExchange from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidExchange';
 import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { hyperLiquidErrorResolver } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
+
+import {
+  createPerpsTestExchange,
+  perpsTestSdk,
+} from '../../../__fixtures__/perpsTestExchange';
 
 import { useOpenOrderActions } from './useOpenOrderActions';
 
@@ -46,13 +51,16 @@ const mockFetchBook = jest.fn<
 const mockCancel = jest.fn().mockResolvedValue(undefined);
 const mockCancelTwap = jest.fn().mockResolvedValue(undefined);
 const mockChase = jest.fn().mockResolvedValue(undefined);
-const mockModify = jest.fn();
+const mockModify = perpsTestSdk.modify;
 type IAmend = ServiceHyperliquidExchange['amendOrderPriceByOid'];
 const mockAmend = jest.fn<ReturnType<IAmend>, Parameters<IAmend>>();
-jest.mock('@nktkas/hyperliquid', () => ({
-  HttpTransport: jest.fn(),
-  ExchangeClient: jest.fn(() => ({ modify: mockModify })),
-}));
+jest.mock(
+  '@nktkas/hyperliquid',
+  () =>
+    jest.requireActual<
+      typeof import('../../../__fixtures__/perpsTestExchange')
+    >('../../../__fixtures__/perpsTestExchange').perpsTestSdkModule,
+);
 jest.mock('ethersV6', () => ({ ethers: {} }));
 const mockEnsure = jest.fn().mockResolvedValue(undefined);
 const mockMeta = jest
@@ -257,19 +265,9 @@ describe('Chase exchange deadline', () => {
     jest.useFakeTimers({ now: exchangeTime + 2000 });
     globalThis.$onekeyIsInBackground = true;
     mockSkipOrderConfirm = false;
-    const service = new ServiceHyperliquidExchange({
-      backgroundApi: {
-        serviceHyperliquid: { getSymbolMeta: mockMeta },
-        serviceHyperliquidWallet: { getOnekeyWallet: async () => ({}) },
-        simpleDb: {
-          perp: {
-            getPerpData: async () => ({}),
-            getTradingUniverse: async () => ({ universesByDex: [] }),
-            getSpotMeta: async () => ({ universes: [] }),
-          },
-        },
-      } as unknown as IBackgroundApi,
-    });
+    const service = createPerpsTestExchange(
+      backgroundApiProxy.serviceHyperliquid,
+    );
     await service.setup({ userAccountId: 'wallet', userAddress: '0xabc' });
     mockModify
       .mockReset()
