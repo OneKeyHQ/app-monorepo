@@ -238,6 +238,25 @@ async function openExpandTab(
   return tab;
 }
 
+async function getOrCreateInactiveExpandTabId() {
+  const url = chrome.runtime.getURL(EXT_HTML_FILES.uiExpandTab);
+  // Browser tabs can hide their URLs without the tabs permission, including
+  // our own extension pages. Match the extension's document contexts instead.
+  const contexts = await chrome.runtime.getContexts?.({
+    contextTypes: [chrome.runtime.ContextType.TAB],
+  });
+  const tabIds = contexts
+    ?.filter(
+      ({ documentUrl, frameId, tabId }) =>
+        frameId === 0 && tabId >= 0 && documentUrl?.split('#')[0] === url,
+    )
+    .map(({ tabId }) => tabId);
+  const reusableTabId = tabIds?.find((id) => id === expandTabId) ?? tabIds?.[0];
+  expandTabId =
+    reusableTabId ?? (await chrome.tabs.create({ url, active: false })).id;
+  return expandTabId;
+}
+
 const BROWSER_SESSION_ID_STORAGE_KEY = 'onekeyBrowserSessionId';
 let browserSessionIdRequest: Promise<string | undefined> | undefined;
 
@@ -429,6 +448,7 @@ export default {
   openExpandTabOrSidePanel,
   openStandaloneWindow,
   openExpandTab,
+  getOrCreateInactiveExpandTabId,
   openSidePanel,
   resetSidePanelPath,
   focusExistWindow,

@@ -165,7 +165,7 @@ async function uploadLogs(id: string) {
 
 // Jobs live only for this app session; after a restart the user sends the
 // logs again from the conversation.
-export function startSupportLogUpload({
+export function prepareSupportLogUpload({
   ownerUserId,
   conversationId,
   requestId,
@@ -176,12 +176,6 @@ export function startSupportLogUpload({
   requestId?: string;
   messageTitle: string;
 }) {
-  // A conversation shows one upload; starting another replaces it.
-  for (const [key, job] of jobs) {
-    if (conversationId && job.conversationId === conversationId) {
-      jobs.delete(key);
-    }
-  }
   const id = generateUUID();
   jobs.set(id, {
     id,
@@ -193,7 +187,29 @@ export function startSupportLogUpload({
     messageClientId: generateUUID(),
     run: 0,
   });
-  void uploadLogs(id);
+  return {
+    id,
+    start: () => {
+      // A conversation shows one upload; starting another replaces it.
+      for (const [key, job] of jobs) {
+        if (
+          key !== id &&
+          conversationId &&
+          job.conversationId === conversationId
+        ) {
+          jobs.delete(key);
+        }
+      }
+      void uploadLogs(id);
+    },
+  };
+}
+
+export function startSupportLogUpload(
+  params: Parameters<typeof prepareSupportLogUpload>[0],
+) {
+  const { id, start } = prepareSupportLogUpload(params);
+  start();
   return id;
 }
 

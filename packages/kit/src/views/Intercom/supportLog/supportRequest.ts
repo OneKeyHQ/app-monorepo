@@ -1,30 +1,39 @@
 import { rootNavigationRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  supportLogHandoffKey,
+  withSupportLogHandoffLock,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff';
+import type {
+  ISupportErrorContext,
+  ISupportLogHandoff,
+  ISupportLogHandoffRequest,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff';
 import { notifyIntercomOpenFailed } from '@onekeyhq/shared/src/modules3rdParty/intercom/openFailure';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/utils/extUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { waitAsync } from '@onekeyhq/shared/src/utils/promiseUtils';
 
-import { showIntercom } from '../client';
+import { showIntercom, tryShowIntercom } from '../client';
 import { getCurrentIntercomUserId } from '../client/identity';
 
 import { showSupportLogConsentDialog } from './showSupportLogConsentDialog';
-import { startSupportLogUpload } from './supportLogJobs';
+import {
+  prepareSupportLogUpload,
+  removeSupportLog,
+  startSupportLogUpload,
+} from './supportLogJobs';
 
 import type { IntlShape } from 'react-intl';
 
-export type ISupportErrorContext = {
-  title: string;
-  // The same text the error toast's Copy button copies.
-  diagnosticText: string;
-  occurredAt: number;
-};
+export type { ISupportErrorContext };
 
 type ISupportCompose = {
   logJobId?: string;
   errorContext?: ISupportErrorContext;
+  draft?: string;
 };
 
 // Route params carry only this id, so diagnostic text never reaches a URL.
@@ -56,35 +65,16 @@ const startUpload = (
     }),
   });
 
-type ISupportHandoff = {
-  conversationId?: string;
-  requestId?: string;
-  errorContext?: ISupportErrorContext;
-  expiresAt: number;
-};
-
-const HANDOFF_KEY = 'onekeySupportLogHandoff';
-const HANDOFF_TTL_MS = 2 * 60_000;
-
 // The extension popup and approval window close as soon as they lose focus,
 // which would end an upload running in them; the expanded tab stays open.
 const shouldHandOffUpload = () =>
   platformEnv.isExtensionUiPopup || platformEnv.isExtensionUiStandaloneWindow;
 
-async function handOffToExpandTab(handoff: Omit<ISupportHandoff, 'expiresAt'>) {
-  // Session storage stays inside trusted extension pages and clears with
-  // the browser session.
+async function handOffToExpandTab(handoff: ISupportLogHandoffRequest) {
   try {
-    await globalThis.chrome.storage.session.set({
-      [HANDOFF_KEY]: { ...handoff, expiresAt: Date.now() + HANDOFF_TTL_MS },
-    });
-    await backgroundApiProxy.serviceApp.openExtensionExpandTab({});
+    await backgroundApiProxy.serviceApp.handOffExtensionSupportLogs(handoff);
     closeExtensionPopupAfterExpandTabOpen();
   } catch (error) {
-    // A stored request with no expanded tab would upload on a later open.
-    await globalThis.chrome?.storage?.session
-      ?.remove(HANDOFF_KEY)
-      .catch(() => undefined);
     notifyIntercomOpenFailed(error);
   }
 }
@@ -109,7 +99,7 @@ export async function prepareNewSupportConversation({
   });
   if (!choice) return undefined;
   if (choice === 'upload' && shouldHandOffUpload()) {
-    await handOffToExpandTab({ errorContext, requestId });
+    await handOffToExpandTab({ ownerUserId, errorContext, requestId });
     return undefined;
   }
   return createSupportCompose({
@@ -129,12 +119,14 @@ export async function attachSupportLogs({
   conversationId,
   requestId,
   errorContext,
+  draft,
 }: {
   intl: IntlShape;
   ownerUserId: string | null;
   conversationId?: string;
   requestId?: string;
   errorContext?: ISupportErrorContext;
+  draft?: string;
 }) {
   const choice = await showSupportLogConsentDialog({
     variant: 'conversation',
@@ -143,7 +135,13 @@ export async function attachSupportLogs({
   if (choice !== 'upload') return undefined;
   // The popup closes on blur, including before the first message exists.
   if (shouldHandOffUpload()) {
-    await handOffToExpandTab({ conversationId, requestId, errorContext });
+    await handOffToExpandTab({
+      ownerUserId,
+      conversationId,
+      requestId,
+      errorContext,
+      draft,
+    });
     return undefined;
   }
   return startUpload(intl, ownerUserId, { conversationId, requestId });
@@ -172,65 +170,97 @@ export async function contactSupportForError({
   }
 }
 
-async function takeSupportHandoff() {
-  const storage = globalThis.chrome?.storage?.session;
-  if (!storage) return undefined;
-  const take = async () => {
-    const value = (await storage.get(HANDOFF_KEY))[HANDOFF_KEY] as
-      | ISupportHandoff
+async function resumeSupportHandoff(
+  intl: IntlShape,
+  key: string,
+  signal: AbortSignal,
+) {
+  const storage = globalThis.chrome.storage.session;
+  await withSupportLogHandoffLock(key, async () => {
+    const handoff = (await storage.get(key))[key] as
+      | ISupportLogHandoff
       | undefined;
-    if (!value) return undefined;
-    await storage.remove(HANDOFF_KEY);
-    return value.expiresAt > Date.now() ? value : undefined;
-  };
-  // Every open expanded tab sees the change; only one may take it.
-  const locks = globalThis.navigator?.locks;
-  return locks ? locks.request(HANDOFF_KEY, take) : take();
-}
-
-async function resumeSupportHandoff(intl: IntlShape) {
-  try {
-    // A tab opened just now may not have mounted its navigator yet.
-    for (let i = 0; i < 50 && !rootNavigationRef.current?.isReady(); i += 1) {
+    if (!handoff) return;
+    // The target tab may still be mounting or unlocking its navigator.
+    for (
+      let attempt = 0;
+      attempt < 50 && !signal.aborted && !rootNavigationRef.current?.isReady();
+      attempt += 1
+    ) {
       await waitAsync(200);
     }
-    const handoff = await takeSupportHandoff();
-    if (!handoff) return;
+    if (signal.aborted || !rootNavigationRef.current?.isReady()) return;
     const ownerUserId = await getCurrentIntercomUserId();
-    const logJobId = startUpload(intl, ownerUserId, {
-      conversationId: handoff.conversationId,
-      requestId: handoff.requestId,
-    });
-    if (handoff.conversationId) {
-      await showIntercom({ conversationId: handoff.conversationId });
+    if (signal.aborted) return;
+    if (
+      handoff.expiresAt <= Date.now() ||
+      handoff.ownerUserId !== ownerUserId
+    ) {
+      await storage.remove(key);
       return;
     }
-    await showIntercom({
-      requestId: handoff.requestId,
-      composeId: createSupportCompose({
-        logJobId,
-        errorContext: handoff.errorContext,
+    const { conversationId, requestId, errorContext, draft } = handoff;
+    const upload = prepareSupportLogUpload({
+      ownerUserId,
+      conversationId,
+      requestId,
+      messageTitle: intl.formatMessage({
+        id: ETranslations.support_log_attached__msg,
       }),
     });
-  } catch (error) {
-    notifyIntercomOpenFailed(error);
-  }
+    const composeId = createSupportCompose({
+      logJobId: upload.id,
+      errorContext,
+      draft,
+    });
+    let accepted = false;
+    try {
+      const presented = await tryShowIntercom(
+        { conversationId, requestId, composeId },
+        ownerUserId,
+      );
+      if (!presented || signal.aborted) return;
+      await storage.remove(key);
+      accepted = true;
+      upload.start();
+    } finally {
+      if (!accepted) {
+        deleteSupportCompose(composeId);
+        removeSupportLog(upload.id);
+      }
+    }
+  });
 }
 
-// Runs in the unlocked expanded tab: takes a request handed off by the
-// popup, either on load (a new tab) or when it arrives (a tab already open).
+// A tab can receive its own handoff on mount or while it is already open.
 export function listenForSupportHandoff(intl: IntlShape) {
   const onChanged = globalThis.chrome?.storage?.onChanged;
   if (!platformEnv.isExtensionUiExpandTab || !onChanged) return undefined;
-  void resumeSupportHandoff(intl);
-  const listener = (
-    changes: Record<string, chrome.storage.StorageChange>,
-    areaName: string,
-  ) => {
-    if (areaName === 'session' && changes[HANDOFF_KEY]?.newValue) {
-      void resumeSupportHandoff(intl);
-    }
+  const controller = new AbortController();
+  const { signal } = controller;
+  let listener:
+    | ((
+        changes: Record<string, chrome.storage.StorageChange>,
+        areaName: string,
+      ) => void)
+    | undefined;
+  void (async () => {
+    const tab = await globalThis.chrome.tabs.getCurrent();
+    if (signal.aborted || tab?.id === undefined) return;
+    const key = supportLogHandoffKey(tab.id);
+    const resume = () => {
+      void resumeSupportHandoff(intl, key, signal).catch(
+        notifyIntercomOpenFailed,
+      );
+    };
+    listener = (changes, areaName) => {
+      if (areaName === 'session' && changes[key]?.newValue) resume();
+    };
+    onChanged.addListener(listener);
+    resume();
+  })().catch(notifyIntercomOpenFailed);
+  return () => {
+    controller.abort();
+    if (listener) onChanged.removeListener(listener);
   };
-  onChanged.addListener(listener);
-  return () => onChanged.removeListener(listener);
 }

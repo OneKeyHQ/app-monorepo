@@ -551,9 +551,18 @@ export async function syncIntercomLockState() {
   } else ensureUnreadPolling();
 }
 export async function showIntercom(params?: IShowIntercomParams) {
+  await tryShowIntercom(params);
+}
+
+export async function tryShowIntercom(
+  params?: IShowIntercomParams,
+  expectedUserId?: string | null,
+) {
+  let presented = false;
   try {
     await initIntercom();
     const userId = await getCurrentIntercomUserId();
+    if (expectedUserId !== undefined && userId !== expectedUserId) return false;
     await openGuard.run(userId, params, async (canPresent) => {
       if (
         isLocked() ||
@@ -573,9 +582,11 @@ export async function showIntercom(params?: IShowIntercomParams) {
         )
       )
         throw new OneKeyLocalError('Support navigation is not ready');
+      presented = true;
       return true;
     });
   } catch (error) {
     notifyIntercomOpenFailed(error);
   }
+  return presented;
 }
