@@ -23,7 +23,6 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
-import { getAppResetSummaryRecorder } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
@@ -43,6 +42,7 @@ import type {
   IIndexedBucketsMap,
   IIndexedDBSchemaMap,
   ILocalDBAgent,
+  ILocalDBResetOptions,
 } from '../types';
 
 export abstract class LocalDbIndexedBase extends LocalDbBase {
@@ -438,43 +438,39 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
   // ---------------------------------------------- public methods
 
-  async deleteIndexedDb(onBlocked?: (bucket: string) => void) {
-    const recordSummary = getAppResetSummaryRecorder();
+  async deleteIndexedDb(options?: ILocalDBResetOptions) {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
         const bucketNames = Object.values(EIndexedDBBucketNames);
         const storageBuckets = (globalThis.navigator as INavigator | undefined)
           ?.storageBuckets;
-        const operationId = generateUUID();
         const pending = new Map<string, number>();
-        const log = (name: string, event: string, deadlineMs?: number) => {
-          const stage = `walletDatabase:${name}`;
-          const start = pending.get(name);
-          recordSummary(
-            stage,
-            event,
-            start === undefined ? undefined : Date.now() - start,
-          );
-          defaultLogger.setting.page.appResetStage({
-            operationId,
-            stage,
-            event,
-            ...(deadlineMs === undefined ? {} : { deadlineMs }),
-          });
-        };
         // Observe delayed databases without changing their cleanup outcome.
-        const reportAfterMs = 5000;
-        const timer = setTimeout(() => {
-          for (const name of pending.keys()) log(name, 'timeout', reportAfterMs);
-        }, reportAfterMs);
+        const timer = options
+          ? setTimeout(() => {
+              for (const [name, start] of pending) {
+                options.onBucketStage(name, 'timeout', {
+                  elapsedMs: Date.now() - start,
+                  deadlineMs: options.reportAfterMs,
+                });
+              }
+            }, options.reportAfterMs)
+          : undefined;
         const results = await Promise.allSettled(
           bucketNames.map(async (bucketName) => {
             const name = storageBuckets
               ? bucketName
               : indexedDBUtils.buildDbName(bucketName);
-            pending.set(name, Date.now());
-            log(name, 'start');
+            const start = Date.now();
+            pending.set(name, start);
+            const log = (
+              event: Parameters<ILocalDBResetOptions['onBucketStage']>[1],
+            ) =>
+              options?.onBucketStage(name, event, {
+                elapsedMs: Date.now() - start,
+              });
+            log('start');
             try {
               if (storageBuckets) {
                 // Whole-bucket deletion closes the browser's bucket
@@ -484,12 +480,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
                 await IndexedDBPromised.clearDatabaseForReset(
                   globalThis.indexedDB,
                   name,
-                  () => onBlocked?.(bucketName),
+                  () => log('blocked'),
                 );
               }
-              log(name, 'cleared');
+              log('cleared');
             } catch (error) {
-              log(name, 'failed');
+              log('failed');
               throw error;
             } finally {
               pending.delete(name);

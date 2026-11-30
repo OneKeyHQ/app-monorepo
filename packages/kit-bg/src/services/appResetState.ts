@@ -68,6 +68,7 @@ const SUMMARY_EVENTS = new Set([
 type IResetSummaryEntry = {
   stage: string;
   result: string;
+  blocked?: true;
   elapsedMs?: number;
 };
 
@@ -89,6 +90,14 @@ export function beginAppResetSummary() {
   return getAppResetSummaryRecorder();
 }
 
+function isPrioritySummaryStage(stage: string) {
+  return (
+    SUMMARY_STAGES.has(stage) ||
+    stage.startsWith('walletDatabase:') ||
+    stage.startsWith('legacyV5WalletDatabase:')
+  );
+}
+
 export function getAppResetSummaryRecorder() {
   const summary = resetSummary;
   return (stage: string, event: string, elapsedMs?: number) => {
@@ -105,37 +114,42 @@ export function getAppResetSummaryRecorder() {
       return;
     }
     const { entries } = summary;
-    let result = event;
-    if (event === 'start') {
-      result = 'started-result-unknown';
-    } else if (event === 'clear_failed' || event === 'cancel_failed') {
-      result = 'failed';
+    const previous = entries.get(stage);
+    if (event === 'blocked' && previous?.result === 'timeout') {
+      previous.blocked = true;
+      return;
     }
+    let result = event;
+    if (event === 'start') result = 'started-result-unknown';
+    if (event === 'clear_failed' || event === 'cancel_failed')
+      result = 'failed';
     if (!entries.has(stage) && entries.size >= SUMMARY_MAX_ENTRIES) {
       summary.truncated = true;
       if (
-        !SUMMARY_STAGES.has(stage) &&
+        !isPrioritySummaryStage(stage) &&
         result !== 'failed' &&
-        result !== 'timeout'
+        result !== 'timeout' &&
+        result !== 'blocked'
       ) {
         return;
       }
       const replaceable = [...entries.values()].find(
         (entry) =>
-          !SUMMARY_STAGES.has(entry.stage) &&
+          !isPrioritySummaryStage(entry.stage) &&
           entry.result !== 'failed' &&
-          entry.result !== 'timeout',
+          entry.result !== 'timeout' &&
+          !entry.blocked,
       );
       if (!replaceable) return;
       entries.delete(replaceable.stage);
     }
-    const previous = entries.get(stage);
     // A timeout is followed by "failed" in the regular stage logger.
     if (previous?.result === 'timeout' && event === 'failed') return;
     const entry: IResetSummaryEntry = {
       stage,
       result,
     };
+    if (event === 'blocked' || previous?.blocked) entry.blocked = true;
     if (typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)) {
       entry.elapsedMs = Math.min(1_000_000, Math.max(0, Math.round(elapsedMs)));
     }
@@ -192,7 +206,10 @@ export async function getAppResetSummaryLog(): Promise<string> {
   const summary = await withSummaryDeadline(async (isActive) => {
     const db = await openResetControl();
     try {
-      return isActive() ? await db.get(STORE, SUMMARY_KEY) : undefined;
+      const receipt: unknown = isActive()
+        ? await db.get(STORE, SUMMARY_KEY)
+        : undefined;
+      return receipt;
     } finally {
       db.close();
     }

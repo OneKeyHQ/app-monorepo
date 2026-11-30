@@ -117,8 +117,13 @@ type IResetStageLogger = (
   details?: { elapsedMs?: number; deadlineMs?: number; detail?: string },
 ) => void;
 
+type IResetStageOptions = {
+  timeoutMs?: number;
+  deadline?: number;
+  rejoinPending?: boolean;
+};
+
 const resetStageErrorDetails = new WeakMap<Error, string>();
-const RESET_SWEEP_DEADLINE_REACHED = Symbol('reset sweep deadline reached');
 
 function createResetStageError(
   message: string,
@@ -247,8 +252,8 @@ class ServiceApp extends ServiceBase {
     const runCleanup = (
       stage: string,
       task: () => unknown,
-      deadlineMs?: number,
-    ) => this.runResetCleanup(log, failedStages, stage, task, deadlineMs);
+      options?: IResetStageOptions,
+    ) => this.runResetCleanup(log, failedStages, stage, task, options);
     if (!this.completedResetCleanups.has('logPersistence')) {
       await this.runOptionalResetCleanup(log, 'logPersistence', async () => {
         await this.backgroundApi.serviceLogger.stopPersistenceForReset(
@@ -323,30 +328,33 @@ class ServiceApp extends ServiceBase {
       this.resetNativeLocalSecretEnvelopeKeys(),
     );
 
+    const walletLogger = this.walletDatabaseResetLogger;
+    const logWalletStage: IResetStageLogger = (...args) =>
+      (walletLogger?.log ?? log)(...args);
     const walletCleanups = [
-      this.runWalletDatabaseCleanup(
-        log,
-        'legacyWalletDatabase',
-        async (canContinue) => {
-          if (
-            (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) &&
-            canContinue()
-          ) {
-            await v4dbHubs.v4localDb.reset();
-          }
-        },
-      ),
+      runCleanup('legacyWalletDatabase', async () => {
+        // The browser clear handles missing databases and surfaces open errors.
+        const shouldClear = platformEnv.isNative
+          ? await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()
+          : Boolean(globalThis.indexedDB);
+        if (shouldClear) {
+          await v4dbHubs.v4localDb.reset();
+        }
+      }),
     ];
     // The wallet records may still be needed to locate Keyless credentials.
     if (!failedStages.has('keylessStorage')) {
       walletCleanups.push(
-        this.runWalletDatabaseCleanup(
-          log,
-          'walletDatabase',
-          () =>
-            localDb.reset((bucket) =>
-              log('walletDatabase', 'blocked', { detail: bucket }),
-            ),
+        runCleanup('walletDatabase', () =>
+          localDb.reset({
+            reportAfterMs: RESET_LOCAL_STAGE_DEADLINE_MS,
+            onBucketStage: (name, event, details) => {
+              logWalletStage(`walletDatabase:${name}`, event, details);
+              if (event === 'blocked') {
+                logWalletStage('walletDatabase', event, { detail: name });
+              }
+            },
+          }),
         ),
       );
       if (!platformEnv.isNative && globalThis.indexedDB) {
@@ -362,16 +370,10 @@ class ServiceApp extends ServiceBase {
         walletCleanups.push(
           ...names.map((name) => {
             const stage = `legacyV5WalletDatabase:${name}`;
-            return this.runWalletDatabaseCleanup(
-              log,
-              stage,
-              (canContinue) =>
-                IndexedDBPromised.clearDatabaseForReset(
-                  indexedDB,
-                  name,
-                  () => log(stage, 'blocked'),
-                  canContinue,
-                ),
+            return runCleanup(stage, () =>
+              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
+                logWalletStage(stage, 'blocked'),
+              ),
             );
           }),
         );
@@ -394,31 +396,30 @@ class ServiceApp extends ServiceBase {
               log,
               'listStorageBuckets',
               () => buckets.keys(),
-              RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
+              { deadline },
             );
           } catch (error) {
             failedStages.set('listStorageBuckets', error);
           }
           await Promise.all(
-            names.map((name) => {
+            names
               // The wallet reset already attempted these named buckets.
-              if (V5_WALLET_BUCKETS.has(name)) return undefined;
-              const deadlineMs = Math.max(0, deadline - Date.now());
-              if (OPTIONAL_RESET_BUCKETS.has(name)) {
-                return this.runOptionalResetCleanup(
-                  log,
-                  `optionalBucket:${name}`,
+              .filter((name) => !V5_WALLET_BUCKETS.has(name))
+              .map((name) => {
+                if (OPTIONAL_RESET_BUCKETS.has(name)) {
+                  return this.runOptionalResetCleanup(
+                    log,
+                    `optionalBucket:${name}`,
+                    () => buckets.delete(name),
+                    { rejoinPending: false, deadline },
+                  );
+                }
+                return runCleanup(
+                  `storageBucket:${name}`,
                   () => buckets.delete(name),
-                  false,
-                  deadlineMs,
+                  { deadline },
                 );
-              }
-              return runCleanup(
-                `storageBucket:${name}`,
-                () => buckets.delete(name),
-                deadlineMs,
-              );
-            }),
+              }),
           );
         }
       }
@@ -488,8 +489,7 @@ class ServiceApp extends ServiceBase {
           const listed = await indexedDB.databases();
           if (canContinue()) databases = listed;
         },
-        false,
-        Math.max(0, deadline - Date.now()),
+        { rejoinPending: false, deadline },
       );
     } else if (indexedDB) {
       databases = [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({
@@ -512,21 +512,31 @@ class ServiceApp extends ServiceBase {
         } else if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
           stage = 'workboxExpirationIndexedDB';
         }
+        const optionalStage = `optionalIndexedDB:${name}`;
         await this.runOptionalResetCleanup(
           log,
-          `optionalIndexedDB:${name}`,
-          async (canContinue) => {
+          optionalStage,
+          async (canContinue, assertTimeRemaining) => {
             if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
               // Give the matching cached assets a chance to be removed first.
               await cacheCleanup;
             }
             if (!canContinue()) return;
-            if (Date.now() >= deadline) throw RESET_SWEEP_DEADLINE_REACHED;
+            assertTimeRemaining();
             await IndexedDBPromised.clearDatabaseForReset(
               indexedDB,
               name,
-              () => log(`optionalIndexedDB:${name}`, 'blocked'),
-              canContinue,
+              () => {
+                if (canContinue()) {
+                  log(stage, 'blocked', { detail: name });
+                  log(optionalStage, 'blocked');
+                }
+              },
+              () => {
+                if (!canContinue()) return false;
+                assertTimeRemaining();
+                return true;
+              },
               name === BROWSER_LOG_DATABASE
                 ? (transaction) => {
                     // Keep the retained logger schema ready for fresh writes.
@@ -540,8 +550,7 @@ class ServiceApp extends ServiceBase {
               log(stage, 'cleared', { detail: name });
             }
           },
-          false,
-          Math.max(0, deadline - Date.now()),
+          { rejoinPending: false, deadline },
         );
       }),
     ]);
@@ -563,7 +572,8 @@ class ServiceApp extends ServiceBase {
             try {
               // Do not await or retry. An issued request may remain queued.
               const request = indexedDB.deleteDatabase(name);
-              request.onblocked = () => log(`deleteIndexedDB:${name}`, 'blocked');
+              request.onblocked = () =>
+                log(`deleteIndexedDB:${name}`, 'blocked');
               request.onsuccess = () => finish(name, 'cleared');
               request.onerror = (event) => {
                 event.preventDefault();
@@ -576,14 +586,17 @@ class ServiceApp extends ServiceBase {
           }
         }
         if (pending.size) {
-          timer = setTimeout(() => {
-            for (const name of pending) {
-              log(`deleteIndexedDB:${name}`, 'timeout', {
-                deadlineMs: RESET_DATABASE_DELETE_WINDOW_MS,
-              });
-            }
-            pending.clear();
-          }, Math.max(0, dispatchDeadline - Date.now()));
+          timer = setTimeout(
+            () => {
+              for (const name of pending) {
+                log(`deleteIndexedDB:${name}`, 'timeout', {
+                  deadlineMs: RESET_DATABASE_DELETE_WINDOW_MS,
+                });
+              }
+              pending.clear();
+            },
+            Math.max(0, dispatchDeadline - Date.now()),
+          );
         }
       };
     }
@@ -655,43 +668,28 @@ class ServiceApp extends ServiceBase {
 
   private resetMarker?: IAppResetMarker;
 
+  private walletDatabaseResetLogger?: { log: IResetStageLogger };
+
   private readonly runningResetStages = new Map<string, Promise<unknown>>();
 
   private readonly completedResetCleanups = new Set<string>();
 
-  private async runWalletDatabaseCleanup(
-    log: IResetStageLogger,
-    stage: string,
-    task: (canContinue: () => boolean) => unknown,
-  ) {
-    if (this.completedResetCleanups.has(stage)) return;
-    await this.runOptionalResetCleanup(
-      log,
-      stage,
-      async (canContinue) => {
-        await task(canContinue);
-        if (canContinue()) this.completedResetCleanups.add(stage);
-      },
-      true,
-      RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
-    );
-  }
-
   private async runOptionalResetCleanup(
     log: IResetStageLogger,
     stage: string,
-    task: (canContinue: () => boolean) => unknown,
-    rejoinPending = true,
-    deadlineMs = RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
+    task: (
+      canContinue: () => boolean,
+      assertTimeRemaining: () => void,
+    ) => unknown,
+    options?: IResetStageOptions,
   ) {
     let active = true;
     try {
       await this.runResetStage(
         log,
         stage,
-        () => task(() => active),
-        deadlineMs,
-        rejoinPending,
+        (assertTimeRemaining) => task(() => active, assertTimeRemaining),
+        { timeoutMs: RESET_OPTIONAL_CLEANUP_DEADLINE_MS, ...options },
       );
     } catch {
       // runResetStage records the failure, but this is not required erasure.
@@ -705,7 +703,7 @@ class ServiceApp extends ServiceBase {
     failedStages: Map<string, unknown>,
     stage: string,
     task: () => unknown,
-    deadlineMs?: number,
+    options?: IResetStageOptions,
   ) {
     if (this.completedResetCleanups.has(stage)) return;
     try {
@@ -716,7 +714,7 @@ class ServiceApp extends ServiceBase {
           await task();
           this.completedResetCleanups.add(stage);
         },
-        deadlineMs,
+        options,
       );
     } catch (error) {
       failedStages.set(stage, error);
@@ -749,30 +747,44 @@ class ServiceApp extends ServiceBase {
   private async runResetStage<T>(
     log: IResetStageLogger,
     stage: string,
-    task: () => T | Promise<T>,
-    deadlineMs = RESET_LOCAL_STAGE_DEADLINE_MS,
-    rejoinPending = true,
+    task: (assertTimeRemaining: () => void) => T | Promise<T>,
+    {
+      timeoutMs = RESET_LOCAL_STAGE_DEADLINE_MS,
+      deadline,
+      rejoinPending = true,
+    }: IResetStageOptions = {},
   ): Promise<T> {
     const start = Date.now();
+    const end = deadline ?? start + timeoutMs;
+    const deadlineMs = Math.max(0, end - start);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
-    log(stage, 'start', { deadlineMs });
-    const makeTimeoutError = () => {
-      timedOut = true;
-      log(stage, 'timeout', { elapsedMs: Date.now() - start, deadlineMs });
-      return createResetStageError(
-        `App reset timed out at ${stage}. Retry Reset App.`,
-        'timed out',
-      );
+    let timeoutError: OneKeyLocalError | undefined;
+    const getTimeoutError = () => {
+      if (!timeoutError) {
+        log(stage, 'timeout', { elapsedMs: Date.now() - start, deadlineMs });
+        timeoutError = createResetStageError(
+          `App reset timed out at ${stage}. Retry Reset App.`,
+          'timed out',
+        );
+      }
+      return timeoutError;
     };
+    const assertTimeRemaining = () => {
+      if (Date.now() >= end) throw getTimeoutError();
+    };
+    log(stage, 'start', { deadlineMs });
     try {
-      if (deadlineMs <= 0) throw makeTimeoutError();
+      assertTimeRemaining();
       // Rejoin a native or database operation after its deadline.
       // Starting another delete could leave it queued behind a successful retry.
       const pending =
         (rejoinPending
           ? (this.runningResetStages.get(stage) as Promise<T> | undefined)
-          : undefined) ?? Promise.resolve().then(task);
+          : undefined) ??
+        Promise.resolve().then(() => {
+          assertTimeRemaining();
+          return task(assertTimeRemaining);
+        });
       this.runningResetStages.set(stage, pending);
       const clearPending = () => {
         if (this.runningResetStages.get(stage) === pending) {
@@ -783,20 +795,27 @@ class ServiceApp extends ServiceBase {
       const result = await Promise.race([
         pending,
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(makeTimeoutError()), deadlineMs);
+          timer = setTimeout(
+            () => reject(getTimeoutError()),
+            Math.max(0, end - Date.now()),
+          );
         }),
       ]);
       log(stage, 'completed', { elapsedMs: Date.now() - start });
       return result;
     } catch (error) {
-      if (error === RESET_SWEEP_DEADLINE_REACHED) throw makeTimeoutError();
       const detail = this.formatResetErrorDetail(error);
       log(stage, 'failed', {
         elapsedMs: Date.now() - start,
         deadlineMs,
         ...(detail ? { detail } : undefined),
       });
-      if (error instanceof RecoveryCacheErasureError || timedOut) throw error;
+      if (
+        error instanceof RecoveryCacheErasureError ||
+        (timeoutError && error === timeoutError)
+      ) {
+        throw error;
+      }
       throw createResetStageError(
         detail
           ? `App reset could not complete ${stage}: ${detail}. Retry Reset App.`
@@ -906,6 +925,7 @@ class ServiceApp extends ServiceBase {
       if (this.resetMarker?.operationId !== currentMarker.operationId) {
         this.completedResetCleanups.clear();
         this.deleteClearedBrowserDatabases = undefined;
+        this.walletDatabaseResetLogger = undefined;
       }
       this.resetMarker = currentMarker;
       this.backgroundApi.serviceLogger?.beginResetAttempt?.();
@@ -951,6 +971,9 @@ class ServiceApp extends ServiceBase {
 
   private async resetAppInternal(marker: IAppResetMarker, tryRemote: boolean) {
     const log = this.buildResetLogger(marker);
+    // Pending wallet erasure can outlive an attempt and be joined by its retry.
+    this.walletDatabaseResetLogger ??= { log };
+    this.walletDatabaseResetLogger.log = log;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
       await this.restartAfterAppReset(log);
       return;
@@ -980,7 +1003,7 @@ class ServiceApp extends ServiceBase {
           'liveActivityCleanup',
           () =>
             this.backgroundApi.serviceLiveActivity.stopForPrivacyTransition(),
-          LIVE_ACTIVITY_RESET_TIMEOUT_MS,
+          { timeoutMs: LIVE_ACTIVITY_RESET_TIMEOUT_MS },
         );
       } catch {
         // Continue erasing wallet data even if the system card could not close.
@@ -1016,7 +1039,7 @@ class ServiceApp extends ServiceBase {
           this.backgroundApi.serviceCloudBackupV2.prepareLocalRecoveryForReset({
             preserve: marker.preserveBackupRecovery,
           }),
-        RESET_RECOVERY_STAGE_DEADLINE_MS,
+        { timeoutMs: RESET_RECOVERY_STAGE_DEADLINE_MS },
       );
     } catch (error) {
       if (!(error instanceof RecoveryCacheErasureError)) {

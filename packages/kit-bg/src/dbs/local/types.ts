@@ -578,6 +578,16 @@ export type IIndexedBucketsMap = Record<
   EIndexedDBBucketNames,
   IndexedDBPromised<IIndexedDBSchemaMap>
 >;
+
+export type ILocalDBResetOptions = {
+  reportAfterMs: number;
+  onBucketStage: (
+    name: string,
+    event: 'start' | 'blocked' | 'cleared' | 'failed' | 'timeout',
+    details: { elapsedMs: number; deadlineMs?: number },
+  ) => void;
+};
+
 export const INDEXED_BUCKET_NAME_BACKUP_PREFIX = 'backup-';
 export enum EIndexedDBBucketNames {
   // default = 'default',
