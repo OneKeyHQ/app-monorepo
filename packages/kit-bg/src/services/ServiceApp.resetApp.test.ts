@@ -1967,10 +1967,11 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(markResetFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('still fails reset when the old unbucketed wallet database cannot be erased', async () => {
+  it('logs wallet and legacy DB outcomes without stopping the reset', async () => {
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    const log = jest.fn();
     const originalClear = IndexedDBPromised.clearDatabaseForReset;
     const clear = jest
       .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
@@ -1989,16 +1990,61 @@ describe('ServiceApp privacy database reset ordering', () => {
     });
 
     await expect(
-      (service as unknown as { resetData: () => Promise<void> }).resetData(),
-    ).rejects.toThrow('legacyV5WalletDatabase:OneKeyV5');
+      (service as unknown as {
+        resetData: (logger: typeof log) => Promise<void>;
+      }).resetData(log),
+    ).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith(
+      'walletDatabase',
+      'completed',
+      expect.any(Object),
+    );
+    expect(log).toHaveBeenCalledWith(
+      'legacyV5WalletDatabase:OneKeyV5',
+      'failed',
+      expect.objectContaining({ detail: 'Wallet database busy' }),
+    );
     expect(clear).toHaveBeenCalledWith(
       globalThis.indexedDB,
       'OneKeyV5',
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
-  it('reports required reset failures without including an optional snapshot failure', async () => {
+  it('continues reset after the active wallet database times out', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    jest
+      .mocked(localDb.reset)
+      .mockImplementationOnce(() => new Promise<void>(() => {}));
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+      },
+    });
+    try {
+      const log = jest.fn();
+      const reset = (service as unknown as {
+        resetData: (logger: typeof log) => Promise<void>;
+      }).resetData(log);
+      await jest.advanceTimersByTimeAsync(5000);
+      await expect(reset).resolves.toBeUndefined();
+      expect(log).toHaveBeenCalledWith(
+        'walletDatabase',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 5000 }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reports required reset failures without including optional database failures', async () => {
     jest
       .spyOn(appStorage, 'clear')
       .mockRejectedValueOnce(new Error('Storage locked.'));
@@ -2024,9 +2070,7 @@ describe('ServiceApp privacy database reset ordering', () => {
 
     await expect(
       (service as unknown as { resetData: () => Promise<void> }).resetData(),
-    ).rejects.toThrow(
-      'App reset could not complete appStorage (Storage locked), walletDatabase (Database locked). Retry Reset App.',
-    );
+    ).rejects.toThrow(/appStorage.*Storage locked/);
   });
 
   it('formats recoveryDrain failure without double-wrapping the stage message', async () => {
