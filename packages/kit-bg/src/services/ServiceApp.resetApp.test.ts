@@ -1648,6 +1648,8 @@ describe('ServiceApp privacy database reset ordering', () => {
     try {
       const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
         finishAppReset: (logger: () => void) => Promise<void>;
+        restartAfterAppReset: (logger: typeof record) => Promise<void>;
+        restartApp: ServiceApp['restartApp'];
       };
       const previous = beginAppResetSummary();
       previous('optionalIndexedDB:old-db', 'completed', 1);
@@ -1661,10 +1663,15 @@ describe('ServiceApp privacy database reset ordering', () => {
       record('deleteIndexedDB:queued-db', 'start');
       record('keylessStorage', 'failed');
       record('optionalIndexedDB:user@example.com', 'failed');
+      record('cacheStorage', 'clear_failed');
+      record('remoteNotification', 'skipped');
       for (let i = 0; i < 100; i += 1) {
         record(`optionalIndexedDB:test-db-${i}`, 'completed');
       }
       await service.finishAppReset(() => {});
+      jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+      jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
+      await service.restartAfterAppReset(record);
 
       const summary = await getAppResetSummaryLog();
       expect(summary).toContain('[Last Reset App summary]');
@@ -1673,6 +1680,9 @@ describe('ServiceApp privacy database reset ordering', () => {
       expect(summary).toContain('"result":"started-result-unknown"');
       expect(summary).toContain('walletDatabase:account');
       expect(summary).toContain('keylessStorage');
+      expect(summary).toContain('"stage":"cacheStorage","result":"failed"');
+      expect(summary).toContain('"stage":"remoteNotification","result":"skipped"');
+      expect(summary).toContain('"stage":"restart","result":"started-result-unknown"');
       expect(summary).not.toContain('user@example.com');
       expect(summary).toContain('"truncated":true');
       expect(summary).not.toContain('old-db');
