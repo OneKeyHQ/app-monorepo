@@ -151,11 +151,8 @@ private struct SwapActivityETA: View {
       nearCompletionLabel
     } else {
       let threshold = order.nearCompletionDate
-      // WidgetKit advances timer progress in its archived view even while the App is suspended.
-      // A nonempty interval shorter than a frame switches the two labels without a visible wipe.
-      let transition = threshold...threshold.addingTimeInterval(0.001)
-      let estimate = initialETA.mask { clockMask(transition, countsDown: true) }
-      let almostDone = nearCompletionLabel.mask { clockMask(transition, countsDown: false) }
+      let estimate = timedLabel(initialETA, threshold: threshold, visibleBefore: true)
+      let almostDone = timedLabel(nearCompletionLabel, threshold: threshold, visibleBefore: false)
       Group {
         if compact {
           // Keep the island at the original ETA or ring width until its next system layout.
@@ -167,7 +164,7 @@ private struct SwapActivityETA: View {
           }
         }
       }
-      // The system advances the masks independently of the archived accessibility tree.
+      // WidgetKit advances the clock independently of the archived accessibility tree.
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Text(verbatim: pendingRingLabel ?? fullEstimate))
       .accessibilityValue(Text(order.estimatedEndAt, style: .time))
@@ -187,25 +184,36 @@ private struct SwapActivityETA: View {
     }
   }
 
-  private func clockMask(_ interval: ClosedRange<Date>, countsDown: Bool) -> some View {
-    GeometryReader { geometry in
-      ProgressView(timerInterval: interval, countsDown: countsDown) {
-        EmptyView()
-      } currentValueLabel: {
-        EmptyView()
+  private static let clockFont = UIFont.monospacedSystemFont(ofSize: 24, weight: .regular)
+  private static let clockCellWidth = ("0" as NSString).size(withAttributes: [.font: clockFont]).width
+
+  private func timedLabel(_ label: some View, threshold: Date, visibleBefore: Bool) -> some View {
+    // Timer text survives snapshot rendering; a native progress bar can become a placeholder.
+    // Run for one second around the threshold. As 10:00 becomes 9:59, the block moves left one cell.
+    let start = threshold.addingTimeInterval(-0.5)
+    let clock = Text(timerInterval: start...start.addingTimeInterval(10 * 60),
+                     pauseTime: start.addingTimeInterval(1), countsDown: true, showsHours: false)
+      .foregroundColor(.clear)
+    let marker = Text(verbatim: "█").foregroundColor(.white)
+    return label.overlay {
+      GeometryReader { bounds in
+        let cellWidth = bounds.size.width * 2
+        Text("\(clock)\(marker)")
+          .font(Font(Self.clockFont))
+          .multilineTextAlignment(.leading)
+          .frame(width: Self.clockCellWidth * 7, height: Self.clockFont.lineHeight, alignment: .leading)
+          // Center the selected cell over the whole label, including a two-line compact ETA.
+          .scaleEffect(x: cellWidth / Self.clockCellWidth,
+                       y: bounds.size.height * 2 / Self.clockFont.pointSize, anchor: .leading)
+          .offset(x: bounds.size.width / 2 - cellWidth * (visibleBefore ? 4.5 : 5.5),
+                  y: (bounds.size.height - Self.clockFont.lineHeight) / 2)
       }
-      .progressViewStyle(.linear)
-      .tint(.white)
-      // Extend the rounded ends beyond the label and cover both lines of a compact ETA.
-      .frame(width: geometry.size.width + 12, height: 6)
-      .scaleEffect(x: 1, y: 20)
-      .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+      .environment(\.locale, Locale(identifier: "en_US_POSIX"))
+      .environment(\.layoutDirection, .leftToRight)
+      .blendMode(.destinationOut)
+      .accessibilityHidden(true)
     }
-    .background(.black)
     .compositingGroup()
-    .contrast(15)
-    .luminanceToAlpha()
-    .accessibilityHidden(true)
   }
 
   @ViewBuilder
