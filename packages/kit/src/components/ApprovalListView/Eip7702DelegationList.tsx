@@ -210,7 +210,7 @@ function DelegationItem({
               address={delegation.delegateAddress}
               networkId={delegation.networkId}
               showShortAddress
-              showFullAddressOnPress
+              fullAddressPopover="address"
               showCopy
               showExternalLink
               addressStyleProps={{ size: '$bodyMd', color: '$textSubdued' }}
@@ -243,7 +243,7 @@ function DelegationItem({
             address={delegation.delegateAddress}
             networkId={delegation.networkId}
             showShortAddress
-            showFullAddressOnPress
+            fullAddressPopover="addressWithActions"
             showCopy
             showExternalLink
             addressStyleProps={{ size: '$bodyMd', color: '$textSubdued' }}

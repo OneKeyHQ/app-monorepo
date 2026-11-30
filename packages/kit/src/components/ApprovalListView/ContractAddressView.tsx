@@ -8,6 +8,7 @@ import {
   Popover,
   SizableText,
   XStack,
+  YStack,
   useClipboard,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -19,7 +20,7 @@ type IProps = {
   address: string;
   networkId: string;
   showShortAddress?: boolean;
-  showFullAddressOnPress?: boolean;
+  fullAddressPopover?: 'address' | 'addressWithActions';
   showCopy?: boolean;
   showExternalLink?: boolean;
   addressStyleProps?: ISizableTextProps;
@@ -30,7 +31,7 @@ function ContractAddressView(props: IProps) {
     address,
     networkId,
     showShortAddress,
-    showFullAddressOnPress,
+    fullAddressPopover,
     showCopy,
     showExternalLink,
     addressStyleProps,
@@ -56,26 +57,8 @@ function ContractAddressView(props: IProps) {
     </SizableText>
   );
 
-  return (
-    <XStack alignItems="center" gap="$1">
-      {showFullAddressOnPress ? (
-        <Popover
-          title={intl.formatMessage({ id: ETranslations.global_address })}
-          renderTrigger={addressText}
-          renderContent={
-            <SizableText
-              p="$4"
-              size="$bodySm"
-              fontFamily="$monoMedium"
-              selectable
-            >
-              {address}
-            </SizableText>
-          }
-        />
-      ) : (
-        addressText
-      )}
+  const actions = (
+    <>
       {showCopy ? (
         <IconButton
           testID="approval-list-view-intl-icon-btn"
@@ -108,6 +91,32 @@ function ContractAddressView(props: IProps) {
           }
         />
       ) : null}
+    </>
+  );
+
+  return (
+    <XStack alignItems="center" gap="$1">
+      {fullAddressPopover ? (
+        <Popover
+          title={intl.formatMessage({ id: ETranslations.global_address })}
+          renderTrigger={addressText}
+          renderContent={
+            <YStack p="$4" gap="$2">
+              <SizableText size="$bodySm" fontFamily="$monoMedium" selectable>
+                {address}
+              </SizableText>
+              {fullAddressPopover === 'addressWithActions' ? (
+                <XStack alignItems="center" gap="$1">
+                  {actions}
+                </XStack>
+              ) : null}
+            </YStack>
+          }
+        />
+      ) : (
+        addressText
+      )}
+      {fullAddressPopover === 'addressWithActions' ? null : actions}
     </XStack>
   );
 }
