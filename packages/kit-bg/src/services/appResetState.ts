@@ -12,12 +12,21 @@ const SUMMARY_MAX_ENTRIES = 64;
 const SUMMARY_IO_DEADLINE_MS = 100;
 const SUMMARY_STAGES = new Set([
   'resetMarker',
+  'clearResetMarker',
+  'remote',
+  'remoteAuth',
+  'remoteNotification',
+  'remoteGoogle',
+  'cloudSync',
+  'supportVisitor',
   'recoveryDrain',
   'identityStorage',
   'keylessStorage',
   'walletEncryptionKeys',
   'biometricStorage',
   'privacyChain',
+  'privacyChainRetry',
+  'cacheStorage',
   'appStorage',
   'legacyAppStorage',
   'syncStorage',
@@ -32,6 +41,8 @@ const SUMMARY_STAGES = new Set([
   'legacyWalletDatabase',
   'listIndexedDBs',
   'listStorageBuckets',
+  'localCleanup',
+  'restart',
 ]);
 const SUMMARY_STAGE_PREFIXES = [
   'walletDatabase:',
@@ -48,6 +59,10 @@ const SUMMARY_EVENTS = new Set([
   'failed',
   'timeout',
   'blocked',
+  'skipped',
+  'clear_failed',
+  'cancel_failed',
+  'reset_completed',
 ]);
 
 type IResetSummaryEntry = {
@@ -90,11 +105,26 @@ export function getAppResetSummaryRecorder() {
       return;
     }
     const { entries } = summary;
+    const result =
+      event === 'start'
+        ? 'started-result-unknown'
+        : event === 'clear_failed' || event === 'cancel_failed'
+          ? 'failed'
+          : event;
     if (!entries.has(stage) && entries.size >= SUMMARY_MAX_ENTRIES) {
       summary.truncated = true;
-      if (event !== 'failed' && event !== 'timeout') return;
+      if (
+        !SUMMARY_STAGES.has(stage) &&
+        result !== 'failed' &&
+        result !== 'timeout'
+      ) {
+        return;
+      }
       const replaceable = [...entries.values()].find(
-        (entry) => entry.result !== 'failed' && entry.result !== 'timeout',
+        (entry) =>
+          !SUMMARY_STAGES.has(entry.stage) &&
+          entry.result !== 'failed' &&
+          entry.result !== 'timeout',
       );
       if (!replaceable) return;
       entries.delete(replaceable.stage);
@@ -104,7 +134,7 @@ export function getAppResetSummaryRecorder() {
     if (previous?.result === 'timeout' && event === 'failed') return;
     const entry: IResetSummaryEntry = {
       stage,
-      result: event === 'start' ? 'started-result-unknown' : event,
+      result,
     };
     if (typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)) {
       entry.elapsedMs = Math.min(1_000_000, Math.max(0, Math.round(elapsedMs)));
