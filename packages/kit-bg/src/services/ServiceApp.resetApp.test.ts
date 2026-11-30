@@ -130,8 +130,11 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import localDb from '../dbs/local/localDb';
 
 import {
+  beginAppResetSummary,
+  getAppResetSummaryLog,
   readAppResetMarker,
   readAppResetPrivacyCleanup,
+  saveAppResetSummary,
 } from './appResetState';
 import { takeRecoveryTestFault } from './recoveryTestFaults';
 import ServiceApp from './ServiceApp';
@@ -1634,6 +1637,49 @@ describe('ServiceApp privacy database reset ordering', () => {
       expect(deletion.mock.calls).toEqual([[name]]);
     } finally {
       held.close();
+    }
+  });
+
+  it('keeps only the latest bounded browser reset summary after completion', async () => {
+    const isWeb = platformEnv.isWeb;
+    const isDesktop = platformEnv.isDesktop;
+    platformEnv.isWeb = true;
+    platformEnv.isDesktop = false;
+    try {
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        finishAppReset: (logger: () => void) => Promise<void>;
+      };
+      const previous = beginAppResetSummary();
+      previous('optionalIndexedDB:old-db', 'completed', 1);
+      await saveAppResetSummary();
+      expect(await getAppResetSummaryLog()).toContain('old-db');
+
+      const record = beginAppResetSummary();
+      record('walletDatabase:account', 'cleared', 4);
+      record('optionalIndexedDB:held-db', 'timeout', 5000);
+      record('optionalIndexedDB:held-db', 'failed', 5000);
+      record('deleteIndexedDB:queued-db', 'start');
+      record('keylessStorage', 'failed');
+      record('optionalIndexedDB:user@example.com', 'failed');
+      for (let i = 0; i < 100; i += 1) {
+        record(`optionalIndexedDB:test-db-${i}`, 'completed');
+      }
+      await service.finishAppReset(() => {});
+
+      const summary = await getAppResetSummaryLog();
+      expect(summary).toContain('[Last Reset App summary]');
+      expect(summary).toContain('"result":"timeout"');
+      expect(summary).toContain('"elapsedMs":5000');
+      expect(summary).toContain('"result":"started-result-unknown"');
+      expect(summary).toContain('walletDatabase:account');
+      expect(summary).toContain('keylessStorage');
+      expect(summary).not.toContain('user@example.com');
+      expect(summary).toContain('"truncated":true');
+      expect(summary).not.toContain('old-db');
+      expect(summary.match(/"stage":/g)).toHaveLength(64);
+    } finally {
+      platformEnv.isWeb = isWeb;
+      platformEnv.isDesktop = isDesktop;
     }
   });
 
