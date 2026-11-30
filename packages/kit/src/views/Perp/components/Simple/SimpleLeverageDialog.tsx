@@ -100,7 +100,6 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         return remaining;
       });
     replacePending(previous, request);
-    const rollback = () => replacePending(request, previous);
     const waitForTargetFrame = () => {
       const frameAtAck = getLiveOrderAssetData(
         settings.coin,
@@ -111,7 +110,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     const book = await backgroundApiProxy.serviceHyperliquid
       .fetchL2BookByCoin({ coin: settings.coin })
       .catch(() => undefined);
-    const receivedAt = Date.now();
+    const deadline = timerUtils.wait(LEVERAGE_WRITE_TTL_MS + 2000);
     const expiresAfter =
       book && Number.isSafeInteger(book.time) && book.time > 0
         ? book.time + LEVERAGE_WRITE_TTL_MS
@@ -127,14 +126,12 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       });
     } catch (error) {
       if (isLeverageUpdateNotApplied(error)) {
-        rollback();
+        replacePending(request, previous);
         return;
       }
       if (expiresAfter !== undefined) {
         // The exchange can still apply the signed write until its deadline.
-        await timerUtils.wait(
-          Math.max(0, receivedAt + LEVERAGE_WRITE_TTL_MS + 2000 - Date.now()),
-        );
+        await deadline;
         const actual = await backgroundApiProxy.serviceHyperliquid
           .getActiveAssetDataByCoin({
             coin: settings.coin,
@@ -142,22 +139,24 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
           })
           .catch(() => undefined);
         if (actual) {
-          if (!sameLeverage(target, actual.leverage)) {
-            rollback();
-            return;
-          }
-          const frame = getLiveOrderAssetData(
+          const frameAtAck = getLiveOrderAssetData(
             settings.coin,
             settings.accountAddress,
           );
           if (
-            sameLeverage(target, frame?.leverage) &&
-            hasTradeCapacity(frame, 'long') &&
-            hasTradeCapacity(frame, 'short')
+            sameLeverage(actual.leverage, frameAtAck?.leverage) &&
+            hasTradeCapacity(frameAtAck, 'long') &&
+            hasTradeCapacity(frameAtAck, 'short')
           ) {
             replacePending(request);
-            return;
+          } else {
+            replacePending(request, {
+              target: actual.leverage,
+              writing: false,
+              frameAtAck,
+            });
           }
+          return;
         }
       }
       waitForTargetFrame();

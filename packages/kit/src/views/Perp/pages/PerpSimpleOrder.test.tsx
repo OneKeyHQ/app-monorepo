@@ -1100,9 +1100,13 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it.each([10, 2])(
-    'resumes orders at %s× after an interrupted leverage write expires',
-    async (finalLeverage) => {
+  it.each([
+    [5, 5],
+    [5, 10],
+    [2, 2],
+  ])(
+    'reconciles an interrupted leverage write with REST at %i× and WS at %i×',
+    async (restLeverage, wsLeverage) => {
       jest.useFakeTimers();
       try {
         const bookTime = Date.now() - 3000;
@@ -1114,16 +1118,19 @@ describe('Easy orders at the exchange SDK', () => {
         await applySelectedLeverage(dialog);
         await act(async () => {
           await jest.advanceTimersByTimeAsync(200);
+          jest.setSystemTime(Date.now() + 60_000);
           ack.reject(
             Object.assign(new TypeError('Response body interrupted'), {
               name: 'HttpRequestError',
             }),
           );
         });
-        exchangeLeverage = finalLeverage;
+        exchangeLeverage = restLeverage;
         getActiveAssetDataByCoin.mockResolvedValueOnce(buildAssetData());
+        exchangeLeverage = wsLeverage;
         await publishAssetFrame();
         await act(async () => jest.advanceTimersByTimeAsync(11_799));
+        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
         expect(
           dialog
             .getByTestId('perps-simple-leverage-confirm')
@@ -1132,12 +1139,18 @@ describe('Easy orders at the exchange SDK', () => {
         fireEvent.click(dialog.getByTestId('perps-simple-leverage-confirm'));
         fireEvent.click(dialog.getByText('Dismiss dialog'));
         await expectWaiting(page);
-        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
         await act(async () => jest.advanceTimersByTimeAsync(1));
+        if (wsLeverage !== restLeverage) {
+          expect(
+            page.getByTestId('perps-simple-submit').hasAttribute('disabled'),
+          ).toBe(true);
+          exchangeLeverage = restLeverage;
+          await publishAssetFrame();
+        }
         await submit(page);
         expect(sdkOrder).toHaveBeenCalledWith(
           expect.objectContaining({
-            orders: [expect.objectContaining({ s: String(finalLeverage) })],
+            orders: [expect.objectContaining({ s: String(restLeverage) })],
           }),
         );
         expect(getActiveAssetDataByCoin.mock.calls).toEqual([
