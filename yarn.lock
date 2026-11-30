@@ -9856,9 +9856,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/kaspa-core-lib@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "@onekeyfe/kaspa-core-lib@npm:1.0.2"
+"@onekeyfe/kaspa-core-lib@npm:^1.0.3":
+  version: 1.0.3
+  resolution: "@onekeyfe/kaspa-core-lib@npm:1.0.3"
   dependencies:
     "@noble/hashes": "npm:1.1.5"
     "@noble/secp256k1": "npm:1.7.1"
@@ -9869,7 +9869,7 @@ __metadata:
     inherits: "npm:=2.0.1"
     lodash: "npm:^4.17.20"
     url: "npm:*"
-  checksum: 10/8c69bc4905970d01bef403b3571086bed110222cfecf3f2ea55fbec9f6acf7a7c1f86f950a87825f9791a555421ece79e38315a415acfcd9ef2e44646cbd8e25
+  checksum: 10/822ebea357e49722b8c13613024607eb434f4dbc6f67e8c09c6a35d7c73f4f5c218920e51790e0ee96013414c73fbc942c28b86b4b83da7aeb5984856a47207f
   languageName: node
   linkType: hard
 
@@ -10947,7 +10947,7 @@ __metadata:
     "@onekeyfe/bitcoinforksjs-lib": "npm:7.0.0-rc.1"
     "@onekeyfe/cardano-coin-selection-asmjs": "npm:1.1.13"
     "@onekeyfe/coinselect": "npm:3.1.17"
-    "@onekeyfe/kaspa-core-lib": "npm:^1.0.2"
+    "@onekeyfe/kaspa-core-lib": "npm:^1.0.3"
     "@onekeyfe/kaspa-wasm": "npm:^1.0.2"
     "@onekeyfe/monero-runtime": "npm:0.1.0"
     "@onekeyfe/zcash-keys": "npm:0.1.0"
