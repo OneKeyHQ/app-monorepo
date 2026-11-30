@@ -190,8 +190,10 @@ struct MarketWidgetView: View {
   @ViewBuilder private var content: some View {
     if entry.isWatchlist {
       VStack(alignment: .leading, spacing: 0) {
-        header().padding(.bottom, 4)
-        if entry.rows.isEmpty { emptyState }
+        let needsRetry = !entry.rows.isEmpty && entry.rows.allSatisfy { $0.failed || $0.quote == nil }
+        header(lastQuoteDate: needsRetry ? entry.rows.compactMap(\.priceDate).max() : nil).padding(.bottom, 4)
+        if needsRetry { retryState }
+        else if entry.rows.isEmpty { emptyState }
         else {
           ForEach(Array(entry.rows.enumerated()), id: \.offset) { index, row in
             if let url = row.asset.detailURL {
@@ -211,12 +213,7 @@ struct MarketWidgetView: View {
         let needsRetry = row.map { $0.failed || $0.quote == nil } ?? false
         header(lastQuoteDate: needsRetry ? row?.priceDate : nil)
         if needsRetry {
-          VStack(spacing: 8) {
-            Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
-            Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
-          }
-          .multilineTextAlignment(.center)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          retryState
         } else if let row {
           MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
             .padding(.top, 17)
@@ -239,7 +236,7 @@ struct MarketWidgetView: View {
   private func header(lastQuoteDate: Date? = nil) -> some View {
     HStack(spacing: 10) {
       Group {
-        if let lastQuoteDate {
+        if let lastQuoteDate, !entry.isWatchlist {
           Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
         } else {
           Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
@@ -251,7 +248,12 @@ struct MarketWidgetView: View {
       .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
       .lineLimit(1).minimumScaleFactor(0.65)
       .allowsTightening(true)
-      .frame(maxWidth: .infinity, alignment: lastQuoteDate == nil ? .leading : .trailing)
+      .frame(maxWidth: .infinity, alignment: entry.isWatchlist || lastQuoteDate == nil ? .leading : .trailing)
+      if let lastQuoteDate, entry.isWatchlist {
+        Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
+          .font(.system(size: 11, weight: .medium)).foregroundStyle(secondary)
+          .lineLimit(1).minimumScaleFactor(0.65)
+      }
       if let number = entry.instanceNumber {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()
@@ -299,6 +301,15 @@ struct MarketWidgetView: View {
       Text(localized(emptyMessage)).font(.system(size: 12)).foregroundStyle(secondary)
       Spacer(minLength: 0)
     }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var retryState: some View {
+    VStack(spacing: 8) {
+      Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
+      Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
+    }
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private func listRow(_ row: MarketWidgetRow) -> some View {
