@@ -122,11 +122,14 @@ describe('Carousel autoplay eligibility', () => {
       <Carousel
         data={TWO_ITEMS}
         renderItem={renderItem}
+        layoutPlaceholder="Measuring"
         preservePageOnHeightChange
         autoPlayEnabled={false}
       />,
     );
+    expect(view.getByText('Measuring')).toBeTruthy();
     act(() => mockLayout?.(460, 204));
+    expect(view.queryByText('Measuring')).toBeNull();
     const second = view.getByText('second');
     act(() => mockLayout?.(460, 294));
     expect(view.getByText('second')).toBe(second);

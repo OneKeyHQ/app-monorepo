@@ -40,18 +40,18 @@ const TOTAL_FONT_SIZE = 48;
  */
 export function EarnPortfolioDesktopHeader({
   netWorth,
-  partialValueLabel,
   earnings24h,
+  showEarnings,
   change24h = 0,
   isLoading,
   isActive,
   refreshButton,
 }: {
   netWorth?: string;
-  partialValueLabel?: string;
   /** What the home states under its Net Worth; none where it hasn't shown one */
   earnings24h?: string;
   /** What the home's total grows by in a day: the cents follow it */
+  showEarnings?: boolean;
   change24h?: number;
   /** A first load: the figures wait for every protocol */
   isLoading: boolean;
@@ -74,7 +74,7 @@ export function EarnPortfolioDesktopHeader({
   let earningsRow: React.ReactNode = null;
   if (isLoading && total !== undefined) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
-  } else if (earnings24h !== undefined) {
+  } else if (showEarnings || earnings24h !== undefined) {
     earningsRow = (
       <EarnEarnings24hLine
         earnings24h={earnings24h}
@@ -112,7 +112,7 @@ export function EarnPortfolioDesktopHeader({
         <TickingTotalValue
           total={total || 0}
           change24h={change24h}
-          isRunning={isActive && !isHidden && !partialValueLabel}
+          isRunning={isActive && !isHidden}
           currency={currency}
           fontSize={TOTAL_FONT_SIZE}
           isHidden={isHidden}
@@ -157,19 +157,12 @@ export function EarnPortfolioDesktopHeader({
         {netWorthFigure}
         {!isLoading && refreshButton}
       </XStack>
-      {partialValueLabel ? (
-        <SizableText
-          testID="earn-my-portfolio-partial-value"
-          size="$bodySm"
-          color="$textSubdued"
-        >
-          {partialValueLabel}
+      {earningsRow}
+      {!platformEnv.isDesktop ? (
+        <SizableText size="$bodySm" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.earn_defi_scope_note__desc })}
         </SizableText>
       ) : null}
-      {earningsRow}
-      <SizableText size="$bodySm" color="$textSubdued">
-        {intl.formatMessage({ id: ETranslations.earn_defi_scope_note__desc })}
-      </SizableText>
     </YStack>
   );
 }
@@ -181,12 +174,10 @@ export function EarnPortfolioDesktopHeader({
  */
 export function EarnPortfolioRewardsTabFigure({
   value,
-  partialValueLabel,
   isLoading,
   onPress,
 }: {
   value: string;
-  partialValueLabel?: string;
   isLoading: boolean;
   /** Opens the tab, as a press on its name does */
   onPress: () => void;
@@ -215,11 +206,6 @@ export function EarnPortfolioRewardsTabFigure({
           >
             {value}
           </NumberSizeableTextWrapper>
-          {partialValueLabel ? (
-            <SizableText size="$bodySm" color="$textSubdued">
-              {partialValueLabel}
-            </SizableText>
-          ) : null}
         </YStack>
       }
     />

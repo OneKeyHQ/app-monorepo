@@ -261,7 +261,7 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
     setArtwork({ uri: item.backgroundImage, status: 'failed' });
   }, [item.backgroundImage]);
   useEffect(() => {
-    if (artworkStatus !== 'loading') {
+    if (platformEnv.isDesktop || artworkStatus !== 'loading') {
       return undefined;
     }
     const timer = setTimeout(() => {
@@ -273,14 +273,14 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
     }, BANNER_ARTWORK_PATIENCE_MS);
     return () => clearTimeout(timer);
   }, [artworkStatus, item.backgroundImage]);
-  // Until the artwork shows, the card stays one shimmer, like the cold-start
-  // skeleton. The copy only reads against its artwork, so a failed or slow
-  // image gets just the bar. Hidden layers take no touches or screen-reader
-  // focus, and the card is only a button once it shows something.
-  const showImageCopy = artworkStatus === 'displayed';
+  const hasArtwork = artworkStatus === 'displayed';
   const showInfoContent = artworkStatus !== 'loading';
+  const hideDesktopArtwork = platformEnv.isDesktop && !hasArtwork;
+  const showImageCopy = hasArtwork;
   const isPressable = Boolean(item.href) && showInfoContent;
-  const contentTransition = reducedMotion ? undefined : 'quick';
+  // On desktop the artwork and both text layers replace the placeholder together.
+  const contentTransition =
+    reducedMotion || platformEnv.isDesktop ? undefined : 'quick';
 
   const hasImageCopy = Boolean(item.imageTitle || item.imageSubtitle);
 
@@ -336,17 +336,29 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
         borderRadius="$3"
         borderCurve="continuous"
         overflow="hidden"
-        bg="$bgApp"
+        bg={hideDesktopArtwork ? '$bgSubdued' : '$bgApp'}
       >
         {/* Background image fills the card (OK-58503: the bottom bar floats
             over the image instead of splitting the card vertically) */}
-        <YStack position="absolute" top={0} right={0} left={0} bottom={0}>
+        <YStack
+          position="absolute"
+          top={0}
+          right={0}
+          left={0}
+          bottom={0}
+          opacity={hideDesktopArtwork ? 0 : 1}
+        >
           <Image
             w="100%"
             h="100%"
             src={item.backgroundImage}
             resizeMode="cover"
-            placeholder={<Skeleton w="100%" h="100%" radius="square" />}
+            fadeDuration={platformEnv.isDesktop ? 0 : undefined}
+            placeholder={
+              platformEnv.isDesktop ? undefined : (
+                <Skeleton w="100%" h="100%" radius="square" />
+              )
+            }
             fallback={<Stack w="100%" h="100%" bg="$bgSubdued" />}
             onDisplay={handleArtworkDisplay}
             onError={handleArtworkError}
@@ -492,6 +504,18 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
             </XStack>
           </YStack>
         </Theme>
+        {platformEnv.isDesktop && !showInfoContent ? (
+          <Skeleton
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            w="100%"
+            h="100%"
+            radius="square"
+          />
+        ) : null}
       </YStack>
     </YStack>
   );
@@ -506,7 +530,7 @@ export function EarnHomeBanner({
   banners: IEarnPageBannerListItem[];
   isLoading: boolean;
   autoPlayEnabled?: boolean;
-  /** the desktop home matches the hero beside it */
+  /** Height reserved by the desktop home layout. */
   cardHeight?: number;
 }) {
   const [isAppActive, setIsAppActive] = useState(
@@ -540,15 +564,19 @@ export function EarnHomeBanner({
     [],
   );
 
+  const cardPlaceholder = (
+    <YStack flex={1} px={BANNER_SHADOW_ROOM}>
+      <Skeleton h={cardHeight} borderRadius="$3" borderCurve="continuous" />
+    </YStack>
+  );
+
   if (isLoading && validBanners.length === 0) {
     return (
       <YStack h={blockHeight} px={BANNER_CONTAINER_PADDING} pb="$3">
         {/* The card's inset goes on a box around the skeleton: a skeleton
             takes its box's full width, so a margin on it would only shift it
             past the card's right edge */}
-        <YStack px={BANNER_SHADOW_ROOM}>
-          <Skeleton h={cardHeight} borderRadius="$3" borderCurve="continuous" />
-        </YStack>
+        {cardPlaceholder}
       </YStack>
     );
   }
@@ -567,6 +595,7 @@ export function EarnHomeBanner({
       <Carousel
         data={validBanners}
         renderItem={renderItem}
+        layoutPlaceholder={platformEnv.isDesktop ? cardPlaceholder : undefined}
         preservePageOnHeightChange={Boolean(platformEnv.isDesktop)}
         autoPlayInterval={5000}
         autoPlayEnabled={autoPlayEnabled && isAppActive}

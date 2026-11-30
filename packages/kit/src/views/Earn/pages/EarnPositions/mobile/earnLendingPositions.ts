@@ -279,6 +279,98 @@ function buildLendingPosition({
   };
 }
 
+function estimateSuppliedEarnings24h(supplied: IEarnLendingSuppliedReserve) {
+  const value = new BigNumber(supplied.suppliedAmount.fiatValue ?? '');
+  const apy = new BigNumber(supplied.apyDetail?.apy?.replace(/%$/, '') ?? '');
+  if (!value.isFinite() || !value.gt(0) || !apy.isFinite()) return undefined;
+  return value.times(apy).div(100).div(365);
+}
+
+function reportedInMarket(
+  positions: IEarnPortfolioPosition[],
+  market: IBorrowMarketItem,
+) {
+  return positions.filter(
+    (position) =>
+      position.networkId === market.networkId &&
+      isSameProvider(
+        position.earn.manage.provider || position.protocol,
+        market.provider,
+      ),
+  );
+}
+
+function unreportedSupplies(
+  positions: IEarnPortfolioPosition[],
+  reserves?: IBorrowReserveItem,
+) {
+  const reportedSymbols = new Set(
+    positions.flatMap((position) =>
+      position.assets.map((asset) => asset.symbol.toUpperCase()),
+    ),
+  );
+  return (reserves?.supplied?.assets ?? []).filter(
+    (asset) =>
+      (hasPositiveBorrowBalance(asset.suppliedAmount) ||
+        toBigNumber(asset.suppliedAmount?.fiatValue).gt(0)) &&
+      !reportedSymbols.has(asset.token.symbol.toUpperCase()),
+  );
+}
+
+/** A detail's daily return is repeated on every position cut from that vault. */
+export function getPortfolioEarnings24h(
+  response: IEarnPortfolioPositionsResponse,
+  entries: IEarnDesktopAccountMarket[],
+): string | undefined {
+  if (response.errors.length) return undefined;
+  const positions = Object.values(response.positions).flat();
+  const byInvestment = new Map<string, BigNumber>();
+  let total = new BigNumber(0);
+  // Airdrop withdrawals are separate principal-only reads. A normal
+  // investment can also have airdrop rewards appended to it.
+  const normalPositions = positions.filter(
+    (position) =>
+      !position.earn.airdropRows?.some(
+        (row) => row.kind === 'claimablePrincipal' || row.kind === 'unstaking',
+      ),
+  );
+  for (const position of normalPositions) {
+    const { manage, investment } = position.earn;
+    const key = JSON.stringify([
+      normalizeTaskAccountAddress(manage.networkId, position.owner),
+      manage.networkId,
+      manage.provider,
+      manage.symbol,
+      normalizeTaskAccountAddress(manage.networkId, manage.vault) ?? '',
+    ]);
+    const earnings = new BigNumber(investment.earnings24hFiatValue ?? '');
+    const known = byInvestment.get(key);
+    if (!earnings.isFinite() || (known && !known.eq(earnings)))
+      return undefined;
+    if (!known) {
+      byInvestment.set(key, earnings);
+      total = total.plus(earnings);
+    }
+  }
+  for (const {
+    market,
+    reserves,
+    accountDataUnavailable,
+    accountIdentityUnverified,
+  } of entries) {
+    if (accountDataUnavailable || accountIdentityUnverified) return undefined;
+    for (const asset of unreportedSupplies(
+      reportedInMarket(positions, market),
+      reserves,
+    )) {
+      const yield24h = estimateSuppliedEarnings24h(asset);
+      if (!yield24h) return undefined;
+      total = total.plus(yield24h);
+    }
+  }
+  return total.toFixed();
+}
+
 /**
  * The account's positions in the lending markets that the positions API
  * leaves out, one per market, as the DeFi home's Net Worth counts them: what
@@ -315,41 +407,20 @@ export function withLendingMarketPositions({
           summary: buildLendingMarketSummary({ reserves, healthFactor }),
         }
       : undefined;
-    const own = reported.filter(
-      (position) =>
-        position.networkId === market.networkId &&
-        isSameProvider(
-          position.earn.manage.provider || position.protocol,
-          market.provider,
-        ),
-    );
-    // What the API reports already stays its own: the home leaves it out of
-    // the supply it adds, and a loan the API sends keeps its card
-    const reportedSymbols = new Set(
-      own.flatMap((position) =>
-        position.assets.map((asset) => asset.symbol.toUpperCase()),
-      ),
-    );
+    const own = reportedInMarket(reported, market);
     const isLoanReported = own.some(
       (position) =>
         position.category === 'lending' && position.debts.length > 0,
     );
-    const assets = (reserves.supplied?.assets ?? [])
-      .filter(
-        (asset) =>
-          (hasPositiveBorrowBalance(asset.suppliedAmount) ||
-            toBigNumber(asset.suppliedAmount?.fiatValue).gt(0)) &&
-          !reportedSymbols.has(asset.token.symbol.toUpperCase()),
-      )
-      .map((asset) =>
-        toDeFiAsset({
-          token: asset.token,
-          balance: asset.suppliedAmount,
-          lending: marketRef
-            ? { side: 'supplied', reserve: asset, market: marketRef }
-            : undefined,
-        }),
-      );
+    const assets = unreportedSupplies(own, reserves).map((asset) =>
+      toDeFiAsset({
+        token: asset.token,
+        balance: asset.suppliedAmount,
+        lending: marketRef
+          ? { side: 'supplied', reserve: asset, market: marketRef }
+          : undefined,
+      }),
+    );
     const debts = isLoanReported
       ? []
       : (reserves.borrowed?.assets ?? [])
@@ -443,8 +514,6 @@ export function lendingSupplyPositionOf({
     hasPositiveBorrowBalance(loan.borrowedAmount),
   );
   const backsLoan = hasLoan && supplied.usageAsCollateral !== false;
-  const value = toBigNumber(supplied.suppliedAmount.fiatValue);
-  const apy = toBigNumber(supplied.apyDetail?.apy);
   return buildLendingPosition({
     market,
     groupId: `${buildBorrowMarketKey(market)}:${supplied.reserveAddress}`,
@@ -452,7 +521,8 @@ export function lendingSupplyPositionOf({
     assets: [asset],
     debts: [],
     health: backsLoan ? readLoanHealth(healthFactor) : undefined,
-    earnings24hFiatValue: value.times(apy).div(100).div(365).toFixed(),
+    earnings24hFiatValue:
+      estimateSuppliedEarnings24h(supplied)?.toFixed() ?? '0',
   });
 }
 

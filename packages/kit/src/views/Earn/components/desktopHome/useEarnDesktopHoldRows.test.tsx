@@ -130,6 +130,8 @@ const props = {
   lendingOffers,
   isActive: true,
   isReady: true,
+  areWalletAssetsReady: false,
+  isAccountAligned: true,
   hasReadError: false,
   owner,
 };
@@ -249,6 +251,117 @@ it.each([true, false])(
     expect(view.result.current.rows).toEqual([]);
   },
 );
+
+it('shows a confirmed local balance before public markets and keeps it through symbol discovery', async () => {
+  const loading = { ...props, isReady: false, areWalletAssetsReady: true };
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: loading,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  expect(view.result.current.isDisplayReady).toBe(false);
+  await act(async () => mockReads[0].resolve([protocol('current')]));
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.isDisplayReady).toBe(true);
+  expect(view.result.current.rows).toMatchObject([
+    { key: 'usdc', amount: '20', offersUnavailable: true, offers: [] },
+  ]);
+  const dai = { ...groups[0].tokens[0], $key: 'dai', symbol: 'DAI' };
+  const discovered = {
+    ...loading,
+    networkGroups: [
+      {
+        ...groups[0],
+        tokens: [...groups[0].tokens, dai],
+        map: { ...groups[0].map, dai: groups[0].map.usdc },
+      },
+    ],
+    trendingAssets: [...assets, { ...assets[0], symbol: 'DAI' }],
+  };
+  view.rerender(discovered);
+  await waitFor(() => expect(mockReads).toHaveLength(3));
+  expect(view.result.current.isDisplayReady).toBe(true);
+  expect(view.result.current.rows).toMatchObject([
+    { key: 'usdc', amount: '20', offersUnavailable: true, offers: [] },
+  ]);
+  await act(async () => {
+    mockReads[1].resolve([]);
+    mockReads[2].resolve([protocol('current')]);
+  });
+  expect(view.result.current.isDisplayReady).toBe(true);
+  expect(view.result.current.rows[0]?.offers).toEqual([]);
+  view.rerender({ ...discovered, isReady: true });
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('current');
+  expect(view.result.current.rows[0]?.offersUnavailable).toBeUndefined();
+});
+
+it('removes a spent preview immediately and isolates the next account or network', async () => {
+  const loading = { ...props, isReady: false, areWalletAssetsReady: true };
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: loading,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('current')]));
+  expect(view.result.current.isDisplayReady).toBe(true);
+  const spent = {
+    ...groups[0],
+    map: {
+      usdc: { ...groups[0].map.usdc, balanceParsed: '0', fiatValue: '0' },
+    },
+  };
+  view.rerender({ ...loading, networkGroups: [spent] });
+  expect(view.result.current.rows).toEqual([]);
+  expect(view.result.current.isDisplayReady).toBe(false);
+  mockNetworkId = 'evm--10';
+  view.rerender(loading);
+  expect(view.result.current.rows).toEqual([]);
+  expect(view.result.current.isDisplayReady).toBe(false);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([]));
+  expect(view.result.current.isDisplayReady).toBe(false);
+});
+
+it('conceals the previously active local wallet while the selected account is changing', async () => {
+  const pending = { ...props, areWalletAssetsReady: true, isReady: false };
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: pending,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('previous owner')]));
+  expect(view.result.current.isDisplayReady).toBe(true);
+  view.rerender({
+    ...pending,
+    isAccountAligned: false,
+    owner: { ...owner, ownerRevision: '1' },
+  });
+  expect(view.result.current.rows).toEqual([]);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () =>
+    mockReads[1].resolve([protocol('still previous owner')]),
+  );
+  expect(view.result.current.rows).toEqual([]);
+  expect(view.result.current.isDisplayReady).toBe(false);
+  view.rerender({
+    ...props,
+    isAccountAligned: false,
+    owner: { ...owner, ownerRevision: '1' },
+  });
+  expect(view.result.current.rows).toEqual([]);
+});
+
+it('holds an external wallet until its complete read', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: {
+      ...props,
+      isReady: false,
+      areWalletAssetsReady: true,
+      owner: { ...owner, isExternalOwner: true, ownerToken: 'verified' },
+    },
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('current')]));
+  expect(view.result.current.isDisplayReady).toBe(false);
+});
 
 it('reserves the skeleton for the first complete read of each wallet and network', async () => {
   const view = renderHook((input) => useEarnDesktopHoldRows(input), {

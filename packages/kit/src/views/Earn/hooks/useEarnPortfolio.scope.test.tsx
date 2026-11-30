@@ -171,6 +171,86 @@ describe('desktop Earn portfolio account ownership', () => {
     );
   });
 
+  it.each(['single', 'batch'] as const)(
+    'paints positions from the other source while every %s request is stalled',
+    async (slowSource) => {
+      const networks = Array.from({ length: 8 }, (_, i) => `evm--${i + 1}`);
+      mockStaking.getEarnAvailableAccountsParams.mockResolvedValue(
+        networks.map((networkId) => ({
+          networkId,
+          accountAddress: 'address-a',
+        })),
+      );
+      mockStaking.getAvailableAssetsV2.mockResolvedValue(
+        networks.flatMap((networkId) =>
+          [false, true].map((enableBatch) => ({
+            type: 'normal',
+            networkId,
+            provider: 'pendle',
+            symbol: 'ETH',
+            vault: enableBatch ? 'vault' : 'single',
+            enableBatch,
+          })),
+        ),
+      );
+      const blocked = Promise.withResolvers<void>();
+      let active = 0;
+      let peak = 0;
+      const read = async (source: 'single' | 'batch', networkId: string) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        if (source === slowSource) await blocked.promise;
+        const item = investment(source === 'batch' ? '10' : '20');
+        item.earnings24hFiatValue = source === 'batch' ? '0.03' : '0.02';
+        item.network.networkId = networkId;
+        item.protocol.vault = source === 'single' ? 'single' : 'vault';
+        active -= 1;
+        return item;
+      };
+      mockStaking.fetchInvestmentDetailV2.mockImplementation(
+        ({ networkId }: { networkId: string }) => read('single', networkId),
+      );
+      mockStaking.fetchInvestmentBatchDetail.mockImplementation(
+        async ({ networkId }: { networkId: string }) => ({
+          items: [await read('batch', networkId)],
+          errors: [],
+        }),
+      );
+      const fast =
+        slowSource === 'single'
+          ? mockStaking.fetchInvestmentBatchDetail
+          : mockStaking.fetchInvestmentDetailV2;
+      const view = renderHook(() => useEarnPortfolio());
+      try {
+        await waitFor(() => expect(fast).toHaveBeenCalledTimes(8));
+        await waitFor(() =>
+          expect(view.result.current.investments.length).toBeGreaterThan(0),
+        );
+        await waitFor(() =>
+          expect(view.result.current.investments[0].earnings24hFiatValue).toBe(
+            slowSource === 'single' ? '0.24' : '0.16',
+          ),
+        );
+        expect(view.result.current.principalRead).toBe('pending');
+        expect(view.result.current.isSettled).toBe(false);
+        expect(mockCache.a?.principalRead).toBeUndefined();
+        expect(peak).toBe(6);
+        expect(active).toBe(6);
+        await act(async () => blocked.resolve());
+        await waitFor(() =>
+          expect(view.result.current.principalRead).toBe('complete'),
+        );
+        expect(
+          view.result.current.earnTotalEarnings24hFiatValue.toFixed(),
+        ).toBe('0.4');
+        expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('240');
+      } finally {
+        await act(async () => blocked.resolve());
+        view.unmount();
+      }
+    },
+  );
+
   it.each(['catalog', 'single', 'batch', 'batch item'] as const)(
     'requires a successful full principal read after a cold %s failure',
     async (failure) => {
@@ -902,8 +982,8 @@ describe('desktop Earn portfolio account ownership', () => {
       { ...base, vault: 'vault' },
       { ...base, vault: 'second' },
     ];
-    const first = investment('100');
-    const second = investment('20');
+    const first = { ...investment('100'), earnings24hFiatValue: '0.001' };
+    const second = { ...investment('20'), earnings24hFiatValue: '0.06' };
     second.protocol.vault = 'second';
     mockStaking.getAvailableAssetsV2.mockResolvedValue(catalog);
     mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
@@ -913,6 +993,9 @@ describe('desktop Earn portfolio account ownership', () => {
     const view = renderHook(() => useEarnPortfolio());
     await waitFor(() =>
       expect(view.result.current.principalRead).toBe('complete'),
+    );
+    expect(view.result.current.investments[0].earnings24hFiatValue).toBe(
+      '0.061',
     );
     mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
       items: [{ ...first, totalFiatValue: '90' }],
@@ -924,6 +1007,9 @@ describe('desktop Earn portfolio account ownership', () => {
     expect(view.result.current.availableInvestments?.[0].totalFiatValue).toBe(
       '90',
     );
+    expect(
+      view.result.current.availableInvestments?.[0].earnings24hFiatValue,
+    ).toBe('0.001');
     mockStaking.getAvailableAssetsV2.mockRejectedValueOnce(
       new Error('catalog unavailable'),
     );
@@ -951,11 +1037,22 @@ describe('desktop Earn portfolio account ownership', () => {
     const ordinary = {
       type: 'normal',
       networkId: 'evm--1',
-      provider: 'pendle',
+      provider: 'etherfi',
       symbol: 'ETH',
       vault: 'vault',
       enableBatch: true,
     };
+    const deposit = investment('10');
+    deposit.protocol.providerDetail = {
+      code: 'etherfi',
+      name: 'ether.fi',
+      logoURI: '',
+    };
+    deposit.earnings24hFiatValue = '0.009';
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValue({
+      items: [deposit],
+      errors: [],
+    });
     mockStaking.getAvailableAssetsV2.mockResolvedValue([ordinary, airdrop]);
     mockStaking.fetchAirdropInvestmentDetail.mockRejectedValue(
       new Error('70018'),
@@ -966,6 +1063,18 @@ describe('desktop Earn portfolio account ownership', () => {
     );
     expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
     expect(view.result.current.investments).toHaveLength(1);
+    expect(view.result.current.earnTotalEarnings24hFiatValue.toFixed()).toBe(
+      '0.009',
+    );
+    expect(
+      view.result.current.availableInvestments?.[0].earnings24hFiatValue,
+    ).toBe('0.009');
+    const cached = renderHook(() => useEarnPortfolio({ isActive: false }));
+    expect(cached.result.current.principalRead).toBe('airdropIncomplete');
+    expect(cached.result.current.earnTotalEarnings24hFiatValue.toFixed()).toBe(
+      '0.009',
+    );
+    cached.unmount();
     mockStaking.getAvailableAssetsV2.mockResolvedValue([airdrop]);
     await act(async () => {
       await view.result.current.refresh();

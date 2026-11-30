@@ -19,6 +19,8 @@ export interface IPaginationItemProps<T> {
 
 export interface ICarouselProps<T> {
   pageWidth?: number | string;
+  /** Shown in the viewport until its dimensions are available. */
+  layoutPlaceholder?: React.ReactNode;
   /** A vertical resize does not change horizontal page offsets. */
   preservePageOnHeightChange?: boolean;
   data?: T[];

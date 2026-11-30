@@ -60,7 +60,7 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
-import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
+import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
 import type {
@@ -387,7 +387,7 @@ function NetworkOfferRow({
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
             {symbol}
           </SizableText>
-          {platformEnv.isDesktop && hasEarnBadgeKeys(badges)
+          {platformEnv.isDesktop
             ? renderEarnBonusMark(badges)
             : badge && (
                 <Badge badgeType={badge.badgeType} badgeSize="sm">

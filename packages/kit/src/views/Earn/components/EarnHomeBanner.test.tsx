@@ -20,6 +20,9 @@ const mockImageHandlers: Record<string, IMockImageHandlers> = {};
 const mockPressHandlers: Record<string, (() => unknown) | undefined> = {};
 const mockUseReducedMotion = jest.fn(() => false);
 let mockAppStateChange: ((state: string) => void) | undefined;
+let mockDesktop = false;
+let mockMeasured = true;
+let mockFadeDuration: number | undefined;
 let mockCurrentAppState: string | null = 'active';
 
 jest.mock('@onekeyhq/components', () => {
@@ -63,7 +66,9 @@ jest.mock('@onekeyhq/components', () => {
       data,
       renderItem,
       autoPlayEnabled,
+      layoutPlaceholder,
     }: {
+      layoutPlaceholder?: ReactNode;
       data: IEarnPageBannerListItem[];
       autoPlayEnabled?: boolean;
       renderItem: (info: {
@@ -75,18 +80,22 @@ jest.mock('@onekeyhq/components', () => {
         data-testid="banner-carousel"
         data-autoplay={String(autoPlayEnabled)}
       >
-        {data.map((item, index) => (
-          <div key={index}>{renderItem({ item, index })}</div>
-        ))}
+        {mockMeasured
+          ? data.map((item, index) => (
+              <div key={index}>{renderItem({ item, index })}</div>
+            ))
+          : layoutPlaceholder}
       </div>
     ),
     Image: ({
       src,
       onDisplay,
       onError,
-    }: { src: string } & IMockImageHandlers) => {
+      fadeDuration,
+    }: { src: string; fadeDuration?: number } & IMockImageHandlers) => {
       mockImageHandlers[src] = { onDisplay, onError };
-      return null;
+      if (onDisplay) mockFadeDuration = fadeDuration;
+      return <span data-testid={src} />;
     },
     LinearGradient: () => null,
     SizableText: ({ children }: { children?: ReactNode }) => (
@@ -101,6 +110,15 @@ jest.mock('@onekeyhq/components', () => {
     useThemeName: () => 'light',
   };
 });
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isDesktop() {
+      return mockDesktop;
+    },
+  },
+}));
 
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
@@ -202,6 +220,8 @@ describe('EarnHomeBanner', () => {
     jest.useRealTimers();
     mockUseReducedMotion.mockReturnValue(false);
     mockCurrentAppState = 'active';
+    mockDesktop = false;
+    mockMeasured = true;
     jest.mocked(openUrlExternal).mockClear();
   });
 
@@ -282,6 +302,59 @@ describe('EarnHomeBanner', () => {
     expect(getLayerOpacity(campaignBanner.imageTitle ?? '')).toBe('1');
     expect(getLayerOpacity(campaignBanner.title)).toBe('1');
     expect(screen.getByTestId('banner-glass')).toBeTruthy();
+  });
+
+  it('keeps the desktop card covered through layout and reveals its image, text and bar together', () => {
+    mockDesktop = true;
+    mockMeasured = false;
+    const { rerender } = render(
+      <EarnHomeBanner banners={[campaignBanner]} isLoading={false} />,
+    );
+    expect(screen.getByTestId('banner-skeleton')).toBeTruthy();
+
+    mockMeasured = true;
+    rerender(<EarnHomeBanner banners={[campaignBanner]} isLoading={false} />);
+    const artwork = screen.getByTestId(
+      campaignBanner.backgroundImage,
+    ).parentElement;
+    expect(screen.getByTestId('banner-skeleton')).toBeTruthy();
+    expect(artwork?.getAttribute('data-opacity')).toBe('0');
+    expect(getLayerOpacity(campaignBanner.title)).toBe('0');
+
+    showArtwork();
+    expect(screen.queryByTestId('banner-skeleton')).toBeNull();
+    expect(artwork?.getAttribute('data-opacity')).toBe('1');
+    expect(mockFadeDuration).toBe(0);
+    expect(getLayerOpacity(campaignBanner.imageTitle ?? '')).toBe('1');
+    expect(
+      getLayer(campaignBanner.imageTitle ?? '')?.hasAttribute(
+        'data-transition',
+      ),
+    ).toBe(false);
+    expect(getLayerOpacity(campaignBanner.title)).toBe('1');
+    expect(screen.getByTestId('banner-glass')).toBeTruthy();
+  });
+
+  it('keeps a slow desktop slide in its original placeholder until its artwork is displayed', () => {
+    mockDesktop = true;
+    jest.useFakeTimers();
+    render(<EarnHomeBanner banners={[linkedBanner]} isLoading={false} />);
+    act(() => {
+      jest.advanceTimersByTime(6500);
+    });
+    expect(screen.getByTestId('banner-skeleton')).toBeTruthy();
+    expect(getLayerOpacity(linkedBanner.imageTitle ?? '')).toBe('0');
+    expect(getLayerOpacity(linkedBanner.title)).toBe('0');
+    expect(
+      mockPressHandlers[EarnTestIDs.bannerItem(linkedBanner.bannerId)],
+    ).toBeUndefined();
+    showArtwork();
+    expect(screen.queryByTestId('banner-skeleton')).toBeNull();
+    expect(getLayerOpacity(linkedBanner.imageTitle ?? '')).toBe('1');
+    expect(getLayerOpacity(linkedBanner.title)).toBe('1');
+    expect(
+      mockPressHandlers[EarnTestIDs.bannerItem(linkedBanner.bannerId)],
+    ).toBeDefined();
   });
 
   it('keeps only the bottom bar when the artwork fails to load', () => {

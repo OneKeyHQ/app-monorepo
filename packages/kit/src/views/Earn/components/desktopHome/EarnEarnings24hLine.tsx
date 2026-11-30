@@ -35,7 +35,7 @@ export function EarnEarnings24hLine({
   isHidden,
   useDesktopHomeHint = false,
 }: {
-  earnings24h: string;
+  earnings24h?: string;
   currency: string;
   isHidden: boolean;
   useDesktopHomeHint?: boolean;
@@ -49,23 +49,30 @@ export function EarnEarnings24hLine({
   });
   return (
     <XStack ai="center" gap={useDesktopHomeHint ? '$2' : '$1.5'}>
-      <NumberSizeableTextWrapper
-        hideValue
-        size="$bodyMdMedium"
-        formatter="value"
-        formatterOptions={{
-          currency,
-          showPlusMinusSigns: Number(earnings24h) !== 0,
-        }}
-        color={isHidden ? '$textSubdued' : getNumberColor(earnings24h)}
-        y={
-          isHidden
-            ? Math.round(getFontSize('$bodyMdMedium') * ASTERISK_DROP)
-            : undefined
-        }
-      >
-        {earnings24h}
-      </NumberSizeableTextWrapper>
+      {earnings24h === undefined ? (
+        <SizableText size="$bodyMdMedium" color="$textSubdued">
+          {isHidden ? '****' : '—'}
+        </SizableText>
+      ) : (
+        <NumberSizeableTextWrapper
+          hideValue
+          size="$bodyMdMedium"
+          formatter="value"
+          formatterOptions={{
+            currency,
+            showPlusMinusSigns:
+              !useDesktopHomeHint && Number(earnings24h) !== 0,
+          }}
+          color={isHidden ? '$textSubdued' : getNumberColor(earnings24h)}
+          y={
+            isHidden
+              ? Math.round(getFontSize('$bodyMdMedium') * ASTERISK_DROP)
+              : undefined
+          }
+        >
+          {earnings24h}
+        </NumberSizeableTextWrapper>
+      )}
       {useDesktopHomeHint ? (
         <Tooltip
           placement="bottom-start"

@@ -314,7 +314,8 @@ function BasicEarnHome({
       return undefined;
     }
 
-    const { investments } = portfolioData;
+    const investments =
+      portfolioData.availableInvestments ?? portfolioData.investments;
     const total = investments.reduce((sum, inv) => {
       const valueUsd = Number(inv.totalFiatValueUsd ?? 0);
       if (valueUsd >= 0.01) {
@@ -336,10 +337,9 @@ function BasicEarnHome({
       return portfolioData.earnTotalFiatValue.toFixed();
     }
 
-    // Keep the last account-scoped aggregate stable while individual
-    // investments refresh. A first load without this cache remains progressive.
+    // A desktop first read values only the positions that have answered.
     if (
-      (!platformEnv.isDesktop || portfolioData.principalRead === 'pending') &&
+      !platformEnv.isDesktop &&
       portfolioData.cachedOverviewTotalFiatValue !== undefined
     ) {
       return portfolioData.cachedOverviewTotalFiatValue || '0';
@@ -368,11 +368,24 @@ function BasicEarnHome({
       return filteredEarnings24h;
     }
 
-    if (portfolioData.cachedOverviewEarnings24h !== undefined) {
+    // Airdrop details can include withdrawing principal, but they never
+    // contribute to estimated earnings. Ordinary vault reads own this sum.
+    if (
+      platformEnv.isDesktop &&
+      (portfolioData.principalRead === 'complete' ||
+        portfolioData.principalRead === 'airdropIncomplete')
+    ) {
+      return portfolioData.earnTotalEarnings24hFiatValue.toFixed();
+    }
+
+    if (
+      !platformEnv.isDesktop &&
+      portfolioData.cachedOverviewEarnings24h !== undefined
+    ) {
       return portfolioData.cachedOverviewEarnings24h || '0';
     }
 
-    return portfolioData.investments
+    return (portfolioData.availableInvestments ?? portfolioData.investments)
       .reduce((sum, inv) => {
         if (inv.assets.length === 0 && inv.airdropAssets.length > 0) {
           return sum;
@@ -384,6 +397,9 @@ function BasicEarnHome({
     filteredEarnings24h,
     hasPortfolioRows,
     portfolioData.cachedOverviewEarnings24h,
+    portfolioData.earnTotalEarnings24hFiatValue,
+    portfolioData.principalRead,
+    portfolioData.availableInvestments,
     portfolioData.investments,
   ]);
 

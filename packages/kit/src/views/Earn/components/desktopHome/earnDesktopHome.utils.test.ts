@@ -32,6 +32,7 @@ import {
   getHoldRowTarget,
   getLoanAssetType,
   getLoanNetApy,
+  isHomeSubtotalUpdating,
   parseCompactFiatText,
   pickLoanPreviewPairs,
   pickTileOffers,
@@ -2221,5 +2222,38 @@ describe('an open token in the Earn table', () => {
         pickedNetworkIds: ['evm--1'],
       }).aprRange,
     ).toEqual({ min: 9.1, max: 9.1 });
+  });
+});
+
+describe('desktop home partial valuation', () => {
+  const firstRead = {
+    canDisplay: true,
+    hasPricedPrincipal: true,
+    principalRead: 'pending',
+    isPortfolioSettled: false,
+    hasPositionSnapshot: false,
+    hasReadError: false,
+  } as const;
+  it('shows known balances while independent reads are pending', () => {
+    expect(isHomeSubtotalUpdating(firstRead)).toBe(true);
+    const settled = {
+      ...firstRead,
+      principalRead: 'complete',
+      isPortfolioSettled: true,
+    } as const;
+    expect(isHomeSubtotalUpdating(settled)).toBe(true);
+    expect(
+      isHomeSubtotalUpdating({ ...settled, hasPositionSnapshot: true }),
+    ).toBe(false);
+    expect(isHomeSubtotalUpdating({ ...settled, hasReadError: true })).toBe(
+      false,
+    );
+  });
+  it.each([
+    { canDisplay: false },
+    { hasPricedPrincipal: false },
+    { isPortfolioSettled: true },
+  ])('does not display an unverified subtotal: %j', (condition) => {
+    expect(isHomeSubtotalUpdating({ ...firstRead, ...condition })).toBe(false);
   });
 });

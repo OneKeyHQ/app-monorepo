@@ -51,7 +51,7 @@ import {
   usePressableSurface,
 } from './earnDesktopPressable';
 import { EarnMoreToggle } from './EarnMoreToggle';
-import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
+import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
 import type {
@@ -313,24 +313,33 @@ function BasicHoldRow({
   const badge = getOfferBadge(best);
   const badges =
     best?.kind === 'protocol' ? best.item.provider.badges : undefined;
-  const badgeElement =
-    platformEnv.isDesktop && hasEarnBadgeKeys(badges)
-      ? renderEarnBonusMark(badges)
-      : badge && (
-          <Badge badgeType={badge.badgeType} badgeSize="sm" flexShrink={0}>
-            <Badge.Text>{badge.tag}</Badge.Text>
-          </Badge>
-        );
+  const badgeElement = platformEnv.isDesktop
+    ? renderEarnBonusMark(badges)
+    : badge && (
+        <Badge badgeType={badge.badgeType} badgeSize="sm" flexShrink={0}>
+          <Badge.Text>{badge.tag}</Badge.Text>
+        </Badge>
+      );
   const symbolText = (
     <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
       {symbol}
     </SizableText>
   );
-  const fixedLine = best.isFixedRate ? (
+  const fixedLine = best?.isFixedRate ? (
     <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
       {intl.formatMessage({ id: ETranslations.defi_fixed_rate })}
     </SizableText>
   ) : null;
+  const rateDetails = best ? (
+    <>
+      <OfferRate offer={best} />
+      <YearlyLine row={row} />
+    </>
+  ) : (
+    <SizableText size="$bodyLgMedium" color="$textSubdued">
+      —
+    </SizableText>
+  );
   const tokenImageUri = getHoldRowImageUri(row, Boolean(platformEnv.isDesktop));
   return (
     <EarnDesktopSurfaceProvider value={surface}>
@@ -382,10 +391,7 @@ function BasicHoldRow({
             <YStack {...COLUMNS.balance}>
               <RowBalance row={row} />
             </YStack>
-            <YStack {...COLUMNS.apr}>
-              <OfferRate offer={best} />
-              <YearlyLine row={row} />
-            </YStack>
+            <YStack {...COLUMNS.apr}>{rateDetails}</YStack>
             <XStack w={ACTION_WIDTH} flexShrink={0} jc="flex-end">
               <Button
                 testID={`earn-desktop-hold-earn-${symbol}`}
@@ -434,8 +440,7 @@ function BasicHoldRow({
                 or the rate; under the rate's lines it still says why the
                 rate is green */}
             <YStack ai="flex-end" flexShrink={0} minWidth={NARROW_RATE_WIDTH}>
-              <OfferRate offer={best} />
-              <YearlyLine row={row} />
+              {rateDetails}
               {badgeElement ? <XStack mt="$1.5">{badgeElement}</XStack> : null}
             </YStack>
           </>
@@ -561,7 +566,10 @@ function BasicEarnDesktopHoldCard({
   // complete too
   const shownRef = useRef(shown);
   shownRef.current = shown;
-  const shownKey = shown.map((row) => row.key).join('|');
+  const shownKey = shown
+    .filter((row) => !row.offersUnavailable)
+    .map((row) => row.key)
+    .join('|');
   useEffect(() => {
     let index = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;

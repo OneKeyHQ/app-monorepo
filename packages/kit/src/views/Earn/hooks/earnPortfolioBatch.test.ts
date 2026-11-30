@@ -4,6 +4,7 @@ import {
   buildEarnPortfolioBatchGroups,
   createEarnPortfolioRequestKey,
   matchEarnPortfolioBatchRequest,
+  runEarnPortfolioReads,
   shouldUseEarnPortfolioBatchFetch,
 } from './earnPortfolioBatch';
 
@@ -356,4 +357,31 @@ describe('earnPortfolioBatch', () => {
       }),
     ).toEqual(request);
   });
+});
+
+it('preserves the non-desktop single-first order and the six-read limit', async () => {
+  const firstWave = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<void>();
+  const starts: string[] = [];
+  const running = runEarnPortfolioReads({
+    balanceSources: false,
+    singleReads: Array.from({ length: 8 }, (_, i) => async () => {
+      starts.push(`single-${i}`);
+      if (starts.length === 6) firstWave.resolve();
+      await slow.promise;
+    }),
+    batchReads: [
+      async () => {
+        starts.push('batch');
+      },
+    ],
+  });
+  await firstWave.promise;
+  try {
+    expect(starts).toEqual(Array.from({ length: 6 }, (_, i) => `single-${i}`));
+  } finally {
+    slow.resolve();
+    await running;
+  }
+  expect(starts.slice(6)).toEqual(['single-6', 'single-7', 'batch']);
 });

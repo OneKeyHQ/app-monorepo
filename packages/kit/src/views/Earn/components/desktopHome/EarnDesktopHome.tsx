@@ -35,6 +35,7 @@ import {
   deriveLendingSupply,
   estimateBorrowInterest24h,
   getAirdropPrincipal,
+  isHomeSubtotalUpdating,
   sumBorrowedFiat,
   sumPortfolioDeposits,
 } from './earnDesktopHome.utils';
@@ -78,7 +79,8 @@ const BROWSE_ANCHOR_ID = 'earn-desktop-browse';
 const BANNER_WIDTH = 460;
 // The banner block's own room around its card, each side
 const BANNER_INSET = 20;
-// Until the hero has been measured
+// Web matches the measured hero height. Desktop uses the portfolio state.
+const DESKTOP_POSITION_BANNER_HEIGHT = 264;
 const BANNER_CARD_HEIGHT = 232;
 // The banner art's own height: a shorter hero (an account without positions)
 // must not crop it
@@ -293,6 +295,7 @@ export function EarnDesktopHome({
     !activeAccount.indexedAccount;
 
   const {
+    isAccountAligned,
     marketList,
     markets,
     isMarketsLoaded,
@@ -354,11 +357,58 @@ export function EarnDesktopHome({
         : airdropPrincipal,
     [portfolioData.availableInvestments, airdropPrincipal],
   );
+  const hasMarketReadError = Boolean(
+    platformEnv.isDesktop && accountMarkets.hasError,
+  );
+  const useVerifiedMarketEntries =
+    platformEnv.isDesktop &&
+    (!accountMarkets.hasPositionSnapshot || hasMarketReadError);
+  const visibleInvestments = platformEnv.isDesktop
+    ? (portfolioData.availableInvestments ?? investments)
+    : investments;
+  const currentMarkets = useMemo(
+    () =>
+      useVerifiedMarketEntries
+        ? accountMarkets.entries.filter(
+            (entry) =>
+              !entry.accountDataUnavailable && !entry.accountIdentityUnverified,
+          )
+        : accountMarkets.entries,
+    [accountMarkets.entries, useVerifiedMarketEntries],
+  );
+  const visibleLending = useMemo(
+    () =>
+      useVerifiedMarketEntries || portfolioData.availableInvestments
+        ? deriveLendingSupply({
+            entries: currentMarkets,
+            investments: visibleInvestments,
+          })
+        : lending,
+    [
+      useVerifiedMarketEntries,
+      portfolioData.availableInvestments,
+      currentMarkets,
+      visibleInvestments,
+      lending,
+    ],
+  );
+  const valuedSupply = visibleLending.lendingTotal;
+  const currentLoans = useVerifiedMarketEntries
+    ? currentMarkets
+    : accountMarkets.loans;
+  const valuedDebt = useMemo(
+    () => sumBorrowedFiat(currentLoans),
+    [currentLoans],
+  );
+  const borrowInterest24h = useMemo(
+    () => estimateBorrowInterest24h(currentLoans),
+    [currentLoans],
+  );
   const shares = useMemo(
     () =>
       buildProtocolShares({
-        investments: investments.map((investment) => {
-          const extra = airdropPrincipal.byInvestment.get(investment);
+        investments: visibleInvestments.map((investment) => {
+          const extra = availableAirdropPrincipal.byInvestment.get(investment);
           return extra
             ? {
                 ...investment,
@@ -368,42 +418,14 @@ export function EarnDesktopHome({
               }
             : investment;
         }),
-        lendingSupplies: lending.lendingSupplies,
+        lendingSupplies: visibleLending.lendingSupplies,
       }),
-    [investments, lending.lendingSupplies, airdropPrincipal],
+    [
+      visibleInvestments,
+      visibleLending.lendingSupplies,
+      availableAirdropPrincipal,
+    ],
   );
-  const borrowedTotal = useMemo(
-    () => sumBorrowedFiat(accountMarkets.loans),
-    [accountMarkets.loans],
-  );
-  const borrowInterest24h = useMemo(
-    () => estimateBorrowInterest24h(accountMarkets.loans),
-    [accountMarkets.loans],
-  );
-  const hasMarketReadError = Boolean(
-    platformEnv.isDesktop && accountMarkets.hasError,
-  );
-  const currentLending = useMemo(() => {
-    if (!hasMarketReadError) return undefined;
-    const entries = accountMarkets.entries.filter(
-      (entry) =>
-        !entry.accountDataUnavailable && !entry.accountIdentityUnverified,
-    );
-    return {
-      supplied: deriveLendingSupply({
-        entries,
-        investments: portfolioData.availableInvestments ?? investments,
-      }).lendingTotal,
-      borrowed: sumBorrowedFiat(entries),
-    };
-  }, [
-    accountMarkets.entries,
-    hasMarketReadError,
-    investments,
-    portfolioData.availableInvestments,
-  ]);
-  const valuedSupply = currentLending?.supplied ?? lending.lendingTotal;
-  const valuedDebt = currentLending?.borrowed ?? borrowedTotal;
   const totalFiatValue = computeNetWorth({
     depositsFiatValue: availableAirdropPrincipal.value
       .plus(displayTotalFiatValue || 0)
@@ -412,9 +434,20 @@ export function EarnDesktopHome({
     borrowedTotal: valuedDebt,
   });
   // The supply counted in net worth earns too
-  const earnings24h = new BigNumber(displayEarnings24h ?? 0)
-    .plus(lending.interest24h)
-    .toFixed();
+  // Airdrop details can contain principal or rewards, but never contribute
+  // estimated daily yield. Only normal positions and lending supply own it.
+  const earningsAvailable =
+    !platformEnv.isDesktop ||
+    (isPortfolioSettled &&
+      (portfolioData.principalRead === 'complete' ||
+        portfolioData.principalRead === 'airdropIncomplete') &&
+      accountMarkets.hasPositionSnapshot &&
+      !hasMarketReadError);
+  const earnings24h = earningsAvailable
+    ? new BigNumber(displayEarnings24h ?? 0)
+        .plus(visibleLending.interest24h)
+        .toFixed()
+    : undefined;
   const portfolioDeposits = useMemo(
     () => sumPortfolioDeposits(investments),
     [investments],
@@ -481,24 +514,27 @@ export function EarnDesktopHome({
     availableAirdropPrincipal.value.gt(0) ||
     valuedSupply > 0 ||
     valuedDebt.gt(0) ||
-    (portfolioData.availableInvestments ?? investments).some((investment) =>
-      new BigNumber(investment.totalFiatValue).gt(0),
-    );
-  const partialValueLabel =
-    hasUnavailableTotal && hasPricedPrincipal
-      ? intl.formatMessage({
-          id:
-            hasPrincipalError || hasMarketReadError
-              ? ETranslations.subsidy_records_partial__msg
-              : ETranslations.wallet_partial_price_unavailable,
-        })
-      : undefined;
+    new BigNumber(displayTotalFiatValue ?? 0).gt(0);
+  const hasCurrentDesktopOwner = Boolean(
+    platformEnv.isDesktop &&
+    activeAccount.ready &&
+    isAccountAligned &&
+    (!wallet.isExternalOwner || (wallet.ownerToken && wallet.isOwnerCurrent())),
+  );
+  const isValueUpdating = isHomeSubtotalUpdating({
+    canDisplay: hasCurrentDesktopOwner && !hasNoWallet,
+    hasPricedPrincipal,
+    principalRead: portfolioData.principalRead,
+    isPortfolioSettled,
+    hasPositionSnapshot: accountMarkets.hasPositionSnapshot,
+    hasReadError: hasMarketReadError,
+  });
 
   // The wide desktop's empty portfolio is independent of the guide's
   // visibility and of the separate wallet holdings lookup.
   const showEmptyPortfolioHome =
     isWideDesktop &&
-    activeAccount.ready &&
+    hasCurrentDesktopOwner &&
     !hasPositions &&
     (hasNoWallet ||
       (isPortfolioSettled &&
@@ -524,9 +560,7 @@ export function EarnDesktopHome({
     canDisplay: canShowReadyToEarn,
     marketsPending,
   });
-  // Partial sums are wrong numbers: the hero waits for the portfolio and the
-  // markets, and without positions for the wallet's rows too, so it never
-  // shows a zero first; then it shows at once
+  // Publishing the account total still requires every source to settle.
   const isHeroLoading =
     !hasNoWallet &&
     (!isPortfolioSettled ||
@@ -538,6 +572,7 @@ export function EarnDesktopHome({
   const isHeroDisplayLoading = platformEnv.isDesktop
     ? !hasNoWallet &&
       !readyToEarn &&
+      !isValueUpdating &&
       (!isPortfolioSettled ||
         !isPrincipalVerified ||
         !accountMarkets.hasPositionSnapshot ||
@@ -546,13 +581,17 @@ export function EarnDesktopHome({
           !hasMissingAssetError &&
           !hold.isLoaded))
     : !readyToEarn && (isHeroLoading || (canShowReadyToEarn && marketsPending));
+  const isBalanceLoading =
+    (platformEnv.isDesktop && !hasCurrentDesktopOwner) ||
+    (isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError);
   const { scope: currentGuideScope, isPending: isGuideScopePending } =
     useEarnDesktopGuideScope({
       accountId: activeAccount.account?.id,
       indexedAccountId: activeAccount.indexedAccount?.id,
     });
   const guidePositionsLoading = platformEnv.isDesktop
-    ? !isPortfolioSettled ||
+    ? !hasCurrentDesktopOwner ||
+      !isPortfolioSettled ||
       !isPrincipalVerified ||
       !accountMarkets.hasPositionSnapshot
     : isHeroLoading;
@@ -610,7 +649,19 @@ export function EarnDesktopHome({
   });
   const { id: netWorthCurrencyId } = useCurrency();
   useEffect(() => {
-    if (hasUnavailableTotal && netWorthAccountKey) {
+    if (platformEnv.isDesktop && !hasCurrentDesktopOwner) return;
+    if (
+      hasUnavailableTotal &&
+      netWorthAccountKey &&
+      earnings24h !== undefined &&
+      hasPositions
+    ) {
+      publishHomeNetWorth({
+        accountKey: netWorthAccountKey,
+        currencyId: netWorthCurrencyId,
+        earnings24h,
+      });
+    } else if (hasUnavailableTotal && netWorthAccountKey) {
       clearHomeNetWorth(netWorthAccountKey, netWorthCurrencyId);
     } else if (!isHeroLoading && !hasNoWallet && netWorthAccountKey) {
       publishHomeNetWorth({
@@ -619,13 +670,15 @@ export function EarnDesktopHome({
         value: totalFiatValue,
         earnings24h,
         change24h:
-          (new BigNumber(earnings24h).toNumber() || 0) - borrowInterest24h,
+          (new BigNumber(earnings24h ?? 0).toNumber() || 0) - borrowInterest24h,
       });
     }
   }, [
     borrowInterest24h,
     earnings24h,
     hasNoWallet,
+    hasPositions,
+    hasCurrentDesktopOwner,
     hasUnavailableTotal,
     isHeroLoading,
     netWorthAccountKey,
@@ -806,10 +859,12 @@ export function EarnDesktopHome({
   // banner goes under it, as on the phone
   const hasBanner = media.gtLg && hasBannerContent;
   const hasStackedBanner = !media.gtLg && hasBannerContent;
-  const bannerCardHeight = Math.max(
-    heroHeight ?? BANNER_CARD_HEIGHT,
-    BANNER_MIN_HEIGHT,
-  );
+  const desktopBannerHeight = showEmptyPortfolioHome
+    ? BANNER_MIN_HEIGHT
+    : DESKTOP_POSITION_BANNER_HEIGHT;
+  const bannerCardHeight = platformEnv.isDesktop
+    ? desktopBannerHeight
+    : Math.max(heroHeight ?? BANNER_CARD_HEIGHT, BANNER_MIN_HEIGHT);
   // Under the hero the card keeps the art's proportions, so the art shows
   // whole: as wide as the page, up to the width of the card beside the hero
   // on a wide screen. Narrower than the art, it keeps the art's height, as
@@ -853,11 +908,14 @@ export function EarnDesktopHome({
       />
     ) : null;
   const canShowPortfolioValue =
-    Boolean(platformEnv.isDesktop && !hasNoWallet && isPortfolioSettled) &&
-    hasPricedPrincipal &&
-    (isPrincipalVerified || hasPrincipalError);
+    isValueUpdating ||
+    (hasCurrentDesktopOwner &&
+      !hasNoWallet &&
+      isPortfolioSettled &&
+      hasPricedPrincipal &&
+      (isPrincipalVerified || hasPrincipalError));
   const replaceHeroWithReadError =
-    (accountMarkets.hasError && !partialValueLabel) ||
+    (accountMarkets.hasError && !canShowPortfolioValue) ||
     (wallet.hasError && !canShowPortfolioValue && media.gtMd);
   const homeReadError =
     (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
@@ -881,14 +939,13 @@ export function EarnDesktopHome({
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
         hasUnpricedPosition={hasUnavailableTotal}
-        partialValueLabel={partialValueLabel}
+        isValueUpdating={isValueUpdating}
+        hasPricedPrincipal={hasPricedPrincipal}
         earnings24h={earnings24h}
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={
-          isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError
-        }
+        isLoading={isBalanceLoading}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -975,23 +1032,23 @@ export function EarnDesktopHome({
     <EarnDesktopHero
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
-      partialValueLabel={partialValueLabel}
+      isValueUpdating={isValueUpdating}
+      hasPricedPrincipal={hasPricedPrincipal}
       earnings24h={earnings24h}
       borrowInterest24h={borrowInterest24h}
       shares={shares}
       readyToEarn={readyToEarn}
-      isLoading={
-        isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError
-      }
+      isLoading={isBalanceLoading}
       isRefreshing={isRefreshing}
       hasPositions={hasPositions}
       isActive={isActive}
+      isEmptyPortfolio={showEmptyPortfolioHome}
       minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
       rewards={rewardPills}
       onOpenProtocols={handleOpenProtocols}
-      onHeightChange={setHeroHeight}
+      onHeightChange={platformEnv.isDesktop ? undefined : setHeroHeight}
       useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
     />
   );
@@ -1002,9 +1059,7 @@ export function EarnDesktopHome({
         {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
         <YStack gap="$8">
-          {/* The banner card is as tall as the hero beside it; its dots, when
-              there are several banners, sit below. The row must not stretch
-              the hero, or its height would follow the banner's */}
+          {/* The dots sit below the card, outside the height of this row. */}
           <XStack gap="$5" ai="flex-start">
             {!platformEnv.isDesktop && guide.isShown ? (
               <EarnDesktopGuideCard

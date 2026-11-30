@@ -29,6 +29,7 @@ import {
 import { resolveUniquePortfolioClaimSourceIdentity } from '../../utils/portfolioClaimUtils';
 import { buildAprRangeText } from '../AprText.utils';
 
+import type { IUseEarnPortfolioReturn } from '../../hooks/useEarnPortfolio';
 import type { IPortfolioClaimProtocolIdentity } from '../../utils/portfolioClaimUtils';
 
 export type IEarnDesktopMarketReserves = {
@@ -317,6 +318,30 @@ export function findPositionDeposit(
     (protocolToken.vaults.size === 1 && protocolToken.vaults.has(''))
     ? protocolToken.fiatValue
     : undefined;
+}
+
+/** A first-read subtotal is display-only until the current account's sources settle. */
+export function isHomeSubtotalUpdating({
+  canDisplay,
+  hasPricedPrincipal,
+  principalRead,
+  isPortfolioSettled,
+  hasPositionSnapshot,
+  hasReadError,
+}: {
+  canDisplay: boolean;
+  hasPricedPrincipal: boolean;
+  principalRead: IUseEarnPortfolioReturn['principalRead'];
+  isPortfolioSettled: boolean;
+  hasPositionSnapshot: boolean;
+  hasReadError: boolean;
+}) {
+  return (
+    canDisplay &&
+    hasPricedPrincipal &&
+    ((principalRead === 'pending' && !isPortfolioSettled) ||
+      (principalRead === 'complete' && !hasPositionSnapshot && !hasReadError))
+  );
 }
 
 /** Every deposit, lending supply included, less what the loans owe. */

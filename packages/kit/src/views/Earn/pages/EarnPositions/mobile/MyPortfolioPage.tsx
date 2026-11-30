@@ -70,6 +70,7 @@ import { PortfolioLendingActionsProvider } from '../EarnLendingActions';
 import { DeFiAssetsTab } from './DeFiAssetsTab';
 import {
   EARN_LENDING_MARKET_SOURCE,
+  getPortfolioEarnings24h,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
   withLendingMarketPositions,
@@ -849,11 +850,8 @@ export function MyPortfolioPage({
       isPositionsLoading ||
       desktopPositionsError),
   );
-  const partialRewardsLabel =
-    rewardsIncomplete && new BigNumber(rewardsHeaderFiat).gt(0)
-      ? intl.formatMessage({ id: ETranslations.subsidy_records_partial__msg })
-      : undefined;
-  const rewardsUnknown = rewardsIncomplete && !partialRewardsLabel;
+  const rewardsUnknown =
+    rewardsIncomplete && !new BigNumber(rewardsHeaderFiat).gt(0);
   const tabs = (
     <UnderlineTabs<IPrimaryTab>
       tabs={[
@@ -876,7 +874,6 @@ export function MyPortfolioPage({
               isLoading={
                 platformEnv.isDesktop ? rewardsUnknown : isRewardsLoading
               }
-              partialValueLabel={partialRewardsLabel}
               onPress={() => handleTabChange('rewards')}
             />
           ) : undefined,
@@ -910,22 +907,37 @@ export function MyPortfolioPage({
     platformEnv.isDesktop &&
     (portfolioError || view.principalValue.hasUnavailableValue),
   );
-  const partialValueLabel =
-    totalsUnavailable && view.principalValue.hasAvailableValue
-      ? intl.formatMessage({
-          id: portfolioError
-            ? ETranslations.subsidy_records_partial__msg
-            : ETranslations.wallet_partial_price_unavailable,
-        })
-      : undefined;
-  const isValueUnknown = totalsUnavailable && !partialValueLabel;
+  const hasPartialValue =
+    totalsUnavailable && view.principalValue.hasAvailableValue;
+  const isValueUnknown = totalsUnavailable && !hasPartialValue;
   const portfolioTotal = String(view.totalValue);
   const shownNetWorth =
-    partialValueLabel || platformEnv.isNative
+    hasPartialValue || platformEnv.isNative
       ? portfolioTotal
       : (homeNetWorth ?? portfolioTotal);
   const isEmptyAssets =
     !isPositionListLoading && !portfolioError && !view.protocols.length;
+  // Direct navigation may have no figures published by the home page.
+  const headerEarnings = useMemo(() => {
+    if (!platformEnv.isDesktop) return homeFigures?.earnings24h;
+    if (!tableLayout || isEmptyAssets) return undefined;
+    if (!isFirstLoad && !portfolioError && !readOnlyPositions?.size) {
+      return (
+        getPortfolioEarnings24h(loadedResponse, lendingMarkets.entries) ??
+        homeFigures?.earnings24h
+      );
+    }
+    return homeFigures?.earnings24h;
+  }, [
+    tableLayout,
+    isEmptyAssets,
+    homeFigures?.earnings24h,
+    isFirstLoad,
+    portfolioError,
+    readOnlyPositions,
+    loadedResponse,
+    lendingMarkets.entries,
+  ]);
   const refreshButton = (
     <IconButton
       testID="earn-my-portfolio-refresh"
@@ -942,14 +954,10 @@ export function MyPortfolioPage({
   const regularHeader = tableLayout ? (
     <EarnPortfolioDesktopHeader
       netWorth={isValueUnknown ? undefined : shownNetWorth}
-      partialValueLabel={partialValueLabel}
-      earnings24h={
-        totalsUnavailable || (platformEnv.isDesktop && isEmptyAssets)
-          ? undefined
-          : homeFigures?.earnings24h
-      }
-      change24h={homeFigures?.change24h}
-      isLoading={isFirstLoad && !partialValueLabel && !portfolioError}
+      earnings24h={headerEarnings}
+      showEarnings={Boolean(platformEnv.isDesktop && view.protocols.length)}
+      change24h={totalsUnavailable ? undefined : homeFigures?.change24h}
+      isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
       isActive={isFocused}
       refreshButton={
         !isValueUnknown || retryFromNetWorth ? refreshButton : undefined
@@ -958,12 +966,9 @@ export function MyPortfolioPage({
   ) : (
     <PortfolioTotalsHeader
       refreshButton={retryFromNetWorth ? refreshButton : undefined}
-      defiAssetsFiatValue={shownNetWorth}
-      partialValueLabel={partialValueLabel}
+      defiAssetsFiatValue={isValueUnknown ? undefined : shownNetWorth}
       rewardsFiatValue={rewardsUnknown ? undefined : rewardsHeaderFiat}
-      partialRewardsLabel={partialRewardsLabel}
-      totalsUnavailable={totalsUnavailable}
-      isLoading={isFirstLoad && !partialValueLabel && !portfolioError}
+      isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
     />
   );
 

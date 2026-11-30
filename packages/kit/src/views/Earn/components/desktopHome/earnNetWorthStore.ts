@@ -13,7 +13,8 @@ type IHomeNetWorth = {
   /** The indexed account, or the account where there is none */
   accountKey: string;
   currencyId: string;
-  value: string;
+  /** Only a complete valuation may replace the portfolio page’s own total. */
+  value?: string;
   /** The estimated earnings of a day, as the home states them under it */
   earnings24h?: string;
   /** What the total grows by in a day: the earnings less the loans' interest */

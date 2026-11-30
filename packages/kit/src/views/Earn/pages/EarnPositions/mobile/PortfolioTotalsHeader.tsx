@@ -29,7 +29,6 @@ function TotalCell({
   label,
   value,
   tooltip,
-  partialLabel,
   action,
   fill,
   isLoading,
@@ -37,7 +36,6 @@ function TotalCell({
   label: string;
   value?: string;
   tooltip?: IEarnTextTooltip;
-  partialLabel?: string;
   action?: React.ReactNode;
   /** the phone splits the row in half; the wide layout keeps the pair together */
   fill: boolean;
@@ -99,11 +97,6 @@ function TotalCell({
       ) : (
         figure
       )}
-      {partialLabel ? (
-        <SizableText size="$bodySm" color="$textSubdued">
-          {partialLabel}
-        </SizableText>
-      ) : null}
     </YStack>
   );
 }
@@ -115,19 +108,13 @@ function TotalCell({
 export function PortfolioTotalsHeader({
   defiAssetsFiatValue,
   rewardsFiatValue,
-  partialRewardsLabel,
   isLoading = false,
-  totalsUnavailable = false,
-  partialValueLabel,
   refreshButton,
 }: {
-  defiAssetsFiatValue: string;
+  defiAssetsFiatValue?: string;
   rewardsFiatValue?: string;
-  partialRewardsLabel?: string;
   /** a first load: both figures wait for every protocol */
   isLoading?: boolean;
-  totalsUnavailable?: boolean;
-  partialValueLabel?: string;
   refreshButton?: React.ReactNode;
 }) {
   const intl = useIntl();
@@ -157,11 +144,7 @@ export function PortfolioTotalsHeader({
               ? ETranslations.earn_defi_assets__title
               : ETranslations.defi_net_worth,
           })}
-          value={
-            totalsUnavailable && !partialValueLabel
-              ? undefined
-              : defiAssetsFiatValue
-          }
+          value={defiAssetsFiatValue}
           action={refreshButton}
           fill={!isTableLayout}
           isLoading={isLoading}
@@ -169,25 +152,11 @@ export function PortfolioTotalsHeader({
         <TotalCell
           label={intl.formatMessage({ id: ETranslations.earn_rewards })}
           value={rewardsFiatValue}
-          partialLabel={
-            partialRewardsLabel === partialValueLabel
-              ? undefined
-              : partialRewardsLabel
-          }
           tooltip={rewardsTooltip}
           fill={!isTableLayout}
           isLoading={isLoading && !platformEnv.isDesktop}
         />
       </XStack>
-      {partialValueLabel ? (
-        <SizableText
-          testID="earn-my-portfolio-partial-value"
-          size="$bodySm"
-          color="$textSubdued"
-        >
-          {partialValueLabel}
-        </SizableText>
-      ) : null}
       <SizableText size="$bodySm" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.earn_defi_scope_note__desc })}
       </SizableText>

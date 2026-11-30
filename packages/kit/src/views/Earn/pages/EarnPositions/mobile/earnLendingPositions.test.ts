@@ -13,6 +13,7 @@ import type {
 
 import {
   buildLendingMarketSummary,
+  getPortfolioEarnings24h,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
   lendingPendingTxsOf,
@@ -293,6 +294,95 @@ describe('withLendingMarketPositions', () => {
     expect(added.assets.map((asset) => asset.symbol)).toEqual(['DAI']);
     expect(added.debts).toEqual([]);
     expect(added.earn.healthFactorDetail).toBeUndefined();
+  });
+
+  it('counts each investment once per owner and adds only supply missing from the positions API', () => {
+    const deposit = position({
+      networkId: 'evm--1',
+      chain: 'evm',
+      protocol: 'aave',
+      protocolName: 'Aave',
+      category: 'lending',
+      groupId: 'active',
+      name: 'ETH',
+      assets: [token({ symbol: 'ETH', amount: '1', price: 3500 })],
+    });
+    deposit.earn.investment.earnings24hFiatValue = '0.08';
+    const cooldown = { ...deposit, groupId: 'unstaking' };
+    const airdrop = {
+      ...deposit,
+      groupId: 'airdrop',
+      earn: {
+        ...deposit.earn,
+        airdropRows: [{ kind: 'unstaking' as const, title: { text: '' } }],
+        investment: { totalFiatValue: '125', earnings24hFiatValue: '0' },
+      },
+    };
+    const otherOwner = { ...deposit, owner: 'second-account' };
+    const earned = {
+      ...deposit,
+      groupId: 'second-vault',
+      earn: {
+        ...deposit.earn,
+        manage: { ...deposit.earn.manage, vault: 'second' },
+        investment: { totalFiatValue: '1', earnings24hFiatValue: '0.02' },
+        airdropRows: [{ kind: 'reward' as const, title: { text: '' } }],
+      },
+    };
+    const otherSupply = reserves({
+      supplied: [
+        ['ETH', '1', '3500'],
+        ['DAI', '365', '365'],
+      ],
+      borrowed: [['USDC', '100', '100']],
+    });
+    otherSupply.supplied.assets[0].apyDetail = { apy: '100' };
+    otherSupply.supplied.assets[1].apyDetail = { apy: '1' };
+    const response = {
+      ...EMPTY,
+      positions: { 'evm--1': [airdrop, cooldown, deposit, otherOwner, earned] },
+    };
+    const entry = { ...loan, reserves: otherSupply };
+    expect(getPortfolioEarnings24h(response, [entry])).toBe('0.19');
+    otherSupply.supplied.assets[1].apyDetail.apy = '';
+    expect(getPortfolioEarnings24h(response, [entry])).toBeUndefined();
+    expect(
+      getPortfolioEarnings24h(response, [
+        { ...entry, accountIdentityUnverified: true },
+      ]),
+    ).toBeUndefined();
+    expect(
+      getPortfolioEarnings24h(
+        {
+          ...response,
+          errors: [{ vault: '', symbol: 'ETH', errorCode: 'failed' }],
+        },
+        [],
+      ),
+    ).toBeUndefined();
+    expect(
+      getPortfolioEarnings24h(
+        {
+          ...EMPTY,
+          positions: {
+            'evm--1': [
+              deposit,
+              {
+                ...deposit,
+                earn: {
+                  ...deposit.earn,
+                  investment: {
+                    ...deposit.earn.investment,
+                    earnings24hFiatValue: '0.09',
+                  },
+                },
+              },
+            ],
+          },
+        },
+        [],
+      ),
+    ).toBeUndefined();
   });
 
   it('adds nothing for markets the account holds nothing in', () => {

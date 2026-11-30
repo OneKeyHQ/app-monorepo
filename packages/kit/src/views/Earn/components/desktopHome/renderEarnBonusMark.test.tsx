@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 
 import { render, screen } from '@testing-library/react';
 
-import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
+import { renderEarnBonusMark } from './renderEarnBonusMark';
 
 jest.mock('@onekeyhq/components', () => ({
   Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
@@ -41,7 +41,12 @@ it('uses the configured Bonus key even when another French tag has the same labe
   expect(screen.queryByRole('img')).toBeNull();
 });
 
-it('keeps the existing translated label display for older list responses', () => {
-  expect(hasEarnBadgeKeys([{ tag: 'Prime' }])).toBe(false);
-  expect(hasEarnBadgeKeys([{ tag: 'Prime', tagKey: 'earn_bonus' }])).toBe(true);
+it('recognizes a keyed bonus alongside an older unkeyed badge', () => {
+  render(
+    renderEarnBonusMark([
+      { tag: 'Prime' },
+      { tag: 'Bonus', tagKey: 'earn_bonus' },
+    ]),
+  );
+  expect(screen.getByRole('img', { name: 'Bonus' })).toBeTruthy();
 });

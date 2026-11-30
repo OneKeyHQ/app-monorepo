@@ -116,6 +116,7 @@ export function Carousel<T>({
   loop = true,
   ref: instanceRef,
   renderItem,
+  layoutPlaceholder,
   containerStyle,
   paginationContainerStyle,
   showPaginationButton = false,
@@ -596,7 +597,9 @@ export function Carousel<T>({
                 ))}
               </PagerView>
             </Stack>
-          ) : null}
+          ) : (
+            layoutPlaceholder
+          )}
         </XStack>
         {showPagination &&
         data.length > 1 &&

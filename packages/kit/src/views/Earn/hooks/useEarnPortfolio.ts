@@ -9,7 +9,6 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { debounce, throttle } from 'lodash';
-import pLimit from 'p-limit';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
@@ -51,6 +50,7 @@ import {
   buildEarnPortfolioBatchGroups,
   createEarnPortfolioRequestKey,
   matchEarnPortfolioBatchRequest,
+  runEarnPortfolioReads,
   shouldUseEarnPortfolioBatchFetch,
 } from './earnPortfolioBatch';
 import {
@@ -392,8 +392,10 @@ function useInvestmentState(options: IInvestmentStateOptions = {}) {
       : new BigNumber(initialTotalFiatValue || 0),
   );
   const [earnTotalEarnings24hFiatValue, setEarnTotalEarnings24hFiatValue] =
-    useState<BigNumber>(
-      () => new BigNumber(initialTotalEarnings24hFiatValue || 0),
+    useState<BigNumber>(() =>
+      platformEnv.isDesktop && initialInvestments
+        ? calculateTotalEarnings24hValue(initialInvestments)
+        : new BigNumber(initialTotalEarnings24hFiatValue || 0),
     );
 
   const investmentMapRef = useRef<Map<string, IEarnPortfolioInvestment>>(
@@ -820,7 +822,6 @@ export const useEarnPortfolio = ({
         const airdropKeysUpdatedInThisSession = new Set<string>();
         const normalKeysFailedInThisSession = new Set<string>();
         const airdropKeysFailedInThisSession = new Set<string>();
-        const limit = pLimit(6);
 
         const singlePairs: IAccountAssetPair[] = [];
         const batchCandidateRequests: IPortfolioFetchRequest[] = [];
@@ -885,192 +886,180 @@ export const useEarnPortfolio = ({
           }
         };
 
-        const tasks = [
-          ...singlePairs.map((pair) =>
-            limit(async () => {
-              if (isRequestStale(requestId) || !isMountedRef.current) return;
+        await runEarnPortfolioReads({
+          balanceSources: Boolean(platformEnv.isDesktop),
+          singleReads: singlePairs.map((pair) => async () => {
+            if (isRequestStale(requestId) || !isMountedRef.current) return;
 
-              const { params, isAirdrop, claimSymbol, claimSymbolStatus } =
-                pair;
-              let result: IEarnPortfolioInvestmentFetchResult | null = null;
-              try {
-                result = await fetchSingleInvestment(
-                  params,
-                  isAirdrop,
-                  claimSymbol,
-                  claimSymbolStatus,
+            const { params, isAirdrop, claimSymbol, claimSymbolStatus } = pair;
+            let result: IEarnPortfolioInvestmentFetchResult | null = null;
+            try {
+              result = await fetchSingleInvestment(
+                params,
+                isAirdrop,
+                claimSymbol,
+                claimSymbolStatus,
+              );
+            } catch (error) {
+              const failedKey = createEarnPortfolioRequestKey(params);
+              if (isAirdrop) {
+                airdropKeysFailedInThisSession.add(failedKey);
+              } else {
+                normalKeysFailedInThisSession.add(failedKey);
+              }
+              console.warn(
+                `[useEarnPortfolio] Failed to fetch investment for ${params.provider}/${params.symbol}:`,
+                error,
+              );
+              return;
+            }
+
+            if (isRequestStale(requestId) || !isMountedRef.current || !result) {
+              return;
+            }
+
+            // Skip outdated account responses
+            if (params.accountId && params.accountId !== accountIdValue) {
+              return;
+            }
+
+            applyResult(result);
+          }),
+          batchReads: batchGroups.map((group) => async () => {
+            if (isRequestStale(requestId) || !isMountedRef.current) return;
+
+            let response: Awaited<
+              ReturnType<
+                typeof backgroundApiProxy.serviceStaking.fetchInvestmentBatchDetail
+              >
+            >;
+
+            try {
+              response =
+                await backgroundApiProxy.serviceStaking.fetchInvestmentBatchDetail(
+                  {
+                    accountId: accountIdValue || '',
+                    accountAddress: group.accountAddress,
+                    networkId: group.networkId,
+                    provider: group.provider,
+                    publicKey: group.publicKey,
+                  },
                 );
-              } catch (error) {
-                const failedKey = createEarnPortfolioRequestKey(params);
-                if (isAirdrop) {
-                  airdropKeysFailedInThisSession.add(failedKey);
+            } catch (error) {
+              group.requestsByKey.forEach((_request, key) => {
+                normalKeysFailedInThisSession.add(key);
+              });
+              console.warn(
+                `[useEarnPortfolio] Failed to batch fetch investments for ${group.provider}/${group.networkId}:`,
+                error,
+              );
+              return;
+            }
+
+            if (isRequestStale(requestId) || !isMountedRef.current) {
+              return;
+            }
+
+            const portfolioProtocol = getEarnProtocol(group.provider);
+            const resolvedKeys = new Set<string>();
+            const ambiguousSymbols = new Set<string>();
+            const unmatchedVaults = new Set<string>();
+            let hasUnidentifiedItem = false;
+            response.items.forEach((item) => {
+              const symbol =
+                item.protocol.symbol || item.assets[0]?.token.info.symbol || '';
+              const matchedRequest = matchEarnPortfolioBatchRequest({
+                group,
+                symbol,
+                vault: item.protocol.vault,
+                symbolIsAuthoritative: Boolean(item.protocol.symbol?.trim()),
+              });
+
+              if (!matchedRequest) {
+                if (item.protocol.vault) {
+                  unmatchedVaults.add(
+                    createEarnPortfolioRequestKey({
+                      provider: group.provider,
+                      networkId: group.networkId,
+                      symbol: '',
+                      vault: item.protocol.vault,
+                    }),
+                  );
+                } else if (symbol) {
+                  ambiguousSymbols.add(symbol);
                 } else {
-                  normalKeysFailedInThisSession.add(failedKey);
+                  hasUnidentifiedItem = true;
                 }
-                console.warn(
-                  `[useEarnPortfolio] Failed to fetch investment for ${params.provider}/${params.symbol}:`,
-                  error,
-                );
+              }
+              if (!matchedRequest) return;
+              if (
+                matchedRequest.accountId &&
+                matchedRequest.accountId !== accountIdValue
+              ) {
+                const key = createEarnPortfolioRequestKey(matchedRequest);
+                resolvedKeys.add(key);
+                normalKeysFailedInThisSession.add(key);
                 return;
               }
 
               if (
-                isRequestStale(requestId) ||
-                !isMountedRef.current ||
-                !result
+                portfolioProtocol.shouldPreserveUnsettledPortfolioValue(
+                  item.totalFiatValue || '0',
+                )
               ) {
+                const key = createEarnPortfolioRequestKey(matchedRequest);
+                resolvedKeys.add(key);
+                normalKeysFailedInThisSession.add(key);
                 return;
               }
 
-              // Skip outdated account responses
-              if (params.accountId && params.accountId !== accountIdValue) {
-                return;
-              }
+              applyResult(normalizeInvestmentResult(matchedRequest, item));
+              resolvedKeys.add(createEarnPortfolioRequestKey(matchedRequest));
+            });
 
-              applyResult(result);
-            }),
-          ),
-          ...batchGroups.map((group) =>
-            limit(async () => {
-              if (isRequestStale(requestId) || !isMountedRef.current) return;
-
-              let response: Awaited<
-                ReturnType<
-                  typeof backgroundApiProxy.serviceStaking.fetchInvestmentBatchDetail
-                >
-              >;
-
-              try {
-                response =
-                  await backgroundApiProxy.serviceStaking.fetchInvestmentBatchDetail(
-                    {
-                      accountId: accountIdValue || '',
-                      accountAddress: group.accountAddress,
-                      networkId: group.networkId,
-                      provider: group.provider,
-                      publicKey: group.publicKey,
-                    },
-                  );
-              } catch (error) {
-                group.requestsByKey.forEach((_request, key) => {
-                  normalKeysFailedInThisSession.add(key);
-                });
-                console.warn(
-                  `[useEarnPortfolio] Failed to batch fetch investments for ${group.provider}/${group.networkId}:`,
-                  error,
-                );
-                return;
-              }
-
-              if (isRequestStale(requestId) || !isMountedRef.current) {
-                return;
-              }
-
-              const portfolioProtocol = getEarnProtocol(group.provider);
-              const resolvedKeys = new Set<string>();
-              const ambiguousSymbols = new Set<string>();
-              const unmatchedVaults = new Set<string>();
-              let hasUnidentifiedItem = false;
-              response.items.forEach((item) => {
-                const symbol =
-                  item.protocol.symbol ||
-                  item.assets[0]?.token.info.symbol ||
-                  '';
-                const matchedRequest = matchEarnPortfolioBatchRequest({
+            const failedKeys = new Set<string>();
+            let hasUnidentifiedError = !Array.isArray(response.errors);
+            if (Array.isArray(response.errors)) {
+              response.errors.forEach((error) => {
+                const request = matchEarnPortfolioBatchRequest({
                   group,
-                  symbol,
-                  vault: item.protocol.vault,
-                  symbolIsAuthoritative: Boolean(item.protocol.symbol?.trim()),
+                  symbol: error.symbol,
+                  vault: error.vault,
                 });
-
-                if (!matchedRequest) {
-                  if (item.protocol.vault) {
-                    unmatchedVaults.add(
-                      createEarnPortfolioRequestKey({
-                        provider: group.provider,
-                        networkId: group.networkId,
-                        symbol: '',
-                        vault: item.protocol.vault,
-                      }),
-                    );
-                  } else if (symbol) {
-                    ambiguousSymbols.add(symbol);
-                  } else {
-                    hasUnidentifiedItem = true;
-                  }
+                if (request) {
+                  failedKeys.add(createEarnPortfolioRequestKey(request));
+                } else {
+                  hasUnidentifiedError = true;
                 }
-                if (!matchedRequest) return;
+              });
+            }
+            group.requestsByKey.forEach((request, key) => {
+              if (!resolvedKeys.has(key)) {
+                const canRemoveMissingVault =
+                  portfolioProtocol.removeConfirmedMissingPortfolioVault() &&
+                  request.vault &&
+                  !failedKeys.has(key) &&
+                  !hasUnidentifiedError;
+                const canRemoveMissingPendle =
+                  group.provider === EEarnProviderEnum.Pendle.toLowerCase() &&
+                  Array.isArray(response.errors) &&
+                  response.errors.length === 0;
                 if (
-                  matchedRequest.accountId &&
-                  matchedRequest.accountId !== accountIdValue
-                ) {
-                  const key = createEarnPortfolioRequestKey(matchedRequest);
-                  resolvedKeys.add(key);
-                  normalKeysFailedInThisSession.add(key);
-                  return;
-                }
-
-                if (
-                  portfolioProtocol.shouldPreserveUnsettledPortfolioValue(
-                    item.totalFiatValue || '0',
+                  (canRemoveMissingVault || canRemoveMissingPendle) &&
+                  !hasUnidentifiedItem &&
+                  !ambiguousSymbols.has(request.symbol) &&
+                  !unmatchedVaults.has(
+                    createEarnPortfolioRequestKey({ ...request, symbol: '' }),
                   )
                 ) {
-                  const key = createEarnPortfolioRequestKey(matchedRequest);
-                  resolvedKeys.add(key);
+                  applyResult({ key, source: 'normal', remove: true });
+                } else {
                   normalKeysFailedInThisSession.add(key);
-                  return;
                 }
-
-                applyResult(normalizeInvestmentResult(matchedRequest, item));
-                resolvedKeys.add(createEarnPortfolioRequestKey(matchedRequest));
-              });
-
-              const failedKeys = new Set<string>();
-              let hasUnidentifiedError = !Array.isArray(response.errors);
-              if (Array.isArray(response.errors)) {
-                response.errors.forEach((error) => {
-                  const request = matchEarnPortfolioBatchRequest({
-                    group,
-                    symbol: error.symbol,
-                    vault: error.vault,
-                  });
-                  if (request) {
-                    failedKeys.add(createEarnPortfolioRequestKey(request));
-                  } else {
-                    hasUnidentifiedError = true;
-                  }
-                });
               }
-              group.requestsByKey.forEach((request, key) => {
-                if (!resolvedKeys.has(key)) {
-                  const canRemoveMissingVault =
-                    portfolioProtocol.removeConfirmedMissingPortfolioVault() &&
-                    request.vault &&
-                    !failedKeys.has(key) &&
-                    !hasUnidentifiedError;
-                  const canRemoveMissingPendle =
-                    group.provider === EEarnProviderEnum.Pendle.toLowerCase() &&
-                    Array.isArray(response.errors) &&
-                    response.errors.length === 0;
-                  if (
-                    (canRemoveMissingVault || canRemoveMissingPendle) &&
-                    !hasUnidentifiedItem &&
-                    !ambiguousSymbols.has(request.symbol) &&
-                    !unmatchedVaults.has(
-                      createEarnPortfolioRequestKey({ ...request, symbol: '' }),
-                    )
-                  ) {
-                    applyResult({ key, source: 'normal', remove: true });
-                  } else {
-                    normalKeysFailedInThisSession.add(key);
-                  }
-                }
-              });
-            }),
-          ),
-        ];
-
-        await Promise.all(tasks);
+            });
+          }),
+        });
 
         if (!isRequestStale(requestId) && isMountedRef.current) {
           throttledUIUpdate.flush();
@@ -1370,6 +1359,7 @@ export const useEarnPortfolio = ({
               airdropAssets,
               totalFiatValue: '0',
               totalFiatValueUsd: '0',
+              earnings24hFiatValue: '0',
             }
           : { ...investment, airdropAssets };
       }),

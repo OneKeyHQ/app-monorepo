@@ -174,7 +174,8 @@ function RewardsRow({
 function BasicEarnDesktopHero({
   totalFiatValue,
   hasUnpricedPosition,
-  partialValueLabel,
+  isValueUpdating,
+  hasPricedPrincipal,
   earnings24h,
   borrowInterest24h,
   shares,
@@ -182,6 +183,7 @@ function BasicEarnDesktopHero({
   isLoading,
   isRefreshing,
   hasPositions,
+  isEmptyPortfolio,
   isActive,
   minHeight,
   onOpenPortfolio,
@@ -194,8 +196,9 @@ function BasicEarnDesktopHero({
 }: {
   totalFiatValue: string;
   hasUnpricedPosition?: boolean;
-  partialValueLabel?: string;
-  earnings24h: string;
+  isValueUpdating: boolean;
+  hasPricedPrincipal: boolean;
+  earnings24h?: string;
   borrowInterest24h: number;
   shares: IEarnDesktopShares;
   /**
@@ -211,8 +214,9 @@ function BasicEarnDesktopHero({
   /** Until every source has answered for this account once */
   isLoading: boolean;
   isRefreshing?: boolean;
-  /** Without positions there are no earnings to state */
   hasPositions: boolean;
+  /** Confirmed empty wide Desktop home (D120). */
+  isEmptyPortfolio?: boolean;
   isActive: boolean;
   /** The banner card's shortest height, when the banner sits beside */
   minHeight?: number;
@@ -233,11 +237,12 @@ function BasicEarnDesktopHero({
   const [settings] = useSettingsPersistAtom();
   const currency = settings.currencyInfo.symbol;
   const total = new BigNumber(totalFiatValue).toNumber() || 0;
-  const earnings = new BigNumber(earnings24h).toNumber() || 0;
+  const earnings = new BigNumber(earnings24h ?? 0).toNumber() || 0;
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
   // Net worth grows by the earnings less what the loans accrue
   const change24h = earnings - borrowInterest24h;
-  const isTicking = isActive && !isHidden && !isLoading && !hasUnpricedPosition;
+  const hasIncompleteValue = hasUnpricedPosition || isValueUpdating;
+  const isTicking = isActive && !isHidden && !isLoading && !hasIncompleteValue;
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const isReadyToEarn = !isLoading && !hasPositions && Boolean(readyToEarn);
   const toShownCurrency = (usd: number) =>
@@ -282,13 +287,14 @@ function BasicEarnDesktopHero({
   useEffect(() => () => clearTimeout(settleTimerRef.current), []);
   const handleRewardsEase = useCallback(
     (delta: number) => {
+      if (!onHeightChange) return;
       easeUntilRef.current = Date.now() + REWARDS_SETTLE_MS;
       if (delta < 0) {
-        onHeightChange?.(heroHeightRef.current + delta);
+        onHeightChange(heroHeightRef.current + delta);
       }
       clearTimeout(settleTimerRef.current);
       settleTimerRef.current = setTimeout(
-        () => onHeightChange?.(heroHeightRef.current),
+        () => onHeightChange(heroHeightRef.current),
         REWARDS_SETTLE_MS,
       );
     },
@@ -317,10 +323,10 @@ function BasicEarnDesktopHero({
   let earningsRow: ReactNode = null;
   if (isLoading) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
-  } else if (hasPositions && !hasUnpricedPosition) {
+  } else if (hasPositions || isEmptyPortfolio) {
     earningsRow = (
       <EarnEarnings24hLine
-        earnings24h={earnings24h}
+        earnings24h={isEmptyPortfolio ? '0' : earnings24h}
         currency={currency}
         isHidden={isHidden}
         useDesktopHomeHint={useDesktopHomeHint}
@@ -386,7 +392,7 @@ function BasicEarnDesktopHero({
   }
 
   const renderNetWorth = (size: ITotalFontSize) =>
-    hasUnpricedPosition && !partialValueLabel ? (
+    hasIncompleteValue && !hasPricedPrincipal ? (
       <SizableText fontSize={size} fontWeight="600">
         {isHidden ? '****' : '—'}
       </SizableText>
@@ -401,10 +407,12 @@ function BasicEarnDesktopHero({
       />
     );
   let split: ReactNode = null;
-  if (hidesSplit || hasUnpricedPosition) {
+  if (hidesSplit || (hasIncompleteValue && earnings24h === undefined)) {
     split = null;
   } else if (isLoading) {
     split = <ProtocolSplitSkeleton />;
+  } else if (isEmptyPortfolio) {
+    split = <YStack h={10} borderRadius={5} bg="$neutral4" />;
   } else if (shares.top.length) {
     split = (
       <ProtocolSplit
@@ -574,20 +582,10 @@ function BasicEarnDesktopHero({
             ) : null}
           </XStack>
         )}
-        {!isLoading && partialValueLabel ? (
-          <SizableText
-            testID="earn-home-partial-value"
-            size="$bodySm"
-            color="$textSubdued"
-          >
-            {partialValueLabel}
-          </SizableText>
-        ) : (
-          earningsRow
-        )}
+        {earningsRow}
       </YStack>
       <RewardsRow
-        isLoading={isLoading}
+        isLoading={isLoading || isValueUpdating}
         isReserved={hadRewardsByAccount.get(accountKey) !== false}
         onHasRow={handleHasRewards}
         onEase={handleRewardsEase}

@@ -56,6 +56,10 @@ export const mergeEarnPortfolioInvestments = (
   assets: [...existing.assets, ...incoming.assets],
   airdropAssets: [...existing.airdropAssets, ...incoming.airdropAssets],
   totalFiatValue: addValue(existing.totalFiatValue, incoming.totalFiatValue),
+  earnings24hFiatValue: addValue(
+    existing.earnings24hFiatValue,
+    incoming.earnings24hFiatValue,
+  ),
   totalFiatValueUsd: addValue(
     existing.totalFiatValueUsd,
     incoming.totalFiatValueUsd,

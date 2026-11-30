@@ -5,11 +5,14 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
+import { position } from './earnPositionModel.fixtures';
 import { MyPortfolioPage } from './MyPortfolioPage';
 
 let mockPositionsError = true;
 let mockPositionsLoading = false;
+let mockHomeEarnings24h: string | undefined;
 let mockLendingError = false;
 let mockMarketListError = false;
 let mockMarketGeneration = 1;
@@ -26,6 +29,7 @@ const mockAccountMarketsArgs = jest.fn();
 const mockIsMarketGenerationCurrent = jest.fn(() => true);
 const mockRefreshRewards = jest.fn(async () => {});
 const mockEmpty = { positions: {}, protocolSummaries: [], errors: [] };
+let mockPositionsResponse: IEarnPortfolioPositionsResponse = mockEmpty;
 const mockEntries: never[] = [];
 
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
@@ -147,7 +151,10 @@ jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => ({
 }));
 jest.mock('../../../components/desktopHome/earnNetWorthStore', () => ({
   getHomeNetWorthAccountKey: () => 'scope',
-  useHomeNetWorthFigures: () => undefined,
+  useHomeNetWorthFigures: () =>
+    mockHomeEarnings24h === undefined
+      ? undefined
+      : { earnings24h: mockHomeEarnings24h },
 }));
 jest.mock('../../../components/desktopHome/useEarnBorrowMarketList', () => ({
   useEarnBorrowMarketList: () => ({
@@ -211,10 +218,12 @@ jest.mock('../../../hooks/useStakingPendingTxs', () => ({
 jest.mock('../desktop/EarnPortfolioDesktopHeader', () => ({
   EarnPortfolioDesktopHeader: ({
     netWorth,
+    earnings24h,
     partialValueLabel,
     refreshButton,
   }: {
     netWorth?: string;
+    earnings24h?: string;
     partialValueLabel?: string;
     refreshButton?: ReactNode;
   }) => (
@@ -222,6 +231,9 @@ jest.mock('../desktop/EarnPortfolioDesktopHeader', () => ({
       {netWorth === undefined
         ? 'net worth unavailable'
         : `net worth ${netWorth}`}
+      {earnings24h !== undefined && (
+        <span>estimated earnings {earnings24h}</span>
+      )}
       {partialValueLabel && <span>{partialValueLabel}</span>}
       {refreshButton}
     </div>
@@ -250,6 +262,9 @@ jest.mock('../EarnLendingActions', () => ({
 }));
 jest.mock('./DeFiAssetsTab', () => ({ DeFiAssetsTab: () => null }));
 jest.mock('./earnLendingPositions', () => ({
+  ...jest.requireActual<typeof import('./earnLendingPositions')>(
+    './earnLendingPositions',
+  ),
   withLendingMarketPositions: ({ response }: { response: unknown }) => response,
   lendingPendingAccountTargets: () => [],
   isLendingPendingHistoryAvailable: () => true,
@@ -287,6 +302,7 @@ jest.mock('./earnPositionModel', () => ({
   sumEarnPendingRewards: () => 0,
 }));
 jest.mock('./myPortfolio.utils', () => ({
+  positionPendingTag: () => 'pending-tag',
   findLendingMarketCardKey: () => undefined,
   sumRewardsHeaderFiat: ({
     ledgerRewardsFiatValue,
@@ -347,7 +363,7 @@ jest.mock('./UnderlineTabs', () => ({
 }));
 jest.mock('./useEarnPortfolioPositions', () => ({
   useEarnPortfolioPositions: () => ({
-    response: mockEmpty,
+    response: mockPositionsResponse,
     isLoading: mockPositionsLoading,
     hasError: mockPositionsError,
     refresh: mockRefreshPositions,
@@ -404,6 +420,8 @@ jest.mock('../desktop/EarnPositionDesktopBlock', () => ({
 }));
 
 beforeEach(() => {
+  mockPositionsResponse = mockEmpty;
+  mockHomeEarnings24h = undefined;
   platformEnv.isDesktop = true;
   mockPositionsError = true;
   mockPositionsLoading = false;
@@ -421,6 +439,39 @@ beforeEach(() => {
   mockRetryMarketList.mockClear();
   mockAccountMarketsArgs.mockClear();
   mockRefreshRewards.mockClear();
+});
+
+it('shows current portfolio daily earnings on a direct desktop entry without a home snapshot', () => {
+  mockPositionsError = false;
+  mockHasPosition = true;
+  const investment = position({
+    networkId: 'evm--1',
+    chain: 'evm',
+    protocol: 'etherfi',
+    protocolName: 'ether.fi',
+    category: 'yield',
+    groupId: 'vault',
+    name: 'liquidUSD',
+    earn: { symbol: 'liquidUSD' },
+  });
+  investment.earn.investment.earnings24hFiatValue = '0.004';
+  mockPositionsResponse = {
+    ...mockEmpty,
+    positions: {
+      'evm--1': [investment, { ...investment, groupId: 'withdrawal' }],
+    },
+  };
+  const page = render(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('estimated earnings 0.004')).toBeTruthy();
+  mockPositionsError = true;
+  page.rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.queryByText('estimated earnings 0.004')).toBeNull();
+  mockHomeEarnings24h = '0.002';
+  page.rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('estimated earnings 0.002')).toBeTruthy();
+  mockPositionsError = false;
+  page.rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('estimated earnings 0.004')).toBeTruthy();
 });
 
 it('hides the empty desktop filter and keeps the selected network recoverable', () => {
@@ -526,7 +577,7 @@ it('keeps successful cards and shares a pending retry of both failed sources', a
   expect(screen.queryByText('global.retry')).toBeNull();
   expect(screen.queryByText('total overview')).toBeNull();
   expect(screen.getByText('net worth 1')).toBeTruthy();
-  expect(screen.getByText('subsidy_records_partial__msg')).toBeTruthy();
+  expect(screen.queryByText('subsidy_records_partial__msg')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'global.refresh' }));
   expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
   expect(mockRefreshPositions).toHaveBeenCalledWith({ failedOnly: true });
@@ -588,7 +639,7 @@ it.each([true, false])(
     mockLedgerValue = '7';
     const { rerender } = render(<MyPortfolioPage tableLayout={tableLayout} />);
     expect(screen.getByText('7')).toBeTruthy();
-    expect(screen.getByText('subsidy_records_partial__msg')).toBeTruthy();
+    expect(screen.queryByText('subsidy_records_partial__msg')).toBeNull();
     mockPositionsError = false;
     mockRewardsError = true;
     mockProtocolRewards = 3;

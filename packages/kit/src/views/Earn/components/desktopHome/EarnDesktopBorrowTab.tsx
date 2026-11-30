@@ -952,7 +952,9 @@ function BasicEarnDesktopBorrowTab({
       size="small"
       value={searchText}
       placeholder={intl.formatMessage({
-        id: ETranslations.global_search_asset,
+        id: platformEnv.isDesktop
+          ? ETranslations.global_search
+          : ETranslations.global_search_asset,
       })}
       onChangeText={(text) => {
         setSearchText(text);

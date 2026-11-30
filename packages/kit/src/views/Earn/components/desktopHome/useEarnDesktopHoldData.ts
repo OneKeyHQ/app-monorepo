@@ -120,6 +120,8 @@ export function useEarnDesktopHoldData({
     () => collectLendingOffers({ markets: retainedOfferMarkets }),
     [retainedOfferMarkets],
   );
+  const { isAligned: isAccountAligned } = useEarnSelectorRevision();
+  const areWalletAssetsReady = wallet.isLoaded && !isAssetsLoading;
   const hold = useEarnDesktopHoldRows({
     networkGroups: wallet.networkGroups,
     accountNetworkIds: wallet.accountNetworkIds,
@@ -128,14 +130,14 @@ export function useEarnDesktopHoldData({
     lendingOffers,
     retainedLendingOffers,
     isActive,
-    isReady:
-      wallet.isLoaded &&
-      !isAssetsLoading &&
-      (isMarketsLoaded || hasDisplaySnapshot),
+    areWalletAssetsReady,
+    isAccountAligned,
+    isReady: areWalletAssetsReady && (isMarketsLoaded || hasDisplaySnapshot),
     hasReadError: wallet.hasError || hasListError,
     owner: wallet,
   });
   return {
+    isAccountAligned,
     marketList,
     markets,
     isMarketsLoaded,

@@ -60,6 +60,8 @@ export function useEarnDesktopHoldRows({
   lendingOffers,
   retainedLendingOffers,
   isActive,
+  areWalletAssetsReady,
+  isAccountAligned,
   isReady,
   hasReadError,
   owner,
@@ -72,6 +74,8 @@ export function useEarnDesktopHoldRows({
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   retainedLendingOffers?: Map<string, IEarnDesktopLendingOffer[]>;
   isActive: boolean;
+  areWalletAssetsReady: boolean;
+  isAccountAligned: boolean;
   /** The wallet, the Earn lists and the markets have all answered */
   isReady: boolean;
   hasReadError: boolean;
@@ -297,14 +301,31 @@ export function useEarnDesktopHoldRows({
     lastPassiveDepsRef.current = requestDeps;
   }, [requestDeps]);
   const currentLists =
-    !isDesktop || (ownerCurrent && lists?.scope === scope) ? lists : undefined;
+    !isDesktop || (isAccountAligned && ownerCurrent && lists?.scope === scope)
+      ? lists
+      : undefined;
 
   const isLoaded = isReady && currentLists?.key === listsKey;
-  const displayedOwner = useRef<typeof ownerScope | undefined>(undefined);
+  const displayed = useRef<
+    { owner: typeof ownerScope; completed: boolean } | undefined
+  >(undefined);
+  const sameDisplayOwner = displayed.current?.owner === ownerScope;
+  const balanceOnly =
+    isDesktop &&
+    !isLoaded &&
+    !(sameDisplayOwner && displayed.current?.completed);
+  const canStartBalancePreview =
+    balanceOnly &&
+    Boolean(accountId) &&
+    !isExternal &&
+    areWalletAssetsReady &&
+    !hasReadError &&
+    currentLists?.key === listsKey;
   const displayLists =
     isDesktop &&
+    isAccountAligned &&
     ownerCurrent &&
-    displayedOwner.current === ownerScope &&
+    sameDisplayOwner &&
     lists?.ownerScope === ownerScope
       ? lists
       : currentLists;
@@ -319,12 +340,19 @@ export function useEarnDesktopHoldRows({
       retainedLendingOffers,
       accountNetworkIds,
     });
-    return isDesktop && !isLoaded
-      ? next.map((row) => ({ ...row, offersUnavailable: true }))
-      : next;
+    if (!isDesktop || isLoaded) return next;
+    if (balanceOnly) {
+      // A confirmed deposit target establishes eligibility. The highest rate
+      // is unknown until public markets complete, so publish only the balance.
+      return next
+        .filter((row) => !row.offersUnavailable)
+        .map((row) => ({ ...row, offersUnavailable: true, offers: [] }));
+    }
+    return next.map((row) => ({ ...row, offersUnavailable: true }));
   }, [
     isDesktop,
     isLoaded,
+    balanceOnly,
     accountNetworkIds,
     assets,
     lendingOffers,
@@ -338,12 +366,24 @@ export function useEarnDesktopHoldRows({
   // Fresh wallet groups still remove spent tokens, and only current offers can open.
   useLayoutEffect(() => {
     if (isLoaded) {
-      displayedOwner.current = rows.length ? ownerScope : undefined;
+      displayed.current = rows.length
+        ? { owner: ownerScope, completed: true }
+        : undefined;
+    } else if (canStartBalancePreview && rows.length && !sameDisplayOwner) {
+      displayed.current = { owner: ownerScope, completed: false };
     }
-  }, [isLoaded, ownerScope, rows.length]);
+  }, [
+    canStartBalancePreview,
+    isLoaded,
+    ownerScope,
+    rows.length,
+    sameDisplayOwner,
+  ]);
   const isDisplayReady =
     isLoaded ||
-    (isDesktop && displayedOwner.current === ownerScope && rows.length > 0);
+    (isDesktop &&
+      rows.length > 0 &&
+      (sameDisplayOwner || canStartBalancePreview));
 
   return {
     rows,

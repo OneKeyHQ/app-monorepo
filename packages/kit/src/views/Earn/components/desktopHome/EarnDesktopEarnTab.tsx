@@ -96,7 +96,7 @@ import {
   warmEarnLendingDetails,
   warmEarnProtocolDetails,
 } from './earnDesktopWarm';
-import { hasEarnBadgeKeys, renderEarnBonusMark } from './renderEarnBonusMark';
+import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
@@ -968,8 +968,7 @@ function TokenOffers({
                           providerName
                         : providerName}
                     </SizableText>
-                    {platformEnv.isDesktop &&
-                    hasEarnBadgeKeys(item.provider.badges)
+                    {platformEnv.isDesktop
                       ? renderEarnBonusMark(item.provider.badges)
                       : item.provider.badges?.map((badge) => (
                           <Badge
@@ -1320,10 +1319,7 @@ function BasicTokenRowCard({
               </SizableText>
               {/* With networks picked, a badge an offer carries shows only
                   with that offer among the picked networks */}
-              {platformEnv.isDesktop &&
-              hasEarnBadgeKeys(
-                networkFilter ? networkFilter.badges : asset.badges,
-              )
+              {platformEnv.isDesktop
                 ? renderEarnBonusMark(
                     networkFilter ? networkFilter.badges : asset.badges,
                   )
@@ -1866,7 +1862,9 @@ function BasicEarnDesktopEarnTab({
                 size="small"
                 value={searchText}
                 placeholder={intl.formatMessage({
-                  id: ETranslations.global_search_asset,
+                  id: platformEnv.isDesktop
+                    ? ETranslations.global_search
+                    : ETranslations.global_search_asset,
                 })}
                 onChangeText={setSearchText}
                 containerProps={SEARCH_BAR_CONTAINER_PROPS}
@@ -1889,7 +1887,9 @@ function BasicEarnDesktopEarnTab({
               size="small"
               value={searchText}
               placeholder={intl.formatMessage({
-                id: ETranslations.global_search_asset,
+                id: platformEnv.isDesktop
+                  ? ETranslations.global_search
+                  : ETranslations.global_search_asset,
               })}
               onChangeText={setSearchText}
               containerProps={SEARCH_BAR_CONTAINER_PROPS}

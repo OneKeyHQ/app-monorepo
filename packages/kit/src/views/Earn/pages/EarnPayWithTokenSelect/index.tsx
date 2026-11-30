@@ -1257,7 +1257,9 @@ function EarnPayWithTokenSelectPage() {
   ]);
 
   const searchPlaceholder = intl.formatMessage({
-    id: ETranslations.token_selector_search_placeholder,
+    id: platformEnv.isDesktop
+      ? ETranslations.global_search
+      : ETranslations.token_selector_search_placeholder,
   });
   // Swap's token column alone; across networks, with its network column
   let desktopPickerWidth: number | undefined;

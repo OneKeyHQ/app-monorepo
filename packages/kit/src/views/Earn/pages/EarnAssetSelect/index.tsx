@@ -874,7 +874,9 @@ function EarnRouterAssetSelectPage() {
   }, [viewKey]);
 
   const placeholder = intl.formatMessage({
-    id: ETranslations.token_selector_search_placeholder,
+    id: platformEnv.isDesktop
+      ? ETranslations.global_search
+      : ETranslations.token_selector_search_placeholder,
   });
   // As Swap's list is titled: the network's tokens, or every network's
   const listLabel = network
