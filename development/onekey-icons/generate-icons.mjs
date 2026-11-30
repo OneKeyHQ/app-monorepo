@@ -42,6 +42,22 @@ const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 // stays small, so they remain exposed to the same first-paint gap.
 const INLINE_SYMBOL_MAX_BYTES = 4096;
 const INLINE_SYMBOL_EXCLUDED_DIRECTORY = 'illus';
+// Bundle both variants of the main routes and the sidebar's overflow button.
+// The route icons are configured in packages/kit/src/routes/Tab/router.ts.
+const SIDEBAR_ICONS = new Set(
+  [
+    'CodeBrackets',
+    'Coins',
+    'Compass',
+    'DotHor',
+    'Gift',
+    'Phone',
+    'SwitchHor',
+    'Trade',
+    'TradingViewCandles',
+    'Wallet4',
+  ].flatMap((name) => [`${name}Outline`, `${name}Solid`]),
+);
 
 export function loadTools(appRoot) {
   const appRequire = createRequire(
@@ -341,6 +357,7 @@ export async function generateOutputs(
   const manifest = {};
   const urls = [];
   const inlineSymbols = [];
+  const sidebarSymbols = [];
   const diagnostics = [];
   for (const entry of entries) {
     const result = compileSource(
@@ -366,18 +383,20 @@ export async function generateOutputs(
       });
     if (web) {
       const webAsset = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${result.symbol}</svg>\n`;
+      const markup = JSON.stringify(webAsset.trimEnd());
       outputs.set(
         path.join(outputRoot, 'web/assets', `${entry.name}.svg`),
         webAsset,
       );
-      if (
+      if (SIDEBAR_ICONS.has(entry.name)) {
+        sidebarSymbols.push(`  ${entry.name}: ${markup},`);
+      } else if (
         result.hasInternalReferences &&
         !entry.source.startsWith(`${INLINE_SYMBOL_EXCLUDED_DIRECTORY}/`) &&
         Buffer.byteLength(webAsset) <= INLINE_SYMBOL_MAX_BYTES
-      )
-        inlineSymbols.push(
-          `  ${entry.name}: ${JSON.stringify(webAsset.trimEnd())},`,
-        );
+      ) {
+        inlineSymbols.push(`  ${entry.name}: ${markup},`);
+      }
       urls.push(
         `  ${entry.name}: () => new URL('./assets/${entry.name}.svg', import.meta.url).href,`,
       );
@@ -400,6 +419,11 @@ ${urls.join('\n')}
 // Symbols with internal url(#id) references resolve in-document only.
 const inlineSymbols: Record<string, string> = {
 ${inlineSymbols.join('\n')}
+};
+
+// A selected sidebar icon must be drawable on its first render after a switch.
+const sidebarSymbols: Record<string, string> = {
+${sidebarSymbols.join('\n')}
 };
 
 const SPRITE_ROOT_ID = 'onekey-icon-sprite-root';
@@ -519,6 +543,12 @@ function injectSymbolMarkup(symbolId: string, markup: string): boolean {
   return true;
 }
 
+export function preloadDesktopSidebarIcons(): void {
+  for (const [name, markup] of Object.entries(sidebarSymbols)) {
+    injectSymbolMarkup(symbolIdFor(name), markup);
+  }
+}
+
 function ensureDocumentSymbol(name: string, assetUrl: string): string {
   const symbolId = symbolIdFor(name);
   const fragment = \`#\${symbolId}\`;
@@ -561,7 +591,8 @@ export function iconResourceHref(name: string): string | undefined {
     return undefined;
   }
   const symbolId = symbolIdFor(name);
-  const inlineMarkup = ownValue(inlineSymbols, name);
+  const inlineMarkup =
+    ownValue(sidebarSymbols, name) ?? ownValue(inlineSymbols, name);
   if (inlineMarkup && injectSymbolMarkup(symbolId, inlineMarkup)) {
     return \`#\${symbolId}\`;
   }
