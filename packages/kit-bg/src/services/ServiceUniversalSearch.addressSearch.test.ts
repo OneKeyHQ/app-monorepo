@@ -124,7 +124,7 @@ describe('universal address search', () => {
     });
     await service.universalSearchOfAddress({
       input: TRON_ADDRESS,
-      includeUnindexedNetworks: true,
+      includeAllNetworks: true,
     });
     expect(validateAddressBatch).toHaveBeenCalledWith({
       networkIdList: [NEO.id, TRON.id],
