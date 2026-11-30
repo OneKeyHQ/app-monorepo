@@ -14,6 +14,8 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -313,11 +315,15 @@ function Eip7702DelegationList({
           },
         });
       } catch (error) {
+        if (errorToastUtils.wasAutoToastShown(error)) return;
+        const key = (error as IOneKeyError | undefined)?.key;
         Toast.error({
-          title:
-            error instanceof Error
-              ? error.message
-              : intl.formatMessage({ id: ETranslations.global_unknown }),
+          title: intl.formatMessage({
+            id:
+              key && intl.messages[key]
+                ? key
+                : ETranslations.global_an_error_occurred_desc,
+          }),
         });
       } finally {
         preparing.current = false;

@@ -542,9 +542,11 @@ class ServiceSignatureConfirm extends ServiceBase {
       (parsedTx?.type !== EParseTxType.RevokeDelegation ||
         !parsedTx.display?.title)
     ) {
-      throw new OneKeyLocalError(
-        'EIP-7702 revocation could not be verified by the transaction parser',
-      );
+      throw new OneKeyLocalError({
+        message:
+          'EIP-7702 revocation could not be verified by the transaction parser',
+        key: ETranslations.approval_not_supported,
+      });
     }
 
     const shouldUseLocalTxDisplay = Boolean(

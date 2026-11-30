@@ -469,7 +469,10 @@ export default class Vault extends VaultBase {
           accountUtils.isHdAccount(this) || accountUtils.isImportedAccount(this)
         )
       ) {
-        throw new OneKeyLocalError('Unsupported EIP-7702 transaction');
+        throw new OneKeyLocalError({
+          message: 'Unsupported EIP-7702 transaction',
+          key: ETranslations.wallet_unsupported_network_desc,
+        });
       }
       const owner = await this.getAccountAddress();
       const { assertDelegationRevocation } =
@@ -506,9 +509,10 @@ export default class Vault extends VaultBase {
         code !==
           `0xef0100${unsignedTx.revokeDelegation.delegateAddress.slice(2).toLowerCase()}`
       ) {
-        throw new OneKeyLocalError(
-          'Delegation or nonce changed. Refresh approvals.',
-        );
+        throw new OneKeyLocalError({
+          message: 'Delegation or nonce changed. Refresh approvals.',
+          key: ETranslations.global_an_error_occurred_desc,
+        });
       }
     }
     return super.signTransaction(params);
@@ -578,9 +582,10 @@ export default class Vault extends VaultBase {
       nonceInfo &&
       nonceInfo.nonce !== Number(encodedTxNew.nonce)
     ) {
-      throw new OneKeyLocalError(
-        'Delegation nonce changed. Refresh approvals.',
-      );
+      throw new OneKeyLocalError({
+        message: 'Delegation nonce changed. Refresh approvals.',
+        key: ETranslations.global_an_error_occurred_desc,
+      });
     }
     if (nonceInfo) {
       encodedTxNew = await this._attachNonceInfoToEncodedTx({
@@ -1734,7 +1739,10 @@ export default class Vault extends VaultBase {
     }
 
     if ((encodedTxOrigin ?? encodedTx).txType === 4)
-      throw new OneKeyLocalError('Unsupported EIP-7702 replacement');
+      throw new OneKeyLocalError({
+        message: 'Unsupported EIP-7702 replacement',
+        key: ETranslations.wallet_unsupported_network_desc,
+      });
     if (isNil(nonce) || !isNumber(nonce) || nonce < 0) {
       throw new OneKeyError('speedUpOrCancelTx ERROR: nonce is missing!');
     }
@@ -1986,9 +1994,10 @@ export default class Vault extends VaultBase {
       !fees?.length ||
       fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000))
     ) {
-      throw new OneKeyLocalError(
-        'Fee estimate does not cover EIP-7702 authorization',
-      );
+      throw new OneKeyLocalError({
+        message: 'Fee estimate does not cover EIP-7702 authorization',
+        key: ETranslations.tx_confirm_fee_unavailable__title,
+      });
     }
     return result;
   }

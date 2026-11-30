@@ -8,6 +8,7 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -44,7 +45,10 @@ class ServiceApproval extends ServiceBase {
     });
     const code: unknown = await result;
     if (typeof code !== 'string' || !/^0x[0-9a-f]*$/i.test(code))
-      throw new OneKeyLocalError('Unable to verify delegation');
+      throw new OneKeyLocalError({
+        message: 'Unable to verify delegation',
+        key: ETranslations.global_an_error_occurred_desc,
+      });
     return code.toLowerCase();
   }
 
@@ -75,9 +79,10 @@ class ServiceApproval extends ServiceBase {
         accountUtils.isImportedAccount({ accountId })
       )
     ) {
-      throw new OneKeyLocalError(
-        'EIP-7702 revocation is unavailable for this account',
-      );
+      throw new OneKeyLocalError({
+        message: 'EIP-7702 revocation is unavailable for this account',
+        key: ETranslations.wallet_unsupported_network_desc,
+      });
     }
     const { delegations } = await this.fetchAccountApprovals({
       accountId,
@@ -89,9 +94,15 @@ class ServiceApproval extends ServiceBase {
         item.delegateAddress.toLowerCase() === delegateAddress.toLowerCase(),
     );
     if (current?.isPending)
-      throw new OneKeyLocalError('Delegation revocation is pending');
+      throw new OneKeyLocalError({
+        message: 'Delegation revocation is pending',
+        key: ETranslations.global_pending,
+      });
     if (!current)
-      throw new OneKeyLocalError('Delegation changed. Refresh approvals.');
+      throw new OneKeyLocalError({
+        message: 'Delegation changed. Refresh approvals.',
+        key: ETranslations.global_an_error_occurred_desc,
+      });
     const { owner } = current;
     const [nonce, code] = await Promise.all([
       this.backgroundApi.serviceSend.getNextNonce({
@@ -102,7 +113,10 @@ class ServiceApproval extends ServiceBase {
       this.getDelegationCode(networkId, owner),
     ]);
     if (code !== `0xef0100${current.delegateAddress.slice(2).toLowerCase()}`) {
-      throw new OneKeyLocalError('Delegation changed. Refresh approvals.');
+      throw new OneKeyLocalError({
+        message: 'Delegation changed. Refresh approvals.',
+        key: ETranslations.global_an_error_occurred_desc,
+      });
     }
     const chainId = networkUtils.getNetworkChainId({ networkId });
     const { ZERO_DELEGATE } =
@@ -141,9 +155,10 @@ class ServiceApproval extends ServiceBase {
       parsed.type !== EParseTxType.RevokeDelegation ||
       !parsed.display?.title
     ) {
-      throw new OneKeyLocalError(
-        'EIP-7702 revocation is unavailable on this network',
-      );
+      throw new OneKeyLocalError({
+        message: 'EIP-7702 revocation is unavailable on this network',
+        key: ETranslations.approval_not_supported,
+      });
     }
     return {
       ...unsignedTx,
