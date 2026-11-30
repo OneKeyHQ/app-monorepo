@@ -4,6 +4,7 @@ import {
   buildPrimaryTabs,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorDynamicTabItems,
@@ -679,6 +680,43 @@ describe('tokenSelectorTabs', () => {
           },
         }).map((item) => item.id),
       ).toEqual(['spot-btc']);
+    });
+  });
+
+  describe('filterPerpTokenSelectorSpotItemsByVolume', () => {
+    const getVolume24h = (item: { volume24h: number }) => item.volume24h;
+
+    it('keeps the pairs trading at least the minimum a day', () => {
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({
+          items: [
+            { id: 'busy', volume24h: 25_000 },
+            { id: 'at-minimum', volume24h: 1000 },
+            { id: 'quiet', volume24h: 999.99 },
+            { id: 'idle', volume24h: 0 },
+          ],
+          getVolume24h,
+        }).map((item) => item.id),
+      ).toEqual(['busy', 'at-minimum']);
+    });
+
+    it('keeps every pair while no volume has arrived', () => {
+      const items = [
+        { id: 'purr', volume24h: 0 },
+        { id: 'hype', volume24h: 0 },
+      ];
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({ items, getVolume24h }),
+      ).toBe(items);
+    });
+
+    it('lists nothing once volumes arrive with every pair under the minimum', () => {
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({
+          items: [{ id: 'quiet', volume24h: 12 }],
+          getVolume24h,
+        }),
+      ).toEqual([]);
     });
   });
 });

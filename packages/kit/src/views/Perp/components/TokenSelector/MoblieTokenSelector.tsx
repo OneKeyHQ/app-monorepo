@@ -62,7 +62,6 @@ import {
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import { toCtxIndex } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import perpsUtils, {
-  SPOT_SELECTOR_MIN_VOLUME,
   compareSpotMarketCapValues,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
@@ -109,6 +108,7 @@ import {
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorDynamicTabItems,
@@ -917,10 +917,10 @@ function MobileTokenSelectorModal({
       });
     };
 
-    const hasVolumeData = mappedEntries.some((e) => e.volume24h > 0);
-    const entries = mappedEntries.filter(
-      (e) => !hasVolumeData || e.volume24h >= SPOT_SELECTOR_MIN_VOLUME,
-    );
+    const entries = filterPerpTokenSelectorSpotItemsByVolume({
+      items: mappedEntries,
+      getVolume24h: (e) => e.volume24h,
+    });
     const sortedEntries = sortEntries(entries);
     const sortedFavoriteEntries = sortEntries(mappedEntries);
 

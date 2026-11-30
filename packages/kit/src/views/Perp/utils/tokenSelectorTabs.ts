@@ -1,5 +1,6 @@
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
+  SPOT_SELECTOR_MIN_VOLUME,
   findTokensByAlias,
   formatSpotPairDisplayName,
   getSpotTokenDisplayName,
@@ -405,6 +406,24 @@ function filterPerpTokenSelectorSpotItemsBySearch<
   });
 }
 
+/**
+ * The spot pairs a token list offers: those trading at least the minimum a
+ * day. Every pair while no volume has arrived, so a list never empties for
+ * lack of data.
+ */
+function filterPerpTokenSelectorSpotItemsByVolume<T>({
+  items,
+  getVolume24h,
+}: {
+  items: T[];
+  getVolume24h: (item: T) => number;
+}): T[] {
+  if (!items.some((item) => getVolume24h(item) > 0)) {
+    return items;
+  }
+  return items.filter((item) => getVolume24h(item) >= SPOT_SELECTOR_MIN_VOLUME);
+}
+
 function isPerpTokenSelectorSortFieldActive({
   activeTab,
   field,
@@ -531,6 +550,7 @@ export {
   buildPerpTokenSelectorTabs,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorHotTab,
