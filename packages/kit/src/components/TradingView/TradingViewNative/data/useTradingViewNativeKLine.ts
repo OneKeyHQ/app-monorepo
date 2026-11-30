@@ -4011,22 +4011,20 @@ export function useTradingViewNativeKLine({
             }
           }
 
-          const newestOlderTimestamp = olderPoints[olderPoints.length - 1]?.t;
           addHistoryCoverageRange({
             coverageState: historyCoverageRef.current,
             from: olderPoints[0]?.t,
             interval: activeInterval,
             intervalSeconds: interval.seconds,
             seriesKey,
-            // A stock page found inside its own time window was asked up to
-            // the end of that window, so the closed market after its last
+            // The stock provider only moves to an earlier window after an
+            // empty one, so every window from this page up to the end of the
+            // request was asked. The closed market after the page's last
             // candle is no gap to request again.
             to:
-              sourceKind === 'stock' &&
-              newestOlderTimestamp !== undefined &&
-              newestOlderTimestamp >= timeFrom
+              sourceKind === 'stock'
                 ? timeTo
-                : newestOlderTimestamp,
+                : olderPoints[olderPoints.length - 1]?.t,
           });
           pagination.earliestTimestamp =
             paginationCursorTimestamp ?? olderPoints[0].t;
