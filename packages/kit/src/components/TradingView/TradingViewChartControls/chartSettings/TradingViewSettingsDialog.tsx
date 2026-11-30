@@ -103,6 +103,9 @@ export function TradingViewSettingsDialog({
                   size={md ? 'large' : 'medium'}
                   // IconButton ignores Enter and Space unless it opts in.
                   hotKey
+                  aria-label={intl.formatMessage({
+                    id: ETranslations.more_options,
+                  })}
                   borderTopLeftRadius={0}
                   borderBottomLeftRadius={0}
                   disabled={isSubmitting}
