@@ -9259,9 +9259,9 @@ __metadata:
     "@babel/parser": "npm:7.27.2"
     "@babel/traverse": "npm:7.27.1"
     "@napi-rs/keyring": "npm:^1.3.0"
-    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-usb": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-usb": "npm:1.2.11-alpha.21"
     "@onekeyhq/core": "workspace:*"
     "@onekeyhq/shared": "workspace:*"
     "@types/proper-lockfile": "npm:^4"
@@ -9468,39 +9468,39 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-ble-sdk@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-ble-sdk@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-ble-sdk@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-ble-sdk@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-react-native": "npm:1.2.11-alpha.18"
-  checksum: 10/fd7c4aa7087d06e1fb4b48dfe311f129e62ca6ed71864b802ea1fbba444a7db71fac508a4b84af9e171b67b48dccc1fbbc622787d43eecbd3badf2f1e39cc470
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-react-native": "npm:1.2.11-alpha.21"
+  checksum: 10/7f95754a5112ac656aeedec56933f44f5946a0ee3cd7a49670f47c7e46ed7d91795735576a48d3be5e5425f563a24c0c410aa5319fb533ec5d05bb3fe1867e37
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-common-connect-sdk@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-common-connect-sdk@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-common-connect-sdk@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-common-connect-sdk@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-emulator": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-http": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-lowlevel": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-usb": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-web-device": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-emulator": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-http": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-lowlevel": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-usb": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-web-device": "npm:1.2.11-alpha.21"
     events: "npm:^3.3.0"
-  checksum: 10/04d197617760cc116812b2dab0c1e63a0fe0c2512228ad55a43d938b99f46d44a7ca8511abc529155f3e7ef06c5e1e409245af2ae9b57141bcbd05c3456dd049
+  checksum: 10/e2757766eff5c97f5b2e3e3385955c772bd417eb17ff4b3c06333b87762d66af4180f42b1969a7582e6b50d022e782f67ed6ebabbed099a209f41d8722f6f17f
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-core@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-core@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-core@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-core@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     axios: "npm:1.15.2"
     bignumber.js: "npm:^9.0.2"
     buffer: "npm:^6.0.3"
@@ -9512,140 +9512,140 @@ __metadata:
     semver: "npm:^7.3.7"
   peerDependencies:
     "@noble/hashes": ^1.1.3
-  checksum: 10/306f82597ee8faafc0469bbd9b5b1b1650dcdf2b5767464be19fc6ef3297f29ddc5e71a403cf661543090bf401e89b917988fd371c42910ccafe9bceeefe5271
+  checksum: 10/c3494f682384807114d9ab44f37bd9531120ac6edfb23ff7fc2f241a5d643907bbf954b15246a4929c02de0274e9b382fdd48b1ef02e9e3481b34ffd9ed11822
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-shared@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-shared@npm:1.2.11-alpha.18"
-  checksum: 10/a4862fcf7114d2bce7b7045da52cb194af8db47bf5022b0482984a83b89f2a6ad9dc748371e803d0b0f575f3905d71d9af1410db51c59ec7a54df4fc54d70553
+"@onekeyfe/hd-shared@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-shared@npm:1.2.11-alpha.21"
+  checksum: 10/3301517642a571fe6585358bfe1ae88b2f3e3029f74b15ec7311fbcff32ef2be71b077ca8e1d080f35beec5dab51b2057b4ae7aca6b09721be202a03ebbc552d
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-electron@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-electron@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-electron@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-electron@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     "@stoprocent/noble": "npm:2.3.16"
     p-retry: "npm:^4.6.2"
   peerDependencies:
     electron: ">=25.0.0"
     electron-log: ">=4.0.0"
-  checksum: 10/9a91bc346b051b74483cbb68b4a15c11302f33a5356000aa88c3222bc6a82f6d89fc321cedcf561889a8154322874fc2dacfd74c5e1366934011014b65d77c31
+  checksum: 10/acf11e6a334d593a4ac855eb060b2abb4419d5202edabdd47145e586776dfe75097178d9c570291940101791814d30f6289990e35557bcd1dca63c4d9e399e79
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-emulator@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-emulator@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-emulator@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-emulator@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     axios: "npm:1.15.2"
     secure-json-parse: "npm:^4.0.0"
-  checksum: 10/a8b3ab67aaef7edcf2b16859e2daee8a0d1a75067f8fc2af5d340a6d531b1a591a38b2e028d5e6741f0bb99c9fcc5276d3018e55c20304181224c7e4f1cb37b5
+  checksum: 10/f7fcdf845ac294428e5f2fd684e3d2a795a60f252ddd120e07c64c8aed8101c41a41d80de4bf75b39933b3c688cb25226a2c85bd833cd0f6e1d8827d9b68805c
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-http@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-http@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-http@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-http@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     axios: "npm:1.15.2"
     secure-json-parse: "npm:^4.0.0"
-  checksum: 10/2cd5cb2898f96f48b88c52307b5a612e9ad4b79a8db35db601ae86c89e179532fe1119a6acf6f37383fa7f6496a36011aaf8d880b35e43ed1deeed03f9e98cbb
+  checksum: 10/7f21b69f6f9d479b71a8fed350760c9e17dce5c94648a3ef34bad9e12bda2b60f55000280362063959cce62acdf2754e57c6cc19a79ec219e1aaad894ee8840e
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-lowlevel@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-lowlevel@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-lowlevel@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-lowlevel@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
-  checksum: 10/a64adb544464f071247487b1ffca4e065568bd0828b18cc3716e54ca04b33e19cd19a286237bcf941ca77ed7232c64b746d6c0561380e0acc558bc7dc6adb4ac
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
+  checksum: 10/a3a9e661102ae66b74f05bd289c68ab3bb3919685c44bfef801e7dc8df0923bfc8458c8a9123296feaadd242be379fba972cc1aa73b7f286e2c044254022b86f
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-react-native@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-react-native@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-react-native@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-react-native@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
     react-native-ble-plx: "npm:3.5.1"
-  checksum: 10/b1f582e636105d88be747542f3d0b8cf476562a0e63a12227e1800c2d5a2ad28477db89df62d097ee747698d991f5b9a32d9013ffcecd68ec0c368269164d700
+  checksum: 10/d9a92a8f80b66e0ee1ca36330d8488c65ac15fbc7851fc4cec13fc2fe630d5616b32e061de34b885fb86cdac0ca9a2b854a5fc085afea1b1bceeb5f3832c342a
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-usb@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-usb@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-usb@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-usb@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     bytebuffer: "npm:^5.0.1"
     usb: "npm:^2.14.0"
-  checksum: 10/624ef9f5719fe1a64dae2f89fe1477d97dbb5f6e93d739b62dea0b608105bfc7e634d7b0e2ff350090b3a850887d518ecb0412b2d3f155d01977bb79e53fa762
+  checksum: 10/76e2295ac368eaa7ff7d8012fed82291632c95b62a25dad70310bf1a15b24208f74891401f5fe5897b8a55053112d7fffe201f4a54f4e5b769d3a733983a49b5
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-web-device@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport-web-device@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport-web-device@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport-web-device@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
     bytebuffer: "npm:^5.0.1"
-  checksum: 10/0bf305956eb414d05f79e44fbc0e60156d590dc8204e936eb57c7226d499ef40e867d1d8a2467a722a7058431906d9e5d38b59cda12bac553de38bdbee944f4c
+  checksum: 10/c9a708eca323917210fe273400ccb2c80eea343b6141a899fadbe9624048e588e35a4384687baaa1155d1f7ceffe3872bf37cc5147d3918445a62c50a542629d
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-transport@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-transport@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-transport@npm:1.2.11-alpha.21"
   dependencies:
     buffer: "npm:^6.0.3"
     bytebuffer: "npm:^5.0.1"
-  checksum: 10/f247ea1179c366318c7a28c57f60011e85b4041ba88ed5408da0b66e14f77bdf208607b69c24dc73d4e49d04829162a6221014ffb74b82ff4b5d3b0783c8bab5
+  checksum: 10/d860322b38d9ef2b92055df9c2f3256b96c051290e75dc0515de35e286a0fc79186382dd341f1d500d8c296cf9aadafc3f314678385afbd3365236fde3729664
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-web-sdk@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hd-web-sdk@npm:1.2.11-alpha.18"
+"@onekeyfe/hd-web-sdk@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hd-web-sdk@npm:1.2.11-alpha.21"
   dependencies:
     "@onekeyfe/cross-inpage-provider-core": "npm:2.2.67"
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-http": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-web-device": "npm:1.2.11-alpha.18"
-  checksum: 10/5ed93a6d96cbb0720a9abc1692c133c67413112b18c7f7f359dd7ca8380cd5b83181066064bd3a885a16318818f23c47431eaca954cfa4d0e5b2d6ebfa88ec68
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-http": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-web-device": "npm:1.2.11-alpha.21"
+  checksum: 10/b3929d2a2b7642347dba1b3702c5a1463ffd397de98c7d8dfaf30b35c8e8a6a184d9328d9ca249fc27b13258289242bca06776465b59ab68dd4db5717a7e7ebc
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-adapter-core@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-adapter-core@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-adapter-core@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-adapter-core@npm:1.2.11-alpha.21"
   dependencies:
     "@noble/hashes": "npm:^1.7.1"
-  checksum: 10/9c214262f6903c4e891c7c4b1543eff8a5174a9daef9c629ae6cdbb5ba3048e45b762158c62af3ae7f505c12ccf7743de95092815bcea1477f99008d55720c50
+  checksum: 10/f580473509ce966814e984ac6d5bd7abe4da6f44dd5e8e21171c523e1c5cd178bfc9b284056f4033dfedc15f3ae0500170616fac169d894da8f384746d9e90d3
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
   peerDependencies:
     "@stoprocent/noble": "*"
     electron: "*"
@@ -9654,43 +9654,43 @@ __metadata:
       optional: true
     electron:
       optional: true
-  checksum: 10/983d8b2a02458bd5a301a1d298510b8640ddbad1c5939327a9e576da67cd2e6768cfb45d3edb143c0850431ddf3f2917d7df751681bb308e86bb297a740ca574
+  checksum: 10/27bd15a3d984843c23b181ab8a19a3dfcf35705188479fc89b74add8f6a59355e68f08f0203a5496120c8f47b2c9280e9af0adb2500306b78aa7c49ecbd3a4f9
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-keystone-adapter@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-keystone-adapter@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-keystone-adapter@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-keystone-adapter@npm:1.2.11-alpha.21"
   dependencies:
     "@keystonehq/bc-ur-registry": "npm:0.8.0"
     "@keystonehq/bc-ur-registry-eth": "npm:0.22.1"
     "@keystonehq/keystone-sdk": "npm:0.12.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
     bitcoinjs-lib: "npm:@onekeyfe/bitcoinjs-lib@7.0.2"
     bs58: "npm:5.0.0"
     bs58check: "npm:3.0.1"
     hdkey: "npm:2.1.0"
     uuid: "npm:8.3.2"
-  checksum: 10/1e4ebda269fddfb45a4568cbe1cb562649521569357b6e913e31fdc03eb8615ecc38e69be66b09780e02a2d87cba5e96d912e943b5703bb2734f0fd58eb2e7c0
+  checksum: 10/78cf6d3da799e4aa72244a09b76cd9c208e0c2bdf1f7b1c93f7f03893a0b90f0ed2e47afc8445dbd184a283e519f103123dd04559850567821ac0e3d0ff1d77e
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11-alpha.21"
   dependencies:
     "@keystonehq/hw-transport-error": "npm:0.0.2"
     "@keystonehq/hw-transport-usb": "npm:0.2.0"
     "@keystonehq/hw-transport-webusb": "npm:0.5.3"
     "@ngraveio/bc-ur": "npm:1.1.13"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-  checksum: 10/f65e9a375e3b5acc8eb70c379241d06b18aa0ee1445307839b3e8842398fa7a78a0cf10e015cbb3975036f383e8e25d09acac5142bf18e343383219a310550bf
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+  checksum: 10/2b9db6430fa6a9742e4165f9aeb3d474b68124c20f120719a837cf0de07a865bc1f1d0d28afeedb48819787aa7977b097f0f5f28eed2a96ab21c47f7320e3ca2
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-adapter@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-ledger-adapter@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-ledger-adapter@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-ledger-adapter@npm:1.2.11-alpha.21"
   dependencies:
     "@ledgerhq/context-module": "npm:2.2.0"
     "@ledgerhq/device-management-kit": "npm:1.9.0"
@@ -9700,125 +9700,125 @@ __metadata:
     "@ledgerhq/device-signer-kit-tron": "npm:0.2.0"
     "@ledgerhq/device-signer-kit-zcash": "npm:0.7.1"
     "@ledgerhq/hw-transport": "npm:6.35.0"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
     bitcoinjs-lib: "npm:@onekeyfe/bitcoinjs-lib@7.0.2"
     bs58: "npm:6.0.0"
     rxjs: "npm:7.8.2"
-  checksum: 10/490be767351bc9675aff5e5449ef6bbc33140a364fc813cfe528321f6de2d21803dfe2933eb69b7df624ce65ef06eec77ba24b5f10ac9c24e10d98edbf4a80da
+  checksum: 10/3ac8d8abf7d632b199024c7cf7a8fc099ad8d90562a3d25235ef19de64df2231697bb558908636374ca13008e60207cbdf61ef2c3357cc6686a87dd457014bb9
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11-alpha.21"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
     "@ledgerhq/device-signer-kit-bitcoin": "npm:1.3.3"
     "@ledgerhq/device-signer-kit-ethereum": "npm:1.16.0"
     "@ledgerhq/device-signer-kit-solana": "npm:1.10.0"
     "@ledgerhq/device-transport-kit-react-native-ble": "npm:1.3.2"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.21"
     rxjs: "npm:7.8.2"
   peerDependencies:
     react-native: "*"
-  checksum: 10/538415409a45686f0f4f5e584d3dbfa1dd8185a05ceaac91f5d67f31914da06d46e4f70d2b9c19e1a67752f28a30e1da64fd5a003222db0973cfdbc79c6f6f2f
+  checksum: 10/55523c8daaa5985c5593a6164b3a96ea28c06fa833c3cea8ffdf3319a7e4075950212822faa48ed76a2efa53ee5e58e0469261e1d33a5ce906c2d8fa846f7b5d
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11-alpha.21"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.21"
     purify-ts: "npm:2.1.0"
     rxjs: "npm:7.8.2"
-  checksum: 10/3bc17ecdbc306c8e48504cf33abe5673d0ce7c052ceb89fd2b0ce4d758724a43d3cae2a569bef5d20f3451e540ee58778ef3ffddc4ae23a0f5aaab29343d7e2d
+  checksum: 10/ce32dec1e5b3de93e73a57de9cb0cac12c00d8d75efdce2f29f7d59c6c6d567ae87953b3f507cec31c4bc04334a1fdf1f778e46117ac45b228e2988e6709eb70
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11-alpha.21"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
     "@ledgerhq/device-signer-kit-bitcoin": "npm:1.3.3"
     "@ledgerhq/device-signer-kit-ethereum": "npm:1.16.0"
     "@ledgerhq/device-signer-kit-solana": "npm:1.10.0"
     "@ledgerhq/device-transport-kit-web-hid": "npm:1.2.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.21"
     rxjs: "npm:7.8.2"
-  checksum: 10/caebb59b17737bca5724c5f81a2c215259e781fa64b46d0ff95653e6c6e0f5a6f36606088bc473206801c55e2b2681dbf19c33ef7ed2e5797988e0e8e5dfb5f3
+  checksum: 10/f440d74dbe1f14fcb8dd9db76d77c2b643873192bedeaf251b1c7660643db0d231c2532cca3862c84006bb648d75172b53507296f0a7c778e4d0c5d2e924d48f
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-adapter@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-adapter@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-trezor-adapter@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-adapter@npm:1.2.11-alpha.21"
   dependencies:
     "@noble/curves": "npm:^1.9.7"
     "@noble/hashes": "npm:^1.3.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-core": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-core": "npm:1.2.11-alpha.21"
     tslib: "npm:^2.6.2"
-  checksum: 10/96b541cdb11333303984478dd173c35090af5dfceff480b2d3e9eb14cfd00fa1bd52a9980c4a5b1f107c02709bb6b1a73b5adc3e8d13c9d4df497943e368458f
+  checksum: 10/2bc16933517617f821ac68b70fac9a2d1355a857f7dd9213f81508c9c4c81b6df67b9364b696c251e3182e04b72a5fe7afee853a1cdd9f92cf7ab89e2eccda13
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.21"
     buffer: "npm:^6.0.3"
-  checksum: 10/0a3e4984bb039d8e9e885cbd80a2b54f18440caf3e7742eeea7d4773f5d495aa7e92a5ce8e533686a16392b10b2e0cbaee2273c24505580fedf369f615412229
+  checksum: 10/0f31e9f8f532f3d089f83021f320fd60b337f9cf6bd1ac9733f2280cf5fec7682cc465c461ccb0472bb21513f7b7f9244af11a035ccd614f268ff58df12031ff
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.21"
     buffer: "npm:^6.0.3"
     react-native-ble-plx: "npm:^3.5.1"
-  checksum: 10/0ae2c321f1d10d70f0c552471fdf4eceee762e1fa24d959dc3129faa7b31d1516a123c3bdcabc738518dd54e026ac544617bb6ddc4785b26dae91c0aba28d85e
+  checksum: 10/eb72efb119439dd102128e201894bc6d9686d42aa5dcb927ee446fd8e791e9bfd04c00e243d7420f6dd5a14815a300aa37b8882190cb5a6194893bba04444fb5
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11-alpha.21"
     buffer: "npm:^6.0.3"
-  checksum: 10/6f1e3506ea41df6821ed24f224ed719e84ffb90cbd11ceb7df79fef54de972832f70661168a0b46e14a05f241e68881bb34ef724316f6efc53873d17dbfbde8a
+  checksum: 10/589835f721756d007451b2f8980aa523373c57b417b0a62010dad9505b3329824c6a76cca377cf1729f7b7cc5518ef48dac7cd12eb8bf8b297585646b09a0561
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-connector@npm:1.2.11-alpha.18"
+"@onekeyfe/hwk-trezor-connector@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-connector@npm:1.2.11-alpha.21"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-core": "npm:1.2.11-alpha.18"
-  checksum: 10/7b1a751d2a9fb5b82a90032d29b052cf99d04440bb90187ed3c27fa2beeb1b44118b98675ee91dd317b6a0dc7824ab9cc873fffde8a312a1d3a595d56832164a
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-core": "npm:1.2.11-alpha.21"
+  checksum: 10/aede8dcf01eaf346426e7c83b5a4bc23af7ed067594f16d1a4b69cf4e7536bf4441789299145f8263dfc41390164f533abe99614db58ae0a7d0dd06f6dd9976e
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-core@npm:1.2.11-alpha.18":
-  version: 1.2.11-alpha.18
-  resolution: "@onekeyfe/hwk-trezor-core@npm:1.2.11-alpha.18"
-  checksum: 10/c6d964908c91c22c396e18d898ee8d98801a8585a386adc08d1e5532624d62fc898a45c252778277a3799a9bf24506c8e26ee047e25506d5d2f117f54c4511e2
+"@onekeyfe/hwk-trezor-core@npm:1.2.11-alpha.21":
+  version: 1.2.11-alpha.21
+  resolution: "@onekeyfe/hwk-trezor-core@npm:1.2.11-alpha.21"
+  checksum: 10/d7e7d464689a8f29a51359180df15a8a4d7a332b60536f3739687dd8bdb01bd688a2d9dba89014dab7563389b9df4d7595ac5637d6bd53335d96e9a0c3b13624
   languageName: node
   linkType: hard
 
@@ -10641,25 +10641,25 @@ __metadata:
     "@onekeyfe/cross-inpage-provider-injected": "npm:2.2.78"
     "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
     "@onekeyfe/extension-bridge-hosted": "npm:2.2.78"
-    "@onekeyfe/hd-ble-sdk": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-transport-electron": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hd-web-sdk": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-keystone-adapter": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-keystone-connector-usb": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-connector-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-connector-electron-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-ledger-connector-webhid": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector-electron-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.11-alpha.18"
-    "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.11-alpha.18"
+    "@onekeyfe/hd-ble-sdk": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-shared": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-transport-electron": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hd-web-sdk": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-keystone-adapter": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-keystone-connector-usb": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-connector-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-connector-electron-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-ledger-connector-webhid": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector-electron-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.11-alpha.21"
+    "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.11-alpha.21"
     "@onekeyfe/onekey-cross-webview": "npm:2.2.78"
     "@open-wc/webpack-import-meta-loader": "npm:^0.4.7"
     "@pmmmwh/react-refresh-webpack-plugin": "npm:^0.5.11"
