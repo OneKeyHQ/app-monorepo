@@ -2193,31 +2193,34 @@ class ServiceAccount extends ServiceBase {
     return this.addImportedAccountWithCredentialBase(params);
   }
 
-  async addImportedAccountWithCredentialBase({
-    credential,
-    credentialRaw,
-    password: inputPassword,
-    networkId,
-    deriveType,
-    name,
-    fallbackName,
-    shouldCheckDuplicateName,
-    skipAddIfNotEqualToAddress,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-  }: {
-    name?: string;
-    fallbackName?: string;
-    shouldCheckDuplicateName?: boolean;
-    credential?: string;
-    credentialRaw?: string;
-    password?: string;
-    networkId: string;
-    deriveType: IAccountDeriveTypes | undefined;
-    skipAddIfNotEqualToAddress?: string;
-    skipEventEmit?: boolean;
-    applyRestoreSyncPolicy?: boolean;
-  }): Promise<{
+  async addImportedAccountWithCredentialBase(
+    {
+      credential,
+      credentialRaw,
+      password: inputPassword,
+      networkId,
+      deriveType,
+      name,
+      fallbackName,
+      shouldCheckDuplicateName,
+      skipAddIfNotEqualToAddress,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+    }: {
+      name?: string;
+      fallbackName?: string;
+      shouldCheckDuplicateName?: boolean;
+      credential?: string;
+      credentialRaw?: string;
+      password?: string;
+      networkId: string;
+      deriveType: IAccountDeriveTypes | undefined;
+      skipAddIfNotEqualToAddress?: string;
+      skipEventEmit?: boolean;
+      applyRestoreSyncPolicy?: boolean;
+    },
+    { allowRetiredNetwork }: { allowRetiredNetwork?: boolean } = {},
+  ): Promise<{
     networkId: string;
     walletId: string;
     accounts: IDBAccount[];
@@ -2315,6 +2318,7 @@ class ServiceAccount extends ServiceBase {
       importedCredential: credentialEncrypt,
       networks: [networkId],
       createAtNetwork: networkId,
+      allowRetiredNetwork,
       ...kdfParams,
       debugCryptoProbeId: prepareImportedAccountProbeId,
     };
@@ -8810,17 +8814,23 @@ class ServiceAccount extends ServiceBase {
       for (const deriveType of deriveTypes) {
         try {
           const { accounts } =
-            await serviceAccount.addImportedAccountWithCredentialBase({
-              skipEventEmit,
-              credentialRaw: privateKeyRawForCredential,
-              password,
-              fallbackName: importedAccount.name,
-              networkId,
-              name: importedAccount.name,
-              deriveType,
-              skipAddIfNotEqualToAddress,
-              applyRestoreSyncPolicy,
-            });
+            await serviceAccount.addImportedAccountWithCredentialBase(
+              {
+                skipEventEmit,
+                credentialRaw: privateKeyRawForCredential,
+                password,
+                fallbackName: importedAccount.name,
+                networkId,
+                name: importedAccount.name,
+                deriveType,
+                skipAddIfNotEqualToAddress,
+                applyRestoreSyncPolicy,
+              },
+              {
+                allowRetiredNetwork:
+                  importedAccount.createAtNetwork === networkId,
+              },
+            );
           addedAccounts.push(...(accounts || []));
         } catch (e) {
           onError({ stage: 'addImportedAccountWithCredential', error: e });

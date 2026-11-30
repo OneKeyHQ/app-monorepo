@@ -1901,6 +1901,30 @@ const astar: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
+const mantaAtlantic: IServerNetwork = {
+  'chainId': 'manta',
+  'code': 'manta',
+  'decimals': 18,
+  'id': 'dot--manta',
+  'impl': 'dot',
+  'isTestnet': false,
+  'logoURI': 'https://uni.onekey-asset.com/static/chain/manta-atlantic.png',
+  'name': 'Manta Atlantic',
+  'shortcode': 'manta',
+  'shortname': 'MANTA',
+  'symbol': 'MANTA',
+  'feeMeta': {
+    'decimals': 18,
+    'symbol': 'MANTA',
+  },
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
+};
+
+export function getRetiredPresetNetwork(networkId: string | undefined) {
+  return networkId === mantaAtlantic.id ? mantaAtlantic : undefined;
+}
+
 const hydradx: IServerNetwork = {
   'chainId': 'hydration',
   'code': 'hydration',

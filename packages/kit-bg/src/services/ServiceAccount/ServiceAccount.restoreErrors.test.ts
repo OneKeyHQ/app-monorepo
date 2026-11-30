@@ -84,13 +84,13 @@ function setup(kind: 'private' | 'watching') {
     },
   });
   const onError = jest.fn<void, [{ stage: string; error: unknown }]>();
-  const run = () =>
+  const run = (importedAccount = account, networkId = 'evm--1') =>
     kind === 'private'
       ? service.restoreImportedAccountByInput({
-          importedAccount: account,
+          importedAccount,
           input: 'synthetic input',
           privateKey: 'synthetic key',
-          networkId: 'evm--1',
+          networkId,
           onError,
         })
       : service.restoreWatchingAccountByInput({
@@ -101,6 +101,22 @@ function setup(kind: 'private' | 'watching') {
         });
   return { run, addAccount, deriveTypes, onError };
 }
+
+it('restores a Prime Transfer import on its recorded retired network', async () => {
+  const { run, addAccount, onError } = setup('private');
+  const networkId = 'dot--manta';
+
+  await expect(
+    run({ ...account, createAtNetwork: networkId }, networkId),
+  ).resolves.toEqual({
+    addedAccounts: [restoredAccount],
+  });
+  expect(addAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ networkId }),
+    { allowRetiredNetwork: true },
+  );
+  expect(onError).not.toHaveBeenCalled();
+});
 
 for (const kind of ['private', 'watching'] as const) {
   describe(`${kind} restore error propagation`, () => {
