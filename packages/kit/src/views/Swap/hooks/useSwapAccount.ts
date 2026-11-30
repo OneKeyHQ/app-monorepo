@@ -375,6 +375,41 @@ export function resolveSwapNetworkAccount({
   });
 }
 
+// The payer account's address on `networkId`, independent of the trade
+// direction. Undefined while the lookup for the current account is pending.
+export function useSwapNetworkAccountAddress(networkId?: string) {
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const { ready, dbAccount } = activeAccount;
+  const accountId = activeAccount.account?.id;
+  const indexedAccountId = activeAccount.indexedAccount?.id;
+  const request = useMemo(
+    () => ({ ready, accountId, indexedAccountId, dbAccount, networkId }),
+    [ready, accountId, indexedAccountId, dbAccount, networkId],
+  );
+  const { result } = usePromiseResult(async () => {
+    if (
+      !request.ready ||
+      !request.networkId ||
+      (!request.accountId && !request.indexedAccountId)
+    ) {
+      return undefined;
+    }
+    try {
+      const { account } = await resolveSwapNetworkAccount({
+        accountId: request.accountId,
+        indexedAccountId: request.indexedAccountId,
+        dbAccount: request.dbAccount,
+        networkId: request.networkId,
+      });
+      return { request, address: account?.addressDetail.address };
+    } catch {
+      return { request, address: undefined };
+    }
+  }, [request]);
+  // Hide the previous identity during render, before the next lookup starts.
+  return result?.request === request ? result.address : undefined;
+}
+
 export function useSwapAddressInfo(
   type: ESwapDirectionType,
   {

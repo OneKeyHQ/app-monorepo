@@ -60,6 +60,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useSwapNetworkAccountAddress } from '../../hooks/useSwapAccount';
 import { SwapTestIDs } from '../../testIDs';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
@@ -619,6 +620,21 @@ export function SwapStockMarketPanel({
     return getSwapKLineTradingViewNativeSource({ token: currentStockToken });
   }, [currentStockToken, priceMode, stockId]);
   const isSimpleChart = chartMode === 'simple' || !proChartSource;
+  const stockAccountAddress = useSwapNetworkAccountAddress(
+    currentStockToken?.networkId,
+  );
+  // Fills belong to the on-chain token, so the share-price chart has no marks.
+  const accountMarksContext = useMemo(
+    () =>
+      priceMode === 'token' && currentStockToken
+        ? {
+            accountAddress: stockAccountAddress,
+            networkId: currentStockToken.networkId,
+            tokenAddress: currentStockToken.contractAddress,
+          }
+        : undefined,
+    [currentStockToken, priceMode, stockAccountAddress],
+  );
   // Each committed chart scope owns its price. An old chart callback cannot
   // replace the quote after a token, source, or chart-mode switch.
   const chartPriceScope = useMemo(
@@ -877,6 +893,7 @@ export function SwapStockMarketPanel({
             key={getTradingViewNativeSourceKey(proChartSource)}
             testID="swap-stock-pro-chart"
             source={proChartSource}
+            accountMarksContext={accountMarksContext}
             onPriceUpdate={handleProChartPriceUpdate}
             enablePreviousClose
             previousClose={previousClose}

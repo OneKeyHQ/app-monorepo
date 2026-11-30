@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { useEffect, useState } from 'react';
 import type { SetStateAction } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -15,7 +16,12 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapAddressInfo } from './useSwapAccount';
+import { usePromiseResult } from '../../../hooks/usePromiseResult';
+
+import {
+  useSwapAddressInfo,
+  useSwapNetworkAccountAddress,
+} from './useSwapAccount';
 import { getSwapRecipientValidationAccountId } from './useSwapAccount.utils';
 import {
   shouldBlockSwapActionForIncognitoRecipientInput,
@@ -844,5 +850,80 @@ describe('useSwapAddressInfo recipient validation context', () => {
     expect(result.current.validation.validationScopeKey).toBe(scope);
     expect(result.current.validation.isAddressInfoReady).toBe(true);
     expect(result.current.validation.isRecipientValidationReady).toBe(true);
+  });
+});
+
+describe('useSwapNetworkAccountAddress', () => {
+  beforeEach(() => {
+    mockGetDeriveType.mockReset().mockResolvedValue('default');
+    mockGetNetworkAccount.mockReset();
+    mockAccounts = { 0: buildActiveAccount('account-a') };
+    jest.mocked(usePromiseResult).mockImplementation(((
+      method: () => Promise<unknown>,
+      deps: unknown[],
+    ) => {
+      const [result, setResult] = useState<unknown>();
+      useEffect(() => {
+        let disposed = false;
+        void method().then((value) => {
+          if (!disposed) setResult(value);
+        });
+        return () => {
+          disposed = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, deps);
+      return { result };
+    }) as unknown as typeof usePromiseResult);
+  });
+
+  afterEach(() => {
+    jest.mocked(usePromiseResult).mockReset();
+  });
+
+  it('resolves the account on the requested network and drops the previous account', async () => {
+    mockGetNetworkAccount.mockImplementation(({ networkId, accountId }) =>
+      Promise.resolve(
+        buildNetworkAccount(accountId ?? '', `${accountId}@${networkId}`),
+      ),
+    );
+    const { result, rerender } = renderHook(
+      ({ networkId }: { networkId: string }) =>
+        useSwapNetworkAccountAddress(networkId),
+      { initialProps: { networkId: TARGET_NETWORK } },
+    );
+    expect(result.current).toBeUndefined();
+    await waitFor(() =>
+      expect(result.current).toBe(`account-a@${TARGET_NETWORK}`),
+    );
+
+    mockAccounts = { 0: buildActiveAccount('account-b') };
+    rerender({ networkId: TARGET_NETWORK });
+    expect(result.current).toBeUndefined();
+    await waitFor(() =>
+      expect(result.current).toBe(`account-b@${TARGET_NETWORK}`),
+    );
+
+    rerender({ networkId: SOURCE_NETWORK });
+    expect(result.current).toBeUndefined();
+    await waitFor(() =>
+      expect(result.current).toBe(`account-b@${SOURCE_NETWORK}`),
+    );
+  });
+
+  it('stays empty without a ready account or a supported network account', async () => {
+    mockAccounts = { 0: buildActiveAccount('account-a', false) };
+    const { result, rerender } = renderHook(() =>
+      useSwapNetworkAccountAddress(TARGET_NETWORK),
+    );
+    await act(async () => {});
+    expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+
+    mockGetNetworkAccount.mockRejectedValue(new OneKeyLocalError('no account'));
+    mockAccounts = { 0: buildActiveAccount('account-a') };
+    rerender();
+    await act(async () => {});
+    expect(mockGetNetworkAccount).toHaveBeenCalled();
+    expect(result.current).toBeUndefined();
   });
 });

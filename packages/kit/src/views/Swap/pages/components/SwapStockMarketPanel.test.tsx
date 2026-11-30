@@ -11,6 +11,7 @@ import {
 } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { ITradingViewNativeAccountMarksContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import type { IStockSimpleChartRangeChange } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
 import type { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import { StockDetailProvider } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
@@ -98,8 +99,17 @@ const mockSimpleChart = jest.fn<
 >(() => null);
 const mockProChart = jest.fn<
   null,
-  [{ onPriceUpdate?: (data: { price: number }) => void }]
+  [
+    {
+      accountMarksContext?: ITradingViewNativeAccountMarksContext;
+      onPriceUpdate?: (data: { price: number }) => void;
+    },
+  ]
 >(() => null);
+const mockUseSwapNetworkAccountAddress = jest.fn<
+  string | undefined,
+  [string | undefined]
+>(() => '0xaccount');
 const initialPlatformEnv = {
   isDesktop: platformEnv.isDesktop,
   isWeb: platformEnv.isWeb,
@@ -186,6 +196,7 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   TradingViewNative: (props: {
+    accountMarksContext?: ITradingViewNativeAccountMarksContext;
     onPriceUpdate?: (data: { price: number }) => void;
   }) => mockProChart(props),
   getTradingViewNativeSourceKey: () => '',
@@ -303,6 +314,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     jest.fn(),
   ],
   useSwapStockIssuerPreferencePersistAtom: () => [{}, jest.fn()],
+}));
+jest.mock('../../hooks/useSwapAccount', () => ({
+  useSwapNetworkAccountAddress: (networkId?: string) =>
+    mockUseSwapNetworkAccountAddress(networkId),
 }));
 jest.mock('../modal/swapKLineTradingViewNativeUtils', () => ({
   getSwapKLineTradingViewNativeSource: () =>
@@ -728,6 +743,40 @@ describe('Swap Stock chart and headline price ownership', () => {
     expect(screen.getByTestId('swap-stock-price').textContent).toContain('345');
     act(() => simpleUpdate?.(999));
     expect(screen.getByTestId('swap-stock-price').textContent).toContain('345');
+  });
+
+  it('connects account marks for the token Pro chart and excludes share prices', () => {
+    mockProSourceAvailable = true;
+    mockChartMode = 'pro';
+    const { rerender } = render(<SwapStockMarketPanel />);
+    expect(
+      mockProChart.mock.calls.at(-1)?.[0].accountMarksContext,
+    ).toBeUndefined();
+
+    fireEvent.click(screen.getByTestId('swap-stock-price-mode-token'));
+    expect(mockUseSwapNetworkAccountAddress).toHaveBeenLastCalledWith('evm--1');
+    expect(mockProChart.mock.calls.at(-1)?.[0].accountMarksContext).toEqual({
+      accountAddress: '0xaccount',
+      networkId: 'evm--1',
+      tokenAddress: '0xaapl',
+    });
+
+    mockCurrentStockToken = {
+      networkId: 'sol--101',
+      contractAddress: 'XsAAPL',
+      symbol: 'AAPLx',
+    };
+    rerender(<SwapStockMarketPanel />);
+    expect(mockProChart.mock.calls.at(-1)?.[0].accountMarksContext).toEqual({
+      accountAddress: '0xaccount',
+      networkId: 'sol--101',
+      tokenAddress: 'XsAAPL',
+    });
+
+    fireEvent.click(screen.getByTestId('swap-stock-price-mode-share'));
+    expect(
+      mockProChart.mock.calls.at(-1)?.[0].accountMarksContext,
+    ).toBeUndefined();
   });
 });
 
