@@ -121,6 +121,10 @@ jobs:
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-all.patch; then
             if [ -f lavamoat-policy-diff-all.patch ]; then
+              jq -n \
+                --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
+                --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
+                '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
               git diff --stat -- lavamoat
               git ls-files --others --exclude-standard -- lavamoat
               wc -c lavamoat-policy-diff-all.patch
@@ -241,4 +245,12 @@ jobs:
         with:
           name: lavamoat-policy-diff-all
           path: lavamoat-policy-diff-all.patch
+          if-no-files-found: ignore
+
+      - name: Upload policy diff base metadata on failure
+        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-diff-base
+          path: lavamoat-policy-diff-base.json
           if-no-files-found: ignore

@@ -102,8 +102,7 @@
     "@onekeyhq/shared": true,
     "@onekeyhq/shared>axios": true,
     "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true,
-    "external:../../node_modules/long/index.js": true,
-    "external:../../node_modules/worker-loader/dist/runtime/inline.js": true
+    "external:../../node_modules/long/index.js": true
   },
   "@onekeyhq/core>@alephium/web3": {
     "@onekeyhq/core>@alephium/web3>@noble/secp256k1": true

@@ -73,7 +73,7 @@ const enabledTargets = [
   },
   {
     id: 'webpack/web',
-    label: 'Web production webpack bundle，apps/web 生产构建',
+    label: 'Web production webpack bundle',
     scriptSuffix: 'web',
     ciRegistryAuth: true,
     workspacePackageJson: 'apps/web/package.json',
@@ -83,8 +83,7 @@ const enabledTargets = [
   },
   {
     id: 'webpack/desktop-renderer',
-    label:
-      'Electron renderer production webpack bundle，Desktop 渲染进程生产构建',
+    label: 'Electron renderer production webpack bundle',
     scriptSuffix: 'desktop-renderer',
     ciRegistryAuth: true,
     workspacePackageJson: 'apps/desktop/package.json',

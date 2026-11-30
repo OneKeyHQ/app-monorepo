@@ -734,9 +734,11 @@
     },
     "@onekeyhq/core": {
       "globals": {
+        "__ONEKEY_RELEASE_ENV__": true,
         "__webpack_public_path__": true,
         "$onekeyAppWebembedApiWebviewInitFailed": true,
         "AbortController": true,
+        "Blob": true,
         "Buffer": true,
         "clearTimeout": true,
         "crypto.subtle": true,
@@ -747,7 +749,8 @@
         "TextDecoder": true,
         "TextEncoder": true,
         "URL": true,
-        "WebAssembly.RuntimeError": true
+        "WebAssembly.RuntimeError": true,
+        "Worker": true
       },
       "meta": {
         "webpack-optimization": [
@@ -858,8 +861,7 @@
         "external:../../node_modules/@substrate/txwrapper-polkadot/lib/index.js": true,
         "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true,
         "external:../../node_modules/long/index.js": true,
-        "external:../../node_modules/tonweb/src/index.js": true,
-        "external:../../node_modules/worker-loader/dist/runtime/inline.js": true
+        "external:../../node_modules/tonweb/src/index.js": true
       }
     },
     "@onekeyhq/core>@alephium/web3": {

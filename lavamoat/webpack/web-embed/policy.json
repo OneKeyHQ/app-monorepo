@@ -55,15 +55,20 @@
     },
     "@onekeyhq/core": {
       "globals": {
+        "__ONEKEY_RELEASE_ENV__": true,
         "__webpack_public_path__": true,
         "$onekeyAppWebembedApiWebviewInitFailed": true,
+        "Blob": true,
         "Buffer": true,
         "clearTimeout": true,
         "crypto": true,
         "navigator.storage": true,
         "performance.now": true,
         "setTimeout": true,
-        "WebAssembly.RuntimeError": true
+        "URL.createObjectURL": true,
+        "URL.revokeObjectURL": true,
+        "WebAssembly.RuntimeError": true,
+        "Worker": true
       },
       "packages": {
         "@onekeyhq/core>@alephium/web3>@noble/curves": true,
@@ -81,8 +86,7 @@
         "@onekeyhq/core>xrpl>bignumber.js": true,
         "@onekeyhq/shared": true,
         "external:../../node_modules/@onekeyfe/hd-transport/dist/index.js": true,
-        "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true,
-        "external:../../node_modules/worker-loader/dist/runtime/inline.js": true
+        "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true
       }
     },
     "@onekeyhq/core>@alephium/web3>@noble/curves": {
@@ -1571,7 +1575,6 @@
         "atob": true,
         "Blob": true,
         "btoa": true,
-        "Buffer.concat": true,
         "Buffer.from": true,
         "Buffer.isBuffer": true,
         "chrome": true,
@@ -1728,7 +1731,6 @@
         "external:../../node_modules/@sentry/react/build/esm/sdk.js": true,
         "external:../../node_modules/array.prototype.flatmap/index.js": true,
         "external:../../node_modules/array.prototype.toreversed/index.js": true,
-        "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true,
         "external:../../node_modules/crypto-browserify/index.js": true,
         "external:../../node_modules/date-fns-tz/esm/formatInTimeZone/index.js": true,
         "external:../../node_modules/date-fns-tz/esm/index.js": true,

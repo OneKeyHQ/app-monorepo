@@ -297,8 +297,25 @@ module.exports = ({
           };
         },
       }),
+      ['web-embed', 'web', 'desktop'].includes(platform) &&
+        new webpack.NormalModuleReplacementPlugin(
+          /worker-loader[\\/]dist[\\/]runtime[\\/]inline\.js$/,
+          (resource) => {
+            // Both scanning chains keep their Worker entry in a `sdk` directory and need deferred Blob URL revocation for WKWebView OPFS.
+            if (
+              /[\\/](zcash[\\/]sdkZcash|xmr[\\/]sdkXmrRuntime)[\\/]sdk$/.test(
+                resource.context,
+              )
+            ) {
+              resource.request = path.join(
+                basePath,
+                '../../packages/core/src/chains/zcash/sdkZcash/sdk/inlineWorkerRuntime.js',
+              );
+            }
+          },
+        ),
       ...basePlugins,
-    ],
+    ].filter(Boolean),
     module: {
       strictExportPresence: false,
       rules: [

@@ -45,6 +45,7 @@ test('the protected Web Embed build excludes compiler Sentry plugins without cha
   assert.ok(bindings.includes('SENTRY_UPLOAD_BY_CLI=true'));
   assert.deepEqual(stages.slice(2), [
     'node scripts/check-browser-compat.js --lavamoat',
+    'node scripts/check-zcash-bundle-boundary.js',
     'node scripts/finalize-production-assets.js --strip-only',
     'bash ./postbuild.sh',
   ]);

@@ -20,8 +20,8 @@
 - `webpack/ext/mv3/background`：MV3 extension background
 - `webpack/ext/mv3/content-script`：MV3 extension content-script
 - `webpack/web-embed`：Embedded WebView production webpack bundle
-- `webpack/web`：Web production webpack bundle，apps/web 生产构建
-- `webpack/desktop-renderer`：Electron renderer production webpack bundle，Desktop 渲染进程生产构建
+- `webpack/web`：Web production webpack bundle
+- `webpack/desktop-renderer`：Electron renderer production webpack bundle
 
 当前暂缓目标，只允许保留空目录占位：
 
@@ -46,9 +46,9 @@
 | `webpack/ext/mv3/pages` | MV3 extension pages | [policy](../webpack/ext/mv3/pages/policy.json) | 3344 | 236 | 638 | 799 |
 | `webpack/ext/mv3/background` | MV3 extension background | [policy](../webpack/ext/mv3/background/policy.json) | 3467 | 213 | 540 | 536 |
 | `webpack/ext/mv3/content-script` | MV3 extension content-script | [policy](../webpack/ext/mv3/content-script/policy.json) | 46 | 14 | 37 | 25 |
-| `webpack/web-embed` | Embedded WebView production webpack bundle | [policy](../webpack/web-embed/policy.json) | 450 | 56 | 133 | 111 |
-| `webpack/web` | Web production webpack bundle，apps/web 生产构建 | [policy](../webpack/web/policy.json) | 4672 | 300 | 775 | 1024 |
-| `webpack/desktop-renderer` | Electron renderer production webpack bundle，Desktop 渲染进程生产构建 | [policy](../webpack/desktop-renderer/policy.json) | 4370 | 302 | 855 | 1039 |
+| `webpack/web-embed` | Embedded WebView production webpack bundle | [policy](../webpack/web-embed/policy.json) | 450 | 56 | 134 | 110 |
+| `webpack/web` | Web production webpack bundle | [policy](../webpack/web/policy.json) | 4672 | 300 | 776 | 1023 |
+| `webpack/desktop-renderer` | Electron renderer production webpack bundle | [policy](../webpack/desktop-renderer/policy.json) | 4370 | 302 | 856 | 1038 |
 
 ## 高风险分类统计
 
@@ -65,9 +65,9 @@
 | `webpack/ext/mv3/pages` | 78/95 | 87/123 | 13/103 | 30/31 | 53/54 | 12/21 | 121/211 | 0/0 |
 | `webpack/ext/mv3/background` | 89/106 | 71/113 | 8/68 | 41/42 | 75/79 | 15/21 | 65/111 | 0/0 |
 | `webpack/ext/mv3/content-script` | 2/2 | 6/10 | 4/10 | 2/2 | 2/2 | 1/1 | 6/10 | 0/0 |
-| `webpack/web-embed` | 11/18 | 25/40 | 2/6 | 5/5 | 20/20 | 4/5 | 27/39 | 0/0 |
-| `webpack/web` | 120/152 | 117/182 | 10/20 | 57/59 | 81/86 | 23/34 | 133/242 | 0/0 |
-| `webpack/desktop-renderer` | 120/150 | 116/171 | 11/115 | 56/58 | 81/85 | 25/36 | 135/240 | 0/0 |
+| `webpack/web-embed` | 11/18 | 25/40 | 2/6 | 5/5 | 20/20 | 4/6 | 27/39 | 0/0 |
+| `webpack/web` | 120/152 | 117/182 | 10/20 | 57/59 | 81/86 | 23/35 | 133/242 | 0/0 |
+| `webpack/desktop-renderer` | 120/150 | 116/171 | 11/115 | 56/58 | 81/85 | 25/37 | 135/240 | 0/0 |
 
 ## 高风险分类说明
 

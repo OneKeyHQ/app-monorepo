@@ -502,7 +502,7 @@
       "totalResources": 450,
       "generatedResources": 450,
       "highRiskResources": 56,
-      "highRiskEntries": 133,
+      "highRiskEntries": 134,
       "deniedOverrides": 0,
       "categoryCounts": {
         "network": {
@@ -527,7 +527,7 @@
         },
         "code-execution": {
           "resources": 4,
-          "entries": 5
+          "entries": 6
         },
         "dom-injection-navigation": {
           "resources": 27,
@@ -538,7 +538,7 @@
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 111
+      "packageEdgesToRiskyResources": 110
     },
     {
       "sourcePolicy": "lavamoat/webpack/web/policy.json",
@@ -547,7 +547,7 @@
       "totalResources": 4672,
       "generatedResources": 4668,
       "highRiskResources": 300,
-      "highRiskEntries": 775,
+      "highRiskEntries": 776,
       "deniedOverrides": 0,
       "categoryCounts": {
         "network": {
@@ -572,7 +572,7 @@
         },
         "code-execution": {
           "resources": 23,
-          "entries": 34
+          "entries": 35
         },
         "dom-injection-navigation": {
           "resources": 133,
@@ -583,7 +583,7 @@
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 1024
+      "packageEdgesToRiskyResources": 1023
     },
     {
       "sourcePolicy": "lavamoat/webpack/desktop-renderer/policy.json",
@@ -592,7 +592,7 @@
       "totalResources": 4370,
       "generatedResources": 4366,
       "highRiskResources": 302,
-      "highRiskEntries": 855,
+      "highRiskEntries": 856,
       "deniedOverrides": 0,
       "categoryCounts": {
         "network": {
@@ -617,7 +617,7 @@
         },
         "code-execution": {
           "resources": 25,
-          "entries": 36
+          "entries": 37
         },
         "dom-injection-navigation": {
           "resources": 135,
@@ -628,7 +628,7 @@
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 1039
+      "packageEdgesToRiskyResources": 1038
     }
   ],
   "totalPolicies": 14

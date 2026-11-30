@@ -18,8 +18,8 @@ import { WebView } from 'react-native-webview';
 import { Stack } from '@onekeyhq/components';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
-  getIOSWebEmbedMessageOrigin,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
+  getIOSWebEmbedMessageOrigin,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import GeckoView from '@onekeyhq/shared/src/modules3rdParty/geckoview';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';

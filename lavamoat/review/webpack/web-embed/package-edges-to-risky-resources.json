@@ -71,7 +71,6 @@
     "@onekeyhq/shared>stackblur-canvas": true,
     "external:../../node_modules/@sentry/browser/build/npm/esm/prod/integrations/browserapierrors.js": true,
     "external:../../node_modules/@sentry/browser/build/npm/esm/prod/transports/offline.js": true,
-    "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true,
     "external:../../node_modules/ua-parser-js/src/main/ua-parser.mjs": true
   },
   "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/debug/index.js": {

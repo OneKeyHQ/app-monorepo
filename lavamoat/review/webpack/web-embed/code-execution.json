@@ -3,7 +3,8 @@
   "resources": {
     "@onekeyhq/core": {
       "globals": {
-        "WebAssembly.RuntimeError": true
+        "WebAssembly.RuntimeError": true,
+        "Worker": true
       }
     },
     "@onekeyhq/core>@onekeyfe/kaspa-wasm": {

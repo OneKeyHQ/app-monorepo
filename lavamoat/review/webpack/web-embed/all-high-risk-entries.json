@@ -42,6 +42,13 @@
     "value": true
   },
   {
+    "category": "code-execution",
+    "name": "Worker",
+    "resource": "@onekeyhq/core",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "crypto-random",
     "name": "crypto",
     "resource": "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes",

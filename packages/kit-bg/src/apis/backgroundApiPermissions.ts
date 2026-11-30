@@ -2,8 +2,8 @@ import { INTERNAL_METHOD_PREFIX } from '@onekeyhq/shared/src/background/backgrou
 import { TRADING_VIEW_LOCALHOST_ORIGIN } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EWebEmbedPrivateRequestMethod,
-  WEB_EMBED_ANDROID_LOCAL_ORIGIN,
   IOS_WEB_EMBED_ORIGIN,
+  WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import { KEYLESS_WEB_TAB_WHITE_LIST_ORIGIN } from '@onekeyhq/shared/src/keylessWallet/keylessWebTabUrlPatternsConstants';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';

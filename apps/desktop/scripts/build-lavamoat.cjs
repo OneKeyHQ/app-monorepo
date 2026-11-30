@@ -84,12 +84,90 @@ function createConfigurations({
     });
 }
 
-module.exports = { createConfigurations };
+function extractExternalImportPath(mod) {
+  const raw =
+    (typeof mod.userRequest === 'string' && mod.userRequest) ||
+    (typeof mod.name === 'string' && mod.name) ||
+    '';
+  return raw
+    .replace(/^external\s+(?:commonjs2?\s+)?/, '')
+    .replace(/^commonjs2?\s+/, '')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+function extractModuleSourcePath(mod) {
+  if (typeof mod.nameForCondition === 'string' && mod.nameForCondition) {
+    return mod.nameForCondition;
+  }
+  if (typeof mod.identifier === 'string' && mod.identifier) {
+    const withoutLoaders = mod.identifier.split('!').pop() || '';
+    const resourcePath = withoutLoaders.split('?')[0];
+    if (path.isAbsolute(resourcePath)) {
+      return resourcePath;
+    }
+  }
+  return null;
+}
+
+function collectMetafileModules(modules, repoRoot, inputs, externalSet) {
+  for (const mod of modules || []) {
+    if (Array.isArray(mod.modules) && mod.modules.length > 0) {
+      collectMetafileModules(mod.modules, repoRoot, inputs, externalSet);
+    } else if (
+      mod.moduleType?.startsWith('external') ||
+      (typeof mod.name === 'string' && mod.name.startsWith('external '))
+    ) {
+      const extPath = extractExternalImportPath(mod);
+      if (extPath) {
+        externalSet.add(extPath);
+      }
+    } else if (!mod.moduleType?.startsWith('runtime')) {
+      const sourcePath = extractModuleSourcePath(mod);
+      if (sourcePath && path.isAbsolute(sourcePath)) {
+        const relSource = path
+          .relative(repoRoot, sourcePath)
+          .split(path.sep)
+          .join('/');
+        if (!relSource.startsWith('..')) {
+          inputs[relSource] = {
+            bytesInOutput:
+              (inputs[relSource]?.bytesInOutput || 0) + (mod.size || 0),
+          };
+        }
+      }
+    }
+  }
+}
+
+function createMetafileOutputEntry(stats, outputFilePath, repoRoot) {
+  const statsJson = stats.toJson({
+    all: false,
+    modules: true,
+  });
+  const inputs = {};
+  const externalSet = new Set();
+  collectMetafileModules(statsJson.modules, repoRoot, inputs, externalSet);
+  const bytes = fs.existsSync(outputFilePath)
+    ? fs.statSync(outputFilePath).size
+    : 0;
+  return {
+    bytes,
+    inputs,
+    imports: [...externalSet].toSorted().map((extPath) => ({
+      path: extPath,
+      external: true,
+    })),
+  };
+}
+
+module.exports = { createConfigurations, createMetafileOutputEntry };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
   const generatePolicy = args.includes('--generate-policy');
   const productionOutput = args.includes('--production-output');
+  const emitMetafile = Boolean(process.env.ESBUILD_METAFILE) && !generatePolicy;
   const entryArgument = args.find((arg) => arg.startsWith('--entry='));
   const entryName = entryArgument?.slice('--entry='.length);
   if (
@@ -107,6 +185,10 @@ if (require.main === module) {
     );
   }
   (async () => {
+    const repoRoot = path.resolve(__dirname, '../../..');
+    const desktopDir = path.resolve(__dirname, '..');
+    const metaOutputs = {};
+    let metaOutputDir = null;
     await updateDesktopApiMethods();
     for (const configuration of createConfigurations({
       generatePolicy,
@@ -116,15 +198,38 @@ if (require.main === module) {
         : undefined,
     })) {
       const stats = await compileNodeWebpack(configuration);
+      const outputFilePath = path.join(
+        configuration.output.path,
+        configuration.output.filename,
+      );
       if (!generatePolicy && configuration.output.filename === 'app.js') {
         fs.copyFileSync(
           path.join(__dirname, '../app/recovery.html'),
           path.join(configuration.output.path, 'recovery.html'),
         );
       }
+      if (emitMetafile) {
+        metaOutputDir = configuration.output.path;
+        const metaKey = path
+          .relative(desktopDir, outputFilePath)
+          .split(path.sep)
+          .join('/');
+        metaOutputs[metaKey] = createMetafileOutputEntry(
+          stats,
+          outputFilePath,
+          repoRoot,
+        );
+      }
       process.stdout.write(
         `${stats.toString({ all: false, warnings: true, timings: true })}\n`,
       );
+    }
+    if (emitMetafile && metaOutputDir) {
+      fs.writeFileSync(
+        path.join(metaOutputDir, 'meta.json'),
+        JSON.stringify({ inputs: {}, outputs: metaOutputs }),
+      );
+      process.stdout.write('[Electron Build] Wrote metafile\n');
     }
   })().catch((error) => {
     process.stderr.write(`${error.stack}\n`);

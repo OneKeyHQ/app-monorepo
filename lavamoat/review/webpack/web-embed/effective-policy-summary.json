@@ -1,7 +1,7 @@
 {
   "categoryCounts": {
     "code-execution": {
-      "entries": 5,
+      "entries": 6,
       "resources": 4
     },
     "crypto-random": {
@@ -35,9 +35,9 @@
   },
   "deniedOverrides": 0,
   "generatedResources": 450,
-  "highRiskEntries": 133,
+  "highRiskEntries": 134,
   "highRiskResources": 56,
-  "packageEdgesToRiskyResources": 111,
+  "packageEdgesToRiskyResources": 110,
   "reviewMode": "effective-policy",
   "sourceOverride": "lavamoat/webpack/web-embed/policy-override.json",
   "sourcePolicy": "lavamoat/webpack/web-embed/policy.json",

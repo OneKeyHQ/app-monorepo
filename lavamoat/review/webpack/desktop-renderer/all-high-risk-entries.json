@@ -448,6 +448,13 @@
     "value": true
   },
   {
+    "category": "code-execution",
+    "name": "Worker",
+    "resource": "@onekeyhq/core",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "network",
     "name": "fetch",
     "resource": "@onekeyhq/core>@alephium/web3",

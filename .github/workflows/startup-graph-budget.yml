@@ -112,7 +112,7 @@ jobs:
   web-startup-graph-budget:
     name: Web
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -216,7 +216,7 @@ jobs:
   desktop-startup-budget:
     name: Desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -253,7 +253,7 @@ jobs:
         env:
           ESBUILD_METAFILE: '1'
           NODE_ENV: production
-        run: yarn workspace @onekeyhq/desktop build:main
+        run: yarn workspace @onekeyhq/desktop build:main:startup-budget
 
       - name: Check desktop main/preload bundle budget
         run: yarn workspace @onekeyhq/desktop check:main-bundle-budget
@@ -276,7 +276,7 @@ jobs:
   ext-build-budget:
     name: Extension
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4

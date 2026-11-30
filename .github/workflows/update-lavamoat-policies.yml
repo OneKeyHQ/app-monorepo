@@ -260,8 +260,35 @@ jobs:
         run: |
           echo "HAS_DIFFS=$(compgen -G 'lavamoat-policy-diffs/*.patch' > /dev/null 2>&1 && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Apply policy diffs
+      - name: Verify policy diff base matches PR head
         if: ${{ steps.check-diffs.outputs.HAS_DIFFS == 'true' }}
+        id: verify-base
+        run: |
+          BASE_DRIFT=false
+          if [ -f lavamoat-policy-diffs/lavamoat-policy-diff-base.json ]; then
+            EXPECTED_LOCK=$(jq -r '.yarnLockBlob // empty' lavamoat-policy-diffs/lavamoat-policy-diff-base.json)
+            EXPECTED_TREE=$(jq -r '.lavamoatTree // empty' lavamoat-policy-diffs/lavamoat-policy-diff-base.json)
+            HEAD_LOCK=$(git rev-parse "${HEAD_SHA}:yarn.lock" 2>/dev/null || true)
+            HEAD_TREE=$(git rev-parse "${HEAD_SHA}:lavamoat" 2>/dev/null || true)
+            if [ -n "${EXPECTED_LOCK}" ] && [ "${EXPECTED_LOCK}" != "${HEAD_LOCK}" ]; then
+              BASE_DRIFT=true
+            fi
+            if [ -n "${EXPECTED_TREE}" ] && [ "${EXPECTED_TREE}" != "${HEAD_TREE}" ]; then
+              BASE_DRIFT=true
+            fi
+          fi
+          echo "BASE_DRIFT=${BASE_DRIFT}" >> "$GITHUB_OUTPUT"
+
+      - name: Post comment when base branch drifted
+        if: ${{ !cancelled() && steps.check-diffs.outputs.HAS_DIFFS == 'true' && steps.verify-base.outputs.BASE_DRIFT == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf lavamoat-policy-diffs
+          gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body "LavaMoat policy validation ran against a merged target-branch tree whose \`yarn.lock\` or \`lavamoat/\` directory differs from this PR head. Please merge or rebase the target branch onto this PR, wait for CI to complete, and retry \`@onekeybot update-policies\`."
+
+      - name: Apply policy diffs
+        if: ${{ steps.check-diffs.outputs.HAS_DIFFS == 'true' && steps.verify-base.outputs.BASE_DRIFT != 'true' }}
         env:
           GIT_AUTHOR_NAME: OneKey Bot
           GIT_AUTHOR_EMAIL: onekeybot@users.noreply.github.com
@@ -300,7 +327,7 @@ jobs:
           git push origin "${NEW_COMMIT}:refs/heads/${HEAD_REF_NAME}"
 
       - name: Post comment when policies were updated
-        if: ${{ steps.check-diffs.outputs.HAS_DIFFS == 'true' }}
+        if: ${{ steps.check-diffs.outputs.HAS_DIFFS == 'true' && steps.verify-base.outputs.BASE_DRIFT != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.ONEKEYBOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
