@@ -314,14 +314,10 @@ function SimpleMarketLineChart({
     changePercent,
     isScrubbing,
   ]);
-  // A parent render must not clear and re-report the held price just because
-  // its callback changed. Only release it when this chart actually unmounts.
-  const onPriceChangeRef = useRef(onPriceChange);
-  onPriceChangeRef.current = onPriceChange;
   useEffect(() => {
-    onPriceChangeRef.current?.(displayPrice);
-  }, [displayPrice]);
-  useEffect(() => () => onPriceChangeRef.current?.(undefined), []);
+    onPriceChange?.(displayPrice);
+  }, [displayPrice, onPriceChange]);
+  useEffect(() => () => onPriceChange?.(undefined), [onPriceChange]);
 
   if (!active) return null;
   if (!current) {
@@ -513,7 +509,6 @@ export function SimpleMarketChart({
         <MobileSimpleChartFrame
           testID="perps-simple-market-chart"
           controlsPaddingHorizontal={20}
-          rangeControlVariant="segmented"
           segmentControlStyle={SIMPLE_CHART_SEGMENT_STYLE}
           segmentLabelMinWidth={28}
           height={BASE_CHART_HEIGHT}

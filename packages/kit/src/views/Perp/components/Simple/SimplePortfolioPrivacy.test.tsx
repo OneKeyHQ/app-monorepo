@@ -317,36 +317,6 @@ jest.mock('react-intl', () => ({
   }),
 }));
 
-it.each(['123.45', '-123.45'])(
-  'masks home trade PnL %s in text and accessibility labels',
-  (closedPnl) => {
-    mockTrades[0].closedPnl = closedPnl;
-    mockHideValue = false;
-    const { getByTestId, rerender } = render(<SimpleTradeHistory />);
-    const row = () => getByTestId('perps-simple-trade-BTC-1');
-    const visibleText = row().textContent;
-    const visibleLabel = row().getAttribute('aria-label');
-    expect(visibleText).toContain('123.45');
-    expect(visibleLabel).toContain('123.45');
-    mockHideValue = true;
-    rerender(<SimpleTradeHistory />);
-    expect(row().textContent).not.toContain('123.45');
-    expect(row().getAttribute('aria-label')).not.toContain('123.45');
-    expect(row().textContent).toContain('****');
-    expect(row().getAttribute('aria-label')).toContain('****');
-    expect(
-      row().querySelector('[data-color="$textSubdued"]')?.textContent,
-    ).toBe('****');
-    rerender(<SimpleTradeHistory coin="BTC" />);
-    expect(row().textContent).toContain('123.45');
-    expect(row().getAttribute('aria-label')).toContain('123.45');
-    mockHideValue = false;
-    rerender(<SimpleTradeHistory />);
-    expect(row().textContent).toBe(visibleText);
-    expect(row().getAttribute('aria-label')).toBe(visibleLabel);
-  },
-);
-
 it('keeps ordinary fills in the Easy preview and filters the same TWAP slices as Trades', () => {
   const previousTrades = mockTrades;
   const [fill] = mockTrades;

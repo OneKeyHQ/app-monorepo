@@ -1383,7 +1383,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       const orders: IOrderParams[] = [];
 
       const mainOrder: IOrderParams = {
-        ...(params.cloid ? { c: params.cloid } : {}),
         a: params.assetId,
         b: params.isBuy,
         p: price,
@@ -1471,7 +1470,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
-      if (params.cloid) throw error;
       throw new OneKeyLocalError(
         `Failed to place market order open: ${String(error)}`,
       );

@@ -3455,7 +3455,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderOpen({
                 assetId: params.assetId,
-                tradingUiMode: params.tradingUiMode ?? 'pro',
+                tradingUiMode: params.tradingUiMode,
                 expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
                 size: resolvedSize,
@@ -4141,7 +4141,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       return this.orderOpen.call(set, {
         assetId: params.assetId,
         expectedAccountAddress: params.expectedAccountAddress,
-        tradingUiMode: params.tradingUiMode ?? 'pro',
+        tradingUiMode: params.tradingUiMode,
         formData,
         slippage: params.slippage,
         price: params.price,
@@ -4465,17 +4465,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             oid: order.oid,
           }));
           const result =
-            params.expectedAccountAddress || params.tradingUiMode
-              ? await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
-                  cancels,
-                  {
-                    expectedAccountAddress: params.expectedAccountAddress,
-                    tradingUiMode: params.tradingUiMode,
-                  },
-                )
-              : await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
-                  cancels,
-                );
+            await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
+              cancels,
+              {
+                expectedAccountAddress: params.expectedAccountAddress,
+                tradingUiMode: params.tradingUiMode,
+              },
+            );
           if (params.expectedAccountAddress) {
             const activeAccount = await perpsActiveAccountAtom.get();
             if (

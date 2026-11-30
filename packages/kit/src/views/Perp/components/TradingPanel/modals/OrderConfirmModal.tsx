@@ -140,7 +140,6 @@ interface IOrderConfirmContentProps {
   // Fired only after a successful override submit (chart popover closes itself).
   onConfirmSuccess?: () => void;
   addPositionAccountAddress?: string;
-  allowSkipConfirmation?: boolean;
 }
 
 type IOrderConfirmAccountForKey = {
@@ -294,7 +293,6 @@ function OrderConfirmContent({
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
   addPositionAccountAddress,
-  allowSkipConfirmation = true,
 }: IOrderConfirmContentProps) {
   const dialogButtonSize = usePerpDialogButtonSize();
   const [isPreparingEnableTrading, setIsPreparingEnableTrading] =
@@ -1172,7 +1170,7 @@ function OrderConfirmContent({
         gap={platformEnv.isNative ? '$3' : '$2'}
       >
         {/* skip order confirm checkbox */}
-        {allowSkipConfirmation && !aggressiveLimitPriceWarning ? (
+        {!aggressiveLimitPriceWarning ? (
           <XStack justifyContent="space-between" alignItems="center" gap="$2">
             <Checkbox
               testID="perp-checkbox"
@@ -1228,7 +1226,6 @@ export function showOrderConfirmDialog({
   onConfirmSuccess,
   onDismiss,
   addPositionAccountAddress,
-  allowSkipConfirmation = true,
 }: {
   sourcePage?: IOverlayPageScope;
   beforeDeposit?: () => void;
@@ -1251,7 +1248,6 @@ export function showOrderConfirmDialog({
   onConfirmSuccess?: () => void;
   onDismiss?: () => void;
   addPositionAccountAddress?: string;
-  allowSkipConfirmation?: boolean;
 }) {
   const { hostKey, ownerKey } = sourcePage ?? {};
   if (!hostKey || !ownerKey) {
@@ -1295,7 +1291,6 @@ export function showOrderConfirmDialog({
                 aggressiveLimitPriceWarning={aggressiveLimitPriceWarning}
                 onConfirmSuccess={onConfirmSuccess}
                 addPositionAccountAddress={addPositionAccountAddress}
-                allowSkipConfirmation={allowSkipConfirmation}
               />
             </PerpsProviderMirror>
           </PerpsAccountSelectorProviderMirror>

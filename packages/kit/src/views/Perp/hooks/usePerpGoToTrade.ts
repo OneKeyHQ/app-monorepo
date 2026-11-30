@@ -2,7 +2,6 @@ import { useCallback, useRef, useState } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 
-import { useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -11,7 +10,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
-import { isPerpsSimpleModeAvailable } from './usePerpsTradingUiMode';
+import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
 
 // For modal entry points that return to the trading page in professional mode.
 export function usePerpGoToTrade(
@@ -22,10 +21,8 @@ export function usePerpGoToTrade(
   const closeToPro = returnToProTrade ?? navigation.popStack;
   const { isFocused } = useNavigation();
   const actions = useHyperliquidActions();
-  const [settings, setSettings] = usePerpsCustomSettingsAtom();
-  const { gtMd } = useMedia();
-  const simple =
-    isPerpsSimpleModeAvailable(gtMd) && settings.mobileTradingMode === 'simple';
+  const [, setSettings] = usePerpsCustomSettingsAtom();
+  const simple = usePerpsTradingUiMode() === 'simple';
   const inFlight = useRef(false);
   const [switchingAsset, setSwitchingAsset] = useState(false);
   const goToTrade = useCallback(

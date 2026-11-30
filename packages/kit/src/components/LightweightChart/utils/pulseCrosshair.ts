@@ -8,7 +8,6 @@ type IPulseCrosshair = {
   style?: number;
 };
 
-// Keep the Catalyst WebView implementation in htmlTemplate.ts in sync.
 export function createPulseCrosshairPrimitive(
   getCrosshair: () => IPulseCrosshair | undefined,
   gapRadius: number,

@@ -4,24 +4,16 @@ import { useIntl } from 'react-intl';
 
 import { Button, SizableText, XStack, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { usePerpsTwapSliceFillsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import {
-  usePerpsActiveAccountAtom,
-  useSettingsValuePersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import {
-  getHyperliquidTokenImageUris,
-  isSpotInstrument,
-  parseDexCoin,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
+import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpTradesHistory } from '../../hooks/usePerpOrderInfoPanel';
 import {
@@ -34,11 +26,9 @@ import { simplePerpsCardStyle } from './simpleStyles';
 
 const HISTORY_LIMIT = 6;
 
-export function SimpleTradeHistory({ coin }: { coin?: string }) {
+export function SimpleTradeHistory({ coin }: { coin: string }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const [{ hideValue }] = useSettingsValuePersistAtom();
-  const hidePnl = !coin && hideValue;
   const { trades } = usePerpTradesHistory();
   const [{ accountAddress }] = usePerpsActiveAccountAtom();
   const [
@@ -57,9 +47,7 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
         twapSliceFills,
         twapSliceFillsAccountAddress,
       })
-        .filter((trade) =>
-          coin ? trade.coin === coin : !isSpotInstrument(trade.coin),
-        )
+        .filter((trade) => trade.coin === coin)
         .toSorted((a, b) => b.time - a.time),
     [
       accountAddress,
@@ -70,6 +58,7 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
     ],
   );
   if (!history.length) return null;
+  const { displayName } = parseDexCoin(coin);
   const showMore = () =>
     navigation.pushModal(EModalRoutes.PerpModal, {
       screen: EModalPerpRoutes.PerpTradersHistoryList,
@@ -80,25 +69,15 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
     <YStack gap="$3">
       <XStack alignItems="center" justifyContent="space-between" gap="$3">
         <SizableText size="$headingLg" flexShrink={1}>
-          {coin
-            ? intl.formatMessage(
-                { id: ETranslations.perp_simple_coin_trade_history__title },
-                { coin: parseDexCoin(coin).displayName },
-              )
-            : intl.formatMessage({
-                id: ETranslations.perp_trades_history_title,
-              })}
+          {intl.formatMessage(
+            { id: ETranslations.perp_simple_coin_trade_history__title },
+            { coin: displayName },
+          )}
         </SizableText>
       </XStack>
-      <YStack
-        {...simplePerpsCardStyle}
-        borderRadius="$6"
-        p={coin ? '$5' : '$4'}
-        gap="$3"
-      >
-        <YStack my="$-2.5" gap={coin ? '$1' : '$0'}>
+      <YStack {...simplePerpsCardStyle} borderRadius="$6" p="$5" gap="$3">
+        <YStack my="$-2.5" gap="$1">
           {history.slice(0, HISTORY_LIMIT).map((trade) => {
-            const { displayName } = parseDexCoin(trade.coin);
             const direction = getFillDirectionDisplayInfo({
               fill: trade,
               intl,
@@ -112,14 +91,14 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
                 })}: ${direction.text}`
               : direction.text;
             const pnl = getTradeFillClosePnlBN(trade);
-            const visiblePnlColor = pnl.lt(0) ? '$red11' : '$green11';
-            const pnlColor = hidePnl ? '$textSubdued' : visiblePnlColor;
-            const pnlText = hidePnl
-              ? '****'
-              : `${pnl.lt(0) ? '-' : ''}${numberFormat(pnl.abs().toFixed(), {
-                  formatter: 'value',
-                  formatterOptions: { currency: '$' },
-                })}`;
+            const pnlColor = pnl.lt(0) ? '$red11' : '$green11';
+            const pnlText = `${pnl.lt(0) ? '-' : ''}${numberFormat(
+              pnl.abs().toFixed(),
+              {
+                formatter: 'value',
+                formatterOptions: { currency: '$' },
+              },
+            )}`;
             const timeText = formatTime(new Date(trade.time), {
               formatTemplate: 'yyyy-LL-dd HH:mm:ss',
             });
@@ -135,7 +114,7 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
                 my="$0"
                 px="$2"
                 borderRadius="$3"
-                gap={coin ? '$3' : '$2.5'}
+                gap="$3"
                 alignItems="center"
                 justifyContent="space-between"
                 accessible
@@ -153,99 +132,41 @@ export function SimpleTradeHistory({ coin }: { coin?: string }) {
                   })
                 }
               >
-                {!coin ? (
-                  <Token
-                    size="lg"
-                    borderRadius="$full"
-                    tokenImageUris={getHyperliquidTokenImageUris(trade.coin)}
-                    fallbackIcon="CryptoCoinOutline"
-                  />
-                ) : null}
-                {coin ? (
-                  <>
-                    <YStack flex={1} minWidth={0} gap="$1">
-                      <SizableText
-                        size="$bodyMdMedium"
-                        color="$text"
-                        numberOfLines={1}
-                      >
-                        {directionText}
-                      </SizableText>
-                      <SizableText size="$bodySm" color="$textSubdued">
-                        {intl.formatDate(trade.time, {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </SizableText>
-                    </YStack>
-                    <SizableText size="$bodyMdMedium" color={pnlColor}>
-                      {pnl.gt(0) ? '+' : ''}
-                      {pnlText}
-                    </SizableText>
-                  </>
-                ) : (
-                  <YStack flex={1} minWidth={0} gap="$1">
-                    <XStack
-                      justifyContent="space-between"
-                      alignItems="center"
-                      gap="$2"
-                    >
-                      <SizableText
-                        size="$bodyMdMedium"
-                        color="$text"
-                        flexShrink={1}
-                        numberOfLines={1}
-                      >
-                        {displayName}
-                      </SizableText>
-                      <SizableText size="$bodyMdMedium" color={pnlColor}>
-                        {pnlText}
-                      </SizableText>
-                    </XStack>
-                    <XStack
-                      justifyContent="space-between"
-                      alignItems="center"
-                      gap="$2"
-                    >
-                      <SizableText
-                        size="$bodySm"
-                        color={direction.color}
-                        flexShrink={1}
-                        minWidth={0}
-                        numberOfLines={1}
-                      >
-                        {directionText}
-                      </SizableText>
-                      <SizableText
-                        size="$bodySm"
-                        color="$textSubdued"
-                        flexShrink={0}
-                      >
-                        {timeText}
-                      </SizableText>
-                    </XStack>
-                  </YStack>
-                )}
+                <YStack flex={1} minWidth={0} gap="$1">
+                  <SizableText
+                    size="$bodyMdMedium"
+                    color="$text"
+                    numberOfLines={1}
+                  >
+                    {directionText}
+                  </SizableText>
+                  <SizableText size="$bodySm" color="$textSubdued">
+                    {intl.formatDate(trade.time, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </SizableText>
+                </YStack>
+                <SizableText size="$bodyMdMedium" color={pnlColor}>
+                  {pnl.gt(0) ? '+' : ''}
+                  {pnlText}
+                </SizableText>
               </Button>
             );
           })}
         </YStack>
-        {coin || history.length > HISTORY_LIMIT ? (
-          <Button
-            testID={
-              coin ? 'perps-simple-history' : 'perps-simple-trade-history-more'
-            }
-            variant="secondary"
-            size="medium"
-            borderRadius="$full"
-            onPress={showMore}
-          >
-            {intl.formatMessage({ id: ETranslations.global_view_more })}
-          </Button>
-        ) : null}
+        <Button
+          testID="perps-simple-history"
+          variant="secondary"
+          size="medium"
+          borderRadius="$full"
+          onPress={showMore}
+        >
+          {intl.formatMessage({ id: ETranslations.global_view_more })}
+        </Button>
       </YStack>
     </YStack>
   );

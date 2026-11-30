@@ -4133,7 +4133,7 @@ describe('reviewed trading account propagation', () => {
     jest.spyOn(perpsActiveAssetDataAtom, 'get').mockResolvedValue(undefined);
   });
   afterEach(() => jest.restoreAllMocks());
-  it.each(['simple', 'pro', undefined] as const)(
+  it.each(['simple', 'pro'] as const)(
     'forwards the confirmed account and UI mode %s through standard order submission',
     async (tradingUiMode) => {
       const store = createStore();
@@ -4158,7 +4158,7 @@ describe('reviewed trading account propagation', () => {
       expect(mockOrderOpen).toHaveBeenCalledWith(
         expect.objectContaining({
           expectedAccountAddress: '0xconfirmed',
-          tradingUiMode: tradingUiMode ?? 'pro',
+          tradingUiMode,
         }),
       );
     },

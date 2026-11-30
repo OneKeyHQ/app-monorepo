@@ -325,13 +325,4 @@ describe('scoped Perps cache fallback', () => {
       }),
     ).rejects.toBe(failure);
   });
-
-  it('preserves the error without reading a cache when no scope exists', async () => {
-    await expect(
-      loadPerpsCachedData(undefined, async () => {
-        throw failure;
-      }),
-    ).rejects.toBe(failure);
-    expect(swrCacheUtils.get).not.toHaveBeenCalled();
-  });
 });

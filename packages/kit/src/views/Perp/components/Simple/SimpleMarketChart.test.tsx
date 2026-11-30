@@ -10,7 +10,6 @@ import type { ILightweightChartProps } from '@onekeyhq/kit/src/components/Lightw
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
 import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
 import type { ITradingViewNativeProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
-import { MobileSimpleChartFrame } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/MobileSimpleChartFrame';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
@@ -572,43 +571,6 @@ it('does not report unchanged display prices after parent or history refreshes',
   });
 });
 
-it('keeps a held price when the parent replaces its callback and clears only on unmount', () => {
-  mockSeries = {
-    coin: 'BTC',
-    range: '1D',
-    data: [
-      [1000, 100],
-      [2000, 110],
-      [3000, 120],
-    ],
-    error: false,
-  };
-  const firstCallback = jest.fn();
-  const nextCallback = jest.fn();
-  const { getByTestId, rerender, unmount } = render(
-    <SimpleMarketChart coin="BTC" active onPriceChange={firstCallback} />,
-  );
-  fireEvent.pointerDown(getByTestId('perps-simple-price-line-chart'));
-  fireEvent.click(getByTestId('scrub-price'));
-  expect(firstCallback).toHaveBeenLastCalledWith(
-    expect.objectContaining({ price: 110, isScrubbing: true }),
-  );
-  firstCallback.mockClear();
-  rerender(
-    <SimpleMarketChart coin="BTC" active onPriceChange={nextCallback} />,
-  );
-  expect(firstCallback).not.toHaveBeenCalled();
-  expect(nextCallback).not.toHaveBeenCalled();
-  fireEvent.touchEnd(getByTestId('perps-simple-price-line-chart'));
-  expect(nextCallback).toHaveBeenCalledTimes(1);
-  expect(nextCallback).toHaveBeenLastCalledWith(
-    expect.objectContaining({ price: 120 }),
-  );
-  unmount();
-  expect(nextCallback).toHaveBeenCalledTimes(2);
-  expect(nextCallback).toHaveBeenLastCalledWith(undefined);
-});
-
 it.each([
   { isNative: false, isNativeAndroid: false },
   { isNative: true, isNativeAndroid: false },
@@ -804,6 +766,8 @@ it('retains a held historical point during live updates and releases to the late
   expect(getByTestId('price-header').textContent).toBe(
     '{"coin":"BTC","range":"1D","price":125,"change":"25","changePercent":25}',
   );
+  fireEvent.click(getByTestId('perps-simple-chart-mode-toggle'));
+  expect(getByTestId('price-header').textContent).toBe('live');
 });
 
 it('keeps the shared chart price axis and current-price label enabled by default', () => {
@@ -960,27 +924,6 @@ it('keeps the selected range when switching chart modes', () => {
       'aria-pressed',
     ),
   ).toBe('true');
-});
-
-it('preserves the extracted frame height and range selection', () => {
-  const onRangeChange = jest.fn();
-  const { getByTestId } = render(
-    <MobileSimpleChartFrame
-      range="1D"
-      chartRanges={['1H', '1D']}
-      onRangeChange={onRangeChange}
-      height={340}
-      modeControl={<span>Mode</span>}
-      testID="chart-frame"
-    >
-      <div data-testid="chart-content" />
-    </MobileSimpleChartFrame>,
-  );
-  expect(getByTestId('chart-content').parentElement?.style.height).toBe(
-    '294px',
-  );
-  fireEvent.click(getByTestId('chart-frame-range-1H'));
-  expect(onRangeChange).toHaveBeenCalledWith('1H');
 });
 
 it('keeps available 1D performance visible during loading but shows the skeleton for another range', () => {
