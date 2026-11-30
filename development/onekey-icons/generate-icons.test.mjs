@@ -458,7 +458,7 @@ test('mobile consumers and Metro bundle registry do not duplicate canonical SVGs
   );
 });
 
-test('web assetUrls provider uses external href on same-origin and injects in-document symbol on cross-origin CDN and desktop file:', async () => {
+test('web assetUrls provider resolves sidebar symbols synchronously and preserves other platform resource paths', async () => {
   const { outputs } = await generateOutputs(appRoot);
   const assetUrlsTs = [...outputs].find(([file]) =>
     file.endsWith('/web/assetUrls.ts'),
@@ -501,6 +501,27 @@ test('web assetUrls provider uses external href on same-origin and injects in-do
     return exportsObj;
   };
 
+  const sidebarIcons = [
+    'Wallet4Solid',
+    'Wallet4Outline',
+    'TradingViewCandlesSolid',
+    'TradingViewCandlesOutline',
+    'SwitchHorSolid',
+    'SwitchHorOutline',
+    'DotHorSolid',
+    'DotHorOutline',
+  ];
+  const assertLocalSidebarSymbols = (provider, document) => {
+    for (const name of sidebarIcons) {
+      const id = `onekey-${name}`;
+      assert.equal(provider.iconResourceHref(name), `#${id}`);
+      assert.equal(
+        document.getElementById(id)?.parentElement?.id,
+        'onekey-icon-sprite-root',
+      );
+    }
+  };
+
   // 1. Same-origin Web environment keeps direct external symbol URL reference
   const sameOriginDom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://app.onekey.so/swap',
@@ -518,11 +539,29 @@ test('web assetUrls provider uses external href on same-origin and injects in-do
       },
     },
   );
+  assertLocalSidebarSymbols(sameOriginProvider, sameOriginDom.window.document);
   assert.equal(
     sameOriginProvider.iconResourceHref('DotVerSolid'),
     'https://app.onekey.so/static/js/assets/DotVerSolid.svg#onekey-DotVerSolid',
   );
   assert.equal(sameOriginFetchCalls.length, 0);
+
+  const extensionOrigin = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
+  const extensionDom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: `${extensionOrigin}/ui-expand-tab.html`,
+  });
+  const extensionFetchCalls = [];
+  const extensionProvider = evaluateProvider(`${extensionOrigin}/bundle.js`, {
+    document: extensionDom.window.document,
+    location: extensionDom.window.location,
+    DOMParser: extensionDom.window.DOMParser,
+    fetch: async (url) => {
+      extensionFetchCalls.push(url);
+      return { ok: true, text: async () => dotVerSvg };
+    },
+  });
+  assertLocalSidebarSymbols(extensionProvider, extensionDom.window.document);
+  assert.deepEqual(extensionFetchCalls, []);
 
   // Small symbols with internal url(#id) references are injected synchronously
   // so gradients never resolve through an external resource document.
@@ -623,6 +662,12 @@ test('web assetUrls provider uses external href on same-origin and injects in-do
       },
     },
   );
+  fileProvider.preloadDesktopSidebarIcons();
+  for (const name of sidebarIcons) {
+    assert.ok(fileDom.window.document.getElementById(`onekey-${name}`));
+  }
+  assertLocalSidebarSymbols(fileProvider, fileDom.window.document);
+  assert.deepEqual(fileFetchCalls, []);
   assert.equal(
     fileProvider.iconResourceHref('DotVerSolid'),
     '#onekey-DotVerSolid',
