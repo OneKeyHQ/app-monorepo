@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { SizableText, YStack, useMedia } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -16,6 +17,7 @@ import {
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '../../../components/ListItem';
@@ -60,6 +62,7 @@ function CreateOrImportWallet() {
   const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const [isResetMode, setIsResetMode] = useState(false);
+  const isImportPasswordPromptPending = useRef(false);
 
   const {
     enableKeylessWalletLoading,
@@ -91,7 +94,21 @@ function CreateOrImportWallet() {
     };
   }, [supportCloudBackup, cloudBackupFeatureInfo]);
 
-  const handleImportPhraseOrPrivateKey = useCallback(() => {
+  const handleImportPhraseOrPrivateKey = useCallback(async () => {
+    if (isImportPasswordPromptPending.current) {
+      return;
+    }
+    isImportPasswordPromptPending.current = true;
+    try {
+      await backgroundApiProxy.servicePassword.promptPasswordVerify();
+    } catch (error) {
+      errorToastUtils.toastIfError(error);
+      errorToastUtils.showToastOfError(error);
+      return;
+    } finally {
+      isImportPasswordPromptPending.current = false;
+    }
+
     navigation.push(EOnboardingPagesV2.ImportPhraseOrPrivateKey);
     defaultLogger.account.wallet.addWalletStarted({
       addMethod: 'ImportWallet',
