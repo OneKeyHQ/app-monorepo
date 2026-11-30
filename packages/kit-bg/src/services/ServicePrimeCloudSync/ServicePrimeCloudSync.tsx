@@ -6106,21 +6106,16 @@ class ServicePrimeCloudSync extends ServiceBase {
     );
   }
 
-  private async fillPendingWalletMetadata({
-    item,
-    syncCredential,
-    guard,
-  }: {
-    item: IDBCloudSyncItem;
-    syncCredential: ICloudSyncCredential;
-    guard: () => void;
-  }) {
-    const pending = cloudSyncItemBuilder.readPendingWalletMetadata(
-      item.rawData,
-    );
-    const pwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
+  private async fillPendingWalletMetadata(
+    item: IDBCloudSyncItem,
+    pending: NonNullable<
+      ReturnType<typeof cloudSyncItemBuilder.readPendingWalletMetadata>
+    >,
+    syncCredential: ICloudSyncCredential,
+    pwdHash: string,
+    guard: () => void,
+  ) {
     if (
-      !pending ||
       !pwdHash ||
       item.pwdHash !== pwdHash ||
       !item.data ||
@@ -6224,22 +6219,6 @@ class ServicePrimeCloudSync extends ServiceBase {
       if (isInactiveHardwareWalletAccount(item, currentPwdHash)) {
         continue;
       }
-      if (
-        item.dataType === EPrimeCloudSyncDataType.Wallet &&
-        cloudSyncItemBuilder.readPendingWalletMetadata(item.rawData)
-      ) {
-        try {
-          await this.fillPendingWalletMetadata({
-            item,
-            syncCredential,
-            guard,
-          });
-        } catch (error) {
-          guard();
-          errorUtils.autoPrintErrorIgnore(error);
-        }
-        continue;
-      }
       // Keep the original deletion version until the destination record can
       // be compared by a full reconciliation check.
       if (
@@ -6273,6 +6252,20 @@ class ServicePrimeCloudSync extends ServiceBase {
         continue;
       }
       try {
+        const pending =
+          item.dataType === EPrimeCloudSyncDataType.Wallet
+            ? cloudSyncItemBuilder.readPendingWalletMetadata(item.rawData)
+            : undefined;
+        if (pending) {
+          await this.fillPendingWalletMetadata(
+            item,
+            pending,
+            syncCredential,
+            currentPwdHash,
+            guard,
+          );
+          continue;
+        }
         const shouldRebuildItem =
           !!item.rawData &&
           (!item.data || (!!currentPwdHash && item.pwdHash !== currentPwdHash));

@@ -9718,42 +9718,38 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 candidate: syncItem,
                 previous: { ...current },
               };
-            // Keep the old ciphertext and its time. The unsigned edit follows
-            // the same sync row and is recoverable with its original key.
+            // Keep the old ciphertext; append the unsigned edit to the same row.
             const { dataTime, rawData: candidateRawData, data } = syncItem;
+            const pending = cloudSyncItemBuilder.readPendingWalletMetadata(
+              current.rawData,
+            );
             if (
               params.isExplicitWalletMetadataEdit &&
               !params.cloudSyncSource &&
               !data &&
               candidateRawData &&
               dataTime &&
-              !current.isDeleted
+              !current.isDeleted &&
+              dataTime > Math.max(current.dataTime ?? 0, pending?.dataTime ?? 0)
             ) {
-              await this.txUpdateRecords({
-                tx,
-                name: ELocalDBStoreNames.CloudSyncItem,
-                ids: [current.id],
-                updater: (record) => {
-                  const pending =
-                    cloudSyncItemBuilder.readPendingWalletMetadata(
-                      record.rawData,
-                    );
-                  if (
-                    dataTime >
-                    Math.max(record.dataTime ?? 0, pending?.dataTime ?? 0)
-                  ) {
-                    const rawData =
-                      cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
-                        baseRawData: record.rawData,
-                        walletId,
-                        dataTime,
-                        rawData: candidateRawData,
-                      });
-                    if (rawData) record.rawData = rawData;
-                  }
-                  return record;
-                },
-              });
+              const rawData =
+                cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
+                  baseRawData: current.rawData,
+                  walletId,
+                  dataTime,
+                  rawData: candidateRawData,
+                });
+              if (rawData) {
+                await this.txUpdateRecords({
+                  tx,
+                  name: ELocalDBStoreNames.CloudSyncItem,
+                  ids: [current.id],
+                  updater: (record) => {
+                    record.rawData = rawData;
+                    return record;
+                  },
+                });
+              }
             }
             syncItem = undefined;
           }
