@@ -32,7 +32,10 @@ export async function runLocalMutationWithCloudBudget<T>({
     } as const;
   };
   const deadline = new Promise<ReturnType<typeof timeout>>((resolve) => {
-    timer = setTimeout(() => resolve(timeout()), LOCAL_MUTATION_CLOUD_BUDGET_MS);
+    timer = setTimeout(
+      () => resolve(timeout()),
+      LOCAL_MUTATION_CLOUD_BUDGET_MS,
+    );
   });
   const claimWrite = () => {
     if (!allowed || Date.now() >= expiresAt) {

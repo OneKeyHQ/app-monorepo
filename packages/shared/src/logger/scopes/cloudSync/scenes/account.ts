@@ -11,7 +11,10 @@ export type ICloudAccountRestoreDeferredReason =
   | 'snapshot_identity_mismatch'
   | 'timestamp_unavailable';
 
-type ILocalAccountMutation = 'create_account' | 'rename_account' | 'edit_wallet';
+type ILocalAccountMutation =
+  | 'create_account'
+  | 'rename_account'
+  | 'edit_wallet';
 
 export class AccountScene extends BaseScene {
   @LogToLocal({ level: 'info' })
@@ -26,7 +29,12 @@ export class AccountScene extends BaseScene {
     hasPendingDeletion: boolean;
     queuedLocalCreation: boolean;
   }) {
-    return { reason, hasDeletionMarker, hasPendingDeletion, queuedLocalCreation };
+    return {
+      reason,
+      hasDeletionMarker,
+      hasPendingDeletion,
+      queuedLocalCreation,
+    };
   }
 
   @LogToLocal({ level: 'info' })

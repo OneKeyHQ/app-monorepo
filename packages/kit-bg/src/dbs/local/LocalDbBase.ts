@@ -9572,8 +9572,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           if (localMutationFallback && !offlineLocalMutation)
             throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
           if (!verifiedCredential && !offlineLocalMutation) throw error;
-          if (!offlineLocalMutation)
-            throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
+          if (!offlineLocalMutation) throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
         }
       }
     }
@@ -9728,8 +9727,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
         }
       } catch (error) {
-        if (localMutationFallback)
-          throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
+        if (localMutationFallback) throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
         if (!verifiedCredential) throw error;
         throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
       }
@@ -11191,7 +11189,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         // Leave inaccessible tombstones intact and out of this upload.
         const replacedSyncKeys = new Set([
           ...deferredRestoreKeys,
-          ...Array.from(explicitRestores.values(), (restored) => restored.item.id),
+          ...Array.from(
+            explicitRestores.values(),
+            (restored) => restored.item.id,
+          ),
         ]);
         const info = existingSyncItemsInfoResult000025394378263443374653;
         info.existingSyncItems = info.existingSyncItems.filter(
@@ -11222,7 +11223,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                     name:
                       explicitRestores.get(account.id)?.name ||
                       publicAccountIndexedNames?.[index] ||
-                      accountUtils.buildIndexedAccountName({ pathIndex: index }),
+                      accountUtils.buildIndexedAccountName({
+                        pathIndex: index,
+                      }),
                   };
                   return [
                     indexedAccount.id,
@@ -11247,7 +11250,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             targets: indexedTargets,
             onExistingSyncItemsInfo: async (existing) => {
               indexedTargets.forEach((target) => {
-                const previousName = existing[target.targetId]?.syncPayload?.name;
+                const previousName =
+                  existing[target.targetId]?.syncPayload?.name;
                 if (previousName)
                   trustedIndexNames.set(target.targetId, previousName);
               });
@@ -11274,8 +11278,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         EIndexedDBBucketNames.account,
         async (tx) => {
           let businessStarted = false;
-          const addResults0 =
-            await syncManager.txWithSyncFlowOfDBRecordCreating({
+          const addResults0 = await syncManager
+            .txWithSyncFlowOfDBRecordCreating({
               tx,
               existingSyncItems:
                 existingSyncItemsInfoResult000025394378263443374653.existingSyncItems,
@@ -11286,7 +11290,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 businessStarted = true;
                 if (publicAccountCreationContext) {
                   if (
-                    !isPublicAccountCreationContext(publicAccountCreationContext)
+                    !isPublicAccountCreationContext(
+                      publicAccountCreationContext,
+                    )
                   ) {
                     throw new OneKeyLocalError(
                       'Cloud account data changed. Try creating the account again.',
@@ -11625,7 +11631,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
                 // TODO should add accountId to wallet.accounts or wallet.indexedAccounts?
               },
-            }).catch((error: unknown) => {
+            })
+            .catch((error: unknown) => {
               if (
                 !businessStarted &&
                 !options.omitSync &&
@@ -12257,7 +12264,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const requestedAt = this.getLocalCloudMutationTime();
     return runLocalMutationWithCloudBudget({
       runWithLock: (task) =>
-        this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(task),
+        this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+          task,
+        ),
       withCloud: (claimWrite) => write({ claimWrite, requestedAt }),
       withoutCloud: async (reason) => {
         defaultLogger.cloudSync.account.localMutationFallback({
@@ -13295,9 +13304,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 accountId: params.accountId,
               });
               if (account) {
-                const target = await syncManagers.account.buildSyncTargetByDBQuery({
-                  dbRecord: { ...account, name: params.name || account.name },
-                });
+                const target =
+                  await syncManagers.account.buildSyncTargetByDBQuery({
+                    dbRecord: { ...account, name: params.name || account.name },
+                  });
                 await syncManagers.account.buildExistingSyncItemsInfo({
                   tx: undefined,
                   targets: [target],
@@ -13369,8 +13379,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 id: params.indexedAccountId,
               });
               if (indexedAccount) {
-                syncItem = await syncManagers.indexedAccount.buildSyncItemByDBQuery(
-                  {
+                syncItem =
+                  await syncManagers.indexedAccount.buildSyncItemByDBQuery({
                     syncCredential: options.offline
                       ? undefined
                       : await syncManagers.indexedAccount.getSyncCredential(),
@@ -13381,8 +13391,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                     isDeleted: false,
                     dataTime: options.requestedAt,
                     allowHistoricalTime: options.requestedAt !== undefined,
-                  },
-                );
+                  });
               }
             }
           }
