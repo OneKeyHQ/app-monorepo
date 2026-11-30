@@ -120,7 +120,7 @@ function DelegationItem({
 }: {
   delegation: IEip7702Delegation;
   tableLayout?: boolean;
-  onRevoke?: (delegation: IEip7702Delegation) => void;
+  onRevoke?: (delegation: IEip7702Delegation) => Promise<void>;
 }) {
   const intl = useIntl();
   const name =
@@ -159,6 +159,8 @@ function DelegationItem({
       testID="approval-list-eip7702-revoke-btn"
       size="small"
       disabled={delegation.isPending}
+      onPressLoadingEnabled
+      onPressDebounce={300}
       hitSlop={{ top: 8, bottom: 8 }}
       variant={delegation.riskReason ? 'destructive' : 'secondary'}
       onPress={() => onRevoke(delegation)}
