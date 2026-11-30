@@ -12,11 +12,11 @@ function WalletContentWithAuth({
   networkId: string;
   accountId: string;
 }>) {
-  // Background reads never request Lightning service authorization implicitly.
+  // Hardware wallets need the device to sign, so they authorize explicitly.
+  // Software wallets only need the local password and authorize on demand.
   if (
     networkUtils.isLightningNetworkByNetworkId(networkId) &&
-    (accountUtils.isHwAccount({ accountId }) ||
-      accountUtils.isHdAccount({ accountId }))
+    accountUtils.isHwAccount({ accountId })
   ) {
     return (
       <LNHardwareWalletAuth
