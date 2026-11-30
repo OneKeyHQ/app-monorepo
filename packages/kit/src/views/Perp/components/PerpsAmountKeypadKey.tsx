@@ -54,3 +54,5 @@ export const PerpsAmountKeypadKey = memo(function PerpsAmountKeypadKey({
     </Stack>
   );
 });
+
+export { PerpsAmountKeypadKey as PerpsAmountKeypadReleaseKey };

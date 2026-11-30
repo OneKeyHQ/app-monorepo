@@ -130,14 +130,19 @@ it.each(['current', 'older'])(
         await universe;
         return { universesByDex: [], marginTablesMapByDex: [] };
       });
+    const older = await service.cancelPendingActiveAssetChange();
+    const requestId = await service.cancelPendingActiveAssetChange();
     const pending = service.changeActiveAsset({
       coin: 'BTC',
-      restorationId: 'current',
+      requestId,
+      isRestoration: true,
     });
     await Promise.resolve();
     expect(load).toHaveBeenCalled();
     expect(writeAsset).not.toHaveBeenCalled();
-    await service.cancelPendingActiveAssetChange({ restorationId: owner });
+    await service.cancelPendingActiveAssetChange({
+      requestId: owner === 'current' ? requestId : older,
+    });
     release();
     await pending;
     if (owner === 'current') expect(writeAsset).not.toHaveBeenCalled();

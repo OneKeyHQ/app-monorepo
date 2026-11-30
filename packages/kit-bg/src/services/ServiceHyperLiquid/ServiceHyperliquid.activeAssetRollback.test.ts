@@ -138,6 +138,25 @@ const orderBookOptionsFor = (
 
 afterEach(() => jest.restoreAllMocks());
 
+it('keeps the prior market when blur reaches the service before the focus switch', async () => {
+  const { service, getActiveAsset } = createService(btc);
+  const requestId = await beginSwitch(service);
+  jest.spyOn(service, 'getTradingUniverse').mockResolvedValue({
+    universesByDex: [
+      [{ ...(btc.universe as IPerpsUniverse), name: 'ETH', assetId: 1 }],
+    ],
+    marginTablesMapByDex: [],
+  });
+  await service.cancelPendingActiveAssetChange({ requestId });
+  const result = await service.changeActiveAsset({
+    coin: 'ETH',
+    requestId,
+    isRestoration: true,
+  });
+  expect(result.universe).toBeUndefined();
+  expect(getActiveAsset()).toEqual(btc);
+});
+
 it('keeps the newer tab as the rollback target when the earlier focus write finishes saving last', async () => {
   const { service, getActiveAsset } = createService(btc);
   const universe = btc.universe as IPerpsUniverse;
@@ -169,11 +188,11 @@ it('keeps the newer tab as the rollback target when the earlier focus write fini
   const switching = service.changeActiveAsset({
     coin: 'ETH',
     requestId: focusRequest,
-    restorationId: 'focus',
+    isRestoration: true,
   });
   await focusWritten;
   await service.changeActiveAsset({ coin: 'SOL' });
-  await service.cancelPendingActiveAssetChange({ restorationId: 'focus' });
+  await service.cancelPendingActiveAssetChange({ requestId: focusRequest });
   saved();
   await switching;
   await expect(
@@ -924,10 +943,10 @@ it.each([false, true])(
     const switching = service.changeActiveAsset({
       coin: 'ETH',
       requestId,
-      restorationId: 'focus',
+      isRestoration: true,
     });
     await started;
-    await service.cancelPendingActiveAssetChange({ restorationId: 'focus' });
+    await service.cancelPendingActiveAssetChange({ requestId });
     if (superseded) {
       const newer = await service.cancelPendingActiveAssetChange();
       await service.setTradingModeForActiveAssetChange({ requestId: newer });

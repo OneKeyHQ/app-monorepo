@@ -41,7 +41,10 @@ import {
 
 // React Navigation replaces history.state with { id } on route changes.
 // Keep one synchronized URL per recent browser entry, scoped to this page load.
-const syncedUrls = new LRUCache<string, string>({ max: 100 });
+const syncedUrls = new LRUCache<
+  string,
+  { url: string; coin: string; mode: 'perp' | 'spot' }
+>({ max: 100 });
 
 function getHistoryEntryId(): string {
   const state = globalThis.history.state as { id?: string } | null;
@@ -171,11 +174,10 @@ export function usePerpTokenUrlSync(): void {
   const { isFocused: isRouteFocused } = useNavigation();
   const { pushModal } = useAppNavigation();
   const { gtMd } = useMedia();
-  // A responsive layout can change while the same browser visit is waiting for metadata.
-  const layoutRef = useRef({ gtMd, pushModal });
-  layoutRef.current = { gtMd, pushModal };
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
+  const screenRef = useRef({ gtMd, pushModal, activeTradeInstrument });
+  screenRef.current = { gtMd, pushModal, activeTradeInstrument };
   const { displayName } = useActiveTradeDisplay();
   const { assetCtx: activeAssetCtxDisplay } = usePerpsActiveAssetCtxDisplay(
     activeTradeInstrument.mode === 'perp' ? activeTradeInstrument.coin : '',
@@ -235,7 +237,15 @@ export function usePerpTokenUrlSync(): void {
         isRouteFocused() &&
         currentPerpsUrl() === url &&
         (retryGuard?.() ?? true);
-      if (!url || !token || syncedUrls.get(getHistoryEntryId()) === url) {
+      const synced = url ? syncedUrls.get(getHistoryEntryId()) : undefined;
+      const active = screenRef.current.activeTradeInstrument;
+      if (
+        !url ||
+        !token ||
+        (synced?.url === url &&
+          synced.coin === active.coin &&
+          synced.mode === active.mode)
+      ) {
         pendingBrowserVisit.current = false;
         canSyncUrl.current = () => true;
         return;
@@ -243,12 +253,12 @@ export function usePerpTokenUrlSync(): void {
 
       const onlineAtStart = onlineEvents;
       const mode = query.get('mode') === 'spot' ? 'spot' : 'perp';
-      canSyncUrl.current = () => false;
       let isInstrumentCurrent = capturePerpsInstrumentChangeGuard();
+      canSyncUrl.current = () => !isInstrumentCurrent();
       let preserveUrl = false;
       try {
         const instrument = await getInstrumentFromUrl(token, mode);
-        if (!isCurrent()) return;
+        if (!isCurrent() || !isInstrumentCurrent()) return;
         let switched = false;
         if (instrument) {
           isInstrumentCurrent = capturePerpsInstrumentChangeGuard(instrument);
@@ -277,7 +287,7 @@ export function usePerpTokenUrlSync(): void {
         const { mobileTradingMode } = await perpsCustomSettingsAtom.get();
         const simple =
           mobileTradingMode === 'simple' &&
-          isPerpsSimpleModeAvailable(layoutRef.current.gtMd);
+          isPerpsSimpleModeAvailable(screenRef.current.gtMd);
         if (!isCurrent() || !isInstrumentCurrent()) return;
         const entryId = getHistoryEntryId();
         pendingBrowserVisit.current = false;
@@ -292,12 +302,16 @@ export function usePerpTokenUrlSync(): void {
             mobileTradingMode: 'pro',
           }));
         } else if (simple) {
-          layoutRef.current.pushModal(EModalRoutes.PerpModal, {
+          screenRef.current.pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
             params: { coin: instrument.coin },
           });
         }
-        syncedUrls.set(entryId, url);
+        syncedUrls.set(entryId, {
+          url,
+          coin: instrument.coin,
+          mode: instrument.mode,
+        });
       } catch (error) {
         preserveUrl = true;
         throw error;
@@ -372,7 +386,11 @@ export function usePerpTokenUrlSync(): void {
       try {
         const entryId = getHistoryEntryId();
         globalThis.history.replaceState(globalThis.history.state, '', url);
-        syncedUrls.set(entryId, url);
+        syncedUrls.set(entryId, {
+          url,
+          coin: currentToken,
+          mode: activeTradeInstrument.mode,
+        });
       } catch {
         // The address bar is optional when browser history writes are restricted.
       }

@@ -4680,6 +4680,36 @@ export function useTradingViewNativeKLine({
         seriesKey,
         to: points[points.length - 1]?.t,
       });
+      const currentChartData = chartDataRef.current;
+      const currentPoints =
+        currentChartData?.seriesKey === seriesKey &&
+        currentChartData.interval === requestedInterval.value
+          ? currentChartData.points
+          : undefined;
+      const latestVisibleRange = visiblePointRangeRef.current;
+      const anchorTimestamp =
+        currentPoints &&
+        latestVisibleRange?.seriesKey === seriesKey &&
+        latestVisibleRange.interval === requestedInterval.value &&
+        !latestVisibleRange.followsLive
+          ? getVisiblePointAnchorTimestamp({
+              points: currentPoints,
+              range: latestVisibleRange,
+            })
+          : undefined;
+      const previousLatest = currentPoints?.at(-1)?.t;
+      // The chart already compensates for candles appended beyond the old tail.
+      const insertedAfterAnchor =
+        anchorTimestamp !== undefined &&
+        currentPoints &&
+        previousLatest !== undefined
+          ? countInsertedGapCandles(
+              currentPoints,
+              points.filter(({ t }) => t < previousLatest),
+              realtimePointBufferRef.current,
+              anchorTimestamp,
+            )
+          : 0;
       const realtimeScope = realtimeScopeRef.current;
       if (
         realtimeScope.seriesKey === seriesKey &&
@@ -4700,39 +4730,9 @@ export function useTradingViewNativeKLine({
             );
         realtimePointBufferRef.current.clear();
       }
-      const currentChartData = chartDataRef.current;
-      const nextPoints =
-        currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === requestedInterval.value
-          ? mergeKLinePoints(currentChartData.points, points, candleRevisions)
-          : points;
-      const latestVisibleRange = visiblePointRangeRef.current;
-      let anchorTimestamp: number | undefined;
-      if (
-        currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === requestedInterval.value &&
-        latestVisibleRange?.seriesKey === seriesKey &&
-        latestVisibleRange.interval === requestedInterval.value &&
-        latestVisibleRange.endIndex < currentChartData.points.length
-      ) {
-        const previousLatestPoint = currentChartData.points.at(-1);
-        const previousTimestamps = new Set(
-          currentChartData.points.map((point) => point.t),
-        );
-        if (
-          previousLatestPoint &&
-          nextPoints.some(
-            (point) =>
-              point.t < previousLatestPoint.t &&
-              !previousTimestamps.has(point.t),
-          )
-        ) {
-          anchorTimestamp = getVisiblePointAnchorTimestamp({
-            points: currentChartData.points,
-            range: latestVisibleRange,
-          });
-        }
-      }
+      const nextPoints = currentPoints
+        ? mergeKLinePoints(currentPoints, points, candleRevisions)
+        : points;
       if (
         pagination.seriesKey === seriesKey &&
         pagination.interval === requestedInterval.value
@@ -4765,10 +4765,11 @@ export function useTradingViewNativeKLine({
           points: mergedPoints,
         };
       });
-      if (anchorTimestamp !== undefined) {
+      if (anchorTimestamp !== undefined && insertedAfterAnchor > 0) {
         viewportRequestIdRef.current += 1;
         const nextViewportRequest = {
           interval: requestedInterval.value,
+          insertedAfterAnchor,
           preserveVisibleAnchor: true,
           requestId: viewportRequestIdRef.current,
           seriesKey,

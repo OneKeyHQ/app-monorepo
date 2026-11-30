@@ -392,12 +392,10 @@ export default class ServiceHyperliquid extends ServiceBase {
   // of theirs can be.
   private activeAssetChangeRequestId = Date.now();
 
-  private activeRestorationId: string | undefined;
-
   // A focus switch can be cancelled after the BG write, before the UI sees its reply.
   private activeRestorationRollback: IChangeActiveAssetResult | undefined;
 
-  private cancelledRestorationRequestId: number | undefined;
+  private activeAssetLoadCancelled = false;
 
   private lastCommittedActiveAsset: IChangeActiveAssetResult | undefined;
 
@@ -432,23 +430,20 @@ export default class ServiceHyperliquid extends ServiceBase {
   // tells whether a switch still holds the market, also across extension tabs.
   @backgroundMethod()
   async cancelPendingActiveAssetChange(params?: {
-    restorationId: string;
+    requestId: number;
   }): Promise<number> {
-    if (params && params.restorationId !== this.activeRestorationId) {
-      return this.activeAssetChangeRequestId;
-    }
     if (params) {
-      // Stop the pending load but retain ownership for the caller's rollback.
-      this.cancelledRestorationRequestId = this.activeAssetChangeRequestId;
+      // Stop the asset load but keep the request's ownership of rollback.
+      if (this.isActiveAssetChangeCurrent(params.requestId))
+        this.activeAssetLoadCancelled = true;
       return this.activeAssetChangeRequestId;
     }
     return this.beginActiveAssetChange();
   }
 
   private beginActiveAssetChange(): number {
-    this.activeRestorationId = undefined;
     this.activeRestorationRollback = undefined;
-    this.cancelledRestorationRequestId = undefined;
+    this.activeAssetLoadCancelled = false;
     this.activeAssetChangeRequestId += 1;
     return this.activeAssetChangeRequestId;
   }
@@ -3555,7 +3550,7 @@ export default class ServiceHyperliquid extends ServiceBase {
      * whole switch holds one request; other callers begin theirs here.
      */
     requestId?: number;
-    restorationId?: string;
+    isRestoration?: boolean;
   }): Promise<IChangeActiveAssetResult> {
     markPerpsColdStartPerf('service_change_active_asset_start', {
       coin: params.coin,
@@ -3563,13 +3558,12 @@ export default class ServiceHyperliquid extends ServiceBase {
     const requestId = params.requestId ?? this.beginActiveAssetChange();
     const isCurrent = () =>
       this.isActiveAssetChangeCurrent(requestId) &&
-      this.cancelledRestorationRequestId !== requestId;
-    if (isCurrent()) this.activeRestorationId = params.restorationId;
+      !this.activeAssetLoadCancelled;
     const oldActiveAsset = await perpsActiveAssetAtom.get();
     const oldCoin = oldActiveAsset?.coin;
     const newCoin = params.coin;
     const shouldSeedSubscriptionTarget =
-      !params.restorationId && oldCoin !== newCoin;
+      !params.isRestoration && oldCoin !== newCoin;
     // A failure goes back to the last loaded asset, also from a coin a
     // superseded switch named without its metadata, e.g. when that coin is
     // asked for again.
@@ -3592,7 +3586,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     if (!isCurrent()) return supersededResult();
     this.rememberCommittedActiveAsset(oldActiveAsset);
     const rollbackActiveAsset = this.lastCommittedActiveAsset ?? oldActiveAsset;
-    if (params.restorationId)
+    if (params.isRestoration)
       this.activeRestorationRollback = rollbackActiveAsset;
 
     try {
@@ -3707,7 +3701,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         throw error;
       }
       if (!isCurrent()) return supersededResult();
-      if (!params.restorationId)
+      if (!params.isRestoration)
         this.rememberCommittedActiveAsset(nextActiveAsset);
       if (oldCoin !== newCoin) {
         await perpsActiveAssetCtxAtom.set(undefined);

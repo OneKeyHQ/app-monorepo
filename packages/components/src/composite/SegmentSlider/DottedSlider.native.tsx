@@ -94,6 +94,7 @@ const styles = StyleSheet.create({
 const accessibilityActions = [{ name: 'increment' }, { name: 'decrement' }];
 
 export function DottedSlider({
+  'aria-label': accessibilityLabel,
   value,
   onChange,
   min = 0,
@@ -383,7 +384,7 @@ export function DottedSlider({
   );
   const activeTextColor = colord(color).isLight() ? '#000000' : '#FFFFFF';
   const accessibilityValue = useMemo(
-    () => ({ min, max, now: value }),
+    () => ({ min, max, now: value, text: `${Math.round(value)}%` }),
     [min, max, value],
   );
   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
@@ -394,6 +395,7 @@ export function DottedSlider({
         onLayout={onLayout}
         accessible
         accessibilityRole="adjustable"
+        accessibilityLabel={accessibilityLabel}
         accessibilityValue={accessibilityValue}
         accessibilityState={accessibilityState}
         accessibilityActions={accessibilityActions}

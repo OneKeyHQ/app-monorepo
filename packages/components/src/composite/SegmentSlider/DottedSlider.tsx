@@ -79,6 +79,7 @@ const SegmentMark = memo(({ pct, disabled, children }: ISegmentMarkProps) => {
 SegmentMark.displayName = 'SegmentMark';
 
 function DottedSliderComponent({
+  'aria-label': accessibilityLabel,
   value,
   activeColor,
   onChange,
@@ -661,6 +662,8 @@ function DottedSliderComponent({
   return (
     <div
       role="slider"
+      aria-label={accessibilityLabel}
+      aria-valuetext={`${Math.round(value)}%`}
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={Math.round(value)}

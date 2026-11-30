@@ -6,7 +6,10 @@ import { Button, Haptics, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { PerpsAmountKeypadKey } from './PerpsAmountKeypadKey';
+import {
+  PerpsAmountKeypadKey,
+  PerpsAmountKeypadReleaseKey,
+} from './PerpsAmountKeypadKey';
 
 const CUSTOM_AMOUNT_KEYPAD_ROWS = [
   ['1', '2', '3'],
@@ -15,17 +18,7 @@ const CUSTOM_AMOUNT_KEYPAD_ROWS = [
   ['.', '0', 'backspace'],
 ] as const;
 
-export function PerpsNativeAmountKeypad({
-  onKeyPress,
-  onBackspaceLongPress,
-  ctaLabel,
-  ctaDisabled,
-  ctaLoading,
-  onCtaPress,
-  hideCta = false,
-  disabled = false,
-  compact = false,
-}: {
+type IKeypadProps = {
   onKeyPress: (key: string) => boolean | void;
   onBackspaceLongPress: () => void;
   ctaLabel: string;
@@ -35,19 +28,21 @@ export function PerpsNativeAmountKeypad({
   hideCta?: boolean;
   disabled?: boolean;
   compact?: boolean;
-}) {
+};
+
+function AmountKeypad({
+  onKeyPress,
+  onBackspaceLongPress,
+  ctaLabel,
+  ctaDisabled,
+  ctaLoading,
+  onCtaPress,
+  hideCta = false,
+  disabled = false,
+  compact = false,
+  Key,
+}: IKeypadProps & { Key: typeof PerpsAmountKeypadKey }) {
   const intl = useIntl();
-  const callbacks = useRef({ onKeyPress, onBackspaceLongPress, disabled });
-  callbacks.current = { onKeyPress, onBackspaceLongPress, disabled };
-  const press = useCallback((key: string) => {
-    if (callbacks.current.disabled) return;
-    if (callbacks.current.onKeyPress(key) !== false) Haptics.selection();
-  }, []);
-  const clear = useCallback(() => {
-    if (callbacks.current.disabled) return;
-    callbacks.current.onBackspaceLongPress();
-    Haptics.selection();
-  }, []);
   return (
     <YStack
       mt={compact ? '$1' : '$2'}
@@ -56,7 +51,7 @@ export function PerpsNativeAmountKeypad({
       {CUSTOM_AMOUNT_KEYPAD_ROWS.map((row) => (
         <XStack key={row.join('-')} mx="$-1">
           {row.map((item) => (
-            <PerpsAmountKeypadKey
+            <Key
               key={item}
               value={item}
               compact={compact}
@@ -68,8 +63,8 @@ export function PerpsNativeAmountKeypad({
                     })
                   : item
               }
-              onPress={press}
-              onClear={clear}
+              onPress={onKeyPress}
+              onClear={onBackspaceLongPress}
             />
           ))}
         </XStack>
@@ -88,4 +83,31 @@ export function PerpsNativeAmountKeypad({
       )}
     </YStack>
   );
+}
+
+export function PerpsNativeAmountKeypad(props: IKeypadProps) {
+  const { onKeyPress, onBackspaceLongPress, disabled } = props;
+  const callbacks = useRef({ onKeyPress, onBackspaceLongPress, disabled });
+  callbacks.current = { onKeyPress, onBackspaceLongPress, disabled };
+  const press = useCallback((key: string) => {
+    if (callbacks.current.disabled) return;
+    if (callbacks.current.onKeyPress(key) !== false) Haptics.selection();
+  }, []);
+  const clear = useCallback(() => {
+    if (callbacks.current.disabled) return;
+    callbacks.current.onBackspaceLongPress();
+    Haptics.selection();
+  }, []);
+  return (
+    <AmountKeypad
+      {...props}
+      Key={PerpsAmountKeypadKey}
+      onKeyPress={press}
+      onBackspaceLongPress={clear}
+    />
+  );
+}
+
+export function PerpsDepositWithdrawAmountKeypad(props: IKeypadProps) {
+  return <AmountKeypad {...props} Key={PerpsAmountKeypadReleaseKey} />;
 }

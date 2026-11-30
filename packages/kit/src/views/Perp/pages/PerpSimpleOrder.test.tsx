@@ -367,6 +367,13 @@ const mocks = {
     useIsFocused: () => useContext(NavigationContext)?.isFocused() ?? focused,
   },
   '@onekeyhq/components': {
+    SegmentSlider: (props: typeof sliderProps & ISegmentSliderProps) => {
+      sliderProps = props;
+      const { DottedSlider } = jest.requireActual<
+        typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider')
+      >('../../../../../components/src/composite/SegmentSlider/DottedSlider');
+      return <DottedSlider {...props} />;
+    },
     Badge: Box,
     Checkbox: Empty,
     DashText: Box,
@@ -552,15 +559,6 @@ const mocks = {
     }) => <span data-testid={testID}>{value}</span>,
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/PerpsSlider': {
-    PerpsSlider: (props: typeof sliderProps & ISegmentSliderProps) => {
-      sliderProps = props;
-      const { DottedSlider } = jest.requireActual<
-        typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider')
-      >('../../../../../components/src/composite/SegmentSlider/DottedSlider');
-      return <DottedSlider {...props} />;
-    },
-  },
   '../components/PerpsNativeAmountKeypad': {
     PerpsNativeAmountKeypad: ({
       onKeyPress,
@@ -742,6 +740,15 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it('names the amount slider and announces its selected percentage', () => {
+  const view = render(<PerpSimpleOrder />);
+  tapPercentage(view, 75);
+  const slider = view.getByRole('slider', {
+    name: ETranslations.content__amount,
+  });
+  expect(slider.getAttribute('aria-valuetext')).toBe('75%');
+});
 
 it('offers a deposit for a nonzero percentage only when directional capacity is zero', () => {
   maxTradeSize = '0';

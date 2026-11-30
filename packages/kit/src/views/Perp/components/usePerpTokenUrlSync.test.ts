@@ -420,3 +420,52 @@ it('drops a slow switch after a newer browser link arrives', async () => {
   expect(mockNavigation.pushModal).toHaveBeenCalledTimes(1);
   expect(mockNavigation.pushModal.mock.lastCall?.[1].params.coin).toBe('SOL');
 });
+
+it('restores the traded market when going back from SOL to the ETH history entry', async () => {
+  mockSwitch.mockImplementation(async ({ coin }) => {
+    mockCoin = coin;
+    return true;
+  });
+  globalThis.history.replaceState({ id: 'back-eth' }, '', '/perps?token=ETH');
+  const hook = renderHook(usePerpTokenUrlSync);
+  await settle();
+  hook.rerender();
+  act(() => visit('/perps?token=SOL'));
+  await settle();
+  hook.rerender();
+  await settle();
+  expect(mockCoin).toBe('SOL');
+  globalThis.history.back();
+  await settle();
+  expect(globalThis.location.search).toBe('?token=ETH');
+  expect(mockCoin).toBe('ETH');
+});
+
+it('keeps a manual SOL selection made while the initial ETH metadata is loading', async () => {
+  mockMedia.gtMd = true;
+  mockUniverse.mockResolvedValueOnce({ universesByDex: [] });
+  let release!: () => void;
+  mockRefreshMeta.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(undefined);
+      }),
+  );
+  mockSwitch.mockImplementation(async ({ coin }) => {
+    mockCoin = coin;
+    return true;
+  });
+  globalThis.history.replaceState(null, '', '/perps?token=ETH');
+  const hook = renderHook(usePerpTokenUrlSync);
+  await settle();
+  await act(async () => {
+    await mockSwitch({ coin: 'SOL', mode: 'perp' });
+    mockInstrumentGuard.mockReturnValue(false);
+    hook.rerender();
+  });
+  await act(async () => release());
+  await settle();
+  expect(mockCoin).toBe('SOL');
+  expect(globalThis.location.search).toBe('?token=SOL');
+  expect(mockSwitch.mock.calls.map(([{ coin }]) => coin)).toEqual(['SOL']);
+});

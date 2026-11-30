@@ -1,12 +1,15 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { fireEvent, render, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+
+import type { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 
 const pushModal = jest.fn();
 let focused = true;
@@ -15,11 +18,17 @@ const switchTradeInstrument = jest.fn(() => new Promise<boolean>(() => {}));
 const actions = {
   current: {
     switchTradeInstrument,
+    refreshAllPerpsData: jest.fn(),
+    loadTwapData: jest.fn(),
     markAllAssetCtxsRequired: jest.fn(),
     markAllAssetCtxsNotRequired: jest.fn(),
   },
 };
 const refresh = jest.fn();
+const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
+let online = false;
+let listedMarkets: string[] = [];
+let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH' } };
 const order = { oid: 1, coin: 'xyz:GOLD' };
 const accountA = { accountAddress: 'account-a', accountId: 'wallet-a' };
@@ -78,6 +87,13 @@ const mocks = {
     useNavigation: () => navigation,
   },
   '@onekeyhq/components': {
+    useDeferredPromise: jest.requireActual<
+      typeof import('../../../../../components/src/hooks/useDeferredPromise')
+    >('../../../../../components/src/hooks/useDeferredPromise')
+      .useDeferredPromise,
+    useNetInfo: () => ({ isRawInternetReachable: online }),
+    getCurrentVisibilityState: () => true,
+    onVisibilityStateChange: () => () => {},
     Button: Box,
     Icon: Empty,
     NumberSizeableText: Box,
@@ -94,12 +110,34 @@ const mocks = {
     default: () => navigation,
   },
   '@onekeyhq/kit/src/hooks/usePromiseResult': {
-    usePromiseResult: () => ({ result: undefined, run: refresh }),
+    usePromiseResult,
+  },
+  '@onekeyhq/kit/src/hooks/useRouteIsFocused': {
+    useRouteIsFocusedWhenEnabled: () => focused,
+  },
+  '@onekeyhq/shared/src/utils/swrCacheUtils': {
+    swrCacheUtils: {
+      get: jest.fn(),
+      getWithTimestamp: jest.fn(),
+      set: jest.fn(),
+    },
   },
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
     __esModule: true,
     default: {
-      serviceHyperliquid: { refreshTradingMeta: async () => undefined },
+      serviceHyperliquid: {
+        getPortfolioHistory: async () => [],
+        getTokenSearchAliases: async () => ({}),
+        getTradingUniverse: async () => ({
+          universesByDex: [
+            cachedMarkets.map((name, assetId) => ({ name, assetId })),
+          ],
+        }),
+        refreshTradingMeta: async () => {
+          if (!online) throw new OneKeyLocalError('offline');
+          cachedMarkets = listedMarkets;
+        },
+      },
     },
   },
   '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger':
@@ -177,20 +215,38 @@ const mocks = {
   '../hooks/useShowPortfolio': {
     useShowPortfolio: () => ({ showPortfolio: jest.fn() }),
   },
-  '../utils/perpsCachedData': {},
   '../utils/simpleOrderSummary': {
     getSimpleOrderSummary: () => ({ coin: order.coin }),
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/Portfolio/portfolioStats': {},
   '../components/Simple/SimpleLeverageBadge': { SimpleLeverageBadge: Empty },
   '../components/Simple/SimpleMarketCategories': {
     SimpleMarketCategories: Empty,
   },
   '../components/Simple/SimpleMarketList': {
-    SimpleMarketList: ({ overview }: { overview: ReactNode }) => (
-      <>{overview}</>
-    ),
+    SimpleMarketList: ({
+      overview,
+      categories,
+      selectedCategoryId,
+      emptyState,
+      renderMarket,
+      onRefresh,
+    }: ComponentProps<typeof SimpleMarketList>) => {
+      const markets = categories.find(
+        ({ id }) => id === selectedCategoryId,
+      )?.markets;
+      return (
+        <>
+          {overview}
+          <Box testID="pull" onPress={onRefresh} />
+          {markets?.length
+            ? markets.map((market) => (
+                <div key={market.name}>{renderMarket(market, true)}</div>
+              ))
+            : emptyState}
+        </>
+      );
+    },
   },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimpleOrderSummary': {
@@ -367,5 +423,29 @@ it('removes a finished TWAP from home and market detail before the active snapsh
     ordinaryOrders = [order];
     activeTwapOrders = [];
     finishedTwapOrders = [];
+  }
+});
+
+it('recovers an uncached market list on reconnect and reloads it on pull', async () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+  >('@onekeyhq/kit/src/hooks/usePromiseResult');
+  usePromiseResult.mockImplementation(actual.usePromiseResult);
+  online = false;
+  cachedMarkets = [];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    await view.findByText(ETranslations.global_retry);
+    listedMarkets = ['ETH'];
+    online = true;
+    view.rerender(<PerpSimpleLayout />);
+    await view.findByText('ETH');
+    listedMarkets = ['SOL'];
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pull'));
+    });
+    expect(await view.findByText('SOL')).toBeTruthy();
+  } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });

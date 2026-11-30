@@ -1117,6 +1117,9 @@ function SimpleOrderContent() {
             <YStack gap="$1">
               <PerpsSlider
                 activeColor={sliderActiveColor}
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.content__amount,
+                })}
                 appearance="dotted"
                 value={percent ?? 0}
                 onChange={setPercent}

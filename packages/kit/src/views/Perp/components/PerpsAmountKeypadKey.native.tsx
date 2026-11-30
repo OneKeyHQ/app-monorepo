@@ -13,6 +13,8 @@ import { Icon, SizableText, Stack, useTheme } from '@onekeyhq/components';
 
 import type { IPerpsAmountKeypadKeyProps } from './PerpsAmountKeypadKey';
 
+export { PerpsAmountKeypadReleaseKey } from './PerpsAmountKeypadKey.tsx';
+
 const ACCESSIBILITY_ACTIONS = [{ name: 'activate' as const }];
 
 const styles = StyleSheet.create({

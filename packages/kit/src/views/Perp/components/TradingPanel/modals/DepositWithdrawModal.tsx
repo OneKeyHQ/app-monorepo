@@ -107,7 +107,7 @@ import {
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
-import { PerpsNativeAmountKeypad } from '../../PerpsNativeAmountKeypad';
+import { PerpsDepositWithdrawAmountKeypad } from '../../PerpsNativeAmountKeypad';
 import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
 
 import {
@@ -2510,7 +2510,7 @@ function DepositWithdrawContent({
         ) : null}
 
         {shouldUseNativeAmountKeypad ? (
-          <PerpsNativeAmountKeypad
+          <PerpsDepositWithdrawAmountKeypad
             onKeyPress={handleNativeAmountKeyPress}
             onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
             ctaLabel={nativeAmountCtaLabel}
@@ -2643,7 +2643,7 @@ function DepositWithdrawContent({
         ) : null}
 
         {shouldUseNativeAmountKeypad ? (
-          <PerpsNativeAmountKeypad
+          <PerpsDepositWithdrawAmountKeypad
             onKeyPress={handleNativeAmountKeyPress}
             onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
             ctaLabel={nativeAmountCtaLabel}

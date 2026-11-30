@@ -52,7 +52,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
@@ -352,23 +351,6 @@ export default function PerpSimpleLayout() {
       swrKey: accountHistoryCacheKey,
     },
   );
-  const handleRefresh = useCallback(async () => {
-    if (refreshInProgressRef.current) return;
-    refreshInProgressRef.current = true;
-    setRefreshing(true);
-    try {
-      await Promise.all([
-        actions.current.refreshAllPerpsData(),
-        actions.current.loadTwapData(),
-        refreshAccountHistory(),
-      ]);
-    } catch (error) {
-      errorToastUtils.toastIfError(error);
-    } finally {
-      refreshInProgressRef.current = false;
-      setRefreshing(false);
-    }
-  }, [actions, refreshAccountHistory]);
   const currentAccountHistory = useMemo(() => {
     if (!address || accountHistory?.address !== address) return undefined;
     const { portfolioData } = accountHistory;
@@ -442,13 +424,16 @@ export default function PerpSimpleLayout() {
   } = usePromiseResult(
     () =>
       loadPerpsCachedData(SIMPLE_MARKETS_CACHE_KEY, async () => {
-        let result =
-          await backgroundApiProxy.serviceHyperliquid.getTradingUniverse();
-        if (!result.universesByDex?.some((items) => items.length)) {
-          await backgroundApiProxy.serviceHyperliquid.refreshTradingMeta();
-          result =
-            await backgroundApiProxy.serviceHyperliquid.getTradingUniverse();
-        }
+        const service = backgroundApiProxy.serviceHyperliquid;
+        const result = await service.refreshTradingMeta().then(
+          () => service.getTradingUniverse(),
+          async (error: unknown) => {
+            const cached = await service.getTradingUniverse();
+            if (!cached.universesByDex.some((items) => items.length))
+              throw error;
+            return cached;
+          },
+        );
         return (
           result.universesByDex
             ?.flat()
@@ -459,10 +444,29 @@ export default function PerpSimpleLayout() {
     {
       watchLoading: true,
       undefinedResultIfError: true,
+      revalidateOnReconnect: true,
       swrKey: SIMPLE_MARKETS_CACHE_KEY,
       swrShouldPersist: (result) => result.length > 0,
     },
   );
+  const handleRefresh = useCallback(async () => {
+    if (refreshInProgressRef.current) return;
+    refreshInProgressRef.current = true;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        actions.current.refreshAllPerpsData(),
+        actions.current.loadTwapData(),
+        refreshAccountHistory(),
+        refreshMarkets(),
+      ]);
+    } catch (error) {
+      errorToastUtils.toastIfError(error);
+    } finally {
+      refreshInProgressRef.current = false;
+      setRefreshing(false);
+    }
+  }, [actions, refreshAccountHistory, refreshMarkets]);
   const categoryTabs = useMemo(() => {
     return buildSimplePerpMarketTabs({
       serverTabs: dynamicTabs,
@@ -481,24 +485,6 @@ export default function PerpSimpleLayout() {
     categoryTabs.find((tab) => tab.tabId === activeMarketTab) ??
     categoryTabs.find((tab) => tab.tabId === 'perps') ??
     categoryTabs[0];
-  useEffect(() => {
-    let cancelled = false;
-    // Serve persisted markets first, then revalidate like the Pro token selector.
-    void backgroundApiProxy.serviceHyperliquid
-      .refreshTradingMeta()
-      .then(() => {
-        if (!cancelled) return refreshMarkets();
-      })
-      .catch((error) => {
-        defaultLogger.perp.hyperliquid.coldStartInitializationError({
-          type: 'refresh_trading_meta',
-          error,
-        });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshMarkets]);
   useEffect(() => {
     if (!isHomeFocused) return;
     const currentActions = actions.current;

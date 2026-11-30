@@ -67,7 +67,6 @@ import {
   isTwapTotalNotionalValid,
   isValidTwapDuration,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
-import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   getPerpsOrderBookTickOptionWithCache,
   getPerpsOrderBookTickOptionsWithCache,
@@ -1965,20 +1964,18 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           });
           return false;
         }
-        const restorationId = restorationSignal ? generateUUID() : undefined;
+        const assetRequest = { requestId: assetChangeRequestId };
         const cancelRestoration = () => {
-          if (restorationId) {
-            void backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange(
-              { restorationId },
-            );
-          }
+          void backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange(
+            assetRequest,
+          );
         };
         restorationSignal?.addEventListener('abort', cancelRestoration);
         const nextActiveAsset = await orGoBack(
           backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
             coin,
-            requestId: assetChangeRequestId,
-            restorationId,
+            ...assetRequest,
+            isRestoration: !!restorationSignal,
           }),
           assetChangeRequestId,
         ).finally(() =>
@@ -1994,9 +1991,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           assetId: nextActiveAsset?.assetId,
           universe: nextActiveAsset?.universe,
         };
-        if (!isCurrent()) {
-          return false;
-        }
         // A token the service found no trading metadata for, e.g. one no longer
         // listed or asked for by a request superseded on another page, is no
         // switch: the page goes back as after a failed one, and its caller

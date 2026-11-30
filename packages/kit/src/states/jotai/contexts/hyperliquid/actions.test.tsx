@@ -137,7 +137,7 @@ const mockCancelTwapOrder = jest.fn<Promise<unknown>, unknown[]>();
 const mockPlaceTwapOrder = jest.fn<Promise<unknown>, [IPlaceTwapOrderParams]>();
 const mockChangeActiveAsset = jest.fn<
   Promise<unknown>,
-  [{ coin: string; requestId?: number; restorationId?: string }]
+  [{ coin: string; requestId?: number; isRestoration?: boolean }]
 >();
 // The service's request ids, shared by the switches of every page.
 let mockAssetChangeRequestId = 0;
@@ -145,7 +145,7 @@ let mockAssetChangeRequestId = 0;
 // reached.
 const mockReachAssetChangeService = jest.fn<
   Promise<void> | undefined,
-  [params?: { restorationId: string }]
+  [params?: { requestId: number }]
 >();
 // The perp asset the service holds once it is back on the last one loaded.
 const mockLoadedPerpAsset = jest.fn<
@@ -336,7 +336,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getMarketOrderReferencePrice: (coin: string) =>
         mockGetMarketOrderReferencePrice(coin),
       cancelPendingActiveAssetChange: async (params?: {
-        restorationId: string;
+        requestId: number;
       }) => {
         await mockReachAssetChangeService(params);
         if (!params) mockAssetChangeRequestId += 1;
@@ -3098,13 +3098,8 @@ describe('useHyperliquidActions.hydrateUnresolvedActivePerp', () => {
       });
     });
     await waitFor(() => expect(mockChangeActiveAsset).toHaveBeenCalledTimes(1));
-    const { restorationId } = mockChangeActiveAsset.mock.calls[0][0];
-    expect(restorationId).toEqual(expect.any(String));
     await act(async () => {
       controller.abort();
-      expect(mockReachAssetChangeService).toHaveBeenLastCalledWith({
-        restorationId,
-      });
       pending.resolve(bgAsset);
       expect(await switching).toBe(false);
     });

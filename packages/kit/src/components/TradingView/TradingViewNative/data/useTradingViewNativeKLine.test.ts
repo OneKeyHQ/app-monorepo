@@ -28,6 +28,12 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import {
+  createTradingViewNativeChartRuntimeState,
+  getTradingViewNativeChartRuntimeVisiblePointRange,
+  getTradingViewNativeViewportRequestEvent,
+  reduceTradingViewNativeChartRuntime,
+} from '../utils/chartRuntime';
 
 import { getTradingViewNativeSourceKey } from './getTradingViewNativeSource';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -495,21 +501,21 @@ describe('TradingViewNative K-line data state machine', () => {
     };
     const nextRequest = result.current.viewportRequest;
     if (nextRequest && nextRequest.requestId !== viewport.requestId) {
-      const nextRange = getTradingViewNativeViewportPointRange({
-        points: pointsAfterRefresh,
-        target: nextRequest.target,
-      });
-      if (!nextRange)
-        throw new OneKeyLocalError('Expected a preserved point range');
-      const requestedViewport = getTradingViewNativeViewportForPointRange({
-        ...nextRange,
+      const event = getTradingViewNativeViewportRequestEvent({
+        applied: { chartWidth, requestId: viewport.requestId },
         chartWidth,
-        currentZoomScale: viewportBefore.zoomScale,
-        pointCount: pointsAfterRefresh.length,
+        points: pointsAfterRefresh,
+        request: nextRequest,
       });
-      if (!requestedViewport)
-        throw new OneKeyLocalError('Expected a preserved viewport');
-      viewportAfter = requestedViewport;
+      if (event) {
+        viewportAfter = reduceTradingViewNativeChartRuntime(
+          {
+            viewport: viewportAfter,
+            crosshair: { visible: false, x: 0, y: 0 },
+          },
+          event,
+        ).viewport;
+      }
     }
     const anchorXAfter = getTradingViewNativeCandleX({
       index: pointsAfterRefresh.findIndex((point) => point.t === 997_680),
@@ -521,6 +527,74 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(anchorXBefore).toBe(48);
     expect(anchorXAfter).toBeCloseTo(anchorXBefore);
     expect(result.current.getVisibleTimeRange()).toEqual(visibleRange);
+  });
+
+  it('keeps a panned candle at the same x when focus fills a gap beside the visible last candle', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_030_000);
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryRequestCandleCount = 8;
+    mockHasMoreHistory.mockReturnValue(false);
+    const candles = Array.from({ length: 7 }, (_, i) => ({
+      timestamp: 999_660 + i * 60,
+      close: 80 + i,
+    }));
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(candles.filter((_, i) => i !== 5)),
+      )
+      .mockResolvedValue(buildMultiPointResponse(candles));
+    const { result, rerender } = renderHook(
+      ({ active }) =>
+        useTradingViewNativeKLine({
+          active,
+          source: { kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' },
+        }),
+      { initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(6));
+    const chartWidth = 140;
+    const state = reduceTradingViewNativeChartRuntime(
+      createTradingViewNativeChartRuntimeState({
+        initialRightOffset: { type: 'pointCount', value: 4 },
+      }),
+      { type: 'panMoved', chartWidth, pointCount: 6, offset: 8 },
+    );
+    const range = getTradingViewNativeChartRuntimeVisiblePointRange({
+      state,
+      chartWidth,
+      pointCount: 6,
+    });
+    expect(range).toMatchObject({ endIndex: 6, followsLive: false });
+    act(() => result.current.handleVisiblePointRangeChange(range));
+    const x = (viewport: typeof state.viewport) =>
+      getTradingViewNativeCandleX({
+        ...viewport,
+        priceAxisX: chartWidth,
+        pointCount: result.current.points.length,
+        index: result.current.points.findIndex(
+          ({ t }) => t === candles[2].timestamp,
+        ),
+      });
+    const before = x(state.viewport);
+    rerender({ active: false });
+    rerender({ active: true });
+    await waitFor(() => expect(result.current.points).toHaveLength(7));
+    const request = result.current.viewportRequest;
+    const event =
+      request &&
+      getTradingViewNativeViewportRequestEvent({
+        applied: { chartWidth, requestId: 0 },
+        chartWidth,
+        points: result.current.points,
+        request,
+      });
+    expect(
+      x(
+        event
+          ? reduceTradingViewNativeChartRuntime(state, event).viewport
+          : state.viewport,
+      ),
+    ).toBe(before);
   });
 
   it('defers foreground recovery until the chart itself becomes active', async () => {
