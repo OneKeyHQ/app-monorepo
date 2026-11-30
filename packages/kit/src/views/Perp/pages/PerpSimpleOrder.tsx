@@ -80,6 +80,7 @@ import {
   estimateLiquidationPrice,
   getValidPerpsPrice,
   parseDexCoin,
+  resolveTradingSizeBN,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
@@ -115,7 +116,6 @@ import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import {
   applySimpleAmountKey,
   getSimpleOrderPreview,
-  getSimpleSliderAmount,
   validateSimpleAmountInput,
 } from '../utils/simpleTrading';
 import { getTradingButtonStyleProps } from '../utils/styleUtils';
@@ -407,13 +407,14 @@ function SimpleOrderContent() {
     perpCoin: route.params.coin,
   });
   const accountAddress = account.accountAddress;
+  const assetId = asset.assetId;
   const scopeReady =
     scope === openedScope &&
     instrument.mode === 'perp' &&
     instrument.coin === route.params.coin &&
     asset.coin === route.params.coin &&
-    asset.assetId !== undefined &&
-    asset.assetId === instrument.assetId &&
+    assetId !== undefined &&
+    assetId === instrument.assetId &&
     asset.universe?.szDecimals !== undefined &&
     assetData?.coin === route.params.coin &&
     (!assetCtx || assetCtx.coin === route.params.coin) &&
@@ -426,9 +427,8 @@ function SimpleOrderContent() {
     scopeReady,
     pageActive,
     submitting,
-    midPrice,
   });
-  pageRef.current = { scope, scopeReady, pageActive, submitting, midPrice };
+  pageRef.current = { scope, scopeReady, pageActive, submitting };
   useLayoutEffect(() => {
     if (!pageActive || !scopeReady) return;
     const cancelPendingQuote = () => {
@@ -572,31 +572,31 @@ function SimpleOrderContent() {
     szDecimals: asset.universe?.szDecimals,
   }).toFixed();
   const percent =
-    scopedDraft?.source === 'percent' ? scopedDraft.sizePercent : 0;
-  const percentTokenAmount = getSimpleSliderAmount({
-    percent,
+    scopedDraft?.source === 'percent' ? scopedDraft.sizePercent : undefined;
+  const percentTokenAmount = resolveTradingSizeBN({
+    sizeInputMode: EPerpsSizeInputMode.SLIDER,
+    sizePercent: percent,
+    side,
     maxSize,
-    price: orderPrice,
-    leverage,
-    inputUnit: 'token',
-    decimals: asset.universe?.szDecimals ?? 0,
+    szDecimals: asset.universe?.szDecimals,
   });
   let amount = scopedDraft?.source === 'manual' ? scopedDraft.inputAmount : '';
-  if (scopedDraft?.source === 'percent') {
-    amount = getSimpleSliderAmount({
-      percent: 100,
-      maxSize: percentTokenAmount,
-      price: orderPrice,
-      leverage,
-      inputUnit,
-      decimals: amountDecimals,
-    });
+  if (percentTokenAmount.gt(0)) {
+    let displayValue = percentTokenAmount;
+    if (inputUnit !== 'token') displayValue = displayValue.times(orderPriceBN);
+    if (inputUnit === 'margin') displayValue = displayValue.div(leverage);
+    if (displayValue.isFinite()) {
+      const rounded = displayValue.decimalPlaces(
+        amountDecimals,
+        BigNumber.ROUND_DOWN,
+      );
+      amount =
+        platformEnv.isNative && inputUnit !== 'token' && rounded.gt(0)
+          ? rounded.toFixed(amountDecimals)
+          : rounded.toFixed();
+    }
   }
-  const displayedAmount =
-    scopedDraft?.source === 'percent' && inputUnit !== 'token' && amount !== '0'
-      ? new BigNumber(amount || 0).toFixed(amountDecimals)
-      : amount || '0';
-  const inputAmount = platformEnv.isNative ? displayedAmount : amount;
+  const inputAmount = platformEnv.isNative ? amount || '0' : amount;
   // Advance on every accepted key, even before React commits the draft.
   const amountRef = useRef(inputAmount);
   amountRef.current = inputAmount;
@@ -755,9 +755,8 @@ function SimpleOrderContent() {
   )?.position;
   const preview = getSimpleOrderPreview({
     // The rounded fiat display must not be converted back into the order size.
-    inputAmount:
-      scopedDraft?.source === 'percent' ? percentTokenAmount : amount,
-    inputUnit: scopedDraft?.source === 'percent' ? 'token' : inputUnit,
+    inputAmount: percent !== undefined ? percentTokenAmount.toFixed() : amount,
+    inputUnit: percent !== undefined ? 'token' : inputUnit,
     price: orderPrice,
     leverage,
     szDecimals: asset.universe?.szDecimals ?? 0,
@@ -818,7 +817,10 @@ function SimpleOrderContent() {
     : undefined;
   const canSubmit = ready && !preview.error && !submitting && !tradingDisabled;
   const showDeposit =
-    !tradingDisabled && ready && preview.error === 'insufficientMargin';
+    !tradingDisabled &&
+    ready &&
+    (preview.error === 'insufficientMargin' ||
+      (percent !== undefined && percent > 0 && sideCapacity.isZero()));
   const tradeButtonVariant = side === 'long' ? 'accent' : 'destructive';
   const depositLabel = showDeposit
     ? intl.formatMessage({
@@ -955,14 +957,6 @@ function SimpleOrderContent() {
         aggressiveLimitPriceWarning,
       })
     ) {
-      if (instrument.assetId === undefined) {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.perp_token_info_not_found__msg,
-          }),
-        });
-        return;
-      }
       const request: IDirectOrderRequest = { phase: 'quote' };
       orderSubmittedRef.current = false;
       directSubmitLock.current = request;
@@ -976,7 +970,7 @@ function SimpleOrderContent() {
           onDispatch: () => {
             request.phase = 'dispatching';
           },
-          assetId: instrument.assetId,
+          assetId,
           expectedAccountAddress: accountAddress,
           tradingUiMode: 'simple',
           formData,
@@ -1024,7 +1018,6 @@ function SimpleOrderContent() {
       my="$0"
       disabled={!scopeReady || submitting || tradingDisabled}
       onPress={() => {
-        const assetId = asset.assetId;
         if (
           !canEditDialog(scope) ||
           !scopeReady ||
@@ -1078,9 +1071,7 @@ function SimpleOrderContent() {
       side,
       inputUnit,
       source: 'percent',
-      sizePercent: Number.isFinite(value)
-        ? Math.max(0, Math.min(100, value))
-        : 0,
+      sizePercent: value,
     });
   };
   const sliderDraftRef = useRef(draft);
@@ -1169,11 +1160,7 @@ function SimpleOrderContent() {
                               ? orderSettings.price
                               : '',
                         },
-                        marketPrice: midPrice,
-                        getMarketPrice: () =>
-                          canEditDialog(scope) && pageRef.current.scopeReady
-                            ? pageRef.current.midPrice
-                            : '',
+                        coin: route.params.coin,
                         szDecimals: asset.universe?.szDecimals ?? 0,
                         onConfirm: (value) => {
                           if (
@@ -1214,7 +1201,7 @@ function SimpleOrderContent() {
               <PerpsSlider
                 activeColor={sliderActiveColor}
                 appearance="dotted"
-                value={Number.isFinite(percent) ? percent : 0}
+                value={percent ?? 0}
                 onChange={setPercent}
                 onSlideStart={() => {
                   sliderDraftRef.current = draft;

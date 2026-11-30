@@ -70,7 +70,7 @@ import { useTradingPrice } from '../../../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
 import { getPerpsAccountScopedListData } from '../../../utils/accountScopedData';
-import { isPerpsOrderFormDataOfInstrument } from '../../../utils/perpsMarketDataFreshness';
+import { isBelowMinimumOrderValue } from '../../../utils/minimumOrderGuard';
 import {
   getTradingButtonStyleProps,
   getTradingSideTextColor,
@@ -215,6 +215,22 @@ export function useSubmitReviewedPerpsOrder() {
             title: intl.formatMessage({
               id: ETranslations.position_or_account_changed__msg,
             }),
+          });
+          return false;
+        }
+      }
+      if (
+        order.tradingUiMode === 'simple' &&
+        order.formData.orderMode === 'standard' &&
+        !order.formData.reduceOnly
+      ) {
+        const value = new BigNumber(order.formData.size).times(price);
+        if (!value.isFinite() || isBelowMinimumOrderValue(value)) {
+          Toast.error({
+            title: intl.formatMessage(
+              { id: ETranslations.perp_simple_minimum_order_value__msg },
+              { amount: '$10' },
+            ),
           });
           return false;
         }
@@ -641,54 +657,34 @@ function OrderConfirmContent({
       closeDialog();
       return;
     }
+    if (!getCurrentPerpsMarketDataFreshness().isReady) {
+      Toast.error({
+        title: intl.formatMessage({ id: ETranslations.perp_offline }),
+        message: intl.formatMessage({
+          id: ETranslations.perps_offline_moblie,
+        }),
+      });
+      return;
+    }
     overrideSubmitLock.current = true;
     setIsOverrideSubmitting(true);
     try {
-      // Nor against the sizes of another market: another page can have moved
-      // the one the background holds, e.g. an extension tab. submitOrder
-      // refuses it too, without a toast of its own.
-      const matchesInstrument = await isPerpsOrderFormDataOfInstrument({
-        mode: activeInstrument.mode,
-        coin: activeInstrument.coin,
+      const submitted = await submitReviewed({
+        coin: expectedCoin ?? activeInstrument.coin,
+        addPositionAccountAddress,
+        shouldIgnore: () => isDialogClosedRef.current,
         assetId: activeInstrument.assetId,
+        expectedAccountAddress,
+        tradingUiMode,
+        formData: formDataOverride,
+        price: priceOverride ?? formDataOverride.price,
       });
-      if (isDialogClosedRef.current) return;
-      if (!matchesInstrument) {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.target_market_data_changed__msg,
-          }),
-        });
-        closeDialog();
-        return;
-      }
-      if (!getCurrentPerpsMarketDataFreshness().isReady) {
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.perp_offline }),
-          message: intl.formatMessage({
-            id: ETranslations.perps_offline_moblie,
-          }),
-        });
-        return;
-      }
-      try {
-        const submitted = await submitReviewed({
-          coin: expectedCoin ?? activeInstrument.coin,
-          addPositionAccountAddress,
-          shouldIgnore: () => isDialogClosedRef.current,
-          assetId: activeInstrument.assetId,
-          expectedAccountAddress,
-          tradingUiMode,
-          formData: formDataOverride,
-          price: priceOverride ?? formDataOverride.price,
-        });
-        if (!submitted) return;
-        onConfirmSuccess?.();
-        closeDialog();
-      } catch {
-        // Errors are surfaced via withToast inside submitOrder.
-        closeDialog();
-      }
+      if (!submitted) return;
+      onConfirmSuccess?.();
+      closeDialog();
+    } catch {
+      // submitOrder has already surfaced the error; the ticket keeps its draft.
+      closeDialog();
     } finally {
       overrideSubmitLock.current = false;
       if (!isDialogClosedRef.current) setIsOverrideSubmitting(false);
@@ -697,7 +693,6 @@ function OrderConfirmContent({
     addPositionAccountAddress,
     activeInstrument.assetId,
     activeInstrument.coin,
-    activeInstrument.mode,
     closeDialog,
     expectedCoin,
     expectedAccountAddress,

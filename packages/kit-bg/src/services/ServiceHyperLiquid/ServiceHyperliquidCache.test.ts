@@ -1,7 +1,4 @@
-import {
-  PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
-  PERPS_ACCOUNT_DISPLAY_CACHE_WRITE_INTERVAL_MS,
-} from '@onekeyhq/shared/src/consts/perpCache';
+import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import {
   swrCacheUtils,
   swrKeys,
@@ -446,7 +443,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
     EHyperLiquidAbstractionMode.DISABLED,
     EHyperLiquidAbstractionMode.DEX_ABSTRACTION,
   ])(
-    'hydrates only confirmed USDC for the selected %s account',
+    'hydrates current totals and clears unknown USDC for the selected %s account',
     async (mode) => {
       const time = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
       let data: ISimpleDbPerpData = {};
@@ -491,39 +488,43 @@ describe('ServiceHyperliquidCache account display hydration', () => {
         availableUsdc: undefined,
       });
 
-      // Metadata can arrive just after an unclassified clearinghouse frame.
-      await service.writePerpsAccountDisplaySummary(legacySummary);
       await service.writePerpsAccountDisplaySummary({
         ...legacySummary,
         usdcWithdrawable: '75',
       });
-      time.mockReturnValue(
-        1_000_000 + PERPS_ACCOUNT_DISPLAY_CACHE_WRITE_INTERVAL_MS,
-      );
-      await service.writePerpsAccountDisplaySummary(legacySummary);
-      const cache = await perp.getPerpsAccountDisplayCache(
-        account.accountAddress,
-      );
-      expect(cache?.summary?.updatedAt).toBe(1_000_000);
       await perpsActiveAccountSummaryAtom.set(undefined);
       await service.hydratePerpsAccountDisplayCache(account.accountAddress);
       await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
         availableUsdc: '75',
       });
-
       await perpsActiveAccountAtom.set({ ...account, accountAddress: '0xdef' });
       await service.hydratePerpsAccountDisplayCache('0xdef');
       await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
         availableUsdc: undefined,
       });
-
       await perpsActiveAccountAtom.set(account);
-      time.mockReturnValue(1_000_001 + PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS);
-      await service.writePerpsAccountDisplaySummary(legacySummary);
+      time.mockReturnValue(1_000_001);
+      await service.writePerpsAccountDisplaySummary({
+        ...legacySummary,
+        accountValue: '20',
+        withdrawable: '11',
+      });
+      await perpsActiveAccountSummaryAtom.set(undefined);
       await service.hydratePerpsAccountDisplayCache(account.accountAddress);
+      await expect(perpsActiveAccountSummaryAtom.get()).resolves.toMatchObject({
+        accountValue: '20',
+        withdrawable: '11',
+      });
       await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
         availableUsdc: undefined,
       });
+
+      time.mockReturnValue(1_000_002 + PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS);
+      await perpsActiveAccountSummaryAtom.set(undefined);
+      await service.hydratePerpsAccountDisplayCache(account.accountAddress);
+      await expect(
+        perpsActiveAccountSummaryAtom.get(),
+      ).resolves.toBeUndefined();
     },
   );
 

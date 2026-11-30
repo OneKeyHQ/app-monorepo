@@ -4,7 +4,6 @@ import {
   HYPERLIQUID_REFERRAL_CODE,
 } from '@onekeyhq/shared/src/consts/perp';
 import {
-  PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_ENTRIES,
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_ENTRIES,
   PERPS_SNAPSHOT_CACHE_MAX_ENTRIES,
@@ -824,9 +823,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
           ? existing
           : { accountAddress: key, updatedAt: 0 };
       const next = updater(safeExisting);
-      if (next === safeExisting && prev) {
-        return prev;
-      }
       // Force the stored address to match the key so consumers can rely on it.
       next.accountAddress = key;
       next.updatedAt = Date.now();
@@ -859,27 +855,10 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     if (summaryAddr && summaryAddr !== key) {
       return;
     }
-    await this._upsertPerpsAccountDisplayCache(key, (prev) => {
-      const previousSummary = prev.summary;
-      // An unclassified clearinghouse frame must not replace a confirmed
-      // offline snapshot or extend its freshness.
-      if (
-        data.usdcWithdrawable === undefined &&
-        previousSummary?.data.usdcWithdrawable !== undefined &&
-        this._normalizePerpsAccountKey(previousSummary.data.accountAddress) ===
-          key &&
-        this._isCacheEntryFresh(
-          previousSummary.updatedAt,
-          PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
-        )
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        summary: { updatedAt: Date.now(), data },
-      };
-    });
+    await this._upsertPerpsAccountDisplayCache(key, (prev) => ({
+      ...prev,
+      summary: { updatedAt: Date.now(), data },
+    }));
   }
 
   @backgroundMethod()

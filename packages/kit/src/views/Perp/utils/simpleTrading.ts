@@ -5,6 +5,8 @@ import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { validateAmountInput } from '../../../utils/validateAmountInput';
 import { convertPerpsSizeDisplayValueToToken } from '../components/TradingPanel/inputs/sizeInputConversion';
 
+import { isBelowMinimumOrderValue } from './minimumOrderGuard';
+
 export function validateSimpleAmountInput(
   value: string,
   decimals: number,
@@ -16,31 +18,6 @@ export function validateSimpleAmountInput(
 
   // Match Pro's fiat limit while allowing an older oversized draft to be erased.
   return value.length < previousValue.length && previousValue.startsWith(value);
-}
-
-export function getSimpleSliderAmount({
-  percent,
-  maxSize,
-  price,
-  leverage,
-  inputUnit,
-  decimals,
-}: {
-  percent: number;
-  maxSize: string;
-  price: string;
-  leverage: number;
-  inputUnit: 'token' | 'usd' | 'margin';
-  decimals: number;
-}) {
-  let amount = new BigNumber(maxSize)
-    .times(Math.max(0, Math.min(100, percent)))
-    .div(100);
-  if (inputUnit !== 'token') amount = amount.times(price);
-  if (inputUnit === 'margin') amount = amount.div(leverage);
-  return amount.isFinite() && amount.gte(0)
-    ? amount.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed()
-    : '0';
 }
 
 export function getSimpleLimitPricePreset(
@@ -104,11 +81,14 @@ export function getSimpleOrderPreview({
     new BigNumber(price).gt(0) &&
     Number.isFinite(leverage) &&
     leverage > 0 &&
-    new BigNumber(inputAmount).times(notionalMultiplier).lt(10)
+    isBelowMinimumOrderValue(
+      new BigNumber(inputAmount).times(notionalMultiplier),
+    )
   )
     error = 'minimumOrderValue';
   else if (!size.isFinite() || size.lte(0)) error = 'invalidAmount';
-  else if (!value.isFinite() || value.lt(10)) error = 'minimumOrderValue';
+  else if (!value.isFinite() || value.lte(0) || isBelowMinimumOrderValue(value))
+    error = 'minimumOrderValue';
   else if (!new BigNumber(maxSize).isFinite() || size.gt(maxSize))
     error = 'insufficientMargin';
   return { size, value, error };

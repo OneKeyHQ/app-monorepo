@@ -1,4 +1,3 @@
-import { computeMaxTradeSize } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
@@ -9,7 +8,6 @@ import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
   getSimpleOrderPreview,
-  getSimpleSliderAmount,
   validateSimpleAmountInput,
 } from './simpleTrading';
 
@@ -113,36 +111,6 @@ it.each([
     expect(summary.price).toBe('10');
   },
 );
-
-describe('simple slider percentage input', () => {
-  const selection = {
-    percent: 50,
-    maxSize: '0.01',
-    price: '50000',
-    leverage: 10,
-    decimals: 2,
-    inputUnit: 'margin' as const,
-  };
-  it('keeps the selected percentage while recomputing amount with buying power', () => {
-    expect(getSimpleSliderAmount(selection)).toBe('25');
-    expect(getSimpleSliderAmount({ ...selection, maxSize: '0.02' })).toBe('50');
-    expect(getSimpleSliderAmount({ ...selection, price: '60000' })).toBe('30');
-    expect(selection.percent).toBe(50);
-  });
-  it('converts the same selection to each input unit', () => {
-    expect(getSimpleSliderAmount({ ...selection, inputUnit: 'usd' })).toBe(
-      '250',
-    );
-    expect(
-      getSimpleSliderAmount({ ...selection, inputUnit: 'token', decimals: 5 }),
-    ).toBe('0.005');
-  });
-  it('clamps percentages and handles unavailable leverage', () => {
-    expect(getSimpleSliderAmount({ ...selection, percent: 120 })).toBe('50');
-    expect(getSimpleSliderAmount({ ...selection, percent: -1 })).toBe('0');
-    expect(getSimpleSliderAmount({ ...selection, leverage: 0 })).toBe('0');
-  });
-});
 
 describe('simple limit price presets', () => {
   it.each([
@@ -316,29 +284,3 @@ describe('simple margin keypad', () => {
     },
   );
 });
-
-it.each(['long', 'short'] as const)(
-  'sizes a %s limit ticket from available margin at the entered price',
-  (side) => {
-    for (const price of ['25000', '60000']) {
-      const maxSize = computeMaxTradeSize({
-        side,
-        price,
-        markPrice: '50000',
-        maxTradeSzs: ['0.01', '0.01'],
-        leverageValue: 5,
-        szDecimals: 5,
-      }).toFixed();
-      const margin = getSimpleSliderAmount({
-        percent: 100,
-        maxSize,
-        price,
-        leverage: 5,
-        inputUnit: 'margin',
-        decimals: 2,
-      });
-      expect(Number(margin)).toBeLessThanOrEqual(100);
-      expect(Number(margin)).toBeGreaterThan(99.8);
-    }
-  },
-);

@@ -208,7 +208,7 @@ function DottedSliderComponent({
       const fill = fillRef.current;
       if (fill) {
         if (centerOrigin) {
-          if (v === 0) {
+          if (Math.round(v) === 0) {
             fill.style.width = '0%';
           } else {
             const left = Math.min(pct, centerPct);
@@ -219,7 +219,7 @@ function DottedSliderComponent({
         } else {
           fill.style.left = `${-DOTTED_INSET}px`;
           fill.style.width =
-            pct <= 0 ? '0px' : `calc(${pct}% + ${DOTTED_INSET}px)`;
+            Math.round(v) <= min ? '0px' : `calc(${pct}% + ${DOTTED_INSET}px)`;
         }
       }
 
@@ -232,7 +232,7 @@ function DottedSliderComponent({
 
       applyMarkActiveStates(v);
     },
-    [valueToPct, centerOrigin, centerPct, applyMarkActiveStates],
+    [valueToPct, min, centerOrigin, centerPct, applyMarkActiveStates],
   );
 
   // Initial paint, external value sync, and theme repaint. Uses
@@ -282,18 +282,17 @@ function DottedSliderComponent({
   );
 
   const emit = useCallback(
-    (rawValue: number) => {
-      const snapped = snap(rawValue);
+    (snapped: number, previousValue?: number) => {
       const rounded = alignSegmentMarksToIntegerValues
         ? roundHalfToEven(snapped)
         : Math.round(snapped);
       applyVisual(snapped);
-      if (rounded !== lastEmittedRef.current) {
+      if (rounded !== previousValue) {
         lastEmittedRef.current = rounded;
         onChange(rounded);
       }
     },
-    [alignSegmentMarksToIntegerValues, snap, onChange, applyVisual],
+    [alignSegmentMarksToIntegerValues, onChange, applyVisual],
   );
 
   const setBubbleVisible = useCallback((visible: boolean) => {
@@ -317,19 +316,6 @@ function DottedSliderComponent({
     setHovered(false);
     if (pointerIdRef.current === null) setBubbleVisible(false);
   }, [setBubbleVisible]);
-
-  const snapToStep = useCallback(
-    (idx: number) => {
-      if (!hasSegments) return;
-      const snapped = segmentIndexToValue(idx);
-      applyVisual(snapped);
-      if (snapped !== lastEmittedRef.current) {
-        lastEmittedRef.current = snapped;
-        onChange(snapped);
-      }
-    },
-    [hasSegments, segmentIndexToValue, applyVisual, onChange],
-  );
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -368,9 +354,9 @@ function DottedSliderComponent({
         width > 0 &&
         distance <= Math.min(12, (width / segments) * 0.2)
       ) {
-        snapToStep(nearestIndex);
+        emit(segmentIndexToValue(nearestIndex));
       } else {
-        emit(next);
+        emit(snap(next));
       }
       if (!captured) {
         // Without pointer capture, pointermove/pointerup may never reach the
@@ -394,7 +380,8 @@ function DottedSliderComponent({
       onSlideComplete,
       setBubbleVisible,
       hasSegments,
-      snapToStep,
+      segmentIndexToValue,
+      snap,
       emit,
       valueFromClientX,
     ],
@@ -408,9 +395,9 @@ function DottedSliderComponent({
         if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
         start.dragged = true;
       }
-      emit(valueFromClientX(e.clientX));
+      emit(snap(valueFromClientX(e.clientX)), lastEmittedRef.current);
     },
-    [emit, valueFromClientX, snapTapToSegment],
+    [emit, snap, valueFromClientX, snapTapToSegment],
   );
 
   const finishDrag = useCallback(
@@ -460,9 +447,9 @@ function DottedSliderComponent({
             (lastEmittedRef.current - min) / stepValue,
           );
           const nextIndex = currentIndex + (delta > 0 ? 1 : -1);
-          emit(min + nextIndex * stepValue);
+          emit(snap(min + nextIndex * stepValue));
         } else {
-          emit(lastEmittedRef.current + delta);
+          emit(snap(lastEmittedRef.current + delta));
         }
       }
     },
@@ -472,6 +459,7 @@ function DottedSliderComponent({
       hasSegments,
       stepValue,
       emit,
+      snap,
       min,
       max,
     ],

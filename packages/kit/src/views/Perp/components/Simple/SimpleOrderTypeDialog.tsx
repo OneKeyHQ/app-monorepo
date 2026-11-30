@@ -16,6 +16,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { useTradingPrice } from '../../hooks/useTradingPrice';
+import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
@@ -30,8 +32,7 @@ export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 type IProps = {
   value: ISimpleOrderType;
   side: 'long' | 'short';
-  marketPrice: string;
-  getMarketPrice: () => string;
+  coin: string;
   szDecimals: number;
   onConfirm: (value: ISimpleOrderType) => void;
 };
@@ -39,16 +40,16 @@ type IProps = {
 function OrderTypeContent({
   value,
   side,
-  marketPrice,
-  getMarketPrice,
+  coin,
   szDecimals,
   onConfirm,
 }: IProps) {
   const intl = useIntl();
   const dialog = useDialogInstance();
+  const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
   const [price, setPrice] = useState(
-    value.price || formatHlPrice(marketPrice, szDecimals),
+    () => value.price || formatHlPrice(midPrice, szDecimals),
   );
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
@@ -145,40 +146,34 @@ function OrderTypeContent({
       {type === 'limit' ? (
         <YStack gap="$2">
           <XStack gap="$2">
-            {([0, 1, 2, 3] as const).map((percent) => (
-              <Button
-                key={percent}
-                testID={`perps-simple-price-preset-${percent}`}
-                flex={1}
-                size="small"
-                px="$1"
-                minHeight={40}
-                disabled={
-                  !getSimpleLimitPricePreset(
-                    marketPrice,
-                    szDecimals,
-                    percent,
-                    side,
-                  )
-                }
-                onPress={() =>
-                  setPrice(
-                    getSimpleLimitPricePreset(
-                      getMarketPrice(),
-                      szDecimals,
-                      percent,
-                      side,
-                    ),
-                  )
-                }
-              >
-                {percent === 0
-                  ? intl.formatMessage({
-                      id: ETranslations.perp_order_mid_price_title,
-                    })
-                  : `${side === 'short' ? '+' : '-'}${percent}%`}
-              </Button>
-            ))}
+            {([0, 1, 2, 3] as const).map((percent) => {
+              const preset = getSimpleLimitPricePreset(
+                midPrice,
+                szDecimals,
+                percent,
+                side,
+              );
+              return (
+                <Button
+                  key={percent}
+                  testID={`perps-simple-price-preset-${percent}`}
+                  flex={1}
+                  size="small"
+                  px="$1"
+                  minHeight={40}
+                  disabled={!preset}
+                  onPress={() => {
+                    if (preset) setPrice(preset);
+                  }}
+                >
+                  {percent === 0
+                    ? intl.formatMessage({
+                        id: ETranslations.perp_order_mid_price_title,
+                      })
+                    : `${side === 'short' ? '+' : '-'}${percent}%`}
+                </Button>
+              );
+            })}
           </XStack>
           {platformEnv.isNative ? (
             <PerpsNativeAmountKeypad
@@ -231,6 +226,10 @@ export function showSimpleOrderTypeDialog(
     }),
     showFooter: false,
     contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
-    renderContent: <OrderTypeContent {...props} />,
+    renderContent: (
+      <PerpsProviderMirror>
+        <OrderTypeContent {...props} />
+      </PerpsProviderMirror>
+    ),
   });
 }

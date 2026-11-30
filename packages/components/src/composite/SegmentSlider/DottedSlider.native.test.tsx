@@ -174,10 +174,7 @@ describe('native dotted slider gestures', () => {
       send('begin', x);
       expect(change).not.toHaveBeenCalled();
       releaseTap(x);
-      const expected = x - 14;
-      if (expected === 0) expect(change).not.toHaveBeenCalled();
-      else expect(change.mock.calls).toEqual([[expected]]);
-      expect(change).toHaveBeenCalledTimes(expected === 0 ? 0 : 1);
+      expect(change.mock.calls).toEqual([[x - 14]]);
     },
   );
 

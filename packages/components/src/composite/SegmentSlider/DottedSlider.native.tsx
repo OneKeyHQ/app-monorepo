@@ -181,7 +181,7 @@ export function DottedSlider({
     const commit = () => {
       'worklet';
       const next = Math.max(min, Math.min(max, Math.round(position.value)));
-      if (next !== lastEmitted.value) {
+      if (!panActivated.value || next !== lastEmitted.value) {
         lastEmitted.value = next;
         runOnJS(emit)(next);
       }
@@ -281,7 +281,7 @@ export function DottedSlider({
     const fraction = range > 0 ? (position.value - min) / range : 0;
     let fillWidth =
       TRACK_INSET + fraction * Math.max(0, width.value - TRACK_INSET * 2);
-    if (fraction <= 0) fillWidth = 0;
+    if (Math.round(position.value) <= min) fillWidth = 0;
     // End beneath the thumb center so only the thumb draws the rounded cap.
     return { width: fillWidth };
   });
@@ -337,7 +337,6 @@ export function DottedSlider({
           value + direction * (segments > 0 ? range / segments : 1),
         ),
       );
-      if (next === value) return;
       position.value = next;
       emit(next);
     },
