@@ -57,6 +57,7 @@ import type {
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { mayBeLocalWalletAddress } from '../vaults/localWallet/isLocalWalletNetwork';
 import { getVaultSettings } from '../vaults/settings';
 
 import ServiceBase from './ServiceBase';
@@ -563,14 +564,30 @@ class ServiceUniversalSearch extends ServiceBase {
     };
   }
 
+  // `indexedOnly` keeps the networks the backend indexes, the only ones a new
+  // (not yet added) address is offered on. A current EVM network without an
+  // index then yields to the first indexed EVM network.
   private getUniversalValidateNetworkIds = memoizee(
-    async ({ networkId }: { networkId?: string }) => {
+    async ({
+      networkId,
+      indexedOnly,
+    }: {
+      networkId?: string;
+      indexedOnly?: boolean;
+    }) => {
       const { serviceNetwork } = this.backgroundApi;
-      const { networks } = await serviceNetwork.getAllNetworks();
+      const { networks: allNetworks } = await serviceNetwork.getAllNetworks();
+      const networks = indexedOnly
+        ? allNetworks.filter((network) => network.backendIndex === true)
+        : allNetworks;
       let isEvmAddressChecked = false;
       const items: string[] = [];
 
-      if (networkId && networkUtils.isEvmNetwork({ networkId })) {
+      if (
+        networkId &&
+        networkUtils.isEvmNetwork({ networkId }) &&
+        networks.some((network) => network.id === networkId)
+      ) {
         isEvmAddressChecked = true;
         items.push(networkId);
       }
@@ -615,76 +632,44 @@ class ServiceUniversalSearch extends ServiceBase {
       networkId,
     });
 
-    // Step 1: Get supported networks and batch validate
-    const networkIdList = await this.getUniversalValidateNetworkIds({
+    // Step 1: Match added accounts (incl. watch-only) locally, without
+    // waiting for the server-side format check.
+    let addressSearchItems = await this.findInternalAccountsByAddress({
+      input: trimmedInput,
       networkId,
     });
-    const batchValidateResult = await serviceValidator.validateAddressBatch({
-      networkIdList,
-      accountAddress: trimmedInput,
-    });
 
-    // Execute account name search in parallel
+    // Step 2: If no added account matches, look for a new address on the
+    // networks the backend indexes.
+    if (addressSearchItems.length === 0) {
+      const networkIdList = await this.getUniversalValidateNetworkIds({
+        networkId,
+        indexedOnly: true,
+      });
+      try {
+        const batchValidateResult = networkIdList.length
+          ? await serviceValidator.validateAddressBatch({
+              networkIdList,
+              accountAddress: trimmedInput,
+            })
+          : undefined;
+        if (batchValidateResult?.isValid) {
+          const externalAddressResults = await this.findExternalAddresses({
+            input: trimmedInput,
+            networkId,
+            batchValidateResult,
+          });
+          addressSearchItems = externalAddressResults.items;
+        }
+      } catch (error) {
+        // Keep the local results when the format check is unreachable.
+        console.error('[universalSearchOfAddress] validate failed', error);
+      }
+    }
+
     const accountNameResults = await accountNameSearchPromise;
 
-    if (!batchValidateResult.isValid) {
-      // If address validation fails, return only account name search results
-      return accountNameResults;
-    }
-
-    let addressSearchItems: IUniversalSearchResultItem[] = [];
-
-    // Step 2: Check if address belongs to internal wallets for valid networks
-    // Deduplicate by address + impl combination
-    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
-    const processedAddressImplKeys = new Set<string>();
-
-    for (const validNetworkId of batchValidateResult.networkIds) {
-      const localValidateResult = await serviceValidator.localValidateAddress({
-        networkId: validNetworkId,
-        address: trimmedInput,
-      });
-
-      if (localValidateResult.isValid) {
-        const dedupeKey = this.buildAddressImplDedupeKey(
-          localValidateResult.displayAddress,
-          validNetworkId,
-        );
-
-        if (processedAddressImplKeys.has(dedupeKey)) {
-          // eslint-disable-next-line no-continue
-          continue;
-        }
-
-        const internalItems = await this.findInternalWalletAccounts({
-          address: localValidateResult.displayAddress,
-          networkId: validNetworkId,
-          searchedEncoding: localValidateResult.encoding,
-        });
-
-        if (internalItems.length > 0) {
-          addressSearchItems.push(...internalItems);
-          processedAddressImplKeys.add(dedupeKey);
-        }
-      }
-    }
-
-    // Step 3: If no internal accounts found, search for external addresses
-    if (addressSearchItems.length === 0) {
-      const externalAddressResults = await this.findExternalAddresses({
-        input: trimmedInput,
-        networkId,
-        batchValidateResult,
-      });
-      addressSearchItems = externalAddressResults.items;
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('[universalSearchOfAddress] externalItems: ', {
-          items: addressSearchItems,
-        });
-      }
-    }
-
-    // Step 4: Merge results with address search results having priority
+    // Step 3: Merge results with address search results having priority
     const mergedItems = [
       ...addressSearchItems, // Address search results first (higher priority)
       ...accountNameResults.items, // Account name search results second
@@ -695,6 +680,73 @@ class ServiceUniversalSearch extends ServiceBase {
     }
 
     return { items: mergedItems } as IUniversalSearchSingleResult;
+  }
+
+  private async findInternalAccountsByAddress({
+    input,
+    networkId,
+  }: {
+    input: string;
+    networkId?: string;
+  }): Promise<IUniversalSearchResultItem[]> {
+    const { serviceAccount, serviceValidator } = this.backgroundApi;
+    const [allNetworkIds, { accounts }] = await Promise.all([
+      this.getUniversalValidateNetworkIds({ networkId }),
+      serviceAccount.getAllAccounts({ filterRemoved: true }),
+    ]);
+    // Only chains that hold a local account can match one.
+    const accountImpls = new Set(accounts.map((account) => account.impl));
+    const networkIds = allNetworkIds.filter((id) =>
+      accountImpls.has(networkUtils.getNetworkImpl({ networkId: id })),
+    );
+    const validations = await Promise.all(
+      networkIds.map(async (id) => {
+        try {
+          // Skip loading a privacy chain runtime for input of another shape.
+          if (
+            !(await mayBeLocalWalletAddress({ networkId: id, address: input }))
+          )
+            return undefined;
+          const validation = await serviceValidator.localValidateAddress({
+            networkId: id,
+            address: input,
+          });
+          return validation.isValid ? validation : undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+
+    const items: IUniversalSearchResultItem[] = [];
+    // Deduplicate by address + impl combination
+    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
+    const processedAddressImplKeys = new Set<string>();
+    for (const [index, validNetworkId] of networkIds.entries()) {
+      const validation = validations[index];
+      if (!validation) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      const dedupeKey = this.buildAddressImplDedupeKey(
+        validation.displayAddress,
+        validNetworkId,
+      );
+      if (processedAddressImplKeys.has(dedupeKey)) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      const internalItems = await this.findInternalWalletAccounts({
+        address: validation.displayAddress,
+        networkId: validNetworkId,
+        searchedEncoding: validation.encoding,
+      });
+      if (internalItems.length > 0) {
+        items.push(...internalItems);
+        processedAddressImplKeys.add(dedupeKey);
+      }
+    }
+    return items;
   }
 
   private async findInternalWalletAccounts({
@@ -1068,10 +1120,14 @@ class ServiceUniversalSearch extends ServiceBase {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
 
-    // Step 1: Get supported networks and batch validate
+    // Step 1: Get indexed networks and batch validate
     const networkIdList = await this.getUniversalValidateNetworkIds({
       networkId,
+      indexedOnly: true,
     });
+    if (!networkIdList.length) {
+      return { items: [] } as IUniversalSearchSingleResult;
+    }
     const batchValidateResult = await serviceValidator.validateAddressBatch({
       networkIdList,
       accountAddress: trimmedInput,
@@ -1108,7 +1164,10 @@ class ServiceUniversalSearch extends ServiceBase {
           currentImpl === IMPL_EVM &&
           item.payload.network?.impl === currentImpl
         ) {
-          item.payload.network = currentNetwork;
+          // A current network without an index keeps the indexed EVM network.
+          if (currentNetwork.backendIndex === true) {
+            item.payload.network = currentNetwork;
+          }
           return 0;
         }
       }
