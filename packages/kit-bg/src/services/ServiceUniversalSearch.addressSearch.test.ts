@@ -1,3 +1,4 @@
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
 
 import ServiceUniversalSearch from './ServiceUniversalSearch';
@@ -34,7 +35,7 @@ function makeService({
   networks,
   accounts = [],
 }: {
-  networks: Array<{ id: string; impl: string; backendIndex: boolean }>;
+  networks: Array<{ id: string; impl: string; backendIndex?: boolean }>;
   accounts?: Array<{ id: string; impl: string }>;
 }) {
   const valid = async ({
@@ -100,6 +101,35 @@ describe('universal address search', () => {
       accountAddress: TRON_ADDRESS,
     });
     expect(result.items).toMatchObject([{ payload: { network: TRON } }]);
+  });
+
+  test('offers a new Solana address from the real preset in both entrypoints', async () => {
+    const { service, validateAddressBatch } = makeService({
+      networks: [presetNetworksMap.sol],
+    });
+    const input = 'So11111111111111111111111111111111111111112';
+    const expected = [{ payload: { network: { id: 'sol--101' } } }];
+    expect(
+      (await service.universalSearchOfAddress({ input })).items,
+    ).toMatchObject(expected);
+    expect((await service.searchUrlAccount({ input })).items).toMatchObject(
+      expected,
+    );
+    expect(validateAddressBatch).toHaveBeenCalledTimes(2);
+  });
+
+  test('resolves an address-only account link on networks without an index', async () => {
+    const { service, validateAddressBatch } = makeService({
+      networks: [NEO, TRON],
+    });
+    await service.universalSearchOfAddress({
+      input: TRON_ADDRESS,
+      includeUnindexedNetworks: true,
+    });
+    expect(validateAddressBatch).toHaveBeenCalledWith({
+      networkIdList: [NEO.id, TRON.id],
+      accountAddress: TRON_ADDRESS,
+    });
   });
 
   test('finds an added account without the server format check', async () => {

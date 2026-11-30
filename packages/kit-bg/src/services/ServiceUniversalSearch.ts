@@ -217,6 +217,7 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCache,
     tokenListCacheMap,
     aggregateTokenListCacheMap,
+    includeUnindexedNetworks,
   }: {
     input: string;
     networkId?: string;
@@ -226,11 +227,19 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCache?: IAccountToken[];
     tokenListCacheMap?: Record<string, ITokenFiat>;
     aggregateTokenListCacheMap?: Record<string, { tokens: IAccountToken[] }>;
+    // Resolves a new address on every network, not only indexed ones; for
+    // callers that infer a network (address-only account links), not for
+    // search suggestions.
+    includeUnindexedNetworks?: boolean;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
     const promiseResults = await Promise.allSettled([
       searchTypes.includes(EUniversalSearchType.Address)
-        ? this.universalSearchOfAddress({ input, networkId })
+        ? this.universalSearchOfAddress({
+            input,
+            networkId,
+            includeUnindexedNetworks,
+          })
         : Promise.resolve([]),
       searchTypes.includes(EUniversalSearchType.V2MarketToken)
         ? this.universalSearchOfV2MarketToken(input)
@@ -619,9 +628,11 @@ class ServiceUniversalSearch extends ServiceBase {
   async universalSearchOfAddress({
     input,
     networkId,
+    includeUnindexedNetworks,
   }: {
     input: string;
     networkId?: string;
+    includeUnindexedNetworks?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
@@ -644,7 +655,7 @@ class ServiceUniversalSearch extends ServiceBase {
     if (addressSearchItems.length === 0) {
       const networkIdList = await this.getUniversalValidateNetworkIds({
         networkId,
-        indexedOnly: true,
+        indexedOnly: !includeUnindexedNetworks,
       });
       try {
         const batchValidateResult = networkIdList.length
