@@ -95,6 +95,7 @@ const WALLET_CONNECT_INDEXED_DB_NAME = 'WALLET_CONNECT_V2_INDEXED_DB';
 const WORKBOX_EXPIRATION_INDEXED_DB_NAME = 'workbox-expiration';
 const UI_SNAPSHOT_DATABASE = 'onekey-ui-snapshot';
 const BROWSER_LOG_DATABASE = 'OneKeyDiagnosticLogs';
+const V5_WALLET_BUCKETS = new Set<string>(Object.values(EIndexedDBBucketNames));
 const V5_WALLET_DATABASES = Object.values(EIndexedDBBucketNames).map(
   INDEXED_DB_NAME,
 );
@@ -320,26 +321,29 @@ class ServiceApp extends ServiceBase {
     );
 
     const walletCleanups = [
-      runCleanup(
+      this.runWalletDatabaseCleanup(
+        log,
         'legacyWalletDatabase',
-        async () => {
-          if (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) {
+        async (canContinue) => {
+          if (
+            (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) &&
+            canContinue()
+          ) {
             await v4dbHubs.v4localDb.reset();
           }
         },
-        RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
       ),
     ];
     // The wallet records may still be needed to locate Keyless credentials.
     if (!failedStages.has('keylessStorage')) {
       walletCleanups.push(
-        runCleanup(
+        this.runWalletDatabaseCleanup(
+          log,
           'walletDatabase',
           () =>
             localDb.reset((bucket) =>
               log('walletDatabase', 'blocked', { detail: bucket }),
             ),
-          RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
         ),
       );
       if (!platformEnv.isNative && globalThis.indexedDB) {
@@ -355,15 +359,16 @@ class ServiceApp extends ServiceBase {
         walletCleanups.push(
           ...names.map((name) => {
             const stage = `legacyV5WalletDatabase:${name}`;
-            return runCleanup(
+            return this.runWalletDatabaseCleanup(
+              log,
               stage,
-              () =>
+              (canContinue) =>
                 IndexedDBPromised.clearDatabaseForReset(
                   indexedDB,
                   name,
                   () => log(stage, 'blocked'),
+                  canContinue,
                 ),
-              RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
             );
           }),
         );
@@ -393,6 +398,8 @@ class ServiceApp extends ServiceBase {
           }
           await Promise.all(
             names.map((name) => {
+              // The wallet reset already attempted these named buckets.
+              if (V5_WALLET_BUCKETS.has(name)) return undefined;
               const deadlineMs = Math.max(0, deadline - Date.now());
               if (OPTIONAL_RESET_BUCKETS.has(name)) {
                 return this.runOptionalResetCleanup(
@@ -416,7 +423,7 @@ class ServiceApp extends ServiceBase {
         !platformEnv.isDesktop &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        await this.clearRemainingBrowserData(log, failedStages.size > 0);
+        await this.clearRemainingBrowserData(log);
       }
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
@@ -465,10 +472,7 @@ class ServiceApp extends ServiceBase {
 
   private deleteClearedBrowserDatabases?: () => void;
 
-  private async clearRemainingBrowserData(
-    log: IResetStageLogger,
-    skipWalletDatabases = false,
-  ) {
+  private async clearRemainingBrowserData(log: IResetStageLogger) {
     const indexedDB = globalThis.indexedDB;
     const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
     const cacheCleanup = this.clearBrowserCacheStorage(log);
@@ -495,7 +499,7 @@ class ServiceApp extends ServiceBase {
         if (
           !name ||
           name === APP_RESET_CONTROL_NAME ||
-          (skipWalletDatabases && WALLET_DATABASES.has(name))
+          WALLET_DATABASES.has(name)
         ) {
           return;
         }
@@ -549,13 +553,7 @@ class ServiceApp extends ServiceBase {
         };
         for (const { name } of databases) {
           if (Date.now() >= dispatchDeadline) break;
-          if (
-            !name ||
-            name === APP_RESET_CONTROL_NAME ||
-            (skipWalletDatabases && WALLET_DATABASES.has(name))
-          ) {
-            continue;
-          }
+          if (!name || name === APP_RESET_CONTROL_NAME) continue;
           pending.add(name);
           log(`deleteIndexedDB:${name}`, 'start');
           try {
@@ -651,6 +649,24 @@ class ServiceApp extends ServiceBase {
   private readonly runningResetStages = new Map<string, Promise<unknown>>();
 
   private readonly completedResetCleanups = new Set<string>();
+
+  private async runWalletDatabaseCleanup(
+    log: IResetStageLogger,
+    stage: string,
+    task: (canContinue: () => boolean) => unknown,
+  ) {
+    if (this.completedResetCleanups.has(stage)) return;
+    await this.runOptionalResetCleanup(
+      log,
+      stage,
+      async (canContinue) => {
+        await task(canContinue);
+        if (canContinue()) this.completedResetCleanups.add(stage);
+      },
+      true,
+      RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
+    );
+  }
 
   private async runOptionalResetCleanup(
     log: IResetStageLogger,
