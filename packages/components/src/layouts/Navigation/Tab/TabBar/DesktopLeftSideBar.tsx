@@ -180,14 +180,6 @@ function BasicTabItemView({
   const title = getTabTitle(route, options);
   const shortcutKey = getTabShortcut(route.name);
   const tooltip = useSidebarTooltipOpen(iconsOnly);
-  useEffect(() => {
-    // @ts-expect-error
-    const activeIcon = options?.tabBarIcon?.(true) as IKeyOfIcons;
-    // @ts-expect-error
-    const inActiveIcon = options?.tabBarIcon?.(false) as IKeyOfIcons;
-    // Avoid icon jitter during lazy loading by prefetching icons.
-    void Icon.prefetch(activeIcon, inActiveIcon);
-  }, [options]);
 
   const [isContainerHovered, setIsContainerHovered] = useState(false);
   // The whole item, not the lazily loaded tooltip trigger, owns the hover: one
