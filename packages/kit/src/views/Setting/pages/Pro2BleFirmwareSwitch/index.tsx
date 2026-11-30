@@ -5,16 +5,15 @@ import {
   Button,
   Dialog,
   Divider,
-  ESwitchSize,
   Icon,
   Input,
   Page,
   SegmentControl,
   SizableText,
-  Switch,
   XStack,
   YStack,
   useSafeAreaInsets,
+  useTabBarHeight,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { inspectPro2BleFirmwareBase64 } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pro2BundledBleFirmware';
@@ -44,43 +43,11 @@ type IFirmwareInstallTarget = {
 
 const MANUAL_FIRMWARE_KEY = 'manual';
 
+// Matches the hd-core Pro 2 option lists; deviceSettings rejects any other
+// delay. 0x10000000 is the SDK's "never" timeout.
+const NEVER_TIMEOUT_MS = 0x10_00_00_00;
+
 const BRIGHTNESS_OPTIONS = [10, 25, 50, 75, 100] as const;
-
-const DEVICE_TOGGLE_SETTINGS: readonly {
-  key:
-    | 'hapticFeedback'
-    | 'animationEnabled'
-    | 'tapToWake'
-    | 'deviceNameDisplayEnabled'
-    | 'randomKeypad'
-    | 'usbLockEnabled'
-    | 'fidoEnabled'
-    | 'airgapMode';
-  title: string;
-  subtitle?: string;
-}[] = [
-  { key: 'hapticFeedback', title: 'Haptic feedback' },
-  { key: 'animationEnabled', title: 'Animations' },
-  { key: 'tapToWake', title: 'Tap to wake' },
-  { key: 'deviceNameDisplayEnabled', title: 'Show device name' },
-  { key: 'randomKeypad', title: 'Random PIN keypad' },
-  { key: 'usbLockEnabled', title: 'USB lock' },
-  { key: 'fidoEnabled', title: 'FIDO' },
-  {
-    key: 'airgapMode',
-    title: 'Air-gap mode',
-    subtitle: 'Confirm on the device.',
-  },
-];
-
-const DEVICE_ACTIONS: readonly {
-  action: IFindMyDevDeviceAction;
-  title: string;
-}[] = [
-  { action: 'ping', title: 'Ping' },
-  { action: 'lock', title: 'Lock screen' },
-  { action: 'reboot', title: 'Reboot' },
-];
 
 const DEVICE_DURATION_SETTINGS: readonly {
   key: 'autoLockDelayMs' | 'autoShutdownDelayMs';
@@ -96,16 +63,19 @@ const DEVICE_DURATION_SETTINGS: readonly {
       { label: '2m', valueMs: 120_000 },
       { label: '5m', valueMs: 300_000 },
       { label: '10m', valueMs: 600_000 },
+      { label: '30m', valueMs: 1_800_000 },
+      { label: 'Never', valueMs: NEVER_TIMEOUT_MS },
     ],
   },
   {
     key: 'autoShutdownDelayMs',
     title: 'Auto shutdown',
     options: [
+      { label: '1m', valueMs: 60_000 },
+      { label: '2m', valueMs: 120_000 },
       { label: '5m', valueMs: 300_000 },
       { label: '10m', valueMs: 600_000 },
-      { label: '30m', valueMs: 1_800_000 },
-      { label: '1h', valueMs: 3_600_000 },
+      { label: 'Never', valueMs: NEVER_TIMEOUT_MS },
     ],
   },
 ];
@@ -246,6 +216,8 @@ export default function PagePro2BleFirmwareSwitch() {
   const [firmwareVariant, setFirmwareVariant] =
     useState<IPro2BleFirmwareVariant>('debug');
   const { top } = useSafeAreaInsets();
+  // The native tab bar overlays the scroll view, so pad past it.
+  const tabBarHeight = useTabBarHeight();
 
   const scanDevices = useCallback(async () => {
     setBusyKey('scan');
@@ -397,21 +369,19 @@ export default function PagePro2BleFirmwareSwitch() {
       if (busyKey || !selectedConnectId) {
         return;
       }
-      if (action === 'reboot') {
-        const confirmed = await new Promise<boolean>((resolve) => {
-          Dialog.show({
-            icon: 'RotateClockwiseOutline',
-            title: 'Reboot the device?',
-            description: 'The Bluetooth connection drops until it restarts.',
-            onConfirmText: 'Reboot',
-            onConfirm: () => resolve(true),
-            onCancel: () => resolve(false),
-            onClose: () => resolve(false),
-          });
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Dialog.show({
+          icon: 'RotateClockwiseOutline',
+          title: 'Reboot the device?',
+          description: 'The Bluetooth connection drops until it restarts.',
+          onConfirmText: 'Reboot',
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false),
+          onClose: () => resolve(false),
         });
-        if (!confirmed) {
-          return;
-        }
+      });
+      if (!confirmed) {
+        return;
       }
       setBusyKey(`action-${action}`);
       setStatus(`${title}...`);
@@ -481,7 +451,7 @@ export default function PagePro2BleFirmwareSwitch() {
 
   return (
     <Page scrollEnabled>
-      <YStack px="$5" pt={top + 16} pb="$10" gap="$6">
+      <YStack px="$5" pt={top + 16} pb={tabBarHeight + 40} gap="$6">
         <YStack gap="$3">
           <YStack gap="$1">
             <SizableText size="$heading3xl">Find My test</SizableText>
@@ -664,21 +634,19 @@ export default function PagePro2BleFirmwareSwitch() {
 
         <Section title="Device actions">
           <XStack px="$4" py="$3" gap="$2" flexWrap="wrap">
-            {DEVICE_ACTIONS.map((item) => (
-              <Button
-                key={item.action}
-                size="medium"
-                variant="secondary"
-                loading={busyKey === `action-${item.action}`}
-                disabled={settingsDisabled}
-                onPress={() => {
-                  void runDeviceAction(item.action, item.title);
-                }}
-                testID={`find-my-action-${item.action}`}
-              >
-                {item.title}
-              </Button>
-            ))}
+            <Button
+              size="medium"
+              variant="secondary"
+              icon="RotateClockwiseOutline"
+              loading={busyKey === 'action-reboot'}
+              disabled={settingsDisabled}
+              onPress={() => {
+                void runDeviceAction('reboot', 'Reboot');
+              }}
+              testID="find-my-action-reboot"
+            >
+              Reboot
+            </Button>
           </XStack>
         </Section>
 
@@ -846,22 +814,6 @@ export default function PagePro2BleFirmwareSwitch() {
                 }}
                 testIDPrefix={`find-my-${item.key}`}
               />
-            </YStack>
-          ))}
-          {DEVICE_TOGGLE_SETTINGS.map((item) => (
-            <YStack key={item.key}>
-              <Divider />
-              <Row title={item.title} subtitle={item.subtitle}>
-                <Switch
-                  size={ESwitchSize.small}
-                  value={Boolean(deviceSettings?.[item.key])}
-                  disabled={settingsDisabled}
-                  onChange={(enabled) => {
-                    void applyDeviceSetting({ [item.key]: enabled });
-                  }}
-                  testID={`find-my-setting-${item.key}`}
-                />
-              </Row>
             </YStack>
           ))}
         </Section>
