@@ -201,6 +201,7 @@ import {
 import {
   getForeignAccountDeletion,
   getOfflinePublicAccountSnapshotFill,
+  advanceLocalAccountEditTime,
   hasPublicAccountSnapshotWriteGuard,
   isLocalAccountRecreation,
   isPreparedAccountDeletion,
@@ -1098,6 +1099,7 @@ type ILocalMutationCloudOptions = {
   offline?: boolean;
   omitSync?: boolean;
   requestedAt?: number;
+  observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
 };
 
 const WALLET_METADATA_CLOUD_WRITE_DECLINED = new Error(
@@ -11022,6 +11024,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     return this.runLocalAccountMutationWithCloudBudget(
       'create_account',
       (options) => this.addAccountsToWalletWithCloudKeyLock(params, options),
+      isPublicAccountCreationContext(params.publicAccountCreationContext)
+        ? () =>
+            Promise.all(
+              params.accounts.map((account) =>
+                this.readAccountSyncVersion(account),
+              ),
+            )
+        : undefined,
     );
   }
 
@@ -11213,6 +11223,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               creationContext: publicAccountCreationContext,
               onDeferred: (key) => deferredRestoreKeys.add(key),
               requestedAt: options.requestedAt,
+              observedVersions: options.observedVersions,
             });
           if (restored) {
             account.name = restored.name;
@@ -12309,17 +12320,48 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
   }
 
+  private async readAccountSyncVersion(record: IDBAccount | IDBIndexedAccount) {
+    const { account, indexedAccount } =
+      this.backgroundApi.servicePrimeCloudSync.syncManagers;
+    const keyInfo =
+      'idHash' in record
+        ? await indexedAccount.buildSyncKeyInfo({
+            target: await indexedAccount.buildSyncTargetByDBQuery({
+              dbRecord: record,
+            }),
+          })
+        : await account.buildSyncKeyInfo({
+            target: await account.buildSyncTargetByDBQuery({
+              dbRecord: record,
+            }),
+          });
+    if (!keyInfo) return undefined;
+    return (
+      (await this.getRecordById({
+        name: ELocalDBStoreNames.CloudSyncItem,
+        id: keyInfo.key,
+      })) ?? undefined
+    );
+  }
+
   private async runLocalAccountMutationWithCloudBudget<T>(
     operation: 'create_account' | 'rename_account' | 'edit_wallet',
     write: (options: ILocalMutationCloudOptions) => Promise<T>,
+    observeVersions?: () => Promise<(IDBCloudSyncItem | undefined)[]>,
   ): Promise<T> {
     const requestedAt = this.getLocalCloudMutationTime();
+    const observation = observeVersions?.().catch(() => []);
     return runLocalMutationWithCloudBudget({
       runWithLock: (task) =>
         this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
           task,
         ),
-      withCloud: (claimWrite) => write({ claimWrite, requestedAt }),
+      withCloud: async (claimWrite) => {
+        const observedVersions = new Map<string, IDBCloudSyncItem>();
+        for (const item of (await observation) ?? [])
+          if (item) observedVersions.set(item.id, item);
+        return write({ claimWrite, requestedAt, observedVersions });
+      },
       withoutCloud: async (reason) => {
         defaultLogger.cloudSync.account.localMutationFallback({
           operation,
@@ -13305,6 +13347,13 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           true,
           options,
         ),
+      async () => {
+        const record = params.indexedAccountId
+          ? await this.getIndexedAccountSafe({ id: params.indexedAccountId })
+          : params.accountId &&
+            (await this.getAccountSafe({ accountId: params.accountId }));
+        return record ? [await this.readAccountSyncVersion(record)] : [];
+      },
     );
   }
 
@@ -13448,6 +13497,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             }
           }
         }
+        if (syncItem)
+          advanceLocalAccountEditTime(
+            syncItem,
+            options.observedVersions?.get(syncItem.id),
+          );
         return syncItem;
       },
     );

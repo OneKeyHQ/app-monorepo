@@ -40,6 +40,7 @@ import {
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
 import {
+  advanceLocalAccountEditTime,
   rememberLocalAccountRecreation,
   rememberPreparedAccountDeletion,
   rememberPublicAccountSnapshotWrite,
@@ -300,12 +301,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     creationContext,
     onDeferred,
     requestedAt,
+    observedVersions,
   }: {
     target: ICloudSyncTargetAccount;
     syncCredential: ICloudSyncCredential | undefined;
     creationContext: IPublicAccountCreationContext | undefined;
     onDeferred?: (syncItemId: string) => void;
     requestedAt?: number;
+    observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
   }): Promise<{ item: IDBCloudSyncItem; name: string } | undefined> {
     if (!isPublicAccountCreationContext(creationContext)) return undefined;
     const snapshot = await this.snapshotForTarget(target);
@@ -462,6 +465,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       allowHistoricalTime: requestedAt !== undefined,
       existingDataTime,
     });
+    advanceLocalAccountEditTime(item, observedVersions?.get(key), existing);
     if (!item?.data || !item.dataTime || item.dataTime <= existingDataTime) {
       return buildLocalCreation('timestamp_unavailable');
     }

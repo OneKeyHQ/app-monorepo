@@ -1,7 +1,10 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { IKeylessCloudSyncCredential } from '@onekeyhq/shared/types/keylessCloudSync';
 import type { ICloudSyncServerItem } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
+
+import { CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS } from './cloudSyncCheckUtils';
 
 import type { IDBCloudSyncItem } from '../../dbs/local/types';
 
@@ -158,6 +161,39 @@ function sameVersion(
     previous.rawData === version.rawData &&
     previous.rawKey === version.rawKey
   );
+}
+
+// Only a confirmed same-key version observed before preparation can advance
+// the action time. Guard the exact version so an intervening download wins.
+export function advanceLocalAccountEditTime(
+  item: IDBCloudSyncItem | undefined,
+  observed: IDBCloudSyncItem | undefined,
+  current = observed,
+) {
+  const time = observed?.dataTime ?? 0;
+  if (
+    !item?.data ||
+    !item.dataTime ||
+    !item.pwdHash ||
+    !observed?.data ||
+    !observed.serverUploaded ||
+    observed.id !== item.id ||
+    observed.dataType !== item.dataType ||
+    observed.pwdHash !== item.pwdHash ||
+    observed.pendingPublicAccountDeletionAt ||
+    time < item.dataTime ||
+    time <= 0 ||
+    !Number.isSafeInteger(time + 1) ||
+    !current ||
+    !sameVersion(versionOf(observed), current) ||
+    systemTimeUtils.isCloudSyncDataTimeFuturePoisoned({
+      dataTime: time,
+      tolerance: CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS,
+    })
+  )
+    return;
+  item.dataTime = time + 1;
+  rememberPublicAccountSnapshotWrite(item, observed);
 }
 
 export function matchesPublicAccountSnapshotWrite(

@@ -769,6 +769,48 @@ describe('public account snapshot Cloud scene integration', () => {
     expect(h.pool.get(old.id)).toBe(old);
   });
 
+  test.each([false, true])(
+    'only advances an explicit re-add past its initial tombstone version (changed: %s)',
+    async (changed) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const observed = await encryptedItem(h.manager, snapshot);
+      observed.isDeleted = true;
+      const requestedAt = 1_750_000_000_000;
+      h.pool.set(observed.id, {
+        ...observed,
+        dataTime: requestedAt + (changed ? 1 : 0),
+      });
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const restored = await withPublicAccountCreationContext(
+        (creationContext) =>
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: credential,
+            creationContext,
+            requestedAt,
+            observedVersions: new Map([[observed.id, observed]]),
+          }),
+      );
+      if (changed) {
+        expect(restored).toBeUndefined();
+      } else {
+        expect(restored?.item).toMatchObject({
+          dataTime: requestedAt + 1,
+          isDeleted: false,
+        });
+        expect(restored?.item.data).toBeTruthy();
+      }
+    },
+  );
+
   test('explicit re-add recovers the legacy indexed display name when the account tombstone retained a default name', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();
