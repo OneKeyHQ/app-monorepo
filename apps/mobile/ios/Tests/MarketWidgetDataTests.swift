@@ -434,6 +434,9 @@ struct MarketWidgetDataTests {
     let eth = MarketWidgetAsset.defaults[1]
     try store.setChartMode(.simple)
     MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/bitcoin.png" {
+        return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=")!
+      }
       let id = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "assetId" }?.value ?? ""
       return json("{\"code\":0,\"data\":{\"asset\":{\"assetId\":\"\(id)\",\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"logoUrl\":\"https://coin-images.coingecko.com/bitcoin.png\"},\"market\":{\"price\":\"10\"}}}")
     }
@@ -441,11 +444,11 @@ struct MarketWidgetDataTests {
       "A clean install starts without a fabricated price")
     let loaded = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
     expect(loaded.rows.first?.quote?.price == "10", "The first real snapshot fetches its price without opening the App")
-    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 1
-      && MarketWidgetTestURLProtocol.recordedPaths[0].hasSuffix("/detail"),
-      "The first snapshot never waits for rankings, charts or icons, even in Simple mode")
+    expect(MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v1/market/asset/detail", "/bitcoin.png"]
+      && store.icon(for: btc) != nil,
+      "The first snapshot loads its quote and icon without requesting rankings or charts")
     _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
-    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 1, "A populated snapshot does not refetch prices")
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "A populated snapshot reuses both the quote and icon")
 
     let offlineStore = MarketWidgetStore(directory: directory.appendingPathComponent("offline"))
     MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
@@ -519,6 +522,75 @@ struct MarketWidgetDataTests {
     expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "Foreground refresh cannot request prices after privacy masking")
   }
 
+  private static func testSelectedTokenSnapshotIcons() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let pump = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "sol--101",
+      contractAddress: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", isNative: false, symbol: "PUMP", name: "Pump")
+    let ethereumUSDC = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", isNative: false,
+      symbol: "USDC", name: "USD Coin", logoURL: "https://uni.onekey-asset.com/ethereum-usdc.png")
+    let solanaUSDC = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "sol--101",
+      contractAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", isNative: false,
+      symbol: "USDC", name: "USD Coin")
+    let configuration = MarketWidgetConfiguration(schemaVersion: 1, assets: [pump, ethereumUSDC, solanaUSDC],
+      greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: try JSONEncoder().encode(configuration), as: UTF8.self))
+    let sessionConfiguration = URLSessionConfiguration.ephemeral
+    sessionConfiguration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: sessionConfiguration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session)
+    let icons = [
+      "/pump.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgONwCAAIOAUhrTNHRAAAAAElFTkSuQmCC",
+      "/ethereum-usdc.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQC7sDAAHmAVGimmEtAAAAAElFTkSuQmCC",
+      "/solana-usdc.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIt+gFAAIGAR1S1yAhAAAAAElFTkSuQmCC",
+    ]
+
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: pump))
+    MarketWidgetTestURLProtocol.configure { request in
+      if let path = request.url?.path, let png = icons[path] { return Data(base64Encoded: png)! }
+      return json(#"{"code":0,"data":{"token":{"networkId":"sol--101","address":"pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn","symbol":"PUMP","price":"0.003","logoUrl":"https://uni.onekey-asset.com/pump.png"}}}"#)
+    }
+    let first = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(first.rows.first?.quote?.asset.id == pump.id && store.icon(for: pump) != nil
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v2/market/token/detail", "/pump.png"],
+      "A cold PUMP snapshot loads its exact token logo from detail")
+
+    var untrustedLogo = ethereumUSDC
+    untrustedLogo.logoURL = "https://example.invalid/usdc.png"
+    for asset in [untrustedLogo, solanaUSDC] {
+      try store.saveQuote(MarketWidgetQuote(asset: asset, price: "1", change24h: nil, fetchedAt: Date()))
+    }
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: ethereumUSDC))
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    let offline = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(offline.rows.first?.quote?.asset.id == ethereumUSDC.id && store.icon(for: ethereumUSDC) == nil,
+      "An unavailable logo does not hide an already loaded quote")
+
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/utility/v2/market/token/detail" {
+        return json(#"{"code":0,"data":{"token":{"networkId":"sol--101","address":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","symbol":"USDC","price":"10","logoUrl":"https://uni.onekey-asset.com/solana-usdc.png"}}}"#)
+      }
+      guard let path = request.url?.path, let png = icons[path] else { throw URLError(.unsupportedURL) }
+      if path == "/ethereum-usdc.png" {
+        _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: solanaUSDC))
+      }
+      return Data(base64Encoded: png)!
+    }
+    let changed = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(changed.rows.first?.asset.id == solanaUSDC.id && store.icon(for: ethereumUSDC) != nil
+      && store.icon(for: solanaUSDC) == nil,
+      "A recovered icon is keyed to its original chain even if the selected USDC changes")
+    let selected = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(selected.rows.first?.quote?.asset.id == solanaUSDC.id && selected.rows.first?.quote?.price == "1"
+      && store.icon(for: solanaUSDC) != nil
+      && store.icon(for: solanaUSDC) != store.icon(for: ethereumUSDC)
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/ethereum-usdc.png", "/utility/v2/market/token/detail", "/solana-usdc.png"],
+      "Same-symbol tokens get separate logos, keeping cached prices during an icon-only detail lookup")
+  }
+
   private static func testHomeQuoteExpiry() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -570,6 +642,7 @@ struct MarketWidgetDataTests {
 
   static func main() async throws {
     try await testFirstSnapshotAndForegroundPrices()
+    try await testSelectedTokenSnapshotIcons()
     try testHomeQuoteExpiry()
     for isWatchlist in [false, true] {
       let preview = MarketWidgetEntry.preview(isWatchlist: isWatchlist)

@@ -137,13 +137,21 @@ struct MarketWidgetEntry: TimelineEntry {
                              store: MarketWidgetStore = MarketWidgetStore(),
                              service: MarketWidgetService = .shared) async -> MarketWidgetEntry {
     let initial = snapshot(isWatchlist: isWatchlist, instanceID: instanceID, store: store)
-    guard initial.rows.contains(where: { $0.quote == nil }) else { return initial }
-    // The first real snapshot needs prices, but must not wait for ranking, chart or icon requests.
+    let rows = initial.rows.filter { $0.quote == nil || store.icon(for: $0.asset) == nil }
+    guard !rows.isEmpty else { return initial }
+    let locale = initial.configuration?.locale ?? "en-US"
     let fetched = await withTaskGroup(of: MarketWidgetQuote?.self) { group in
-      for row in initial.rows where row.quote == nil {
+      for row in rows {
         group.addTask {
-          do { return try await service.price(for: row.asset, locale: initial.configuration?.locale ?? "en-US") }
-          catch { MarketWidgetDiagnostics.event("snapshot.quote_failed", error: error); return nil }
+          var quote = row.quote
+          if quote == nil {
+            do { quote = try await service.price(for: row.asset, locale: locale) }
+            catch { MarketWidgetDiagnostics.event("snapshot.quote_failed", error: error) }
+          }
+          // Keep the first snapshot responsive when the image host is slow.
+          await service.cacheIcon(for: row.asset, quoteAsset: quote?.asset,
+            detailLocale: row.quote == nil ? nil : locale, timeout: 2)
+          return row.quote == nil ? quote : nil
         }
       }
       var quotes: [String: MarketWidgetQuote] = [:]

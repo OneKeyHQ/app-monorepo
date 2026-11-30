@@ -193,12 +193,30 @@ final class MarketWidgetModule: NSObject {
     do {
       let session = try session(for: token)
       let saved = try MarketWidgetStore().saveSettings(json: json, draftAssets: session.draft, instance: session.instance)
-      WidgetCenter.shared.reloadTimelines(ofKind: saved.kind.timelineKind)
+      reloadWidgetAfterSavingSettings(kind: saved.kind, instanceID: session.instance?.id)
       MarketWidgetDiagnostics.event("editor.settings_saved", ["kind": saved.kind.rawValue, "reloadRequested": true])
       resolve(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self))
     } catch {
       MarketWidgetDiagnostics.event("editor.save_failed", error: error)
       reject("MARKET_WIDGET_SETTINGS_FAILED", "Unable to save settings.", error)
+    }
+  }
+
+  private func reloadWidgetAfterSavingSettings(kind: MarketWidgetKind, instanceID: UUID? = nil) {
+    WidgetCenter.shared.reloadTimelines(ofKind: kind.timelineKind)
+    let store = MarketWidgetStore()
+    let selection = store.selection(kind: kind, instanceID: instanceID)
+    guard let locale = selection.configuration?.locale, !selection.assets.isEmpty else { return }
+    Task {
+      let cachedIcon = await withTaskGroup(of: Bool.self) { group in
+        for asset in selection.assets {
+          group.addTask { await MarketWidgetService.shared.cacheIcon(for: asset, detailLocale: locale) }
+        }
+        return await group.reduce(false) { $0 || $1 }
+      }
+      if cachedIcon, store.selection(kind: kind, instanceID: instanceID).assets.map(\.id) == selection.assets.map(\.id) {
+        WidgetCenter.shared.reloadTimelines(ofKind: kind.timelineKind)
+      }
     }
   }
 
@@ -395,7 +413,7 @@ final class MarketWidgetModule: NSObject {
       let settings = try MarketWidgetStore().saveSettings(json: json)
       MarketWidgetDiagnostics.event("settings.persisted", ["kind": settings.kind.rawValue, "source": settings.source.rawValue,
         "slotCount": settings.assets?.count ?? (settings.asset == nil ? 0 : 1)])
-      WidgetCenter.shared.reloadTimelines(ofKind: settings.kind.timelineKind)
+      reloadWidgetAfterSavingSettings(kind: settings.kind)
       MarketWidgetDiagnostics.event("timeline.reload_requested", ["kind": settings.kind.rawValue])
       resolve(String(decoding: try JSONEncoder().encode(settings), as: UTF8.self))
     } catch {
