@@ -117,6 +117,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import { resetIntercomVisitorStorage } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -1636,12 +1637,12 @@ describe('ServiceApp privacy database reset ordering', () => {
     }
   });
 
-  it('continues reset when the UI snapshot database cannot be cleared', async () => {
+  it('continues reset when an unrecognized database cannot be cleared', async () => {
     jest
       .spyOn(globalThis.indexedDB, 'databases')
-      .mockResolvedValue([{ name: 'onekey-ui-snapshot' }]);
+      .mockResolvedValue([{ name: 'unknown-sdk-db' }]);
     jest.spyOn(globalThis.indexedDB, 'open').mockImplementation(() => {
-      throw new OneKeyLocalError('snapshot storage busy');
+      throw new OneKeyLocalError('SDK storage busy');
     });
     const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
       clearRemainingBrowserData: (logger: () => void) => Promise<void>;
@@ -1651,9 +1652,9 @@ describe('ServiceApp privacy database reset ordering', () => {
       service.clearRemainingBrowserData(log),
     ).resolves.toBeUndefined();
     expect(log).toHaveBeenCalledWith(
-      'optionalIndexedDB:onekey-ui-snapshot',
+      'optionalIndexedDB:unknown-sdk-db',
       'failed',
-      expect.objectContaining({ detail: 'snapshot storage busy' }),
+      expect.objectContaining({ detail: 'SDK storage busy' }),
     );
   });
 
@@ -1771,7 +1772,38 @@ describe('ServiceApp privacy database reset ordering', () => {
     }
   });
 
-  it('does not clear an optional database that opens after its reset deadline', async () => {
+  it('does not block on listing optional databases or clear a late result', async () => {
+    jest.useFakeTimers();
+    let resolveNames: (databases: IDBDatabaseInfo[]) => void = () => {};
+    jest.spyOn(globalThis.indexedDB, 'databases').mockImplementationOnce(
+      () =>
+        new Promise<IDBDatabaseInfo[]>((resolve) => {
+          resolveNames = resolve;
+        }),
+    );
+    const open = jest.spyOn(globalThis.indexedDB, 'open');
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+    };
+    try {
+      const log = jest.fn();
+      const cleanup = service.clearRemainingBrowserData(log);
+      await jest.advanceTimersByTimeAsync(5000);
+      await expect(cleanup).resolves.toBeUndefined();
+      expect(log).toHaveBeenCalledWith(
+        'listIndexedDBs',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 5000 }),
+      );
+      resolveNames([{ name: 'late-sdk-db' }]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not clear an unknown database that opens after its reset deadline', async () => {
     jest.useFakeTimers();
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
     const db = { close: jest.fn(), transaction: jest.fn() };
@@ -1783,7 +1815,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     const open = jest.fn().mockReturnValue(request);
     Object.assign(globalThis, {
       indexedDB: {
-        databases: jest.fn().mockResolvedValue([{ name: 'sentry-offline' }]),
+        databases: jest.fn().mockResolvedValue([{ name: 'held-sdk-db' }]),
         open,
       },
     });
@@ -1794,15 +1826,20 @@ describe('ServiceApp privacy database reset ordering', () => {
         clearRemainingBrowserData: (logger: typeof log) => Promise<void>;
       };
       const cleanup = service.clearRemainingBrowserData(log);
-      await jest.advanceTimersByTimeAsync(1000);
+      await jest.advanceTimersByTimeAsync(5000);
       await expect(cleanup).resolves.toBeUndefined();
-      expect(open).toHaveBeenCalledWith('sentry-offline');
+      expect(open).toHaveBeenCalledWith('held-sdk-db');
+      expect(log).toHaveBeenCalledWith(
+        'optionalIndexedDB:held-sdk-db',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 5000 }),
+      );
       request.onsuccess();
       await jest.advanceTimersByTimeAsync(0);
       expect(db.close).toHaveBeenCalledTimes(1);
       expect(db.transaction).not.toHaveBeenCalled();
       expect(log).not.toHaveBeenCalledWith('otherIndexedDBs', 'cleared', {
-        detail: 'sentry-offline',
+        detail: 'held-sdk-db',
       });
     } finally {
       jest.useRealTimers();
@@ -1811,6 +1848,49 @@ describe('ServiceApp privacy database reset ordering', () => {
       } else {
         Reflect.deleteProperty(globalThis, 'indexedDB');
       }
+    }
+  });
+
+  it('shares a five-second budget between listing and clearing databases', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(globalThis.indexedDB, 'databases').mockImplementationOnce(
+      () =>
+        new Promise<IDBDatabaseInfo[]>((resolve) => {
+          setTimeout(() => {
+            resolve([{ name: 'stalled-sdk-db' }, { name: 'working-sdk-db' }]);
+          }, 4000);
+        }),
+    );
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockImplementation((_factory, name) =>
+        name === 'stalled-sdk-db'
+          ? new Promise<void>(() => {})
+          : Promise.resolve(),
+      );
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (logger: () => void) => Promise<void>;
+    };
+    try {
+      const log = jest.fn();
+      const cleanup = service.clearRemainingBrowserData(log);
+      await jest.advanceTimersByTimeAsync(4000);
+      expect(clear.mock.calls.map(([, name]) => name)).toEqual([
+        'stalled-sdk-db',
+        'working-sdk-db',
+      ]);
+      expect(log).toHaveBeenCalledWith('otherIndexedDBs', 'cleared', {
+        detail: 'working-sdk-db',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(cleanup).resolves.toBeUndefined();
+      expect(log).toHaveBeenCalledWith(
+        'optionalIndexedDB:stalled-sdk-db',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 1000 }),
+      );
+    } finally {
+      jest.useRealTimers();
     }
   });
 
@@ -1842,6 +1922,37 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(service.resetApp()).rejects.toThrow('storage busy');
     expect(beginResetAttempt).toHaveBeenCalledTimes(1);
     expect(markResetFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('still fails reset when the old unbucketed wallet database cannot be erased', async () => {
+    jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    const originalClear = IndexedDBPromised.clearDatabaseForReset;
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockImplementation((factory, name, ...args) => {
+        if (name === 'OneKeyV5') {
+          return Promise.reject(new OneKeyLocalError('Wallet database busy'));
+        }
+        return originalClear.call(IndexedDBPromised, factory, name, ...args);
+      });
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+      },
+    });
+
+    await expect(
+      (service as unknown as { resetData: () => Promise<void> }).resetData(),
+    ).rejects.toThrow('legacyV5WalletDatabase:OneKeyV5');
+    expect(clear).toHaveBeenCalledWith(
+      globalThis.indexedDB,
+      'OneKeyV5',
+      expect.any(Function),
+    );
   });
 
   it('reports required reset failures without including an optional snapshot failure', async () => {
