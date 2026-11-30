@@ -689,50 +689,84 @@ describe('public account snapshot Cloud scene integration', () => {
     },
   );
 
-  test('explicit re-add does not use old sync payloads that cannot be validated', async () => {
-    const h = harness();
-    const snapshot = publicAccountTestSnapshot();
-    const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
-    const target: ICloudSyncTargetAccount = {
-      targetId: account.id,
-      dataType: EPrimeCloudSyncDataType.Account,
-      account,
-    };
-    const future = await encryptedItem(h.manager, { ...snapshot, version: 2 });
-    future.isDeleted = true;
-    h.pool.set(future.id, future);
-    await withPublicAccountCreationContext(async (creationContext) => {
-      await expect(
-        h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
-          syncCredential: credential,
-          creationContext,
-        }),
-      ).resolves.toBeUndefined();
-      const known = await encryptedItem(h.manager, snapshot);
-      known.isDeleted = true;
-      h.pool.set(known.id, known);
-      await expect(
+  test.each([true, false])(
+    'explicit re-add rebuilds an unsupported snapshot only when newer: %s',
+    async (isNewer) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const account = {
+        ...publicAccountSnapshotToAccount(snapshot, h.wallet.id),
+        name: 'Fresh local name',
+      };
+      const old = await encryptedItem(h.manager, { ...snapshot, version: 3 });
+      old.isDeleted = true;
+      h.pool.set(old.id, old);
+      const requestedAt = (old.dataTime ?? 0) + (isNewer ? 100 : 0);
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const onDeferred = jest.fn();
+      const result = await withPublicAccountCreationContext((creationContext) =>
         h.manager.buildSyncItemForExplicitAccountCreation({
           target: {
-            ...target,
-            account: {
-              ...account,
-              address: '0x2222222222222222222222222222222222222222',
-            },
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
           },
           syncCredential: credential,
           creationContext,
+          requestedAt,
+          onDeferred,
         }),
-      ).resolves.toBeUndefined();
-      await expect(
-        h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
-          syncCredential: credential,
-          creationContext,
-        }),
-      ).resolves.toBeUndefined();
-    });
+      );
+      if (isNewer) {
+        expect(result?.item).toMatchObject({
+          id: old.id,
+          dataTime: requestedAt,
+          isDeleted: false,
+        });
+        expect(result?.item.rawData).toContain(account.name);
+        expect(result?.item.data).toBeFalsy();
+        expect(onDeferred).not.toHaveBeenCalled();
+      } else {
+        expect(result).toBeUndefined();
+        expect(onDeferred).toHaveBeenCalledWith(old.id);
+      }
+      expect(h.pool.get(old.id)).toBe(old);
+    },
+  );
+
+  test('explicit re-add keeps a same-ID deletion with a conflicting public identity', async () => {
+    const h = harness();
+    const snapshot = publicAccountTestSnapshot();
+    const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+    const old = await encryptedItem(h.manager, snapshot);
+    old.isDeleted = true;
+    h.pool.set(old.id, old);
+    const requestedAt = (old.dataTime ?? 0) + 100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
+    const onDeferred = jest.fn();
+    const result = await withPublicAccountCreationContext((creationContext) =>
+      h.manager.buildSyncItemForExplicitAccountCreation({
+        target: {
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account: {
+            ...account,
+            address: '0x2222222222222222222222222222222222222222',
+          },
+        },
+        syncCredential: credential,
+        creationContext,
+        requestedAt,
+        onDeferred,
+      }),
+    );
+    expect(result).toBeUndefined();
+    expect(onDeferred).toHaveBeenCalledWith(old.id);
+    expect(h.pool.get(old.id)).toBe(old);
   });
 
   test('explicit re-add recovers the legacy indexed display name when the account tombstone retained a default name', async () => {

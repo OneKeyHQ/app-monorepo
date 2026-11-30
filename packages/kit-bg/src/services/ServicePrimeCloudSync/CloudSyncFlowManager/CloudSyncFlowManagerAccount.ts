@@ -322,6 +322,18 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       existing.dataTime ?? 0,
       existing.pendingPublicAccountDeletionAt ?? 0,
     );
+    const reportDeferred = (
+      reason: ICloudAccountRestoreDeferredReason,
+      queuedLocalCreation = false,
+    ) => {
+      defaultLogger.cloudSync.account.restoreDeferred({
+        reason,
+        hasDeletionMarker: existing.isDeleted,
+        hasPendingDeletion: Boolean(existing.pendingPublicAccountDeletionAt),
+        queuedLocalCreation,
+      });
+      if (!queuedLocalCreation) onDeferred?.(key);
+    };
     const buildLocalCreation = async (
       reason: ICloudAccountRestoreDeferredReason,
     ) => {
@@ -337,16 +349,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       const canQueue = Boolean(
         item?.rawData && item.dataTime && item.dataTime > existingDataTime,
       );
-      defaultLogger.cloudSync.account.restoreDeferred({
-        reason,
-        hasDeletionMarker: existing.isDeleted,
-        hasPendingDeletion: Boolean(existing.pendingPublicAccountDeletionAt),
-        queuedLocalCreation: canQueue,
-      });
-      if (!item || !canQueue) {
-        onDeferred?.(key);
-        return undefined;
-      }
+      reportDeferred(reason, canQueue);
+      if (!item || !canQueue) return undefined;
       return { item: rememberLocalAccountRecreation(item, existing), name };
     };
     if (!syncCredential) {
@@ -365,11 +369,24 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         return undefined;
       });
     if (!decrypted) return buildLocalCreation('decrypt_failed');
+    const raw = decrypted.rawDataJson;
+    if (
+      typeof raw?.rawKey === 'string' &&
+      this.rawKeyToHashKey(raw.rawKey) !== key
+    ) {
+      reportDeferred('snapshot_identity_mismatch');
+      return undefined;
+    }
     let parsed: ReturnType<typeof normalizePublicAccountSnapshotRecord>;
     try {
-      parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
-    } catch {
-      return buildLocalCreation('unsupported_snapshot');
+      parsed = normalizePublicAccountSnapshotRecord(raw);
+    } catch (error) {
+      // Unknown formats can use this SyncID's fresh local snapshot. A known
+      // but invalid record is not a trustworthy deletion base.
+      if (error instanceof PublicAccountSnapshotUnsupportedError)
+        return buildLocalCreation('unsupported_snapshot');
+      reportDeferred('unsupported_snapshot');
+      return undefined;
     }
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
@@ -381,7 +398,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         target.account,
       )
     ) {
-      return buildLocalCreation('snapshot_identity_mismatch');
+      reportDeferred('snapshot_identity_mismatch');
+      return undefined;
     }
     let name = parsed.snapshot.account.name;
     const indexedManager =
