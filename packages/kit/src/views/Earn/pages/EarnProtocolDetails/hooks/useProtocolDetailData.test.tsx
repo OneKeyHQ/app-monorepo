@@ -133,6 +133,30 @@ it('validates a Pendle holding with its chain account before loading public deta
   expect(result.current.isError).toBe(true);
 });
 
+it('loads personalized Pendle details with the resolved chain account on phones', async () => {
+  mockAccount.address = '0xA';
+  renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: true,
+      validatePositionAccount: true,
+    }),
+  );
+
+  await waitFor(() =>
+    expect(getDetails).toHaveBeenCalledWith({
+      networkId: detailParams.networkId,
+      symbol: detailParams.symbol,
+      provider: 'pendle',
+      vault: detailParams.vault,
+      accountId: 'eth-account',
+      indexedAccountId: detailParams.indexedAccountId,
+      expectedAccountAddress: '0xA',
+    }),
+  );
+});
+
 it('reruns in a new cache scope after locale or currency changes', async () => {
   const { rerender } = renderHook(() =>
     useProtocolDetailData({
