@@ -28267,6 +28267,7 @@
     "packages/shared/src/modules3rdParty/fuse/index.ts": 10745,
     "packages/shared/src/modules3rdParty/geckoview/index.tsx": 4632,
     "packages/shared/src/modules3rdParty/geckoview/type.ts": 9105,
+    "packages/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff.ts": 20472,
     "packages/shared/src/modules3rdParty/intercom/messengerApi.ts": 10629,
     "packages/shared/src/modules3rdParty/intercom/messengerClient.ts": 2138,
     "packages/shared/src/modules3rdParty/intercom/messengerModels.ts": 10373,
