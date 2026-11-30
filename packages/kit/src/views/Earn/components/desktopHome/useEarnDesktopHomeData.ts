@@ -903,17 +903,15 @@ export function useEarnDesktopAccountMarkets({
     return run({ alwaysSetState: true });
   }, [isScopeUnavailable, run]);
 
+  const matchesAccountMarkets =
+    isListReady && isCurrentAccount && result.marketsKey === marketsKey;
   const hasSettled =
-    isListReady &&
-    isCurrentAccount &&
-    result.marketsKey === marketsKey &&
+    matchesAccountMarkets &&
     (!platformEnv.isDesktop || result.requestGeneration === requestScope);
-  const isLoaded =
-    hasSettled &&
-    !entries.some(
-      (entry) =>
-        entry.accountIdentityUnverified || entry.accountDataUnavailable,
-    );
+  const hasUnavailableEntries = entries.some(
+    (entry) => entry.accountIdentityUnverified || entry.accountDataUnavailable,
+  );
+  const isLoaded = hasSettled && !hasUnavailableEntries;
   return {
     entries,
     loans,
@@ -922,6 +920,13 @@ export function useEarnDesktopAccountMarkets({
     // Existing entries remain available while a changed market list loads.
     isLoaded,
     hasSettled,
+    // The guide can stay visible across polls for the same verified account
+    // and market set. Transaction entry still requires the current generation.
+    hasPositionSnapshot:
+      matchesAccountMarkets &&
+      result.requestGeneration !== undefined &&
+      entries.length === markets.length &&
+      !hasUnavailableEntries,
     hasError: Boolean(
       isScopeUnavailable || (hasSettled && !isLoaded && !isLoading),
     ),

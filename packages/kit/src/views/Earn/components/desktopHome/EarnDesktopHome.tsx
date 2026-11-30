@@ -415,7 +415,9 @@ export function EarnDesktopHome({
       accountId: activeAccount.account?.id,
       indexedAccountId: activeAccount.indexedAccount?.id,
     });
-  // The guide card stands in the hero while the account has no positions
+  const guidePositionsLoading = platformEnv.isDesktop
+    ? !isPortfolioSettled || !accountMarkets.hasPositionSnapshot
+    : isHeroLoading;
   const { guide, handleOpenGuide } = useEarnDesktopGuide({
     accountId: activeAccount.account?.id,
     indexedAccountId: activeAccount.indexedAccount?.id,
@@ -424,8 +426,7 @@ export function EarnDesktopHome({
     hasPositions,
     isLoading:
       !activeAccount.ready ||
-      isHeroLoading ||
-      (!hasNoWallet && !wallet.isLoaded),
+      (!hasNoWallet && (guidePositionsLoading || !wallet.isLoaded)),
     walletNetworkGroups: wallet.networkGroups,
     isActive,
     isWide: media.gtMd,
