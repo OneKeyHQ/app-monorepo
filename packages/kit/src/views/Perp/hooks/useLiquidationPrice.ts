@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
 import type { ITradingFormData } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   useActiveTradeInstrumentAtom,
@@ -14,17 +13,14 @@ import {
   usePerpsActiveAssetCtxAtom,
   usePerpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { estimateLiquidationPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 
-import {
-  isPerpsAccountAddressMatched,
-  isPerpsAccountSelectionResolved,
-} from '../utils/accountScopedData';
+import { isPerpsAccountScopedDataReady } from '../utils/accountScopedData';
 
 import { useOrderPrice } from './useOrderPrice';
-import { usePerpsActivePositionsByAddress } from './usePerpsActivePositionsByAddress';
+import { usePerpsAccountScopedPositionsState } from './usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from './usePerpsAccountScopedCacheAddress';
 import { usePerpsCrossAvailableAfterMaintenance } from './usePerpsCrossAvailableAfterMaintenance';
 
 export function useLiquidationPrice({
@@ -42,29 +38,16 @@ export function useLiquidationPrice({
   const formData = formDataOverride ?? atomFormData;
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [activeAccount] = usePerpsActiveAccountAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
-  const selectedAccount = selectedWalletAccount.account;
-  const isAccountSelectionResolved =
-    isPerpsAccountSelectionResolved({
-      selectedWalletReady: selectedWalletAccount.ready,
-      selectAccountLoading: false,
-      selectedAccountId: selectedAccount?.id,
-      selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
-      activeAccountId: activeAccount.accountId,
-      activeIndexedAccountId: activeAccount.indexedAccountId,
-    }) &&
-    (!selectedAccount?.id ||
-      !accountUtils.isExternalAccount({ accountId: selectedAccount.id }) ||
-      isPerpsAccountAddressMatched({
-        activeAccountAddress: activeAccount.accountAddress,
-        dataAccountAddress: selectedAccount.address,
-      }));
+  const isAccountSelectionResolved = useIsPerpsAccountSelectionResolved();
   const [activeAsset] = usePerpsActiveAssetAtom();
   const [activeAssetCtx] = usePerpsActiveAssetCtxAtom();
   const [activeAssetData] = usePerpsActiveAssetDataAtom();
-  const perpsPositions = usePerpsActivePositionsByAddress(
-    activeAccount.accountAddress,
-  );
+  const { activePositions: perpsPositions, accountAddress: positionsOwner } =
+    usePerpsAccountScopedPositionsState();
+  const positionsReady = isPerpsAccountScopedDataReady({
+    activeAccountAddress: activeAccount.accountAddress,
+    dataAccountAddress: positionsOwner,
+  });
   const { coin, margin } = activeAsset;
   const crossAvailableAfterMaintenance =
     usePerpsCrossAvailableAfterMaintenance(coin);
@@ -84,6 +67,7 @@ export function useLiquidationPrice({
   return useMemo(() => {
     if (
       !isAccountSelectionResolved ||
+      !positionsReady ||
       activeTradeInstrument.mode === 'spot' ||
       formData.orderMode === 'scale' ||
       formData.orderMode === 'twap'
@@ -166,6 +150,7 @@ export function useLiquidationPrice({
     formData.triggerReduceOnly,
     formData.type,
     isAccountSelectionResolved,
+    positionsReady,
     margin?.marginTiers,
     orderPrice,
     side,

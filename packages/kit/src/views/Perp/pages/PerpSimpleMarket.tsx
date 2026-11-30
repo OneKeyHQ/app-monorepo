@@ -335,12 +335,14 @@ const SimpleMarketInfo = memo(function SimpleMarketInfo({
 const SimpleMarketFooter = memo(function SimpleMarketFooter({
   coin,
   currentPosition,
+  positionAccountAddress,
   valid,
   submitting,
   simplePageBackground,
 }: {
   coin: string;
   currentPosition: IPerpsAssetPosition | undefined;
+  positionAccountAddress: string | undefined;
   valid: boolean;
   submitting: boolean;
   simplePageBackground: ComponentProps<typeof YStack>['bg'];
@@ -348,6 +350,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   const intl = useIntl();
   const [activeAccount] = usePerpsActiveAccountAtom();
   const navigation = useAppNavigation();
+  const owner =
+    positionAccountAddress &&
+    activeAccount.accountAddress?.toLowerCase() ===
+      positionAccountAddress.toLowerCase()
+      ? positionAccountAddress
+      : undefined;
   const order = (targetCoin: string, side: 'long' | 'short') =>
     navigation.push(EModalPerpRoutes.MobilePerpSimpleOrder, {
       coin: targetCoin,
@@ -374,12 +382,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="secondary"
-                disabled={!valid || submitting}
+                disabled={!owner || !valid || submitting}
                 onPress={() => {
-                  if (!activeAccount.accountAddress) return;
+                  if (!owner) return;
                   showClosePositionDialog({
                     tradingUiMode: 'simple',
-                    expectedAccountAddress: activeAccount.accountAddress,
+                    expectedAccountAddress: owner,
                     position: currentPosition.position,
                     type: 'market',
                     intl,
@@ -397,15 +405,17 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="primary"
-                disabled={!valid || submitting}
-                onPress={() =>
-                  order(
-                    currentPosition.position.coin,
-                    new BigNumber(currentPosition.position.szi).gt(0)
-                      ? 'long'
-                      : 'short',
-                  )
-                }
+                disabled={!owner || !valid || submitting}
+                onPress={() => {
+                  if (owner)
+                    navigation.push(EModalPerpRoutes.MobilePerpSimpleOrder, {
+                      coin: currentPosition.position.coin,
+                      side: new BigNumber(currentPosition.position.szi).gt(0)
+                        ? 'long'
+                        : 'short',
+                      addPositionAccountAddress: owner,
+                    });
+                }}
               >
                 {intl.formatMessage({
                   id: ETranslations.add_position__action,
@@ -857,6 +867,7 @@ function SimpleMarketContent() {
       <SimpleMarketFooter
         coin={route.params.coin}
         currentPosition={currentPosition}
+        positionAccountAddress={positionAccountAddress}
         valid={valid}
         submitting={submitting}
         simplePageBackground={simplePageBackground}

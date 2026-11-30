@@ -4,6 +4,7 @@ import type { PropsWithChildren, ReactNode } from 'react';
 
 import { fireEvent, render, renderHook } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
@@ -35,8 +36,16 @@ let selectedWalletAccount = walletA;
 let accountValue = initialAccountValue;
 let hideValue = false;
 let cachedWalletB = false;
+const twap = { twapId: 1, state: { coin: 'BTC', timestamp: 1 } };
+let ordinaryOrders = [order];
+let activeTwapOrders: (typeof twap)[] = [];
+let finishedTwapOrders: {
+  twapId: number;
+  time: number;
+  state: typeof twap.state;
+  status: { status: 'finished' };
+}[] = [];
 const showDepositWithdrawModal = jest.fn();
-let portfolioTab: 'positions' | 'orders' = 'positions';
 const Box = ({
   children,
   disabled,
@@ -114,10 +123,13 @@ const mocks = {
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
     useGetPerpsCtxByAssetId: () => () => null,
     usePerpsActiveOpenOrdersAtom: () => [
-      { accountAddress: 'account-a', openOrders: [order] },
+      { accountAddress: 'account-a', openOrders: ordinaryOrders },
+    ],
+    usePerpsTwapHistoryAtom: () => [
+      { accountAddress: 'account-a', history: finishedTwapOrders },
     ],
     usePerpsActiveTwapOrdersAtom: () => [
-      { accountAddress: 'account-a', twapOrders: [] },
+      { accountAddress: 'account-a', twapOrders: activeTwapOrders },
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
@@ -155,6 +167,13 @@ const mocks = {
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({ showDepositWithdrawModal }),
   },
+  '../hooks/useShowPositionShare': { useShowPositionShare: () => ({}) },
+  '../hooks/usePerpsAccountScopedOpenOrdersByCoin': {
+    usePerpsAccountScopedOpenOrdersByCoin: () => [],
+  },
+  '../components/OrderInfoPanel/hooks/useOpenOrderActions': {
+    useOpenOrderActions: () => ({}),
+  },
   '../hooks/useShowPortfolio': {
     useShowPortfolio: () => ({ showPortfolio: jest.fn() }),
   },
@@ -178,13 +197,6 @@ const mocks = {
     SimpleOrderSummary: ({ onPress }: { onPress: () => void }) => (
       <Box testID="order" onPress={onPress} />
     ),
-  },
-  '../components/Simple/SimplePortfolioTabs': {
-    SimplePortfolioTabs: ({
-      children,
-    }: {
-      children: (tab: string) => ReactNode;
-    }) => <>{children(portfolioTab)}</>,
   },
   '../components/Simple/SimplePositionCard': {
     SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
@@ -210,7 +222,6 @@ const { usePerpsAccountScopedCacheAddress } = jest.requireActual<
 beforeEach(() => {
   jest.clearAllMocks();
   focused = true;
-  portfolioTab = 'positions';
   activeAccount = accountA;
   selectedWalletAccount = walletA;
   accountValue = initialAccountValue;
@@ -221,8 +232,8 @@ beforeEach(() => {
 it.each(['positions', 'orders'] as const)(
   'opens %s immediately without waiting for a market switch',
   (tab) => {
-    portfolioTab = tab;
     const view = render(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId(`perps-simple-${tab}-tab`));
     fireEvent.click(
       view.getByTestId(tab === 'positions' ? 'position' : 'order'),
     );
@@ -288,8 +299,6 @@ it.each([false, true])(
     fireEvent.click(getByTestId('PerpSimpleLayout-1'));
     expect(showDepositWithdrawModal).not.toHaveBeenCalled();
 
-    portfolioTab = 'orders';
-    rerender(<PerpSimpleLayout />);
     expect(queryByTestId('order')).toBeNull();
   },
 );
@@ -324,4 +333,39 @@ it('marks a partial zero estimate and keeps withdrawals available', () => {
   accountValue = { ...accountValue, isAccountValuePartial: false };
   rerender(<PerpSimpleLayout />);
   expect(queryByTestId('PerpSimpleLayout-2')).toBeNull();
+});
+
+it('removes a finished TWAP from home and market detail before the active snapshot changes', () => {
+  const { SimpleMarketPortfolio } = jest.requireActual<
+    typeof import('../components/Simple/SimpleMarketPortfolio')
+  >('../components/Simple/SimpleMarketPortfolio');
+  const screens = () => (
+    <>
+      <PerpSimpleLayout />
+      <SimpleMarketPortfolio coin="BTC" />
+    </>
+  );
+  ordinaryOrders = [];
+  activeTwapOrders = [twap];
+  try {
+    const view = render(screens());
+    const orderTabs = [
+      'perps-simple-orders-tab',
+      'perps-simple-market-orders-tab',
+    ];
+    for (const id of orderTabs) {
+      expect(view.getByTestId(id).textContent).toBe(
+        `${ETranslations.perp_open_orders_title}1`,
+      );
+    }
+    finishedTwapOrders = [{ ...twap, time: 2, status: { status: 'finished' } }];
+    view.rerender(screens());
+    for (const id of orderTabs) {
+      expect(view.queryByTestId(id)).toBeNull();
+    }
+  } finally {
+    ordinaryOrders = [order];
+    activeTwapOrders = [];
+    finishedTwapOrders = [];
+  }
 });

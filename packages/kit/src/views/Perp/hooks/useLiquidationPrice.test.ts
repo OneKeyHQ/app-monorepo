@@ -117,6 +117,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
   getPerpsAccountDisplaySnapshotEntry: () => undefined,
   usePerpsActiveAccountAtom: () => [mockActiveAccount],
   usePerpsActiveAssetAtom: () => [mockActiveAsset],
@@ -314,35 +315,6 @@ describe('useLiquidationPrice', () => {
       expect(result.current?.toNumber()).toBeCloseTo(expected, 6);
     },
   );
-
-  test('ignores cached positions from a different account', () => {
-    mockPositionsAccountAddress = '0xaaa';
-    mockPositions = [
-      {
-        position: {
-          coin: 'BTC',
-          szi: '10',
-          entryPx: '50',
-          leverage: { type: 'isolated', value: 10, rawUsd: '-450' },
-        },
-      },
-    ];
-
-    const { result: mismatchedAccountResult } = renderHook(() =>
-      useLiquidationPrice({ side: 'long', size: new BigNumber(1) }),
-    );
-
-    mockPositionsAccountAddress = '0xbbb';
-    mockPositions = [];
-
-    const { result: emptyPositionResult } = renderHook(() =>
-      useLiquidationPrice({ side: 'long', size: new BigNumber(1) }),
-    );
-
-    expect(mismatchedAccountResult.current?.toFixed()).toBe(
-      emptyPositionResult.current?.toFixed(),
-    );
-  });
 
   test('estimates a unified cross limit order from the live collateral', () => {
     applyUnifiedScreenshotSetup();

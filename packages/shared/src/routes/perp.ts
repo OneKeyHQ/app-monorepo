@@ -71,6 +71,7 @@ export type IModalPerpParamList = {
   [EModalPerpRoutes.MobilePerpSimpleOrder]: {
     coin: string;
     side: 'long' | 'short';
+    addPositionAccountAddress?: string;
   };
   [EModalPerpRoutes.PerpTradersHistoryList]:
     | {

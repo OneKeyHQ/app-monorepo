@@ -24,6 +24,7 @@ const close = jest.fn();
 const toastError = jest.fn();
 let marketReady = true;
 let dialogContent: ReactNode;
+let startClosing: (() => void) | undefined;
 let confirm: () => Promise<void>;
 const intl = createIntl({ locale: 'en', onError: () => {} });
 const formData: ITradingFormData = {
@@ -77,8 +78,12 @@ const mocks = {
       );
     },
     Dialog: {
-      show: ({ renderContent }: { renderContent: ReactNode }) => {
-        dialogContent = renderContent;
+      show: (params: {
+        renderContent: ReactNode;
+        onCloseStart?: () => void;
+      }) => {
+        dialogContent = params.renderContent;
+        startClosing = params.onCloseStart;
         return { close };
       },
     },
@@ -104,7 +109,11 @@ const mocks = {
       { mode: 'perp', coin: 'BTC', assetId: 0 },
     ],
   },
+  '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
+    useActiveAccount: () => ({ activeAccount: { ready: true } }),
+  },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     perpsActiveAccountAtom: { get: async () => ({ accountAddress }) },
     perpsActiveAccountStatusAtom: {
       get: async () => ({ canTrade: true, details: { agentOk: true } }),
@@ -306,11 +315,24 @@ it.each(['90', '120'])(
 );
 
 it.each([
-  ['market', '100', '91.8', 'FrontendMarket'],
-  ['limit', '94', '94', 'Gtc'],
+  [
+    'submits the reviewed market order',
+    'market',
+    '100',
+    '91.8',
+    'FrontendMarket',
+  ],
+  ['submits the reviewed limit order', 'limit', '94', '94', 'Gtc'],
+  [
+    'discards a market quote received during the exit animation',
+    'market',
+    '100',
+    undefined,
+    undefined,
+  ],
 ] as const)(
-  'sends the confirmed %s price and reviewed size to the exchange SDK',
-  async (type, reviewedPrice, sdkPrice, tif) => {
+  '%s at the exchange SDK',
+  async (_scenario, type, reviewedPrice, sdkPrice, tif) => {
     const { useHyperliquidActions } =
       await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
     const { ProviderJotaiContextHyperliquid, activeTradeInstrumentAtom } =
@@ -365,12 +387,29 @@ it.each([
         exchange.orderOpen(params),
       );
       submitOrder.mockImplementationOnce(result.current.current.submitOrder);
-      await openDialog({
+      const view = await openDialog({
         ...formData,
         type,
         price: reviewedPrice,
         size: '1.235',
       });
+      if (sdkPrice === undefined) {
+        const quote = Promise.withResolvers<string>();
+        getReferencePrice.mockReturnValueOnce(quote.promise);
+        let pending!: Promise<void>;
+        await act(async () => {
+          pending = confirm();
+        });
+        expect(getReferencePrice).toHaveBeenCalledWith('BTC');
+        startClosing?.();
+        expect(view.getByRole('button')).toBeTruthy();
+        await act(async () => {
+          quote.resolve('85');
+          await pending;
+        });
+        expect(sdkOrder).not.toHaveBeenCalled();
+        return;
+      }
       getReferencePrice.mockResolvedValue('85');
       await act(async () => confirm());
 
@@ -393,6 +432,8 @@ it.each([
         }),
       );
     } finally {
+      submitOrder.mockReset().mockResolvedValue(undefined);
+      dispatchOrder.mockReset();
       globalThis.$onekeyIsInBackground = previousScope;
     }
   },

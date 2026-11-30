@@ -37,7 +37,6 @@ import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/h
 import {
   useGetPerpsCtxByAssetId,
   usePerpsActiveOpenOrdersAtom,
-  usePerpsActiveTwapOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   PerpDexBadge,
@@ -79,6 +78,7 @@ import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
 import { usePerpsFavorites } from '../hooks/usePerpsFavorites';
@@ -413,7 +413,8 @@ export default function PerpSimpleLayout() {
   const positions = usePerpsAccountScopedActivePositions();
   const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const [perpOrders] = usePerpsActiveOpenOrdersAtom();
-  const [twapOrders] = usePerpsActiveTwapOrdersAtom();
+  const { twapOrders } =
+    usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
   const openOrders = getPerpsAccountScopedListData({
     activeAccountAddress: accountScopedAddress,
     dataAccountAddress: perpOrders.accountAddress,
@@ -421,13 +422,9 @@ export default function PerpSimpleLayout() {
       (order) => !isSpotInstrument(order.coin),
     ),
   });
-  const activeTwapOrders = getPerpsAccountScopedListData({
-    activeAccountAddress: accountScopedAddress,
-    dataAccountAddress: twapOrders.accountAddress,
-    data: twapOrders.twapOrders.filter(
-      (order) => !isSpotInstrument(order.state.coin),
-    ),
-  });
+  const activeTwapOrders = twapOrders.filter(
+    (order) => !isSpotInstrument(order.state.coin),
+  );
   const { favoriteItems } = usePerpsFavorites({ mode: 'perp' });
   const [dynamicTabs] = usePerpTokenSelectorTabsAtom();
   const { result: tokenSearchAliases } = usePromiseResult(

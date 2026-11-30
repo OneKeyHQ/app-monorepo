@@ -282,6 +282,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   useOrderFilterByCurrentTokenAtom: () => [true, mockSetFilter],
+  usePerpsTwapHistoryAtom: () => [{ accountAddress: 'account-a', history: [] }],
   usePerpsActiveTwapOrdersAtom: () => [mockTwapState],
 }));
 jest.mock('../../hooks/usePerpsAccountScopedOpenOrdersByCoin', () => ({
@@ -681,7 +682,11 @@ it('shows isolated margin, unavailable liquidation price and the existing TP/SL 
   rerender(<SimplePositionCard item={item} accountAddress="account-a" />);
   fireEvent.click(getByTestId('perps-simple-position-tpsl'));
   expect(mockEditTpsl).toHaveBeenCalledWith(
-    expect.objectContaining({ position: item.position, isMobile: true }),
+    expect.objectContaining({
+      position: item.position,
+      isMobile: true,
+      expectedAccountAddress: 'account-a',
+    }),
   );
   mockHideValue = true;
   rerender(<SimplePositionCard item={item} accountAddress="account-a" />);

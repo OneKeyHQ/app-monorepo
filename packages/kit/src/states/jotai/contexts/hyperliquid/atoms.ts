@@ -620,20 +620,17 @@ export type IPerpsActivePositionAtom = {
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
 };
+export const emptyPerpsPositions: IPerpsActivePositionAtom = {
+  accountAddress: undefined,
+  activePositions: [],
+};
 export const {
   atom: perpsActivePositionAtom,
   use: usePerpsActivePositionAtom,
-} = contextAtom<IPerpsActivePositionAtom>(
-  {
-    accountAddress: undefined,
-    activePositions: [],
-  },
-  {
-    coldStartCache: true,
-    coldStartCacheKey:
-      CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
-  },
-);
+} = contextAtom<IPerpsActivePositionAtom>(emptyPerpsPositions, {
+  coldStartCache: true,
+  coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
+});
 export const {
   atom: perpsActivePositionLengthAtom,
   use: usePerpsActivePositionLengthAtom,

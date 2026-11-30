@@ -100,10 +100,10 @@ export function usePerpTokenSelectorSelection({
           if (previous?.name === EModalPerpRoutes.MobilePerpSimpleOrder) {
             const params =
               previous.params as IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleOrder];
-            navigation.navigate(EModalPerpRoutes.MobilePerpSimpleOrder, {
-              coin,
-              side: params.side,
-            });
+            navigation.navigate(
+              EModalPerpRoutes.MobilePerpSimpleOrder,
+              coin === params.coin ? params : { coin, side: params.side },
+            );
           } else if (
             previous?.name === EModalPerpRoutes.MobilePerpSimpleMarket
           ) {

@@ -46,7 +46,6 @@ import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   type ITradingFormData,
   useActiveTradeInstrumentAtom,
-  useHyperliquidActions,
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
@@ -59,7 +58,6 @@ import {
 } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import {
   perpsCustomSettingsAtom,
-  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountSummaryAtom,
   usePerpsActiveAssetAtom,
@@ -96,9 +94,13 @@ import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { TradingGuardWrapper } from '../components/TradingGuardWrapper';
 import { getPerpsMinimumOrderSuggestion } from '../components/TradingPanel/inputs/sizeInputConversion';
-import { showOrderConfirmDialog } from '../components/TradingPanel/modals/OrderConfirmModal';
+import {
+  showOrderConfirmDialog,
+  useSubmitReviewedPerpsOrder,
+} from '../components/TradingPanel/modals/OrderConfirmModal';
 import { useGetAggressiveLimitPriceWarning } from '../hooks/useAggressiveLimitPriceWarning';
-import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsCrossAvailableAfterMaintenance } from '../hooks/usePerpsCrossAvailableAfterMaintenance';
 import { getCurrentPerpsMarketDataFreshness } from '../hooks/usePerpsMarketDataFreshness';
 import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
@@ -107,6 +109,7 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { isPerpsAccountScopedDataReady } from '../utils/accountScopedData';
 import { shouldShowOrderConfirm } from '../utils/aggressiveLimitPrice';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import {
@@ -313,7 +316,7 @@ function SimpleOrderContent() {
   const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
   const nativeNavigation =
     useNavigation<StackNavigationProp<IModalPerpParamList>>();
-  const actions = useHyperliquidActions();
+  const submitReviewed = useSubmitReviewedPerpsOrder();
   const scope = useSimpleScope();
   const [openedScope, setOpenedScope] = useState<string>();
   const [orderSettings, setOrderSettings] = useState<
@@ -366,11 +369,12 @@ function SimpleOrderContent() {
   const [account] = usePerpsActiveAccountAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
 
-  const [accountLoading] = usePerpsAccountLoadingInfoAtom();
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
   const [instrument] = useActiveTradeInstrumentAtom();
   useEffect(() => {
     if (
       !openedScope &&
+      selectionResolved &&
       account.accountAddress &&
       instrument.mode === 'perp' &&
       instrument.coin === route.params.coin
@@ -379,6 +383,7 @@ function SimpleOrderContent() {
     }
   }, [
     openedScope,
+    selectionResolved,
     account.accountAddress,
     instrument.mode,
     instrument.coin,
@@ -389,7 +394,8 @@ function SimpleOrderContent() {
   const [assetCtx] = usePerpsActiveAssetCtxAtom();
   const [assetData] = usePerpsActiveAssetDataAtom();
   const [summary] = usePerpsActiveAccountSummaryAtom();
-  const positions = usePerpsAccountScopedActivePositions();
+  const { activePositions: positions, accountAddress: positionsOwner } =
+    usePerpsAccountScopedPositionsState();
   const crossAvailableAfterMaintenance = usePerpsCrossAvailableAfterMaintenance(
     route.params.coin,
   );
@@ -414,7 +420,7 @@ function SimpleOrderContent() {
     Boolean(accountAddress) &&
     assetData.accountAddress.toLowerCase() === accountAddress?.toLowerCase() &&
     summary?.accountAddress?.toLowerCase() === accountAddress?.toLowerCase() &&
-    !accountLoading.selectAccountLoading;
+    selectionResolved;
   const pageRef = useRef({
     scope,
     scopeReady,
@@ -820,7 +826,13 @@ function SimpleOrderContent() {
       })
     : undefined;
   const liqPrice =
-    ready && mode && !preview.error
+    ready &&
+    mode &&
+    !preview.error &&
+    isPerpsAccountScopedDataReady({
+      activeAccountAddress: accountAddress,
+      dataAccountAddress: positionsOwner,
+    })
       ? estimateLiquidationPrice({
           orderSize: preview.size,
           priceMode: orderType,
@@ -956,33 +968,21 @@ function SimpleOrderContent() {
       directSubmitLock.current = request;
       setDirectSubmitting(true);
       try {
-        let executionPrice = orderPrice;
-        if (orderType === 'market') {
-          const referencePrice = await backgroundApiProxy.serviceHyperliquid
-            .getMarketOrderReferencePrice(route.params.coin)
-            .catch(() => undefined);
-          if (request.phase === 'cancelled' || !nativeNavigation.isFocused())
-            return;
-          if (
-            !referencePrice ||
-            !getCurrentPerpsMarketDataFreshness().isReady
-          ) {
-            Toast.error({
-              title: intl.formatMessage({ id: ETranslations.perp_offline }),
-            });
-            return;
-          }
-          executionPrice = referencePrice;
-        }
-        request.phase = 'dispatching';
-        await actions.current.submitOrder({
+        const submitted = await submitReviewed({
+          coin: route.params.coin,
+          addPositionAccountAddress: route.params.addPositionAccountAddress,
+          shouldIgnore: () =>
+            request.phase === 'cancelled' || !nativeNavigation.isFocused(),
+          onDispatch: () => {
+            request.phase = 'dispatching';
+          },
           assetId: instrument.assetId,
           expectedAccountAddress: accountAddress,
           tradingUiMode: 'simple',
           formData,
-          price: executionPrice,
+          price: orderPrice,
         });
-        onOrderSuccess();
+        if (submitted) onOrderSuccess();
       } catch {
         // submitOrder surfaces errors with a toast; keep the draft for retry.
       } finally {
@@ -1000,7 +1000,7 @@ function SimpleOrderContent() {
       formData,
       price: orderPrice,
       aggressiveLimitPriceWarning,
-      liquidationPriceOverride: liqPrice?.gt(0) ? simplePrice(liqPrice) : '--',
+      addPositionAccountAddress: route.params.addPositionAccountAddress,
       onConfirmSuccess: onOrderSuccess,
       onDismiss: () => {
         confirmDialogRef.current = undefined;
@@ -1253,6 +1253,7 @@ function SimpleOrderContent() {
           ) : null}
           <YStack height={48} minHeight={48} flexShrink={0}>
             <TradingGuardWrapper
+              disabled={!selectionResolved}
               buttonSize="large"
               bypassEnableTradingGuard={tradingDisabled}
             >

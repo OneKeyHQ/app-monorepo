@@ -49,14 +49,22 @@ export function SimplePositionCard({
   );
   const pnlColor = pnl.gte(0) ? '$textSuccess' : '$textCritical';
   const roi = new BigNumber(position.returnOnEquity).times(100);
-  const editProtection = () =>
+  const owner =
+    accountAddress &&
+    activeAccount.accountAddress?.toLowerCase() === accountAddress.toLowerCase()
+      ? accountAddress
+      : undefined;
+  const editProtection = () => {
+    if (!owner) return;
     void actions.current.showSetPositionTpslUI({
       tradingUiMode: 'simple',
       position,
+      expectedAccountAddress: owner,
       isMobile: true,
       navigation,
       onShowDialog: (params) => showSetTpslDialog({ ...params, intl }),
     });
+  };
   return (
     <YStack gap="$3">
       <YStack borderRadius="$6" {...simplePerpsCardStyle} p="$5" gap="$4">
@@ -194,14 +202,9 @@ export function SimplePositionCard({
               testID="perps-simple-position-margin"
               actionIcon="PencilOutline"
               onPress={() => {
-                if (
-                  !accountAddress ||
-                  activeAccount?.accountAddress?.toLowerCase() !==
-                    accountAddress.toLowerCase()
-                )
-                  return;
+                if (!owner) return;
                 showAdjustPositionMarginDialog({
-                  expectedAccountAddress: accountAddress,
+                  expectedAccountAddress: owner,
                   coin: position.coin,
                   intl,
                   tradingUiMode: 'simple',

@@ -27,7 +27,7 @@ import {
 } from '../utils/accountScopedData';
 
 import { useActiveTradeDisplay } from './useActiveTradeDisplay';
-import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from './usePerpsAccountScopedActivePositions';
 import { usePerpsMidPrice } from './usePerpsMidPrice';
 
 export function usePerpsChartOrderMenu(enabled: boolean) {
@@ -38,7 +38,8 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
   const [loading] = usePerpsAccountLoadingInfoAtom();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { displayName, baseName } = useActiveTradeDisplay();
-  const positions = usePerpsAccountScopedActivePositions();
+  const { activePositions: positions, accountAddress: positionsOwner } =
+    usePerpsAccountScopedPositionsState();
   const accountKey = getPerpsAccountKey(account);
   const scope = useMemo(
     () => ({ coin: instrument.coin, accountKey }),
@@ -147,6 +148,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
       const openTpsl = (tpsl: 'tp' | 'sl') => {
         if (
           !isCurrent() ||
+          !positionsOwner ||
           instrument.mode !== 'perp' ||
           instrument.assetId === undefined
         )
@@ -161,6 +163,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
         }
         close();
         dialog.current = showSetTpslDialog({
+          expectedAccountAddress: positionsOwner,
           coin: scope.coin,
           szDecimals,
           assetId: instrument.assetId,
@@ -212,6 +215,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
     },
     [
       scope,
+      positionsOwner,
       instrument,
       szDecimals,
       displayName,

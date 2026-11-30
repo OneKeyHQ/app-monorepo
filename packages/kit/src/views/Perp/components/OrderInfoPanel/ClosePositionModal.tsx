@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -35,6 +36,9 @@ import type { IWsWebData2 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useCoinOrderBookTop } from '../../hooks/useCoinOrderBookTop';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../../hooks/usePerpsAccountScopedCacheAddress';
+import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice';
 import {
@@ -47,6 +51,8 @@ import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { PriceInput } from '../TradingPanel/inputs/PriceInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 import { AggressiveLimitPriceWarning } from '../TradingPanel/modals/AggressiveLimitPriceWarning';
+
+import { getPositionDirection } from './utils/addPosition';
 
 type IPosition =
   IWsWebData2['clearinghouseState']['assetPositions'][number]['position'];
@@ -79,6 +85,10 @@ const ClosePositionForm = memo(
     expectedAccountAddress,
   }: IClosePositionFormProps) => {
     const intl = useIntl();
+    const [activeAccount] = usePerpsActiveAccountAtom();
+    const selectionResolved = useIsPerpsAccountSelectionResolved();
+    const { accountAddress: positionsOwner, activePositions } =
+      usePerpsAccountScopedPositionsState();
     const dialogButtonSize = usePerpDialogButtonSize();
     const [allMids] = usePerpsAllMidsAtom();
     const hyperliquidActions = useHyperliquidActions();
@@ -481,6 +491,23 @@ const ClosePositionForm = memo(
       return isAmountValid && isPriceValid;
     }, [isAmountValid, isPriceValid]);
 
+    const positionMatches =
+      selectionResolved &&
+      activeAccount.accountAddress?.toLowerCase() ===
+        expectedAccountAddress.toLowerCase() &&
+      positionsOwner?.toLowerCase() === expectedAccountAddress.toLowerCase() &&
+      activePositions.some(
+        ({ position: current }) =>
+          current.coin === position.coin &&
+          getPositionDirection(current.szi) ===
+            (isLongPosition ? 'long' : 'short'),
+      );
+    useEffect(() => {
+      if (!positionMatches) onClose();
+    }, [positionMatches, onClose]);
+
+    if (!positionMatches) return null;
+
     return (
       <YStack gap="$4">
         {aggressiveLimitPriceWarning ? (
@@ -673,17 +700,19 @@ export function showClosePositionDialog({
       }
     },
     renderContent: (
-      <PerpsProviderMirror>
-        <PerpKeyboardAwareDialogContent>
-          <ClosePositionForm
-            tradingUiMode={tradingUiMode}
-            expectedAccountAddress={expectedAccountAddress}
-            position={position}
-            type={type}
-            onClose={() => dialogInstance.close()}
-          />
-        </PerpKeyboardAwareDialogContent>
-      </PerpsProviderMirror>
+      <PerpsAccountSelectorProviderMirror>
+        <PerpsProviderMirror>
+          <PerpKeyboardAwareDialogContent>
+            <ClosePositionForm
+              tradingUiMode={tradingUiMode}
+              expectedAccountAddress={expectedAccountAddress}
+              position={position}
+              type={type}
+              onClose={() => dialogInstance.close()}
+            />
+          </PerpKeyboardAwareDialogContent>
+        </PerpsProviderMirror>
+      </PerpsAccountSelectorProviderMirror>
     ),
     contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,

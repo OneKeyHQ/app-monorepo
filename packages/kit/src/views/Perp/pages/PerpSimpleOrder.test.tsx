@@ -23,13 +23,14 @@ import {
   createNavigatorFactory,
   useNavigationBuilder,
 } from '@react-navigation/core';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
-import { atom, createStore, useAtom } from 'jotai';
+import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 
 import type { IPageHeaderProps } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import type { IPerpsSimplePendingLeverage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { IAggressiveLimitPriceWarning } from '../utils/aggressiveLimitPrice';
 import type {
@@ -44,7 +45,11 @@ const sourcePage: { hostKey: string; ownerKey?: string } = {
 const route = {
   key: 'simple-order-route',
   name: 'MobilePerpSimpleOrder',
-  params: { coin: 'BTC', side: 'long' },
+  params: {
+    coin: 'BTC',
+    side: 'long',
+    addPositionAccountAddress: undefined as string | undefined,
+  },
 };
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -56,6 +61,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
+const selectedWalletIdAtom = atom('wallet-a');
 let activeAddress: string | undefined = 'account-a';
 let sliderProps: {
   disabled: boolean;
@@ -236,7 +242,7 @@ const Box = ({
   disabled?: boolean;
   variant?: string;
 }>) =>
-  onPress ? (
+  onPress || disabled !== undefined ? (
     <button
       type="button"
       data-testid={testID}
@@ -251,6 +257,14 @@ const Box = ({
   );
 const Mirror = ({ children }: PropsWithChildren) => children;
 const Empty = () => null;
+
+function positionsAtom() {
+  return jest
+    .requireActual<
+      typeof import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+    >('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+    .perpsActivePositionAtom();
+}
 
 // Keep the actual screen and its submit branches; isolate UI and account services.
 const mocks = {
@@ -289,6 +303,10 @@ const mocks = {
     useIsFocused: () => useContext(NavigationContext)?.isFocused() ?? focused,
   },
   '@onekeyhq/components': {
+    Badge: Box,
+    Checkbox: Empty,
+    DashText: Box,
+    NumberSizeableText: Box,
     Dialog: { show: showDialog },
     useDialogInstance: () => ({ close: closeSettings }),
     Page: Object.assign(Box, {
@@ -336,6 +354,7 @@ const mocks = {
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
     __esModule: true,
     default: {
+      simpleDb: { perp: { getExpectMaxBuilderFee: async () => 0 } },
       serviceHyperliquid: {
         getActiveAssetDataByCoin,
         getMarketOrderReferencePrice,
@@ -345,7 +364,38 @@ const mocks = {
       },
     },
   },
+  '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore': {
+    jotaiContextStore: { getStore: () => testStore },
+  },
+  '../hooks': {
+    useOrderConfirm: () => ({ isSubmitting: false }),
+    useTradingCalculationsForSide: () => ({
+      computedSizeForSide: new BigNumber(1),
+      orderValue: new BigNumber(1),
+    }),
+  },
+  '../hooks/useActiveTradeDisplay': {
+    useActiveTradeDisplay: () => ({ baseName: 'BTC' }),
+  },
+  '../hooks/useOrderPrice': {
+    useOrderPrice: () => ({ price: new BigNumber(midPrice) }),
+  },
+  '../utils/perpsMarketDataFreshness': {
+    isPerpsOrderFormDataOfInstrument: async () => true,
+  },
+  '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
+    useActiveAccount: () => {
+      const selectedWalletId = useAtomValue(selectedWalletIdAtom, {
+        store: testStore,
+      });
+      return {
+        activeAccount: { ready: true, account: { id: selectedWalletId } },
+      };
+    },
+  },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
+    useTradingFormAtom: () => [{}],
+
     useActiveTradeInstrumentAtom: () => [instrument],
     useHyperliquidActions: () => actions,
     useTradingLoadingAtom: () => [false],
@@ -374,6 +424,10 @@ const mocks = {
     default: { toastIfError: jest.fn() },
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    perpsActiveAccountAtom: {
+      get: async () => ({ accountAddress: activeAddress }),
+    },
+    EJotaiContextStoreNames: { perps: 'perps' },
     appIsLocked: { get: async () => false },
     useAppIsLockedAtom: () => [false],
     perpsCustomSettingsAtom: {
@@ -381,8 +435,13 @@ const mocks = {
       get: async () => ({ mobileTradingMode: mobileMode }),
     },
     usePerpsCommonConfigPersistAtom: () => [{ perpConfigCommon }],
+    usePerpsActiveAccountStatusAtom: () => [{}],
+    usePerpsActiveAccountEnableTradingModeAtom: () => [{}],
+    usePerpsActiveAccountIsAgentReadyAtom: () => [{ isAgentReady }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
-    usePerpsActiveAccountAtom: () => [{ accountAddress: activeAddress }],
+    usePerpsActiveAccountAtom: () => [
+      { accountId: 'wallet-a', accountAddress: activeAddress },
+    ],
     usePerpsActiveAccountSummaryAtom: () => [{ accountAddress: 'account-a' }],
     usePerpsActiveAssetAtom: () => [
       {
@@ -446,22 +505,18 @@ const mocks = {
     showSimpleOrderTypeDialog: showOrderType,
   },
   '../components/Simple/SimpleValue': {
-    SimpleValue: (props: { value: string }) => (
-      <Box {...props}>{props.value}</Box>
+    SimpleValue: (props: { value: string; label: string }) => (
+      <div aria-label={props.label}>
+        <Box {...props}>{props.value}</Box>
+      </div>
     ),
   },
-  '../components/TradingGuardWrapper': {
-    TradingGuardWrapper: ({
-      children,
-      bypassEnableTradingGuard,
-    }: PropsWithChildren<{
-      bypassEnableTradingGuard?: boolean;
-    }>) =>
-      bypassEnableTradingGuard || isAgentReady ? (
-        children
-      ) : (
-        <span>Enable Trading</span>
-      ),
+  '../components/TradingPanel/modals/EnableTradingStepsDialog': {
+    showEnableTradingStepsDialog: jest.fn(),
+  },
+  '../hooks/useEnableTradingWithDepositFallback': {
+    useConfirmHyperliquidTerms: () => jest.fn(),
+    useRequestEnableTradingWithDepositFallback: () => jest.fn(),
   },
   '../components/TradingPanel/modals/OrderConfirmModal': {
     showOrderConfirmDialog,
@@ -470,7 +525,8 @@ const mocks = {
     useGetAggressiveLimitPriceWarning: () => getWarning,
   },
   '../hooks/usePerpsAccountScopedActivePositions': {
-    usePerpsAccountScopedActivePositions: () => [],
+    usePerpsAccountScopedPositionsState: () =>
+      useAtomValue(positionsAtom(), { store: testStore }),
   },
   '../hooks/usePerpsCrossAvailableAfterMaintenance': {
     usePerpsCrossAvailableAfterMaintenance: () => new BigNumber('1000'),
@@ -501,13 +557,30 @@ const mocks = {
   '../PerpsProviderMirror': { PerpsProviderMirror: PerpsMirror },
 };
 Object.entries(mocks).forEach(([name, exports]) => {
-  jest.doMock(name, () => exports);
+  jest.doMock(name, () => {
+    if (
+      name === '../components/TradingPanel/modals/OrderConfirmModal' ||
+      name === '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms'
+    ) {
+      return {
+        ...jest.requireActual<Record<string, unknown>>(name),
+        ...exports,
+      };
+    }
+    return exports;
+  });
 });
 const { default: PerpSimpleOrder } =
   jest.requireActual<typeof import('./PerpSimpleOrder')>('./PerpSimpleOrder');
 
 beforeEach(() => {
   activeAddress = 'account-a';
+  testStore.set(selectedWalletIdAtom, 'wallet-a');
+  testStore.set(positionsAtom(), {
+    accountAddress: activeAddress,
+    activePositions: [],
+  });
+  route.params.addPositionAccountAddress = undefined;
   jest.clearAllMocks();
   getActiveAssetDataByCoin.mockResolvedValue(undefined);
   getMarketOrderReferencePrice.mockImplementation(async () => midPrice);
@@ -1158,6 +1231,17 @@ it.each([
   );
 });
 
+it('disables the visible enable-trading button until the selected wallet resolves', () => {
+  isAgentReady = false;
+  const view = render(<PerpSimpleOrder />);
+  const button = view.getByRole('button', {
+    name: ETranslations.perp_trade_button_enable_trading,
+  });
+  expect(button.hasAttribute('disabled')).toBe(false);
+  act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+  expect(button.hasAttribute('disabled')).toBe(true);
+});
+
 it('shows geographic restrictions ahead of Enable Trading', () => {
   isAgentReady = false;
   perpConfigCommon.ipDisablePerp = true;
@@ -1165,7 +1249,11 @@ it('shows geographic restrictions ahead of Enable Trading', () => {
   expect(screen.getByTestId('perps-simple-submit').textContent).toContain(
     'trading_unavailable',
   );
-  expect(screen.queryByText('Enable Trading')).toBeNull();
+  expect(
+    screen.queryByRole('button', {
+      name: ETranslations.perp_trade_button_enable_trading,
+    }),
+  ).toBeNull();
 });
 
 it('dismisses the order type dialog before popping a wide screen', () => {
@@ -1386,4 +1474,123 @@ it('can reapply the prior leverage after an unobserved external reversal and wai
       formData: expect.objectContaining({ leverage: 10, size: '10' }),
     }),
   );
+});
+
+async function reviewWithDialog() {
+  const orderConfirm = jest.requireActual<
+    typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+  >('../components/TradingPanel/modals/OrderConfirmModal');
+  showOrderConfirmDialog.mockImplementationOnce((options) => {
+    orderConfirm.showOrderConfirmDialog(
+      options as Parameters<typeof orderConfirm.showOrderConfirmDialog>[0],
+    );
+    return { close: closeSettings };
+  });
+  const page = render(<PerpSimpleOrder />);
+  fireEvent.click(page.getByTestId('perps-simple-submit'));
+  const dialog = render(<>{dialogContent}</>);
+  await act(async () => {});
+  return { page, dialog };
+}
+
+it('invalidates a reviewed Easy order while the selected wallet leads the trading account', async () => {
+  const quote = Promise.withResolvers<string>();
+  getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+  const { page, dialog } = await reviewWithDialog();
+  await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+  act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+  await act(async () => quote.resolve('50000'));
+  expect([
+    page.getByTestId('perps-simple-submit').hasAttribute('disabled'),
+    submitOrder.mock.calls.length,
+  ]).toEqual([true, 0]);
+});
+
+it('keeps an add from a closed or reversed BTC long out of both submission paths', async () => {
+  route.params.addPositionAccountAddress = activeAddress;
+  const publish = (szi?: string) => {
+    const position = {
+      coin: 'BTC',
+      szi: szi ?? '0',
+    } as import('@onekeyhq/shared/types/hyperliquid').IPerpsAssetPosition['position'];
+    testStore.set(positionsAtom(), {
+      accountAddress: activeAddress,
+      activePositions: szi ? [{ type: 'oneWay', position }] : [],
+    });
+  };
+  const dispatched: number[] = [];
+  for (const direct of [true, false]) {
+    skipOrderConfirm = direct;
+    publish('2');
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+    const { page, dialog } = direct
+      ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+      : await reviewWithDialog();
+    await act(async () =>
+      fireEvent.click(
+        (dialog ?? page).getByTestId(
+          direct ? 'perps-simple-submit' : 'perp-btn',
+        ),
+      ),
+    );
+    act(() => publish(direct ? undefined : '-2'));
+    await act(async () => quote.resolve('50000'));
+    dispatched.push(submitOrder.mock.calls.length);
+    dialog?.unmount();
+    page.unmount();
+  }
+  expect(dispatched).toEqual([0, 0]);
+  skipOrderConfirm = true;
+  publish('2');
+  const page = render(<PerpSimpleOrder />);
+  await act(async () =>
+    fireEvent.click(page.getByTestId('perps-simple-submit')),
+  );
+  expect(submitOrder).toHaveBeenCalledTimes(1);
+  expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
+    title: ETranslations.position_or_account_changed__msg,
+  });
+});
+
+it('updates the ticket and its open confirmation when the first positions arrive', async () => {
+  exchangeMode = 'isolated';
+  const { useHyperliquidActions } =
+    await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
+  const { ProviderJotaiContextHyperliquid } =
+    await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+  const { result } = renderHook(useHyperliquidActions, {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <ProviderJotaiContextHyperliquid store={testStore}>
+        {children}
+      </ProviderJotaiContextHyperliquid>
+    ),
+  });
+  type IFrame = Parameters<
+    typeof result.current.current.updateAllDexsClearinghouseState
+  >[0];
+  const publish = async (user: string) => {
+    await result.current.current.updateAllDexsClearinghouseState({
+      user,
+      clearinghouseStates: [['', { assetPositions: [] }]],
+    } as unknown as IFrame);
+  };
+  testStore.set(positionsAtom(), {
+    accountAddress: 'old-account',
+    activePositions: [],
+  });
+  await publish('old-account');
+  const { page, dialog } = await reviewWithDialog();
+  const ticketPreview = () =>
+    page.getByLabelText(ETranslations.perp_est_liq_price).textContent;
+  const confirmPreview = () =>
+    dialog.getByText(ETranslations.perp_position_liq_price).parentElement
+      ?.lastElementChild?.textContent;
+  expect([ticketPreview(), confirmPreview()]).toEqual(['--', '--']);
+  expect(page.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
+    false,
+  );
+  await act(async () => publish('account-a'));
+  expect(ticketPreview()).toMatch(/\d/);
+  expect(confirmPreview()).toMatch(/\d/);
 });

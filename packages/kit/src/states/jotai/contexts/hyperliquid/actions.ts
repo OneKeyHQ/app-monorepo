@@ -115,6 +115,7 @@ import {
   confirmedTradeInstrumentAtom,
   connectionStateAtom,
   contextAtomMethod,
+  emptyPerpsPositions,
   l2BookAtom,
   limitPriceSeedAtom,
   openTokenSelectorsAtom,
@@ -952,10 +953,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         normalizePerpsAccountAddress(activePosition?.accountAddress) !==
         activeAccountAddress
       ) {
-        set(perpsActivePositionAtom(), {
-          accountAddress: activeAccountAddress,
-          activePositions: [],
-        });
+        set(perpsActivePositionAtom(), emptyPerpsPositions);
       }
       const activeOpenOrders = get(perpsActiveOpenOrdersAtom());
       if (
@@ -1009,10 +1007,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           normalizePerpsAccountAddress(activePosition?.accountAddress) !==
           activeAccountAddress
         ) {
-          set(perpsActivePositionAtom(), {
-            accountAddress: activeAccountAddress,
-            activePositions: [],
-          });
+          set(perpsActivePositionAtom(), emptyPerpsPositions);
         }
         return;
       }
@@ -2709,10 +2704,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         await this.clearActiveAccountData.call(set);
       } else {
         if (cleanupPlan.shouldClearPositionData) {
-          set(perpsActivePositionAtom(), {
-            accountAddress: undefined,
-            activePositions: [],
-          });
+          set(perpsActivePositionAtom(), emptyPerpsPositions);
         }
         if (cleanupPlan.shouldClearOpenOrdersData) {
           this.resetOpenOrdersByDexCache();
@@ -3216,10 +3208,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   });
 
   clearActiveAccountData = contextAtomMethod(async (get, set) => {
-    set(perpsActivePositionAtom(), {
-      accountAddress: undefined,
-      activePositions: [],
-    });
+    set(perpsActivePositionAtom(), emptyPerpsPositions);
     set(perpsActiveOpenOrdersAtom(), {
       accountAddress: undefined,
       openOrders: [],
@@ -4905,8 +4894,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         tradingUiMode?: IPerpsTradingUiMode;
         position: IPerpsAssetPosition['position'];
+        expectedAccountAddress: string;
         isMobile: boolean;
         onShowDialog: (params: {
+          expectedAccountAddress: string;
           tradingUiMode?: IPerpsTradingUiMode;
           coin: string;
           szDecimals: number;
@@ -4931,6 +4922,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       }
 
       const tpslParams = {
+        expectedAccountAddress: params.expectedAccountAddress,
         tradingUiMode: params.tradingUiMode,
         coin: position.coin,
         szDecimals: tokenInfo.universe?.szDecimals ?? 2,

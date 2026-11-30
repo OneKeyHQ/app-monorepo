@@ -61,9 +61,10 @@ jest.mock('./useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => ({ displayName: 'BTCUSDC', baseName: 'BTC' }),
 }));
 jest.mock('./usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedActivePositions: () => [
-    { position: { coin: 'BTC', szi: mockSize } },
-  ],
+  usePerpsAccountScopedPositionsState: () => ({
+    accountAddress: '0xabc',
+    activePositions: [{ position: { coin: 'BTC', szi: mockSize } }],
+  }),
 }));
 jest.mock('../components/OrderInfoPanel/SetTpslModal', () => ({
   showSetTpslDialog: (...args: unknown[]) => mockShowTpsl(...args),

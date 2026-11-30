@@ -2,7 +2,6 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Button, IconButton, XStack, YStack } from '@onekeyhq/components';
-import { usePerpsActiveTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   perpsActiveAssetCtxAtom,
   useSettingsValuePersistAtom,
@@ -18,10 +17,10 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
+import { usePerpsAccountScopedActiveTwapOrders } from '../../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsAccountScopedOpenOrdersByCoin } from '../../hooks/usePerpsAccountScopedOpenOrdersByCoin';
 import { useShowPositionShare } from '../../hooks/useShowPositionShare';
-import { getPerpsAccountScopedListData } from '../../utils/accountScopedData';
 import { simplePrice } from '../../utils/simpleDisplay';
 import {
   getSimpleOrderSummary,
@@ -91,15 +90,11 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
-  const [twapState] = usePerpsActiveTwapOrdersAtom();
-  const twapOrders = getPerpsAccountScopedListData({
-    activeAccountAddress: accountAddress,
-    dataAccountAddress: twapState.accountAddress,
-    data: twapState.twapOrders.filter(
-      (order) =>
-        order.state.coin === coin && !isSpotInstrument(order.state.coin),
-    ),
-  });
+  const { twapOrders: activeTwapOrders } =
+    usePerpsAccountScopedActiveTwapOrders(accountAddress);
+  const twapOrders = activeTwapOrders.filter(
+    (order) => order.state.coin === coin && !isSpotInstrument(order.state.coin),
+  );
   const symbol = parseDexCoin(coin).displayName;
   const quantity = (value: BigNumber.Value) => {
     const number = new BigNumber(value);

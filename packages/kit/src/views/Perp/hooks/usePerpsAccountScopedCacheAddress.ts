@@ -3,11 +3,16 @@ import { useMemo } from 'react';
 import {
   getPerpsAccountDisplaySnapshotEntry,
   usePerpsAccountDisplaySnapshotAtom,
+  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector/atoms';
-import { isPerpsAccountSelectionResolved } from '../utils/accountScopedData';
+import {
+  isPerpsAccountAddressMatched,
+  isPerpsAccountSelectionResolved,
+} from '../utils/accountScopedData';
 
 export function usePerpsAccountScopedCacheAddress() {
   const [activeAccount] = usePerpsActiveAccountAtom();
@@ -51,4 +56,27 @@ export function usePerpsAccountScopedCacheAddress() {
     selectedWalletAccount.indexedAccount?.id,
     selectedWalletAccount.ready,
   ]);
+}
+
+export function useIsPerpsAccountSelectionResolved() {
+  const [activeAccount] = usePerpsActiveAccountAtom();
+  const [{ selectAccountLoading }] = usePerpsAccountLoadingInfoAtom();
+  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
+  const selectedAccount = selectedWalletAccount.account;
+  return (
+    isPerpsAccountSelectionResolved({
+      selectedWalletReady: selectedWalletAccount.ready,
+      selectAccountLoading,
+      selectedAccountId: selectedAccount?.id,
+      selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
+      activeAccountId: activeAccount.accountId,
+      activeIndexedAccountId: activeAccount.indexedAccountId,
+    }) &&
+    (!selectedAccount?.id ||
+      !accountUtils.isExternalAccount({ accountId: selectedAccount.id }) ||
+      isPerpsAccountAddressMatched({
+        activeAccountAddress: activeAccount.accountAddress,
+        dataAccountAddress: selectedAccount.address,
+      }))
+  );
 }
