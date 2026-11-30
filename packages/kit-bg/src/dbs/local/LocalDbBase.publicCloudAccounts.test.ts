@@ -1921,6 +1921,69 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
       expect(buildExplicit).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('creates the local account without writing or scheduling an inaccessible tombstone', async () => {
+    const db = new PublicAccountTestDb();
+    const value = account(1);
+    const source = db.prepareSources([value]).get(value.id);
+    if (!source) throw new OneKeyLocalError('Missing test source');
+    const tombstone = { ...source, isDeleted: true };
+    db.put(ELocalDBStoreNames.CloudSyncItem, tombstone);
+    const syncWrites = jest.fn();
+    db.setBackgroundApi({
+      serviceKeylessCloudSync: {
+        runWithCloudSyncKeyLock: async <T>(operation: () => Promise<T>) =>
+          operation(),
+      },
+      servicePrimeCloudSync: {
+        syncManagers: {
+          account: {
+            getSyncCredential: async () => undefined,
+            buildExistingSyncItemsInfo: async () => ({
+              existingSyncItems: [tombstone],
+              newSyncItems: [source],
+              existingSyncItemsInfo: {},
+            }),
+            buildSyncItemForExplicitAccountCreation: async ({
+              onDeferred,
+            }: {
+              onDeferred: (key: string) => void;
+            }) => {
+              onDeferred(tombstone.id);
+              return undefined;
+            },
+            txWithSyncFlowOfDBRecordCreating: async ({
+              newSyncItems,
+              existingSyncItems,
+              runDbTxFn,
+            }: {
+              newSyncItems: IDBCloudSyncItem[];
+              existingSyncItems: IDBCloudSyncItem[];
+              runDbTxFn: () => ReturnType<LocalDbBase['addAccountsToWallet']>;
+            }) => {
+              syncWrites(newSyncItems, existingSyncItems);
+              return runDbTxFn();
+            },
+          },
+        },
+      },
+    } as unknown as IBackgroundApi);
+    await withPublicAccountCreationContext((publicAccountCreationContext) =>
+      db.addAccountsToWallet({
+        walletId: WALLET.id,
+        accounts: [value],
+        publicAccountCreationContext,
+        skipEventEmit: true,
+      }),
+    );
+    expect(syncWrites).toHaveBeenCalledWith([], []);
+    expect(
+      db.stores.get(ELocalDBStoreNames.Account)?.get(value.id),
+    ).toMatchObject({ id: value.id });
+    expect(
+      db.stores.get(ELocalDBStoreNames.CloudSyncItem)?.get(source.id),
+    ).toEqual(tombstone);
+  });
 });
 
 describe('metadata scene source version guard', () => {

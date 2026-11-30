@@ -6,6 +6,7 @@ import {
   IncorrectMasterPassword,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -295,10 +296,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     target,
     syncCredential,
     creationContext,
+    onDeferred,
   }: {
     target: ICloudSyncTargetAccount;
     syncCredential: ICloudSyncCredential | undefined;
     creationContext: IPublicAccountCreationContext | undefined;
+    onDeferred?: (syncItemId: string) => void;
   }): Promise<{ item: IDBCloudSyncItem; name: string } | undefined> {
     if (!isPublicAccountCreationContext(creationContext)) return undefined;
     const snapshot = await this.snapshotForTarget(target);
@@ -311,18 +314,35 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     });
     if (!existing?.isDeleted && !existing?.pendingPublicAccountDeletionAt)
       return undefined;
+    const deferRestore = (
+      reason: 'credential_missing' | 'credential_mismatch' | 'decrypt_failed',
+    ) => {
+      onDeferred?.(key);
+      defaultLogger.cloudSync.account.restoreDeferred({
+        reason,
+        hasDeletionMarker: existing.isDeleted,
+        hasPendingDeletion: Boolean(existing.pendingPublicAccountDeletionAt),
+      });
+    };
+    if (!syncCredential) {
+      deferRestore('credential_missing');
+      return undefined;
+    }
     if (
-      !syncCredential ||
-      (existing.pwdHash &&
-        cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash)
-    )
-      throw new OneKeyLocalError(
-        'Unlock Cloud before restoring this synced account.',
-      );
-    const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
-      item: { ...existing },
-      syncCredential,
-    });
+      existing.pwdHash &&
+      cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash
+    ) {
+      deferRestore('credential_mismatch');
+      return undefined;
+    }
+    const decrypted = await cloudSyncItemBuilder
+      .decryptSyncItem({ item: { ...existing }, syncCredential })
+      .catch((error: unknown) => {
+        if (!(error instanceof IncorrectMasterPassword)) throw error;
+        deferRestore('decrypt_failed');
+        return undefined;
+      });
+    if (!decrypted) return undefined;
     const parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,

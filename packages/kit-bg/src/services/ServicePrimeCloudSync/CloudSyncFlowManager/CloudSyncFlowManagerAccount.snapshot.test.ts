@@ -643,6 +643,38 @@ describe('public account snapshot Cloud scene integration', () => {
     ).resolves.toEqual([]);
   });
 
+  test.each(['missing', 'mismatch', 'decrypt-failed'] as const)(
+    'explicit re-add defers a tombstone when its credential is %s',
+    async (scenario) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const record = await encryptedItem(h.manager, snapshot);
+      record.isDeleted = true;
+      if (scenario === 'mismatch') record.pwdHash = 'foreign-cloud-fixture';
+      if (scenario === 'decrypt-failed') record.data = 'invalid-ciphertext';
+      h.pool.set(record.id, record);
+      const saved = { ...record };
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const onDeferred = jest.fn();
+      await withPublicAccountCreationContext(async (creationContext) => {
+        await expect(
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: scenario === 'missing' ? undefined : credential,
+            creationContext,
+            onDeferred,
+          }),
+        ).resolves.toBeUndefined();
+      });
+      expect(onDeferred).toHaveBeenCalledWith(record.id);
+      expect(h.pool.get(record.id)).toEqual(saved);
+    },
+  );
+
   test('explicit re-add rejects an unknown tombstone, a changed identity or a timestamp that does not advance', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();

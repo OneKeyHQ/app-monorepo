@@ -11049,6 +11049,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       { item: IDBCloudSyncItem; name: string }
     >();
     const trustedIndexNames = new Map<string, string>();
+    const deferredRestoreKeys = new Set<string>();
     if (isPublicAccountCreationContext(publicAccountCreationContext)) {
       const syncCredential = await syncManager.getSyncCredential();
       for (const account of accounts) {
@@ -11061,21 +11062,24 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             },
             syncCredential,
             creationContext: publicAccountCreationContext,
+            onDeferred: (key) => deferredRestoreKeys.add(key),
           });
         if (restored) {
           account.name = restored.name;
           explicitRestores.set(account.id, restored);
         }
       }
-      const restoredKeys = new Set(
-        Array.from(explicitRestores.values(), (restored) => restored.item.id),
-      );
+      // Leave inaccessible tombstones intact and out of this upload.
+      const replacedSyncKeys = new Set([
+        ...deferredRestoreKeys,
+        ...Array.from(explicitRestores.values(), (restored) => restored.item.id),
+      ]);
       const info = existingSyncItemsInfoResult000025394378263443374653;
       info.existingSyncItems = info.existingSyncItems.filter(
-        (item) => !restoredKeys.has(item.id),
+        (item) => !replacedSyncKeys.has(item.id),
       );
       info.newSyncItems = [
-        ...info.newSyncItems.filter((item) => !restoredKeys.has(item.id)),
+        ...info.newSyncItems.filter((item) => !replacedSyncKeys.has(item.id)),
         ...Array.from(explicitRestores.values(), (restored) => restored.item),
       ];
       // Preserve the existing index-name sync flow, prepared outside this tx.
@@ -11501,6 +11505,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           return addResults0;
         },
       );
+      if (deferredRestoreKeys.size) {
+        defaultLogger.cloudSync.account.localCreationCommitted({
+          deferredRestoreCount: deferredRestoreKeys.size,
+        });
+      }
       // Never cache before commit: a failed transaction must retry the repair.
       if (repairedAvatarSeed)
         this.repairedAccountAvatarSeeds.set(walletId, repairedAvatarSeed);
