@@ -397,41 +397,42 @@ function resolveLongPressActionKey({
 }
 
 export const WATCHLIST_MOVE_TO_TOP_ACTION = 'watchlist-move-to-top';
+export const WATCHLIST_ADD_ACTION = 'watchlist-add';
 export const WATCHLIST_REMOVE_ACTION = 'watchlist-remove';
 
-// The Favorites long-press menu as a native menu. Where NativeList presents it
-// (iOS 16+ and Android) it replaces `watchlist-menu`; otherwise that key keeps
-// opening the inline action bar.
-export function buildWatchlistContextMenu({
-  isFirst,
-  moveToTopTitle,
-  removeTitle,
-}: {
-  isFirst: boolean;
-  moveToTopTitle: string;
-  removeTitle: string;
-}): NativeListContextMenu {
+const WATCHLIST_MENU_ACTIONS = {
+  moveToTop: {
+    actionKey: WATCHLIST_MOVE_TO_TOP_ACTION,
+    iosSystemImage: 'arrow.up.to.line',
+    icon: 'AlignTopOutline',
+  },
+  add: {
+    actionKey: WATCHLIST_ADD_ACTION,
+    iosSystemImage: 'star',
+    icon: 'StarOutline',
+  },
+  remove: {
+    actionKey: WATCHLIST_REMOVE_ACTION,
+    iosSystemImage: 'star.slash',
+    icon: 'DeleteOutline',
+    destructive: true,
+  },
+} as const;
+
+export type IWatchlistMenuEntry = keyof typeof WATCHLIST_MENU_ACTIONS;
+
+// The Market long-press menus as native menus. Where NativeList presents one
+// (iOS 16+ and Android) it replaces the row's `longPressActionKey`; otherwise
+// that key keeps opening the inline action bar.
+export function buildWatchlistContextMenu(
+  entries: readonly IWatchlistMenuEntry[],
+  titles: Readonly<Record<IWatchlistMenuEntry, string>>,
+): NativeListContextMenu {
   return {
-    actions: [
-      // Context menus hide entries that do not apply rather than dim them.
-      ...(isFirst
-        ? []
-        : [
-            {
-              actionKey: WATCHLIST_MOVE_TO_TOP_ACTION,
-              title: moveToTopTitle,
-              iosSystemImage: 'arrow.up.to.line',
-              icon: 'AlignTopOutline',
-            },
-          ]),
-      {
-        actionKey: WATCHLIST_REMOVE_ACTION,
-        title: removeTitle,
-        iosSystemImage: 'star.slash',
-        icon: 'DeleteOutline',
-        destructive: true,
-      },
-    ],
+    actions: entries.map((entry) => ({
+      ...WATCHLIST_MENU_ACTIONS[entry],
+      title: titles[entry],
+    })),
   };
 }
 
@@ -919,6 +920,7 @@ const MARKET_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
   'metrics',
   'style',
   'accessibilityLabel',
+  'contextMenu',
 ]);
 
 export function buildMarketNativeRowPatches(

@@ -287,9 +287,9 @@ describe('market native list rows', () => {
     expect(row.pressInActionKey).toBe('prewarm-detail');
   });
 
-  it('builds the Favorites native menu and hides Move to top on the first row', () => {
-    const titles = { moveToTopTitle: 'Move to top', removeTitle: 'Remove' };
-    expect(buildWatchlistContextMenu({ isFirst: false, ...titles })).toEqual({
+  it('builds the native menus from their entries in order', () => {
+    const titles = { moveToTop: 'Move to top', add: 'Add', remove: 'Remove' };
+    expect(buildWatchlistContextMenu(['moveToTop', 'remove'], titles)).toEqual({
       actions: [
         {
           actionKey: 'watchlist-move-to-top',
@@ -306,11 +306,16 @@ describe('market native list rows', () => {
         },
       ],
     });
-    expect(
-      buildWatchlistContextMenu({ isFirst: true, ...titles }).actions.map(
-        (action) => action.actionKey,
-      ),
-    ).toEqual(['watchlist-remove']);
+    expect(buildWatchlistContextMenu(['add'], titles)).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-add',
+          title: 'Add',
+          iosSystemImage: 'star',
+          icon: 'StarOutline',
+        },
+      ],
+    });
   });
 
   it('opens the favorite menu on long press outside the watchlist', () => {
