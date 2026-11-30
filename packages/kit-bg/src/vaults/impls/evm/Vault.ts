@@ -2018,7 +2018,16 @@ export default class Vault extends VaultBase {
         key: ETranslations.tx_confirm_fee_unavailable__title,
       });
     }
-    if (!useLocalRevocationGas) return result;
+    const selfPaidQuote = {
+      ...quote,
+      payer: 'user' as const,
+      megafuelEligible: undefined,
+      gasAccountEligible: false,
+      gasAccountQuote: undefined,
+      gasAccountScenarioReason: undefined,
+      gasAccountSkipReason: undefined,
+    };
+    if (!useLocalRevocationGas) return { data: { data: selfPaidQuote } };
 
     // The empty self-call runs after the delegation is cleared. EIP-7702 charges
     // 25,000 for its one authorization; EIP-3529 caps the refund at one fifth.
@@ -2048,7 +2057,7 @@ export default class Vault extends VaultBase {
         gasLimitForDisplay: String(gasAfterRefund),
       };
     });
-    return { data: { data: { ...quote, gasEIP1559 } } };
+    return { data: { data: { ...selfPaidQuote, gasEIP1559 } } };
   }
 
   override async estimateFeeByRpc(

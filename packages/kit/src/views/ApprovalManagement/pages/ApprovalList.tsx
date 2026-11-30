@@ -133,7 +133,7 @@ function ApprovalList() {
     ? networkId
     : searchNetworkId;
   const request = useApprovalListRequest(
-    `${accountId}:${queryNetworkId}:${indexedAccountId}`,
+    `${accountId}:${networkId}:${queryNetworkId}:${indexedAccountId}`,
   );
   const { run } = usePromiseResult(async () => {
     request.current += 1;
@@ -169,18 +169,31 @@ function ApprovalList() {
         realAccountId = accounts[0]?.id ?? accountId;
       }
 
-      const resp =
-        await backgroundApiProxy.serviceApproval.fetchAccountApprovals({
+      const tokenRequest =
+        backgroundApiProxy.serviceApproval.fetchAccountApprovals({
           accountId: realAccountId,
           networkId: queryNetworkId,
           indexedAccountId,
           networksEnabledOnly: false,
         });
+      const delegationRequest =
+        queryNetworkId === networkId
+          ? tokenRequest
+          : backgroundApiProxy.serviceApproval.fetchAccountApprovals({
+              accountId,
+              networkId,
+              indexedAccountId,
+              networksEnabledOnly: false,
+            });
+      const [resp, delegationResponse] = await Promise.all([
+        tokenRequest,
+        delegationRequest,
+      ]);
 
       if (sequence !== request.current) return;
       updateApprovalList({
         data: resp.contractApprovals,
-        delegations: resp.delegations,
+        delegations: delegationResponse.delegations,
       });
       updateTokenMap({ data: resp.tokenMap });
       updateContractMap({ data: resp.contractMap });
@@ -197,6 +210,7 @@ function ApprovalList() {
     request,
     updateApprovalListState,
     accountId,
+    networkId,
     queryNetworkId,
     indexedAccountId,
     updateApprovalList,
@@ -348,7 +362,7 @@ function ApprovalList() {
             if (!networkUtils.isAllNetwork({ networkId })) {
               approvalListInitRef.current = false;
               request.current += 1;
-              updateApprovalList({ data: [] });
+              updateApprovalList({ data: [], delegations });
             }
             updateSearchNetwork(value);
           }}
@@ -366,6 +380,7 @@ function ApprovalList() {
     );
   }, [
     searchNetworkId,
+    delegations,
     updateSearchNetwork,
     walletId,
     accountId,
@@ -536,7 +551,7 @@ function ApprovalList() {
         {isEip7702List ? (
           <ScrollView>
             <Eip7702DelegationList
-              key={`${accountId}:${queryNetworkId}`}
+              key={`${accountId}:${networkId}`}
               delegations={delegations}
               revokeDisabled={accountUtils.isWatchingWallet({ walletId })}
             />

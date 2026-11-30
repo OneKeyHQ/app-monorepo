@@ -22,7 +22,6 @@ import {
   convertDeviceError,
   convertDeviceResponse,
 } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
-import { CoreSDKLoader } from '@onekeyhq/shared/src/hardware/instance';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
@@ -58,56 +57,6 @@ async function hardwareEvmSignTransaction({
   const { connectId = '', deviceId } = dbDevice;
 
   const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
-
-  if (unsignedTx.revokeDelegation) {
-    const {
-      buildRevocationEnvelope,
-      parseRevocationSignature,
-      finishSignedRevocation,
-    } = await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
-    const { transaction, auth } = await buildRevocationEnvelope(
-      encodedTx,
-      encodedTx.from,
-      String(chainId),
-    );
-    const { getHDPath } = await CoreSDKLoader();
-    const addressN = getHDPath(path);
-    const hex = (n: number | bigint) => `0x${n.toString(16)}`;
-    const result = await convertDeviceResponse(async () =>
-      sdk.evmSignTransaction(connectId, deviceId, {
-        ...deviceCommonParams,
-        path: addressN,
-        transaction: {
-          to: transaction.to,
-          chainId,
-          value: '0x0',
-          data: '0x',
-          gasLimit: hex(transaction.gas),
-          nonce: hex(transaction.nonce),
-          maxFeePerGas: hex(transaction.maxFeePerGas),
-          maxPriorityFeePerGas: hex(transaction.maxPriorityFeePerGas),
-          authorizationList: [{ ...auth, nonce: hex(auth.nonce), addressN }],
-        },
-      }),
-    );
-    if (result.authorizationSignatures?.length !== 1)
-      throw new OneKeyLocalError('Missing EIP-7702 authorization signature');
-    const inner = result.authorizationSignatures[0];
-    const authorization = {
-      ...auth,
-      ...parseRevocationSignature(inner.r, inner.s, inner.yParity),
-    };
-    const outerV = Number(result.v);
-    return finishSignedRevocation(
-      encodedTx,
-      { ...transaction, authorizationList: [authorization] },
-      parseRevocationSignature(
-        result.r,
-        result.s,
-        outerV >= 27 ? outerV - 27 : outerV,
-      ),
-    );
-  }
 
   const { hwTransaction, unsignedTx: tx } = buildHardwareEvmTransaction({
     ...encodedTx,

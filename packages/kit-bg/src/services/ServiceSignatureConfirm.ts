@@ -625,7 +625,40 @@ class ServiceSignatureConfirm extends ServiceBase {
       decodedTx.isLocalParsed && decodedTx.txDisplay,
     );
 
-    if (
+    if (unsignedTx.revokeDelegation && parsedTx?.display) {
+      const { delegateAddress, title } = unsignedTx.revokeDelegation;
+      const addresses = new Set([
+        decodedTx.owner.toLowerCase(),
+        delegateAddress.toLowerCase(),
+      ]);
+      decodedTx.txDisplay = {
+        title,
+        alerts: parsedTx.display.alerts,
+        components: mergeServerAddressRiskTagsIntoComponents({
+          localComponents: [
+            convertNetworkToSignatureConfirmNetwork({ networkId }),
+            convertAddressToSignatureConfirmAddress({
+              address: decodedTx.owner,
+            }),
+            {
+              type: EParseTxComponentType.Address,
+              label: appLocale.intl.formatMessage({
+                id: ETranslations.approval__eip7702_current_delegate__title,
+              }),
+              address: delegateAddress,
+              networkId,
+              tags: [],
+            },
+          ],
+          serverComponents: parsedTx.display.components.filter(
+            (component) =>
+              component.type === EParseTxComponentType.Address &&
+              addresses.has(component.address.toLowerCase()),
+          ),
+        }),
+      };
+      decodedTx.hasServerSecurityAnalysis = true;
+    } else if (
       parsedTx?.display &&
       !forceLocalVaultDisplay &&
       !shouldUseLocalDisplay &&
@@ -828,31 +861,6 @@ class ServiceSignatureConfirm extends ServiceBase {
       });
     }
 
-    if (
-      unsignedTx.revokeDelegation &&
-      parsedTx?.display &&
-      decodedTx.txDisplay
-    ) {
-      const { delegateAddress } = unsignedTx.revokeDelegation;
-      const display = decodedTx.txDisplay;
-      if (
-        !display.components.some(
-          (c) =>
-            c.type === EParseTxComponentType.Address &&
-            c.address.toLowerCase() === delegateAddress.toLowerCase(),
-        )
-      ) {
-        display.components.push({
-          type: EParseTxComponentType.Address,
-          label: appLocale.intl.formatMessage({
-            id: ETranslations.approval__eip7702_current_delegate__title,
-          }),
-          address: delegateAddress,
-          tags: [],
-          networkId,
-        });
-      }
-    }
     return decodedTx;
   }
 

@@ -100,9 +100,29 @@ describe('EIP-7702 revocation', () => {
     });
     estimateFeeByApi
       .mockResolvedValueOnce(quote('25464'))
-      .mockResolvedValueOnce(quote('46000'));
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            ...quote('46000').data.data,
+            payer: 'megafuel',
+            megafuelEligible: { sponsorable: true, sponsorName: 'Sponsor' },
+            gasAccountEligible: true,
+            gasAccountQuote: { quoteId: 'unused' },
+          },
+        },
+      });
     await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
-    await expect(vault.estimateFee(params)).resolves.toEqual(quote('46000'));
+    await expect(vault.estimateFee(params)).resolves.toMatchObject({
+      data: {
+        data: {
+          ...quote('46000').data.data,
+          payer: 'user',
+          megafuelEligible: undefined,
+          gasAccountEligible: false,
+          gasAccountQuote: undefined,
+        },
+      },
+    });
     expect(estimateFeeByApi).toHaveBeenCalledWith({
       ...params,
       gasAccountEnabled: false,
@@ -143,6 +163,7 @@ describe('EIP-7702 revocation', () => {
       encodedTx: undefined,
       gasAccountEnabled: false,
     });
+    expect(quote.payer).toBe('user');
     expect(quote.gasEIP1559).toEqual(
       [rates, { ...rates, maxFeePerGas: '45' }].map((rate) => ({
         ...rate,

@@ -226,7 +226,22 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
   });
 
   it('accepts only an explicit revocation review for a delegation transaction', async () => {
-    const response = buildParsedTx({ components: [] });
+    const response = buildParsedTx({
+      components: [
+        {
+          type: EParseTxComponentType.Network,
+          networkId: 'evm--1',
+          label: 'Wrong network',
+        },
+        {
+          type: EParseTxComponentType.Address,
+          address: '0xother',
+          label: 'Wrong owner',
+          tags: [],
+        },
+      ],
+      alerts: ['Review risk'],
+    });
     const params = {
       networkId,
       accountId,
@@ -245,13 +260,15 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
       ...response,
       type: EParseTxType.RevokeDelegation,
     }).buildDecodedTx(params);
-    expect(decodedTx.txDisplay?.title).toBe(response.display?.title);
-    expect(decodedTx.txDisplay?.components).toContainEqual(
-      expect.objectContaining({
-        type: EParseTxComponentType.Address,
-        address: contractAddress,
-      }),
-    );
+    expect(decodedTx.txDisplay).toMatchObject({
+      title: 'Revoke',
+      alerts: ['Review risk'],
+      components: [
+        { type: EParseTxComponentType.Network, networkId },
+        { type: EParseTxComponentType.Address, address: accountAddress },
+        { type: EParseTxComponentType.Address, address: contractAddress },
+      ],
+    });
   });
 
   it('keeps Starknet privacy metadata out of both confirmation and direct remote parsing', async () => {
