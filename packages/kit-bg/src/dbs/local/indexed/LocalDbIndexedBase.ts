@@ -444,21 +444,49 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         const bucketNames = Object.values(EIndexedDBBucketNames);
         const storageBuckets = (globalThis.navigator as INavigator | undefined)
           ?.storageBuckets;
+        const operationId = generateUUID();
+        const pending = new Set<string>();
+        const log = (name: string, event: string, deadlineMs?: number) =>
+          defaultLogger.setting.page.appResetStage({
+            operationId,
+            stage: `walletDatabase:${name}`,
+            event,
+            ...(deadlineMs === undefined ? {} : { deadlineMs }),
+          });
+        // Observe delayed databases without changing their cleanup outcome.
+        const reportAfterMs = 5000;
+        const timer = setTimeout(() => {
+          for (const name of pending) log(name, 'timeout', reportAfterMs);
+        }, reportAfterMs);
         const results = await Promise.allSettled(
           bucketNames.map(async (bucketName) => {
-            if (storageBuckets) {
-              // Whole-bucket deletion closes the browser's bucket
-              // connections. Do not open or individually delete its IDB first.
-              await storageBuckets.delete(bucketName);
-              return;
+            const name = storageBuckets
+              ? bucketName
+              : indexedDBUtils.buildDbName(bucketName);
+            pending.add(name);
+            log(name, 'start');
+            try {
+              if (storageBuckets) {
+                // Whole-bucket deletion closes the browser's bucket
+                // connections. Do not open or individually delete its IDB first.
+                await storageBuckets.delete(bucketName);
+              } else {
+                await IndexedDBPromised.clearDatabaseForReset(
+                  globalThis.indexedDB,
+                  name,
+                  () => onBlocked?.(bucketName),
+                );
+              }
+              log(name, 'cleared');
+            } catch (error) {
+              log(name, 'failed');
+              throw error;
+            } finally {
+              pending.delete(name);
             }
-            await IndexedDBPromised.clearDatabaseForReset(
-              globalThis.indexedDB,
-              indexedDBUtils.buildDbName(bucketName),
-              () => onBlocked?.(bucketName),
-            );
           }),
         );
+        clearTimeout(timer);
         const failedIndex = results.findIndex(
           (result) => result.status === 'rejected',
         );
