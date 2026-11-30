@@ -1490,6 +1490,11 @@ function TxConfirmActions(props: IProps) {
       );
     }
 
+    if (unsignedTx?.revokeDelegation) {
+      return intl.formatMessage({
+        id: ETranslations.approval__eip7702_revoke__action,
+      });
+    }
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
     }
@@ -1510,6 +1515,7 @@ function TxConfirmActions(props: IProps) {
 
     return intl.formatMessage({ id: ETranslations.global_confirm });
   }, [
+    unsignedTx?.revokeDelegation,
     gasAccountRetryState,
     gasAccountRetryRemainingSec,
     intl,
@@ -1517,6 +1523,13 @@ function TxConfirmActions(props: IProps) {
     sendFeeStatus.discountPercent,
     signOnly,
   ]);
+
+  let cancelText;
+  if (unsignedTx?.revokeDelegation) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_not_now });
+  } else if (cancelAsBack) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_back });
+  }
 
   return (
     <Page.Footer
@@ -1548,11 +1561,7 @@ function TxConfirmActions(props: IProps) {
         }}
         onConfirmText={confirmText}
         onConfirm={readOnly ? undefined : handleOnConfirm}
-        onCancelText={
-          cancelAsBack
-            ? intl.formatMessage({ id: ETranslations.global_back })
-            : undefined
-        }
+        onCancelText={cancelText}
         onCancel={handleOnCancel}
         $gtMd={{
           flexDirection: 'row',

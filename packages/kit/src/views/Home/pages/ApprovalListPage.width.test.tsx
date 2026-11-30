@@ -2,19 +2,24 @@
 
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import ApprovalListPage from './ApprovalListPage';
 
 import type { LayoutChangeEvent } from 'react-native';
 
 let mockIsNative = true;
+let mockDelegations: { riskReason?: string }[] = [];
+let mockSetDelegations: Dispatch<SetStateAction<typeof mockDelegations>>;
 let mockGtLg = false;
 let mockInitialized = false;
 let mockSetInitialized: Dispatch<SetStateAction<boolean>> | undefined;
 let mockNativeLayout: ((event: LayoutChangeEvent) => void) | undefined;
 const mockApprovalProps: Array<{ tableLayout?: boolean }> = [];
 const mockRun = () => {};
+const mockActions = {
+  current: { updateApprovalList: () => {}, updateApprovalListState: () => {} },
+};
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -43,6 +48,7 @@ jest.mock('@onekeyhq/components', () => {
     IconButton: () => null,
     NavBackButton: () => null,
     Page: Object.assign(Box, { Body: Box, Container, Header: () => null }),
+    ScrollView: Box,
     SizableText: Box,
     Skeleton: Object.assign(() => null, {
       BodyLg: () => null,
@@ -94,6 +100,26 @@ jest.mock('../../../components/ApprovalListView', () => ({
     return <div data-testid="approval-list" />;
   },
 }));
+jest.mock('../../../components/ApprovalListView/Eip7702DelegationList', () => ({
+  __esModule: true,
+  EApprovalListType: { TokenApprovals: 'token', Eip7702: 'eip7702' },
+  ApprovalTypeSegment: ({
+    onChange,
+  }: {
+    onChange: (value: string) => void;
+  }) => (
+    <button type="button" onClick={() => onChange('eip7702')}>
+      EIP-7702
+    </button>
+  ),
+  default: ({ tableLayout }: { tableLayout?: boolean }) => (
+    <div data-testid="delegation-list" data-table={String(tableLayout)} />
+  ),
+}));
+jest.mock(
+  '../../../components/ApprovalListView/RevokeSuggestionPill',
+  () => () => null,
+);
 jest.mock('../../../components/ListItem', () => ({
   ListItem: ({ children }: { children: ReactNode }) => (
     <div data-testid="approval-skeleton-row">{children}</div>
@@ -126,8 +152,12 @@ jest.mock('../../../states/jotai/contexts/approvalList', () => {
   return {
     ProviderJotaiContextApprovalList: ({ children }: { children: ReactNode }) =>
       children,
-    useApprovalListActions: () => ({}),
-    useApprovalListAtom: () => [{ approvals: [] }],
+    useApprovalListActions: () => mockActions,
+    useApprovalListAtom: () => {
+      const [delegations, setDelegations] = React.useState(mockDelegations);
+      mockSetDelegations = setDelegations;
+      return [{ approvals: [], delegations }];
+    },
     useTokenMapAtom: () => [{ tokenMap: {} }],
     useContractMapAtom: () => [{ contractMap: {} }],
     useApprovalListStateAtom: () => {
@@ -153,6 +183,7 @@ function setPageInitialized(initialized: boolean) {
 beforeEach(() => {
   mockIsNative = true;
   mockGtLg = false;
+  mockDelegations = [];
   mockInitialized = false;
   mockSetInitialized = undefined;
   mockNativeLayout = undefined;
@@ -214,3 +245,20 @@ it.each([false, true])(
     expect(mockApprovalProps.at(-1)?.tableLayout).toBe(gtLg);
   },
 );
+
+it('shows the segment only with delegations and switches the active list', () => {
+  mockIsNative = false;
+  mockGtLg = true;
+  mockInitialized = true;
+  render(<ApprovalListPage />);
+  expect(screen.queryByRole('button', { name: 'EIP-7702' })).toBeNull();
+  act(() => mockSetDelegations([{ riskReason: 'Flagged' }]));
+  fireEvent.click(screen.getByRole('button', { name: 'EIP-7702' }));
+  expect(screen.getByTestId('delegation-list').getAttribute('data-table')).toBe(
+    'true',
+  );
+  expect(screen.queryByTestId('approval-list')).toBeNull();
+  act(() => mockSetDelegations([]));
+  expect(screen.getByTestId('approval-list')).toBeTruthy();
+  expect(screen.queryByTestId('delegation-list')).toBeNull();
+});

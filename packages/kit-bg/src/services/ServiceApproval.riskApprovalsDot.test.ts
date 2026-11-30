@@ -1,5 +1,6 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import ServiceApproval from './ServiceApproval';
 
@@ -35,9 +36,11 @@ type ITarget = { networkId: string; accountId: string };
 function createService({
   reviewTimes = {},
   riskApprovals = [],
+  delegations = [],
 }: {
   reviewTimes?: Record<string, number>;
   riskApprovals?: ITarget[];
+  delegations?: (ITarget & { riskReason?: string })[];
 }) {
   const getDbAccountIdFromIndexedAccountId = jest.fn(
     async () => HD_ALL_NETWORK_ACCOUNT,
@@ -64,6 +67,7 @@ function createService({
   const fetchAccountApprovals = jest
     .spyOn(service, 'fetchAccountApprovals')
     .mockResolvedValue({
+      delegations,
       contractApprovals: [
         { networkId: ETH, accountId: HD_ACCOUNT, isRiskContract: false },
         ...riskApprovals.map((item) => ({ ...item, isRiskContract: true })),
@@ -97,6 +101,15 @@ describe('ServiceApproval.shouldShowRiskApprovalsDot', () => {
       const { service } = createService({});
       await expect(service.shouldShowRiskApprovalsDot(params)).resolves.toBe(
         false,
+      );
+    });
+
+    it('includes risky delegations even without token approvals', async () => {
+      const { service } = createService({
+        delegations: [{ ...riskApprovals[0], riskReason: 'risk' }],
+      });
+      await expect(service.shouldShowRiskApprovalsDot(params)).resolves.toBe(
+        true,
       );
     });
 
@@ -219,5 +232,169 @@ describe('ServiceApproval.shouldShowRiskApprovalsDot', () => {
         true,
       );
     });
+  });
+});
+
+describe('EIP-7702 approval response and transaction preparation', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const delegateAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const params = {
+    accountId: HD_ACCOUNT,
+    networkId: ETH,
+    indexedAccountId: undefined,
+  };
+  const row = { accountId: HD_ACCOUNT, networkId: ETH, owner, delegateAddress };
+
+  function setup(data: Record<string, unknown>) {
+    const post = jest.fn().mockResolvedValue({
+      data: {
+        data: {
+          contractApprovals: [],
+          tokenMap: {},
+          contractMap: {},
+          ...data,
+        },
+      },
+    });
+    const parseTransaction = jest.fn().mockResolvedValue({
+      type: EParseTxType.RevokeDelegation,
+      display: { title: 'Revoke delegation' },
+    });
+    const pending = jest.fn().mockResolvedValue([]);
+    const service = new ServiceApproval({
+      backgroundApi: {
+        serviceAccountProfile: { _getWalletTypeHeader: jest.fn() },
+        serviceAccount: {
+          getAccountAddressForApi: jest.fn().mockResolvedValue(owner),
+        },
+        serviceAllNetwork: {
+          buildAllNetworkAccountsForApiParam: jest.fn().mockResolvedValue({
+            allNetworkAccounts: [
+              { accountId: HD_ACCOUNT, networkId: ETH, accountAddress: owner },
+              {
+                accountId: HD_BSC_ACCOUNT,
+                networkId: BSC,
+                accountAddress: owner,
+              },
+            ],
+          }),
+        },
+        simpleDb: {
+          localHistory: { getAccountsLocalHistoryPendingTxs: pending },
+        },
+        serviceSend: { getNextNonce: jest.fn().mockResolvedValue(255) },
+        serviceSignatureConfirm: { parseTransaction },
+        serviceDApp: {
+          proxyRPCCall: jest
+            .fn()
+            .mockResolvedValue([`0xef0100${delegateAddress.slice(2)}`]),
+        },
+      },
+    });
+    const get = jest.fn(post);
+    service.getClient = jest.fn().mockResolvedValue({ post, get });
+    return { service, pending, parseTransaction, get, post };
+  }
+
+  it('reads a single-network delegation without token approvals and marks a matching pending revoke', async () => {
+    const { service, pending, get } = setup({
+      erc7702Delegator: { address: delegateAddress, riskReason: '  flagged  ' },
+      contractMap: { [`${ETH}_${delegateAddress}`]: { label: 'Delegate' } },
+    });
+    pending.mockResolvedValue([
+      {
+        decodedTx: {
+          networkId: ETH,
+          owner,
+          txParseType: EParseTxType.RevokeDelegation,
+        },
+      },
+    ]);
+    const { delegations, contractApprovals } =
+      await service.fetchAccountApprovals(params);
+    expect(delegations).toEqual([
+      { ...row, label: 'Delegate', riskReason: 'flagged', isPending: true },
+    ]);
+    expect(contractApprovals).toEqual([]);
+    expect(get).toHaveBeenCalledWith(
+      '/wallet/v1/account/token-approval/list',
+      expect.objectContaining({
+        params: { networkId: ETH, accountAddress: owner, withPermit2: true },
+      }),
+    );
+    await expect(service.buildRevokeDelegationTx(row)).rejects.toThrow(
+      'pending',
+    );
+  });
+
+  it('joins batched rows to the exact owner and chain, ignoring ambiguous single-network data', async () => {
+    const { service } = setup({
+      erc7702Delegator: { address: owner },
+      erc7702DelegatorMap: {
+        [`${BSC}_${owner}`]: { address: delegateAddress },
+      },
+    });
+    const { delegations } = await service.fetchAccountApprovals({
+      ...params,
+      networkId: ALL_NETWORK_ID,
+    });
+    expect(delegations).toEqual([
+      { ...row, accountId: HD_BSC_ACCOUNT, networkId: BSC, isPending: false },
+    ]);
+  });
+
+  it.each([
+    {},
+    {
+      erc7702Delegator: {
+        address: '0x0000000000000000000000000000000000000000',
+      },
+    },
+  ])('keeps the legacy list when no delegation is present', async (data) => {
+    const { service, pending } = setup(data);
+    await expect(service.fetchAccountApprovals(params)).resolves.toMatchObject({
+      delegations: [],
+      contractApprovals: [],
+    });
+    expect(pending).not.toHaveBeenCalled();
+  });
+
+  it('uses the local owner, carries the authorization intact and requires an explicit server review', async () => {
+    const { service, parseTransaction } = setup({
+      erc7702Delegator: { address: delegateAddress },
+    });
+    const result = await service.buildRevokeDelegationTx({
+      ...row,
+      owner: delegateAddress,
+    });
+    expect(result).toMatchObject({
+      revokeDelegation: { delegateAddress, title: 'Revoke delegation' },
+      encodedTx: {
+        from: owner,
+        to: owner,
+        nonce: 255,
+        txType: 4,
+        authorizationList: [
+          {
+            address: '0x0000000000000000000000000000000000000000',
+            nonce: '0x100',
+            chainId: '1',
+          },
+        ],
+      },
+    });
+    expect(parseTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        encodedTx: result.encodedTx,
+        accountAddress: owner,
+      }),
+    );
+    parseTransaction.mockResolvedValue({
+      type: EParseTxType.Unknown,
+      display: { title: 'Send' },
+    });
+    await expect(service.buildRevokeDelegationTx(row)).rejects.toThrow(
+      'unavailable',
+    );
   });
 });

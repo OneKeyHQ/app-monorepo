@@ -71,6 +71,7 @@ import type {
   IFetchServerTokenListParams,
   IFetchServerTokenListResponse,
 } from '@onekeyhq/shared/types/serverToken';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import { EWrappedType } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 import type {
@@ -135,6 +136,7 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  ISignTransactionParams,
   ITokenApproveInfo,
   ITransferInfo,
   ITransferPayload,
@@ -279,6 +281,21 @@ export default class Vault extends VaultBase {
     const { unsignedTx, transferPayload } = params;
 
     const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+    if (unsignedTx.revokeDelegation) {
+      const decoded = await this._buildDecodedTx({
+        unsignedTx,
+        action: {
+          type: EDecodedTxActionType.UNKNOWN,
+          unknownAction: {
+            from: encodedTx.from,
+            to: unsignedTx.revokeDelegation.delegateAddress,
+            label: unsignedTx.revokeDelegation.title,
+          },
+        },
+        extraNativeTransferAction: undefined,
+      });
+      return { ...decoded, txParseType: EParseTxType.RevokeDelegation };
+    }
     const { swapInfo, stakingInfo, approveInfo } = unsignedTx;
 
     const [network, accountAddress, nativeTx] = await Promise.all([
@@ -435,6 +452,68 @@ export default class Vault extends VaultBase {
     return action;
   }
 
+  override async signTransaction(
+    params: ISignTransactionParams,
+  ): Promise<ISignedTxPro> {
+    const { unsignedTx } = params;
+    const tx = unsignedTx.encodedTx as IEncodedTxEvm;
+    if (
+      unsignedTx.revokeDelegation ||
+      tx.txType === 4 ||
+      tx.authorizationList
+    ) {
+      if (
+        params.signOnly ||
+        !unsignedTx.revokeDelegation ||
+        !(
+          accountUtils.isHdAccount(this) || accountUtils.isImportedAccount(this)
+        )
+      ) {
+        throw new OneKeyLocalError('Unsupported EIP-7702 transaction');
+      }
+      const owner = await this.getAccountAddress();
+      const { assertDelegationRevocation } =
+        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+      const auth = assertDelegationRevocation(
+        tx,
+        owner,
+        await this.getNetworkChainId(),
+      );
+      const scope = {
+        networkId: this.networkId,
+        accountId: this.accountId,
+        accountAddress: owner,
+      };
+      const [nextNonce, pending, reserved, code] = await Promise.all([
+        this.backgroundApi.serviceSend.getNextNonce(scope),
+        this.backgroundApi.simpleDb.localHistory.getAccountLocalHistoryPendingTxs(
+          scope,
+        ),
+        this.backgroundApi.simpleDb.prime.getInfiniReservedNonces(scope),
+        this.backgroundApi.serviceApproval.getDelegationCode(
+          this.networkId,
+          owner,
+        ),
+      ]);
+      if (
+        nextNonce !== auth.nonce - 1 ||
+        pending.some(
+          ({ decodedTx }) =>
+            decodedTx.txParseType === EParseTxType.RevokeDelegation ||
+            decodedTx.nonce === auth.nonce,
+        ) ||
+        reserved.includes(auth.nonce) ||
+        code !==
+          `0xef0100${unsignedTx.revokeDelegation.delegateAddress.slice(2).toLowerCase()}`
+      ) {
+        throw new OneKeyLocalError(
+          'Delegation or nonce changed. Refresh approvals.',
+        );
+      }
+    }
+    return super.signTransaction(params);
+  }
+
   override async buildUnsignedTx(
     params: IBuildUnsignedTxParams,
   ): Promise<IUnsignedTxPro> {
@@ -494,6 +573,15 @@ export default class Vault extends VaultBase {
       });
     }
 
+    if (
+      unsignedTx.revokeDelegation &&
+      nonceInfo &&
+      nonceInfo.nonce !== Number(encodedTxNew.nonce)
+    ) {
+      throw new OneKeyLocalError(
+        'Delegation nonce changed. Refresh approvals.',
+      );
+    }
     if (nonceInfo) {
       encodedTxNew = await this._attachNonceInfoToEncodedTx({
         encodedTx: encodedTxNew,
@@ -1528,6 +1616,9 @@ export default class Vault extends VaultBase {
     if (!encodedTx) {
       return { encodedTx };
     }
+    if (encodedTx.txType === 4 && encodedTx.authorizationList) {
+      return { encodedTx: { ...encodedTx, type: '0x4' } };
+    }
     const { chainId, nonce, from, to, data, value } = encodedTx;
     let transferValue = value;
 
@@ -1575,6 +1666,9 @@ export default class Vault extends VaultBase {
     if (!encodedTx) {
       return { encodedTx };
     }
+    if (encodedTx.txType === 4 && encodedTx.authorizationList) {
+      return { encodedTx: { ...encodedTx, type: '0x4' } };
+    }
     const { to, data, value } = encodedTx;
 
     return Promise.resolve({
@@ -1590,6 +1684,7 @@ export default class Vault extends VaultBase {
     encodedTx: IEncodedTxEvm;
     txId: string;
   }): Promise<boolean> {
+    if (params.encodedTx.txType === 4) return false;
     return this.isEarliestLocalPendingTx(params);
   }
 
@@ -1638,6 +1733,8 @@ export default class Vault extends VaultBase {
       }
     }
 
+    if ((encodedTxOrigin ?? encodedTx).txType === 4)
+      throw new OneKeyLocalError('Unsupported EIP-7702 replacement');
     if (isNil(nonce) || !isNumber(nonce) || nonce < 0) {
       throw new OneKeyError('speedUpOrCancelTx ERROR: nonce is missing!');
     }
@@ -1873,6 +1970,27 @@ export default class Vault extends VaultBase {
     const provider = await this.getRpcClient();
     const resp = await provider.queryAccountToken(params);
     return resp;
+  }
+
+  override async estimateFee(
+    params: IEstimateGasParams,
+  ): Promise<IServerEstimateFeeResponse> {
+    const tx = params.encodedTx as IEncodedTxEvm | undefined;
+    if (tx?.txType !== 4) return super.estimateFee(params);
+    const result = await super.estimateFee({
+      ...params,
+      gasAccountEnabled: false,
+    });
+    const fees = result.data.data.gasEIP1559;
+    if (
+      !fees?.length ||
+      fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000))
+    ) {
+      throw new OneKeyLocalError(
+        'Fee estimate does not cover EIP-7702 authorization',
+      );
+    }
+    return result;
   }
 
   override async estimateFeeByRpc(

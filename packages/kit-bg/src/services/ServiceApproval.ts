@@ -1,21 +1,27 @@
 import { isNil, uniqBy } from 'lodash';
 
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { TX_RISKY_LEVEL_SPAM } from '@onekeyhq/shared/src/walletConnect/constant';
 import type {
   IContractApproval,
+  IEip7702Delegation,
   IFetchAccountApprovalsParams,
   IFetchAccountApprovalsResponse,
 } from '@onekeyhq/shared/types/approval';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import ServiceBase from './ServiceBase';
 
@@ -25,14 +31,128 @@ class ServiceApproval extends ServiceBase {
     super({ backgroundApi });
   }
 
-  _fetchAccountApprovalsControllers: AbortController[] = [];
+  async getDelegationCode(networkId: string, owner: string): Promise<string> {
+    const [result] = await this.backgroundApi.serviceDApp.proxyRPCCall<string>({
+      networkId,
+      origin: '',
+      request: {
+        method: 'eth_getCode',
+        params: [owner, 'latest'],
+        jsonrpc: '2.0',
+        id: 1,
+      },
+    });
+    const code: unknown = await result;
+    if (typeof code !== 'string' || !/^0x[0-9a-f]*$/i.test(code))
+      throw new OneKeyLocalError('Unable to verify delegation');
+    return code.toLowerCase();
+  }
+
+  async checkRevokeDelegationResult({
+    networkId,
+    owner,
+  }: {
+    networkId: string;
+    owner: string;
+  }) {
+    const code = await this.getDelegationCode(networkId, owner);
+    defaultLogger.approval.revokeSuggestion.revokeDelegation({
+      networkId,
+      stage: code === '0x' ? 'cleared' : 'stillDelegated',
+    });
+  }
 
   @backgroundMethod()
-  public async abortFetchAccountApprovals() {
-    this._fetchAccountApprovalsControllers.forEach((controller) => {
-      controller.abort();
+  async buildRevokeDelegationTx({
+    accountId,
+    networkId,
+    delegateAddress,
+  }: IEip7702Delegation): Promise<IUnsignedTxPro> {
+    if (
+      !networkUtils.isEvmNetwork({ networkId }) ||
+      !(
+        accountUtils.isHdAccount({ accountId }) ||
+        accountUtils.isImportedAccount({ accountId })
+      )
+    ) {
+      throw new OneKeyLocalError(
+        'EIP-7702 revocation is unavailable for this account',
+      );
+    }
+    const { delegations } = await this.fetchAccountApprovals({
+      accountId,
+      networkId,
+      indexedAccountId: undefined,
     });
-    this._fetchAccountApprovalsControllers = [];
+    const current = delegations.find(
+      (item) =>
+        item.delegateAddress.toLowerCase() === delegateAddress.toLowerCase(),
+    );
+    if (current?.isPending)
+      throw new OneKeyLocalError('Delegation revocation is pending');
+    if (!current)
+      throw new OneKeyLocalError('Delegation changed. Refresh approvals.');
+    const { owner } = current;
+    const [nonce, code] = await Promise.all([
+      this.backgroundApi.serviceSend.getNextNonce({
+        accountId,
+        networkId,
+        accountAddress: owner,
+      }),
+      this.getDelegationCode(networkId, owner),
+    ]);
+    if (code !== `0xef0100${current.delegateAddress.slice(2).toLowerCase()}`) {
+      throw new OneKeyLocalError('Delegation changed. Refresh approvals.');
+    }
+    const chainId = networkUtils.getNetworkChainId({ networkId });
+    const { ZERO_DELEGATE } =
+      await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+    const unsignedTx: IUnsignedTxPro = {
+      uuid: generateUUID(),
+      accountId,
+      networkId,
+      nonce,
+      encodedTx: {
+        from: owner,
+        to: owner,
+        value: '0x0',
+        data: '0x',
+        txType: 4,
+        nonce,
+        chainId,
+        authorizationList: [
+          {
+            chainId,
+            address: ZERO_DELEGATE,
+            nonce: `0x${(nonce + 1).toString(16)}`,
+          },
+        ],
+      },
+    };
+    // Only enter confirmation when the backend recognizes the unsigned authorization.
+    const parsed =
+      await this.backgroundApi.serviceSignatureConfirm.parseTransaction({
+        accountId,
+        networkId,
+        encodedTx: unsignedTx.encodedTx,
+        accountAddress: owner,
+      });
+    if (
+      parsed.type !== EParseTxType.RevokeDelegation ||
+      !parsed.display?.title
+    ) {
+      throw new OneKeyLocalError(
+        'EIP-7702 revocation is unavailable on this network',
+      );
+    }
+    return {
+      ...unsignedTx,
+      revokeDelegation: {
+        delegateAddress: current.delegateAddress,
+        riskReason: current.riskReason,
+        title: parsed.display.title,
+      },
+    };
   }
 
   @backgroundMethod()
@@ -104,32 +224,79 @@ class ServiceApproval extends ServiceBase {
 
     if (queries.length === 0) {
       return {
+        delegations: [],
         contractApprovals: [],
         tokenMap: {},
         contractMap: {},
       };
     }
 
-    const controller = new AbortController();
-    this._fetchAccountApprovalsControllers.push(controller);
-
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
 
-    const resp = await client.post<{
-      data: IFetchAccountApprovalsResponse;
-    }>(
-      `/wallet/v1/account/token-approval/list`,
-      {
-        queries,
-      },
-      {
-        signal: controller.signal,
-        headers:
-          await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
-            accountId: params.accountId,
-          }),
-      },
-    );
+    const headers =
+      await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+        accountId,
+      });
+    const listPath = '/wallet/v1/account/token-approval/list';
+    type IListResponse = { data: IFetchAccountApprovalsResponse };
+    const resp = networkUtils.isAllNetwork({ networkId })
+      ? await client.post<IListResponse>(listPath, { queries }, { headers })
+      : await client.get<IListResponse>(listPath, {
+          headers,
+          params: {
+            networkId,
+            accountAddress: queries[0].accountAddress,
+            withPermit2: queries[0].withPermit2,
+          },
+        });
+
+    const { erc7702Delegator, erc7702DelegatorMap, contractMap } =
+      resp.data.data;
+    const delegations: IEip7702Delegation[] = [];
+    queries.forEach((query) => {
+      const delegator =
+        erc7702DelegatorMap?.[
+          `${query.networkId}_${query.accountAddress.toLowerCase()}`
+        ] ?? (queries.length === 1 ? erc7702Delegator : undefined);
+      if (
+        !delegator ||
+        !/^0x[0-9a-f]{40}$/i.test(delegator.address) ||
+        /^0x0{40}$/i.test(delegator.address)
+      )
+        return;
+      const info =
+        contractMap?.[`${query.networkId}_${delegator.address.toLowerCase()}`];
+      delegations.push({
+        networkId: query.networkId,
+        accountId: query.accountId,
+        owner: query.accountAddress,
+        delegateAddress:
+          info?.tip?.toLowerCase() === delegator.address.toLowerCase()
+            ? info.tip
+            : delegator.address,
+        label: info?.label,
+        logoURI: info?.logoURI,
+        riskReason: delegator.riskReason?.trim() || undefined,
+      });
+    });
+
+    if (delegations.length) {
+      const pending =
+        await this.backgroundApi.simpleDb.localHistory.getAccountsLocalHistoryPendingTxs(
+          delegations.map(({ owner, networkId: id }) => ({
+            networkId: id,
+            accountAddress: owner,
+          })),
+        );
+      for (const delegation of delegations) {
+        delegation.isPending = pending.some(
+          ({ decodedTx }) =>
+            decodedTx.txParseType === EParseTxType.RevokeDelegation &&
+            decodedTx.networkId === delegation.networkId &&
+            decodedTx.owner.toLowerCase() === delegation.owner.toLowerCase(),
+        );
+      }
+    }
 
     const contractApprovals = resp.data.data.contractApprovals ?? [];
 
@@ -167,6 +334,7 @@ class ServiceApproval extends ServiceBase {
 
     return {
       ...resp.data.data,
+      delegations,
       contractApprovals: [
         ...riskApprovals.toSorted(
           (a, b) => b.latestApprovalTime - a.latestApprovalTime,
@@ -370,15 +538,18 @@ class ServiceApproval extends ServiceBase {
       return false;
     }
 
-    const { contractApprovals } = await this.fetchAccountApprovals({
-      networkId,
-      accountId,
-      indexedAccountId,
-      accountAddress,
-    });
-    const riskApprovals = contractApprovals.filter(
-      (item) => item.isRiskContract,
+    const { contractApprovals, delegations } = await this.fetchAccountApprovals(
+      {
+        networkId,
+        accountId,
+        indexedAccountId,
+        accountAddress,
+      },
     );
+    const riskApprovals = [
+      ...contractApprovals.filter((item) => item.isRiskContract),
+      ...delegations.filter((item) => item.riskReason),
+    ];
     if (riskApprovals.length === 0) {
       return false;
     }

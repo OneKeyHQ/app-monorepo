@@ -537,6 +537,16 @@ class ServiceSignatureConfirm extends ServiceBase {
       }
     }
 
+    if (
+      unsignedTx.revokeDelegation &&
+      (parsedTx?.type !== EParseTxType.RevokeDelegation ||
+        !parsedTx.display?.title)
+    ) {
+      throw new OneKeyLocalError(
+        'EIP-7702 revocation could not be verified by the transaction parser',
+      );
+    }
+
     const shouldUseLocalTxDisplay = Boolean(
       parsedTx &&
       (unsignedTx.stakingInfo || unsignedTx.swapInfo) &&
@@ -816,6 +826,31 @@ class ServiceSignatureConfirm extends ServiceBase {
       });
     }
 
+    if (
+      unsignedTx.revokeDelegation &&
+      parsedTx?.display &&
+      decodedTx.txDisplay
+    ) {
+      const { delegateAddress } = unsignedTx.revokeDelegation;
+      const display = decodedTx.txDisplay;
+      if (
+        !display.components.some(
+          (c) =>
+            c.type === EParseTxComponentType.Address &&
+            c.address.toLowerCase() === delegateAddress.toLowerCase(),
+        )
+      ) {
+        display.components.push({
+          type: EParseTxComponentType.Address,
+          label: appLocale.intl.formatMessage({
+            id: ETranslations.approval__eip7702_current_delegate__title,
+          }),
+          address: delegateAddress,
+          tags: [],
+          networkId,
+        });
+      }
+    }
     return decodedTx;
   }
 

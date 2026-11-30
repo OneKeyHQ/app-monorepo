@@ -70,7 +70,25 @@ export type IFetchAccountApprovalsParams = {
   networksEnabledOnly?: boolean;
 };
 
+export type IEip7702Delegator = {
+  address: string;
+  riskReason?: string;
+};
+
+export type IEip7702Delegation = {
+  networkId: string;
+  accountId: string;
+  owner: string;
+  delegateAddress: string;
+  isPending?: boolean;
+  label?: string;
+  logoURI?: string;
+  riskReason?: string;
+};
+
 export type IFetchAccountApprovalsResponse = {
+  erc7702Delegator?: IEip7702Delegator;
+  erc7702DelegatorMap?: Record<string, IEip7702Delegator>;
   contractApprovals: Omit<IContractApproval, 'accountId' | 'owner'>[];
   tokenMap: Record<
     string,

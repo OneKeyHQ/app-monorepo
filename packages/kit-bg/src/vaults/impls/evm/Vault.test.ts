@@ -8,7 +8,10 @@ import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorT
 import { GAS_ACCOUNT_SUBMIT_REJECTED_CODES } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
 import { convertDecodedTxActionsToSignatureConfirmTxDisplayComponents } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import {
+  EParseTxComponentType,
+  EParseTxType,
+} from '@onekeyhq/shared/types/signatureConfirm';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
@@ -39,6 +42,86 @@ const baseEncodedTx: IEncodedTxEvm = {
   value: '0x0',
   data: '0x',
 };
+
+describe('EIP-7702 revocation', () => {
+  const delegateAddress = baseEncodedTx.to;
+  const title = 'Revoke delegation';
+  const encodedTx: IEncodedTxEvm = {
+    ...baseEncodedTx,
+    to: baseEncodedTx.from,
+    nonce: 17,
+    txType: 4,
+    chainId: '8453',
+    authorizationList: [
+      {
+        chainId: '8453',
+        nonce: '0x12',
+        address: '0x0000000000000000000000000000000000000000',
+      },
+    ],
+  };
+  const unsignedTx = {
+    encodedTx,
+    revokeDelegation: { delegateAddress, title },
+  };
+
+  it('persists the review label and revocation type in local history', async () => {
+    const vault = buildVault();
+    jest
+      .spyOn(vault, 'getAccountAddress')
+      .mockResolvedValue(baseEncodedTx.from);
+    const decoded = await vault.buildDecodedTx({ unsignedTx });
+    expect(decoded).toMatchObject({
+      owner: baseEncodedTx.from,
+      to: baseEncodedTx.from,
+      nonce: 17,
+      txParseType: EParseTxType.RevokeDelegation,
+      actions: [{ unknownAction: { to: delegateAddress, label: title } }],
+    });
+  });
+
+  it('rejects a transfer-only fee quote and accepts a self-paid authorization quote', async () => {
+    const vault = buildVault();
+    const estimateFeeByApi = jest.fn();
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: baseEncodedTx.from,
+      encodedTx,
+      gasAccountEnabled: true,
+    };
+    const quote = (gasLimit: string) => ({
+      data: { data: { gasEIP1559: [{ gasLimit }] } },
+    });
+    estimateFeeByApi
+      .mockResolvedValueOnce(quote('25464'))
+      .mockResolvedValueOnce(quote('46000'));
+    await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+    await expect(vault.estimateFee(params)).resolves.toEqual(quote('46000'));
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('preserves authorization for both review and fee estimation', async () => {
+    const vault = buildVault();
+    const expected = { encodedTx: { ...encodedTx, type: '0x4' } };
+    await expect(
+      vault.buildParseTransactionParams({ encodedTx }),
+    ).resolves.toEqual(expected);
+    await expect(vault.buildEstimateFeeParams({ encodedTx })).resolves.toEqual(
+      expected,
+    );
+    await expect(
+      vault.updateUnsignedTx({ unsignedTx, nonceInfo: { nonce: 18 } }),
+    ).rejects.toThrow('nonce');
+  });
+});
 
 describe('EvmVault Swap approval confirmation', () => {
   const owner = '0x1111111111111111111111111111111111111111';

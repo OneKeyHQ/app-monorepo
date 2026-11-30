@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import {
   IconButton,
+  Popover,
   SizableText,
   XStack,
   useClipboard,
@@ -18,6 +19,7 @@ type IProps = {
   address: string;
   networkId: string;
   showShortAddress?: boolean;
+  showFullAddressOnPress?: boolean;
   showCopy?: boolean;
   showExternalLink?: boolean;
   addressStyleProps?: ISizableTextProps;
@@ -28,6 +30,7 @@ function ContractAddressView(props: IProps) {
     address,
     networkId,
     showShortAddress,
+    showFullAddressOnPress,
     showCopy,
     showExternalLink,
     addressStyleProps,
@@ -37,21 +40,42 @@ function ContractAddressView(props: IProps) {
 
   const { copyText } = useClipboard();
 
+  const addressText = (
+    <SizableText
+      size="$bodyMdMedium"
+      fontFamily="$monoMedium"
+      {...addressStyleProps}
+    >
+      {showShortAddress
+        ? accountUtils.shortenAddress({
+            address,
+            leadingLength: 6,
+            trailingLength: 4,
+          })
+        : address}
+    </SizableText>
+  );
+
   return (
     <XStack alignItems="center" gap="$1">
-      <SizableText
-        size="$bodyMdMedium"
-        fontFamily="$monoMedium"
-        {...addressStyleProps}
-      >
-        {showShortAddress
-          ? accountUtils.shortenAddress({
-              address,
-              leadingLength: 6,
-              trailingLength: 4,
-            })
-          : address}
-      </SizableText>
+      {showFullAddressOnPress ? (
+        <Popover
+          title={intl.formatMessage({ id: ETranslations.global_address })}
+          renderTrigger={addressText}
+          renderContent={
+            <SizableText
+              p="$4"
+              size="$bodySm"
+              fontFamily="$monoMedium"
+              selectable
+            >
+              {address}
+            </SizableText>
+          }
+        />
+      ) : (
+        addressText
+      )}
       {showCopy ? (
         <IconButton
           testID="approval-list-view-intl-icon-btn"
