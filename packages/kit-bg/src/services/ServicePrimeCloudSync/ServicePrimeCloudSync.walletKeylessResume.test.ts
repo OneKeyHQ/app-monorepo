@@ -389,13 +389,18 @@ it.each([
       });
       const downloaded = await localDb.getSyncItem({ id: key.key });
       if (!downloaded) throw new OneKeyLocalError('Missing wallet row');
+      const pendingRawData = downloaded.rawData;
       await prime.syncManagers.wallet.syncToScene({
-        items: [{ ...downloaded }],
+        items: [downloaded],
         syncCredential: credential,
         forceSync: true,
       });
       expect((await readWallet()).name).toBe(name);
-      expect(await localDb.getSyncItem({ id: key.key })).toEqual(downloaded);
+      expect(await localDb.getSyncItem({ id: key.key })).toMatchObject({
+        data: acknowledged.data,
+        dataTime: baseTime,
+        rawData: pendingRawData,
+      });
 
       await prime.fillingSyncItemsMissingDataFromRawData({
         skipUploadToServer: true,
