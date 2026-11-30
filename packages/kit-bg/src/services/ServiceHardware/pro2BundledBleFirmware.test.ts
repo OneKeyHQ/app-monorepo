@@ -1,4 +1,5 @@
 import {
+  buildFindMyDevFirmwareHashes,
   buildPro2CoprocessorFirmwareUpdateParams,
   decodePro2BleFirmwareBase64,
   inspectPro2BleFirmwareBase64,
@@ -64,5 +65,39 @@ describe('Find My dev device settings', () => {
       hapticFeedback: false,
       autoLockDelayMs: 60_000,
     });
+  });
+});
+
+describe('Find My dev firmware hashes', () => {
+  test('pairs hashes with build ids and versions, skipping empty parts', () => {
+    expect(
+      buildFindMyDevFirmwareHashes({
+        verification: {
+          bleHash: 'aa11',
+          bleBuildId: 'b1',
+          firmwareHash: 'ff22',
+          boardHash: '',
+        },
+        versions: { ble: '1.0.24', firmware: '1.0.3', board: '1.0.0' },
+      }),
+    ).toEqual([
+      {
+        key: 'firmware',
+        label: 'Firmware',
+        version: '1.0.3',
+        buildId: undefined,
+        hash: 'ff22',
+      },
+      {
+        key: 'ble',
+        label: 'Bluetooth',
+        version: '1.0.24',
+        buildId: 'b1',
+        hash: 'aa11',
+      },
+    ]);
+    expect(buildFindMyDevFirmwareHashes({ verification: undefined })).toEqual(
+      [],
+    );
   });
 });

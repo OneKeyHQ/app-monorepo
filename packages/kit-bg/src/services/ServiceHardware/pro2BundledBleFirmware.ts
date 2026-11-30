@@ -78,7 +78,54 @@ export type IFindMyDevDeviceInfo = {
   bootloader?: string;
   unlocked?: boolean;
   initialized?: boolean;
+  hashes?: IFindMyDevFirmwareHash[];
 };
+
+export type IFindMyDevFirmwareHash = {
+  key: string;
+  label: string;
+  version?: string;
+  buildId?: string;
+  hash?: string;
+};
+
+// Components the device reports in `verification` as `${key}BuildId` / `${key}Hash`.
+const FIND_MY_DEV_HASH_COMPONENTS = [
+  { key: 'firmware', label: 'Firmware' },
+  { key: 'applicationP1', label: 'Application P1' },
+  { key: 'applicationP2', label: 'Application P2' },
+  { key: 'ble', label: 'Bluetooth' },
+  { key: 'bootloader', label: 'Bootloader' },
+  { key: 'board', label: 'Board' },
+  { key: 'se01', label: 'SE01' },
+  { key: 'se02', label: 'SE02' },
+  { key: 'se03', label: 'SE03' },
+  { key: 'se04', label: 'SE04' },
+  { key: 'se01Boot', label: 'SE01 boot' },
+  { key: 'se02Boot', label: 'SE02 boot' },
+  { key: 'se03Boot', label: 'SE03 boot' },
+  { key: 'se04Boot', label: 'SE04 boot' },
+] as const;
+
+function pickNonEmptyString(value: unknown) {
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+export function buildFindMyDevFirmwareHashes({
+  verification,
+  versions,
+}: {
+  verification?: Record<string, unknown> | null;
+  versions?: Record<string, unknown> | null;
+}): IFindMyDevFirmwareHash[] {
+  return FIND_MY_DEV_HASH_COMPONENTS.map(({ key, label }) => ({
+    key,
+    label,
+    version: pickNonEmptyString(versions?.[key]),
+    buildId: pickNonEmptyString(verification?.[`${key}BuildId`]),
+    hash: pickNonEmptyString(verification?.[`${key}Hash`]),
+  })).filter((item) => item.hash || item.buildId);
+}
 
 export type IFindMyDevDeviceAction = 'ping' | 'lock' | 'reboot';
 
