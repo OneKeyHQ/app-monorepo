@@ -155,6 +155,7 @@ it.each([
   'incremental-history-write-invalid',
   'incremental-history-write-superseded',
   'incremental-history-write-cancelled',
+  'pending-local-metadata',
   'push-name-history-deferred',
   'push-name-history-retained',
   'push-name-history-source-changed',
@@ -355,6 +356,57 @@ it.each([
       .spyOn(prime, 'apiUploadItems')
       .mockResolvedValue(undefined);
     const replay = jest.spyOn(prime, 'syncPendingItemsToScene');
+
+    if (scenario === 'pending-local-metadata') {
+      const name = 'Newer unsynced wallet name';
+      const dataTime = baseTime + 500;
+      const candidate = await prime.syncManagers.wallet.buildSyncItemByDBQuery({
+        dbRecord: { ...wallet, name, avatar: '{"img":"cat"}' },
+        syncCredential: credential,
+        isDeleted: false,
+        dataTime,
+        allowHistoricalTime: true,
+      });
+      if (!candidate?.rawData)
+        throw new OneKeyLocalError('Missing wallet edit');
+      const rawData = cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
+        baseRawData: acknowledged.rawData,
+        walletId: wallet.id,
+        dataTime,
+        rawData: candidate.rawData,
+      });
+      if (!rawData)
+        throw new OneKeyLocalError('Missing pending wallet metadata');
+      await localDb.setWalletNameAndAvatar({
+        walletId: wallet.id,
+        name,
+        avatar: { img: 'cat' },
+        skipSaveLocalSyncItem: true,
+      });
+      await localDb.updateSyncItem({
+        ids: [key.key],
+        updater: (current) => ({ ...current, rawData }),
+      });
+      const downloaded = await localDb.getSyncItem({ id: key.key });
+      if (!downloaded) throw new OneKeyLocalError('Missing wallet row');
+      await prime.syncManagers.wallet.syncToScene({
+        items: [downloaded],
+        syncCredential: credential,
+        forceSync: true,
+      });
+      expect((await readWallet()).name).toBe(name);
+      expect(await localDb.getSyncItem({ id: key.key })).toEqual(downloaded);
+
+      await prime.fillingSyncItemsMissingDataFromRawData({
+        skipUploadToServer: true,
+      });
+      expect(await localDb.getSyncItem({ id: key.key })).toMatchObject({
+        dataTime,
+        serverUploaded: false,
+      });
+      expect((await readWallet()).name).toBe(name);
+      return;
+    }
 
     if (canonicalSceneRead || pushNameHistory || incrementalNameHistory) {
       const remoteName =
