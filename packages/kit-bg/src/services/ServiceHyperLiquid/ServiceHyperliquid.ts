@@ -3803,6 +3803,12 @@ export default class ServiceHyperliquid extends ServiceBase {
   // of order cannot overwrite newer results with stale ones
   private perpsAccountStatusCheckSeq = 0;
 
+  private pendingEnableTrading?: {
+    accountAddress: string;
+    accountId: string | null;
+    promise: Promise<void>;
+  };
+
   // A successful on-chain approval must finish saving its credential before
   // another check can create or replace an agent for the same user.
   private readonly pendingAgentApprovals = new Map<
@@ -4010,9 +4016,29 @@ export default class ServiceHyperliquid extends ServiceBase {
     } = {},
   ): Promise<void> {
     this.perpsAccountStatusChecksInFlight += 1;
+    let check: Promise<void> | undefined;
     try {
-      await this._checkPerpsAccountStatus(params);
+      const selectedAccount = await perpsActiveAccountAtom.get();
+      const accountAddress = selectedAccount.accountAddress?.toLowerCase();
+      const { accountId } = selectedAccount;
+      if (
+        this.pendingEnableTrading &&
+        this.pendingEnableTrading.accountAddress === accountAddress &&
+        this.pendingEnableTrading.accountId === accountId
+      ) {
+        return this.pendingEnableTrading.promise;
+      }
+
+      check = this._checkPerpsAccountStatus(selectedAccount, params);
+      this.pendingEnableTrading =
+        params.isEnableTradingTrigger && accountAddress
+          ? { accountAddress, accountId, promise: check }
+          : undefined;
+      await check;
     } finally {
+      if (this.pendingEnableTrading?.promise === check) {
+        this.pendingEnableTrading = undefined;
+      }
       this.perpsAccountStatusChecksInFlight -= 1;
       if (this.perpsAccountStatusChecksInFlight === 0) {
         this.perpsAccountStatusCheckIdleWaiters.forEach((resolve) => resolve());
@@ -4021,13 +4047,16 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
   }
 
-  private async _checkPerpsAccountStatus({
-    isEnableTradingTrigger = false,
-    preserveFundedBalances = false,
-  }: {
-    isEnableTradingTrigger?: boolean;
-    preserveFundedBalances?: boolean;
-  } = {}): Promise<void> {
+  private async _checkPerpsAccountStatus(
+    selectedAccount: IPerpsActiveAccountAtom,
+    {
+      isEnableTradingTrigger = false,
+      preserveFundedBalances = false,
+    }: {
+      isEnableTradingTrigger?: boolean;
+      preserveFundedBalances?: boolean;
+    } = {},
+  ): Promise<void> {
     const { infoClient } = hyperLiquidApiClients;
     this.perpsAccountStatusCheckSeq += 1;
     const checkSeq = this.perpsAccountStatusCheckSeq;
@@ -4038,14 +4067,12 @@ export default class ServiceHyperliquid extends ServiceBase {
     const statusDetails: IPerpsActiveAccountStatusDetails =
       buildPerpsAccountStatusCheckInitialDetails();
 
-    const selectedAccount = await perpsActiveAccountAtom.get();
     const accountAddress = selectedAccount.accountAddress?.toLowerCase() as
       | IHex
       | undefined;
     let agentCredential: IHyperLiquidAgentCredentialInfo | undefined;
 
     try {
-      if (!isCurrent()) return;
       clearTimeout(this.hideEnableTradingLoadingTimer);
       await perpsAccountLoadingInfoAtom.set(
         (prev): IPerpsAccountLoadingInfo =>
@@ -5002,6 +5029,8 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async disposeExchangeClients() {
+    this.perpsAccountStatusCheckSeq += 1;
+    this.pendingEnableTrading = undefined;
     await this.exchangeService.dispose();
     await perpsActiveAccountStatusInfoAtom.set(
       (_prev): IPerpsActiveAccountStatusInfoAtom => ({

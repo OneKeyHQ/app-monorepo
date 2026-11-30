@@ -1,20 +1,35 @@
-import { atom } from 'jotai';
+import { ExchangeClient } from '@nktkas/hyperliquid';
+import { atom, createStore } from 'jotai';
 
 import { EHyperLiquidAgentName } from '@onekeyhq/shared/src/consts/perp';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type {
+  IOrderRequest,
+  IOrderResponse,
+} from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IBuilderFeeRequest } from '@onekeyhq/shared/types/hyperliquid/types';
 
+import {
+  perpsActiveAccountAtom,
+  perpsActiveAccountStatusAtom,
+  perpsActiveAccountStatusInfoAtom,
+} from '../../states/jotai/atoms/perps';
 import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 
 import ServiceHyperliquid from './ServiceHyperliquid';
 import ServiceHyperliquidExchange from './ServiceHyperliquidExchange';
+import ServiceHyperliquidWallet, {
+  WalletHyperliquidOnekey,
+} from './ServiceHyperliquidWallet';
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type { IPerpsActiveAccountStatusInfoAtom } from '../../states/jotai/atoms';
 
 interface IMockExchangeClient {
   userAddress: string;
-  order: jest.Mock;
+  order: jest.Mock<Promise<IOrderResponse>, [IOrderRequest]>;
   modify: jest.Mock;
   updateLeverage: jest.Mock;
   updateIsolatedMargin: jest.Mock;
@@ -23,7 +38,10 @@ interface IMockExchangeClient {
     [{ user: string; abstraction: string }]
   >;
   approveAgent: jest.Mock;
-  approveBuilderFee: jest.Mock;
+  approveBuilderFee: jest.Mock<
+    Promise<typeof approvalSuccess>,
+    [IBuilderFeeRequest]
+  >;
   twapCancel: jest.Mock;
   cancel: jest.Mock;
 }
@@ -205,7 +223,7 @@ const flush = () =>
   });
 
 const credentialFor = (userAddress: string) => ({
-  agentAddress: `0x${userAddress.slice(-4).repeat(10)}`,
+  agentAddress: `0x1234${userAddress.slice(6)}`,
   agentName: EHyperLiquidAgentName.OneKeyAgent1,
   userAddress,
   validUntil: 2_000_000_000_000,
@@ -410,39 +428,134 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(orderCalls()).toBe(0);
   });
 
-  it('rejects a confirmed order after the selected account changes', async () => {
-    await switchTo(ADDRESS_B);
+  const confirmedOrder = {
+    assetId: 0,
+    isBuy: true,
+    size: '0.1',
+    price: '100',
+    type: 'limit' as const,
+    expectedAccountAddress: ADDRESS_A,
+  };
+
+  it('dispatches the confirmed order once when setup rebuilds the same agent client', async () => {
+    const reached = createDeferred<void>();
+    const resume = createDeferred<boolean>();
+    backgroundApi.simpleDb.perp.isFirstPerpOrderOpen.mockImplementationOnce(
+      () => {
+        reached.resolve();
+        return resume.promise;
+      },
+    );
+    const pending = service.orderOpen({ ...confirmedOrder, price: '100.1256' });
+    await reached.promise;
+    await service.setup({
+      userAddress: ADDRESS_A,
+      agentCredential: credentialFor(ADDRESS_A),
+    });
+    resume.resolve(false);
+    await pending;
+    expect(
+      mockExchangeClients.flatMap((client) => client.order.mock.calls),
+    ).toEqual([
+      [
+        expect.objectContaining({
+          orders: [
+            expect.objectContaining({ a: 0, b: true, p: '100.12', s: '0.1' }),
+          ],
+        }),
+      ],
+    ]);
+  });
+
+  it.each(['order', 'approveAgent'] as const)(
+    'refuses to sign %s after the external wallet changes address under the same account ID',
+    async (operation) => {
+      const userAccountId = 'external-wallet';
+      const getAccount = jest.fn().mockResolvedValue({ address: ADDRESS_A });
+      const signMessage = jest.fn().mockResolvedValue('fixture-signature');
+      const api = {
+        ...backgroundApi,
+        serviceAccount: {
+          getAccount,
+          getAccountDeviceSafe: async () => undefined,
+        },
+        serviceSend: { signMessage },
+      };
+      Object.assign(service, {
+        backgroundApi: {
+          ...api,
+          serviceHyperliquidWallet: new ServiceHyperliquidWallet({
+            backgroundApi: api as unknown as IBackgroundApi,
+          }),
+        },
+      });
+      await service.setup({ userAccountId, userAddress: ADDRESS_B });
+      await service.setup({ userAccountId, userAddress: ADDRESS_A });
+      mockActiveAccountState.value = {
+        accountId: userAccountId,
+        accountAddress: ADDRESS_A,
+      };
+      const config = jest.mocked(ExchangeClient).mock.lastCall?.[0];
+      if (
+        !config ||
+        !('wallet' in config) ||
+        !(config.wallet instanceof WalletHyperliquidOnekey)
+      ) {
+        throw new OneKeyLocalError(
+          'Expected the SDK to receive the direct signer',
+        );
+      }
+      const { wallet } = config;
+      const sign = () => {
+        getAccount.mockResolvedValue({ address: ADDRESS_B });
+        return wallet.signTypedData(
+          {
+            chainId: 1,
+            name: 'Exchange',
+            version: '1',
+            verifyingContract: ADDRESS_A,
+          },
+          { Action: [{ name: 'nonce', type: 'uint256' }] },
+          { nonce: 1 },
+        );
+      };
+      const client = mockExchangeClients[mockExchangeClients.length - 1];
+      client.order.mockImplementationOnce(async () => {
+        await sign();
+        return {
+          status: 'ok',
+          response: { type: 'order', data: { statuses: [] } },
+        };
+      });
+      client.approveAgent.mockImplementationOnce(async () => {
+        await sign();
+        return approvalSuccess;
+      });
+      const pending =
+        operation === 'order'
+          ? service.orderOpen(confirmedOrder)
+          : service.approveAgent(
+              {
+                agent: ADDRESS_B,
+                agentName: EHyperLiquidAgentName.OneKeyAgent1,
+                authorize: true,
+              },
+              { expectedAccountAddress: ADDRESS_A, checkSeq: 1 },
+            );
+      await expect(pending).rejects.toThrow(accountChangedMessage);
+      expect(signMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects an order confirmed for B while the installed signer serves A', async () => {
+    mockActiveAccountState.value = { accountAddress: ADDRESS_B };
     await expect(
       service.orderOpen({
-        assetId: 0,
-        isBuy: true,
-        size: '0.1',
-        price: '100',
-        type: 'limit',
-        expectedAccountAddress: ADDRESS_A,
+        ...confirmedOrder,
+        expectedAccountAddress: ADDRESS_B,
       }),
     ).rejects.toThrow(accountChangedMessage);
     expect(orderCalls()).toBe(0);
-  });
-
-  it('updates leverage for the expected account', async () => {
-    await service.updateLeverage(
-      { asset: 0, leverage: 5, isCross: true },
-      { expectedAccountAddress: ADDRESS_A },
-    );
-    expect(mockExchangeClients[0].updateLeverage).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a stale leverage dialog after an account switch', async () => {
-    await switchTo(ADDRESS_B);
-    await expect(
-      service.updateLeverage(
-        { asset: 0, leverage: 5, isCross: true },
-        { expectedAccountAddress: ADDRESS_A },
-      ),
-    ).rejects.toThrow(accountChangedMessage);
-    for (const client of mockExchangeClients)
-      expect(client.updateLeverage).not.toHaveBeenCalled();
   });
 
   it('rejects leverage changes if the account switches during log preparation', async () => {
@@ -510,45 +623,43 @@ describe('ServiceHyperliquidExchange account guard', () => {
         expect(agentClient[method]).not.toHaveBeenCalled();
       });
 
-      it.each([
-        'A to B',
-        'A to B to A',
-        'new check for A',
-        'changed active account',
-      ] as const)('rejects %s while preparing a signature', async (change) => {
-        const reached = createDeferred<void>();
-        const resume = createDeferred<void>();
-        jest
-          .spyOn(
-            service as unknown as { _buildLogContext: () => Promise<object> },
-            '_buildLogContext',
-          )
-          .mockImplementationOnce(async () => {
-            reached.resolve();
-            await resume.promise;
-            return { accountAddress: ADDRESS_A };
-          });
-        const result = run();
-        await reached.promise;
-        if (change === 'changed active account') {
-          mockActiveAccountState.value = {
-            accountAddress: ADDRESS_B,
-            accountId: ADDRESS_B,
-          };
-        } else {
-          backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent.mockReturnValue(
-            false,
-          );
-          if (change !== 'new check for A') await setupMaster(ADDRESS_B);
-          if (change === 'A to B to A') await setupMaster(ADDRESS_A);
-        }
-        resume.resolve();
-        await expect(result).rejects.toThrow(accountChangedMessage);
-        for (const client of mockExchangeClients) {
-          expect(client.approveAgent).not.toHaveBeenCalled();
-          expect(client.approveBuilderFee).not.toHaveBeenCalled();
-        }
-      });
+      it.each(['A to B', 'A to B to A', 'changed active account'] as const)(
+        'rejects %s while preparing a signature',
+        async (change) => {
+          const reached = createDeferred<void>();
+          const resume = createDeferred<void>();
+          jest
+            .spyOn(
+              service as unknown as { _buildLogContext: () => Promise<object> },
+              '_buildLogContext',
+            )
+            .mockImplementationOnce(async () => {
+              reached.resolve();
+              await resume.promise;
+              return { accountAddress: ADDRESS_A };
+            });
+          const result = run();
+          await reached.promise;
+          if (change === 'changed active account') {
+            mockActiveAccountState.value = {
+              accountAddress: ADDRESS_B,
+              accountId: ADDRESS_B,
+            };
+          } else {
+            backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent.mockReturnValue(
+              false,
+            );
+            await setupMaster(ADDRESS_B);
+            if (change === 'A to B to A') await setupMaster(ADDRESS_A);
+          }
+          resume.resolve();
+          await expect(result).rejects.toThrow(accountChangedMessage);
+          for (const client of mockExchangeClients) {
+            expect(client.approveAgent).not.toHaveBeenCalled();
+            expect(client.approveBuilderFee).not.toHaveBeenCalled();
+          }
+        },
+      );
     },
   );
 
@@ -589,28 +700,37 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(takeB).not.toHaveBeenCalled();
   });
 
-  it.each([
+  const approvalStages = [
     'builder fee lookup',
     'slot removal',
     'approval retry',
     'signed response',
     'credential write',
-  ] as const)('handles a new account check during %s', async (stage) => {
+  ] as const;
+
+  const selectAccount = (address: string) => {
+    mockActiveAccountState.value = {
+      accountAddress: address,
+      accountId: address,
+    };
+  };
+
+  async function startApprovalAt(
+    stage: (typeof approvalStages)[number] | 'final mode lookup',
+  ) {
     const reached = createDeferred<void>();
     const resume = createDeferred<void>();
     const pause = async () => {
       reached.resolve();
       await resume.promise;
     };
-    const saveFor = jest.fn<void, [string]>();
+    const saveFor = jest.fn<
+      void,
+      [userAddress: string, agentAddress: string]
+    >();
     let approvedAgent: string | undefined;
-    let savedAgent: string | undefined;
-    const checker = Object.create(
-      ServiceHyperliquid.prototype,
-    ) as ServiceHyperliquid;
     const api = {
       ...backgroundApi,
-      serviceHyperliquid: checker,
       serviceHyperliquidExchange: service,
       servicePassword: {
         ensureHyperLiquidAgentPasswordSessionReady: async () => {},
@@ -620,38 +740,45 @@ describe('ServiceHyperliquidExchange account guard', () => {
         },
       },
       serviceAccount: {
-        getHyperLiquidAgentCredentialInfo: async () =>
-          savedAgent
-            ? {
-                ...credentialFor(ADDRESS_A),
-                agentAddress: savedAgent,
-              }
-            : undefined,
+        getAccountDeviceSafe: async () => undefined,
+        getHyperLiquidAgentCredentialInfo: async () => {
+          const agentAddress = saveFor.mock.lastCall?.[1];
+          return agentAddress
+            ? { ...credentialFor(ADDRESS_A), agentAddress }
+            : undefined;
+        },
         addOrUpdateHyperLiquidAgentCredential: async (params: {
           userAddress: string;
           agentAddress: string;
         }) => {
-          saveFor(params.userAddress);
-          savedAgent = params.agentAddress;
+          saveFor(params.userAddress, params.agentAddress);
           return { credentialId: 'agent' };
         },
       },
     };
+    const checker = new ServiceHyperliquid({ backgroundApi: api });
+    Object.assign(api, { serviceHyperliquid: checker });
     Object.assign(service, { backgroundApi: api });
+    const fetchUserAbstraction = jest.fn().mockResolvedValue('unifiedAccount');
+    if (stage === 'final mode lookup') {
+      fetchUserAbstraction
+        .mockResolvedValueOnce('disabled')
+        .mockResolvedValueOnce('disabled')
+        .mockImplementationOnce(async () => {
+          await pause();
+          return 'unifiedAccount';
+        });
+    }
     Object.assign(checker, {
-      backgroundApi: api,
-      perpsAccountStatusCheckSeq: 0,
-      perpsAccountStatusChecksInFlight: 0,
-      perpsAccountStatusCheckIdleWaiters: new Set(),
-      pendingAgentApprovals: new Map(),
-      fetchUserAbstraction: async () => 'unifiedAccount',
+      fetchUserAbstraction,
       getBuilderFeeConfig: async () =>
-        stage === 'builder fee lookup'
+        stage === 'builder fee lookup' || stage === 'final mode lookup'
           ? { expectBuilderAddress: ADDRESS_B, expectMaxBuilderFee: 10 }
           : {},
       getUserApprovedMaxBuilderFeeWithCache: Object.assign(
         async ({ userAddress }: { userAddress: string }) => {
-          if (userAddress !== ADDRESS_A) return 10;
+          if (userAddress !== ADDRESS_A || stage === 'final mode lookup')
+            return 10;
           await pause();
           return 0;
         },
@@ -701,87 +828,138 @@ describe('ServiceHyperliquidExchange account guard', () => {
         },
       );
     }
-    const select = (address: string) => {
-      mockActiveAccountState.value = {
-        accountAddress: address,
-        accountId: address,
-      };
-    };
-    select(ADDRESS_A);
+    selectAccount(ADDRESS_A);
     const old = checker.checkPerpsAccountStatus({
       isEnableTradingTrigger: true,
     });
     await reached.promise;
-    select(ADDRESS_B);
-    await checker.checkPerpsAccountStatus();
-    let next: Promise<void> | undefined;
-    if (stage === 'credential write') {
-      select(ADDRESS_A);
-      next = checker.checkPerpsAccountStatus({ isEnableTradingTrigger: true });
-      await flush();
-    }
+    return { checker, old, resume, saveFor };
+  }
+
+  function createAccountStatusStore() {
+    const store = createStore();
+    store.set(perpsActiveAccountAtom.atom(), {
+      accountAddress: ADDRESS_A,
+      accountId: ADDRESS_A,
+      deriveType: 'default',
+      indexedAccountId: null,
+    });
+    return store;
+  }
+
+  it('joins the pending enablement when the same account refreshes during the builder fee lookup', async () => {
+    const { checker, old, resume } =
+      await startApprovalAt('builder fee lookup');
+    const store = createAccountStatusStore();
+    mockStatusWrite.mockImplementationOnce(async (update) => {
+      store.set(perpsActiveAccountStatusInfoAtom.atom(), update);
+    });
+    const refreshed = checker
+      .checkPerpsAccountStatus()
+      .then(() => store.get(perpsActiveAccountStatusAtom.atom()).canTrade);
+    await flush();
     resume.resolve();
-    await Promise.all([old, next]);
-    const dispatched =
-      stage === 'approval retry' ||
-      stage === 'signed response' ||
-      stage === 'credential write';
-    expect(mockAgentApprovalResponse).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+    await old;
+    expect(
+      mockExchangeClients.flatMap(
+        (client) => client.approveBuilderFee.mock.calls,
+      ),
+    ).toEqual([[{ builder: ADDRESS_B, maxFeeRate: '0.01%' }]]);
+    expect(mockAgentApprovalResponse).toHaveBeenCalledTimes(1);
+    await expect(refreshed).resolves.toBe(true);
+  });
+
+  it('stops the old approval when another wallet record with the same address refreshes', async () => {
+    const { checker, old, resume } =
+      await startApprovalAt('builder fee lookup');
+    mockActiveAccountState.value = {
+      accountAddress: ADDRESS_A,
+      accountId: 'other-wallet',
+    };
+    const refreshed = checker.checkPerpsAccountStatus();
+    await flush();
+    resume.resolve();
+    await Promise.all([old, refreshed]);
     for (const client of mockExchangeClients) {
       expect(client.approveBuilderFee).not.toHaveBeenCalled();
-      if (client.userAddress === ADDRESS_B)
-        expect(client.approveAgent).not.toHaveBeenCalled();
-    }
-    if (stage === 'signed response' || stage === 'credential write') {
-      expect(saveFor.mock.calls).toEqual([[ADDRESS_A]]);
-      expect(savedAgent).toBe(approvedAgent);
-    } else {
-      expect(saveFor).not.toHaveBeenCalled();
+      expect(client.approveAgent).not.toHaveBeenCalled();
     }
   });
 
+  it('restores a tradable client after locking during the final enablement mode lookup', async () => {
+    const { checker, old, resume } = await startApprovalAt('final mode lookup');
+    const store = createAccountStatusStore();
+    await mockStatusWrite.withImplementation(
+      async (update) => {
+        store.set(perpsActiveAccountStatusInfoAtom.atom(), update);
+      },
+      async () => {
+        await checker.disposeExchangeClients();
+        const refreshed = checker.checkPerpsAccountStatus();
+        await flush();
+        resume.resolve();
+        await Promise.all([old, refreshed]);
+        expect(store.get(perpsActiveAccountStatusAtom.atom()).canTrade).toBe(
+          true,
+        );
+        await service.orderOpen(confirmedOrder);
+        expect(orderCalls()).toBe(1);
+      },
+    );
+  });
+
+  it.each(approvalStages)(
+    'handles a new account check during %s',
+    async (stage) => {
+      const { checker, old, resume, saveFor } = await startApprovalAt(stage);
+      selectAccount(ADDRESS_B);
+      await checker.checkPerpsAccountStatus();
+      let next: Promise<void> | undefined;
+      if (stage === 'credential write') {
+        selectAccount(ADDRESS_A);
+        next = checker.checkPerpsAccountStatus({
+          isEnableTradingTrigger: true,
+        });
+        await flush();
+      }
+      resume.resolve();
+      await Promise.all([old, next]);
+      const dispatched =
+        stage === 'approval retry' ||
+        stage === 'signed response' ||
+        stage === 'credential write';
+      expect(mockAgentApprovalResponse).toHaveBeenCalledTimes(
+        dispatched ? 1 : 0,
+      );
+      for (const client of mockExchangeClients) {
+        expect(client.approveBuilderFee).not.toHaveBeenCalled();
+        if (client.userAddress === ADDRESS_B)
+          expect(client.approveAgent).not.toHaveBeenCalled();
+      }
+      if (stage === 'signed response' || stage === 'credential write') {
+        expect(saveFor.mock.calls).toEqual([
+          [ADDRESS_A, mockAgentApprovalResponse.mock.calls[0][0].agentAddress],
+        ]);
+      } else {
+        expect(saveFor).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   const margin = { asset: 0, isBuy: true, ntli: 100 };
 
-  it.each([
-    'active account',
-    'signing client',
-    'client during preparation',
-  ] as const)('blocks isolated margin when the %s changes', async (change) => {
-    if (change === 'active account') {
-      mockActiveAccountState.value = { accountAddress: ADDRESS_B };
-    } else if (change === 'signing client') {
-      await service.setup({
-        userAddress: ADDRESS_B,
-        agentCredential: credentialFor(ADDRESS_B),
-      });
-    } else {
-      jest
-        .spyOn(
-          service as unknown as { _buildLogContext: () => Promise<object> },
-          '_buildLogContext',
-        )
-        .mockImplementationOnce(async () => {
-          await switchTo(ADDRESS_B);
-          await switchTo(ADDRESS_A);
-          return {};
-        });
-    }
+  it('blocks isolated margin when the installed signer serves another user', async () => {
+    await service.setup({
+      userAddress: ADDRESS_B,
+      agentCredential: credentialFor(ADDRESS_B),
+    });
     await expect(
       service.updateIsolatedMargin(margin, {
         expectedAccountAddress: ADDRESS_A,
       }),
     ).rejects.toThrow(accountChangedMessage);
-    for (const client of mockExchangeClients) {
+    for (const client of mockExchangeClients)
       expect(client.updateIsolatedMargin).not.toHaveBeenCalled();
-    }
-  });
-
-  it('rejects an unbound legacy margin request when the selected account has cleared', async () => {
-    mockActiveAccountState.value = {};
-    await expect(service.updateIsolatedMargin(margin)).rejects.toThrow(
-      accountChangedMessage,
-    );
-    expect(mockExchangeClients[0].updateIsolatedMargin).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1004,6 +1182,24 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
+  it('dispatches a cancellation for A once if only the selection changes to B during preparation', async () => {
+    jest
+      .spyOn(
+        service as unknown as { _buildLogContext: () => Promise<object> },
+        '_buildLogContext',
+      )
+      .mockImplementationOnce(async () => {
+        mockActiveAccountState.value = { accountAddress: ADDRESS_B };
+        return {};
+      });
+    await service.cancelOrder([{ assetId: 0, oid: 7 }], {
+      expectedAccountAddress: ADDRESS_A,
+    });
+    expect(mockExchangeClients[0].cancel.mock.calls).toEqual([
+      [{ cancels: [{ a: 0, o: 7 }] }],
+    ]);
+  });
+
   it.each(['order', 'twap'] as const)(
     'rejects stale %s cancellation when background has already switched accounts',
     async (kind) => {
@@ -1052,12 +1248,19 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(client.twapCancel).not.toHaveBeenCalled();
   });
 
-  it('signs an add-position order with the confirmed account', async () => {
+  it('accepts the user wallet signing directly for the confirmed account', async () => {
+    await service.setup({ userAddress: ADDRESS_A, userAccountId: ADDRESS_A });
     await service.placeOrderByCoin(addPositionParams);
+    expect(mockExchangeClients[1].order).toHaveBeenCalledTimes(1);
+    expect(orderCalls()).toBe(1);
+  });
 
-    expect(mockExchangeClients).toHaveLength(1);
-    expect(mockExchangeClients[0].userAddress).toBe(ADDRESS_A);
-    expect(mockExchangeClients[0].order).toHaveBeenCalledTimes(1);
+  it('cannot dispatch an order after the exchange client is disposed', async () => {
+    await service.dispose();
+    await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+      'Exchange client not setup',
+    );
+    expect(orderCalls()).toBe(0);
   });
 
   it('rejects an add-position order when the account switches during the metadata lookup', async () => {
@@ -1150,98 +1353,5 @@ describe('ServiceHyperliquidExchange account guard', () => {
 
     await expect(pending).rejects.toThrow(accountChangedMessage);
     expect(orderCalls()).toBe(0);
-  });
-});
-
-describe('exchange order account guard', () => {
-  function createService() {
-    const response = {
-      status: 'ok',
-      response: { type: 'order', data: { statuses: [] } },
-    };
-    const client = { order: jest.fn().mockResolvedValue(response) };
-    const service = {
-      _account: '0xagent',
-      _userAddress: '0xUSER',
-      _exchangeClient: client,
-      checkAccountCanTrade: jest.fn(),
-      _resolveExpectedAccountAddress: jest.fn().mockResolvedValue('0xuser'),
-      _formatOrdersForHyperLiquid: jest.fn().mockResolvedValue([]),
-      getExchangeClientForTrading: jest.fn().mockResolvedValue(client),
-      _buildLogContext: jest.fn().mockResolvedValue({}),
-      _composeOrderLogExtra: jest.fn(),
-      _resolveOrderOpenIsFirstTime: jest.fn(),
-      _markOrderOpenSucceeded: jest.fn(),
-      backgroundApi: {
-        serviceRookieGuide: { recordTaskCompleted: jest.fn() },
-      },
-    };
-    const submit = () =>
-      ServiceHyperliquidExchange.prototype.placeOrderRaw.call(
-        service as unknown as ServiceHyperliquidExchange,
-        { orders: [], grouping: 'na' },
-        { expectedAccountAddress: '0xuser' },
-      );
-    return { service, client, submit, response };
-  }
-
-  const previousScope = globalThis.$onekeyIsInBackground;
-  afterEach(() => {
-    globalThis.$onekeyIsInBackground = previousScope;
-  });
-
-  beforeEach(() => {
-    globalThis.$onekeyIsInBackground = true;
-    mockActiveAccountState.value = {
-      accountAddress: '0xuser',
-    };
-  });
-
-  it('accepts an agent signer serving the expected user', async () => {
-    const { submit, client, response } = createService();
-    await expect(submit()).resolves.toEqual(response);
-    expect(client.order).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a changed selected account before dispatch', async () => {
-    mockActiveAccountState.value = {
-      accountAddress: '0xother',
-    };
-    const { submit, client } = createService();
-    await expect(submit()).rejects.toThrow(accountChangedMessage);
-    expect(client.order).not.toHaveBeenCalled();
-  });
-
-  it('accepts a wallet signing directly for the expected user', async () => {
-    const { submit, service, client } = createService();
-    service._account = '0xuser';
-    await submit();
-    expect(client.order).toHaveBeenCalledTimes(1);
-  });
-
-  it('clears client ownership when disposed', async () => {
-    const { service } = createService();
-    await ServiceHyperliquidExchange.prototype.dispose.call(
-      service as unknown as ServiceHyperliquidExchange,
-    );
-    expect(service._userAddress).toBeNull();
-    expect(service._exchangeClient).toBeNull();
-  });
-
-  it('rejects a client belonging to another user', async () => {
-    const { submit, service, client } = createService();
-    service._userAddress = '0xother';
-    await expect(submit()).rejects.toThrow(accountChangedMessage);
-    expect(client.order).not.toHaveBeenCalled();
-  });
-
-  it('rejects a client replaced while order preparation is awaiting', async () => {
-    const { submit, service, client } = createService();
-    service._buildLogContext.mockImplementation(async () => {
-      service._exchangeClient = { order: jest.fn() };
-      return {};
-    });
-    await expect(submit()).rejects.toThrow(accountChangedMessage);
-    expect(client.order).not.toHaveBeenCalled();
   });
 });
