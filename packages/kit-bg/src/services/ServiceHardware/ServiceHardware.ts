@@ -126,6 +126,7 @@ import { HardwareVerifyManager } from './HardwareVerifyManager';
 import {
   buildPro2CoprocessorFirmwareUpdateParams,
   decodePro2BleFirmwareBase64,
+  pickFindMyDevDeviceSettings,
 } from './pro2BundledBleFirmware';
 import serviceHardwareUtils from './serviceHardwareUtils';
 import { mapThirdPartySearchTargetToSearchDevice } from './thirdPartyDeviceMapping';
@@ -155,6 +156,11 @@ import type {
   IFirmwareAuthenticateParams,
   IShouldAuthenticateFirmwareParams,
 } from './HardwareVerifyManager';
+import type {
+  IFindMyDevDeviceAction,
+  IFindMyDevDeviceInfo,
+  IFindMyDevDeviceSettings,
+} from './pro2BundledBleFirmware';
 import type { IHardwareHomeScreenResponse } from './ServerType';
 import type { IDBDevice, IDBDeviceSettings } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
@@ -2445,6 +2451,103 @@ class ServiceHardware extends ServiceBase {
         connectId,
         buildPro2CoprocessorFirmwareUpdateParams(coprocessorBinary),
       ),
+    );
+  }
+
+  // Find My test build: dev devices are used without a wallet, so settings are
+  // read and written by connectId only, with no DB device and no unlock step.
+  @backgroundMethod()
+  async getFindMyDevDeviceState({ connectId }: { connectId: string }): Promise<{
+    settings: IFindMyDevDeviceSettings;
+    info: IFindMyDevDeviceInfo;
+  }> {
+    if (!connectId) {
+      throw new OneKeyLocalError('Device connectId is required');
+    }
+    const hardwareSDK = await this.getSDKInstance({
+      connectId,
+      connectProtocol: 'V2',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
+    });
+    const state = await convertDeviceResponse(() =>
+      hardwareSDK.getDeviceState(connectId),
+    );
+    return {
+      settings: pickFindMyDevDeviceSettings({
+        ...state?.settings,
+        label: state?.identity?.label ?? undefined,
+      }),
+      info: {
+        serialNo: state?.identity?.serialNo || undefined,
+        bleName: state?.identity?.bleName ?? undefined,
+        firmware: state?.versions?.firmware ?? undefined,
+        ble: state?.versions?.ble ?? undefined,
+        bootloader: state?.versions?.bootloader ?? undefined,
+        unlocked: state?.status?.unlocked ?? undefined,
+        initialized: state?.status?.initialized ?? undefined,
+      },
+    };
+  }
+
+  @backgroundMethod()
+  async runFindMyDevDeviceAction({
+    connectId,
+    action,
+  }: {
+    connectId: string;
+    action: IFindMyDevDeviceAction;
+  }) {
+    if (!connectId) {
+      throw new OneKeyLocalError('Device connectId is required');
+    }
+    const hardwareSDK = await this.getSDKInstance({
+      connectId,
+      connectProtocol: 'V2',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+    });
+    switch (action) {
+      case 'ping':
+        await convertDeviceResponse(() =>
+          hardwareSDK.testProtocolV2Ping(connectId, { message: 'find-my' }),
+        );
+        return;
+      case 'lock':
+        await convertDeviceResponse(() =>
+          hardwareSDK.deviceLock(connectId, {}),
+        );
+        return;
+      case 'reboot':
+        await convertDeviceResponse(() =>
+          hardwareSDK.deviceReboot(connectId, { rebootType: 'Normal' }),
+        );
+        return;
+      default:
+        throw new OneKeyLocalError(`Unknown device action: ${String(action)}`);
+    }
+  }
+
+  @backgroundMethod()
+  async applyFindMyDevDeviceSettings({
+    connectId,
+    settings,
+  }: {
+    connectId: string;
+    settings: IFindMyDevDeviceSettings;
+  }) {
+    if (!connectId) {
+      throw new OneKeyLocalError('Device connectId is required');
+    }
+    const params = pickFindMyDevDeviceSettings(settings);
+    if (Object.keys(params).length === 0) {
+      return;
+    }
+    const hardwareSDK = await this.getSDKInstance({
+      connectId,
+      connectProtocol: 'V2',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+    });
+    await convertDeviceResponse(() =>
+      hardwareSDK.deviceSettings(connectId, params),
     );
   }
 

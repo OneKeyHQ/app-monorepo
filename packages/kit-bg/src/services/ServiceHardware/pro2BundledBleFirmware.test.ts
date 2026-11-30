@@ -2,6 +2,7 @@ import {
   buildPro2CoprocessorFirmwareUpdateParams,
   decodePro2BleFirmwareBase64,
   inspectPro2BleFirmwareBase64,
+  pickFindMyDevDeviceSettings,
 } from './pro2BundledBleFirmware';
 
 function encodePackage(magic: string, packageType: string) {
@@ -43,6 +44,25 @@ describe('bundled Pro 2 Bluetooth firmware', () => {
       platform: 'native',
       targetsToUpdate: ['coprocessor'],
       coprocessorBinary: binary,
+    });
+  });
+});
+
+describe('Find My dev device settings', () => {
+  test('keeps only the supported number and boolean settings', () => {
+    expect(
+      pickFindMyDevDeviceSettings({
+        brightness: 50,
+        hapticFeedback: false,
+        tapToWake: null,
+        bleEnabled: false,
+        language: 'en',
+        autoLockDelayMs: 60_000,
+      }),
+    ).toEqual({
+      brightness: 50,
+      hapticFeedback: false,
+      autoLockDelayMs: 60_000,
     });
   });
 });

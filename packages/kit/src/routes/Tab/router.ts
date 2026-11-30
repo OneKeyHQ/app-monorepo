@@ -19,10 +19,12 @@ import { useDeviceManagerModalStyle } from '../../views/DeviceManagement/hooks/u
 import { homeRouters } from '../../views/Home/router';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
+import { IS_FIND_MY_TEST_BUILD } from '../../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild';
 
 import { deviceManagementRouters } from './DeviceManagement/router';
 import { discoveryRouters } from './Discovery/router';
 import { earnRouters } from './Earn/router';
+import { findMyTestRouters } from './FindMyTest/router';
 import { marketRouters } from './Marktet/router';
 import { multiTabBrowserRouters } from './MultiTabBrowser/router';
 import { referFriendsRouters } from './ReferFriends/router';
@@ -259,6 +261,26 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         tabs.splice(marketTabIndex, 1);
         tabs.unshift(marketTab);
       }
+    }
+
+    // Find My test build: one visible tab. The other tabs stay registered so
+    // existing navigation targets still resolve, but are hidden from the bar.
+    if (platformEnv.isNative && IS_FIND_MY_TEST_BUILD) {
+      return [
+        {
+          name: ETabRoutes.FindMyTest,
+          tabBarIcon: (focused?: boolean) =>
+            focused ? 'BluetoothSolid' : 'BluetoothOutline',
+          nativeTabBarIcon: ({ focused }: { focused: boolean }) =>
+            focused ? 'BluetoothSolid' : 'BluetoothOutline',
+          translationId: ETranslations.global_device,
+          freezeOnBlur: Boolean(params?.freezeOnBlur),
+          exact: true,
+          children: findMyTestRouters,
+          trackId: 'find-my-test',
+        },
+        ...tabs.map((tab) => ({ ...tab, hideOnTabBar: true })),
+      ];
     }
 
     return tabs;

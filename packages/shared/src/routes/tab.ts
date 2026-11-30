@@ -24,10 +24,20 @@ export enum ETabRoutes {
   DeviceManagement = 'DeviceManagement',
   ReferFriends = 'ReferFriends',
   BulkSend = 'BulkSend',
+  // Find My certification TestFlight build only.
+  FindMyTest = 'FindMyTest',
   // Used by sub-pages (e.g. ApprovalList, BulkSend) that render a clean
   // TabPageHeader without the parent tab's account-selector controls.
   SubPage = 'SubPage',
 }
+
+export enum ETabFindMyTestRoutes {
+  TabFindMyTest = 'TabFindMyTest',
+}
+
+export type ITabFindMyTestParamList = {
+  [ETabFindMyTestRoutes.TabFindMyTest]: undefined;
+};
 
 export type IWebviewPerpTradeParamList = {
   [ETabRoutes.WebviewPerpTrade]:
@@ -48,5 +58,6 @@ export type ITabStackParamList = {
   [ETabRoutes.DeviceManagement]: ITabDeviceManagementParamList;
   [ETabRoutes.ReferFriends]: ITabReferFriendsParamList;
   [ETabRoutes.BulkSend]: undefined;
+  [ETabRoutes.FindMyTest]: ITabFindMyTestParamList;
   [ETabRoutes.SubPage]: undefined;
 };

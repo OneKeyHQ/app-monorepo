@@ -275,6 +275,7 @@ const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {
   [ETabRoutes.ReferFriends]: ETranslations.sidebar_refer_a_friend,
   [ETabRoutes.BulkSend]: null,
   [ETabRoutes.SubPage]: null,
+  [ETabRoutes.FindMyTest]: null,
 };
 
 export const useRouterConfig = () => {
