@@ -579,11 +579,6 @@ export type IIndexedBucketsMap = Record<
   IndexedDBPromised<IIndexedDBSchemaMap>
 >;
 export const INDEXED_BUCKET_NAME_BACKUP_PREFIX = 'backup-';
-export type IWalletDbResetObserver = (
-  databaseName: string,
-  event: 'start' | 'blocked' | 'cleared' | 'failed',
-) => void;
-
 export enum EIndexedDBBucketNames {
   // default = 'default',
   // credential = 'credential', // credential, context
