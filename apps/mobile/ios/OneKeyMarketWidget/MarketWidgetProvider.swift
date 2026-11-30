@@ -205,7 +205,7 @@ struct MarketWidgetEntry: TimelineEntry {
           group.addTask {
             do {
               let quote = try await service.quote(
-                for: row.asset, locale: snapshot.configuration?.locale ?? "en-US", includingChart: isWatchlist, force: true)
+                for: row.asset, locale: snapshot.configuration?.locale ?? "en-US", includingChart: isWatchlist, maximumCacheAge: nil)
               return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false))
             } catch {
               MarketWidgetDiagnostics.event("timeline.quote_fallback", error: error)

@@ -591,7 +591,7 @@ struct MarketWidgetDataTests {
       "Same-symbol tokens get separate logos, keeping cached prices during an icon-only detail lookup")
   }
 
-  private static func testHomeQuoteExpiry() throws {
+  private static func testHomeQuoteExpiry() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = MarketWidgetStore(directory: directory)
@@ -638,12 +638,32 @@ struct MarketWidgetDataTests {
     missing.rows = [MarketWidgetRow(asset: asset, quote: nil, failed: true)]
     expect(MarketWidgetEntry.homeTimeline(missing, store: store).policy == .after(date.addingTimeInterval(60)),
       "A failed first load requests an earlier retry")
+
+    let assets = MarketWidgetAsset.defaults
+    try store.saveTrending(MarketWidgetCatalog(assets: assets, fetchedAt: Date()))
+    for asset in assets {
+      try store.saveQuote(MarketWidgetQuote(asset: asset, price: "2", change24h: "1", fetchedAt: Date()))
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session)
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    for isWatchlist in [false, true] {
+      let timeline = await MarketWidgetEntry.timeline(isWatchlist: isWatchlist, store: store, service: service)
+      let entry = timeline.entries.first!
+      expect(entry.rows.count == (isWatchlist ? assets.count : 1) && entry.rows.allSatisfy { $0.failed },
+        "An offline Home Screen refresh enters the retry state even if every cached quote was just fetched")
+      expect(timeline.policy == .after(entry.date.addingTimeInterval(60)),
+        "A recent cache hit cannot delay the next refresh after going offline")
+    }
   }
 
   static func main() async throws {
     try await testFirstSnapshotAndForegroundPrices()
     try await testSelectedTokenSnapshotIcons()
-    try testHomeQuoteExpiry()
+    try await testHomeQuoteExpiry()
     for isWatchlist in [false, true] {
       let preview = MarketWidgetEntry.preview(isWatchlist: isWatchlist)
       expect(preview.isGalleryPreview && preview.rows.count == (isWatchlist ? 3 : 1),

@@ -26,9 +26,9 @@ actor MarketWidgetService {
   }
 
   func quote(for asset: MarketWidgetAsset, locale: String, includingChart: Bool = false,
-             force: Bool = false) async throws -> MarketWidgetQuote {
+             maximumCacheAge: TimeInterval? = 300) async throws -> MarketWidgetQuote {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
-    var quote = try await price(for: asset, locale: locale, force: force)
+    var quote = try await price(for: asset, locale: locale, maximumCacheAge: maximumCacheAge)
     await cacheIcon(for: asset, quoteAsset: quote.asset)
     if asset.kind != .stock && (includingChart || store.chartMode() == .simple) {
       quote = await withChart(quote, asset: asset, locale: locale)
@@ -37,10 +37,10 @@ actor MarketWidgetService {
     return quote.merging(store.quote(for: asset))
   }
 
-  func price(for asset: MarketWidgetAsset, locale: String, force: Bool = false) async throws -> MarketWidgetQuote {
+  func price(for asset: MarketWidgetAsset, locale: String, maximumCacheAge: TimeInterval? = 300) async throws -> MarketWidgetQuote {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
-    if let cached = store.quote(for: asset),
-       Date().timeIntervalSince(cached.fetchedAt) < (force ? 15 : 300) {
+    if let maximumCacheAge, let cached = store.quote(for: asset),
+       Date().timeIntervalSince(cached.fetchedAt) < maximumCacheAge {
       MarketWidgetDiagnostics.event("quote.cache_hit", ["ageSeconds": Int(Date().timeIntervalSince(cached.fetchedAt))])
       return cached
     }
@@ -65,7 +65,7 @@ actor MarketWidgetService {
     await withTaskGroup(of: Void.self) { group in
       for asset in unique {
         group.addTask {
-          do { _ = try await self.price(for: asset, locale: locale, force: true) }
+          do { _ = try await self.price(for: asset, locale: locale, maximumCacheAge: 15) }
           catch { MarketWidgetDiagnostics.event("quote.foreground_failed", error: error) }
         }
       }
