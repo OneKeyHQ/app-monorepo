@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "Un RSI lissé accompagné d’une ligne suiveuse rapide et d’une lente. Quand la ligne QQE les croise, le momentum est peut-être en train de changer de direction.",
   "market_chart_indicator_rci__title": "Ruban de l’indice de corrélation des rangs",
   "market_chart_indicator_rci_intro__desc": "Compare l’ordre des prix à l’ordre chronologique, de -100 à 100, sur trois périodes. Proche de 100, les prix ont monté régulièrement ; proche de -100, ils ont baissé régulièrement.",
+  "market_chart_indicator_reset_only__action": "Réinitialiser uniquement {name}",
   "market_chart_indicator_roc_intro__desc": "La variation en pourcentage entre le prix actuel et le prix d’il y a un nombre défini de bougies. Au-dessus de zéro, le prix est plus élevé qu’à ce moment-là.",
   "market_chart_indicator_rsi_intro__desc": "Compare les hausses et les baisses récentes sur une échelle de 0 à 100. Des valeurs élevées suggèrent un surachat, des valeurs basses une survente.",
   "market_chart_indicator_rvi__title": "Indice de volatilité relative",

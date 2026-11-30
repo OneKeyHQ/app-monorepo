@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "RSI yang dihaluskan dengan garis pengikut cepat dan lambat. Saat garis QQE memotong keduanya, momentum mungkin sedang berbalik arah.",
   "market_chart_indicator_rci__title": "Pita indeks korelasi peringkat",
   "market_chart_indicator_rci_intro__desc": "Membandingkan urutan harga dengan urutan waktu, dari -100 hingga 100, untuk tiga periode. Mendekati 100, harga naik secara konsisten; mendekati -100, harga turun secara konsisten.",
+  "market_chart_indicator_reset_only__action": "Atur ulang {name} saja",
   "market_chart_indicator_roc_intro__desc": "Persentase perubahan antara harga saat ini dan harga sejumlah lilin sebelumnya. Di atas nol, harga lebih tinggi daripada saat itu.",
   "market_chart_indicator_rsi_intro__desc": "Membandingkan kenaikan terbaru dengan penurunan terbaru pada skala 0–100. Nilai tinggi menandakan jenuh beli, nilai rendah menandakan jenuh jual.",
   "market_chart_indicator_rvi__title": "Indeks volatilitas relatif",

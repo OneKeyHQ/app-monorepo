@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "Ein geglätteter RSI mit einer schnellen und einer langsamen Folgelinie. Kreuzt die QQE-Linie diese, könnte das Momentum die Richtung wechseln.",
   "market_chart_indicator_rci__title": "Rangkorrelationsindex-Band",
   "market_chart_indicator_rci_intro__desc": "Vergleicht die Rangfolge der Kurse mit der zeitlichen Reihenfolge auf einer Skala von -100 bis 100, über drei Zeiträume. Nahe 100 sind die Kurse stetig gestiegen, nahe -100 stetig gefallen.",
+  "market_chart_indicator_reset_only__action": "Nur {name} zurücksetzen",
   "market_chart_indicator_roc_intro__desc": "Die prozentuale Änderung zwischen dem aktuellen Kurs und dem Kurs vor einer festgelegten Anzahl von Kerzen. Über null liegt der Kurs höher als damals.",
   "market_chart_indicator_rsi_intro__desc": "Vergleicht jüngste Gewinne mit jüngsten Verlusten auf einer Skala von 0 bis 100. Hohe Werte deuten auf überkauft hin, niedrige auf überverkauft.",
   "market_chart_indicator_rvi__title": "Relativer Volatilitätsindex",

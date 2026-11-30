@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "Um RSI suavizado com uma linha de acompanhamento rápida e uma lenta. Quando a linha QQE as cruza, o momentum pode estar mudando de direção.",
   "market_chart_indicator_rci__title": "Faixa do índice de correlação de postos",
   "market_chart_indicator_rci_intro__desc": "Compara a ordem dos preços com a ordem do tempo, de -100 a 100, em três períodos. Perto de 100, os preços subiram de forma constante; perto de -100, caíram de forma constante.",
+  "market_chart_indicator_reset_only__action": "Redefinir apenas {name}",
   "market_chart_indicator_roc_intro__desc": "A variação percentual entre o preço atual e o preço de um número definido de velas atrás. Acima de zero, o preço está mais alto do que naquele momento.",
   "market_chart_indicator_rsi_intro__desc": "Compara os ganhos recentes com as perdas recentes em uma escala de 0 a 100. Valores altos sugerem sobrecompra; valores baixos, sobrevenda.",
   "market_chart_indicator_rvi__title": "Índice de volatilidade relativa",

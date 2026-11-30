@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "平滑化した RSI と、速い・遅い 2 本の追随線で構成されます。QQE 線がこれらと交差すると、モメンタムが転換する可能性があります。",
   "market_chart_indicator_rci__title": "順位相関指数リボン",
   "market_chart_indicator_rci_intro__desc": "価格の順位と時間の順位の一致度を -100～100 の範囲で、3 つの期間について示します。100 付近は着実な上昇、-100 付近は着実な下落を示します。",
+  "market_chart_indicator_reset_only__action": "{name} のみリセット",
   "market_chart_indicator_roc_intro__desc": "現在の価格と、一定本数前のローソク足の価格との変化率（%）です。ゼロラインより上は、価格が当時より高いことを示します。",
   "market_chart_indicator_rsi_intro__desc": "直近の上昇幅と下落幅を比較し、0～100 の範囲で示します。数値が高いと買われすぎ、低いと売られすぎを示唆します。",
   "market_chart_indicator_rvi__title": "相対ボラティリティ指数",

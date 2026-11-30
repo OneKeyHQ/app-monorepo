@@ -3,8 +3,19 @@ import type { ReactNode, RefObject } from 'react';
 import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
-import { Button, DialogContainer, YStack } from '@onekeyhq/components';
-import type { IDialogInstance } from '@onekeyhq/components';
+import {
+  ActionList,
+  Button,
+  DialogContainer,
+  IconButton,
+  XStack,
+  YStack,
+  useMedia,
+} from '@onekeyhq/components';
+import type {
+  IActionListItemProps,
+  IDialogInstance,
+} from '@onekeyhq/components';
 import { Footer as DialogFooter } from '@onekeyhq/components/src/composite/Dialog/Footer';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -17,6 +28,7 @@ export function TradingViewSettingsDialog({
   testID,
   testIDPrefix,
   isSubmitting = false,
+  resetMenuItems,
   onReset,
   onCancel,
   onClose,
@@ -28,6 +40,8 @@ export function TradingViewSettingsDialog({
   testID: string;
   testIDPrefix: string;
   isSubmitting?: boolean;
+  /** Narrower resets, listed behind a chevron next to the Reset button. */
+  resetMenuItems?: IActionListItemProps[];
   onReset: () => void;
   onCancel?: () => void;
   onClose?: () => void;
@@ -35,6 +49,23 @@ export function TradingViewSettingsDialog({
 }) {
   const intl = useIntl();
   const { height: windowHeight } = useWindowDimensions();
+  const { md } = useMedia();
+  const resetLabel = intl.formatMessage({ id: ETranslations.global_reset });
+  const hasResetMenu = Boolean(resetMenuItems?.length);
+  const resetButton = (
+    <Button
+      testID={`${testIDPrefix}-mock-reset`}
+      variant="secondary"
+      $md={{ size: 'large' }}
+      disabled={isSubmitting}
+      onPress={onReset}
+      {...(hasResetMenu
+        ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 }
+        : undefined)}
+    >
+      {resetLabel}
+    </Button>
+  );
   const footer = (
     <DialogFooter
       showFooter
@@ -55,15 +86,31 @@ export function TradingViewSettingsDialog({
         }
       }}
       leadingContent={
-        <Button
-          testID={`${testIDPrefix}-mock-reset`}
-          variant="secondary"
-          $md={{ size: 'large' }}
-          disabled={isSubmitting}
-          onPress={onReset}
-        >
-          {intl.formatMessage({ id: ETranslations.global_reset })}
-        </Button>
+        hasResetMenu ? (
+          <XStack testID={`${testIDPrefix}-reset-split-button`} gap="$px">
+            {resetButton}
+            <ActionList
+              title={resetLabel}
+              placement="top-end"
+              disabled={isSubmitting}
+              items={resetMenuItems}
+              renderTrigger={
+                <IconButton
+                  testID={`${testIDPrefix}-reset-menu-trigger`}
+                  icon="ChevronDownSmallOutline"
+                  variant="secondary"
+                  // IconButton does not resolve `$md`, unlike Button.
+                  size={md ? 'large' : 'medium'}
+                  borderTopLeftRadius={0}
+                  borderBottomLeftRadius={0}
+                  disabled={isSubmitting}
+                />
+              }
+            />
+          </XStack>
+        ) : (
+          resetButton
+        )
       }
       confirmButtonProps={{
         testID: `${testIDPrefix}-mock-confirm`,

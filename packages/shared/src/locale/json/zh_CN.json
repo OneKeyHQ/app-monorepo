@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "经过平滑的 RSI，配有快、慢两条跟踪线。QQE 线穿越跟踪线，提示动量可能转向。",
   "market_chart_indicator_rci__title": "顺位相关指数带",
   "market_chart_indicator_rci_intro__desc": "比较价格排序与时间排序的一致程度，取值 -100 至 100，同时显示三个周期。接近 100 表示持续上涨，接近 -100 表示持续下跌。",
+  "market_chart_indicator_reset_only__action": "仅重置 {name}",
   "market_chart_indicator_roc_intro__desc": "当前价格相对于若干根 K 线之前价格的涨跌百分比。高于零轴表示价格高于当时。",
   "market_chart_indicator_rsi_intro__desc": "比较近期涨幅与跌幅，取值 0–100。数值偏高提示超买，偏低提示超卖。",
   "market_chart_indicator_rvi__title": "相对波动率指数",

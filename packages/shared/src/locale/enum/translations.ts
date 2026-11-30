@@ -3431,6 +3431,7 @@ export enum ETranslations {
   market_chart_indicator_qqe_intro__desc = 'market_chart_indicator_qqe_intro__desc',
   market_chart_indicator_rci__title = 'market_chart_indicator_rci__title',
   market_chart_indicator_rci_intro__desc = 'market_chart_indicator_rci_intro__desc',
+  market_chart_indicator_reset_only__action = 'market_chart_indicator_reset_only__action',
   market_chart_indicator_roc_intro__desc = 'market_chart_indicator_roc_intro__desc',
   market_chart_indicator_rsi_intro__desc = 'market_chart_indicator_rsi_intro__desc',
   market_chart_indicator_rvi__title = 'market_chart_indicator_rvi__title',

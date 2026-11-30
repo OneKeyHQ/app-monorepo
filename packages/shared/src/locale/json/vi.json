@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "RSI được làm mượt, kèm một đường bám nhanh và một đường bám chậm. Khi đường QQE cắt qua chúng, động lượng có thể đang đổi hướng.",
   "market_chart_indicator_rci__title": "Dải chỉ số tương quan thứ hạng",
   "market_chart_indicator_rci_intro__desc": "So sánh thứ tự của giá với thứ tự thời gian, từ -100 đến 100, trên ba giai đoạn. Gần 100 nghĩa là giá tăng đều đặn; gần -100 nghĩa là giá giảm đều đặn.",
+  "market_chart_indicator_reset_only__action": "Chỉ cài lại {name}",
   "market_chart_indicator_roc_intro__desc": "Phần trăm thay đổi giữa giá hiện tại và giá của một số nến trước đó. Trên 0 nghĩa là giá đang cao hơn thời điểm đó.",
   "market_chart_indicator_rsi_intro__desc": "So sánh mức tăng gần đây với mức giảm gần đây trên thang 0–100. Giá trị cao gợi ý quá mua, giá trị thấp gợi ý quá bán.",
   "market_chart_indicator_rvi__title": "Chỉ số biến động tương đối",

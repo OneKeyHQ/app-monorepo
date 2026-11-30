@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "Un RSI livellato con una linea di inseguimento veloce e una lenta. Quando la linea QQE le incrocia, il momentum potrebbe cambiare direzione.",
   "market_chart_indicator_rci__title": "Nastro dell’indice di correlazione per ranghi",
   "market_chart_indicator_rci_intro__desc": "Confronta l’ordine dei prezzi con l’ordine temporale, da -100 a 100, su tre periodi. Vicino a 100 i prezzi sono saliti con costanza; vicino a -100 sono scesi con costanza.",
+  "market_chart_indicator_reset_only__action": "Resettare solo {name}",
   "market_chart_indicator_roc_intro__desc": "La variazione percentuale tra il prezzo attuale e il prezzo di un numero definito di candele fa. Sopra lo zero, il prezzo è più alto di allora.",
   "market_chart_indicator_rsi_intro__desc": "Confronta i rialzi recenti con i ribassi recenti su una scala da 0 a 100. Valori alti suggeriscono ipercomprato, valori bassi ipervenduto.",
   "market_chart_indicator_rvi__title": "Indice di volatilità relativa",

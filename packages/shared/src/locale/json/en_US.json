@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "A smoothed RSI with a fast and a slow trailing line. When the QQE line crosses them, momentum may be changing direction.",
   "market_chart_indicator_rci__title": "Rank Correlation Index Ribbon",
   "market_chart_indicator_rci_intro__desc": "Compares the order of prices with the order of time, from -100 to 100, over three periods. Near 100, prices have risen steadily; near -100, they have fallen steadily.",
+  "market_chart_indicator_reset_only__action": "Reset {name} Only",
   "market_chart_indicator_roc_intro__desc": "The percentage change between the current price and the price a set number of candles ago. Above zero, the price is higher than it was then.",
   "market_chart_indicator_rsi_intro__desc": "Compares recent gains with recent losses on a 0–100 scale. High readings suggest overbought, low readings oversold.",
   "market_chart_indicator_rvi__title": "Relative Volatility Index",

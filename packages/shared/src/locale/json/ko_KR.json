@@ -3426,6 +3426,7 @@
   "market_chart_indicator_qqe_intro__desc": "평활화한 RSI와 빠른·느린 두 개의 추적선으로 구성됩니다. QQE 선이 추적선을 교차하면 모멘텀 방향이 바뀔 수 있습니다.",
   "market_chart_indicator_rci__title": "순위 상관 지수 리본",
   "market_chart_indicator_rci_intro__desc": "가격 순위와 시간 순위가 얼마나 일치하는지 -100~100 범위로, 세 가지 기간에 대해 나타냅니다. 100에 가까우면 꾸준한 상승, -100에 가까우면 꾸준한 하락을 나타냅니다.",
+  "market_chart_indicator_reset_only__action": "{name}만 초기화",
   "market_chart_indicator_roc_intro__desc": "현재 가격과 일정 캔들 수 이전 가격 사이의 변화율(%)입니다. 제로 라인 위는 가격이 당시보다 높다는 뜻입니다.",
   "market_chart_indicator_rsi_intro__desc": "최근 상승폭과 하락폭을 비교해 0~100 범위로 나타냅니다. 값이 높으면 과매수, 낮으면 과매도를 시사합니다.",
   "market_chart_indicator_rvi__title": "상대변동성지수",
