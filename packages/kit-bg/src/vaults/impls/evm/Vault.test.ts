@@ -6,6 +6,7 @@ import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineCo
 import { JsonRPCResponseError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { GAS_ACCOUNT_SUBMIT_REJECTED_CODES } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
+import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { convertDecodedTxActionsToSignatureConfirmTxDisplayComponents } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
@@ -104,6 +105,84 @@ describe('EIP-7702 revocation', () => {
     await expect(vault.estimateFee(params)).resolves.toEqual(quote('46000'));
     expect(estimateFeeByApi).toHaveBeenCalledWith({
       ...params,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('uses refunded gas for the mainnet self-revoke preview and the full limit for the balance check and signature', async () => {
+    const vault = buildVault();
+    vault.networkId = presetNetworksMap.eth.id;
+    const mainnetTx = {
+      ...encodedTx,
+      chainId: '1',
+      authorizationList: [{ ...encodedTx.authorizationList![0], chainId: '1' }],
+    };
+    const rates = {
+      baseFeePerGas: '20',
+      maxPriorityFeePerGas: '2',
+      maxFeePerGas: '40',
+    };
+    const estimateFeeByApi = jest.fn().mockResolvedValue({
+      data: { data: { gasEIP1559: [rates, { ...rates, maxFeePerGas: '45' }] } },
+    });
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: mainnetTx.from,
+      encodedTx: mainnetTx,
+    };
+    const {
+      data: { data: quote },
+    } = await vault.estimateFee(params);
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      encodedTx: undefined,
+      gasAccountEnabled: false,
+    });
+    expect(quote.gasEIP1559).toEqual(
+      [rates, { ...rates, maxFeePerGas: '45' }].map((rate) => ({
+        ...rate,
+        gasLimit: '46000',
+        gasLimitForDisplay: '36800',
+      })),
+    );
+    const feeInfo = {
+      common: {
+        nativeSymbol: 'ETH',
+        feeSymbol: 'Gwei',
+        feeDecimals: 9,
+        nativeDecimals: 18,
+      },
+      gasEIP1559: quote.gasEIP1559![0],
+    };
+    const fee = calculateFeeForSend({ feeInfo, nativeTokenPrice: 0 });
+    expect(fee.totalNativeMinForDisplay).toBe('0.0008096');
+    expect(fee.totalNative).toBe('0.00184');
+    expect(
+      await vault._attachFeeInfoToEncodedTx({ encodedTx: mainnetTx, feeInfo }),
+    ).toMatchObject({
+      gasLimit: '0xb3b0',
+    });
+
+    estimateFeeByApi.mockResolvedValueOnce({
+      data: { data: { gasEIP1559: [{}] } },
+    });
+    await expect(vault.estimateFee(params)).rejects.toThrow(
+      'Invalid EIP-1559 fee rates',
+    );
+
+    // A non-empty call can execute code; a price-only quote is insufficient.
+    const call = { ...mainnetTx, data: '0x01' };
+    await expect(
+      vault.estimateFee({ ...params, encodedTx: call }),
+    ).rejects.toThrow('Fee estimate');
+    expect(estimateFeeByApi).toHaveBeenLastCalledWith({
+      ...params,
+      encodedTx: call,
       gasAccountEnabled: false,
     });
   });

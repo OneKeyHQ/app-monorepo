@@ -1985,21 +1985,70 @@ export default class Vault extends VaultBase {
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
     if (tx?.txType !== 4) return super.estimateFee(params);
+    let useLocalRevocationGas = false;
+    const auth = tx.authorizationList?.[0];
+    if (
+      this.networkId === getNetworkIdsMap().eth &&
+      auth &&
+      !('r' in auth || 's' in auth || 'yParity' in auth)
+    ) {
+      const { assertDelegationRevocation } =
+        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+      try {
+        assertDelegationRevocation(tx, params.accountAddress, '1');
+        useLocalRevocationGas = true;
+      } catch {
+        // Other type-4 transactions need an execution-aware estimate.
+      }
+    }
     const result = await super.estimateFee({
       ...params,
+      encodedTx: useLocalRevocationGas ? undefined : tx,
       gasAccountEnabled: false,
     });
-    const fees = result.data.data.gasEIP1559;
+    const quote = result.data.data;
+    const fees = quote.gasEIP1559;
     if (
       !fees?.length ||
-      fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000))
+      (!useLocalRevocationGas &&
+        fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000)))
     ) {
       throw new OneKeyLocalError({
         message: 'Fee estimate does not cover EIP-7702 authorization',
         key: ETranslations.tx_confirm_fee_unavailable__title,
       });
     }
-    return result;
+    if (!useLocalRevocationGas) return result;
+
+    // The empty self-call runs after the delegation is cleared. EIP-7702 charges
+    // 25,000 for its one authorization; EIP-3529 caps the refund at one fifth.
+    const gasLimit = 21_000 + 25_000;
+    const gasAfterRefund = gasLimit - Math.min(12_500, gasLimit / 5);
+    const gasEIP1559 = fees.map((fee) => {
+      const rates = [
+        fee.baseFeePerGas,
+        fee.maxPriorityFeePerGas,
+        fee.maxFeePerGas,
+      ];
+      if (
+        rates.some((rate) => {
+          const price = new BigNumber(rate);
+          return !price.isFinite() || price.isNegative();
+        }) ||
+        !new BigNumber(fee.maxFeePerGas).gte(fee.maxPriorityFeePerGas)
+      ) {
+        throw new OneKeyLocalError({
+          message: 'Invalid EIP-1559 fee rates for delegation revocation',
+          key: ETranslations.tx_confirm_fee_unavailable__title,
+        });
+      }
+      return {
+        ...fee,
+        gasLimit: String(gasLimit),
+        gasLimitForDisplay: String(gasAfterRefund),
+      };
+    });
+    return { data: { data: { ...quote, gasEIP1559 } } };
   }
 
   override async estimateFeeByRpc(
