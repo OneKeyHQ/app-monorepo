@@ -58,6 +58,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   isSwapOrBridgeQuoteType,
+  isSwapQuoteInputAmountValid,
   isSwapQuoteProvenForCurrentRequest,
   isSwapQuoteRequestForCurrentInput,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
@@ -826,9 +827,20 @@ const SwapActionsState = ({
   const isWaitingForMultiplier =
     multiplierStatus === 'checking' ||
     (multiplierStatus === 'ready' && Boolean(deferredQuote));
+  // Switching tokens verifies their multipliers even before the user enters an amount.
+  const shouldShowMultiplierLoading =
+    isWaitingForMultiplier &&
+    isSwapQuoteInputAmountValid({
+      quoteKind: fromTokenAmount.isInput
+        ? ESwapQuoteKind.SELL
+        : ESwapQuoteKind.BUY,
+      fromTokenAmount,
+      toTokenAmount,
+      hasTokenPair: Boolean(fromToken && toToken),
+    });
   const shouldShowQuoteActionLoading =
     !noConnectWallet &&
-    (isWaitingForMultiplier ||
+    (shouldShowMultiplierLoading ||
       (multiplierStatus === 'ready' &&
         !swapActionState.isRefreshQuote &&
         !swapActionState.shouldDepositToTrade &&
@@ -839,6 +851,7 @@ const SwapActionsState = ({
     : Boolean(disabled) ||
       (!shouldRetryTokenDetails &&
         (swapActionState.disabled || swapActionState.isLoading)) ||
+      isWaitingForMultiplier ||
       shouldShowQuoteActionLoading ||
       (isXmrDestination && swapActionState.shouldEnterRecipient) ||
       shouldBlockIncognitoRecipientAction;

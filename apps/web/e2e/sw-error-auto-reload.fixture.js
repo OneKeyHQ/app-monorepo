@@ -1,6 +1,9 @@
 import { syncWebRouteNotFoundState } from '@onekeyhq/kit/src/routes/config/webDappUrlFallback';
 
-import { createServiceWorkerVersionProtocol } from '../src/serviceWorkerVersionProtocol';
+import {
+  createServiceWorkerVersionProtocol,
+  nudgeWaitingServiceWorker,
+} from '../src/serviceWorkerVersionProtocol';
 
 const version = process.env.WEB_E2E_CLIENT_VERSION;
 const protocol = createServiceWorkerVersionProtocol({
@@ -48,7 +51,8 @@ globalThis.addEventListener('load', () => {
   console.info('[sw-fixture] Registering recovery service worker', scriptURL);
   void navigator.serviceWorker
     .register(scriptURL, { scope: '/', updateViaCache: 'none' })
-    .then(() => {
+    .then((registration) => {
+      nudgeWaitingServiceWorker(registration);
       const markProtocolReady = ({ data }) => {
         if (
           data?.type === 'VERSION_STATE' &&
@@ -62,7 +66,24 @@ globalThis.addEventListener('load', () => {
         }
       };
       navigator.serviceWorker.addEventListener('message', markProtocolReady);
-      protocol.setup();
+      // Do not wake the outgoing worker with a version check while Chrome is
+      // stopping it to activate this release's worker.
+      function startProtocolWhenControlled() {
+        const controller = navigator.serviceWorker.controller;
+        if (controller?.scriptURL !== new URL(scriptURL, location.href).href) {
+          return;
+        }
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          startProtocolWhenControlled,
+        );
+        protocol.setup();
+      }
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        startProtocolWhenControlled,
+      );
+      startProtocolWhenControlled();
     })
     .catch((error) => {
       console.error(
