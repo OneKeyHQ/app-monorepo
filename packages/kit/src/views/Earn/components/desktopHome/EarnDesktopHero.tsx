@@ -174,6 +174,7 @@ function RewardsRow({
 function BasicEarnDesktopHero({
   totalFiatValue,
   hasUnpricedPosition,
+  partialValueLabel,
   earnings24h,
   borrowInterest24h,
   shares,
@@ -193,6 +194,7 @@ function BasicEarnDesktopHero({
 }: {
   totalFiatValue: string;
   hasUnpricedPosition?: boolean;
+  partialValueLabel?: string;
   earnings24h: string;
   borrowInterest24h: number;
   shares: IEarnDesktopShares;
@@ -384,7 +386,7 @@ function BasicEarnDesktopHero({
   }
 
   const renderNetWorth = (size: ITotalFontSize) =>
-    hasUnpricedPosition ? (
+    hasUnpricedPosition && !partialValueLabel ? (
       <SizableText fontSize={size} fontWeight="600">
         {isHidden ? '****' : '—'}
       </SizableText>
@@ -572,7 +574,17 @@ function BasicEarnDesktopHero({
             ) : null}
           </XStack>
         )}
-        {earningsRow}
+        {!isLoading && partialValueLabel ? (
+          <SizableText
+            testID="earn-home-partial-value"
+            size="$bodySm"
+            color="$textSubdued"
+          >
+            {partialValueLabel}
+          </SizableText>
+        ) : (
+          earningsRow
+        )}
       </YStack>
       <RewardsRow
         isLoading={isLoading}

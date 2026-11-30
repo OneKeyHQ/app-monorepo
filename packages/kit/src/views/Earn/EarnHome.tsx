@@ -294,7 +294,8 @@ function BasicEarnHome({
       return undefined; // Use default from Overview
     }
 
-    const { investments } = portfolioData;
+    const investments =
+      portfolioData.availableInvestments ?? portfolioData.investments;
     const total = investments.reduce((sum, inv) => {
       // Filter assets with fiatValueUsd < 0.01
       const valueUsd = Number(inv.totalFiatValueUsd ?? 0);
@@ -330,13 +331,21 @@ function BasicEarnHome({
       return filteredTotalFiatValue;
     }
 
+    if (platformEnv.isDesktop && portfolioData.principalRead === 'complete') {
+      // This account's settled sum stays stable as individual vaults refresh.
+      return portfolioData.earnTotalFiatValue.toFixed();
+    }
+
     // Keep the last account-scoped aggregate stable while individual
     // investments refresh. A first load without this cache remains progressive.
-    if (portfolioData.cachedOverviewTotalFiatValue !== undefined) {
+    if (
+      (!platformEnv.isDesktop || portfolioData.principalRead === 'pending') &&
+      portfolioData.cachedOverviewTotalFiatValue !== undefined
+    ) {
       return portfolioData.cachedOverviewTotalFiatValue || '0';
     }
 
-    return portfolioData.investments
+    return (portfolioData.availableInvestments ?? portfolioData.investments)
       .reduce((sum, inv) => {
         if (inv.assets.length === 0 && inv.airdropAssets.length > 0) {
           return sum;
@@ -348,7 +357,10 @@ function BasicEarnHome({
     filteredTotalFiatValue,
     hasPortfolioRows,
     portfolioData.cachedOverviewTotalFiatValue,
+    portfolioData.earnTotalFiatValue,
     portfolioData.investments,
+    portfolioData.availableInvestments,
+    portfolioData.principalRead,
   ]);
 
   const displayEarnings24h = useMemo(() => {

@@ -40,14 +40,15 @@ const TOTAL_FONT_SIZE = 48;
  */
 export function EarnPortfolioDesktopHeader({
   netWorth,
+  partialValueLabel,
   earnings24h,
   change24h = 0,
   isLoading,
   isActive,
-  isRefreshing,
-  onRefresh,
+  refreshButton,
 }: {
   netWorth?: string;
+  partialValueLabel?: string;
   /** What the home states under its Net Worth; none where it hasn't shown one */
   earnings24h?: string;
   /** What the home's total grows by in a day: the cents follow it */
@@ -56,8 +57,7 @@ export function EarnPortfolioDesktopHeader({
   isLoading: boolean;
   /** The page is the one in view: the total keeps up with the home's */
   isActive: boolean;
-  isRefreshing: boolean;
-  onRefresh: () => void;
+  refreshButton?: React.ReactNode;
 }) {
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
@@ -102,37 +102,22 @@ export function EarnPortfolioDesktopHeader({
     );
   } else {
     netWorthFigure = (
-      <XStack ai="center" gap="$3" alignSelf="flex-start" maxWidth="100%">
-        <YStack
-          testID="earn-my-portfolio-net-worth"
-          h={TOTAL_FONT_SIZE}
-          jc="center"
-          minWidth={0}
-          flexShrink={1}
-        >
-          <TickingTotalValue
-            total={total || 0}
-            change24h={change24h}
-            isRunning={isActive && !isHidden}
-            currency={currency}
-            fontSize={TOTAL_FONT_SIZE}
-            isHidden={isHidden}
-          />
-        </YStack>
-        <IconButton
-          testID="earn-my-portfolio-refresh"
-          hotKey
-          aria-label={intl.formatMessage({
-            id: ETranslations.global_refresh,
-          })}
-          icon="RefreshCcwOutline"
-          variant="tertiary"
-          loading={isRefreshing}
-          transition={reduceMotion ? undefined : 'quick'}
-          animateOnly={ANIMATE_ONLY_BG_COLOR}
-          onPress={onRefresh}
+      <YStack
+        testID="earn-my-portfolio-net-worth"
+        h={TOTAL_FONT_SIZE}
+        jc="center"
+        minWidth={0}
+        flexShrink={1}
+      >
+        <TickingTotalValue
+          total={total || 0}
+          change24h={change24h}
+          isRunning={isActive && !isHidden && !partialValueLabel}
+          currency={currency}
+          fontSize={TOTAL_FONT_SIZE}
+          isHidden={isHidden}
         />
-      </XStack>
+      </YStack>
     );
   }
   return (
@@ -168,7 +153,19 @@ export function EarnPortfolioDesktopHeader({
           />
         </YStack>
       </XStack>
-      {netWorthFigure}
+      <XStack ai="center" gap="$3" alignSelf="flex-start" maxWidth="100%">
+        {netWorthFigure}
+        {!isLoading && refreshButton}
+      </XStack>
+      {partialValueLabel ? (
+        <SizableText
+          testID="earn-my-portfolio-partial-value"
+          size="$bodySm"
+          color="$textSubdued"
+        >
+          {partialValueLabel}
+        </SizableText>
+      ) : null}
       {earningsRow}
       <SizableText size="$bodySm" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.earn_defi_scope_note__desc })}
@@ -184,10 +181,12 @@ export function EarnPortfolioDesktopHeader({
  */
 export function EarnPortfolioRewardsTabFigure({
   value,
+  partialValueLabel,
   isLoading,
   onPress,
 }: {
   value: string;
+  partialValueLabel?: string;
   isLoading: boolean;
   /** Opens the tab, as a press on its name does */
   onPress: () => void;
@@ -216,6 +215,11 @@ export function EarnPortfolioRewardsTabFigure({
           >
             {value}
           </NumberSizeableTextWrapper>
+          {partialValueLabel ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {partialValueLabel}
+            </SizableText>
+          ) : null}
         </YStack>
       }
     />

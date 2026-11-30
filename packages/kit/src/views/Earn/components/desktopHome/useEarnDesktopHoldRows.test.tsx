@@ -130,6 +130,7 @@ const props = {
   lendingOffers,
   isActive: true,
   isReady: true,
+  hasReadError: false,
   owner,
 };
 const protocol = (name: string): IStakeProtocolListItem => ({
@@ -199,6 +200,119 @@ it('retains a failed symbol only in its current scope and enables its row after 
   await act(async () => mockReads[3].reject(new Error('offline')));
   expect(view.result.current.rows).toEqual([]);
   expect(view.result.current.failedSymbols).toEqual(['USDC']);
+});
+
+it.each([true, false])(
+  'keeps holdings visible when the same wallet discovers symbols (active: %s)',
+  async (isActive) => {
+    const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+      initialProps: props,
+    });
+    await waitFor(() => expect(mockReads).toHaveLength(1));
+    await act(async () => mockReads[0].resolve([protocol('cached')]));
+    const dai = { ...groups[0].tokens[0], $key: 'dai', symbol: 'DAI' };
+    const updated = {
+      ...props,
+      networkGroups: [
+        {
+          ...groups[0],
+          tokens: [...groups[0].tokens, dai],
+          map: { ...groups[0].map, dai: groups[0].map.usdc },
+        },
+      ],
+      trendingAssets: [...assets, { ...assets[0], symbol: 'DAI' }],
+    };
+    await act(async () => view.rerender({ ...updated, isActive }));
+    if (!isActive) {
+      expect(mockReads).toHaveLength(1);
+      view.rerender(updated);
+    }
+    await waitFor(() => expect(mockReads).toHaveLength(3));
+    expect(view.result.current.isLoaded).toBe(false);
+    expect(view.result.current.rows.map((row) => row.key)).toEqual(['usdc']);
+    expect(view.result.current.isDisplayReady).toBe(true);
+    expect(view.result.current.rows[0]?.offersUnavailable).toBe(true);
+    await act(async () => {
+      mockReads[1].resolve([protocol('fresh')]);
+      mockReads[2].resolve([protocol('fresh')]);
+    });
+    expect(view.result.current.isLoaded).toBe(true);
+    expect(view.result.current.rows.map((row) => row.key).toSorted()).toEqual([
+      'dai',
+      'usdc',
+    ]);
+    expect(view.result.current.rows[0]?.offersUnavailable).toBeUndefined();
+    view.rerender(props);
+    await waitFor(() => expect(mockReads).toHaveLength(4));
+    expect(view.result.current.rows.map((row) => row.key)).toEqual(['usdc']);
+    await act(async () => mockReads[3].resolve([]));
+    expect(view.result.current.rows).toEqual([]);
+  },
+);
+
+it('reserves the skeleton for the first complete read of each wallet and network', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: { ...props, isReady: false },
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('cached')]));
+  expect(view.result.current.isDisplayReady).toBe(false);
+  view.rerender(props);
+  expect(view.result.current.isDisplayReady).toBe(true);
+  view.rerender({ ...props, isReady: false });
+  expect(view.result.current.isDisplayReady).toBe(true);
+  expect(view.result.current.isLoaded).toBe(false);
+  expect(view.result.current.rows[0]?.offersUnavailable).toBe(true);
+  mockNetworkId = 'evm--10';
+  view.rerender({ ...props, isReady: false });
+  expect(view.result.current.isDisplayReady).toBe(false);
+  expect(view.result.current.rows).toEqual([]);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([]));
+});
+
+it('keeps verified balances through a partial failure and ends loading when all rows become unavailable', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('verified')]));
+  const failed = { ...props, isReady: false, hasReadError: true };
+  view.rerender(failed);
+  expect(view.result.current.isDisplayReady).toBe(true);
+  expect(view.result.current.isDisplayUnavailable).toBe(false);
+  expect(view.result.current.rows[0]).toMatchObject({
+    key: 'usdc',
+    offersUnavailable: true,
+  });
+  await act(async () => view.rerender({ ...failed, networkGroups: [] }));
+  expect(view.result.current.rows).toEqual([]);
+  expect(view.result.current.isDisplayReady).toBe(false);
+  expect(view.result.current.isDisplayUnavailable).toBe(true);
+  view.rerender(props);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('fresh')]));
+  expect(view.result.current.isDisplayUnavailable).toBe(false);
+  expect(view.result.current.isLoaded).toBe(true);
+});
+
+it('updates balances without requesting unchanged protocol symbols again', async () => {
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  await act(async () => mockReads[0].resolve([protocol('cached')]));
+  view.rerender({
+    ...props,
+    networkGroups: [
+      {
+        ...groups[0],
+        map: { usdc: { ...groups[0].map.usdc, balanceParsed: '42' } },
+      },
+    ],
+  });
+  expect(view.result.current.rows[0]?.amount).toBe('42');
+  expect(mockReads).toHaveLength(1);
 });
 
 it('hides previously loaded rows immediately when the account network changes', async () => {

@@ -530,15 +530,29 @@ function countedSections<T extends { assets: IEarnPositionSectionAsset[] }>(
  * left out (figma 30490-21882: the cards and protocol rows include their
  * rewards, the header figure does not — $58.28 = $68.90 − $10.62).
  */
-export function sumEarnDefiAssets(protocols: IEarnProtocolView[]): number {
+function getEarnDefiAssetsValue(protocols: IEarnProtocolView[]) {
   return getProtocolPositionSectionsValueState(
     countedSections(
       protocols
         .flatMap((protocol) => protocol.positions)
         .flatMap((position) => position.sections)
-        .filter((section) => section.kind !== 'rewards'),
+        .filter((section) => section.kind !== 'rewards')
+        .map((section) => ({
+          ...section,
+          // An empty leg does not establish a priced holding for a partial
+          // subtotal. Keep unpriced legs so the price error remains visible.
+          assets: section.assets.filter(
+            (asset) =>
+              !asset.isReadOnly &&
+              (asset.value !== 0 || isProtocolAssetValueUnavailable(asset)),
+          ),
+        })),
     ),
-  ).value;
+  );
+}
+
+export function sumEarnDefiAssets(protocols: IEarnProtocolView[]): number {
+  return getEarnDefiAssetsValue(protocols).value;
 }
 
 /**
@@ -558,6 +572,7 @@ export function buildEarnPortfolioView({
 }): {
   protocols: IEarnProtocolView[];
   totalValue: number;
+  principalValue: ReturnType<typeof getEarnDefiAssetsValue>;
   deFiProtocols: IDeFiProtocol[];
   protocolMap: Record<string, IProtocolSummary>;
 } {
@@ -612,9 +627,11 @@ export function buildEarnPortfolioView({
     .filter(({ view }) => view.positions.length > 0)
     .toSorted((a, b) => byValueDesc(a.view, b.view));
   const views = rows.map(({ view }) => view);
+  const principalValue = getEarnDefiAssetsValue(views);
   return {
     protocols: views,
-    totalValue: sumEarnDefiAssets(views),
+    totalValue: principalValue.value,
+    principalValue,
     deFiProtocols: rows.map(({ protocol }) => protocol),
     protocolMap,
   };
@@ -766,7 +783,12 @@ export function buildEarnPendingRewardGroups(
 
 function sumGroups(groups: IEarnPositionRewardGroup[]): number {
   return groups
-    .reduce((sum, group) => sum.plus(group.value.value), new BigNumber(0))
+    .flatMap((group) => group.rows)
+    .filter(
+      (row) =>
+        !row.position.isReadOnly && !isProtocolAssetValueUnavailable(row.asset),
+    )
+    .reduce((sum, row) => sum.plus(row.asset.value), new BigNumber(0))
     .toNumber();
 }
 

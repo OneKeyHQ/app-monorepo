@@ -1890,6 +1890,16 @@ export function buildHoldRows({
   );
 }
 
+export function getHoldRowImageUri(
+  row: IEarnDesktopHoldRow,
+  isDesktop: boolean,
+) {
+  // An aggregate holding can change its largest network as balances arrive.
+  const walletLogo = row.token.logoURI;
+  const catalogLogo = row.asset.logoURI;
+  return isDesktop ? catalogLogo || walletLogo : walletLogo || catalogLogo;
+}
+
 /**
  * Where a held token's Earn opens: on the offer whose rate the row shows,
  * its network and protocol, with the token's offers on every network listed

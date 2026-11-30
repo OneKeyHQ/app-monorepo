@@ -132,6 +132,7 @@ export function useEarnDesktopHoldData({
       wallet.isLoaded &&
       !isAssetsLoading &&
       (isMarketsLoaded || hasDisplaySnapshot),
+    hasReadError: wallet.hasError || hasListError,
     owner: wallet,
   });
   return {

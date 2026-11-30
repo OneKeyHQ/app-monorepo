@@ -16,6 +16,8 @@ let mockMarketGeneration = 1;
 let mockHasPosition = false;
 let mockRewardsError = false;
 let mockRewardsLoaded = false;
+let mockLedgerValue = '0';
+let mockProtocolRewards = 0;
 let mockRewardGroup = false;
 const mockRefreshPositions = jest.fn(async () => {});
 const mockRefreshLending = jest.fn(async () => {});
@@ -53,6 +55,17 @@ jest.mock('@onekeyhq/components', () => {
       <div>{children}</div>
     );
   return {
+    IconButton: ({
+      'aria-label': label,
+      onPress,
+    }: {
+      'aria-label': string;
+      onPress: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {label}
+      </button>
+    ),
     Page: Object.assign(Box, { Header: Box, Body: Box }),
     ScrollView: Box,
     XStack: Box,
@@ -62,6 +75,7 @@ jest.mock('@onekeyhq/components', () => {
     Empty: ({ title }: { title: string }) => <div>empty: {title}</div>,
     Spinner: () => <div>loading</div>,
     SizableText: Box,
+    Skeleton: Box,
     Button: ({
       children,
       onPress,
@@ -98,7 +112,11 @@ jest.mock(
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip',
-  () => ({}),
+  () => ({
+    EarnTooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => (
+      <>{renderTrigger}</>
+    ),
+  }),
 );
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -191,18 +209,46 @@ jest.mock('../../../hooks/useStakingPendingTxs', () => ({
   useStakingPendingTxsByInfo: () => ({ filteredTxs: [] }),
 }));
 jest.mock('../desktop/EarnPortfolioDesktopHeader', () => ({
-  EarnPortfolioDesktopHeader: ({ netWorth }: { netWorth?: string }) => (
-    <div>{netWorth === undefined ? 'net worth unavailable' : 'net worth'}</div>
+  EarnPortfolioDesktopHeader: ({
+    netWorth,
+    partialValueLabel,
+    refreshButton,
+  }: {
+    netWorth?: string;
+    partialValueLabel?: string;
+    refreshButton?: ReactNode;
+  }) => (
+    <div>
+      {netWorth === undefined
+        ? 'net worth unavailable'
+        : `net worth ${netWorth}`}
+      {partialValueLabel && <span>{partialValueLabel}</span>}
+      {refreshButton}
+    </div>
   ),
-  EarnPortfolioRewardsTabFigure: ({ isLoading }: { isLoading: boolean }) =>
-    isLoading ? null : <div>rewards figure</div>,
+  EarnPortfolioRewardsTabFigure: ({
+    value,
+    isLoading,
+    partialValueLabel,
+  }: {
+    value: string;
+    isLoading: boolean;
+    partialValueLabel?: string;
+  }) =>
+    isLoading ? null : (
+      <div>
+        <span>rewards figure</span>
+        <span>{value}</span>
+        <span>{partialValueLabel}</span>
+      </div>
+    ),
 }));
 jest.mock('../EarnLendingActions', () => ({
   PortfolioLendingActionsProvider: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
 }));
-jest.mock('./DeFiAssetsTab', () => ({}));
+jest.mock('./DeFiAssetsTab', () => ({ DeFiAssetsTab: () => null }));
 jest.mock('./earnLendingPositions', () => ({
   withLendingMarketPositions: ({ response }: { response: unknown }) => response,
   lendingPendingAccountTargets: () => [],
@@ -210,7 +256,12 @@ jest.mock('./earnLendingPositions', () => ({
 }));
 jest.mock('./earnPositionModel', () => ({
   buildEarnPortfolioView: () => ({
-    totalValue: 0,
+    totalValue: mockHasPosition ? 1 : 0,
+    principalValue: {
+      value: mockHasPosition ? 1 : 0,
+      hasAvailableValue: mockHasPosition,
+      hasUnavailableValue: false,
+    },
     protocols: mockHasPosition
       ? [
           {
@@ -232,12 +283,18 @@ jest.mock('./earnPositionModel', () => ({
   filterEarnProtocolsByNetworks: (protocols: unknown) => protocols,
   buildEarnClaimableRewardGroups: () => [],
   buildEarnPendingRewardGroups: () => [],
-  sumEarnClaimableRewards: () => 0,
+  sumEarnClaimableRewards: () => mockProtocolRewards,
   sumEarnPendingRewards: () => 0,
 }));
 jest.mock('./myPortfolio.utils', () => ({
   findLendingMarketCardKey: () => undefined,
-  sumRewardsHeaderFiat: () => '0',
+  sumRewardsHeaderFiat: ({
+    ledgerRewardsFiatValue,
+    positionRewardsValue,
+  }: {
+    ledgerRewardsFiatValue?: string;
+    positionRewardsValue: number;
+  }) => String(Number(ledgerRewardsFiatValue ?? 0) + positionRewardsValue),
   mergeRewardGroups: () =>
     mockRewardGroup
       ? [
@@ -255,7 +312,18 @@ jest.mock('./myPortfolio.utils', () => ({
   buildClaimSourceCandidates: () => [],
   buildNetworkInfoMap: () => new Map(),
 }));
-jest.mock('./PortfolioTotalsHeader', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/NumberSizeableTextWrapper', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline',
+  () => ({
+    DottedUnderlineText: ({ children }: { children?: ReactNode }) => (
+      <span>{children}</span>
+    ),
+  }),
+);
 jest.mock('./ClaimableRewardRow', () => ({
   rewardTableColumns: () => [],
   RewardTableHeader: () => null,
@@ -291,7 +359,7 @@ jest.mock('./useRewardsPortfolio', () => ({
       ? {
           stage,
           asOf: 1,
-          totals: { claimable: '0', pending: '0', rewards: '0' },
+          totals: { claimable: '0', pending: '0', rewards: mockLedgerValue },
           groups: [],
         }
       : undefined,
@@ -345,6 +413,8 @@ beforeEach(() => {
   mockHasPosition = false;
   mockRewardsError = false;
   mockRewardsLoaded = false;
+  mockLedgerValue = '0';
+  mockProtocolRewards = 0;
   mockRewardGroup = false;
   mockRefreshPositions.mockClear();
   mockRefreshLending.mockClear();
@@ -409,7 +479,7 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
   expect(
     screen.queryByText('earn_portfolio_no_positions_yet__title'),
   ).toBeNull();
-  expect(screen.queryByText('net worth')).toBeNull();
+  expect(screen.getByText('net worth unavailable')).toBeTruthy();
   expect(screen.queryByText('rewards figure')).toBeNull();
   fireEvent.click(screen.getByText('global.retry'));
   expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
@@ -452,21 +522,40 @@ it('keeps successful cards and shares a pending retry of both failed sources', a
   mockLendingError = true;
   render(<MyPortfolioPage tableLayout />);
   expect(screen.getByText('Aave')).toBeTruthy();
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.queryByText('global.retry')).toBeNull();
   expect(screen.queryByText('total overview')).toBeNull();
-  expect(screen.getByText('net worth unavailable')).toBeTruthy();
-  fireEvent.click(screen.getByText('global.retry'));
+  expect(screen.getByText('net worth 1')).toBeTruthy();
+  expect(screen.getByText('subsidy_records_partial__msg')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'global.refresh' }));
   expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
+  expect(mockRefreshPositions).toHaveBeenCalledWith({ failedOnly: true });
   expect(mockRefreshLending).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText('global.retry'));
+  fireEvent.click(screen.getByRole('button', { name: 'global.refresh' }));
   expect(mockRefreshPositions).toHaveBeenCalledTimes(1);
   expect(mockRefreshLending).toHaveBeenCalledTimes(1);
   await act(async () => {
     pending.resolve();
     await pending.promise;
   });
-  fireEvent.click(screen.getByText('global.retry'));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'global.refresh' }));
+  });
   expect(mockRefreshPositions).toHaveBeenCalledTimes(2);
   expect(mockRefreshLending).toHaveBeenCalledTimes(2);
+});
+
+it('keeps partial positions recoverable beside the total on narrow desktop', async () => {
+  mockHasPosition = true;
+  render(<MyPortfolioPage tableLayout={false} />);
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.queryByText('global.retry')).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'global.refresh' }));
+  });
+  expect(mockRefreshPositions).toHaveBeenCalledWith({ failedOnly: true });
+  expect(mockRefreshLending).not.toHaveBeenCalled();
+  expect(mockRefreshRewards).not.toHaveBeenCalled();
 });
 
 it('keeps available rewards during a ledger failure and switches stage after retry', () => {
@@ -491,3 +580,24 @@ it('keeps available rewards during a ledger failure and switches stage after ret
   fireEvent.click(screen.getByRole('button', { name: 'global.pending' }));
   expect(screen.getByText('Available reward')).toBeTruthy();
 });
+
+it.each([true, false])(
+  'shows only successful source rewards when the other total cannot be read, table=%s',
+  (tableLayout) => {
+    mockRewardsLoaded = true;
+    mockLedgerValue = '7';
+    const { rerender } = render(<MyPortfolioPage tableLayout={tableLayout} />);
+    expect(screen.getByText('7')).toBeTruthy();
+    expect(screen.getByText('subsidy_records_partial__msg')).toBeTruthy();
+    mockPositionsError = false;
+    mockRewardsError = true;
+    mockProtocolRewards = 3;
+    rerender(<MyPortfolioPage tableLayout={tableLayout} />);
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.queryByText('7')).toBeNull();
+    mockRewardsError = false;
+    rerender(<MyPortfolioPage tableLayout={tableLayout} />);
+    expect(screen.getByText('10')).toBeTruthy();
+    expect(screen.queryByText('subsidy_records_partial__msg')).toBeNull();
+  },
+);

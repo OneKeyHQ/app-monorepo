@@ -73,7 +73,7 @@ function EarnHoldingsContent() {
         testID="earn-holdings-wallet-retry"
       />
     );
-  } else if (hold.isLoaded) {
+  } else if (hold.isDisplayReady) {
     list = hold.rows.length ? (
       <EarnDesktopHoldCard
         variant="page"

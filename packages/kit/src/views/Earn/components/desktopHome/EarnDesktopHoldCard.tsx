@@ -41,7 +41,7 @@ import { EarnAprSuffixText } from '../EarnAprSuffixText';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
-import { getHoldRowTarget } from './earnDesktopHome.utils';
+import { getHoldRowImageUri, getHoldRowTarget } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import {
   EarnDesktopSurfaceProvider,
@@ -331,7 +331,7 @@ function BasicHoldRow({
       {intl.formatMessage({ id: ETranslations.defi_fixed_rate })}
     </SizableText>
   ) : null;
-  const tokenImageUri = row.token.logoURI || row.asset.logoURI;
+  const tokenImageUri = getHoldRowImageUri(row, Boolean(platformEnv.isDesktop));
   return (
     <EarnDesktopSurfaceProvider value={surface}>
       <XStack

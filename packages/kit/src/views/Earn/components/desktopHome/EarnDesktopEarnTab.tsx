@@ -1453,6 +1453,7 @@ function BasicEarnDesktopEarnTab({
   deposits,
   lendingOffers,
   walletHoldings,
+  accountRankReady,
   showWalletColumn,
   openRequest,
   categoryRequest,
@@ -1463,6 +1464,7 @@ function BasicEarnDesktopEarnTab({
   deposits: IEarnDesktopPortfolioDeposits;
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
+  accountRankReady: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
   openRequest?: IEarnDesktopOpenRequest;
@@ -1481,7 +1483,8 @@ function BasicEarnDesktopEarnTab({
 
   const { stableSymbols, isStableListIn, hasStableListError, retryStableList } =
     useEarnStableAssetList();
-  const { providers: aggregatedProviders } = useEarnAllProtocols();
+  const { providers: aggregatedProviders, isSettled: protocolsSettled } =
+    useEarnAllProtocols();
   // Every protocol's offers for each token, before a row is opened: the
   // token's TVL, its rates on picked networks and its open list's length
   const { symbolTvl, protocolsBySymbol } = useMemo(() => {
@@ -1545,6 +1548,10 @@ function BasicEarnDesktopEarnTab({
       ...trendingAssets.map((asset) => build(asset, false)),
       ...fixedRateAssets.map((asset) => build(asset, true)),
     ];
+    // Account positions arrive one provider at a time. Keep the catalog order
+    // during the initial read, while each row can already show its own data.
+    if (platformEnv.isDesktop && (!accountRankReady || !protocolsSettled))
+      return rows;
     const isOwned = (row: IEarnTableRow) =>
       row.depositedFiatValue > 0 || new BigNumber(row.balance ?? 0).gt(0);
     // Tokens you hold or have deposited first, then by TVL, as the phone sorts
@@ -1560,6 +1567,8 @@ function BasicEarnDesktopEarnTab({
       return b.tvl - a.tvl;
     });
   }, [
+    accountRankReady,
+    protocolsSettled,
     depositedBySymbol,
     fixedRateAssets,
     lendingOffers,
@@ -1702,15 +1711,29 @@ function BasicEarnDesktopEarnTab({
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
   }, [shownRows, tokenSort]);
-  // A filter, the search or a sort lays the list out again: the new order
-  // comes in with a fade instead of rows jumping in one frame
+  // A user changing the view may fade the list. Background valuations and
+  // reserve updates also reorder rows, but must leave painted content visible.
   const listOrderKey = useMemo(
     () =>
-      sortedRows
-        .filter((row) => visibleKeys.has(row.key))
-        .map((row) => row.key)
-        .join('|'),
-    [sortedRows, visibleKeys],
+      platformEnv.isDesktop
+        ? JSON.stringify([
+            category,
+            searchText.trim(),
+            selectedNetworkIds,
+            tokenSort,
+          ])
+        : sortedRows
+            .filter((row) => visibleKeys.has(row.key))
+            .map((row) => row.key)
+            .join('|'),
+    [
+      category,
+      searchText,
+      selectedNetworkIds,
+      tokenSort,
+      sortedRows,
+      visibleKeys,
+    ],
   );
   const listRef = useEarnDesktopFadeIn(listOrderKey);
   const handleTokenSort = useCallback((key: ITokenSort) => {

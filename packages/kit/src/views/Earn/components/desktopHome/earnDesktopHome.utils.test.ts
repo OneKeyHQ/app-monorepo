@@ -28,6 +28,7 @@ import {
   findPositionDeposit,
   formatSharePercent,
   getAssetSortApr,
+  getHoldRowImageUri,
   getHoldRowTarget,
   getLoanAssetType,
   getLoanNetApy,
@@ -1461,6 +1462,35 @@ describe('buildHoldRows', () => {
       true,
     );
     expect(buildHoldRows({ ...inputs, lendingOffers: new Map() })).toEqual([]);
+  });
+
+  it('keeps the aggregate USDC logo as wallet balances arrive on other networks', () => {
+    const ethGroup = {
+      ...usdcGroups[0],
+      map: { eth_usdc: walletFiat('24', '24') },
+    };
+    const asset = { ...earnAsset('USDC'), logoURI: 'catalog-usdc.png' };
+    const inputs = {
+      assets: [asset],
+      protocolsBySymbol: usdcProtocols,
+      lendingOffers: usdcLending,
+    };
+    const [cached] = buildHoldRows({ ...inputs, groups: [ethGroup] });
+    const [fresh] = buildHoldRows({
+      ...inputs,
+      groups: [ethGroup, ...usdcGroups.slice(1)],
+    });
+    expect([cached, fresh].map((row) => row.token.logoURI)).toEqual([
+      'eth.png',
+      'arb.png',
+    ]);
+    expect([cached, fresh].map((row) => getHoldRowImageUri(row, true))).toEqual(
+      ['catalog-usdc.png', 'catalog-usdc.png'],
+    );
+    expect(
+      getHoldRowImageUri({ ...fresh, asset: earnAsset('USDC') }, true),
+    ).toBe('arb.png');
+    expect(getHoldRowImageUri(fresh, false)).toBe('arb.png');
   });
 
   it('lists a token once, added up over the networks it sits on', () => {

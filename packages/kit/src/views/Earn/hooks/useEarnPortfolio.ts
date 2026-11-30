@@ -386,8 +386,10 @@ function useInvestmentState(options: IInvestmentStateOptions = {}) {
   const [investments, setInvestments] = useState<IEarnPortfolioInvestment[]>(
     () => initialInvestments ?? [],
   );
-  const [earnTotalFiatValue, setEarnTotalFiatValue] = useState<BigNumber>(
-    () => new BigNumber(initialTotalFiatValue || 0),
+  const [earnTotalFiatValue, setEarnTotalFiatValue] = useState<BigNumber>(() =>
+    platformEnv.isDesktop && initialInvestments
+      ? calculateTotalFiatValue(initialInvestments)
+      : new BigNumber(initialTotalFiatValue || 0),
   );
   const [earnTotalEarnings24hFiatValue, setEarnTotalEarnings24hFiatValue] =
     useState<BigNumber>(
@@ -511,6 +513,8 @@ function useRequestController(scope: string) {
 
 export interface IUseEarnPortfolioReturn {
   hasUnpricedPrincipal: boolean;
+  /** Current sources only after a partial read. The full list retains same-account rows for browsing. */
+  availableInvestments?: IEarnPortfolioInvestment[];
   investments: IEarnPortfolioInvestment[];
   earnTotalFiatValue: BigNumber;
   earnTotalEarnings24hFiatValue: BigNumber;
@@ -573,13 +577,22 @@ export const useEarnPortfolio = ({
   const cachedInvestments = scopedEntry?.investments;
   const [displayScope, setDisplayScope] = useState(accountScope);
   const [principalSnapshot, setPrincipalSnapshot] = useState<
-    { scope: string; status: IEarnPrincipalRead } | undefined
+    | {
+        scope: string;
+        status: IEarnPrincipalRead;
+        unavailableNormalKeys?: string[];
+      }
+    | undefined
   >(() =>
     scopedEntry?.principalRead
-      ? { scope: accountScope, status: scopedEntry.principalRead }
+      ? {
+          scope: accountScope,
+          status: scopedEntry.principalRead,
+          unavailableNormalKeys: scopedEntry.unavailableNormalKeys,
+        }
       : undefined,
   );
-  const principalReadRef = useRef(principalSnapshot?.status);
+  const principalReadRef = useRef(principalSnapshot);
   const hasCachedSnapshot = Boolean(
     cachedInvestments?.length || (platformEnv.isDesktop && principalSnapshot),
   );
@@ -1129,11 +1142,16 @@ export const useEarnPortfolio = ({
             if (normalKeysFailedInThisSession.size) status = 'failed';
             else if (airdropKeysFailedInThisSession.size)
               status = 'airdropIncomplete';
-            principalReadRef.current = status;
-            setPrincipalSnapshot({
+            const snapshot = {
               scope: accountScope,
               status,
-            });
+              unavailableNormalKeys:
+                status === 'failed'
+                  ? [...normalKeysFailedInThisSession]
+                  : undefined,
+            };
+            principalReadRef.current = snapshot;
+            setPrincipalSnapshot(snapshot);
             setSettledScope(accountScope);
             finishLoadingNewAccount();
             setIsLoading(false);
@@ -1147,7 +1165,8 @@ export const useEarnPortfolio = ({
                 ...prev,
                 [earnAccountKey]: {
                   accountScope,
-                  principalRead,
+                  principalRead: principalRead?.status,
+                  unavailableNormalKeys: principalRead?.unavailableNormalKeys,
                   investments: sortByFiatValueDesc(
                     filterValidInvestments(investmentMapRef.current.values()),
                   ),
@@ -1164,8 +1183,12 @@ export const useEarnPortfolio = ({
           isLatestFull(requestId) &&
           isMountedRef.current
         ) {
-          principalReadRef.current = 'failed';
-          setPrincipalSnapshot({ scope: accountScope, status: 'failed' });
+          const failedSnapshot = {
+            scope: accountScope,
+            status: 'failed' as const,
+          };
+          principalReadRef.current = failedSnapshot;
+          setPrincipalSnapshot(failedSnapshot);
           if (earnAccountKey) {
             setPortfolioCache((previous) => {
               const entry = previous[earnAccountKey];
@@ -1173,12 +1196,17 @@ export const useEarnPortfolio = ({
                 isRequestStale(requestId) ||
                 !isLatestFull(requestId) ||
                 entry?.accountScope !== accountScope ||
-                entry.principalRead === 'failed'
+                (entry.principalRead === 'failed' &&
+                  !entry.unavailableNormalKeys)
               )
                 return previous;
               return {
                 ...previous,
-                [earnAccountKey]: { ...entry, principalRead: 'failed' },
+                [earnAccountKey]: {
+                  ...entry,
+                  principalRead: 'failed',
+                  unavailableNormalKeys: undefined,
+                },
               };
             });
           }
@@ -1311,6 +1339,43 @@ export const useEarnPortfolio = ({
     [investments],
   );
 
+  const availableInvestments = useMemo(() => {
+    if (
+      !platformEnv.isDesktop ||
+      !principalSnapshot ||
+      principalSnapshot.scope !== accountScope ||
+      principalSnapshot.status === 'complete'
+    ) {
+      return undefined;
+    }
+    if (
+      principalSnapshot.status === 'failed' &&
+      !principalSnapshot.unavailableNormalKeys
+    ) {
+      return [];
+    }
+    const unavailable = new Set(principalSnapshot.unavailableNormalKeys);
+    return aggregateByProtocol(
+      investments.map((investment) => {
+        const normalUnavailable = unavailable.has(
+          createInvestmentKeyFromInvestment(investment),
+        );
+        const airdropAssets = investment.airdropAssets.filter(
+          (asset) => !asset.readOnly,
+        );
+        return normalUnavailable
+          ? {
+              ...investment,
+              assets: [],
+              airdropAssets,
+              totalFiatValue: '0',
+              totalFiatValueUsd: '0',
+            }
+          : { ...investment, airdropAssets };
+      }),
+    );
+  }, [accountScope, investments, principalSnapshot]);
+
   // Debounced global state sync
   const debouncedUpdateGlobalState = useMemo(() => {
     return debounce(
@@ -1397,6 +1462,8 @@ export const useEarnPortfolio = ({
 
   return {
     investments: displayScope === accountScope ? aggregatedInvestments : [],
+    availableInvestments:
+      displayScope === accountScope ? availableInvestments : undefined,
     hasUnpricedPrincipal: displayScope === accountScope && hasUnpricedPrincipal,
     earnTotalFiatValue:
       displayScope === accountScope ? earnTotalFiatValue : new BigNumber(0),

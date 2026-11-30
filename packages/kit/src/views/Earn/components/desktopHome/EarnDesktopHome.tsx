@@ -32,6 +32,7 @@ import {
   buildProtocolShares,
   collectTileRows,
   computeNetWorth,
+  deriveLendingSupply,
   estimateBorrowInterest24h,
   getAirdropPrincipal,
   sumBorrowedFiat,
@@ -346,6 +347,13 @@ export function EarnDesktopHome({
     () => getAirdropPrincipal(platformEnv.isDesktop ? investments : []),
     [investments],
   );
+  const availableAirdropPrincipal = useMemo(
+    () =>
+      portfolioData.availableInvestments
+        ? getAirdropPrincipal(portfolioData.availableInvestments)
+        : airdropPrincipal,
+    [portfolioData.availableInvestments, airdropPrincipal],
+  );
   const shares = useMemo(
     () =>
       buildProtocolShares({
@@ -372,12 +380,36 @@ export function EarnDesktopHome({
     () => estimateBorrowInterest24h(accountMarkets.loans),
     [accountMarkets.loans],
   );
+  const hasMarketReadError = Boolean(
+    platformEnv.isDesktop && accountMarkets.hasError,
+  );
+  const currentLending = useMemo(() => {
+    if (!hasMarketReadError) return undefined;
+    const entries = accountMarkets.entries.filter(
+      (entry) =>
+        !entry.accountDataUnavailable && !entry.accountIdentityUnverified,
+    );
+    return {
+      supplied: deriveLendingSupply({
+        entries,
+        investments: portfolioData.availableInvestments ?? investments,
+      }).lendingTotal,
+      borrowed: sumBorrowedFiat(entries),
+    };
+  }, [
+    accountMarkets.entries,
+    hasMarketReadError,
+    investments,
+    portfolioData.availableInvestments,
+  ]);
+  const valuedSupply = currentLending?.supplied ?? lending.lendingTotal;
+  const valuedDebt = currentLending?.borrowed ?? borrowedTotal;
   const totalFiatValue = computeNetWorth({
-    depositsFiatValue: airdropPrincipal.value
+    depositsFiatValue: availableAirdropPrincipal.value
       .plus(displayTotalFiatValue || 0)
       .toFixed(),
-    lendingTotal: lending.lendingTotal,
-    borrowedTotal,
+    lendingTotal: valuedSupply,
+    borrowedTotal: valuedDebt,
   });
   // The supply counted in net worth earns too
   const earnings24h = new BigNumber(displayEarnings24h ?? 0)
@@ -442,7 +474,25 @@ export function EarnDesktopHome({
     hasUnpricedLending ||
     airdropPrincipal.hasMissingPrice ||
     portfolioData.hasUnpricedPrincipal ||
-    hasPrincipalError;
+    hasPrincipalError ||
+    hasMarketReadError;
+
+  const hasPricedPrincipal =
+    availableAirdropPrincipal.value.gt(0) ||
+    valuedSupply > 0 ||
+    valuedDebt.gt(0) ||
+    (portfolioData.availableInvestments ?? investments).some((investment) =>
+      new BigNumber(investment.totalFiatValue).gt(0),
+    );
+  const partialValueLabel =
+    hasUnavailableTotal && hasPricedPrincipal
+      ? intl.formatMessage({
+          id:
+            hasPrincipalError || hasMarketReadError
+              ? ETranslations.subsidy_records_partial__msg
+              : ETranslations.wallet_partial_price_unavailable,
+        })
+      : undefined;
 
   // The wide desktop's empty portfolio is independent of the guide's
   // visibility and of the separate wallet holdings lookup.
@@ -545,7 +595,9 @@ export function EarnDesktopHome({
 
   // What the tiles slot shows: the holdings section (loading or loaded) or,
   // for a wallet with nothing to earn on, the offer cards
+  const hideUnavailableHoldings = !hasNoWallet && hold.isDisplayUnavailable;
   const showsHoldings =
+    !hideUnavailableHoldings &&
     !showEmptyPortfolioHome &&
     ((!hasNoWallet && !hold.isLoaded) || hold.rows.length > 0);
   // My portfolio's total shows this figure, once it is whole
@@ -800,8 +852,16 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  const canShowPortfolioValue =
+    Boolean(platformEnv.isDesktop && !hasNoWallet && isPortfolioSettled) &&
+    hasPricedPrincipal &&
+    (isPrincipalVerified || hasPrincipalError);
+  const replaceHeroWithReadError =
+    (accountMarkets.hasError && !partialValueLabel) ||
+    (wallet.hasError && !canShowPortfolioValue && media.gtMd);
   const homeReadError =
-    accountMarkets.hasError || wallet.hasError || hasPrincipalError ? (
+    (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
+    (replaceHeroWithReadError || !canShowPortfolioValue || !onRefresh) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
         onRetry={async () => {
@@ -815,17 +875,20 @@ export function EarnDesktopHome({
     ) : null;
   // A phone-wide screen gets the phone's arrangement of the same data
   if (!media.gtMd) {
-    const phoneHero = accountMarkets.hasError ? (
+    const phoneHero = replaceHeroWithReadError ? (
       homeReadError
     ) : (
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
         hasUnpricedPosition={hasUnavailableTotal}
+        partialValueLabel={partialValueLabel}
         earnings24h={earnings24h}
         borrowInterest24h={borrowInterest24h}
         shares={shares}
         readyToEarn={readyToEarn}
-        isLoading={isHeroDisplayLoading && !hasPrincipalError}
+        isLoading={
+          isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError
+        }
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
         isActive={isActive}
@@ -851,9 +914,7 @@ export function EarnDesktopHome({
             ) : (
               <>
                 {phoneHero}
-                {hasPrincipalError && !accountMarkets.hasError
-                  ? homeReadError
-                  : null}
+                {!replaceHeroWithReadError ? homeReadError : null}
               </>
             )
           }
@@ -883,9 +944,10 @@ export function EarnDesktopHome({
           assetsError={assetError}
           showsHoldings={
             phoneShowsHoldings &&
+            !hideUnavailableHoldings &&
             (!hasMissingAssetError || hold.rows.length > 0)
           }
-          isHoldLoading={!hasNoWallet && !hold.isLoaded}
+          isHoldLoading={!hasNoWallet && !hold.isDisplayReady}
           holdRows={hold.rows}
           markets={markets}
           isMarketsLoaded={isMarketsLoaded}
@@ -907,30 +969,32 @@ export function EarnDesktopHome({
     );
   }
 
-  const desktopHero =
-    accountMarkets.hasError || wallet.hasError ? (
-      homeReadError
-    ) : (
-      <EarnDesktopHero
-        totalFiatValue={totalFiatValue}
-        hasUnpricedPosition={hasUnavailableTotal}
-        earnings24h={earnings24h}
-        borrowInterest24h={borrowInterest24h}
-        shares={shares}
-        readyToEarn={readyToEarn}
-        isLoading={isHeroDisplayLoading && !hasPrincipalError}
-        isRefreshing={isRefreshing}
-        hasPositions={hasPositions}
-        isActive={isActive}
-        minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
-        onOpenPortfolio={onOpenPortfolio}
-        onRefresh={onRefresh}
-        rewards={rewardPills}
-        onOpenProtocols={handleOpenProtocols}
-        onHeightChange={setHeroHeight}
-        useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
-      />
-    );
+  const desktopHero = replaceHeroWithReadError ? (
+    homeReadError
+  ) : (
+    <EarnDesktopHero
+      totalFiatValue={totalFiatValue}
+      hasUnpricedPosition={hasUnavailableTotal}
+      partialValueLabel={partialValueLabel}
+      earnings24h={earnings24h}
+      borrowInterest24h={borrowInterest24h}
+      shares={shares}
+      readyToEarn={readyToEarn}
+      isLoading={
+        isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError
+      }
+      isRefreshing={isRefreshing}
+      hasPositions={hasPositions}
+      isActive={isActive}
+      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      onOpenPortfolio={onOpenPortfolio}
+      onRefresh={onRefresh}
+      rewards={rewardPills}
+      onOpenProtocols={handleOpenProtocols}
+      onHeightChange={setHeroHeight}
+      useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
+    />
+  );
   return (
     <PortfolioPendingTxsProvider value={pendingTxsValue}>
       {floatingGuide}
@@ -1003,28 +1067,28 @@ export function EarnDesktopHome({
               />
             </YStack>
           ) : null}
-          {hasPrincipalError && !accountMarkets.hasError && !wallet.hasError
-            ? homeReadError
-            : null}
+          {!replaceHeroWithReadError ? homeReadError : null}
           {assetError}
-          <EarnDesktopTiles
-            holdRows={showEmptyPortfolioHome ? [] : hold.rows}
-            isLoading={
-              !showEmptyPortfolioHome && !hasNoWallet && !hold.isLoaded
-            }
-            markets={markets}
-            isMarketsLoaded={isMarketsLoaded}
-            trendingAssets={trendingAssets}
-            fixedRateAssets={fixedRateAssets}
-            isTrendingLoading={isAssetsLoading}
-            isFixedRateLoading={isFixedRateLoading}
-            lendingOffers={lendingOffers}
-            onOpenLoans={handleOpenLoansTab}
-            onOpenTokens={handleOpenTokens}
-            onOpenFixedIncome={handleOpenFixedIncome}
-            onOpenHoldRow={handleOpenHoldRow}
-            onOpenLoanPair={handleOpenLoanPair}
-          />
+          {showEmptyPortfolioHome || !hideUnavailableHoldings ? (
+            <EarnDesktopTiles
+              holdRows={showEmptyPortfolioHome ? [] : hold.rows}
+              isLoading={
+                !showEmptyPortfolioHome && !hasNoWallet && !hold.isDisplayReady
+              }
+              markets={markets}
+              isMarketsLoaded={isMarketsLoaded}
+              trendingAssets={trendingAssets}
+              fixedRateAssets={fixedRateAssets}
+              isTrendingLoading={isAssetsLoading}
+              isFixedRateLoading={isFixedRateLoading}
+              lendingOffers={lendingOffers}
+              onOpenLoans={handleOpenLoansTab}
+              onOpenTokens={handleOpenTokens}
+              onOpenFixedIncome={handleOpenFixedIncome}
+              onOpenHoldRow={handleOpenHoldRow}
+              onOpenLoanPair={handleOpenLoanPair}
+            />
+          ) : null}
         </YStack>
         {/* 28 px, plus the room under the "N more" line and over the tab
             labels in their boxes, makes the same 48 px */}
@@ -1042,6 +1106,10 @@ export function EarnDesktopHome({
               deposits={portfolioDeposits}
               lendingOffers={lendingOffers}
               walletHoldings={wallet.holdings}
+              accountRankReady={
+                hasNoWallet ||
+                (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
+              }
               showWalletColumn={
                 !hasNoWallet && (!platformEnv.isDesktop || hasPositions)
               }

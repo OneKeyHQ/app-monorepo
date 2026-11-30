@@ -627,6 +627,61 @@ describe('earn position model: rewards claimable stage', () => {
     ]);
   });
 
+  it('keeps the priced principal subtotal distinct from an unpriced staking position', () => {
+    const priced = fixturePosition('everstake:evm--1:eth');
+    const unpriced: IEarnPortfolioPosition = {
+      ...priced,
+      groupId: 'unpriced',
+      assets: priced.assets.map((asset) => ({
+        ...asset,
+        amount: '1',
+        value: 0,
+        price: 0,
+      })),
+    };
+    const withValues = (positions: IEarnPortfolioPosition[]) =>
+      buildEarnPortfolioView({
+        response: {
+          positions: { 'evm--1': positions },
+          protocolSummaries: [],
+          errors: [],
+        },
+        translate,
+      }).principalValue;
+    const known = withValues([priced]);
+    expect(known.hasAvailableValue).toBe(true);
+    expect(known.value).toBeGreaterThan(0);
+    expect(withValues([priced, unpriced])).toEqual({
+      ...known,
+      hasUnavailableValue: true,
+    });
+    expect(withValues([unpriced])).toEqual({
+      value: 0,
+      hasAvailableValue: false,
+      hasUnavailableValue: true,
+    });
+  });
+
+  it('keeps a failed source visible while omitting its cached principal and rewards from the header', () => {
+    const position = fixturePosition('everstake:evm--1:eth');
+    const response: IEarnPortfolioPositionsResponse = {
+      positions: { 'evm--1': [position] },
+      protocolSummaries: [],
+      errors: [],
+    };
+    const fresh = buildEarnPortfolioView({ response, translate });
+    const stale = buildEarnPortfolioView({
+      response,
+      translate,
+      readOnlyPositions: new Set([position]),
+    });
+    expect(fresh.principalValue.value).toBeGreaterThan(0);
+    expect(stale.principalValue.hasAvailableValue).toBe(false);
+    expect(stale.protocols[0].positions[0].value.value).toBeGreaterThan(0);
+    expect(sumEarnClaimableRewards(stale.protocols)).toBe(0);
+    expect(sumEarnPendingRewards(stale.protocols)).toBe(0);
+  });
+
   it('leaves a reward the server has not priced on the DeFi Assets card, not in the list', () => {
     const everstake = fixturePosition('everstake:evm--1:eth');
     const unpriced: IEarnPortfolioPosition = {

@@ -29,6 +29,7 @@ import type {
 type IProtocolLists = {
   key: string;
   scope: ReturnType<typeof useCommittedEarnScopeGuard>;
+  ownerScope: ReturnType<typeof useCommittedEarnScopeGuard>;
   bySymbol: Map<string, IStakeProtocolListItem[]>;
   failedSymbols: string[];
 };
@@ -60,6 +61,7 @@ export function useEarnDesktopHoldRows({
   retainedLendingOffers,
   isActive,
   isReady,
+  hasReadError,
   owner,
 }: {
   networkGroups: IEarnDesktopWalletNetworkGroup[];
@@ -72,6 +74,7 @@ export function useEarnDesktopHoldRows({
   isActive: boolean;
   /** The wallet, the Earn lists and the markets have all answered */
   isReady: boolean;
+  hasReadError: boolean;
   owner: IEarnDesktopHoldOwner;
 }) {
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -101,7 +104,7 @@ export function useEarnDesktopHoldRows({
     [fixedRateAssets, trendingAssets],
   );
 
-  const symbols = useMemo(() => {
+  const heldSymbols = useMemo(() => {
     const listed = new Map(
       assets.map((asset) => [asset.symbol.toLowerCase(), asset.symbol]),
     );
@@ -116,7 +119,9 @@ export function useEarnDesktopHoldRows({
     );
     return Array.from(held).toSorted();
   }, [assets, networkGroups]);
-  const listsKey = isDesktop
+  const stableSymbols = useContentStable(heldSymbols);
+  const symbols = isDesktop ? stableSymbols : heldSymbols;
+  const ownerKey = isDesktop
     ? JSON.stringify([
         earnPortfolioAccountScope({
           account: activeAccount.account,
@@ -125,11 +130,14 @@ export function useEarnDesktopHoldRows({
             activeAccount.indexedAccount?.id,
         }),
         accountNetworkId,
-        symbols,
         isExternal ? ownerToken : undefined,
         ownerRevision,
         ownerCurrent,
       ])
+    : 'shared';
+  const ownerScope = useCommittedEarnScopeGuard(ownerKey);
+  const listsKey = isDesktop
+    ? JSON.stringify([ownerKey, symbols])
     : `${accountId ?? ''}|${symbols.join(',')}`;
   const scope = useCommittedEarnScopeGuard(isDesktop ? listsKey : 'shared');
   const requestDeps = useMemo(
@@ -140,6 +148,7 @@ export function useEarnDesktopHoldRows({
       listsKey,
       symbols,
       scope,
+      ownerScope,
       isDesktop,
       isExternal,
       isOwnerCurrent,
@@ -152,6 +161,7 @@ export function useEarnDesktopHoldRows({
       listsKey,
       symbols,
       scope,
+      ownerScope,
       isDesktop,
       isExternal,
       isOwnerCurrent,
@@ -186,7 +196,7 @@ export function useEarnDesktopHoldRows({
       // The rows stay as they were while the page is in the background
       if (!isActive && listsRef.current) {
         const cached = listsRef.current;
-        if (isDesktop && cached.scope !== scope) return undefined;
+        if (isDesktop && cached.ownerScope !== ownerScope) return undefined;
         if (isExternal && (!(await verifyOwner()) || !canPublish()))
           return undefined;
         return cached;
@@ -194,7 +204,9 @@ export function useEarnDesktopHoldRows({
       if (isExternal && (!(await verifyOwner()) || !canPublish()))
         return undefined;
       const previous =
-        listsRef.current?.scope === scope ? listsRef.current : undefined;
+        listsRef.current?.ownerScope === ownerScope
+          ? listsRef.current
+          : undefined;
       const entries = await Promise.all(
         symbols.map(async (symbol) => {
           const key = symbol.toLowerCase();
@@ -220,6 +232,7 @@ export function useEarnDesktopHoldRows({
       const next: IProtocolLists = {
         key: listsKey,
         scope,
+        ownerScope,
         bySymbol: new Map(
           entries.map(({ key, protocols }) => [key, protocols ?? []]),
         ),
@@ -240,6 +253,7 @@ export function useEarnDesktopHoldRows({
       listsKey,
       symbols,
       scope,
+      ownerScope,
       isDesktop,
       isExternal,
       isOwnerCurrent,
@@ -285,27 +299,51 @@ export function useEarnDesktopHoldRows({
   const currentLists =
     !isDesktop || (ownerCurrent && lists?.scope === scope) ? lists : undefined;
 
+  const isLoaded = isReady && currentLists?.key === listsKey;
+  const displayedOwner = useRef<typeof ownerScope | undefined>(undefined);
+  const displayLists =
+    isDesktop &&
+    ownerCurrent &&
+    displayedOwner.current === ownerScope &&
+    lists?.ownerScope === ownerScope
+      ? lists
+      : currentLists;
   const builtRows = useMemo(() => {
-    if (!currentLists) return EMPTY_ROWS;
-    return buildHoldRows({
+    if (!displayLists) return EMPTY_ROWS;
+    const next = buildHoldRows({
       groups: networkGroups,
       assets,
-      protocolsBySymbol: currentLists.bySymbol,
-      failedProtocolSymbols: currentLists.failedSymbols,
+      protocolsBySymbol: displayLists.bySymbol,
+      failedProtocolSymbols: displayLists.failedSymbols,
       lendingOffers,
       retainedLendingOffers,
       accountNetworkIds,
     });
+    return isDesktop && !isLoaded
+      ? next.map((row) => ({ ...row, offersUnavailable: true }))
+      : next;
   }, [
+    isDesktop,
+    isLoaded,
     accountNetworkIds,
     assets,
     lendingOffers,
     retainedLendingOffers,
-    currentLists,
+    displayLists,
     networkGroups,
   ]);
   // The protocol lists are asked again when the page comes back into focus
   const rows = useContentStable(builtRows);
+  // Keep visible balances while the same wallet discovers more symbols.
+  // Fresh wallet groups still remove spent tokens, and only current offers can open.
+  useLayoutEffect(() => {
+    if (isLoaded) {
+      displayedOwner.current = rows.length ? ownerScope : undefined;
+    }
+  }, [isLoaded, ownerScope, rows.length]);
+  const isDisplayReady =
+    isLoaded ||
+    (isDesktop && displayedOwner.current === ownerScope && rows.length > 0);
 
   return {
     rows,
@@ -313,7 +351,8 @@ export function useEarnDesktopHoldRows({
     failedSymbols: currentLists?.failedSymbols,
     isRetrying: Boolean(currentLists?.failedSymbols.length && isLoading),
     retry: run,
-    // A list for an older set of symbols would show the wrong rows
-    isLoaded: isReady && currentLists?.key === listsKey,
+    isLoaded,
+    isDisplayReady,
+    isDisplayUnavailable: isDesktop && hasReadError && !isDisplayReady,
   };
 }

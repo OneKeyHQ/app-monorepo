@@ -93,6 +93,8 @@ export const {
       accountScope: string;
       investments: IEarnPortfolioInvestment[];
       principalRead?: IEarnPrincipalRead;
+      /** Scoped failures from the last full read. Absent on a discovery failure. */
+      unavailableNormalKeys?: string[];
     }
   >
 >({});

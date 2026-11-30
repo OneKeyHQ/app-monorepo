@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useIsFocused } from '@react-navigation/native';
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
+  IconButton,
   Page,
   RefreshControl,
   ScrollView,
@@ -21,6 +23,7 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
 import { warmWithdrawWaysOut } from '@onekeyhq/kit/src/views/Staking/components/UniversalWithdraw/warmWithdrawWaysOut';
 import {
   buildEarnProtocolInfo,
@@ -39,6 +42,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { EarnAccountMarketsError } from '../../../components/desktopHome/EarnAccountMarketsError';
+import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import {
   getHomeNetWorthAccountKey,
   useHomeNetWorthFigures,
@@ -65,6 +69,7 @@ import { PortfolioLendingActionsProvider } from '../EarnLendingActions';
 
 import { DeFiAssetsTab } from './DeFiAssetsTab';
 import {
+  EARN_LENDING_MARKET_SOURCE,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
   withLendingMarketPositions,
@@ -480,17 +485,40 @@ export function MyPortfolioPage({
     (id: ETranslations) => intl.formatMessage({ id }),
     [intl],
   );
-  const view = useMemo(
-    () =>
-      buildEarnPortfolioView({
-        response,
-        translate,
-        readOnlyPositions: platformEnv.isDesktop
-          ? readOnlyPositions
-          : undefined,
-      }),
-    [response, translate, readOnlyPositions],
-  );
+  const view = useMemo(() => {
+    let unavailable = platformEnv.isDesktop ? readOnlyPositions : undefined;
+    if (platformEnv.isDesktop && lendingError) {
+      const staleMarkets = new Set(
+        lendingMarkets.entries
+          .filter(
+            (entry) =>
+              entry.accountDataUnavailable || entry.accountIdentityUnverified,
+          )
+          .map((entry) => buildBorrowMarketKey(entry.market)),
+      );
+      if (staleMarkets.size) {
+        const retained = Object.values(response.positions)
+          .flat()
+          .filter(
+            (position) =>
+              position.source.provider === EARN_LENDING_MARKET_SOURCE &&
+              staleMarkets.has(position.groupId),
+          );
+        unavailable = new Set([...(unavailable ?? []), ...retained]);
+      }
+    }
+    return buildEarnPortfolioView({
+      response,
+      translate,
+      readOnlyPositions: unavailable,
+    });
+  }, [
+    response,
+    translate,
+    readOnlyPositions,
+    lendingError,
+    lendingMarkets.entries,
+  ]);
   const positions = useMemo(
     () => Object.values(response.positions).flat(),
     [response],
@@ -596,12 +624,15 @@ export function MyPortfolioPage({
   const rewardsHeaderFiat = useMemo(
     () =>
       sumRewardsHeaderFiat({
-        ledgerRewardsFiatValue: rewards?.totals.rewards,
+        ledgerRewardsFiatValue:
+          platformEnv.isDesktop && rewardsError
+            ? undefined
+            : rewards?.totals.rewards,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
       }),
-    [rewards?.totals.rewards, view.protocols],
+    [rewards?.totals.rewards, rewardsError, view.protocols],
   );
 
   // The card's header line opens the position's own detail page, landing on
@@ -808,6 +839,20 @@ export function MyPortfolioPage({
       keepSheetLayout={platformEnv.isNativeIOS}
     />
   );
+  // The lending-market supplement only contributes principal. Ledger totals and
+  // priced position rewards can be displayed independently of principal pricing.
+  const rewardsIncomplete = Boolean(
+    platformEnv.isDesktop &&
+    (isRewardsFirstReadPending ||
+      rewardsError ||
+      isPositionsLoading ||
+      desktopPositionsError),
+  );
+  const partialRewardsLabel =
+    rewardsIncomplete && new BigNumber(rewardsHeaderFiat).gt(0)
+      ? intl.formatMessage({ id: ETranslations.subsidy_records_partial__msg })
+      : undefined;
+  const rewardsUnknown = rewardsIncomplete && !partialRewardsLabel;
   const tabs = (
     <UnderlineTabs<IPrimaryTab>
       tabs={[
@@ -828,15 +873,9 @@ export function MyPortfolioPage({
             <EarnPortfolioRewardsTabFigure
               value={rewardsHeaderFiat}
               isLoading={
-                isRewardsLoading ||
-                Boolean(
-                  platformEnv.isDesktop &&
-                  (isRewardsFirstReadPending ||
-                    rewardsError ||
-                    shouldWaitForPositions ||
-                    desktopPositionsError),
-                )
+                platformEnv.isDesktop ? rewardsUnknown : isRewardsLoading
               }
+              partialValueLabel={partialRewardsLabel}
               onPress={() => handleTabChange('rewards')}
             />
           ) : undefined,
@@ -849,49 +888,81 @@ export function MyPortfolioPage({
     />
   );
 
+  const retryFromNetWorth = Boolean(
+    platformEnv.isDesktop && portfolioError && view.protocols.length > 0,
+  );
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
     setIsManualRefreshing(true);
     try {
-      await refreshAll();
+      if (retryFromNetWorth && primaryTab === 'assets') {
+        await retryPortfolioSources();
+      } else {
+        await refreshAll();
+      }
     } finally {
       setIsManualRefreshing(false);
     }
-  }, [refreshAll]);
+  }, [primaryTab, refreshAll, retryFromNetWorth, retryPortfolioSources]);
 
   const totalsUnavailable = Boolean(
     platformEnv.isDesktop &&
-    (portfolioError || view.protocols.some((p) => p.value.hasUnavailableValue)),
+    (portfolioError || view.principalValue.hasUnavailableValue),
   );
+  const partialValueLabel =
+    totalsUnavailable && view.principalValue.hasAvailableValue
+      ? intl.formatMessage({
+          id: portfolioError
+            ? ETranslations.subsidy_records_partial__msg
+            : ETranslations.wallet_partial_price_unavailable,
+        })
+      : undefined;
+  const isValueUnknown = totalsUnavailable && !partialValueLabel;
+  const portfolioTotal = String(view.totalValue);
+  const shownNetWorth =
+    partialValueLabel || platformEnv.isNative
+      ? portfolioTotal
+      : (homeNetWorth ?? portfolioTotal);
   const isEmptyAssets =
     !isPositionListLoading && !portfolioError && !view.protocols.length;
+  const refreshButton = (
+    <IconButton
+      testID="earn-my-portfolio-refresh"
+      hotKey
+      aria-label={intl.formatMessage({ id: ETranslations.global_refresh })}
+      icon="RefreshCcwOutline"
+      variant="tertiary"
+      loading={isManualRefreshing}
+      transition={reduceMotion ? undefined : 'quick'}
+      animateOnly={ANIMATE_ONLY_BG_COLOR}
+      onPress={handleRefresh}
+    />
+  );
   const regularHeader = tableLayout ? (
     <EarnPortfolioDesktopHeader
-      netWorth={
-        totalsUnavailable
-          ? undefined
-          : (homeNetWorth ?? String(view.totalValue))
-      }
+      netWorth={isValueUnknown ? undefined : shownNetWorth}
+      partialValueLabel={partialValueLabel}
       earnings24h={
         totalsUnavailable || (platformEnv.isDesktop && isEmptyAssets)
           ? undefined
           : homeFigures?.earnings24h
       }
       change24h={homeFigures?.change24h}
-      isLoading={isFirstLoad}
+      isLoading={isFirstLoad && !partialValueLabel && !portfolioError}
       isActive={isFocused}
-      isRefreshing={isManualRefreshing}
-      onRefresh={handleRefresh}
+      refreshButton={
+        !isValueUnknown || retryFromNetWorth ? refreshButton : undefined
+      }
     />
   ) : (
     <PortfolioTotalsHeader
-      defiAssetsFiatValue={
-        (platformEnv.isNative ? undefined : homeNetWorth) ??
-        String(view.totalValue)
-      }
-      rewardsFiatValue={rewardsHeaderFiat}
+      refreshButton={retryFromNetWorth ? refreshButton : undefined}
+      defiAssetsFiatValue={shownNetWorth}
+      partialValueLabel={partialValueLabel}
+      rewardsFiatValue={rewardsUnknown ? undefined : rewardsHeaderFiat}
+      partialRewardsLabel={partialRewardsLabel}
       totalsUnavailable={totalsUnavailable}
-      isLoading={isFirstLoad}
+      isLoading={isFirstLoad && !partialValueLabel && !portfolioError}
     />
   );
 
@@ -935,7 +1006,7 @@ export function MyPortfolioPage({
                     On web the total is the home's Net Worth, the same figure
                     under the same name (demo 10-29) */}
                 {(!portfolioError || totalsUnavailable) && regularHeader}
-                {portfolioError ? (
+                {portfolioError && !retryFromNetWorth ? (
                   <EarnAccountMarketsError onRetry={retryPortfolioSources} />
                 ) : null}
                 {tableLayout ? (
