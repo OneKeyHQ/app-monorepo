@@ -73,12 +73,15 @@ import {
 import { useMarketTopCoins } from '../MarketTopCoinsList/hooks/useMarketTopCoins';
 
 import {
+  WATCHLIST_MOVE_TO_TOP_ACTION,
+  WATCHLIST_REMOVE_ACTION,
   buildMarketNativeRowPatches,
   buildMarketNativeSnapshot,
   buildPerpsMarketRow,
   buildStockMarketRow,
   buildTokenMarketRow,
   buildTopCoinMarketRow,
+  buildWatchlistContextMenu,
 } from './marketNativeListRows';
 
 import type {
@@ -1050,17 +1053,42 @@ function MobileMarketNativeWatchlistImpl({
   });
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
+  // NativeList presents this menu natively; older binaries ignore it and keep
+  // the `watchlist-menu` inline action bar.
+  const contextMenuTitles = useMemo(
+    () =>
+      platformEnv.isNative
+        ? {
+            moveToTopTitle: intl.formatMessage({
+              id: ETranslations.market_move_to_top,
+            }),
+            removeTitle: intl.formatMessage({
+              id: ETranslations.market_remove_from_watchlist,
+            }),
+          }
+        : undefined,
+    [intl],
+  );
   const rows = useMemo(
     () =>
-      filteredData.map((item) =>
-        buildTokenMarketRow({
+      filteredData.map((item, index) => {
+        const row = buildTokenMarketRow({
           item,
           presentation,
           watchlist: true,
           responsive: true,
-        }),
-      ),
-    [filteredData, presentation],
+        });
+        return contextMenuTitles
+          ? {
+              ...row,
+              contextMenu: buildWatchlistContextMenu({
+                isFirst: index === 0,
+                ...contextMenuTitles,
+              }),
+            }
+          : row;
+      }),
+    [contextMenuTitles, filteredData, presentation],
   );
   const itemsByKey = useMemo(
     () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
@@ -1079,6 +1107,46 @@ function MobileMarketNativeWatchlistImpl({
       stockId: token.stockId,
     }),
     [],
+  );
+
+  const moveToTop = useCallback(
+    async (item: IMarketToken) => {
+      try {
+        await actions.current.moveToTopV2(tokenToWatchListItem(item));
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.market_move_to_top,
+          }),
+        });
+      } catch {
+        // Errors are handled by the watchlist service.
+      }
+    },
+    [actions, intl, tokenToWatchListItem],
+  );
+
+  const removeFromWatchlist = useCallback(
+    async (item: IMarketToken) => {
+      try {
+        if (item.perpsCoin) {
+          await actions.current.removePerpsFromWatchListV2(item.perpsCoin);
+        } else {
+          await actions.current.removeFromWatchListV2(
+            item.networkId,
+            item.address,
+            { assetId: item.assetId, stockId: item.stockId },
+          );
+        }
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.market_remove_from_watchlist,
+          }),
+        });
+      } catch {
+        // Errors are handled by the watchlist service.
+      }
+    },
+    [actions, intl],
   );
 
   const closeMenu = useCallback((restoreFocus = true) => {
@@ -1123,46 +1191,18 @@ function MobileMarketNativeWatchlistImpl({
             }
             onMoveToTop={async () => {
               closeMenu();
-              try {
-                await actions.current.moveToTopV2(tokenToWatchListItem(item));
-                Toast.success({
-                  title: intl.formatMessage({
-                    id: ETranslations.market_move_to_top,
-                  }),
-                });
-              } catch {
-                // Errors are handled by the watchlist service.
-              }
+              await moveToTop(item);
             }}
             onToggleWatchlist={async () => {
               closeMenu();
-              try {
-                if (item.perpsCoin) {
-                  await actions.current.removePerpsFromWatchListV2(
-                    item.perpsCoin,
-                  );
-                } else {
-                  await actions.current.removeFromWatchListV2(
-                    item.networkId,
-                    item.address,
-                    { assetId: item.assetId, stockId: item.stockId },
-                  );
-                }
-                Toast.success({
-                  title: intl.formatMessage({
-                    id: ETranslations.market_remove_from_watchlist,
-                  }),
-                });
-              } catch {
-                // Errors are handled by the watchlist service.
-              }
+              await removeFromWatchlist(item);
             }}
             onDismiss={() => closeMenu()}
           />
         ),
       });
     },
-    [actions, closeMenu, intl, tokenToWatchListItem],
+    [closeMenu, moveToTop, removeFromWatchlist],
   );
 
   useEffect(() => () => closeMenu(false), [closeMenu]);
@@ -1186,6 +1226,10 @@ function MobileMarketNativeWatchlistImpl({
         );
       } else if (event.actionKey === 'watchlist-menu') {
         showContextMenu(item, filteredData.indexOf(item), event.anchor);
+      } else if (event.actionKey === WATCHLIST_MOVE_TO_TOP_ACTION) {
+        void moveToTop(item);
+      } else if (event.actionKey === WATCHLIST_REMOVE_ACTION) {
+        void removeFromWatchlist(item);
       } else if (
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
@@ -1207,7 +1251,9 @@ function MobileMarketNativeWatchlistImpl({
       badgeInfo,
       filteredData,
       itemsByKey,
+      moveToTop,
       navigateToPerps,
+      removeFromWatchlist,
       result,
       shouldSuppressItemPress,
       showContextMenu,

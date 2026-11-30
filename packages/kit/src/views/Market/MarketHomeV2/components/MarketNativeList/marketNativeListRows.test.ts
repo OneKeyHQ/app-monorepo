@@ -5,6 +5,7 @@ import {
   buildStockMarketRow,
   buildTokenMarketRow,
   buildTopCoinMarketRow,
+  buildWatchlistContextMenu,
 } from './marketNativeListRows';
 
 import type { IMarketNativeListPresentation } from './marketNativeListRows';
@@ -284,6 +285,32 @@ describe('market native list rows', () => {
     );
     expect(row.longPressActionKey).toBe('watchlist-menu');
     expect(row.pressInActionKey).toBe('prewarm-detail');
+  });
+
+  it('builds the Favorites native menu and hides Move to top on the first row', () => {
+    const titles = { moveToTopTitle: 'Move to top', removeTitle: 'Remove' };
+    expect(buildWatchlistContextMenu({ isFirst: false, ...titles })).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-move-to-top',
+          title: 'Move to top',
+          iosSystemImage: 'arrow.up.to.line',
+          icon: 'AlignTopOutline',
+        },
+        {
+          actionKey: 'watchlist-remove',
+          title: 'Remove',
+          iosSystemImage: 'star.slash',
+          icon: 'DeleteOutline',
+          destructive: true,
+        },
+      ],
+    });
+    expect(
+      buildWatchlistContextMenu({ isFirst: true, ...titles }).actions.map(
+        (action) => action.actionKey,
+      ),
+    ).toEqual(['watchlist-remove']);
   });
 
   it('opens the favorite menu on long press outside the watchlist', () => {

@@ -17,6 +17,7 @@ import {
 
 import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 import type {
+  MarketRow,
   NativeListRef,
   NativeListSnapshot,
   RowActionEvent,
@@ -873,6 +874,83 @@ describe('MobileMarketNativeWatchlist action anchor', () => {
       });
     },
   );
+});
+
+describe('MobileMarketNativeWatchlist system context menu', () => {
+  const renderWatchlist = () =>
+    render(
+      <MobileMarketNativeWatchlist
+        listContainerProps={{ paddingBottom: 20 }}
+      />,
+    );
+  const watchlistRows = () => (mockNativeSnapshot?.rows ?? []) as MarketRow[];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockWatchlistData.push({
+      ...mockWatchlistData[0],
+      id: 'second',
+      symbol: 'SEC',
+      address: '0x5678',
+    });
+  });
+  afterEach(() => {
+    mockWatchlistData.splice(1);
+    mockIsNativeAndroid = false;
+  });
+
+  it.each([false, true])(
+    'gives rows the native menu and hides Move to top on the first row (android=%s)',
+    (isAndroid) => {
+      mockIsNativeAndroid = isAndroid;
+      renderWatchlist();
+      const [first, second] = watchlistRows();
+      // Older native binaries ignore the menu and keep the long-press key.
+      expect(first.longPressActionKey).toBe('watchlist-menu');
+      expect(first.contextMenu?.actions.map((item) => item.actionKey)).toEqual([
+        'watchlist-remove',
+      ]);
+      expect(second.longPressActionKey).toBe('watchlist-menu');
+      expect(second.contextMenu).toEqual({
+        actions: [
+          {
+            actionKey: 'watchlist-move-to-top',
+            title: ETranslations.market_move_to_top,
+            iosSystemImage: 'arrow.up.to.line',
+            icon: 'AlignTopOutline',
+          },
+          {
+            actionKey: 'watchlist-remove',
+            title: ETranslations.market_remove_from_watchlist,
+            iosSystemImage: 'star.slash',
+            icon: 'DeleteOutline',
+            destructive: true,
+          },
+        ],
+      });
+    },
+  );
+
+  it('runs the chosen entry without mounting the inline action bar', async () => {
+    renderWatchlist();
+    const rowKey = watchlistRows()[1].key;
+    await act(async () =>
+      mockRowAction?.({ rowKey, actionKey: 'watchlist-move-to-top' }),
+    );
+    expect(mockActions.current.moveToTopV2).toHaveBeenCalledWith(
+      expect.objectContaining({ chainId: 'evm--1', contractAddress: '0x5678' }),
+    );
+    await act(async () =>
+      mockRowAction?.({ rowKey, actionKey: 'watchlist-remove' }),
+    );
+    expect(mockActions.current.removeFromWatchListV2).toHaveBeenCalledWith(
+      'evm--1',
+      '0x5678',
+      { assetId: undefined, stockId: undefined },
+    );
+    expect(mockPortalRender).not.toHaveBeenCalled();
+    expect(mockSetAnchorState).not.toHaveBeenCalled();
+  });
 });
 
 it.each([{ assetId: 'bitcoin' }, { stockId: 'AAPL' }])(

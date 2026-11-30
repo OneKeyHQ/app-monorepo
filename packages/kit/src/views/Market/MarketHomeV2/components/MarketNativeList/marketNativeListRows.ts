@@ -24,6 +24,7 @@ import type {
   MarketChangeModel,
   MarketRow,
   MarketRowStyle,
+  NativeListContextMenu,
   NativeListSnapshot,
   NativeListTheme,
   RowModel,
@@ -393,6 +394,45 @@ function resolveLongPressActionKey({
   if (watchlist) return 'watchlist-menu';
   if (favoriteMenu) return 'favorite-menu';
   return undefined;
+}
+
+export const WATCHLIST_MOVE_TO_TOP_ACTION = 'watchlist-move-to-top';
+export const WATCHLIST_REMOVE_ACTION = 'watchlist-remove';
+
+// The Favorites long-press menu as a native menu. Where NativeList presents it
+// (iOS 16+ and Android) it replaces `watchlist-menu`; otherwise that key keeps
+// opening the inline action bar.
+export function buildWatchlistContextMenu({
+  isFirst,
+  moveToTopTitle,
+  removeTitle,
+}: {
+  isFirst: boolean;
+  moveToTopTitle: string;
+  removeTitle: string;
+}): NativeListContextMenu {
+  return {
+    actions: [
+      // Context menus hide entries that do not apply rather than dim them.
+      ...(isFirst
+        ? []
+        : [
+            {
+              actionKey: WATCHLIST_MOVE_TO_TOP_ACTION,
+              title: moveToTopTitle,
+              iosSystemImage: 'arrow.up.to.line',
+              icon: 'AlignTopOutline',
+            },
+          ]),
+      {
+        actionKey: WATCHLIST_REMOVE_ACTION,
+        title: removeTitle,
+        iosSystemImage: 'star.slash',
+        icon: 'DeleteOutline',
+        destructive: true,
+      },
+    ],
+  };
 }
 
 export function buildTokenMarketRow({
