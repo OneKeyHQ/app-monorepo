@@ -1827,7 +1827,7 @@ describe('Perps recall activity integration', () => {
         renderTrigger={<span>Open activity center</span>}
         onOpenReferral={jest.fn()}
         detailEntry={{
-          title: 'Comeback rewards',
+          title: 'Welcome back rewards',
           icon: 'GiftOutline',
           onOpen,
         }}
@@ -1862,7 +1862,7 @@ describe('Perps recall activity integration', () => {
           onOpenReferral={jest.fn()}
           campaigns={CAMPAIGNS}
           detailEntry={{
-            title: 'Comeback rewards',
+            title: 'Welcome back rewards',
             subtitle: 'View your rewards and trading progress',
             icon: 'GiftOutline',
             onOpen,
