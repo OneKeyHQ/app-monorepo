@@ -7,7 +7,6 @@ import { StyleSheet } from 'react-native';
 import {
   createStyledContext,
   styled,
-  useThemeName,
 } from '@onekeyhq/components/src/shared/tamagui';
 import type { ColorTokens } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -88,48 +87,28 @@ const AlertFrame = styled(XStack, {
   paddingVertical: '$3.5',
   alignItems: 'center',
   gap: '$2',
-  backgroundColor: '$bgSubdued',
-  borderColor: '$borderSubdued',
+  // One neutral surface for every type; the type only colors the icon.
+  backgroundColor: '$bgStrong',
   borderRadius: '$3',
-  borderWidth: StyleSheet.hairlineWidth,
   borderCurve: 'continuous',
   variants: {
     type: {
-      info: {
-        backgroundColor: '$bgInfoSubdued',
-        borderColor: '$borderInfoSubdued',
-      },
-      warning: {
-        backgroundColor: '$bgCautionSubdued',
-        borderColor: '$borderCautionSubdued',
-      },
-      caution: {
-        backgroundColor: '$bgSubdued',
-        borderColor: '$borderSubdued',
-      },
-      critical: {
-        backgroundColor: '$bgCriticalSubdued',
-        borderColor: '$borderCriticalSubdued',
-      },
-      danger: {
-        backgroundColor: '$bgCritical',
-        borderColor: '$borderCritical',
-      },
-      success: {
-        backgroundColor: '$bgSuccessSubdued',
-        borderColor: '$borderSuccessSubdued',
-      },
-      default: {
-        backgroundColor: '$bgSubdued',
-        borderColor: '$borderSubdued',
-      },
+      info: {},
+      warning: {},
+      caution: {},
+      critical: {},
+      danger: {},
+      success: {},
+      default: {},
     },
     fullBleed: {
       true: {
         paddingHorizontal: '$pagePadding',
-        borderLeftWidth: 0,
-        borderRightWidth: 0,
         borderRadius: 0,
+        // Full-bleed alerts stack at the top of a page; a neutral hairline
+        // keeps two of them from merging into one block.
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '$borderSubdued',
       },
     },
     actionLayout: {
@@ -158,6 +137,45 @@ const AlertIcon = (props: { children: any }) => {
     color: colorMapping[type],
   });
 };
+
+// On the neutral surface the icon is the only thing that shows the type, so a
+// colored type without its own icon falls back to a default one. The default
+// error icon is filled so it differs from the default warning by shape, not
+// only by hue.
+const DEFAULT_ICONS: Partial<Record<IAlertType, IKeyOfIcons>> = {
+  info: 'InfoCircleOutline',
+  warning: 'ErrorOutline',
+  caution: 'ErrorSolid',
+  critical: 'ErrorSolid',
+  danger: 'ErrorSolid',
+  success: 'CheckRadioOutline',
+};
+
+// Buttons inside an alert sit one step darker than the standard ones, so they
+// stand out more from the alert's own $bgStrong surface. A disabled button
+// keeps the Button's own disabled colors.
+function getOnSurfaceButtonStyle(
+  variant: IButtonProps['variant'],
+  disabled?: boolean,
+) {
+  if (disabled) {
+    return {};
+  }
+  if (!variant || variant === 'secondary') {
+    return {
+      bg: '$neutral5',
+      hoverStyle: { bg: '$neutral6' },
+      pressStyle: { bg: '$neutral7' },
+    } as const;
+  }
+  if (variant === 'tertiary') {
+    return {
+      hoverStyle: { bg: '$neutral5' },
+      pressStyle: { bg: '$neutral6' },
+    } as const;
+  }
+  return {};
+}
 
 export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
   IAlertProps,
@@ -188,10 +206,7 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
   }, [onCloseProp]);
 
   const intl = useIntl();
-  const isDanger = type === 'danger';
-  const themeName = useThemeName() as 'light' | 'dark';
-  const dangerTextColor =
-    themeName === 'light' ? '$textOnBrightColor' : '$textOnColor';
+  const resolvedIcon = icon ?? (type ? DEFAULT_ICONS[type] : undefined);
 
   if (!show) return null;
 
@@ -203,10 +218,10 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
       actionLayout={actionLayout}
       {...(rest as IYStackProps)}
     >
-      {icon ? (
+      {resolvedIcon ? (
         <Stack>
           <AlertIcon>
-            <Icon name={icon} size="$5" />
+            <Icon name={resolvedIcon} size="$5" />
           </AlertIcon>
         </Stack>
       ) : null}
@@ -214,7 +229,6 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
         {title ? (
           <SizableText
             size="$bodyMdMedium"
-            color={isDanger ? dangerTextColor : undefined}
             {...(titleNumberOfLines
               ? { numberOfLines: titleNumberOfLines }
               : {})}
@@ -225,17 +239,13 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
         {renderTitle
           ? renderTitle({
               size: '$bodyMdMedium',
-              color: isDanger ? dangerTextColor : undefined,
               ...(titleNumberOfLines
                 ? { numberOfLines: titleNumberOfLines }
                 : {}),
             })
           : null}
         {description ? (
-          <SizableText
-            size="$bodyMd"
-            color={isDanger ? dangerTextColor : '$textSubdued'}
-          >
+          <SizableText size="$bodyMd" color="$textSubdued">
             {description}
           </SizableText>
         ) : null}
@@ -249,6 +259,10 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
             testID={action.primaryTestID ?? 'alert-primary-btn'}
             size="small"
             variant={action.primaryVariant}
+            {...getOnSurfaceButtonStyle(
+              action.primaryVariant,
+              action.isPrimaryDisabled && !action.isPrimaryLoading,
+            )}
             onPress={action.onPrimaryPress}
             loading={action.isPrimaryLoading}
             disabled={action.isPrimaryDisabled}
@@ -260,6 +274,10 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
               testID={action.secondaryTestID ?? 'alert-secondary-btn'}
               size="small"
               variant={action.secondaryVariant ?? 'tertiary'}
+              {...getOnSurfaceButtonStyle(
+                action.secondaryVariant ?? 'tertiary',
+                action.isSecondaryDisabled && !action.isSecondaryLoading,
+              )}
               onPress={action.onSecondaryPress}
               loading={action.isSecondaryLoading}
               disabled={action.isSecondaryDisabled}
@@ -277,6 +295,7 @@ export const Alert: ComponentType<IAlertProps> = AlertFrame.styleable<
           icon="CrossedSmallSolid"
           size="small"
           variant="tertiary"
+          {...getOnSurfaceButtonStyle('tertiary')}
           onPress={onClose}
         />
       ) : null}

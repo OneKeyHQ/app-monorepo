@@ -2,7 +2,6 @@ import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import type { IBadgeType, IPopoverProps } from '@onekeyhq/components';
 import {
@@ -684,8 +683,7 @@ function PortfolioInfo({
             <Alert
               fullBleed
               borderRadius="$3"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderCautionSubdued"
+              borderWidth={0}
               type="critical"
               title={intl.formatMessage(
                 {
