@@ -3299,8 +3299,11 @@ export function useTradingViewNativeKLine({
         followsLive?: boolean;
         startIndex: number;
       },
-      gapOnly = false,
+      // 'gap' only looks for a gap in view. 'paging' skips that look and only
+      // loads the next newer or older page.
+      scope: 'all' | 'gap' | 'paging' = 'all',
     ) {
+      const gapOnly = scope === 'gap';
       const pagination = historyPaginationRef.current;
       const currentChartData = chartDataRef.current;
       if (
@@ -3347,6 +3350,7 @@ export function useTradingViewNativeKLine({
         return;
       }
       const visibleGap =
+        scope !== 'paging' &&
         endIndex !== undefined &&
         coverageState.seriesKey === seriesKey &&
         coverageState.interval === activeInterval
@@ -3382,7 +3386,7 @@ export function useTradingViewNativeKLine({
                     endIndex: range.lastIndex + 1,
                     followedTimeRange,
                   },
-                  true,
+                  'gap',
                 );
               }
             }
@@ -3444,6 +3448,7 @@ export function useTradingViewNativeKLine({
         const loadHistoryGap = async () => {
           let nextTimeFrom = timeFrom;
           let nextTimeTo = timeTo;
+          let gapHasNoNewCandle = false;
           try {
             for (
               let pageIndex = 0;
@@ -3544,12 +3549,14 @@ export function useTradingViewNativeKLine({
 
               if (loadGapFrom === 'left') {
                 if (nextTimeTo >= gapTimeTo) {
+                  gapHasNoNewCandle = true;
                   return;
                 }
                 nextTimeFrom = nextTimeTo + 1;
                 nextTimeTo = Math.min(gapTimeTo, nextTimeTo + requestTimeSpan);
               } else {
                 if (nextTimeFrom <= gapTimeFrom) {
+                  gapHasNoNewCandle = true;
                   return;
                 }
                 nextTimeTo = nextTimeFrom - 1;
@@ -3559,6 +3566,7 @@ export function useTradingViewNativeKLine({
                 );
               }
               if (nextTimeFrom >= nextTimeTo) {
+                gapHasNoNewCandle = true;
                 return;
               }
             }
@@ -3572,6 +3580,29 @@ export function useTradingViewNativeKLine({
             );
           } finally {
             finishHistoryPage(pagination, abortController);
+            const latestVisibleRange = visiblePointRangeRef.current;
+            if (
+              gapHasNoNewCandle &&
+              !abortController.signal.aborted &&
+              historyPaginationRef.current === pagination &&
+              !pagination.isLoading &&
+              isVisibleRef.current &&
+              latestVisibleRange?.seriesKey === seriesKey &&
+              latestVisibleRange.interval === activeInterval
+            ) {
+              // A gap without candles, such as a market closure, adds nothing
+              // to the chart, so the chart reports no new range. Page on from
+              // here, or older candles wait for the next pan.
+              checkVisibleRange(
+                {
+                  endIndex: latestVisibleRange.endIndex,
+                  followedTimeRange,
+                  followsLive: latestVisibleRange.followsLive,
+                  startIndex: latestVisibleRange.startIndex,
+                },
+                'paging',
+              );
+            }
           }
         };
         void loadHistoryGap();
@@ -3980,13 +4011,22 @@ export function useTradingViewNativeKLine({
             }
           }
 
+          const newestOlderTimestamp = olderPoints[olderPoints.length - 1]?.t;
           addHistoryCoverageRange({
             coverageState: historyCoverageRef.current,
             from: olderPoints[0]?.t,
             interval: activeInterval,
             intervalSeconds: interval.seconds,
             seriesKey,
-            to: olderPoints[olderPoints.length - 1]?.t,
+            // A stock page found inside its own time window was asked up to
+            // the end of that window, so the closed market after its last
+            // candle is no gap to request again.
+            to:
+              sourceKind === 'stock' &&
+              newestOlderTimestamp !== undefined &&
+              newestOlderTimestamp >= timeFrom
+                ? timeTo
+                : newestOlderTimestamp,
           });
           pagination.earliestTimestamp =
             paginationCursorTimestamp ?? olderPoints[0].t;

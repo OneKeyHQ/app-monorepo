@@ -5790,6 +5790,95 @@ describe('TradingViewNative K-line data state machine', () => {
     ).toBe(true);
   });
 
+  it('keeps loading earlier stock pages after a market closure between two pages', async () => {
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 1_000_000 },
+          { close: 101, timestamp: 1_003_600 },
+        ]),
+      )
+      // The session before the closure.
+      .mockResolvedValueOnce(buildResponse(99, 900_000))
+      // The closure itself holds no candle.
+      .mockResolvedValueOnce({ points: [], total: 0 })
+      .mockResolvedValueOnce(buildResponse(98, 800_000));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    // The chart reports a range once per new candle count. The empty closure
+    // adds no candle, so nothing reports again after this call.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(result.current.points.map((point) => point.c)).toEqual([
+      98, 99, 100, 101,
+    ]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(4);
+    expect(mockFetchHistory.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ timeFrom: 900_001, timeTo: 999_999 }),
+    );
+    expect(mockFetchHistory.mock.calls[3][0].timeTo).toBe(899_999);
+  });
+
+  it('does not request a market closure again that an earlier stock page already covered', async () => {
+    // One page spans 100 hourly candles, as a stock page does.
+    mockHistoryRequestCandleCount = 100;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 1_000_000 },
+          { close: 101, timestamp: 1_003_600 },
+        ]),
+      )
+      // Inside the page's own window, with the closure after it.
+      .mockResolvedValueOnce(buildResponse(99, 900_000))
+      .mockResolvedValueOnce(buildResponse(98, 600_000));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    expect(mockFetchHistory.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ timeFrom: 639_999, timeTo: 999_999 }),
+    );
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ timeFrom: 539_999, timeTo: 899_999 }),
+    );
+  });
+
   it('loads older history through the Hyperliquid provider path', async () => {
     mockHistoryBatchSize = 2;
     mockHistoryRequestCandleCount = 2;
