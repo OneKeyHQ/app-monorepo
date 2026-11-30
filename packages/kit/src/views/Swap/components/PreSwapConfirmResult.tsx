@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -33,6 +34,7 @@ interface IPreSwapConfirmResultProps {
   pendingTitle?: string;
   showPendingHistoryHint?: boolean;
   allowRetry?: boolean;
+  children?: ReactNode;
 }
 
 export function SwapTransactionResultStatus({
@@ -95,34 +97,48 @@ const PreSwapConfirmResult = ({
   pendingTitle,
   showPendingHistoryHint = true,
   allowRetry = true,
+  children,
 }: IPreSwapConfirmResultProps) => {
-  const [explorerUrl, setExplorerUrl] = useState<string>('');
+  const networkId = fromToken?.networkId;
+  const txHash = lastStep.txHash;
+  const [explorer, setExplorer] = useState<{
+    networkId: string;
+    txHash: string;
+    url: string;
+  }>();
+  const explorerUrl =
+    explorer && explorer.networkId === networkId && explorer.txHash === txHash
+      ? explorer.url
+      : undefined;
   const intl = useIntl();
   const { md } = useMedia();
   const dialogInstance = useDialogInstance();
   const buttonSize = md ? 'large' : 'medium';
   useEffect(() => {
-    const fetchExplorerUrl = async () => {
-      if (!lastStep.txHash || !fromToken?.networkId) {
-        setExplorerUrl('');
-        return;
-      }
-
-      try {
-        const url = await backgroundApiProxy.serviceExplorer.buildExplorerUrl({
-          networkId: fromToken?.networkId,
-          type: 'transaction',
-          param: lastStep.txHash,
-        });
-        setExplorerUrl(url || '');
-      } catch (error) {
-        console.error('Failed to build explorer URL:', error);
-        setExplorerUrl('');
-      }
+    if (!networkId || !txHash) return;
+    let current = true;
+    void backgroundApiProxy.serviceExplorer
+      .buildExplorerUrl({
+        networkId,
+        type: 'transaction',
+        param: txHash,
+      })
+      .then(
+        (url) => {
+          if (current)
+            setExplorer(url ? { networkId, txHash, url } : undefined);
+        },
+        (error: unknown) => {
+          if (current) {
+            console.error('Failed to build explorer URL:', error);
+            setExplorer(undefined);
+          }
+        },
+      );
+    return () => {
+      current = false;
     };
-
-    void fetchExplorerUrl();
-  }, [lastStep.txHash, fromToken?.networkId]);
+  }, [txHash, networkId]);
 
   const handleViewOnExplorer = useCallback(() => {
     if (explorerUrl) {
@@ -192,10 +208,14 @@ const PreSwapConfirmResult = ({
               {lastStep.errorMessage ?? ''}
             </SizableText>
           ) : null}
+          {children}
           {lastStep.txHash ? (
             <XStack
+              testID="transaction-result-explorer"
+              role="link"
+              disabled={!explorerUrl}
               onPress={handleViewOnExplorer}
-              cursor="pointer"
+              cursor={explorerUrl ? 'pointer' : 'default'}
               alignItems="center"
               justifyContent="center"
               opacity={explorerUrl ? 1 : 0.5}
