@@ -66,10 +66,17 @@ function MessageLink({
   // quieter than a file name or link title.
   subdued?: boolean;
 }) {
-  let labelColor: ColorTokens = inverse ? '$textInverse' : '$text';
-  if (subdued) {
-    labelColor = inverse ? '$textInverseSubdued' : '$textSubdued';
+  let labelColor: ColorTokens = '$text';
+  if (inverse) {
+    // Even when subdued: `$textInverseSubdued` is below 4.5:1 contrast on the
+    // hover and press fill, so only the weight is quieter here.
+    labelColor = '$textInverse';
+  } else if (subdued) {
+    labelColor = '$textSubdued';
   }
+  // Native cuts a one-line text at its first line break, even when the rest
+  // would fit.
+  const oneLineLabel = label.replace(/\s+/g, ' ').trim();
   return (
     <Button
       testID={testID}
@@ -99,7 +106,7 @@ function MessageLink({
         numberOfLines={1}
         flexShrink={1}
       >
-        {label}
+        {oneLineLabel}
       </SizableText>
     </Button>
   );

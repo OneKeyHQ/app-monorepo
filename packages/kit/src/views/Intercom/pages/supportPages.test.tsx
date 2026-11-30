@@ -22,6 +22,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { createMessengerApi } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerApi';
+import { parseIntercomPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
 import type {
   IIntercomImage,
   IIntercomMessengerSession,
@@ -219,17 +220,23 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     onPress,
     numberOfLines,
+    color,
   }: PropsWithChildren<{
     testID?: string;
     onPress?: () => void;
     numberOfLines?: number;
+    color?: string;
   }>) =>
     onPress ? (
       <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ) : (
-      <div data-testid={testID} data-number-of-lines={numberOfLines}>
+      <div
+        data-testid={testID}
+        data-number-of-lines={numberOfLines}
+        data-color={color}
+      >
         {children}
       </div>
     );
@@ -526,6 +533,63 @@ it('keeps each link label in a message on one line', () => {
   fireEvent.click(screen.getByTestId('support-inline-link-links'));
   expect(openUrlExternal).toHaveBeenLastCalledWith(url);
 });
+
+it('turns line breaks in a link label into spaces', () => {
+  const url = 'https://help.onekey.so/articles/1';
+  render(
+    <MessagePart
+      part={parseIntercomPart({
+        id: 'breaks',
+        body: [
+          {
+            type: 'paragraph',
+            text: `<a href="${url}">Guide<br>Device recovery</a>`,
+          },
+          { type: 'link', title: 'Guide<br>Device recovery', url },
+        ],
+        attachments: [{ name: 'setup\r\nchecklist.pdf', url }],
+      })}
+    />,
+  );
+  for (const [testID, label] of [
+    ['support-inline-link-breaks', 'Guide Device recovery'],
+    ['support-link-breaks-1', 'Guide Device recovery'],
+    ['support-attachment-breaks', 'setup checklist.pdf'],
+  ]) {
+    // Text queries ignore line breaks; `textContent` keeps them.
+    expect(screen.getByTestId(testID).textContent).toBe(label);
+  }
+});
+
+it.each([
+  [true, '$textSubdued'],
+  // `$textInverseSubdued` is too faint on the hover and press fill.
+  [false, '$textInverse'],
+])(
+  'keeps inline link text readable in a message from support=%s',
+  (isAdmin, color) => {
+    const url = 'https://onekey.so/';
+    render(
+      <MessagePart
+        part={{
+          id: 'inline',
+          createdAt: 0,
+          isAdmin,
+          author: '',
+          blocks: [
+            { type: 'paragraph', text: url, links: [{ text: url, url }] },
+          ],
+          replies: [],
+          hasUnsupportedContent: false,
+        }}
+      />,
+    );
+    expect(
+      within(screen.getByTestId('support-inline-link-inline')).getByText(url)
+        .dataset.color,
+    ).toBe(color);
+  },
+);
 
 it.each([false, true])(
   'retains a saved form after GET failure and respects newer local edits=%s on recovery',
