@@ -224,8 +224,7 @@ struct MarketWidgetView: View {
             change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
             Spacer(minLength: 0)
           }
-          Text(price(row.quote?.price)).font(.system(size: 28, weight: .semibold))
-            .minimumScaleFactor(0.5).lineLimit(1).monospacedDigit()
+          quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
             .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
         } else { emptyState }
       }
@@ -337,8 +336,7 @@ struct MarketWidgetView: View {
           : localized(row.quote?.plotPoints != nil ? "market_widget_chart__desc" : "market_widget_chart_unavailable__msg"))
         Spacer(minLength: 6)
         VStack(alignment: .trailing, spacing: 0) {
-          Text(price(row.quote?.price)).font(.system(size: 14, weight: .medium))
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+          quotePrice(row.quote?.price, size: 14, minimumScaleFactor: 0.65)
           if row.quote != nil {
             change(row.quote?.change24h, size: 12, isStock: asset.kind == .stock)
               .accessibilityHidden(row.cacheDate(at: entry.date) != nil)
@@ -380,6 +378,11 @@ struct MarketWidgetView: View {
 
   private func localized(_ key: String, arguments: [CVarArg] = []) -> String {
     MarketWidgetLocalization.text(key, locale: locale, arguments: arguments)
+  }
+
+  private func quotePrice(_ value: String?, size: CGFloat, minimumScaleFactor: CGFloat) -> some View {
+    Text(price(value)).font(.system(size: size, weight: .medium))
+      .monospacedDigit().lineLimit(1).minimumScaleFactor(minimumScaleFactor)
   }
 
   private func price(_ text: String?, currency: Bool = true) -> String {
