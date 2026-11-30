@@ -5,10 +5,17 @@ import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
-import { MarketDetailNativePageContext } from './MarketDetailNativeContext';
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
+
 import { MarketDetailPager } from './MarketDetailPager.native';
 
 import type { IMarketDetailPagerProps } from './MarketDetailPager';
+
+jest.mock('@onekeyhq/kit/src/components/AppPager', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AppPager/index.native')
+  >('@onekeyhq/kit/src/components/AppPager/index.native'),
+);
 
 const mockLayouts: Record<
   string,
@@ -96,7 +103,7 @@ jest.mock('react-native-pager-view', () => {
 });
 
 function Page({ name }: { name: string }) {
-  const page = useContext(MarketDetailNativePageContext);
+  const page = useContext(AppPagerPageContext);
   const [value, setValue] = useState(0);
   return (
     <button

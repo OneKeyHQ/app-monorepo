@@ -22,7 +22,6 @@ const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
 let mockGtLg = false;
 let mockStockId: string | undefined;
-let mockAccountAddress: string | undefined;
 let mockFinancials: ReturnType<typeof useStockFinancials>;
 
 jest.mock('../../StockFinancials/useStockFinancials', () => ({
@@ -127,9 +126,6 @@ jest.mock('../../../hooks/useTokenDetail', () => ({
     tokenAddress: mockTokenAddress,
     isNative: true,
   }),
-}));
-jest.mock('../hooks/useNetworkAccountAddress', () => ({
-  useNetworkAccountAddress: () => ({ accountAddress: mockAccountAddress }),
 }));
 jest.mock('../hooks/useBottomTabAnalytics', () => ({
   useBottomTabAnalytics: () => ({ handleTabChange: jest.fn() }),
@@ -477,14 +473,12 @@ describe('stock positions', () => {
   beforeEach(() => {
     mockNetworkId = 'sol--101';
     mockStockId = 'NVDA';
-    mockAccountAddress = undefined;
     mockGtLg = false;
     platformEnv.isNative = true;
   });
 
   afterEach(() => {
     mockStockId = undefined;
-    mockAccountAddress = undefined;
     mockGtLg = false;
     platformEnv.isNative = true;
   });

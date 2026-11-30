@@ -31,7 +31,6 @@ import { Portfolio } from '../components/Portfolio';
 import { TransactionsHistory } from '../components/TransactionsHistory';
 import { MAX_BUFFERED_TRANSACTIONS } from '../components/TransactionsHistory/hooks/transactionBufferUtils';
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
-import { useNetworkAccountAddress } from '../hooks/useNetworkAccountAddress';
 
 import { StickyHeader } from './StickyHeader';
 
@@ -153,7 +152,9 @@ function DesktopInformationTabsHeader({
 }
 
 interface IDesktopInformationTabsProps {
+  scrollHost?: HTMLElement | null;
   portfolioData: IMarketAccountPortfolioItem[];
+  accountAddress?: string;
   isRefreshing?: boolean;
   // The first holdings result for this token is not back yet.
   isPortfolioPending?: boolean;
@@ -163,7 +164,9 @@ interface IDesktopInformationTabsProps {
 }
 
 export function DesktopInformationTabs({
+  scrollHost,
   portfolioData,
+  accountAddress,
   isRefreshing,
   isPortfolioPending,
   isPortfolioFailed,
@@ -173,7 +176,6 @@ export function DesktopInformationTabs({
   const intl = useIntl();
   const { tokenAddress, networkId, tokenDetail, isNative, isStockToken } =
     useTokenDetail();
-  const { accountAddress } = useNetworkAccountAddress(networkId);
 
   const holdersTabName = intl.formatMessage({
     id: ETranslations.dexmarket_holders,
@@ -248,7 +250,11 @@ export function DesktopInformationTabs({
       ),
       shouldShowHoldersTab && (
         <Tab key="holders" name={holdersTabName}>
-          <Holders tokenAddress={tokenAddress} networkId={networkId} />
+          <Holders
+            tokenAddress={tokenAddress}
+            networkId={networkId}
+            webScrollHost={scrollHost}
+          />
         </Tab>
       ),
     ].filter(Boolean);
@@ -263,6 +269,7 @@ export function DesktopInformationTabs({
     isPortfolioPending,
     isPortfolioFailed,
     holdersTabName,
+    scrollHost,
     isNative,
     tokenLogoUrl,
     isBTCNetwork,

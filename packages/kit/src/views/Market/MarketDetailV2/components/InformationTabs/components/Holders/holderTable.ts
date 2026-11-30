@@ -1,8 +1,6 @@
+import { toNativeListText } from '@onekeyhq/kit/src/utils/nativeListText';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import {
-  numberFormat,
-  numberFormatAsRenderText,
-} from '@onekeyhq/shared/src/utils/numberUtils';
+import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IMarketTokenHolder } from '@onekeyhq/shared/types/marketV2';
 
 import type {
@@ -41,19 +39,10 @@ function formattedAmount(value: string, currency?: string) {
     formatter: 'marketCap',
     formatterOptions: { currency },
   } as const;
-  const formatted = numberFormatAsRenderText(value, options);
-  if (typeof formatted === 'string') return { text: formatted || '-' };
-  return {
-    text: numberFormat(value, options),
-    textSegments: formatted.map((segment) =>
-      typeof segment === 'string'
-        ? { text: segment }
-        : {
-            text: String(segment.value),
-            ...(segment.type === 'sub' && { style: 'subscript' as const }),
-          },
-    ),
-  };
+  return toNativeListText(
+    numberFormatAsRenderText(value, options) || '-',
+    true,
+  );
 }
 
 function holderPercentage(value?: string) {

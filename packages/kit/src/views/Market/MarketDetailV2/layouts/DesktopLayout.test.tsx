@@ -159,6 +159,18 @@ jest.mock(
   }),
 );
 
+jest.mock('../hooks/useStockPortfolioData', () => ({
+  useStockPortfolioData: ({ enabled }: { enabled: boolean }) => ({
+    portfolioData: [],
+    hasAccount: enabled,
+    isRefreshing: false,
+    isPortfolioPending: false,
+    isPortfolioIncomplete: enabled,
+    resolvedVariantKeys: enabled ? ['evm--1:0xaapl'] : [],
+    fetchPortfolio: jest.fn<Promise<void>, []>().mockResolvedValue(undefined),
+  }),
+}));
+
 jest.mock('../components/InformationTabs/hooks/useNetworkAccount', () => ({
   useNetworkAccount: jest.fn(() => ({ accountAddress: 'test-account' })),
 }));
@@ -441,6 +453,30 @@ describe('DesktopLayout', () => {
     expect(
       mockNativeChartRender.mock.calls.at(-1)?.[0].accountMarksContext,
     ).toBeUndefined();
+  });
+
+  it('shares the resolved stock holdings state with the desktop stock layout', () => {
+    render(
+      <DesktopLayout
+        isChartFullscreen={false}
+        isTradingViewNative={false}
+        onChartSwitch={jest.fn()}
+        onChartFullscreenChange={jest.fn()}
+        isNative={false}
+        networkId="evm--1"
+        tokenAddress="0xaapl"
+      />,
+    );
+
+    expect(
+      mockStockDesktopLayout.mock.calls.at(-1)?.[0].portfolio,
+    ).toMatchObject({
+      accountAddress: 'test-account',
+      hasPortfolioAccount: true,
+      resolvedVariantKeys: ['evm--1:0xaapl'],
+      isPortfolioPending: false,
+      isPortfolioFailed: true,
+    });
   });
 
   it('forwards disableTrade to the stock desktop layout', () => {

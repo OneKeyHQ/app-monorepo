@@ -40,7 +40,6 @@ import {
   TransactionsSkeleton,
 } from '../components/TransactionsHistory';
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
-import { useNetworkAccountAddress } from '../hooks/useNetworkAccountAddress';
 
 import { MarketDetailPager } from './MarketDetailPager';
 import {
@@ -70,11 +69,13 @@ function MobileInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   detailKind,
+  showTrendingOverview,
   ...props
 }: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
   detailKind: IMarketMobileDetailKind;
+  showTrendingOverview: boolean;
 }) {
   const { focusedTab, onTabPress } = props;
 
@@ -113,9 +114,9 @@ function MobileInformationTabsHeader({
       >
         <TabBar
           {...props}
-          scrollable
-          keepFocusedTabVisible
-          textSize="$bodyLgMedium"
+          scrollable={showTrendingOverview}
+          keepFocusedTabVisible={showTrendingOverview}
+          textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
           onTabPress={handleTabPress}
           renderItem={renderTabBarItem}
         />
@@ -153,6 +154,7 @@ export function MobileInformationTabs({
   pendingHeader,
   onScrollEnd,
   portfolioData,
+  accountAddress,
   hasPortfolioAccount,
   isRefreshing,
   isPortfolioPending,
@@ -161,6 +163,7 @@ export function MobileInformationTabs({
   scrollEnabled = true,
   freezeContent = false,
   detailKind = 'trending',
+  showTrendingOverview = true,
   marketAssetDetail,
   isMarketAssetDetailLoading,
 }: {
@@ -171,6 +174,7 @@ export function MobileInformationTabs({
   pendingHeader?: ReactNode;
   onScrollEnd: () => void;
   portfolioData: IMarketAccountPortfolioItem[];
+  accountAddress?: string;
   hasPortfolioAccount?: boolean;
   isRefreshing?: boolean;
   // The first holdings result for this token is not back yet.
@@ -180,6 +184,7 @@ export function MobileInformationTabs({
   scrollEnabled?: boolean;
   freezeContent?: boolean;
   detailKind?: IMarketMobileDetailKind;
+  showTrendingOverview?: boolean;
   marketAssetDetail?: IMarketAssetDetailData;
   isMarketAssetDetailLoading?: boolean;
 }) {
@@ -192,7 +197,6 @@ export function MobileInformationTabs({
   );
   const financialLabels = useStockFinancialLabels();
   const hideFinancials = shouldHideStockFinancials(financials, financialLabels);
-  const { accountAddress } = useNetworkAccountAddress(networkId);
 
   const holdersTabName = intl.formatMessage({
     id: ETranslations.dexmarket_holders,
@@ -292,11 +296,13 @@ export function MobileInformationTabs({
     const shouldShowLiquidityPoolsTab = !isNative && !isStockToken;
 
     return [
-      <Tab key="overview" name={overviewName}>
-        <DelayedFreeze freeze={freezeContent}>
-          <MobileTrendingOverviewPanel scrollEnabled={scrollEnabled} />
-        </DelayedFreeze>
-      </Tab>,
+      showTrendingOverview && (
+        <Tab key="overview" name={overviewName}>
+          <DelayedFreeze freeze={freezeContent}>
+            <MobileTrendingOverviewPanel scrollEnabled={scrollEnabled} />
+          </DelayedFreeze>
+        </Tab>
+      ),
       shouldShowTransactionsTab && (
         <Tab
           key="transactions"
@@ -366,6 +372,7 @@ export function MobileInformationTabs({
     scrollEnabled,
     freezeContent,
     detailKind,
+    showTrendingOverview,
     marketAssetDetail,
     isMarketAssetDetailLoading,
     stockId,
@@ -394,12 +401,13 @@ export function MobileInformationTabs({
         holdersTabName={holdersTabName}
         holdersTabLabel={holdersTabLabel}
         detailKind={detailKind}
+        showTrendingOverview={showTrendingOverview}
       />
     ),
-    [detailKind, holdersTabLabel, holdersTabName],
+    [detailKind, holdersTabLabel, holdersTabName, showTrendingOverview],
   );
 
-  // Reset native header and page offsets when switching tokens. Stock network
+  // Reset pager offsets when switching tokens. Stock network
   // hydration and financial tab availability must not remount the chart.
   const tokenKey =
     detailKind === 'stock'
@@ -407,9 +415,7 @@ export function MobileInformationTabs({
       : `${networkId}:${tokenAddress}:${isNative ? 'native' : 'token'}`;
   const tabsKey = useMemo(
     () =>
-      detailKind === 'stock'
-        ? tokenKey
-        : `${platformEnv.isNative ? `${tokenKey}:` : ''}${tabKeys.join('-')}`,
+      detailKind === 'stock' ? tokenKey : `${tokenKey}:${tabKeys.join('-')}`,
     [detailKind, tabKeys, tokenKey],
   );
 

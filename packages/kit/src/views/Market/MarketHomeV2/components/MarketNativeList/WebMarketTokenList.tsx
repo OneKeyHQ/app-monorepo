@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +24,7 @@ import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import { useScrollContentRegistration } from '@onekeyhq/components/src/composite/ScrollContentRegistration';
 import type { IDragEndParamsWithItem } from '@onekeyhq/components/src/layouts/SortableListView/types';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
+import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -1177,28 +1177,11 @@ export function WebMarketTokenList({
       theme.neutral2Dark.val,
     ],
   );
-  const [baseSnapshot, setBaseSnapshot] = useState(snapshot);
-  const appliedRef = useRef<
-    { base: NativeListSnapshot; latest: NativeListSnapshot } | undefined
-  >(undefined);
-  const previous =
-    appliedRef.current?.base === baseSnapshot
-      ? appliedRef.current.latest
-      : baseSnapshot;
-  const patches = useMemo(
-    () => buildMarketNativeRowPatches(previous, snapshot),
-    [previous, snapshot],
-  );
-  if (patches === undefined && baseSnapshot !== snapshot)
-    setBaseSnapshot(snapshot);
-  useLayoutEffect(() => {
-    if (!listRef.current) {
-      appliedRef.current = undefined;
-      return;
-    }
-    if (patches?.length) listRef.current.applyPatches(patches);
-    appliedRef.current = { base: baseSnapshot, latest: snapshot };
-  }, [patches, snapshot, baseSnapshot]);
+  const baseSnapshot = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    planPatches: buildMarketNativeRowPatches,
+  });
   const handleAction = useCallback(
     (event: RowActionEvent) => {
       const index = data.findIndex(

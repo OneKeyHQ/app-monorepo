@@ -57,6 +57,7 @@ export function useMarketTokenListRequest<T>(
     result: scopedResult?.data,
     isLoading,
     isInitialPending: scopedResult === undefined && failedScope !== scope,
+    isInitialError: scopedResult === undefined && failedScope === scope,
     run,
     setStopPolling,
   };

@@ -60,6 +60,7 @@ export function useMarketHolders({
     result: holdersData,
     isLoading: isRefreshing,
     isInitialPending,
+    isInitialError,
     run: fetchHolders,
   } = useMarketTokenListRequest(
     async () => {
@@ -98,6 +99,7 @@ export function useMarketHolders({
     fetchHolders,
     isRefreshing,
     isInitialPending,
+    isInitialError,
     onRefresh,
   };
 }

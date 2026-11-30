@@ -80,18 +80,16 @@ import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
 import { STOCK_MOBILE_PRICE_HEADER_HEIGHT } from '../components/InformationPanel/StockMobilePriceHeader';
-import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
-import { useNetworkAccount } from '../components/InformationTabs/hooks/useNetworkAccount';
 import { MarketDetailHeaderGesture } from '../components/InformationTabs/layout/MarketDetailScroll';
 import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
+import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketKlineLivePrice } from '../hooks/useMarketKlineLivePrice';
 import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
-import { useStockPortfolioData } from '../hooks/useStockPortfolioData';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
@@ -618,24 +616,26 @@ export function MobileLayout({
     networkId,
     tokenAddress,
   });
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const useStockVariants =
+    platformEnv.isNative && isStockRoute && Boolean(stockId);
+  const {
+    accountAddress,
+    portfolioData,
+    hasPortfolioAccount,
+    isRefreshing,
+    isPortfolioPending,
+    isPortfolioFailed,
+    refreshStockPortfolio,
+  } = useMarketDetailPortfolioData({
+    tokenAddress,
+    networkId,
+    isStock: Boolean(isStockToken || isStockRoute),
+    useStockVariants,
+  });
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
   );
-
-  const isStockPortfolio = platformEnv.isNative && isStockRoute && !!stockId;
-  const tokenPortfolio = usePortfolioData({
-    tokenAddress,
-    networkId,
-    accountAddress: isStockPortfolio ? undefined : accountAddress,
-    xpub,
-    isStock: Boolean(isStockToken || isStockRoute),
-  });
-  const stockPortfolio = useStockPortfolioData({ enabled: isStockPortfolio });
-  const { portfolioData, isRefreshing, isPortfolioPending } = isStockPortfolio
-    ? stockPortfolio
-    : tokenPortfolio;
   const isModalPage = useIsOverlayPage();
   const inPageDialog = useInPageDialog(
     isModalPage ? EInPageDialogType.inModalPage : EInPageDialogType.inTabPages,
@@ -1318,10 +1318,8 @@ export function MobileLayout({
           portfolioData={portfolioData}
           onShowSwapDialog={showSwapDialog}
           isPortfolioPending={isPortfolioPending}
-          isPortfolioIncomplete={
-            isStockPortfolio && stockPortfolio.isPortfolioIncomplete
-          }
-          onRefreshPortfolio={stockPortfolio.fetchPortfolio}
+          isPortfolioIncomplete={useStockVariants && isPortfolioFailed}
+          onRefreshPortfolio={refreshStockPortfolio}
           executionReady={isSwapTokenReady && isSwapExecutionReady}
           footerMode={footerMode}
           mobileLayout
@@ -1396,16 +1394,11 @@ export function MobileLayout({
               pendingHeader={informationHeader}
               scrollEnabled={!isChartFullscreen && !isTradingViewScrollLocked}
               portfolioData={portfolioData}
-              hasPortfolioAccount={
-                isStockPortfolio ? stockPortfolio.hasAccount : undefined
-              }
+              accountAddress={accountAddress}
+              hasPortfolioAccount={hasPortfolioAccount}
               isRefreshing={isRefreshing}
               isPortfolioPending={isPortfolioPending}
-              isPortfolioFailed={
-                isStockPortfolio
-                  ? stockPortfolio.isPortfolioIncomplete
-                  : tokenPortfolio.isPortfolioFailed
-              }
+              isPortfolioFailed={isPortfolioFailed}
               tokenLogoUrl={tokenDetail?.logoUrl}
               detailKind={detailKind}
               marketAssetDetail={marketAssetDetail}

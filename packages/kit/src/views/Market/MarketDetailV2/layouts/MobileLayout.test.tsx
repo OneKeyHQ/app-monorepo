@@ -173,12 +173,6 @@ jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
   }) => <>{renderHeader()}</>,
 }));
 jest.mock(
-  '../components/InformationTabs/layout/legacyMobileInformationTabs',
-  () => ({
-    MobileInformationTabs: () => null,
-  }),
-);
-jest.mock(
   '../components/PerpetualTradingBanner/PerpetualTradingBanner',
   () => ({
     PerpetualTradingBanner: () => null,

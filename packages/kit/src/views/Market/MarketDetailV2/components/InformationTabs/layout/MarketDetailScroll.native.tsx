@@ -1,24 +1,13 @@
-import { useCallback, useContext, useState } from 'react';
+import { useCallback } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
 import { FlatList } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
-import {
-  runOnJS,
-  useAnimatedReaction,
-  useSharedValue,
-} from 'react-native-reanimated';
+import { useSharedValue } from 'react-native-reanimated';
 
 import { Tabs } from '@onekeyhq/components';
-import {
-  CollapsibleTabContext,
-  CollapsibleTabNameContext,
-} from '@onekeyhq/components/src/composite/Tabs/CollapsibleTabContext';
-
-import {
-  MarketDetailNativeContext,
-  MarketDetailNativePageContext,
-} from './MarketDetailNativeContext';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
+import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
 
 import type { FlatListProps, ScrollViewProps } from 'react-native';
 
@@ -38,8 +27,8 @@ export function MarketDetailScrollView(
   > &
     Pick<ScrollViewProps, 'keyboardShouldPersistTaps'>,
 ) {
-  const page = useContext(MarketDetailNativePageContext);
-  if (!page) {
+  const page = useAppPagerPage();
+  if (!page.key) {
     let keyboardShouldPersistTaps = props.keyboardShouldPersistTaps;
     if (typeof keyboardShouldPersistTaps === 'boolean') {
       keyboardShouldPersistTaps = keyboardShouldPersistTaps
@@ -64,22 +53,23 @@ export function MarketDetailScrollView(
 }
 
 export function MarketDetailList<T>(props: FlatListProps<T>) {
-  const page = useContext(MarketDetailNativePageContext);
+  const page = useAppPagerPage();
   const renderScrollComponent = useCallback(
     (scrollProps: ScrollViewProps) => (
       <NativeScroller
         {...scrollProps}
-        pagerScrollKey={page?.key}
+        pagerScrollKey={page.key}
         // FlatList retains virtualization and owns its content/viewport events.
         onScroll={(event) => {
-          if (page) page.scrollY.value = event.nativeEvent.contentOffset.y;
+          if (page.scrollY)
+            page.scrollY.value = event.nativeEvent.contentOffset.y;
           scrollProps.onScroll?.(event);
         }}
       />
     ),
     [page],
   );
-  if (!page) {
+  if (!page.key) {
     return <Tabs.FlatList<T> {...props} />;
   }
   return (
@@ -93,31 +83,15 @@ export function MarketDetailList<T>(props: FlatListProps<T>) {
 }
 
 export function useMarketDetailFocusedTab() {
-  const native = useContext(MarketDetailNativeContext);
-  const legacy = useContext(CollapsibleTabContext);
-  const [legacyName, setLegacyName] = useState(legacy?.focusedTab.value ?? '');
-  useAnimatedReaction(
-    () => legacy?.focusedTab.value,
-    (name, previous) => {
-      if (name !== undefined && name !== previous) {
-        runOnJS(setLegacyName)(name);
-      }
-    },
-    [legacy],
-  );
-  return native?.focusedName ?? legacyName;
+  return useAppPager().focusedName;
 }
 
 export function useMarketDetailIsFocusedTab() {
-  const page = useContext(MarketDetailNativePageContext);
-  const focusedName = useMarketDetailFocusedTab();
-  const legacyName = useContext(CollapsibleTabNameContext);
-  return page?.isFocused ?? focusedName === legacyName;
+  return useAppPagerPage().isFocused;
 }
 
 export function useMarketDetailScrollY() {
-  const page = useContext(MarketDetailNativePageContext);
-  const legacy = useContext(CollapsibleTabContext);
+  const { scrollY } = useAppPagerPage();
   const fallback = useSharedValue(0);
-  return page?.scrollY ?? legacy?.scrollYCurrent ?? fallback;
+  return scrollY ?? fallback;
 }

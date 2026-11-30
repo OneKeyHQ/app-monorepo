@@ -221,12 +221,6 @@ jest.mock('../hooks/useBottomTabAnalytics', () => ({
   }),
 }));
 
-jest.mock('../hooks/useNetworkAccountAddress', () => ({
-  useNetworkAccountAddress: () => ({
-    accountAddress: '0xwallet',
-  }),
-}));
-
 jest.mock('./StickyHeader', () => ({
   StickyHeader: () => <div>sticky-header</div>,
 }));
@@ -255,7 +249,9 @@ describe('DesktopInformationTabs', () => {
   });
 
   it('resumes realtime updates and scrolls to top when the updates pill is clicked', () => {
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     fireEvent.click(screen.getByText('marketdex.new_updates:2'));
 
@@ -264,7 +260,9 @@ describe('DesktopInformationTabs', () => {
   });
 
   it('uses the inverse icon color for the updates arrow', () => {
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(
       screen.getByTestId('icon-ArrowTopSolid').getAttribute('data-color'),
@@ -274,7 +272,9 @@ describe('DesktopInformationTabs', () => {
   it('uses the shared max buffer size in the overflow updates label', () => {
     mockRealtimePauseState.hasBufferOverflow = true;
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(
       screen.getByText(new RegExp(`${MAX_BUFFERED_TRANSACTIONS}\\+$`)),
@@ -284,7 +284,9 @@ describe('DesktopInformationTabs', () => {
   it('does not render liquidity pools for native tokens', () => {
     mockTokenDetailState.isNative = true;
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(screen.queryByText('liquidity-pools')).toBeNull();
   });
@@ -293,7 +295,9 @@ describe('DesktopInformationTabs', () => {
     mockHoldersTabSupported = true;
     Object.assign(mockTokenDetailState, { tokenDetail: { holders: 123 } });
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     const holdersTab = screen.getByTestId('tab-bar-item-dexmarket.holders');
     expect(holdersTab.getAttribute('data-name')).toBe('dexmarket.holders');

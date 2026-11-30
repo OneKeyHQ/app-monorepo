@@ -21,6 +21,8 @@ const mockHoldersState = {
   holders: [] as IMarketTokenHolder[],
   isRefreshing: undefined as boolean | undefined,
   isInitialPending: true,
+  isInitialError: false,
+  onRefresh: jest.fn<Promise<void>, []>().mockResolvedValue(undefined),
 };
 
 jest.mock('@onekeyhq/components', () => {
@@ -35,6 +37,17 @@ jest.mock('@onekeyhq/components', () => {
   };
   return {
     Stack,
+    Button: ({
+      children,
+      onPress,
+    }: {
+      children?: ReactNode;
+      onPress: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     XStack: ({ children, onLayout, width }: IStackProps) => {
       mockLayouts.header = onLayout;
       return (
@@ -67,11 +80,11 @@ jest.mock('./components/HoldersSkeleton', () => ({
 jest.mock('@onekeyhq/kit/src/utils/explorerUtils', () => ({
   openExplorerAddressUrl: (args: unknown) => mockOpen(args),
 }));
-jest.mock('@onekeyhq/kit/src/views/Home/hooks/useHomeNativeListTheme', () => ({
-  useHomeNativeListTheme: () => ({}),
+jest.mock('@onekeyhq/kit/src/hooks/useNativeListTheme', () => ({
+  useNativeListTheme: () => ({}),
 }));
-jest.mock('./useHoldersScrollHost', () => ({
-  useHoldersScrollHost: () => null,
+jest.mock('@onekeyhq/kit/src/components/AppPager/useAppPagerPage', () => ({
+  useAppPagerPage: () => ({ owner: null }),
 }));
 jest.mock('../../layout/MarketDetailScroll', () => ({
   useMarketDetailIsFocusedTab: () => true,
@@ -135,6 +148,22 @@ it('shows a skeleton before dispatch and an empty state only after the request s
   );
   expect(queryByText('holders skeleton')).toBeNull();
   expect(queryByText(ETranslations.dexmarket_details_nodata)).toBeTruthy();
+});
+
+it('offers a retry when the first Holders request fails', () => {
+  mockHoldersState.holders = [];
+  mockHoldersState.isInitialPending = false;
+  mockHoldersState.isRefreshing = false;
+  mockHoldersState.isInitialError = true;
+
+  const { getByRole, queryByText } = render(
+    <Holders tokenAddress="0xb" networkId="evm--1" />,
+  );
+
+  expect(queryByText(ETranslations.dexmarket_details_nodata)).toBeNull();
+  fireEvent.click(getByRole('button', { name: ETranslations.global_retry }));
+  expect(mockHoldersState.onRefresh).toHaveBeenCalledTimes(1);
+  mockHoldersState.isInitialError = false;
 });
 
 it('copies and opens the full account on the selected network', () => {

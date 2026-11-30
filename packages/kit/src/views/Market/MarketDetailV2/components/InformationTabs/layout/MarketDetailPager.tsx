@@ -105,6 +105,7 @@ export function MarketDetailPager({
       renderTabBar={renderTabBar}
       onTabChange={onTabChange}
       disableScroll={scrollEnabled === false}
+      disableVerticalScroll={scrollEnabled === false}
     />
   );
 }

@@ -21,6 +21,7 @@ import { LazyPopover } from '@onekeyhq/components/src/actions/LazyPopover';
 import type { IPortalManager } from '@onekeyhq/components/src/hocs/Portal';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   useMarketWatchListV2Atom,
@@ -97,7 +98,6 @@ import type {
   MarketRow,
   NativeListActionAnchor,
   NativeListRef,
-  NativeListSnapshot,
   RowActionEvent,
 } from '@onekeyfe/react-native-native-list';
 import type { LayoutChangeEvent, ViewInstance } from 'react-native';
@@ -181,42 +181,6 @@ function useSnapshotGeneration(identity: string) {
     generationRef.current += 1;
   }
   return generationRef.current;
-}
-
-function usePatchedMarketSnapshot({
-  snapshot,
-  listRef,
-}: {
-  snapshot: NativeListSnapshot;
-  listRef: RefObject<NativeListRef | null>;
-}) {
-  const [nativeSnapshot, setNativeSnapshot] = useState(snapshot);
-  const appliedSnapshotRef = useRef<
-    { base: NativeListSnapshot; latest: NativeListSnapshot } | undefined
-  >(undefined);
-  const previousSnapshot =
-    appliedSnapshotRef.current?.base === nativeSnapshot
-      ? appliedSnapshotRef.current.latest
-      : nativeSnapshot;
-  const rowPatches = useMemo(
-    () => buildMarketNativeRowPatches(previousSnapshot, snapshot),
-    [previousSnapshot, snapshot],
-  );
-  if (rowPatches === undefined && nativeSnapshot !== snapshot) {
-    setNativeSnapshot(snapshot);
-  }
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) {
-      appliedSnapshotRef.current = undefined;
-      return;
-    }
-    if (rowPatches?.length) {
-      list.applyPatches(rowPatches);
-    }
-    appliedSnapshotRef.current = { base: nativeSnapshot, latest: snapshot };
-  }, [listRef, nativeSnapshot, rowPatches, snapshot]);
-  return nativeSnapshot;
 }
 
 type INativeMarketListProps = {
@@ -338,7 +302,11 @@ function NativeMarketList({
       showEnd,
     ],
   );
-  const nativeSnapshot = usePatchedMarketSnapshot({ snapshot, listRef });
+  const nativeSnapshot = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    planPatches: buildMarketNativeRowPatches,
+  });
   const listHeader =
     columnMode !== 'compact' ? (
       <XStack px={20} py="$2">

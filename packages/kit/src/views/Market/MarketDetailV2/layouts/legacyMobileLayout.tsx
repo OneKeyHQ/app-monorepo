@@ -77,13 +77,12 @@ import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMi
 import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
-import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
-import { useNetworkAccount } from '../components/InformationTabs/hooks/useNetworkAccount';
-import { MobileInformationTabs } from '../components/InformationTabs/layout/legacyMobileInformationTabs';
+import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { PerpetualTradingBanner } from '../components/PerpetualTradingBanner/PerpetualTradingBanner';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
+import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
@@ -542,20 +541,20 @@ export function MobileLayout({
       tokenSymbol,
     ],
   );
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const {
+    accountAddress,
+    portfolioData,
+    isPortfolioPending,
+    isPortfolioFailed,
+  } = useMarketDetailPortfolioData({
+    tokenAddress,
+    networkId,
+    isStock: Boolean(isStockToken || isStockRoute),
+  });
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
   );
-
-  const { portfolioData, isPortfolioPending, isPortfolioFailed } =
-    usePortfolioData({
-      tokenAddress,
-      networkId,
-      accountAddress,
-      xpub,
-      isStock: Boolean(isStockToken || isStockRoute),
-    });
   const tabNames = useMemo(
     () => [
       intl.formatMessage({ id: ETranslations.market_chart }),
@@ -1072,6 +1071,7 @@ export function MobileLayout({
         return (
           <YStack flex={1} height={layoutHeight}>
             <MobileInformationTabs
+              showTrendingOverview={false}
               containerWidth={layoutPageWidth}
               freezeContent={isChartFullscreen}
               onScrollEnd={noop}
@@ -1079,6 +1079,7 @@ export function MobileLayout({
               pendingHeader={informationHeader}
               scrollEnabled={!isChartFullscreen && !isTradingViewScrollLocked}
               portfolioData={portfolioData}
+              accountAddress={accountAddress}
               isPortfolioPending={isPortfolioPending}
               isPortfolioFailed={isPortfolioFailed}
               tokenLogoUrl={tokenDetail?.logoUrl}
@@ -1115,6 +1116,7 @@ export function MobileLayout({
       informationHeader,
       isTradingViewScrollLocked,
       portfolioData,
+      accountAddress,
       isPortfolioPending,
       isPortfolioFailed,
       tokenDetail?.logoUrl,
