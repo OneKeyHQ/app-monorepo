@@ -7,6 +7,170 @@ export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const STORE = 'control';
 const KEY = 'pending';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const SUMMARY_KEY = 'last-reset-summary';
+const SUMMARY_MAX_ENTRIES = 64;
+const SUMMARY_IO_DEADLINE_MS = 100;
+const SUMMARY_STAGES = new Set([
+  'resetMarker',
+  'recoveryDrain',
+  'identityStorage',
+  'keylessStorage',
+  'walletEncryptionKeys',
+  'biometricStorage',
+  'privacyChain',
+  'appStorage',
+  'legacyAppStorage',
+  'syncStorage',
+  'snapshotCaches',
+  'browserStorage',
+  'browserSessionStorage',
+  'extensionPageStorage',
+  'extensionStorage',
+  'extensionSessionStorage',
+  'logPersistence',
+  'walletDatabase',
+  'legacyWalletDatabase',
+  'listIndexedDBs',
+  'listStorageBuckets',
+]);
+const SUMMARY_STAGE_PREFIXES = [
+  'walletDatabase:',
+  'legacyV5WalletDatabase:',
+  'optionalIndexedDB:',
+  'storageBucket:',
+  'optionalBucket:',
+  'deleteIndexedDB:',
+];
+const SUMMARY_EVENTS = new Set([
+  'start',
+  'cleared',
+  'completed',
+  'failed',
+  'timeout',
+  'blocked',
+]);
+
+type IResetSummaryEntry = {
+  stage: string;
+  result: string;
+  elapsedMs?: number;
+};
+
+let resetSummary:
+  | { entries: Map<string, IResetSummaryEntry>; truncated: boolean }
+  | undefined;
+
+function shouldStoreResetSummary() {
+  return (
+    (!platformEnv.isDesktop && platformEnv.isWeb) ||
+    platformEnv.isExtensionBackground
+  );
+}
+
+export function beginAppResetSummary() {
+  resetSummary = shouldStoreResetSummary()
+    ? { entries: new Map<string, IResetSummaryEntry>(), truncated: false }
+    : undefined;
+  return getAppResetSummaryRecorder();
+}
+
+export function getAppResetSummaryRecorder() {
+  const summary = resetSummary;
+  return (stage: string, event: string, elapsedMs?: number) => {
+    if (
+      !summary ||
+      !SUMMARY_EVENTS.has(event) ||
+      !(
+        SUMMARY_STAGES.has(stage) ||
+        SUMMARY_STAGE_PREFIXES.some((prefix) => stage.startsWith(prefix))
+      ) ||
+      !/^[a-zA-Z0-9:_-]{1,104}$/.test(stage) ||
+      /[0-9a-f]{24,}/i.test(stage)
+    ) {
+      return;
+    }
+    const { entries } = summary;
+    if (!entries.has(stage) && entries.size >= SUMMARY_MAX_ENTRIES) {
+      summary.truncated = true;
+      if (event !== 'failed' && event !== 'timeout') return;
+      const replaceable = [...entries.values()].find(
+        (entry) => entry.result !== 'failed' && entry.result !== 'timeout',
+      );
+      if (!replaceable) return;
+      entries.delete(replaceable.stage);
+    }
+    const previous = entries.get(stage);
+    // A timeout is followed by "failed" in the regular stage logger.
+    if (previous?.result === 'timeout' && event === 'failed') return;
+    const entry: IResetSummaryEntry = {
+      stage,
+      result: event === 'start' ? 'started-result-unknown' : event,
+    };
+    if (typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)) {
+      entry.elapsedMs = Math.min(1_000_000, Math.max(0, Math.round(elapsedMs)));
+    }
+    entries.set(stage, entry);
+  };
+}
+
+async function withSummaryDeadline<T>(
+  task: (isActive: () => boolean) => Promise<T>,
+): Promise<T | undefined> {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task(() => active),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, SUMMARY_IO_DEADLINE_MS);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    active = false;
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function saveAppResetSummary(
+  outcome: 'cleanup-completed' | 'reset-failed' = 'cleanup-completed',
+): Promise<void> {
+  const summary = resetSummary;
+  resetSummary = undefined;
+  if (!summary?.entries.size || !globalThis.indexedDB) return;
+  const receipt = {
+    timestamp: Date.now(),
+    outcome,
+    truncated: summary.truncated,
+    entries: [...summary.entries.values()],
+  };
+  await withSummaryDeadline(async (isActive) => {
+    const db = await openResetControl();
+    try {
+      if (isActive()) {
+        await db.put(STORE, receipt, SUMMARY_KEY);
+      }
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function getAppResetSummaryLog(): Promise<string> {
+  if (!shouldStoreResetSummary() || !globalThis.indexedDB) return '';
+  const summary = await withSummaryDeadline(async (isActive) => {
+    const db = await openResetControl();
+    try {
+      return isActive() ? await db.get(STORE, SUMMARY_KEY) : undefined;
+    } finally {
+      db.close();
+    }
+  });
+  return summary
+    ? `\n[Last Reset App summary] ${JSON.stringify(summary)}\n`
+    : '';
+}
 
 export type IAppResetMarker = {
   operationId: string;
