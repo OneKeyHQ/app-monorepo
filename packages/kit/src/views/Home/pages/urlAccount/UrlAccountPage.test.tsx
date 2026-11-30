@@ -12,10 +12,6 @@ const mockRunAccountSelectorAction = jest.fn<
   Promise<unknown>,
   [string, unknown]
 >();
-const mockGetVaultSettings = jest.fn<
-  Promise<{ watchingAccountEnabled: boolean }>,
-  [unknown]
->();
 const mockGetNetworkSafe = jest.fn<
   Promise<{ id: string; code: string } | undefined>,
   [unknown]
@@ -168,7 +164,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceNetwork: {
       getNetworkSafe: (arg: unknown) => mockGetNetworkSafe(arg),
-      getVaultSettings: (arg: unknown) => mockGetVaultSettings(arg),
     },
     serviceAccount: {
       getUrlDBAccountSafe: () => mockGetUrlDBAccountSafe(),
@@ -189,13 +184,18 @@ describe('UrlAccountPage invalid state recovery', () => {
     jest.useRealTimers();
   });
 
-  it('skips addWatchingAccount when watchingAccountEnabled is false and renders a working Back header', async () => {
+  it('allows Dynex address book portfolio preview without blocking on watchingAccountEnabled', async () => {
+    const dynexAddress =
+      'Xwms91314415161718192021222324252627282930313233343536373839404142';
     mockRouteParams = {
-      address: 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1',
-      networkId: 'neon3',
+      address: dynexAddress,
+      networkId: 'dnx',
     };
-    mockGetNetworkSafe.mockResolvedValue({ id: 'neo--3', code: 'neon3' });
-    mockGetVaultSettings.mockResolvedValue({ watchingAccountEnabled: false });
+    mockGetNetworkSafe.mockResolvedValue({ id: 'dynex--0', code: 'dnx' });
+    mockAddWatchingAccount.mockResolvedValue({
+      accounts: [{ id: 'watching--dnx-url-account' }],
+    });
+    mockRunAccountSelectorAction.mockResolvedValue(undefined);
 
     render(<UrlAccountPageContainer />);
 
@@ -204,25 +204,22 @@ describe('UrlAccountPage invalid state recovery', () => {
       await Promise.resolve();
     });
 
-    expect(mockAddWatchingAccount).not.toHaveBeenCalled();
-    expect(mockHeaderProps?.headerShown).toBe(true);
-
-    const backBtn = screen.getByTestId('nav-back-btn');
-    fireEvent.click(backBtn);
-    expect(mockGoBack).toHaveBeenCalledTimes(1);
+    expect(mockAddWatchingAccount).toHaveBeenCalledWith({
+      input: dynexAddress,
+      networkId: 'dynex--0',
+      deriveType: undefined,
+      isUrlAccount: true,
+    });
+    expect(screen.getByTestId('home-page-view')).toBeTruthy();
   });
 
-  it('renders a working Back header when addWatchingAccount throws', async () => {
+  it('renders a working Back header when addWatchingAccount throws for unsupported networks like Neo N3', async () => {
     mockRouteParams = {
-      address: 'invalid-addr',
-      networkId: 'trx',
+      address: 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1',
+      networkId: 'neon3',
     };
-    mockGetNetworkSafe.mockResolvedValue({
-      id: 'tron--0x2b6653dc',
-      code: 'trx',
-    });
-    mockGetVaultSettings.mockResolvedValue({ watchingAccountEnabled: true });
-    mockAddWatchingAccount.mockRejectedValue(new Error('Invalid address'));
+    mockGetNetworkSafe.mockResolvedValue({ id: 'neo--3', code: 'neon3' });
+    mockAddWatchingAccount.mockRejectedValue(new Error('NotImplemented'));
 
     render(<UrlAccountPageContainer />);
 
@@ -251,7 +248,6 @@ describe('UrlAccountPage invalid state recovery', () => {
       }
       return undefined;
     });
-    mockGetVaultSettings.mockResolvedValue({ watchingAccountEnabled: true });
     mockAddWatchingAccount.mockResolvedValue({
       accounts: [{ id: 'watching--evm-url-account' }],
     });
@@ -264,9 +260,6 @@ describe('UrlAccountPage invalid state recovery', () => {
       await Promise.resolve();
     });
 
-    expect(mockGetVaultSettings).toHaveBeenCalledWith({
-      networkId: 'evm--1',
-    });
     expect(mockAddWatchingAccount).toHaveBeenCalledWith({
       input: evmAddress,
       networkId: 'evm',

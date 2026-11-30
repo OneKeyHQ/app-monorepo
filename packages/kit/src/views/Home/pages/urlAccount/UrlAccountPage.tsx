@@ -182,23 +182,8 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
           fixNetworkParams(network);
         }
       }
-      const vaultSettingsNetworkId = isEvmAlias
-        ? evmLookupNetworkId
-        : networkId;
-      if (!network || !vaultSettingsNetworkId || !routeAddress) {
+      if (!network || !routeAddress) {
         hasError = true;
-      } else {
-        try {
-          const vaultSettings =
-            await backgroundApiProxy.serviceNetwork.getVaultSettings({
-              networkId: vaultSettingsNetworkId,
-            });
-          if (!vaultSettings?.watchingAccountEnabled) {
-            hasError = true;
-          }
-        } catch {
-          hasError = true;
-        }
       }
       const prevAccount = getPrevUrlAccount();
       const urlAccountInDb =
