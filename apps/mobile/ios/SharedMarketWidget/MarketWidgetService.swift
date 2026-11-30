@@ -13,6 +13,7 @@ actor MarketWidgetService {
   private let session: URLSession
   private var trendingRequest: Task<MarketWidgetCatalog, Error>?
   private var requests: [String: Task<MarketWidgetQuote, Error>] = [:]
+  private var iconRequests: [String: (id: UUID, timeout: TimeInterval, task: Task<Bool, Never>)] = [:]
   private var chartRequests: [String: Task<MarketWidgetQuote, Error>] = [:]
   private var searchRequests: [String: (id: UUID, task: Task<MarketWidgetSearchResult, Error>)] = [:]
   private var searchCache: [String: (assets: [MarketWidgetAsset], fetchedAt: Date)] = [:]
@@ -25,9 +26,10 @@ actor MarketWidgetService {
   }
 
   func quote(for asset: MarketWidgetAsset, locale: String, includingChart: Bool = false,
-             force: Bool = false) async throws -> MarketWidgetQuote {
+             maximumCacheAge: TimeInterval? = 300) async throws -> MarketWidgetQuote {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
-    var quote = try await price(for: asset, locale: locale, force: force)
+    var quote = try await price(for: asset, locale: locale, maximumCacheAge: maximumCacheAge)
+    await cacheIcon(for: asset, quoteAsset: quote.asset)
     if asset.kind != .stock && (includingChart || store.chartMode() == .simple) {
       quote = await withChart(quote, asset: asset, locale: locale)
     }
@@ -35,9 +37,10 @@ actor MarketWidgetService {
     return quote.merging(store.quote(for: asset))
   }
 
-  private func price(for asset: MarketWidgetAsset, locale: String, force: Bool) async throws -> MarketWidgetQuote {
-    if let cached = store.quote(for: asset),
-       Date().timeIntervalSince(cached.fetchedAt) < (force ? 15 : 300) {
+  func price(for asset: MarketWidgetAsset, locale: String, maximumCacheAge: TimeInterval? = 300) async throws -> MarketWidgetQuote {
+    guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
+    if let maximumCacheAge, let cached = store.quote(for: asset),
+       Date().timeIntervalSince(cached.fetchedAt) < maximumCacheAge {
       MarketWidgetDiagnostics.event("quote.cache_hit", ["ageSeconds": Int(Date().timeIntervalSince(cached.fetchedAt))])
       return cached
     }
@@ -54,6 +57,67 @@ actor MarketWidgetService {
     requests[asset.id] = request
     defer { requests[asset.id] = nil }
     return try await request.value
+  }
+
+  func refreshPrices(assets: [MarketWidgetAsset], locale: String) async {
+    var seen = Set<String>()
+    let unique = assets.filter { seen.insert($0.id).inserted }
+    await withTaskGroup(of: Void.self) { group in
+      for asset in unique {
+        group.addTask {
+          do { _ = try await self.price(for: asset, locale: locale, maximumCacheAge: 15) }
+          catch { MarketWidgetDiagnostics.event("quote.foreground_failed", error: error) }
+        }
+      }
+    }
+    MarketWidgetDiagnostics.event("quote.foreground_completed", ["assetCount": unique.count])
+  }
+
+  @discardableResult
+  func cacheIcon(for asset: MarketWidgetAsset, quoteAsset: MarketWidgetAsset? = nil,
+                 detailLocale: String? = nil, timeout: TimeInterval = 6) async -> Bool {
+    if let request = iconRequests[asset.id] {
+      if request.timeout > timeout { return false }
+      if await request.task.value { return true }
+      guard request.timeout < timeout || quoteAsset != nil || detailLocale != nil else { return false }
+      if iconRequests[asset.id]?.id == request.id { iconRequests[asset.id] = nil }
+      if let active = iconRequests[asset.id] {
+        return active.timeout <= timeout ? await active.task.value : false
+      }
+    }
+    guard store.permitsRequests(for: asset), store.icon(for: asset) == nil else { return false }
+    let requestID = UUID()
+    let request = Task {
+      let deadline = ProcessInfo.processInfo.systemUptime + timeout
+      func remainingTime() -> TimeInterval {
+        deadline - ProcessInfo.processInfo.systemUptime
+      }
+      let observedLogo = quoteAsset?.id == asset.id ? quoteAsset?.logoURL : nil
+      let logos = [observedLogo, store.assetWithMetadata(asset).logoURL,
+        asset.logoURL, store.metadata(for: asset)?.logoURL]
+      var attempted = Set<URL>()
+      for url in logos.compactMap(Self.validIconURL) where attempted.insert(url).inserted {
+        let remaining = remainingTime()
+        guard remaining > 0 else { return false }
+        if await Self.fetchIcon(from: url, for: asset, store: store, session: session, timeout: remaining) {
+          return true
+        }
+      }
+      let detailTimeout = remainingTime()
+      guard let detailLocale, detailTimeout > 0,
+            !store.hasRecentMetadata(for: asset),
+            let quote = try? await Self.fetch(asset: asset, locale: detailLocale, store: store,
+              session: session, timeout: detailTimeout) else { return false }
+      // Record the detail lookup so logo-less assets do not re-hit detail on every snapshot.
+      try? store.saveMetadata(quote.asset)
+      guard let url = Self.validIconURL(quote.asset.logoURL), attempted.insert(url).inserted else { return false }
+      let remaining = remainingTime()
+      guard remaining > 0 else { return false }
+      return await Self.fetchIcon(from: url, for: asset, store: store, session: session, timeout: remaining)
+    }
+    iconRequests[asset.id] = (id: requestID, timeout: timeout, task: request)
+    defer { if iconRequests[asset.id]?.id == requestID { iconRequests[asset.id] = nil } }
+    return await request.value
   }
 
   private func withChart(_ quote: MarketWidgetQuote, asset: MarketWidgetAsset, locale: String) async -> MarketWidgetQuote {
@@ -267,12 +331,16 @@ actor MarketWidgetService {
                                     session: URLSession = .shared) async {
     guard let configuration = store.configuration().configuration, configuration.privacyMasked != true else { return }
     var seen = Set<String>()
-    let assets = (store.assets(for: .watchlist) + store.assets(for: .hot)
-      + store.profiles().compactMap(\.asset) + [store.desktopSettings(kind: .single)?.asset].compactMap { $0 })
+    let settings = store.profiles() + [MarketWidgetKind.single, .list].compactMap { store.desktopSettings(kind: $0) }
+      + ((try? store.storedInstanceSettings()) ?? [])
+    let selected = settings.flatMap { $0.assets ?? $0.asset.map { [$0] } ?? [] }
+    let assets = (store.assets(for: .watchlist) + (store.trending()?.assets ?? MarketWidgetAsset.defaults) + selected)
       .filter { seen.insert($0.id).inserted }
       .filter { asset in
         let known = store.assetWithMetadata(asset)
-        return known.symbol.isEmpty || known.name.isEmpty
+        let incomplete = known.symbol.isEmpty || known.name.isEmpty
+          || (known.logoURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return incomplete && !store.hasRecentMetadata(for: asset)
       }
     // Only display metadata is needed here; charts and icon downloads remain widget work.
     for start in stride(from: 0, to: assets.count, by: 4) {
@@ -351,13 +419,14 @@ actor MarketWidgetService {
   }
 
   static func fetch(asset: MarketWidgetAsset, locale: String, store: MarketWidgetStore = MarketWidgetStore(),
-                    session: URLSession = .shared) async throws -> MarketWidgetQuote {
+                    session: URLSession = .shared, timeout: TimeInterval? = nil) async throws -> MarketWidgetQuote {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
     let startedAt = Date()
-    let quote = try decode(try await response(for: request(for: asset, locale: locale), session: session), asset: asset, fetchedAt: startedAt)
+    var request = try request(for: asset, locale: locale)
+    if let timeout { request.timeoutInterval = timeout }
+    let quote = try decode(try await response(for: request, session: session), asset: asset, fetchedAt: startedAt)
     // A detail request can finish after the host masks widgets or removes this asset.
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
-    await fetchIcon(asset: quote.asset, store: store, session: session)
     return quote.merging(store.quote(for: asset))
   }
 
@@ -449,11 +518,11 @@ actor MarketWidgetService {
     return url
   }
 
-  private static func fetchIcon(asset: MarketWidgetAsset, store: MarketWidgetStore, session: URLSession) async {
-    guard store.permitsRequests(for: asset), store.icon(for: asset) == nil,
-          let url = validIconURL(asset.logoURL) else { return }
+  private static func fetchIcon(from url: URL, for asset: MarketWidgetAsset, store: MarketWidgetStore,
+                                session: URLSession, timeout: TimeInterval) async -> Bool {
+    guard store.permitsRequests(for: asset), store.icon(for: asset) == nil else { return false }
     do {
-      let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 6))
+      let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: timeout))
       guard let response = response as? HTTPURLResponse, response.statusCode == 200,
             validIconURL(response.url?.absoluteString) != nil, data.count <= 262_144,
             let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -461,13 +530,14 @@ actor MarketWidgetService {
               kCGImageSourceCreateThumbnailFromImageAlways: true,
               kCGImageSourceThumbnailMaxPixelSize: 96,
               kCGImageSourceCreateThumbnailWithTransform: true,
-            ] as CFDictionary) else { return }
+            ] as CFDictionary) else { return false }
       let png = NSMutableData()
-      guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return }
+      guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return false }
       CGImageDestinationAddImage(destination, image, nil)
-      guard CGImageDestinationFinalize(destination) else { return }
+      guard CGImageDestinationFinalize(destination) else { return false }
       try store.saveIcon(png as Data, for: asset)
-    } catch { return }
+      return store.icon(for: asset) != nil
+    } catch { return false }
   }
 
   static func decode(_ data: Data, asset: MarketWidgetAsset, fetchedAt: Date) throws -> MarketWidgetQuote {
