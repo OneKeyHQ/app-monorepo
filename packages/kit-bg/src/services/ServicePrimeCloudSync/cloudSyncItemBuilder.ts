@@ -40,6 +40,62 @@ class CloudSyncItemBuilder {
     return cloudSyncUtils.normalizeDataTime(dataTime);
   }
 
+  // Local-only state on an encrypted Wallet row. The old raw payload stays
+  // intact, and the marker is never included in a new encrypted payload.
+  readPendingWalletMetadata(rawData?: string) {
+    try {
+      const value = JSON.parse(rawData || '{}') as {
+        pendingWalletMetadata?: {
+          walletId?: string;
+          dataTime?: number;
+          rawData?: string;
+        };
+      };
+      const pending = value?.pendingWalletMetadata;
+      if (
+        typeof pending?.walletId === 'string' &&
+        pending.walletId &&
+        typeof pending.dataTime === 'number' &&
+        this.normalizeDataTime(pending.dataTime) === pending.dataTime &&
+        typeof pending.rawData === 'string' &&
+        pending.rawData
+      ) {
+        return {
+          walletId: pending.walletId,
+          dataTime: pending.dataTime,
+          rawData: pending.rawData,
+        };
+      }
+    } catch {
+      // Unrelated or legacy data is not a pending wallet edit.
+    }
+    return undefined;
+  }
+
+  buildPendingWalletMetadataRawData({
+    baseRawData,
+    walletId,
+    dataTime,
+    rawData,
+  }: {
+    baseRawData?: string;
+    walletId: string;
+    dataTime: number;
+    rawData: string;
+  }) {
+    try {
+      const base = JSON.parse(baseRawData || '{}') as Record<string, unknown>;
+      if (!base || typeof base !== 'object' || Array.isArray(base))
+        return undefined;
+      return JSON.stringify({
+        ...base,
+        pendingWalletMetadata: { walletId, dataTime, rawData },
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Get pwdHash from sync credential
    * For keyless mode, returns precomputed pwdHash from keylessCredential

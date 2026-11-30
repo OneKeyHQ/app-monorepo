@@ -5796,6 +5796,22 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       return;
     }
 
+    const pendingWalletMetadata =
+      item.dataType === EPrimeCloudSyncDataType.Wallet
+        ? cloudSyncItemBuilder.readPendingWalletMetadata(item.rawData)
+        : undefined;
+    const preservedWalletMetadata =
+      pendingWalletMetadata &&
+      item.pwdHash === updateItem.pwdHash &&
+      updateItem.data &&
+      !updateItem.isDeleted &&
+      (updateItem.dataTime ?? 0) < pendingWalletMetadata.dataTime
+        ? cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
+            baseRawData: updateItem.rawData,
+            ...pendingWalletMetadata,
+          })
+        : undefined;
+
     const tempUpdateItem: IDBCloudSyncItem = {
       // base fields
       id: item.id, // key
@@ -5804,7 +5820,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         : item.rawKey,
       dataType: item.dataType,
       // update fields
-      rawData: updateItem.rawData,
+      rawData: preservedWalletMetadata ?? updateItem.rawData,
 
       data: updateItem.data,
       dataTime:
@@ -9702,8 +9718,43 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 candidate: syncItem,
                 previous: { ...current },
               };
-            // Do not send an unaccepted candidate or replace an opaque row
-            // from within the business transaction.
+            // Keep the old ciphertext and its time. The unsigned edit follows
+            // the same sync row and is recoverable with its original key.
+            const { dataTime, rawData: candidateRawData, data } = syncItem;
+            if (
+              params.isExplicitWalletMetadataEdit &&
+              !params.cloudSyncSource &&
+              !data &&
+              candidateRawData &&
+              dataTime &&
+              !current.isDeleted
+            ) {
+              await this.txUpdateRecords({
+                tx,
+                name: ELocalDBStoreNames.CloudSyncItem,
+                ids: [current.id],
+                updater: (record) => {
+                  const pending =
+                    cloudSyncItemBuilder.readPendingWalletMetadata(
+                      record.rawData,
+                    );
+                  if (
+                    dataTime >
+                    Math.max(record.dataTime ?? 0, pending?.dataTime ?? 0)
+                  ) {
+                    const rawData =
+                      cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
+                        baseRawData: record.rawData,
+                        walletId,
+                        dataTime,
+                        rawData: candidateRawData,
+                      });
+                    if (rawData) record.rawData = rawData;
+                  }
+                  return record;
+                },
+              });
+            }
             syncItem = undefined;
           }
         }

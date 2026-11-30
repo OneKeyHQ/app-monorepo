@@ -369,17 +369,17 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         return undefined;
       });
     if (!decrypted) return buildLocalCreation('decrypt_failed');
-    const raw = decrypted.rawDataJson;
+    const decryptedRecord = decrypted.rawDataJson;
     if (
-      typeof raw?.rawKey === 'string' &&
-      this.rawKeyToHashKey(raw.rawKey) !== key
+      typeof decryptedRecord?.rawKey === 'string' &&
+      this.rawKeyToHashKey(decryptedRecord.rawKey) !== key
     ) {
       reportDeferred('snapshot_identity_mismatch');
       return undefined;
     }
     let parsed: ReturnType<typeof normalizePublicAccountSnapshotRecord>;
     try {
-      parsed = normalizePublicAccountSnapshotRecord(raw);
+      parsed = normalizePublicAccountSnapshotRecord(decryptedRecord);
     } catch (error) {
       // Unknown formats can use this SyncID's fresh local snapshot. A known
       // but invalid record is not a trustworthy deletion base.
