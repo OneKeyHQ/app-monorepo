@@ -71,10 +71,19 @@ enum EDeviceSetupState {
   Success = 'success',
 }
 
-// Find My test build: dev-firmware Pro 2 / Neo lab devices may never report
-// ONBOARDING_STEP_DONE. After this many "checking" answers the page falls back
-// to the features-based initialized check used by legacy devices.
-const DEV_DEVICE_MAX_CHECKING_POLLS = 3;
+// Find My test build: dev-firmware Pro 2 / Neo lab devices report onboarding
+// and lock states that never settle (step UNKNOWN, pin_set false), so this
+// page treats them as already set up and goes straight to wallet setup.
+function isFindMyDevDevice(
+  device: SearchDevice | undefined,
+  skipDeviceVerify: boolean,
+) {
+  return (
+    skipDeviceVerify &&
+    (device?.deviceType === EDeviceType.Pro2 ||
+      device?.deviceType === EDeviceType.Neo)
+  );
+}
 
 // Macro-phase swap (checking → stepper → ready): a sequenced ("mode=wait")
 // opacity fade — see makeSequencedFade. Cross-fading these dissimilar blocks (a
@@ -135,10 +144,6 @@ function DeviceSetupPage({
 
   const { getActiveDevice } = useDeviceConnect({ setCurrentDevice });
   const [pro2FindMyTest] = usePro2FindMyTestPersistAtom();
-  const devDeviceCheckingPollCountRef = useRef(0);
-  // pollPro2OnboardingStatus is declared before checkDeviceInitialized, so the
-  // dev-device fallback reaches it through a ref.
-  const checkDeviceInitializedRef = useRef<() => Promise<void>>(undefined);
 
   const ensureTransportType = useCallback(async () => {
     if (!tabValue) {
@@ -182,7 +187,6 @@ function DeviceSetupPage({
       return;
     }
     onboardingRequestInFlightRef.current = true;
-    let isDevDevice = false;
     try {
       await ensureTransportType();
       const device =
@@ -195,10 +199,12 @@ function DeviceSetupPage({
         );
       }
       setCurrentDevice(device);
-      isDevDevice =
-        pro2FindMyTest.skipDeviceVerify &&
-        (device.deviceType === EDeviceType.Pro2 ||
-          device.deviceType === EDeviceType.Neo);
+      if (isFindMyDevDevice(device, pro2FindMyTest.skipDeviceVerify)) {
+        setErrorMessage(undefined);
+        setSetupState(EDeviceSetupState.Success);
+        navigateToFinalize(device);
+        return;
+      }
       const status =
         await backgroundApiProxy.serviceHardware.getPro2OnboardingStatus({
           connectId: device.connectId,
@@ -209,34 +215,15 @@ function DeviceSetupPage({
       setErrorMessage(undefined);
       setSetupState(EDeviceSetupState.Checking);
       setOnboardingStatus(status);
-      const phase = onboardingStatusToPhase(status);
-      // Dev-firmware lab devices can hold an initialized wallet while the
-      // onboarding step stays UNKNOWN and pin_set false; continue anyway.
-      if (
-        phase === 'ready' ||
-        (isDevDevice && status.wallet_initialized === true)
-      ) {
+      if (onboardingStatusToPhase(status) === 'ready') {
         navigateToFinalize(device);
         return;
-      }
-      if (isDevDevice && phase === 'checking') {
-        devDeviceCheckingPollCountRef.current += 1;
-        if (
-          devDeviceCheckingPollCountRef.current >= DEV_DEVICE_MAX_CHECKING_POLLS
-        ) {
-          void checkDeviceInitializedRef.current?.();
-          return;
-        }
       }
       onboardingPollTimeoutRef.current = setTimeout(() => {
         void pollPro2OnboardingStatus();
       }, 1200);
     } catch {
       if (!isPageActiveRef.current) {
-        return;
-      }
-      if (isDevDevice) {
-        void checkDeviceInitializedRef.current?.();
         return;
       }
       setErrorMessage(
@@ -364,6 +351,11 @@ function DeviceSetupPage({
       }
       const latestDevice = getActiveDevice() ?? baseDevice;
       setCurrentDevice(latestDevice);
+      if (isFindMyDevDevice(latestDevice, pro2FindMyTest.skipDeviceVerify)) {
+        setSetupState(EDeviceSetupState.Success);
+        navigateToFinalize(latestDevice);
+        return;
+      }
       if (latestDevice.connectId) {
         const [features] = await Promise.all([
           backgroundApiProxy.serviceHardware.getFeaturesWithoutCache({
@@ -420,9 +412,8 @@ function DeviceSetupPage({
     currentDevice,
     deviceData,
     navigateToFinalize,
+    pro2FindMyTest.skipDeviceVerify,
   ]);
-
-  checkDeviceInitializedRef.current = checkDeviceInitialized;
 
   const handleDeviceSetupDone = useCallback(() => {
     if (isDeviceDriven) {

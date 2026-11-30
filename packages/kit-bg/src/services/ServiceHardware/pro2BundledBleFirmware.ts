@@ -51,3 +51,65 @@ export function buildPro2CoprocessorFirmwareUpdateParams(binary: ArrayBuffer) {
     coprocessorBinary: binary,
   };
 }
+
+// Device settings the Find My test page can change without a wallet. All are
+// written straight through deviceSettings by connectId; Bluetooth is left out
+// because turning it off would drop the only connection.
+export type IFindMyDevDeviceSettings = {
+  label?: string;
+  brightness?: number;
+  hapticFeedback?: boolean;
+  animationEnabled?: boolean;
+  tapToWake?: boolean;
+  deviceNameDisplayEnabled?: boolean;
+  randomKeypad?: boolean;
+  usbLockEnabled?: boolean;
+  fidoEnabled?: boolean;
+  airgapMode?: boolean;
+  autoLockDelayMs?: number;
+  autoShutdownDelayMs?: number;
+};
+
+export type IFindMyDevDeviceInfo = {
+  serialNo?: string;
+  bleName?: string;
+  firmware?: string;
+  ble?: string;
+  bootloader?: string;
+  unlocked?: boolean;
+  initialized?: boolean;
+};
+
+export type IFindMyDevDeviceAction = 'ping' | 'lock' | 'reboot';
+
+const FIND_MY_DEV_DEVICE_SETTING_KEYS = [
+  'label',
+  'brightness',
+  'hapticFeedback',
+  'animationEnabled',
+  'tapToWake',
+  'deviceNameDisplayEnabled',
+  'randomKeypad',
+  'usbLockEnabled',
+  'fidoEnabled',
+  'airgapMode',
+  'autoLockDelayMs',
+  'autoShutdownDelayMs',
+] as const satisfies readonly (keyof IFindMyDevDeviceSettings)[];
+
+export function pickFindMyDevDeviceSettings(
+  settings: Partial<Record<string, unknown>> | null | undefined,
+): IFindMyDevDeviceSettings {
+  const picked: Record<string, unknown> = {};
+  for (const key of FIND_MY_DEV_DEVICE_SETTING_KEYS) {
+    const value = settings?.[key];
+    if (
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      (key === 'label' && typeof value === 'string')
+    ) {
+      picked[key] = value;
+    }
+  }
+  return picked as IFindMyDevDeviceSettings;
+}

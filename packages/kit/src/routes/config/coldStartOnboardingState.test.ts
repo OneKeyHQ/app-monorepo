@@ -22,6 +22,7 @@ const mockIsSupportedColdStartDeepLinkUrl = jest.fn<boolean, [string]>();
 let mockLocked = false;
 let mockTravel = false;
 let mockForceUpdate = false;
+let mockFindMyTestBuild = false;
 
 jest.mock('expo-linking', () => ({
   getInitialURL: () => mockGetInitialURL(),
@@ -60,6 +61,14 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNativeIOS: false },
 }));
+jest.mock(
+  '../../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild',
+  () => ({
+    get IS_FIND_MY_TEST_BUILD() {
+      return mockFindMyTestBuild;
+    },
+  }),
+);
 jest.mock('./deeplink', () => ({
   isSupportedColdStartDeepLinkUrl: (url: string) =>
     mockIsSupportedColdStartDeepLinkUrl(url),
@@ -70,6 +79,7 @@ beforeEach(() => {
   mockLocked = false;
   mockTravel = false;
   mockForceUpdate = false;
+  mockFindMyTestBuild = false;
   mockGetInitialURL.mockResolvedValue(null);
   mockGetLaunchOptions.mockResolvedValue(null);
   mockReadWallet.mockReturnValue('no_wallet');
@@ -224,6 +234,19 @@ it('awaits the onboarding layout for an ordinary empty launch', async () => {
   act(() => result.current.dispatch({ type: 'onboarding-ready' }));
   expect(result.current.state).toEqual({ phase: 'ready', entry: 'onboarding' });
 });
+
+it.each(['no_wallet', undefined] as const)(
+  'allows the Find My tab to open without onboarding (%s)',
+  async (hint) => {
+    mockFindMyTestBuild = true;
+    mockReadWallet.mockReturnValue(hint);
+    mockIsFreshInstallSync.mockReturnValue(true);
+    const { result } = renderHook(() => useNativeColdStart(false));
+    await waitFor(() =>
+      expect(result.current.state).toEqual({ phase: 'ready', entry: 'wallet' }),
+    );
+  },
+);
 
 it('cannot reopen a launch once superseded', () => {
   const state = reduceColdStart(
