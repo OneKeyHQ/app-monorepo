@@ -179,6 +179,14 @@ function isIgnoredShellInputFile(relativePath) {
   );
 }
 
+function isOtherPlatformNativePath(patchPath, platform) {
+  return platform === 'android'
+    ? /(?:^|\/)(?:apple|ios|React\/Fabric|ReactApple)(?:\/|$)|(?:^|\/)RCT[^/]+\.h$|\.(?:m|mm|podspec|swift)$/iu.test(
+        patchPath,
+      )
+    : /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu.test(patchPath);
+}
+
 function getNativePatchInputPaths(
   platform,
   repoRoot = REPO_ROOT,
@@ -188,10 +196,6 @@ function getNativePatchInputPaths(
     platform === 'android'
       ? /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu
       : /(?:^|\/)(?:apple|ios)(?:\/|$)|\.(?:m|mm|podspec|swift)$/iu;
-  const otherPlatformPathPattern =
-    platform === 'android'
-      ? /(?:^|\/)(?:apple|ios|React\/Fabric|ReactApple)(?:\/|$)|(?:^|\/)RCT[^/]+\.h$|\.(?:m|mm|podspec|swift)$/iu
-      : /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu;
   const sharedNativePathPattern =
     /(?:^|\/)(?:common\/cpp|cpp)(?:\/|$)|\.(?:c|cc|cpp|h|hpp)$/iu;
   return shellInputFiles.filter((relativePath) => {
@@ -207,7 +211,7 @@ function getNativePatchInputPaths(
         ? [match[1], match[2]].some(
             (patchPath) =>
               platformPathPattern.test(patchPath) ||
-              (!otherPlatformPathPattern.test(patchPath) &&
+              (!isOtherPlatformNativePath(patchPath, platform) &&
                 sharedNativePathPattern.test(patchPath)),
           )
         : false;
@@ -236,6 +240,7 @@ function getNativeContractPatchInputPaths(platform, repoRoot, repoFiles) {
       const match = line.match(/^diff --git a\/(.+) b\/(.+)$/u);
       return match
         ? [match[1], match[2]].some((patchPath) => {
+            if (isOtherPlatformNativePath(patchPath, platform)) return false;
             const extension = path.extname(patchPath).toLowerCase();
             return (
               sourceExtensions.has(extension) ||
@@ -1177,6 +1182,9 @@ function computeShellInputKey({
     [
       'onekey-mobile-dev-shell-input-v3',
       `compatibility=${shellCompatibilityKey}`,
+      ...(devVendorConfig.SHELL_BUILD_RULES_VERSION > 1
+        ? [`build-rules=${String(devVendorConfig.SHELL_BUILD_RULES_VERSION)}`]
+        : []),
       // Rebuild the exact iOS artifact when packaging requirements change without an ABI change.
       ...(platform === 'ios' ? ['simulator-signing=1'] : []),
       ...(nativeBuildDigest ? [`native-build=${nativeBuildDigest}`] : []),

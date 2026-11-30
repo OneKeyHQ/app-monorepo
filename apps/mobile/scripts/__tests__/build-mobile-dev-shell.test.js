@@ -9,6 +9,8 @@ jest.mock('child_process', () => ({
   spawnSync: jest.fn(),
 }));
 
+const yaml = require('yaml');
+
 const devVendorConfig = require('../../dev-vendor.config');
 const {
   assertIosProductionInfoPlistIsolated,
@@ -313,7 +315,65 @@ SPEC CHECKSUMS:
         expect(source).toContain(
           "installIosPods(path.resolve('apps/mobile/ios'), '1.17.0');",
         );
+        const failFastIndex = source.indexOf(
+          '- name: Verify iOS shell inputs unchanged after pod install',
+        );
+        const buildStepIndex = source.indexOf(
+          '- name: Build and verify signed arm64 Simulator app',
+        );
+        expect(failFastIndex).toBeGreaterThan(-1);
+        expect(failFastIndex).toBeLessThan(buildStepIndex);
       }
+
+      const workflowConfig = yaml.parse(source);
+      const pathPatterns = workflowConfig.on.push.paths;
+      const matchesWorkflowPath = (filePath) =>
+        pathPatterns.some((pattern) => {
+          const escaped = pattern
+            .replace(/[.+^${}()|[\]\\]/gu, '\\$&')
+            .replaceAll('**', '::DOUBLE_STAR::')
+            .replaceAll('*', '[^/]*')
+            .replaceAll('::DOUBLE_STAR::', '.*');
+          return new RegExp(`^${escaped}$`, 'u').test(filePath);
+        });
+      const devVendorPlatform = platform === 'android' ? 'android' : 'ios';
+      const requiredRuntimeScripts = [
+        'apps/mobile/plugins/moduleIdRegistry.js',
+        'apps/mobile/scripts/dev-cache-paths.js',
+        'apps/mobile/scripts/metro-dev-prebundle.js',
+        'apps/mobile/scripts/mobile-dev-shell-resource.js',
+        'apps/mobile/scripts/native-dev-shell.js',
+        'apps/mobile/scripts/oci-concurrent-download.js',
+        'development/scripts/copy-injected.js',
+        'development/scripts/font-file-utils.js',
+        'development/scripts/fonts-sync.js',
+        'development/scripts/postinstall.js',
+      ];
+      const allExpectedInputs = [
+        ...new Set([
+          ...devVendorConfig.shellInputFiles.shared,
+          ...devVendorConfig.shellInputFiles[devVendorPlatform],
+          ...devVendorConfig.shellInputDirectories.shared.map(
+            (directoryPath) => `${directoryPath}/probe.txt`,
+          ),
+          ...devVendorConfig.shellInputDirectories[devVendorPlatform].map(
+            (directoryPath) => `${directoryPath}/probe.txt`,
+          ),
+          ...devVendorConfig.nativeContractFiles.shared,
+          ...devVendorConfig.nativeContractFiles[devVendorPlatform],
+          ...devVendorConfig.nativeContractDirectories.shared.map(
+            (directoryPath) => `${directoryPath}/probe.txt`,
+          ),
+          ...devVendorConfig.nativeContractDirectories[devVendorPlatform].map(
+            (directoryPath) => `${directoryPath}/probe.txt`,
+          ),
+          ...requiredRuntimeScripts,
+        ]),
+      ];
+      const uncoveredInputs = allExpectedInputs.filter(
+        (filePath) => !matchesWorkflowPath(filePath),
+      );
+      expect(uncoveredInputs).toEqual([]);
     }
 
     const action = fs.readFileSync(
@@ -343,6 +403,7 @@ SPEC CHECKSUMS:
     const checksumChange =
       '[!] There were changes to the lockfile in deployment mode:\nSPEC CHECKSUMS:\n  AppAuth:\n    New Lockfile: new\n    Old Lockfile: old\n';
     let directory;
+    let privacyFile;
     let projectFile;
 
     beforeEach(() => {
@@ -351,8 +412,13 @@ SPEC CHECKSUMS:
         directory,
         'OneKeyWallet.xcodeproj/project.pbxproj',
       );
+      privacyFile = path.join(directory, 'PrivacyInfo.xcprivacy');
       fs.mkdirSync(path.dirname(projectFile));
       fs.writeFileSync(projectFile, '{ setting = original; }');
+      fs.writeFileSync(
+        privacyFile,
+        '<plist><dict><key>a</key><true/></dict></plist>',
+      );
       fs.writeFileSync(
         path.join(directory, 'Podfile.lock'),
         `SPEC REPOS:
@@ -412,6 +478,32 @@ SPEC CHECKSUMS:
         expect(spawnSync).toHaveBeenCalledTimes(3);
       },
     );
+
+    it('restores semantically identical PrivacyInfo.xcprivacy rewrites and supports --no-deployment', () => {
+      const originalPrivacy = fs.readFileSync(privacyFile, 'utf8');
+      spawnSync.mockImplementation((command, args) => {
+        if (command === 'pod') {
+          expect(args).toEqual(['install']);
+          fs.writeFileSync(
+            privacyFile,
+            '<plist>\n  <dict><key>a</key><true/></dict>\n</plist>',
+          );
+          return { status: 0 };
+        }
+        expect(command).toBe('/usr/bin/plutil');
+        return {
+          status: 0,
+          stdout: JSON.stringify({ a: true }),
+        };
+      });
+      installIosPods(directory, undefined, { deployment: false });
+      expect(fs.readFileSync(privacyFile, 'utf8')).toBe(originalPrivacy);
+      expect(parseArgs(['install-pods', '--no-deployment'])).toEqual({
+        command: 'install-pods',
+        deployment: false,
+        podVersion: undefined,
+      });
+    });
 
     it('updates the spec repos and retries once after a spec checksum change', () => {
       spawnSync

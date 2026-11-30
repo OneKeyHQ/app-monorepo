@@ -6,6 +6,7 @@ const SCHEMA_VERSION = 4;
 const STRATEGY_VERSION = 5;
 const NATIVE_CONTRACT_VERSION = 3;
 const NATIVE_LOADER_PROTOCOL_VERSION = 2;
+const SHELL_BUILD_RULES_VERSION = 1;
 const RELEASE_SCHEMA_VERSION = 2;
 const RELEASE_ASSET_PREFIX = 'metro-dev-prebundle';
 const RELEASE_ATTESTATION_BUNDLE_NAME = `${RELEASE_ASSET_PREFIX}-attestations.jsonl`;
@@ -206,6 +207,7 @@ const nativeContractFiles = {
 const nativeContractDirectories = {
   android: [
     'apps/mobile/android/app/src/main',
+    // Native contract covers all Android flavors (including non-prod Google builds).
     'apps/mobile/android/app-update-noop/src/main',
   ],
   ios: ['apps/mobile/ios/OneKeyWallet'],
@@ -261,12 +263,12 @@ const shellInputDirectories = {
 
 const shellInputFiles = {
   android: [
-    '.github/workflows/mobile-dev-shell-android.yml',
     'apps/mobile/android/app/build.gradle',
     'apps/mobile/android/app/debug.keystore',
     'apps/mobile/android/app/google-services.json',
     'apps/mobile/android/build.gradle',
     'apps/mobile/android/gradle.properties',
+    'apps/mobile/android/gradle/verification-metadata.xml',
     'apps/mobile/android/gradle/wrapper/gradle-wrapper.jar',
     'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties',
     'apps/mobile/android/gradlew',
@@ -274,7 +276,6 @@ const shellInputFiles = {
     'apps/mobile/android/settings.gradle',
   ],
   ios: [
-    '.github/workflows/mobile-dev-shell-ios-simulator.yml',
     'apps/mobile/ios/.xcode.env',
     'apps/mobile/ios/AppDelegate.swift',
     'apps/mobile/ios/OneKeyWallet.xcodeproj/project.pbxproj',
@@ -286,7 +287,9 @@ const shellInputFiles = {
     'apps/mobile/ios/PrivacyInfo.xcprivacy',
     'apps/mobile/ios/sentry.properties',
     'apps/mobile/scripts/inject-sentry-native-config.sh',
-    'apps/mobile/scripts/mobile-dev-shell-resource.js',
+    'apps/mobile/scripts/ios-simulator-signing.js',
+    'packages/components/src/hocs/Provider/fonts/GeistMono-Medium.ttf',
+    'packages/components/src/hocs/Provider/fonts/GeistMono-Regular.ttf',
   ],
   shared: [
     'apps/mobile/native/mmkv/checked-sync.patch',
@@ -295,6 +298,10 @@ const shellInputFiles = {
     'apps/mobile/react-native.config.js',
     'apps/mobile/scripts/build-mobile-dev-shell.js',
     'development/scripts/prepare-mmkv-source.js',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Bold.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Medium.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Regular.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-SemiBold.ttf',
     'yarn.lock',
   ],
 };
@@ -330,6 +337,7 @@ module.exports = {
   RELEASE_ATTESTATION_BUNDLE_NAME,
   RELEASE_SCHEMA_VERSION,
   SCHEMA_VERSION,
+  SHELL_BUILD_RULES_VERSION,
   SOURCE_REPOSITORY,
   STRATEGY_VERSION,
   applyTransformationEnvironment,

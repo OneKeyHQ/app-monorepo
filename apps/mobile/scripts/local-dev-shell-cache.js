@@ -8,10 +8,7 @@ const CACHE_ROOT = path.resolve(
   __dirname,
   '../out-dir-bundle/dev-shell/local-cache',
 );
-const BUILD_INPUT_FILES = [
-  'build-mobile-dev-shell.js',
-  'mobile-dev-shell-resource.js',
-];
+const BUILD_INPUT_FILES = ['build-mobile-dev-shell.js'];
 
 function getPaths(compatibility, cacheRoot) {
   if (

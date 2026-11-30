@@ -11,7 +11,7 @@ const yaml = require('yaml');
 
 const devVendorConfig = require('../dev-vendor.config');
 
-const { signAndVerifyIosSimulatorApp } = require('./mobile-dev-shell-resource');
+const { signAndVerifyIosSimulatorApp } = require('./ios-simulator-signing');
 const {
   getPlatformArtifact,
   getShellCompatibility,
@@ -270,21 +270,48 @@ function hasSpecRepoChecksumChange(iosDirectory, output) {
   return changedPods.some((name) => specRepoPods.has(name));
 }
 
+function restoreUnchangedPlistFiles(snapshots) {
+  const parsePlist = (input) =>
+    JSON.parse(
+      runForOutput('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], {
+        input,
+      }),
+    );
+  for (const [filePath, originalBytes] of snapshots) {
+    if (fs.existsSync(filePath)) {
+      const installedBytes = fs.readFileSync(filePath);
+      if (
+        !installedBytes.equals(originalBytes) &&
+        isDeepStrictEqual(parsePlist(originalBytes), parsePlist(installedBytes))
+      ) {
+        // CocoaPods can rewrite plist files without changing build settings.
+        fs.writeFileSync(filePath, originalBytes);
+      }
+    }
+  }
+}
+
 function installIosPods(
   iosDirectory = path.join(MOBILE_ROOT, 'ios'),
   podVersion,
+  { deployment = true } = {},
 ) {
-  const projectFile = path.join(
-    iosDirectory,
-    'OneKeyWallet.xcodeproj/project.pbxproj',
-  );
-  const originalProject = fs.readFileSync(projectFile);
+  const protectedPlistFiles = [
+    path.join(iosDirectory, 'OneKeyWallet.xcodeproj/project.pbxproj'),
+    path.join(iosDirectory, 'PrivacyInfo.xcprivacy'),
+  ];
+  const snapshots = protectedPlistFiles
+    .filter((filePath) => fs.existsSync(filePath))
+    .map((filePath) => [filePath, fs.readFileSync(filePath)]);
   refreshStaleIosPodspecs(iosDirectory);
   const podArgs = podVersion ? [`_${podVersion}_`] : [];
+  const baseInstallArgs = deployment
+    ? ['install', '--deployment']
+    : ['install'];
   const install = (extraArgs) => {
     const result = spawnSync(
       'pod',
-      [...podArgs, 'install', '--deployment', ...extraArgs],
+      [...podArgs, ...baseInstallArgs, ...extraArgs],
       {
         cwd: iosDirectory,
         encoding: 'utf8',
@@ -297,6 +324,7 @@ function installIosPods(
   };
   let result = install([]);
   if (
+    deployment &&
     result.status !== 0 &&
     !result.error &&
     hasSpecRepoChecksumChange(
@@ -318,23 +346,7 @@ function installIosPods(
     });
   }
 
-  const installedProject = fs.readFileSync(projectFile);
-  if (installedProject.equals(originalProject)) return;
-  // CocoaPods can rewrite the project without changing its build settings.
-  const parseProject = (input) =>
-    JSON.parse(
-      runForOutput('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], {
-        input,
-      }),
-    );
-  if (
-    isDeepStrictEqual(
-      parseProject(originalProject),
-      parseProject(installedProject),
-    )
-  ) {
-    fs.writeFileSync(projectFile, originalProject);
-  }
+  restoreUnchangedPlistFiles(snapshots);
 }
 
 function buildIosSimulator({ artifactPath, nativeContractKey }) {
@@ -428,12 +440,33 @@ async function buildMobileDevShell({
 }
 
 function parseArgs(argv = process.argv.slice(2)) {
-  if (argv[0] !== 'build') {
+  const command = argv[0];
+  if (command === 'install-pods') {
+    const values = { command, deployment: true, podVersion: undefined };
+    for (let index = 1; index < argv.length; index += 1) {
+      const argument = argv[index];
+      if (argument === '--no-deployment') {
+        values.deployment = false;
+      } else if (argument === '--pod-version') {
+        values.podVersion = argv[index + 1];
+        if (!values.podVersion) {
+          throw new Error(
+            '[buildMobileDevShell] --pod-version requires a value.',
+          );
+        }
+        index += 1;
+      } else {
+        throw new Error(`[buildMobileDevShell] Unknown option: ${argument}`);
+      }
+    }
+    return values;
+  }
+  if (command !== 'build') {
     throw new Error(
-      'Usage: build-mobile-dev-shell.js build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods]',
+      'Usage: build-mobile-dev-shell.js <build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods] | install-pods [--no-deployment] [--pod-version <version>]>',
     );
   }
-  const values = { skipPods: false };
+  const values = { command, skipPods: false };
   for (let index = 1; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--skip-pods') {
@@ -461,6 +494,12 @@ function parseArgs(argv = process.argv.slice(2)) {
 
 async function main() {
   const args = parseArgs();
+  if (args.command === 'install-pods') {
+    installIosPods(path.join(MOBILE_ROOT, 'ios'), args.podVersion, {
+      deployment: args.deployment,
+    });
+    return;
+  }
   const result = await buildMobileDevShell(args);
   if (args.resultPath) {
     await fs.promises.mkdir(path.dirname(path.resolve(args.resultPath)), {

@@ -13,15 +13,26 @@ on:
       - 'apps/mobile/ios/**'
       - 'apps/mobile/package.json'
       - 'apps/mobile/plugins/devVendor.js'
+      - 'apps/mobile/plugins/moduleIdRegistry.js'
       - 'apps/mobile/react-native.config.js'
       - 'apps/mobile/scripts/build-mobile-dev-shell.js'
+      - 'apps/mobile/scripts/dev-cache-paths.js'
       - 'apps/mobile/scripts/inject-sentry-native-config.sh'
+      - 'apps/mobile/scripts/ios-simulator-signing.js'
       - 'apps/mobile/scripts/local-dev-shell-cache.js'
+      - 'apps/mobile/scripts/metro-dev-prebundle.js'
       - 'apps/mobile/scripts/mobile-dev-shell-resource.js'
       - 'apps/mobile/scripts/native-dev-shell.js'
+      - 'apps/mobile/scripts/oci-concurrent-download.js'
       - 'development/onekey-icons/**'
+      - 'development/scripts/copy-injected.js'
+      - 'development/scripts/font-file-utils.js'
+      - 'development/scripts/fonts-sync.js'
+      - 'development/scripts/postinstall.js'
       - 'development/scripts/prepare-mmkv-source.js'
       - 'package.json'
+      - 'packages/components/src/hocs/Provider/fonts/GeistMono-*.ttf'
+      - 'packages/components/src/hocs/Provider/fonts/fallback/**'
       - 'packages/components/svg/**'
       - 'patches/**'
       - 'yarn.lock'
@@ -238,6 +249,17 @@ jobs:
           const { installIosPods } = require('./apps/mobile/scripts/build-mobile-dev-shell');
           installIosPods(path.resolve('apps/mobile/ios'), '1.17.0');
           NODE
+
+      - name: Verify iOS shell inputs unchanged after pod install
+        env:
+          EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          actual_tag="$(node -e "const { getShellCompatibility } = require('./apps/mobile/scripts/native-dev-shell'); console.log(getShellCompatibility({ platform: 'ios' }).exactTag);")"
+          if [[ "$actual_tag" != "$EXPECTED_EXACT_TAG" ]]; then
+            echo "::error::Native shell inputs changed during pod install. Expected $EXPECTED_EXACT_TAG, got $actual_tag." >&2
+            exit 1
+          fi
 
       - name: Restore web-embed prebundle
         uses: ./.github/actions/restore-web-embed
