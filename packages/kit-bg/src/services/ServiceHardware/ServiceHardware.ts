@@ -2516,16 +2516,6 @@ class ServiceHardware extends ServiceBase {
       hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
     });
     switch (action) {
-      case 'ping':
-        await convertDeviceResponse(() =>
-          hardwareSDK.testProtocolV2Ping(connectId, { message: 'find-my' }),
-        );
-        return;
-      case 'lock':
-        await convertDeviceResponse(() =>
-          hardwareSDK.deviceLock(connectId, {}),
-        );
-        return;
       case 'reboot':
         await convertDeviceResponse(() =>
           hardwareSDK.deviceReboot(connectId, { rebootType: 'Normal' }),

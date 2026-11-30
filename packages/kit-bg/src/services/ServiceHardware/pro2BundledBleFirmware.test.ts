@@ -50,20 +50,23 @@ describe('bundled Pro 2 Bluetooth firmware', () => {
 });
 
 describe('Find My dev device settings', () => {
-  test('keeps only the supported number and boolean settings', () => {
+  test('keeps only name, brightness, auto-lock and auto shutdown', () => {
     expect(
       pickFindMyDevDeviceSettings({
+        label: 'Pro 2',
         brightness: 50,
         hapticFeedback: false,
         tapToWake: null,
         bleEnabled: false,
         language: 'en',
         autoLockDelayMs: 60_000,
+        autoShutdownDelayMs: 600_000,
       }),
     ).toEqual({
+      label: 'Pro 2',
       brightness: 50,
-      hapticFeedback: false,
       autoLockDelayMs: 60_000,
+      autoShutdownDelayMs: 600_000,
     });
   });
 });

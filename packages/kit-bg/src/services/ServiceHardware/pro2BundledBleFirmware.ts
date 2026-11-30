@@ -58,14 +58,6 @@ export function buildPro2CoprocessorFirmwareUpdateParams(binary: ArrayBuffer) {
 export type IFindMyDevDeviceSettings = {
   label?: string;
   brightness?: number;
-  hapticFeedback?: boolean;
-  animationEnabled?: boolean;
-  tapToWake?: boolean;
-  deviceNameDisplayEnabled?: boolean;
-  randomKeypad?: boolean;
-  usbLockEnabled?: boolean;
-  fidoEnabled?: boolean;
-  airgapMode?: boolean;
   autoLockDelayMs?: number;
   autoShutdownDelayMs?: number;
 };
@@ -127,19 +119,11 @@ export function buildFindMyDevFirmwareHashes({
   })).filter((item) => item.hash || item.buildId);
 }
 
-export type IFindMyDevDeviceAction = 'ping' | 'lock' | 'reboot';
+export type IFindMyDevDeviceAction = 'reboot';
 
 const FIND_MY_DEV_DEVICE_SETTING_KEYS = [
   'label',
   'brightness',
-  'hapticFeedback',
-  'animationEnabled',
-  'tapToWake',
-  'deviceNameDisplayEnabled',
-  'randomKeypad',
-  'usbLockEnabled',
-  'fidoEnabled',
-  'airgapMode',
   'autoLockDelayMs',
   'autoShutdownDelayMs',
 ] as const satisfies readonly (keyof IFindMyDevDeviceSettings)[];
@@ -151,8 +135,7 @@ export function pickFindMyDevDeviceSettings(
   for (const key of FIND_MY_DEV_DEVICE_SETTING_KEYS) {
     const value = settings?.[key];
     if (
-      typeof value === 'number' ||
-      typeof value === 'boolean' ||
+      (key !== 'label' && typeof value === 'number') ||
       (key === 'label' && typeof value === 'string')
     ) {
       picked[key] = value;
