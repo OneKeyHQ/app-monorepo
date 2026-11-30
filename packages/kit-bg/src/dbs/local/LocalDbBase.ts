@@ -9196,11 +9196,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       ids: [source.id],
     });
     const current = records[0];
-    const pendingWalletTime =
-      current?.dataType === EPrimeCloudSyncDataType.Wallet && current.data
-        ? cloudSyncItemBuilder.readPendingWalletMetadata(current.rawData)
-            ?.dataTime
-        : undefined;
     // The scene write and this version check share one DB transaction. A local
     // rename or newer download must not be overwritten by an earlier snapshot.
     if (
@@ -9210,10 +9205,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       current.dataTime !== source.dataTime ||
       current.dataType !== source.dataType ||
       current.isDeleted !== source.isDeleted ||
-      (pendingWalletTime ?? 0) > (source.dataTime ?? 0) ||
       (source.serverUploaded && !current.serverUploaded) ||
       current.pwdHash !== source.pwdHash ||
-      (!source.data && current.rawData !== source.rawData)
+      (!source.data && current.rawData !== source.rawData) ||
+      (current.dataType === EPrimeCloudSyncDataType.Wallet &&
+        !!source.data &&
+        !source.isDeleted &&
+        (cloudSyncItemBuilder.readPendingWalletMetadata(current.rawData)
+          ?.dataTime ?? 0) > (source.dataTime ?? 0))
     ) {
       throw new OneKeyLocalError({
         message: 'Cloud sync metadata source changed',
