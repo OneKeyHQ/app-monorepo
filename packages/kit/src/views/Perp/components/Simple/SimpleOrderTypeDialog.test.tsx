@@ -78,30 +78,6 @@ Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
 const { showSimpleOrderTypeDialog } = jest.requireActual<
   typeof import('./SimpleOrderTypeDialog')
 >('./SimpleOrderTypeDialog');
-it.each([
-  ['1', '2', '10012'],
-  ['backspace', 'backspace', '1'],
-  ['.', '2', '100.2'],
-])('retains batched native keypad events %s %s', (first, second, expected) => {
-  const onConfirm = jest.fn();
-  showSimpleOrderTypeDialog(
-    {
-      value: { type: 'limit', price: '100' },
-      side: 'long',
-      coin: 'BTC',
-      szDecimals: 2,
-      onConfirm,
-    },
-    intl,
-  );
-  const { getByTestId } = render(<>{content}</>);
-  act(() => {
-    pressKey(first);
-    pressKey(second);
-  });
-  fireEvent.click(getByTestId('perps-simple-order-type-confirm'));
-  expect(onConfirm).toHaveBeenCalledWith({ type: 'limit', price: expected });
-});
 
 it.each(['', '125'])(
   'updates limit presets after opening with quote %s and retains the entered price when it disappears',

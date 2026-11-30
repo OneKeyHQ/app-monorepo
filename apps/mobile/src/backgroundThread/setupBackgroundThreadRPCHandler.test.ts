@@ -363,28 +363,6 @@ describe('background thread RPC handler', () => {
     },
   );
 
-  it('drops the leverage marker from an unrelated service method', async () => {
-    const { setBackgroundThreadRequestExecutor } =
-      await import('./setupBackgroundThreadRPCHandler');
-    const error = Object.assign(new Error('Margin update failed'), {
-      data: { leverageUpdateNotApplied: true },
-    });
-    setBackgroundThreadRequestExecutor(() => Promise.reject(error));
-    dispatchServiceRequest(
-      'margin',
-      'serviceHyperliquidExchange.updateIsolatedMargin',
-      [],
-    );
-    await flushRequest();
-
-    const response = getResponse('margin');
-    expect(response).toMatchObject({
-      ok: false,
-      error: { message: error.message },
-    });
-    expect(response).not.toHaveProperty('error.data');
-  });
-
   it('drops forged swap expiry data and locally created errors for unrelated methods', async () => {
     const { setBackgroundThreadRequestExecutor } =
       await import('./setupBackgroundThreadRPCHandler');

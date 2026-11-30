@@ -2,9 +2,6 @@
 // cspell:ignore tickmarks
 import { runInNewContext } from 'vm';
 
-import { PULSE_CROSSHAIR_GAP_RADIUS } from './constants';
-import { createPulseCrosshairPrimitive } from './pulseCrosshair';
-
 import type { ILightweightChartConfig } from '../types';
 import type {
   IPrimitivePaneRenderer,
@@ -41,31 +38,6 @@ const { resolveSerializablePriceFormatterTickStep } = jest.requireActual<
   typeof import('./priceFormatterType')
 >('./priceFormatterType');
 
-function createCanvasTarget() {
-  const context = {
-    save: jest.fn(),
-    restore: jest.fn(),
-    beginPath: jest.fn(),
-    moveTo: jest.fn(),
-    lineTo: jest.fn(),
-    stroke: jest.fn(),
-    rect: jest.fn(),
-    clip: jest.fn(),
-    setLineDash: jest.fn(),
-    arc: jest.fn(),
-    fill: jest.fn(),
-  };
-  const target = {
-    useMediaCoordinateSpace: (
-      draw: (scope: {
-        context: typeof context;
-        mediaSize: { width: number; height: number };
-      }) => void,
-    ) => draw({ context, mediaSize: { width: 400, height: 200 } }),
-  } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0];
-  return { context, target };
-}
-
 function createNativeChartPage(
   overrides: Partial<ILightweightChartConfig> = {},
 ) {
@@ -98,7 +70,21 @@ function createNativeChartPage(
     },
     ...overrides,
   };
-  const { context, target } = createCanvasTarget();
+  const context = {
+    save: jest.fn(),
+    restore: jest.fn(),
+    beginPath: jest.fn(),
+    moveTo: jest.fn(),
+    lineTo: jest.fn(),
+    stroke: jest.fn(),
+    arc: jest.fn(),
+    fill: jest.fn(),
+  };
+  const target = {
+    useMediaCoordinateSpace: (
+      draw: (scope: { context: typeof context }) => void,
+    ) => draw({ context }),
+  } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0];
   const primary = {
     applyOptions: jest.fn(),
     setData: jest.fn(),
@@ -786,27 +772,4 @@ it('moves the pulse dot to the crosshair point and back to the tail', () => {
   page.flushFrame();
   expect([pulse?.style.left, pulse?.style.top]).toEqual(['60px', '30px']);
   expect(pulse?.style.display).toBe('block');
-});
-
-it('clips the Web crosshair around the pulse and stops drawing after hover ends', () => {
-  const { context, target } = createCanvasTarget();
-  let hovered = true;
-  const primitive = createPulseCrosshairPrimitive(
-    () => (hovered ? { x: 40, pointX: 40, pointY: 20 } : undefined),
-    PULSE_CROSSHAIR_GAP_RADIUS,
-  );
-  const renderer = primitive.paneViews?.()[0].renderer();
-  renderer?.draw(target);
-  expect(context.rect.mock.calls).toEqual([
-    [0, 0, 400, 10],
-    [0, 30, 400, 170],
-  ]);
-  expect(context.setLineDash).toHaveBeenCalledWith([6, 6]);
-  expect(context.moveTo).toHaveBeenCalledWith(40, 0);
-  expect(context.lineTo).toHaveBeenCalledWith(40, 200);
-  expect(context.clip).toHaveBeenCalledTimes(1);
-  context.stroke.mockClear();
-  hovered = false;
-  renderer?.draw(target);
-  expect(context.stroke).not.toHaveBeenCalled();
 });

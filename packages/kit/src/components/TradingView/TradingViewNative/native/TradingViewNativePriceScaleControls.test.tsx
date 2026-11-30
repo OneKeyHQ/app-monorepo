@@ -45,7 +45,6 @@ describe('TradingViewNativePriceScaleControls', () => {
     render(
       <TradingViewNativePriceScaleControls
         backgroundColor="#ffffff"
-        compact
         isAutoScale
         isLogScaleAvailable
         isVisible
@@ -62,11 +61,11 @@ describe('TradingViewNativePriceScaleControls', () => {
       expect.objectContaining({
         testID: 'market-detail-chart-price-scale-controls',
         bottom: 84,
-        height: 20,
+        height: 28,
         opacity: 1,
         pointerEvents: 'auto',
-        right: 18.5,
-        width: 43,
+        right: 10,
+        width: 60,
       }),
     );
     const autoButtonProps = mockStack.mock.calls[0]?.[0];
@@ -75,9 +74,9 @@ describe('TradingViewNativePriceScaleControls', () => {
       expect.objectContaining({
         accessibilityState: { selected: true },
         backgroundColor: '$bgInverse',
-        height: 20,
+        height: 28,
         testID: 'market-detail-chart-price-scale-auto',
-        width: 20,
+        width: 28,
       }),
     );
     expect(logButtonProps).toEqual(

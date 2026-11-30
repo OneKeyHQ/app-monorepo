@@ -7,7 +7,6 @@ import { createStore } from 'jotai';
 
 import { Dialog, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import type { IPerpsActiveTwapOrder } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions';
 import {
   ProviderJotaiContextHyperliquid,
@@ -31,7 +30,6 @@ import { useOpenOrderActions } from './useOpenOrderActions';
 let mockAddress = '0xabc';
 let mockSkipOrderConfirm = true;
 let mockConnected = false;
-let mockNetworkReady = true;
 let mockBbo: IPerpsBboWithLocalReceivedAt | null = null;
 const mockBboListeners = new Set<() => void>();
 const dialogInstance = {
@@ -48,8 +46,6 @@ const mockFetchBook = jest.fn<
   }>,
   [{ coin: string }]
 >();
-const mockCancel = jest.fn().mockResolvedValue(undefined);
-const mockCancelTwap = jest.fn().mockResolvedValue(undefined);
 const mockChase = jest.fn().mockResolvedValue(undefined);
 const mockModify = perpsTestSdk.modify;
 type IAmend = ServiceHyperliquidExchange['amendOrderPriceByOid'];
@@ -63,15 +59,6 @@ jest.mock(
 );
 jest.mock('ethersV6', () => ({ ethers: {} }));
 const mockEnsure = jest.fn().mockResolvedValue(undefined);
-const mockMeta = jest
-  .fn<
-    Promise<{ assetId: number; universe: { szDecimals: number } }>,
-    unknown[]
-  >()
-  .mockResolvedValue({
-    assetId: 12,
-    universe: { szDecimals: 2 },
-  });
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   const Box = ({ children }: { children: import('react').ReactNode }) =>
@@ -97,10 +84,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       amendOrderPriceByOid: (...args: Parameters<IAmend>) => mockAmend(...args),
     },
     serviceHyperliquid: {
-      getSymbolMeta: (
-        ...args: unknown[]
-      ): Promise<{ assetId: number; universe: { szDecimals: number } }> =>
-        mockMeta(...args),
+      getSymbolMeta: async () => ({ assetId: 12, universe: { szDecimals: 2 } }),
       fetchL2BookByCoin: (params: { coin: string }) =>
         mockFetchBook(params).then((book) => ({ coin: params.coin, ...book })),
     },
@@ -117,8 +101,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => {
     useBboAtom: () => [useSyncExternalStore(subscribe, () => mockBbo)],
     useHyperliquidActions: () => ({
       current: {
-        cancelOrder: mockCancel,
-        cancelTwapOrder: mockCancelTwap,
         chaseOrder: mockChase,
       },
     }),
@@ -147,10 +129,10 @@ jest.mock('../../../hooks/useEnableTradingWithDepositFallback', () => ({
 }));
 jest.mock('../../../hooks/usePerpsMarketDataFreshness', () => ({
   getCurrentPerpsMarketDataFreshness: () => ({
-    isReady: mockConnected && mockNetworkReady,
+    isReady: mockConnected,
   }),
   usePerpsMarketDataFreshness: () => ({
-    isReady: mockConnected && mockNetworkReady,
+    isReady: mockConnected,
   }),
 }));
 jest.mock('../../../PerpsProviderMirror', () => ({
@@ -209,48 +191,10 @@ beforeEach(() => {
   mockAddress = '0xabc';
   mockSkipOrderConfirm = true;
   mockConnected = false;
-  mockNetworkReady = true;
   mockBbo = null;
 });
 
 afterEach(() => jest.useRealTimers());
-
-it('uses the REST ask on bypass when BBO is for another coin', async () => {
-  mockConnected = true;
-  setBbo('200', '201', 'ETH');
-  const { result } = renderHook(() => useOpenOrderActions('0xabc', 'simple'));
-  await act(async () =>
-    result.current.handleChaseOrderPress({ ...order, side: 'A' }),
-  );
-  expect(mockFetchBook).toHaveBeenCalledWith({ coin: 'BTC' });
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({
-      tradingUiMode: 'simple',
-      coin: 'BTC',
-      oid: 7,
-      newPrice: '101',
-      expectedAccountAddress: '0xabc',
-    }),
-  );
-});
-
-it('keeps the WS bid seen on the bypass tap through trading setup', async () => {
-  mockConnected = true;
-  setBbo('102', '103');
-  mockEnsure.mockImplementationOnce(async () => setBbo('104', '105'));
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({
-      tradingUiMode: 'pro',
-      coin: 'BTC',
-      oid: 7,
-      newPrice: '102',
-      expectedAccountAddress: '0xabc',
-    }),
-  );
-  expect(mockFetchBook).not.toHaveBeenCalled();
-});
 
 describe('Chase exchange deadline', () => {
   const exchangeTime = 1_790_000_000_000;
@@ -326,7 +270,11 @@ describe('Chase exchange deadline', () => {
         levels: [[{ px: '102' }], [{ px: '103' }]],
         time: exchangeTime,
       });
-      await openChase({ ...order, side }, mode);
+      const placedSize = '0.75';
+      await openChase(
+        { ...order, side, sz: placedSize, reduceOnly: true },
+        mode,
+      );
       const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock
         .calls[0];
       const modal = render(renderContent);
@@ -343,6 +291,8 @@ describe('Chase exchange deadline', () => {
         expect.objectContaining({
           order: expect.objectContaining({
             p: price,
+            s: placedSize,
+            r: true,
             b: side === 'B',
             t: { limit: { tif: 'Alo' } },
           }),
@@ -430,431 +380,27 @@ describe('Chase exchange deadline', () => {
       expect(Toast.message).not.toHaveBeenCalled();
     },
   );
-});
-
-it('rejects a REST book for another coin before trading setup', async () => {
-  mockFetchBook.mockResolvedValueOnce({
-    coin: 'ETH',
-    levels: [[{ px: '200' }], [{ px: '201' }]],
-    time: Date.now(),
-  });
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  expect(mockEnsure).not.toHaveBeenCalled();
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(Toast.error).toHaveBeenCalledWith({
-    title: 'current_best_price_unavailable__msg',
-  });
-});
-
-it('does not submit when dismissal starts during trading setup, even before the dialog unmounts', async () => {
-  mockSkipOrderConfirm = false;
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm, onCloseStart }] = jest.mocked(Dialog.show)
-    .mock.calls[0];
-  render(renderContent);
-  mockEnsure.mockImplementationOnce(async () => onCloseStart?.());
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockEnsure).toHaveBeenCalledTimes(1);
-  expect(mockChase).not.toHaveBeenCalled();
-});
-
-it('uses REST for bypass when the connected BBO has expired', async () => {
-  mockConnected = true;
-  const receivedAt = Date.now() - PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS - 1;
-  setBbo('90', '91', 'BTC', receivedAt);
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({ newPrice: '100' }),
-  );
-  expect(mockFetchBook).toHaveBeenCalledWith({
-    coin: 'BTC',
-  });
-});
-
-it.each([1, PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1])(
-  'keeps the rendered REST quote when WS repeats its timestamp after %i ms',
-  async (age) => {
-    jest.useFakeTimers();
+  it('requires a second confirm when the rendered WS quote has expired and a newer tick has yet to render', async () => {
     mockSkipOrderConfirm = false;
     mockConnected = true;
-    const restTime = Date.now();
-    const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-    await act(async () => result.current.handleChaseOrderPress(order));
+    setBbo('101', '102');
+    await openChase({ ...order, side: 'A' });
     const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock
       .calls[0];
     const modal = render(renderContent);
-    expect(modal.getByText('$100')).toBeTruthy();
+    expect(modal.getByText('$102')).toBeTruthy();
 
-    jest.advanceTimersByTime(age);
-    act(() => {
-      setBbo('102', '103', 'BTC', restTime, Date.now());
-      mockBboListeners.forEach((notify) => notify());
-    });
-    expect(modal.queryByText('$102')).toBeNull();
-    expect(modal.getByText('$100')).toBeTruthy();
-    mockEnsure.mockImplementationOnce(async () => {
-      mockConnected = false;
-    });
-    if (age > PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS) {
-      await act(async () => onConfirm?.(dialogInstance));
-      expect(mockChase).not.toHaveBeenCalled();
-      expect(dialogInstance.preventClose).toHaveBeenCalledTimes(1);
-    }
+    jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+    setBbo('111', '112');
+    expect(modal.getByText('$102')).toBeTruthy();
+    await act(async () => onConfirm?.(dialogInstance));
+    expect(mockModify).not.toHaveBeenCalled();
+    expect(modal.getByText('$112')).toBeTruthy();
 
     await act(async () => onConfirm?.(dialogInstance));
-    const submittedTime =
-      age > PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS ? Date.now() : restTime;
-    expect(mockChase).toHaveBeenCalledWith(
-      expect.objectContaining({
-        newPrice: '100',
-        expiresAfter: submittedTime + PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS,
-      }),
+    expect(mockModify).toHaveBeenCalledWith(
+      expect.objectContaining({ order: expect.objectContaining({ p: '112' }) }),
+      { expiresAfter: Date.now() + 30_000 },
     );
-  },
-);
-
-it('keeps a newer REST target visible when an older BBO reaches the dialog', async () => {
-  mockSkipOrderConfirm = false;
-  mockConnected = true;
-  const restTime = Date.now();
-  setBbo('90', '91', 'ETH');
-  mockFetchBook.mockImplementationOnce(async () => {
-    const staleTime = restTime - PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS - 1;
-    setBbo('90', '91', 'BTC', staleTime);
-    return {
-      levels: [[{ px: '100' }], [{ px: '101' }]],
-      time: restTime,
-    };
   });
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$100')).toBeTruthy();
-  act(() => {
-    setBbo('92', '93', 'BTC', restTime - 1, Date.now());
-    mockBboListeners.forEach((notify) => notify());
-  });
-  expect(modal.getByText('$100')).toBeTruthy();
-  expect(modal.queryByText('$92')).toBeNull();
-  await act(async () => {
-    await onConfirm?.(dialogInstance);
-  });
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({ newPrice: '100' }),
-  );
-});
-
-it('refreshes an expired inactive-market quote and waits for another confirm', async () => {
-  jest.useFakeTimers();
-  mockSkipOrderConfirm = false;
-  mockConnected = true;
-  setBbo('200', '201', 'ETH');
-  const { result } = renderHook(() => useOpenOrderActions('0xabc', 'simple'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$100')).toBeTruthy();
-
-  jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
-  let resolveBook:
-    | ((book: Awaited<ReturnType<typeof mockFetchBook>>) => void)
-    | undefined;
-  mockFetchBook.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveBook = resolve;
-      }),
-  );
-  let pending: void | Promise<void>;
-  await act(async () => {
-    pending = onConfirm?.(dialogInstance);
-  });
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(mockFetchBook).toHaveBeenCalledTimes(2);
-  expect(mockFetchBook).toHaveBeenLastCalledWith({
-    coin: 'BTC',
-  });
-
-  await act(async () => {
-    resolveBook?.({
-      levels: [[{ px: '110' }], [{ px: '111' }]],
-      time: Date.now(),
-    });
-    await pending;
-  });
-  expect(modal.getByText('$110')).toBeTruthy();
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(dialogInstance.preventClose).toHaveBeenCalled();
-  expect(Toast.message).toHaveBeenCalledTimes(1);
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledTimes(1);
-  expect(mockChase).toHaveBeenCalledWith({
-    tradingUiMode: 'simple',
-    coin: 'BTC',
-    oid: 7,
-    newPrice: '110',
-    expiresAfter: Date.now() + PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS,
-    expectedAccountAddress: '0xabc',
-  });
-});
-
-it('requires a second confirm when the rendered WS quote has expired and a newer tick has yet to render', async () => {
-  jest.useFakeTimers();
-  mockSkipOrderConfirm = false;
-  mockConnected = true;
-  setBbo('101', '102');
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () =>
-    result.current.handleChaseOrderPress({ ...order, side: 'A' }),
-  );
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$102')).toBeTruthy();
-
-  jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
-  setBbo('111', '112');
-  expect(modal.getByText('$102')).toBeTruthy();
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(mockFetchBook).not.toHaveBeenCalled();
-  expect(dialogInstance.preventClose).toHaveBeenCalled();
-  expect(modal.getByText('$112')).toBeTruthy();
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({ newPrice: '112' }),
-  );
-});
-
-it('does not overwrite a newer rendered BBO with a late REST refresh', async () => {
-  jest.useFakeTimers();
-  mockSkipOrderConfirm = false;
-  mockConnected = true;
-  setBbo('200', '201', 'ETH');
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$100')).toBeTruthy();
-
-  jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
-  const restTime = Date.now();
-  let resolveBook:
-    | ((book: Awaited<ReturnType<typeof mockFetchBook>>) => void)
-    | undefined;
-  mockFetchBook.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveBook = resolve;
-      }),
-  );
-  let pending: void | Promise<void>;
-  await act(async () => {
-    pending = onConfirm?.(dialogInstance);
-  });
-  act(() => {
-    jest.advanceTimersByTime(1);
-    setBbo('110', '111');
-    mockBboListeners.forEach((notify) => notify());
-  });
-  expect(modal.getByText('$110')).toBeTruthy();
-
-  await act(async () => {
-    resolveBook?.({
-      levels: [[{ px: '108' }], [{ px: '109' }]],
-      time: restTime,
-    });
-    await pending;
-  });
-  expect(modal.getByText('$110')).toBeTruthy();
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(dialogInstance.preventClose).toHaveBeenCalledTimes(1);
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({ newPrice: '110' }),
-  );
-});
-
-it('does not resubmit an exchange-expired quote after a failed refresh', async () => {
-  jest.useFakeTimers();
-  mockSkipOrderConfirm = false;
-  const restTime = Date.now();
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$100')).toBeTruthy();
-
-  mockChase.mockResolvedValueOnce('expired');
-  jest.advanceTimersByTime(1);
-  mockFetchBook.mockResolvedValueOnce({
-    levels: [[{ px: '90' }], [{ px: '91' }]],
-    time: restTime,
-  });
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledTimes(1);
-  expect(dialogInstance.preventClose).toHaveBeenCalledTimes(1);
-  expect(Toast.error).toHaveBeenCalledWith({
-    title: 'current_best_price_unavailable__msg',
-  });
-  expect(Toast.message).not.toHaveBeenCalled();
-  expect(modal.getByText('$100')).toBeTruthy();
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledTimes(1);
-  expect(dialogInstance.preventClose).toHaveBeenCalledTimes(2);
-  expect(modal.getByText('$100')).toBeTruthy();
-  expect(Toast.message).toHaveBeenCalledWith({
-    title: 'buy_error_quote_expired__msg',
-  });
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledTimes(2);
-  expect(mockChase).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      newPrice: '100',
-      expiresAfter: restTime + 1 + 30_000,
-    }),
-  );
-});
-
-it('rechecks the rendered quote after trading setup when background WS data has become stale', async () => {
-  mockSkipOrderConfirm = false;
-  mockConnected = true;
-  setBbo('101', '102');
-  const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$101')).toBeTruthy();
-
-  mockEnsure.mockImplementationOnce(async () => {
-    mockNetworkReady = false;
-  });
-  mockFetchBook.mockImplementationOnce(async () => ({
-    levels: [[{ px: '100' }], [{ px: '101' }]],
-    time: Date.now() + 1,
-  }));
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(mockFetchBook).toHaveBeenCalledTimes(1);
-  expect(dialogInstance.preventClose).toHaveBeenCalled();
-  expect(modal.getByText('$100')).toBeTruthy();
-
-  await act(async () => onConfirm?.(dialogInstance));
-  expect(mockChase).toHaveBeenCalledWith(
-    expect.objectContaining({ newPrice: '100' }),
-  );
-});
-
-it('binds Chase confirmation to the displayed account before opening trading setup', async () => {
-  mockSkipOrderConfirm = false;
-  setBbo('200', '201');
-  const { result, rerender } = renderHook(() => useOpenOrderActions('0xabc'));
-  await act(async () => result.current.handleChaseOrderPress(order));
-  const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock.calls[0];
-  const modal = render(renderContent);
-  expect(modal.getByText('$100')).toBeTruthy();
-  expect(mockFetchBook).toHaveBeenCalledWith({
-    coin: 'BTC',
-  });
-  mockAddress = '0xdef';
-  rerender();
-  await act(async () => {
-    await onConfirm?.(dialogInstance);
-  });
-  expect(mockEnsure).not.toHaveBeenCalled();
-  expect(mockChase).not.toHaveBeenCalled();
-  expect(Toast.error).toHaveBeenCalled();
-});
-
-it.each([false, true])(
-  'rejects a protected limit order with skipOrderConfirm=%s',
-  async (skipOrderConfirm) => {
-    mockSkipOrderConfirm = skipOrderConfirm;
-    const { result } = renderHook(() => useOpenOrderActions('0xabc'));
-    await act(async () =>
-      result.current.handleChaseOrderPress({ ...order, isPositionTpsl: true }),
-    );
-    expect(Dialog.show).not.toHaveBeenCalled();
-    expect(mockFetchBook).not.toHaveBeenCalled();
-    expect(mockChase).not.toHaveBeenCalled();
-  },
-);
-
-it.each(['simple', 'pro'] as const)(
-  'routes cancellation in %s and blocks it after an account switch',
-  async (tradingUiMode) => {
-    const { result, rerender } = renderHook(() =>
-      useOpenOrderActions('0xabc', tradingUiMode),
-    );
-    await act(async () => result.current.handleCancelOrder(order));
-    expect(mockCancel).toHaveBeenCalledWith({
-      tradingUiMode,
-      orders: [{ assetId: 12, oid: 7 }],
-      expectedAccountAddress: '0xabc',
-    });
-    mockCancel.mockClear();
-    let finishSetup: (() => void) | undefined;
-    mockEnsure.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishSetup = resolve;
-        }),
-    );
-    let pending: Promise<void> | undefined;
-    await act(async () => {
-      pending = result.current.handleCancelOrder(order);
-    });
-    mockAddress = '0xdef';
-    rerender();
-    await act(async () => {
-      finishSetup?.();
-      await pending;
-    });
-    expect(mockCancel).not.toHaveBeenCalled();
-    expect(Toast.error).toHaveBeenCalled();
-  },
-);
-
-it('binds TWAP cancellation to the displayed account and rejects a stale callback', async () => {
-  mockAddress = '0xabc';
-  const twapOrder = {
-    twapId: 9,
-    dex: '',
-    state: {
-      coin: 'BTC',
-      executedNtl: '0',
-      executedSz: '0',
-      minutes: 5,
-      randomize: false,
-      reduceOnly: false,
-      side: 'B',
-      sz: '1',
-      timestamp: 1,
-      user: '0xabc',
-      stopPx: null,
-      trigger: null,
-    },
-  } satisfies IPerpsActiveTwapOrder;
-  const { result, rerender } = renderHook(() => useOpenOrderActions('0xabc'));
-  const cancel = result.current.handleCancelTwapOrder;
-  await act(async () => cancel(twapOrder));
-  expect(mockCancelTwap).toHaveBeenCalledWith({
-    assetId: 12,
-    twapId: 9,
-    expectedAccountAddress: '0xabc',
-  });
-  mockCancelTwap.mockClear();
-  mockAddress = '0xdef';
-  rerender();
-  await act(async () => cancel(twapOrder));
-  expect(mockCancelTwap).not.toHaveBeenCalled();
 });

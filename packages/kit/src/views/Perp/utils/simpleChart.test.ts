@@ -98,36 +98,25 @@ describe('simple Perps chart data', () => {
 describe('simple chart summary fallback', () => {
   const dayPerformance = { change: '-10', changePercent: -5 };
 
-  it('uses 24-hour performance for an unavailable 1D range or candlestick mode', () => {
-    expect(getSimpleChartDisplayPerformance(undefined, dayPerformance)).toEqual(
-      dayPerformance,
-    );
-    expect(
-      getSimpleChartDisplayPerformance(
-        { coin: 'BTC', range: '1D' },
-        dayPerformance,
-      ),
-    ).toEqual(dayPerformance);
-  });
-
-  it('does not label 24-hour performance as a different selected range', () => {
-    const performance = { coin: 'BTC', range: '1W' as const };
-    expect(
-      getSimpleChartDisplayPerformance(performance, dayPerformance),
-    ).toEqual(performance);
-  });
-
-  it('preserves computed performance including a zero change', () => {
-    const performance = {
-      coin: 'BTC',
-      range: '1D' as const,
-      change: '0',
-      changePercent: 0,
-    };
-    expect(
-      getSimpleChartDisplayPerformance(performance, dayPerformance),
-    ).toEqual(performance);
-  });
+  it.each([
+    [undefined, dayPerformance],
+    [{ coin: 'BTC', range: '1D' }, dayPerformance],
+    [
+      { coin: 'BTC', range: '1W' },
+      { coin: 'BTC', range: '1W' },
+    ],
+    [
+      { coin: 'BTC', range: '1D', change: '0', changePercent: 0 },
+      { coin: 'BTC', range: '1D', change: '0', changePercent: 0 },
+    ],
+  ] as const)(
+    'selects the displayed range performance for %j',
+    (range, expected) => {
+      expect(getSimpleChartDisplayPerformance(range, dayPerformance)).toEqual(
+        expected,
+      );
+    },
+  );
 
   it('calculates the amount and percent for a held chart point together', () => {
     expect(

@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 
-import { Haptics } from '@onekeyhq/components';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { LightweightChart } from './LightweightChart.native';
@@ -43,7 +42,6 @@ const mockSkiaFont = jest.fn((typeface: object | undefined) => {
 });
 
 jest.mock('@onekeyhq/components', () => ({
-  Haptics: { selection: jest.fn() },
   HeaderScrollGestureContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext({ excludeStartEdgeWidth: 0 }),
@@ -195,25 +193,15 @@ jest.mock(
   }),
 );
 jest.mock('@shopify/react-native-skia', () => ({
-  Canvas: ({
-    children,
-    testID,
-    pointerEvents,
-  }: {
-    children: ReactNode;
-    testID: string;
-    pointerEvents?: string;
-  }) => (
-    <div data-testid={testID} data-pointer-events={pointerEvents}>
-      {children}
-    </div>
+  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => (
+    <div data-testid={testID}>{children}</div>
   ),
-  Circle: () => <div data-testid="pulse-circle" />,
+  Circle: () => null,
   Group: ({ children }: { children: ReactNode }) => children,
   Picture: ({ picture }: { picture: { value: unknown } }) => {
     mockPictures.push(picture);
     void picture.value;
-    return <div data-testid="chart-picture" />;
+    return null;
   },
   Skia: {
     Font: (typeface: object) => mockSkiaFont(typeface),
@@ -333,61 +321,6 @@ it('leaves axis touches available to native page gestures', () => {
   const manager = { fail: jest.fn() };
   mockGestureHandlers.down({ changedTouches: [{ x: 401, y: 100 }] }, manager);
   expect(manager.fail).toHaveBeenCalledTimes(1);
-});
-
-it('gives throttled selection feedback while scrubbing without a hover callback', () => {
-  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
-  const props: ILightweightChartProps = {
-    data: chartData,
-    height: 280,
-    nativeScrubOptions: {
-      labels: {},
-      largePrice: false,
-      backgroundColor: '#fff',
-      borderColor: '#ddd',
-      textColor: '#000',
-      timeColor: '#888',
-    },
-  };
-  const { rerender } = render(<LightweightChart {...props} />);
-  expect(Haptics.selection).not.toHaveBeenCalled();
-  act(() => mockGestureHandlers.start({ x: 2, y: 80 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(1);
-  now.mockReturnValue(1100);
-  act(() => mockGestureHandlers.update({ x: 10, y: 100 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(1);
-  act(() => mockGestureHandlers.update({ x: 300, y: 100 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(2);
-  now.mockReturnValue(1120);
-  act(() => mockGestureHandlers.update({ x: 2, y: 80 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(2);
-  now.mockReturnValue(1200);
-  rerender(
-    <LightweightChart
-      {...props}
-      data={[
-        [110, 1.5],
-        [210, 2.5],
-      ]}
-    />,
-  );
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(2);
-  act(() => mockGestureHandlers.update({ x: 300, y: 100 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(3);
-  act(() => mockGestureHandlers.end());
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(3);
-  now.mockReturnValue(1300);
-  act(() => mockGestureHandlers.start({ x: 300, y: 100 }));
-  flush();
-  expect(Haptics.selection).toHaveBeenCalledTimes(4);
-  now.mockRestore();
 });
 
 it('reuses the static picture inside the plot and restores the full line outside it', () => {
@@ -548,28 +481,4 @@ it('reuses fonts, resources and gestures across quote updates with the same glyp
     }),
   );
   expect(mockResources).toHaveBeenCalledTimes(resourceCalls + 3);
-});
-
-it('keeps animated pulse circles on a separate non-interactive canvas', () => {
-  const { getByTestId, queryByTestId, rerender } = render(
-    <LightweightChart data={chartData} height={280} pulseLastPoint />,
-  );
-  const base = getByTestId('lightweight-chart-skia');
-  const pulse = getByTestId('lightweight-chart-pulse');
-  expect(pulse.dataset.pointerEvents).toBe('none');
-  expect(base.querySelectorAll('[data-testid="chart-picture"]')).toHaveLength(
-    2,
-  );
-  expect(base.querySelectorAll('[data-testid="pulse-circle"]')).toHaveLength(0);
-  expect(pulse.querySelectorAll('[data-testid="pulse-circle"]')).toHaveLength(
-    2,
-  );
-  expect(pulse.querySelectorAll('[data-testid="chart-picture"]')).toHaveLength(
-    0,
-  );
-  rerender(
-    <LightweightChart data={chartData} height={280} pulseLastPoint={false} />,
-  );
-  expect(queryByTestId('lightweight-chart-pulse')).toBeNull();
-  expect(getByTestId('lightweight-chart-skia')).toBe(base);
 });

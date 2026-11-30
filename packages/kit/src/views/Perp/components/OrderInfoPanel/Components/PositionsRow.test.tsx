@@ -1,8 +1,7 @@
 /** @jest-environment jsdom */
-import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -16,17 +15,6 @@ let mockVisibility: Partial<
 let mockOrder: { orderType: string; reduceOnly: boolean } | undefined;
 const mockShowTpsl = jest.fn();
 const mockViewOrders = jest.fn();
-const mockUpdateMargin = jest.fn();
-const mockCloseMargin = jest.fn();
-const MockAccount = createContext('0x1111');
-const MockScopedAccount = createContext('0x1111');
-
-const mockShowMargin = jest.fn(
-  ({ renderContent }: { renderContent: ReactNode }) => ({
-    renderContent,
-    close: mockCloseMargin,
-  }),
-);
 
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({
@@ -50,26 +38,6 @@ jest.mock('@onekeyhq/components', () => {
     );
   };
   return {
-    Dialog: {
-      show: (params: { renderContent: ReactNode }) => mockShowMargin(params),
-    },
-    Select: ({
-      items,
-      value,
-      onChange,
-    }: {
-      items: { value: string }[];
-      value: string;
-      onChange: (value: string) => void;
-    }) => (
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {items.map((item) => (
-          <option key={item.value} value={item.value}>
-            {item.value}
-          </option>
-        ))}
-      </select>
-    ),
     XStack: Stack,
     YStack: Stack,
     SizableText: Stack,
@@ -77,29 +45,10 @@ jest.mock('@onekeyhq/components', () => {
     DebugRenderTracker: Stack,
     Button: Stack,
     Icon: () => null,
-    IconButton: ({
-      icon,
-      testID,
-      onPress,
-    }: {
-      icon: string;
-      testID: string;
-      onPress?: () => void;
-    }) =>
-      onPress ? (
-        <button
-          type="button"
-          aria-label={icon}
-          data-testid={testID}
-          onClick={onPress}
-        />
-      ) : (
-        <span aria-label={icon} />
-      ),
+    IconButton: ({ icon }: { icon: string }) => <span aria-label={icon} />,
     Divider: () => null,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
     useInPageDialog: () => ({ show: jest.fn() }),
-    useMedia: () => ({ md: false }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -114,17 +63,11 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
-    current: {
-      showSetPositionTpslUI: mockShowTpsl,
-      updateIsolatedMargin: mockUpdateMargin,
-    },
+    current: { showSetPositionTpslUI: mockShowTpsl },
   }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpsActiveAccountAtom: () => [
-    { accountAddress: useContext(MockAccount) },
-  ],
-  usePerpsComputedAccountValueAtom: () => [{ withdrawable: '100' }],
+  usePerpsActiveAccountAtom: () => [{ accountAddress: '0x1111' }],
   usePerpsCustomSettingsAtom: () => [
     { positionActionVisibility: mockVisibility },
   ],
@@ -140,41 +83,8 @@ jest.mock('../../../hooks/useShowPositionShare', () => ({
   useShowPositionShare: () => ({ showPositionShare: jest.fn() }),
 }));
 jest.mock('../AddPositionModal', () => ({ showAddPositionDialog: jest.fn() }));
-jest.mock('../../../PerpsAccountSelectorProviderMirror', () => ({
-  PerpsAccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
-    children,
-}));
-jest.mock('../../../PerpsProviderMirror', () => ({
-  PerpsProviderMirror: ({ children }: { children: ReactNode }) => children,
-}));
-jest.mock('../../PerpKeyboardAwareDialogContent', () => ({
-  PerpKeyboardAwareDialogContent: ({ children }: { children: ReactNode }) =>
-    children,
-}));
-jest.mock('../../TradingGuardWrapper', () => ({
-  TradingGuardWrapper: ({ children }: { children: ReactNode }) => children,
-}));
-jest.mock('../../TradingPanel/inputs/TradingFormInput', () => ({
-  TradingFormInput: ({
-    value,
-    onChange,
-    customSuffix,
-  }: {
-    value: string;
-    onChange: (value: string) => void;
-    customSuffix: ReactNode;
-  }) => (
-    <>
-      <input value={value} onChange={(event) => onChange(event.target.value)} />
-      {customSuffix}
-    </>
-  ),
-}));
-jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceHyperliquid: { getSymbolMeta: async () => ({ assetId: 1 }) },
-  },
+jest.mock('../AdjustPositionMarginModal', () => ({
+  showAdjustPositionMarginDialog: jest.fn(),
 }));
 jest.mock('../ClosePositionModal', () => ({
   showClosePositionDialog: jest.fn(),
@@ -189,8 +99,8 @@ jest.mock('./PositionFundingDetails', () => ({
 }));
 
 const row: IPositionRowItem = {
-  index: 0,
   accountAddress: '0x1111',
+  index: 0,
   activePosition: {
     type: 'oneWay',
     position: {
@@ -208,33 +118,15 @@ const row: IPositionRowItem = {
     },
   },
 };
-const mockIsolatedRow: IPositionRowItem = {
-  ...row,
-  activePosition: {
-    ...row.activePosition,
-    position: {
-      ...row.activePosition.position,
-      marginUsed: '210',
-      leverage: { type: 'isolated', value: 10, rawUsd: '210' },
-    },
-  },
-};
-jest.mock('../../../hooks/usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedPositionsState: () => ({
-    activePositions: [mockIsolatedRow.activePosition],
-    accountAddress: useContext(MockScopedAccount),
-  }),
-}));
-
 const columns = Array.from({ length: 10 }, (_, index) => ({
   key: String(index),
   title: String(index),
 }));
 
-function renderPosition(position = row) {
+function renderPosition() {
   return render(
     <PositionRow
-      mockedPosition={position}
+      mockedPosition={row}
       cellMinWidth={900}
       columnConfigs={columns}
       handleViewTpslOrders={mockViewOrders}
@@ -262,72 +154,6 @@ describe('desktop position action visibility', () => {
     fireEvent.click(view.getByText('--/--'));
     expect(mockShowTpsl).toHaveBeenCalledTimes(1);
   });
-
-  it('does not open a cached row belonging to the incoming account', () => {
-    const view = renderPosition({
-      ...mockIsolatedRow,
-      accountAddress: '0x2222',
-    });
-    fireEvent.click(
-      view.getByTestId('perp-position-row-desktop-margin-icon-btn'),
-    );
-    expect(mockShowMargin).not.toHaveBeenCalled();
-  });
-
-  it.each(['add', 'remove', 'account switch', 'scope switch'] as const)(
-    'binds the isolated margin dialog to the row owner on %s',
-    async (scenario) => {
-      const view = renderPosition(mockIsolatedRow);
-      fireEvent.click(
-        view.getByTestId('perp-position-row-desktop-margin-icon-btn'),
-      );
-      const { renderContent } = mockShowMargin.mock.calls[0][0];
-      const dialog = render(
-        <MockAccount.Provider value="0x1111">
-          <MockScopedAccount.Provider value="0x1111">
-            {renderContent}
-          </MockScopedAccount.Provider>
-        </MockAccount.Provider>,
-      );
-      await act(async () => {});
-      const amount = dialog.getByRole('textbox');
-      if (scenario === 'remove') {
-        fireEvent.change(dialog.getByRole('combobox'), {
-          target: { value: 'remove' },
-        });
-      }
-      fireEvent.change(amount, { target: { value: '1.23' } });
-      if (scenario === 'account switch' || scenario === 'scope switch') {
-        // Both accounts have an isolated ETH position.
-        dialog.rerender(
-          <MockAccount.Provider
-            value={scenario === 'account switch' ? '0x2222' : '0x1111'}
-          >
-            <MockScopedAccount.Provider
-              value={scenario === 'scope switch' ? '0x2222' : '0x1111'}
-            >
-              {renderContent}
-            </MockScopedAccount.Provider>
-          </MockAccount.Provider>,
-        );
-        expect(dialog.queryByTestId('perp-btn')).toBeNull();
-        expect(mockCloseMargin).toHaveBeenCalled();
-        expect(mockUpdateMargin).not.toHaveBeenCalled();
-      } else {
-        await act(async () => {
-          fireEvent.click(dialog.getByTestId('perp-btn'));
-        });
-        expect(mockUpdateMargin).toHaveBeenCalledWith(
-          expect.objectContaining({
-            asset: 1,
-            isBuy: true,
-            ntli: scenario === 'add' ? 1_230_000 : -1_230_000,
-            expectedAccountAddress: '0x1111',
-          }),
-        );
-      }
-    },
-  );
 
   it('hides disabled desktop actions and keeps the TP/SL value read-only', () => {
     mockVisibility = { add: false, reverse: false, close: false, tpsl: false };

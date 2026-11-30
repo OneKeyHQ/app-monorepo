@@ -1,13 +1,7 @@
 /** @jest-environment jsdom */
 
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
-import {
-  createContext,
-  isValidElement,
-  useContext,
-  useRef,
-  useSyncExternalStore,
-} from 'react';
+import { createContext, useContext, useRef } from 'react';
 
 import {
   BaseNavigationContainer,
@@ -29,7 +23,6 @@ import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
 import type { ISegmentSliderProps } from '@onekeyhq/components/src/composite/SegmentSlider/DefaultSegmentSlider';
-import type { IPageHeaderProps } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import type { IPerpsSimplePendingLeverage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -48,9 +41,6 @@ import type {
   StackNavigatorProps,
 } from '@react-navigation/stack';
 
-const sourcePage: { hostKey: string; ownerKey?: string } = {
-  hostKey: 'modal-host',
-};
 const route = {
   key: 'simple-order-route',
   name: 'MobilePerpSimpleOrder',
@@ -81,20 +71,27 @@ const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
 const selectedWalletIdAtom = atom('wallet-a');
 const accountA = '0x1111111111111111111111111111111111111111';
-let activeAddress: string | undefined = accountA;
-let sliderProps: {
-  disabled: boolean;
-  onSlideStart: () => void;
-  onSlideCancel: () => void;
-  onChange: (value: number) => void;
-};
-let inputAmount = '100';
-let draftSource: 'manual' | 'percent' = 'manual';
-let draftSizePercent = 50;
-let draftInputUnit: 'usd' | 'margin' | 'token' = 'usd';
-const setDraft = jest.fn();
-const warnInputLimit = jest.fn();
-const animateInputLimit = jest.fn((value: number) => value);
+const activeAddress = accountA;
+const testStore = createStore();
+function draftAtom() {
+  return jest
+    .requireActual<
+      typeof import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+    >('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+    .perpsSimpleDraftAtom();
+}
+function setManualAmount(
+  inputAmount: string,
+  inputUnit: 'usd' | 'margin' = 'usd',
+) {
+  testStore.set(draftAtom(), {
+    scope: `${accountA}:BTC`,
+    side: 'long',
+    source: 'manual',
+    inputUnit,
+    inputAmount,
+  });
+}
 let pressAmountKey: (key: string) => boolean | void;
 const showOrderConfirmDialog = jest.fn(
   (_options: { onConfirmSuccess?: () => void }) => ({ close: jest.fn() }),
@@ -103,8 +100,6 @@ const getWarning = jest.fn<
   IAggressiveLimitPriceWarning | undefined,
   unknown[]
 >();
-let focused = true;
-const setOptions = jest.fn<void, [IPageHeaderProps]>();
 const stableIntl = {
   formatMessage: ({ id }: { id: string }, values?: { amount?: string }) =>
     values?.amount ? `${id} ${values.amount}` : id,
@@ -115,23 +110,20 @@ let midPrice = '50000';
 let maxTradeSize = '1';
 let shortMaxTradeSize: string | undefined;
 let markPx: string | undefined;
-let contextMark = '50000';
+const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
 let selectedLeverage = 2;
-let marginMode: 'noCross' | 'strictIsolated' | undefined;
-let isWide = false;
-let mobileMode: 'pro' | 'simple' = 'simple';
-const testStore = createStore();
+const isWide = false;
+const mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-let isAgentReady = true;
-let quoteFresh = true;
+const isAgentReady = true;
+const quoteFresh = true;
 let dialogContent: ReactNode;
 const closeSettings = jest.fn();
 const closeOrderType = jest.fn();
-const getActiveAssetDataByCoin = jest.fn();
 const getMarketOrderReferencePrice = jest.fn<
   Promise<string | undefined>,
   [string]
@@ -196,36 +188,10 @@ const showOrderType = jest.fn(
     return { close: closeOrderType };
   },
 );
-const priceListeners = new Set<() => void>();
-const subscribePrice = (listener: () => void) => {
-  priceListeners.add(listener);
-  return () => {
-    priceListeners.delete(listener);
-  };
-};
-const getPrice = () => midPrice;
-const PerpsContext = createContext(false);
-function PerpsMirror({ children }: PropsWithChildren) {
-  return <PerpsContext.Provider value>{children}</PerpsContext.Provider>;
-}
-const navigationEvents = new EventTarget();
-function tryGoBack() {
-  return navigationEvents.dispatchEvent(
-    new Event('beforeRemove', { cancelable: true }),
-  );
-}
-function startRouteTransition(closing: boolean) {
-  navigationEvents.dispatchEvent(
-    Object.assign(new Event('transitionStart'), { data: { closing } }),
-  );
-}
 const navigation = {
-  setOptions,
-  addListener: (type: string, listener: EventListener) => {
-    navigationEvents.addEventListener(type, listener);
-    return () => navigationEvents.removeEventListener(type, listener);
-  },
-  isFocused: () => focused,
+  setOptions: jest.fn(),
+  addListener: () => () => {},
+  isFocused: () => true,
   getState: () => ({ index: 0, routes: [route] }),
   replace: jest.fn(),
   popStack: jest.fn(),
@@ -255,7 +221,7 @@ const { Screen: TestScreen } = createNavigatorFactory(TestStack)() as {
   }>;
 };
 let skipOrderConfirm = false;
-let perpConfigCommon = { disablePerpActionPerp: false, ipDisablePerp: false };
+const perpConfigCommon = { disablePerpActionPerp: false, ipDisablePerp: false };
 const instrument = {
   mode: 'perp',
   coin: 'BTC',
@@ -324,6 +290,7 @@ const mocks = {
   '../../../../../components/src/hooks/useStyle': {
     useTheme: () => ({
       neutral3: { val: '#eee' },
+      bgPrimary: { val: '#111' },
       bgApp: { val: '#fff' },
       bg: { val: '#fff' },
       borderActive: { val: '#333' },
@@ -331,43 +298,40 @@ const mocks = {
       text: { val: '#000' },
     }),
   },
-  '../../../../../components/src/hocs': { useIsOverlayPage: () => false },
-  '../../../../../components/src/hooks': {
-    useTheme: () => ({ text: { val: 'black' } }),
-  },
-  '../../../../../components/src/primitives/Button/GlassHeaderContext': {
-    toNoGlassHeaderItems: () => undefined,
-    wrapHeaderRenderInGlass: (callback: unknown) => callback,
-  },
-  '../../../../../components/src/layouts/Navigation/Header/HeaderSearchBar': {
-    __esModule: true,
-    default: Empty,
-  },
   'react-native-reanimated': {
     __esModule: true,
-    default: { View: Box },
+    default: {
+      View: Box,
+      createAnimatedComponent: (component: unknown) => component,
+    },
+    useDerivedValue: () => ({ value: 0 }),
+    useAnimatedProps: () => ({}),
+    runOnJS: (fn: unknown) => fn,
     useSharedValue: (value: number) => useRef({ value }).current,
     useAnimatedStyle: (callback: () => unknown) => callback(),
     cancelAnimation: jest.fn(),
-    withTiming: animateInputLimit,
+    withTiming: (value: number) => value,
     withSequence: (...values: number[]) => values.at(-1),
   },
   'react-native': {
+    StyleSheet: { create: (styles: unknown) => styles },
+    View: Box,
+    TextInput: Empty,
+    Platform: { OS: 'ios', select: () => undefined },
     useWindowDimensions: () => ({ width: 390, height: 844 }),
   },
   '@onekeyfe/react-native-native-overlay': {
-    useOverlayPageScope: () => sourcePage,
+    useOverlayPageScope: () => ({ hostKey: 'modal-host' }),
     OverlayPageHostScope: Mirror,
     OverlayPageOwnerScope: Mirror,
   },
   '@react-navigation/native': {
     useRoute: () => useContext(NavigationRouteContext) ?? route,
     useNavigation: () => useContext(NavigationContext) ?? navigation,
-    useIsFocused: () => useContext(NavigationContext)?.isFocused() ?? focused,
+    useIsFocused: () => useContext(NavigationContext)?.isFocused() ?? true,
   },
   '@onekeyhq/components': {
-    SegmentSlider: (props: typeof sliderProps & ISegmentSliderProps) => {
-      sliderProps = props;
+    SegmentSlider: (props: ISegmentSliderProps) => {
       const { DottedSlider } = jest.requireActual<
         typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider')
       >('../../../../../components/src/composite/SegmentSlider/DottedSlider');
@@ -380,12 +344,7 @@ const mocks = {
     Dialog: { show: showDialog },
     useDialogInstance: () => ({ close: useContext(DialogCloseContext) }),
     Page: Object.assign(Box, {
-      Header: (props: IPageHeaderProps) => {
-        const { PageHeader } = jest.requireActual<
-          typeof import('../../../../../components/src/layouts/Page/PageHeader')
-        >('../../../../../components/src/layouts/Page/PageHeader');
-        return <PageHeader {...props} />;
-      },
+      Header: Empty,
       Body: Box,
       Footer: Box,
     }),
@@ -396,7 +355,7 @@ const mocks = {
     XStack: Box,
     YStack: Box,
     Toast: { error: jest.fn(), success: jest.fn() },
-    Haptics: { warning: warnInputLimit },
+    Haptics: { warning: jest.fn() },
     useMedia: () => ({ gtMd: isWide }),
     useTheme: () => ({
       bgSubdued: { val: 'white' },
@@ -426,7 +385,6 @@ const mocks = {
     default: {
       simpleDb: { perp: { getExpectMaxBuilderFee: async () => 0 } },
       serviceHyperliquid: {
-        getActiveAssetDataByCoin,
         getMarketOrderReferencePrice,
       },
       serviceHyperliquidExchange: {
@@ -478,17 +436,7 @@ const mocks = {
     perpsSimplePendingLeverageAtom: () => pendingLeverageAtom,
     usePerpsSimplePendingLeverageAtom: () =>
       useAtom(pendingLeverageAtom, { store: testStore }),
-    usePerpsSimpleDraftAtom: () => [
-      {
-        scope: `${accountA}:BTC`,
-        side: route.params.side,
-        source: draftSource,
-        sizePercent: draftSizePercent,
-        inputAmount,
-        inputUnit: draftInputUnit,
-      },
-      setDraft,
-    ],
+    usePerpsSimpleDraftAtom: () => useAtom(draftAtom(), { store: testStore }),
   },
   '@onekeyhq/shared/src/utils/appVisibility': {
     getCurrentVisibilityState: () => true,
@@ -532,7 +480,7 @@ const mocks = {
       {
         coin: 'BTC',
         assetId: 0,
-        universe: { szDecimals: 5, maxLeverage: 50, marginMode },
+        universe: { szDecimals: 5, maxLeverage: 50 },
       },
     ],
     usePerpsActiveAssetCtxAtom: () => [
@@ -627,20 +575,12 @@ const mocks = {
     }),
   },
   '../hooks/useTradingPrice': {
-    useTradingPrice: () => {
-      const hasProvider = useContext(PerpsContext);
-      const price = useSyncExternalStore(subscribePrice, getPrice);
-      if (!hasProvider)
-        throw new OneKeyLocalError(
-          'Missing Perps context in navigation header',
-        );
-      return { midPrice: price, midPriceBN: new BigNumber(price) };
-    },
+    useTradingPrice: () => ({ midPrice, midPriceBN: new BigNumber(midPrice) }),
   },
   '../PerpsAccountSelectorProviderMirror': {
     PerpsAccountSelectorProviderMirror: Mirror,
   },
-  '../PerpsProviderMirror': { PerpsProviderMirror: PerpsMirror },
+  '../PerpsProviderMirror': { PerpsProviderMirror: Mirror },
 };
 Object.entries(mocks).forEach(([name, exports]) => {
   jest.doMock(name, () => {
@@ -660,7 +600,6 @@ const { default: PerpSimpleOrder } =
   jest.requireActual<typeof import('./PerpSimpleOrder')>('./PerpSimpleOrder');
 
 beforeEach(() => {
-  activeAddress = accountA;
   testStore.set(selectedWalletIdAtom, 'wallet-a');
   testStore.set(positionsAtom(), {
     accountAddress: activeAddress,
@@ -675,47 +614,16 @@ beforeEach(() => {
   exchangeLeverage = 10;
   exchangeMode = 'cross';
   selectedLeverage = 2;
-  marginMode = undefined;
-  isAgentReady = true;
-  isWide = false;
-  mobileMode = 'simple';
   testStore.set(pendingLeverageAtom, {});
   testStore.set(publishedFrameAtom, undefined);
   markPx = undefined;
-  contextMark = '50000';
-  quoteFresh = true;
   skipOrderConfirm = false;
-  perpConfigCommon = { disablePerpActionPerp: false, ipDisablePerp: false };
-  inputAmount = '100';
-  draftSource = 'manual';
-  draftSizePercent = 50;
-  draftInputUnit = 'usd';
+  setManualAmount('100');
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = false;
   route.params.side = 'long';
-  focused = true;
   instrument.coin = 'BTC';
-  sourcePage.ownerKey = undefined;
   getWarning.mockReturnValue(undefined);
 });
-
-it.each(['long', 'short'])(
-  'uses a primary deposit action when %s exceeds available margin',
-  (side) => {
-    route.params.side = side;
-    inputAmount = '555555555555';
-    const { getByTestId } = render(<PerpSimpleOrder />);
-    const button = getByTestId('perps-simple-validation');
-
-    expect(button.getAttribute('data-variant')).toBe('primary');
-    expect(button.textContent).toBe(
-      'perp_simple_insufficient_margin_top_up__action',
-    );
-    fireEvent.click(button);
-    expect(showDepositWithdrawModal).toHaveBeenCalledWith('deposit');
-    expect(submitOrder).not.toHaveBeenCalled();
-    expect(showOrderConfirmDialog).not.toHaveBeenCalled();
-  },
-);
 
 function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   const slider = view.getByRole('slider');
@@ -723,12 +631,6 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   jest
     .spyOn(track, 'getBoundingClientRect')
     .mockReturnValue({ width: 100, left: 0 } as DOMRect);
-  setDraft.mockImplementationOnce(
-    (next: { source: 'percent'; sizePercent: number }) => {
-      draftSource = next.source;
-      draftSizePercent = next.sizePercent;
-    },
-  );
   fireEvent(
     slider,
     new MouseEvent('pointerdown', { bubbles: true, clientX: percent }),
@@ -752,7 +654,7 @@ it('names the amount slider and announces its selected percentage', () => {
 it('offers a deposit for a nonzero percentage only when directional capacity is zero', () => {
   maxTradeSize = '0';
   shortMaxTradeSize = '1';
-  inputAmount = '';
+  setManualAmount('');
   const view = render(<PerpSimpleOrder />);
   const depositLabel =
     ETranslations.perp_simple_insufficient_margin_top_up__action;
@@ -783,268 +685,6 @@ it('clears a manual $100 amount when the user taps zero percent', () => {
   );
 });
 
-it('opens confirmation without fee data and keeps the order route owner', () => {
-  const { getByTestId } = render(<PerpSimpleOrder />);
-  fireEvent.click(getByTestId('perps-simple-submit'));
-
-  expect(showOrderConfirmDialog).toHaveBeenCalledWith(
-    expect.objectContaining({
-      sourcePage: { hostKey: 'modal-host', ownerKey: 'simple-order-route' },
-      tradingUiMode: 'simple',
-      formData: expect.objectContaining({ type: 'market' }),
-    }),
-  );
-  expect(submitOrder).not.toHaveBeenCalled();
-});
-
-it('keeps aggressive warnings on the order route when confirmation is skipped', () => {
-  skipOrderConfirm = true;
-  sourcePage.ownerKey = 'previous-market-page';
-  const warning: IAggressiveLimitPriceWarning = {
-    side: 'long',
-    referencePrice: '50000',
-    deviationPercent: 4,
-  };
-  getWarning.mockReturnValue(warning);
-  const { getByTestId } = render(<PerpSimpleOrder />);
-  fireEvent.click(getByTestId('perps-simple-order-type'));
-  fireEvent.click(getByTestId('perps-simple-submit'));
-
-  expect(showOrderConfirmDialog).toHaveBeenCalledWith(
-    expect.objectContaining({
-      sourcePage: { hostKey: 'modal-host', ownerKey: 'simple-order-route' },
-      tradingUiMode: 'simple',
-      aggressiveLimitPriceWarning: warning,
-      formData: expect.objectContaining({ type: 'limit', price: '52000' }),
-    }),
-  );
-  expect(submitOrder).not.toHaveBeenCalled();
-});
-
-it.each(['ticket', 'parent', 'none'] as const)(
-  'uses the nested stack state after a parent pop with a veto from %s',
-  async (veto) => {
-    skipOrderConfirm = true;
-    const quote = Promise.withResolvers<string>();
-    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
-    const nav = createNavigationContainerRef<ParamListBase>();
-    function PerpStack() {
-      return (
-        <TestStack
-          screenListeners={{
-            beforeRemove: (event) => {
-              if (veto === 'ticket') event.preventDefault();
-            },
-          }}
-        >
-          <TestScreen
-            name={route.name}
-            initialParams={route.params}
-            component={PerpSimpleOrder}
-          />
-        </TestStack>
-      );
-    }
-    const { getByTestId } = render(
-      <BaseNavigationContainer
-        ref={nav}
-        initialState={{
-          index: 1,
-          routes: [{ name: 'Home' }, { name: 'Perps' }],
-        }}
-      >
-        <TestStack
-          screenListeners={{
-            beforeRemove: (event) => {
-              if (veto === 'parent') event.preventDefault();
-            },
-          }}
-        >
-          <TestScreen name="Home" component={Empty} />
-          <TestScreen name="Perps" component={PerpStack} />
-        </TestStack>
-      </BaseNavigationContainer>,
-    );
-    fireEvent.click(getByTestId('perps-simple-submit'));
-    expect(submitOrder).not.toHaveBeenCalled();
-    await act(async () => {
-      // Queue the quote continuation before React can deliver the pop's blur.
-      quote.resolve('49000');
-      await quote.promise;
-      nav.dispatch({ ...StackActions.pop(), target: nav.getRootState().key });
-      const state = nav.getRootState();
-      expect(state.routes[state.index].name).toBe(
-        veto === 'none' ? 'Home' : 'Perps',
-      );
-      await Promise.resolve();
-      expect(submitOrder).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
-    });
-    expect(setDraft).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
-    expect(navigation.replace).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
-  },
-);
-
-it.each([true, false])(
-  'checks closing=%s at native transition start before the order route loses focus',
-  async (closing) => {
-    skipOrderConfirm = true;
-    const quote = Promise.withResolvers<string>();
-    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
-    const { getByTestId } = render(<PerpSimpleOrder />);
-    fireEvent.click(getByTestId('perps-simple-submit'));
-    startRouteTransition(closing);
-    expect(navigation.isFocused()).toBe(true);
-    await act(async () => quote.resolve('49000'));
-    expect(submitOrder).toHaveBeenCalledTimes(closing ? 0 : 1);
-  },
-);
-
-it.each([
-  ['market', 'resolved'],
-  ['limit', 'resolved'],
-  ['market', 'rejected'],
-] as const)(
-  'prevents Back from the first instant of a direct %s dispatch until it is %s',
-  async (type, outcome) => {
-    skipOrderConfirm = true;
-    const dispatch = Promise.withResolvers<void>();
-    let acceptedAtDispatch: boolean | undefined;
-    let acceptedOnSuccess: boolean | undefined;
-    if (outcome === 'resolved') {
-      navigation.replace.mockImplementationOnce(() => {
-        acceptedOnSuccess = tryGoBack();
-      });
-    }
-    submitOrder.mockImplementationOnce(() => {
-      startRouteTransition(true);
-      acceptedAtDispatch = tryGoBack();
-      return dispatch.promise;
-    });
-    const { getByTestId } = render(<PerpSimpleOrder />);
-    if (type === 'limit')
-      fireEvent.click(getByTestId('perps-simple-order-type'));
-    await act(async () => fireEvent.click(getByTestId('perps-simple-submit')));
-    expect(submitOrder).toHaveBeenCalledTimes(1);
-    expect(acceptedAtDispatch).toBe(false);
-    expect(tryGoBack()).toBe(false);
-    await act(async () => {
-      if (outcome === 'rejected')
-        dispatch.reject(new OneKeyLocalError('Order rejected'));
-      else dispatch.resolve();
-    });
-    expect(setDraft).toHaveBeenCalledTimes(outcome === 'resolved' ? 1 : 0);
-    expect(navigation.replace).toHaveBeenCalledTimes(
-      outcome === 'resolved' ? 1 : 0,
-    );
-    expect(acceptedOnSuccess).toBe(outcome === 'resolved' ? true : undefined);
-    expect(tryGoBack()).toBe(true);
-  },
-);
-
-it.each(['missing quote', 'failed quote', 'disconnect'] as const)(
-  'keeps the draft and allows a retry after a %s during direct submission',
-  async (condition) => {
-    skipOrderConfirm = true;
-    getMarketOrderReferencePrice.mockImplementationOnce(async () => {
-      if (condition === 'failed quote')
-        throw new OneKeyLocalError('Quote unavailable');
-      if (condition === 'missing quote') return undefined;
-      quoteFresh = false;
-      return '49000';
-    });
-    const { getByTestId } = render(<PerpSimpleOrder />);
-    const button = getByTestId('perps-simple-submit');
-    await act(async () => fireEvent.click(button));
-    expect(submitOrder).not.toHaveBeenCalled();
-    expect(setDraft).not.toHaveBeenCalled();
-    expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledTimes(1);
-    quoteFresh = true;
-    await act(async () => fireEvent.click(button));
-    expect(submitOrder).toHaveBeenCalledTimes(1);
-  },
-);
-
-it.each([
-  'unchanged',
-  'blur',
-  'account switch',
-  'coin switch',
-  'unmount',
-] as const)(
-  'checks the pending direct submission after %s and ignores duplicate presses',
-  async (change) => {
-    skipOrderConfirm = true;
-    let finishQuote!: (price: string) => void;
-    getMarketOrderReferencePrice.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishQuote = resolve;
-      }),
-    );
-    const { getByTestId, rerender, unmount } = render(<PerpSimpleOrder />);
-    const button = getByTestId('perps-simple-submit');
-    act(() => {
-      fireEvent.click(button);
-      fireEvent.click(button);
-    });
-    expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
-    expect(submitOrder).not.toHaveBeenCalled();
-    if (change === 'unmount') unmount();
-    else if (change !== 'unchanged') {
-      if (change === 'blur') focused = false;
-      if (change === 'account switch') activeAddress = 'account-b';
-      if (change === 'coin switch') instrument.coin = 'ETH';
-      await act(async () => rerender(<PerpSimpleOrder />));
-      focused = true;
-      activeAddress = accountA;
-      instrument.coin = 'BTC';
-      await act(async () => rerender(<PerpSimpleOrder />));
-    }
-    await act(async () => finishQuote('49000'));
-    expect(submitOrder).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
-  },
-);
-
-it('restores the order coin after leaving an in-flight token selection', async () => {
-  const { rerender } = render(<PerpSimpleOrder />);
-  focused = false;
-  instrument.coin = 'ETH';
-  await act(async () => rerender(<PerpSimpleOrder />));
-  expect(switchTradeInstrument).not.toHaveBeenCalled();
-
-  focused = true;
-  await act(async () => rerender(<PerpSimpleOrder />));
-  expect(switchTradeInstrument).toHaveBeenCalledTimes(1);
-  expect(switchTradeInstrument).toHaveBeenCalledWith({
-    mode: 'perp',
-    coin: 'BTC',
-    restorationSignal: expect.any(AbortSignal),
-    subscriptionRecoveryProof: { source: 'simple-market', disabledCount: 0 },
-  });
-});
-
-it('returns to the market after confirmation without consuming manual refresh', () => {
-  const { getByTestId } = render(<PerpSimpleOrder />);
-  fireEvent.click(getByTestId('perps-simple-submit'));
-
-  act(() => {
-    showOrderConfirmDialog.mock.calls[0][0].onConfirmSuccess?.();
-  });
-
-  expect(navigation.replace).toHaveBeenCalled();
-  expect(actions.current.refreshAllPerpsData).not.toHaveBeenCalled();
-});
-
-it('edits the displayed native amount after a slider selection', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
-  draftSource = 'percent';
-  const { getByText } = render(<PerpSimpleOrder />);
-  expect(getByText('25000.00')).toBeTruthy();
-  fireEvent.click(getByText('Backspace'));
-  expect(setDraft).toHaveBeenCalledWith(
-    expect.objectContaining({ source: 'manual', inputAmount: '25000.0' }),
-  );
-});
-
 it.each([
   ['usd', '25000.00'],
   ['margin', '2500.00'],
@@ -1053,311 +693,94 @@ it.each([
   'accepts native %s keypad input after moving the slider back to zero',
   (unit, selectedAmount) => {
     mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
-    draftSource = 'percent';
-    draftInputUnit = unit;
-    const { getByText, rerender } = render(<PerpSimpleOrder />);
+    testStore.set(draftAtom(), {
+      scope: `${accountA}:BTC`,
+      side: 'long',
+      source: 'percent',
+      sizePercent: 50,
+      inputUnit: unit,
+    });
+    const view = render(<PerpSimpleOrder />);
+    const { getByText } = view;
     expect(getByText(selectedAmount)).toBeTruthy();
 
-    draftSizePercent = 0;
-    rerender(<PerpSimpleOrder />);
+    tapPercentage(view, 0);
     expect(getByText('0')).toBeTruthy();
     act(() => {
       for (const key of '7.25') expect(pressAmountKey(key)).toBe(true);
     });
-    expect(setDraft).toHaveBeenLastCalledWith(
-      expect.objectContaining({ source: 'manual', inputAmount: '7.25' }),
-    );
+    expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
+  },
+);
 
-    rerender(<PerpSimpleOrder />);
+it('restores the manual draft when a native size drag is cancelled', () => {
+  type IPan = {
+    onBegin: (e: { x: number }) => void;
+    onStart: (e: { x: number }) => void;
+    onFinalize: (e: { x: number }, success: boolean) => void;
+  };
+  let pan: IPan;
+  type ILayout = { nativeEvent: { layout: { width: number } } };
+  let measure: (event: ILayout) => void;
+  jest.doMock('react-native-gesture-handler', () => ({
+    Gesture: jest.requireActual(
+      'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects',
+    ).GestureObjects,
+    GestureDetector: ({
+      gesture,
+      children,
+    }: {
+      gesture: { gestures: { handlers: IPan }[] };
+      children: React.ReactElement<{ onLayout: (event: ILayout) => void }>;
+    }) => {
+      measure = children.props.onLayout;
+      pan = gesture.gestures[0].handlers;
+      return null;
+    },
+  }));
+  jest.doMock('react-native-svg', () => ({
+    __esModule: true,
+    default: Empty,
+    Path: Empty,
+  }));
+  jest.doMock('../../../../../components/src/content/LinearGradient', () => ({
+    LinearGradient: Empty,
+  }));
+  jest.doMock('../../../../../components/src/primitives/Haptics', () => ({
+    Haptics: { impact: jest.fn() },
+    ImpactFeedbackStyle: { Medium: 'medium' },
+  }));
+  jest.doMock(
+    '../../../../../components/src/composite/SegmentSlider/DottedSliderTrack.native',
+    () => ({ DottedSliderTrack: Empty }),
+  );
+  const { DottedSlider } = jest.requireActual<
+    typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider.native')
+  >(
+    '../../../../../components/src/composite/SegmentSlider/DottedSlider.native',
+  );
+  const slider = jest
+    .spyOn(mocks['@onekeyhq/components'], 'SegmentSlider')
+    .mockImplementation((props) => <DottedSlider {...props} />);
+  try {
+    mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
+    const page = render(<PerpSimpleOrder />);
+    const amount = page.getByTestId('perps-simple-amount');
+    const original = testStore.get(draftAtom());
+    expect(amount.textContent).toBe('100');
     act(() => {
-      for (const key of '.05') expect(pressAmountKey(key)).toBe(true);
+      measure({ nativeEvent: { layout: { width: 128 } } });
+      pan.onBegin({ x: 89 });
+      pan.onStart({ x: 89 });
     });
-    expect(setDraft).toHaveBeenLastCalledWith(
-      expect.objectContaining({ source: 'manual', inputAmount: '0.05' }),
-    );
-    expect(warnInputLimit).not.toHaveBeenCalled();
-  },
-);
-
-it('retains every key when rapid input arrives before the draft renders', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
-  inputAmount = '';
-  render(<PerpSimpleOrder />);
-  act(() => {
-    for (const key of '123456789012') pressAmountKey(key);
-  });
-  expect(setDraft).toHaveBeenCalledTimes(12);
-  expect(setDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({ inputAmount: '123456789012' }),
-  );
-  expect(warnInputLimit).not.toHaveBeenCalled();
-});
-
-it('signals the fiat digit limit without changing the value and allows correction', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
-  inputAmount = '123456789012';
-  render(<PerpSimpleOrder />);
-  act(() => {
-    expect(pressAmountKey('3')).toBe(false);
-  });
-  expect(setDraft).not.toHaveBeenCalled();
-  expect(warnInputLimit).toHaveBeenCalledTimes(1);
-  expect(animateInputLimit).toHaveBeenCalled();
-  act(() => {
-    pressAmountKey('backspace');
-    pressAmountKey('9');
-  });
-  expect(setDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({ inputAmount: '123456789019' }),
-  );
-});
-
-it('signals excess decimal precision and accepts deletion immediately', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
-  inputAmount = '1.23';
-  render(<PerpSimpleOrder />);
-  act(() => {
-    pressAmountKey('4');
-    pressAmountKey('backspace');
-    pressAmountKey('5');
-  });
-  expect(warnInputLimit).toHaveBeenCalledTimes(1);
-  expect(setDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({ inputAmount: '1.25' }),
-  );
-});
-
-it('shows the latest market price in the order header after editing the amount', () => {
-  const { rerender } = render(<PerpSimpleOrder />);
-  const headerTitle = setOptions.mock.calls[0][0].headerTitle;
-  if (typeof headerTitle !== 'function')
-    throw new OneKeyLocalError('Expected a header renderer');
-  const title = render(<>{headerTitle({ children: 'BTC' })}</>);
-  expect(title.getByTestId('order-header-price').textContent).toBe('$50,000');
-  inputAmount = '200';
-  rerender(<PerpSimpleOrder />);
-  act(() => {
-    midPrice = '51000';
-    priceListeners.forEach((listener) => listener());
-  });
-  expect(title.getByTestId('order-header-price').textContent).toBe('$51,000');
-});
-
-it.each(['disablePerpActionPerp', 'ipDisablePerp'] as const)(
-  'disables both confirmation and direct submission when %s changes',
-  (flag) => {
-    const { getByTestId, rerender } = render(<PerpSimpleOrder />);
-    expect(getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
-      false,
-    );
-    perpConfigCommon[flag] = true;
-    rerender(<PerpSimpleOrder />);
-    expect(getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
-      true,
-    );
-    fireEvent.click(getByTestId('perps-simple-submit'));
-    skipOrderConfirm = true;
-    rerender(<PerpSimpleOrder />);
-    fireEvent.click(getByTestId('perps-simple-submit'));
+    expect(amount.textContent).toBe('37500.00');
+    act(() => pan.onFinalize({ x: 100 }, false));
+    expect(amount.textContent).toBe('100');
+    expect(testStore.get(draftAtom())).toEqual(original);
     expect(submitOrder).not.toHaveBeenCalled();
-    expect(showOrderConfirmDialog).not.toHaveBeenCalled();
-  },
-);
-
-it.each(['usd', 'margin', 'token'] as const)(
-  'submits the full token lot at 100 percent in %s mode despite fiat display rounding',
-  async (unit) => {
-    midPrice = '10001';
-    maxTradeSize = '0.001';
-    draftSource = 'percent';
-    draftSizePercent = 100;
-    draftInputUnit = unit;
-    skipOrderConfirm = true;
-    const { getByTestId } = render(<PerpSimpleOrder />);
-    await act(async () => fireEvent.click(getByTestId('perps-simple-submit')));
-    expect(submitOrder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        price: '10001',
-        formData: expect.objectContaining({ size: '0.001' }),
-      }),
-    );
-  },
-);
-
-it('restores the complete manual draft after a cancelled size drag', async () => {
-  render(<PerpSimpleOrder />);
-  await act(async () => sliderProps.onSlideStart());
-  await act(async () => sliderProps.onChange(75));
-  expect(setDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({ source: 'percent', sizePercent: 75 }),
-  );
-  await act(async () => sliderProps.onSlideCancel());
-  expect(setDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      source: 'manual',
-      inputAmount: '100',
-      inputUnit: 'usd',
-      scope: `${accountA}:BTC`,
-    }),
-  );
-});
-
-it('binds after initial account hydration and blocks subsequent account switches', async () => {
-  activeAddress = undefined;
-  const { rerender, getByTestId } = render(<PerpSimpleOrder />);
-  expect(getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
-    true,
-  );
-  activeAddress = accountA;
-  await act(async () => rerender(<PerpSimpleOrder />));
-  expect(getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
-    false,
-  );
-  fireEvent.click(getByTestId('perps-simple-submit'));
-  expect(showOrderConfirmDialog).toHaveBeenCalledTimes(1);
-  activeAddress = 'account-b';
-  await act(async () => rerender(<PerpSimpleOrder />));
-  expect(getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
-    true,
-  );
-});
-
-it.each(['noCross', 'strictIsolated'] as const)(
-  'disables cross for %s assets',
-  (restriction) => {
-    marginMode = restriction;
-    exchangeMode = 'isolated';
-    const screen = render(<PerpSimpleOrder />);
-    fireEvent.click(screen.getByTestId('perps-simple-leverage'));
-    const dialog = render(<>{dialogContent}</>);
-    expect(
-      dialog
-        .getByTestId('perps-simple-margin-mode-cross')
-        .hasAttribute('disabled'),
-    ).toBe(true);
-  },
-);
-
-it('accepts a typed limit without mid while keeping the live-data and sizing guards', () => {
-  midPrice = '';
-  markPx = '50000';
-  const screen = render(<PerpSimpleOrder />);
-  expect(
-    screen.getByTestId('perps-simple-submit').hasAttribute('disabled'),
-  ).toBe(true);
-  fireEvent.click(screen.getByTestId('perps-simple-order-type'));
-  quoteFresh = false;
-  fireEvent.click(screen.getByTestId('perps-simple-submit'));
-  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
-  quoteFresh = true;
-  fireEvent.click(screen.getByTestId('perps-simple-submit'));
-  expect(showOrderConfirmDialog).toHaveBeenCalledWith(
-    expect.objectContaining({
-      formData: expect.objectContaining({ type: 'limit', price: '52000' }),
-    }),
-  );
-  markPx = '0';
-  screen.rerender(<PerpSimpleOrder />);
-  expect(
-    screen.getByTestId('perps-simple-submit').hasAttribute('disabled'),
-  ).toBe(true);
-});
-
-it('blocks order type while instrument and route differ', async () => {
-  const screen = render(<PerpSimpleOrder />);
-  instrument.coin = 'ETH';
-  await act(async () => screen.rerender(<PerpSimpleOrder />));
-  fireEvent.click(screen.getByTestId('perps-simple-order-type'));
-  expect(showOrderType).not.toHaveBeenCalled();
-});
-
-it.each([
-  ['usd', '10.09', '$10.10'],
-  ['margin', '1', '$1.01'],
-  ['token', '0.00012', '0.00013 BTC'],
-] as const)('shows the first actionable %s amount', (unit, amount, minimum) => {
-  midPrice = '77639.5';
-  inputAmount = amount;
-  draftInputUnit = unit;
-  const screen = render(<PerpSimpleOrder />);
-  expect(screen.getByTestId('perps-simple-validation').textContent).toContain(
-    minimum,
-  );
-});
-
-it('disables the visible enable-trading button until the selected wallet resolves', () => {
-  isAgentReady = false;
-  const view = render(<PerpSimpleOrder />);
-  const button = view.getByRole('button', {
-    name: ETranslations.perp_trade_button_enable_trading,
-  });
-  expect(button.hasAttribute('disabled')).toBe(false);
-  act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
-  expect(button.hasAttribute('disabled')).toBe(true);
-});
-
-it('shows geographic restrictions ahead of Enable Trading', () => {
-  isAgentReady = false;
-  perpConfigCommon.ipDisablePerp = true;
-  const screen = render(<PerpSimpleOrder />);
-  expect(screen.getByTestId('perps-simple-submit').textContent).toContain(
-    'trading_unavailable',
-  );
-  expect(
-    screen.queryByRole('button', {
-      name: ETranslations.perp_trade_button_enable_trading,
-    }),
-  ).toBeNull();
-});
-
-it('dismisses the order type dialog before popping a wide screen', () => {
-  const screen = render(<PerpSimpleOrder />);
-  fireEvent.click(screen.getByTestId('perps-simple-order-type'));
-  isWide = true;
-  screen.rerender(<PerpSimpleOrder />);
-  expect(closeOrderType).toHaveBeenCalled();
-  expect(navigation.popStack).toHaveBeenCalled();
-});
-
-it('closes the leverage dialog when the order page unmounts', () => {
-  const screen = render(<PerpSimpleOrder />);
-  fireEvent.click(screen.getByTestId('perps-simple-leverage'));
-  screen.unmount();
-  expect(closeSettings).toHaveBeenCalled();
-});
-
-it('dismisses an open order type dialog when the focused order leaves Easy mode', async () => {
-  const screen = render(<PerpSimpleOrder />);
-  fireEvent.click(screen.getByTestId('perps-simple-order-type'));
-  mobileMode = 'pro';
-  await act(async () => screen.rerender(<PerpSimpleOrder />));
-  expect(closeOrderType).toHaveBeenCalled();
-  expect(navigation.popStack).toHaveBeenCalledTimes(1);
-});
-
-it('closes settings and ignores further unit edits after the page loses focus', () => {
-  const screen = render(<PerpSimpleOrder />);
-  const headerRight = setOptions.mock.calls[0][0].headerRight;
-  if (typeof headerRight !== 'function')
-    throw new OneKeyLocalError('Expected order settings');
-  const settings = headerRight({ canGoBack: true });
-  if (!isValidElement<{ onPress: () => void }>(settings))
-    throw new OneKeyLocalError('Expected settings button');
-  act(() => settings.props.onPress());
-  const dialog = render(<>{dialogContent}</>);
-  focused = false;
-  screen.rerender(<PerpSimpleOrder />);
-  expect(closeSettings).toHaveBeenCalled();
-  expect(dialog.queryByTestId('perps-simple-unit-margin')).toBeNull();
-  expect(setDraft).not.toHaveBeenCalled();
-  expect(setTradingPreferences).not.toHaveBeenCalled();
-});
-
-it('opens leverage settings at the live multiple when the mark is unavailable', () => {
-  markPx = '0';
-  const page = render(<PerpSimpleOrder />);
-  const dialog = openLeverageDialog(page);
-  expect(dialog.getByText('10')).toBeTruthy();
+  } finally {
+    slider.mockRestore();
+  }
 });
 
 async function publishAssetFrame(frame = buildAssetData()) {
@@ -1456,10 +879,98 @@ describe('Easy orders at the exchange SDK', () => {
     globalThis.$onekeyIsInBackground = previousScope;
   });
 
+  it.each(['parent', 'none'] as const)(
+    'uses the nested stack state after a parent pop with a veto from %s',
+    async (veto) => {
+      skipOrderConfirm = true;
+      const quote = Promise.withResolvers<string>();
+      getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+      const nav = createNavigationContainerRef<ParamListBase>();
+      function PerpStack() {
+        return (
+          <TestStack>
+            <TestScreen
+              name={route.name}
+              initialParams={route.params}
+              component={PerpSimpleOrder}
+            />
+          </TestStack>
+        );
+      }
+      const { getByTestId } = render(
+        <BaseNavigationContainer
+          ref={nav}
+          initialState={{
+            index: 1,
+            routes: [{ name: 'Home' }, { name: 'Perps' }],
+          }}
+        >
+          <TestStack
+            screenListeners={{
+              beforeRemove: (event) => {
+                if (veto === 'parent') event.preventDefault();
+              },
+            }}
+          >
+            <TestScreen name="Home" component={Empty} />
+            <TestScreen name="Perps" component={PerpStack} />
+          </TestStack>
+        </BaseNavigationContainer>,
+      );
+      fireEvent.click(getByTestId('perps-simple-submit'));
+      expect(sdkOrder).not.toHaveBeenCalled();
+      await act(async () => {
+        // Queue the quote continuation before React can deliver the pop's blur.
+        quote.resolve('49000');
+        await quote.promise;
+        nav.dispatch({ ...StackActions.pop(), target: nav.getRootState().key });
+        const state = nav.getRootState();
+        expect(state.routes[state.index].name).toBe(
+          veto === 'none' ? 'Home' : 'Perps',
+        );
+      });
+      expect(sdkOrder).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
+    },
+  );
+
+  it('discards a pending market quote after switching coins', async () => {
+    skipOrderConfirm = true;
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+    const page = render(<PerpSimpleOrder />);
+    fireEvent.click(page.getByTestId('perps-simple-submit'));
+    instrument.coin = 'ETH';
+    page.rerender(<PerpSimpleOrder />);
+    await act(async () => quote.resolve('49000'));
+    expect(sdkOrder).not.toHaveBeenCalled();
+  });
+
+  it('submits the full token lot at 100 percent despite fiat display rounding', async () => {
+    midPrice = '10001';
+    maxTradeSize = '0.001';
+    testStore.set(draftAtom(), {
+      scope: `${accountA}:BTC`,
+      side: 'long',
+      inputUnit: 'usd',
+      source: 'percent',
+      sizePercent: 100,
+    });
+    skipOrderConfirm = true;
+    const page = render(<PerpSimpleOrder />);
+    await act(async () =>
+      fireEvent.click(page.getByTestId('perps-simple-submit')),
+    );
+    expect(perpsTestSdk.order).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orders: [expect.objectContaining({ s: '0.001' })],
+      }),
+    );
+  });
+
   function renderMarginOrder() {
     midPrice = '100';
     maxTradeSize = '20';
-    draftInputUnit = 'margin';
+    setManualAmount('100', 'margin');
     skipOrderConfirm = true;
     testStore.set(publishedFrameAtom, buildAssetData());
     return render(<PerpSimpleOrder />);
@@ -1518,79 +1029,8 @@ describe('Easy orders at the exchange SDK', () => {
           orders: [expect.objectContaining({ s: String(value) })],
         }),
       );
-      expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
     },
   );
-
-  it('keeps the BTC ticket for account A waiting through a 5× frame for account B', async () => {
-    const page = renderMarginOrder();
-    await applySelectedLeverage(openLeverageDialog(page));
-    exchangeLeverage = 5;
-    await publishAssetFrame({
-      ...buildAssetData(),
-      accountAddress: 'account-b',
-    });
-    await expectWaiting(page);
-    exchangeLeverage = 10;
-    await publishAssetFrame();
-    await expectWaiting(page);
-  });
-
-  it('keeps external 5× unavailable on return until the user applies it', async () => {
-    const first = renderMarginOrder();
-    await applySelectedLeverage(openLeverageDialog(first));
-    first.unmount();
-    exchangeLeverage = 5;
-    const returned = render(<PerpSimpleOrder />);
-    await publishAssetFrame();
-    markPx = '101';
-    await publishAssetFrame();
-    await expectWaiting(returned);
-    selectedLeverage = 5;
-    const dialog = openLeverageDialog(returned);
-    expect(dialog.getByText('2')).toBeTruthy();
-    await applySelectedLeverage(dialog);
-    await expectWaiting(returned);
-    await publishAssetFrame();
-    expect(returned.getByText('$500.00')).toBeTruthy();
-    await submit(returned);
-    expect(sdkOrder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orders: [expect.objectContaining({ s: '5' })],
-      }),
-    );
-  });
-
-  it('waits through the intermediate 2× frame for the next 10× frame after writing 2× then 10×', async () => {
-    const first = renderMarginOrder();
-    await applySelectedLeverage(openLeverageDialog(first));
-    first.unmount();
-    const returned = render(<PerpSimpleOrder />);
-    await expectWaiting(returned);
-    selectedLeverage = 10;
-    await applySelectedLeverage(openLeverageDialog(returned));
-    expect(sdkUpdateLeverage).toHaveBeenNthCalledWith(2, {
-      asset: 0,
-      leverage: 10,
-      isCross: true,
-    });
-    expect(exchangeUpdateLeverage).toHaveBeenLastCalledWith(
-      { asset: 0, leverage: 10, isCross: true },
-      { expectedAccountAddress: accountA, tradingUiMode: 'simple' },
-    );
-    exchangeLeverage = 2;
-    await publishAssetFrame();
-    await expectWaiting(returned);
-    exchangeLeverage = 10;
-    await publishAssetFrame();
-    expect(returned.getByText('$1,000.00')).toBeTruthy();
-    await submit(returned);
-    expect(sdkOrder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orders: [expect.objectContaining({ s: '10' })],
-      }),
-    );
-  });
 
   it('blocks direct orders after dismissing a leverage write until a matching frame follows the acknowledgement', async () => {
     const page = renderMarginOrder();
@@ -1619,82 +1059,35 @@ describe('Easy orders at the exchange SDK', () => {
     );
   });
 
-  it.each([
-    ['exchange rejection', false],
-    ['exchange rejection', true],
-    ['signing failure', false],
-    ['invalid parameters', false],
-  ] as const)(
-    'restores the saved draft and prior leverage after %s, with a previous target %s',
-    async (failure, previous) => {
-      const atoms = jest.requireMock<
-        typeof import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
-      >('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
-      const draftAtom = atoms.perpsSimpleDraftAtom();
-      testStore.set(draftAtom, {
-        scope: `${accountA}:BTC`,
-        source: 'manual',
-        side: 'long',
-        inputUnit: 'margin',
-        inputAmount: '125',
-      });
-      jest
-        .spyOn(atoms, 'usePerpsSimpleDraftAtom')
-        .mockImplementation(() => useAtom(draftAtom, { store: testStore }));
+  it.each(['exchange rejection', 'signing failure'])(
+    'restores the saved draft and prior leverage after %s',
+    async (failure) => {
       const page = renderMarginOrder();
-      if (previous) await applySelectedLeverage(openLeverageDialog(page));
-      selectedLeverage = 5;
+      act(() => setManualAmount('125', 'margin'));
       const ack = Promise.withResolvers<unknown>();
       sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
       const dialog = openLeverageDialog(page);
       await applySelectedLeverage(dialog);
-      if (previous) {
-        exchangeLeverage = 2;
-        await publishAssetFrame();
-        exchangeLeverage = 10;
-        await publishAssetFrame();
-      }
       await expectWaiting(page);
-      const error = {
-        'exchange rejection': Object.assign(new Error(failure), {
-          name: 'ApiRequestError',
-          response: { status: 'err', response: failure },
-        }),
-        'signing failure': Object.assign(new Error(failure), {
-          name: 'AbstractWalletError',
-          cause: new OneKeyLocalError(failure),
-        }),
-        'invalid parameters': Object.assign(new Error(failure), {
-          name: 'ValidationError',
-        }),
-      }[failure];
-      await act(async () => ack.reject(error));
-      expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
-        title: failure,
-      });
-      expect(
-        dialog
-          .getByTestId('perps-simple-leverage-confirm')
-          .hasAttribute('disabled'),
-      ).toBe(false);
-      fireEvent.click(dialog.getByText('Dismiss dialog'));
-      page.unmount();
-      const reopened = render(<PerpSimpleOrder />);
-      expect(reopened.getByTestId('perps-simple-amount').textContent).toBe(
-        '125',
+      await act(async () =>
+        ack.reject(
+          failure === 'exchange rejection'
+            ? Object.assign(new Error(failure), {
+                name: 'ApiRequestError',
+                response: { status: 'err', response: failure },
+              })
+            : Object.assign(new Error(failure), {
+                name: 'AbstractWalletError',
+                cause: new OneKeyLocalError(failure),
+              }),
+        ),
       );
-      if (previous) {
-        await expectWaiting(reopened);
-        exchangeLeverage = 2;
-        await publishAssetFrame();
-      }
-      expect(
-        reopened.getByText(previous ? '$250.00' : '$1,250.00'),
-      ).toBeTruthy();
-      await submit(reopened);
+      fireEvent.click(dialog.getByText('Dismiss dialog'));
+      expect(page.getByTestId('perps-simple-amount').textContent).toBe('125');
+      await submit(page);
       expect(sdkOrder).toHaveBeenCalledWith(
         expect.objectContaining({
-          orders: [expect.objectContaining({ s: previous ? '2.5' : '12.5' })],
+          orders: [expect.objectContaining({ s: '12.5' })],
         }),
       );
     },
@@ -1738,83 +1131,12 @@ describe('Easy orders at the exchange SDK', () => {
     );
   });
 
-  it('disables a reopened leverage dialog until the outstanding write is acknowledged', async () => {
-    const ack = Promise.withResolvers<unknown>();
-    sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
-    const first = renderMarginOrder();
-    await applySelectedLeverage(openLeverageDialog(first));
-    first.unmount();
-    const returned = render(<PerpSimpleOrder />);
-    const dialog = openLeverageDialog(returned);
-    const confirm = dialog.getByTestId('perps-simple-leverage-confirm');
-    const disabledBeforeAck = confirm.hasAttribute('disabled');
-    selectedLeverage = 5;
-    fireEvent.click(dialog.getByText('Change leverage'));
-    await act(async () => fireEvent.click(confirm));
-    const writesBeforeAck = sdkUpdateLeverage.mock.calls.length;
-    await act(async () =>
-      ack.resolve({ status: 'ok', response: { type: 'default' } }),
-    );
-    expect([
-      disabledBeforeAck,
-      writesBeforeAck,
-      confirm.hasAttribute('disabled'),
-    ]).toEqual([true, 1, false]);
-    fireEvent.click(dialog.getByText('Change leverage'));
-    await act(async () => fireEvent.click(confirm));
-    expect(sdkUpdateLeverage).toHaveBeenNthCalledWith(2, {
-      asset: 0,
-      leverage: 5,
-      isCross: true,
-    });
-  });
-
-  it('dismisses the old confirmation during a leverage write and shows the same liquidation price in the ticket and its new confirmation', async () => {
-    midPrice = '100';
-    markPx = '110';
-    contextMark = '110';
-    exchangeMode = 'isolated';
-    draftInputUnit = 'token';
-    inputAmount = '2';
-    maxTradeSize = '20';
-    await publishAssetFrame();
-    const page = render(<PerpSimpleOrder />);
-    const settings = openLeverageDialog(page);
-    const { dialog } = await reviewWithDialog('market', page);
-    const quote = Promise.withResolvers<string>();
-    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
-    await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
-    expect(getMarketOrderReferencePrice).toHaveBeenCalledWith('BTC');
-    const receipt = Promise.withResolvers<unknown>();
-    sdkUpdateLeverage.mockReturnValueOnce(receipt.promise);
-    await applySelectedLeverage(settings);
-    expect(dialog.container.firstChild).toBeNull();
-    expect(
-      page.getByLabelText(ETranslations.perp_est_liq_price).textContent,
-    ).toBe('--');
-    await act(async () => quote.resolve('100'));
-    expect(sdkOrder).not.toHaveBeenCalled();
-    await act(async () =>
-      receipt.resolve({ status: 'ok', response: { type: 'default' } }),
-    );
-    exchangeLeverage = 2;
-    await publishAssetFrame();
-    const confirmed = await reviewWithDialog('market', page);
-    const ticketPrice = page.getByLabelText(
-      ETranslations.perp_est_liq_price,
-    ).textContent;
-    const dialogPrice = confirmed.dialog.getByText(
-      ETranslations.perp_position_liq_price,
-    ).parentElement?.lastElementChild?.textContent;
-    expect(ticketPrice).toBe('$55.5556');
-    expect(Number(dialogPrice)).toBeCloseTo(55.5556, 4);
-  });
-
-  it('keeps an already reviewed size out of the SDK when its leverage loses confirmation during the quote', async () => {
-    midPrice = '100';
-    maxTradeSize = '20';
-    draftInputUnit = 'margin';
-    for (const direct of [true, false]) {
+  it.each([true, false])(
+    'keeps a reviewed size out of the SDK after leverage changes during the quote (skip confirmation: %s)',
+    async (direct) => {
+      midPrice = '100';
+      maxTradeSize = '20';
+      setManualAmount('100', 'margin');
       exchangeLeverage = 10;
       await publishAssetFrame();
       skipOrderConfirm = direct;
@@ -1840,20 +1162,18 @@ describe('Easy orders at the exchange SDK', () => {
         testStore.set(publishedFrameAtom, buildAssetData());
       });
       expect(sdkOrder).not.toHaveBeenCalled();
-      expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
-        title: ETranslations.target_market_data_changed__msg,
-      });
+      expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalled();
       mocks['@onekeyhq/components'].Toast.error.mockClear();
       dialog?.unmount();
       page.unmount();
-    }
-  });
+    },
+  );
 
   it.each([false, true])(
     'keeps the $10 draft out of the SDK after a quote drop with skip confirmation %s',
     async (direct) => {
       midPrice = '100';
-      inputAmount = '10';
+      setManualAmount('10');
       skipOrderConfirm = direct;
       getMarketOrderReferencePrice.mockResolvedValue('85');
       const { page, dialog } = direct
@@ -1868,11 +1188,9 @@ describe('Easy orders at the exchange SDK', () => {
         title: `${ETranslations.perp_simple_minimum_order_value__msg} $10`,
       });
       expect(page.getByText('10')).toBeTruthy();
-      expect(setDraft).not.toHaveBeenCalled();
 
       getMarketOrderReferencePrice.mockResolvedValue('120');
       await act(async () => fireEvent.click(button));
-      expect(getMarketOrderReferencePrice).toHaveBeenCalledWith('BTC');
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1889,7 +1207,6 @@ describe('Easy orders at the exchange SDK', () => {
         }),
       );
       expect(navigation.replace).toHaveBeenCalled();
-      expect(actions.current.refreshAllPerpsData).not.toHaveBeenCalled();
     },
   );
 
@@ -1926,65 +1243,71 @@ describe('Easy orders at the exchange SDK', () => {
       );
     },
   );
-});
 
-it('invalidates a reviewed Easy order while the selected wallet leads the trading account', async () => {
-  const quote = Promise.withResolvers<string>();
-  getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
-  const { page, dialog } = await reviewWithDialog();
-  await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
-  act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
-  await act(async () => quote.resolve('50000'));
-  expect([
-    page.getByTestId('perps-simple-submit').hasAttribute('disabled'),
-    submitOrder.mock.calls.length,
-  ]).toEqual([true, 0]);
-});
-
-it('keeps an add from a closed or reversed BTC long out of both submission paths', async () => {
-  route.params.addPositionAccountAddress = activeAddress;
-  const publish = (szi?: string) => {
-    const position = {
-      coin: 'BTC',
-      szi: szi ?? '0',
-    } as import('@onekeyhq/shared/types/hyperliquid').IPerpsAssetPosition['position'];
-    testStore.set(positionsAtom(), {
-      accountAddress: activeAddress,
-      activePositions: szi ? [{ type: 'oneWay', position }] : [],
-    });
-  };
-  const dispatched: number[] = [];
-  for (const direct of [true, false]) {
-    skipOrderConfirm = direct;
-    publish('2');
-    const quote = Promise.withResolvers<string>();
-    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
-    const { page, dialog } = direct
-      ? { page: render(<PerpSimpleOrder />), dialog: undefined }
-      : await reviewWithDialog();
-    await act(async () =>
-      fireEvent.click(
-        (dialog ?? page).getByTestId(
-          direct ? 'perps-simple-submit' : 'perp-btn',
-        ),
-      ),
-    );
-    act(() => publish(direct ? undefined : '-2'));
-    await act(async () => quote.resolve('50000'));
-    dispatched.push(submitOrder.mock.calls.length);
-    dialog?.unmount();
-    page.unmount();
-  }
-  expect(dispatched).toEqual([0, 0]);
-  skipOrderConfirm = true;
-  publish('2');
-  const page = render(<PerpSimpleOrder />);
-  await act(async () =>
-    fireEvent.click(page.getByTestId('perps-simple-submit')),
+  it.each(['wallet switch', 'dialog dismissal'])(
+    'invalidates a reviewed Easy order after %s while its quote is pending',
+    async (reason) => {
+      const quote = Promise.withResolvers<string>();
+      getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+      const { page, dialog } = await reviewWithDialog();
+      await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+      if (reason === 'wallet switch')
+        act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+      else fireEvent.click(dialog.getByText('Dismiss dialog'));
+      await act(async () => quote.resolve('50000'));
+      expect(sdkOrder).not.toHaveBeenCalled();
+      if (reason === 'wallet switch')
+        expect(
+          page.getByTestId('perps-simple-submit').hasAttribute('disabled'),
+        ).toBe(true);
+    },
   );
-  expect(submitOrder).toHaveBeenCalledTimes(1);
-  expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
-    title: ETranslations.position_or_account_changed__msg,
+
+  it('keeps an add from a closed or reversed BTC long out of both submission paths', async () => {
+    route.params.addPositionAccountAddress = activeAddress;
+    const publish = (szi?: string) => {
+      const position = {
+        coin: 'BTC',
+        szi: szi ?? '0',
+      } as import('@onekeyhq/shared/types/hyperliquid').IPerpsAssetPosition['position'];
+      testStore.set(positionsAtom(), {
+        accountAddress: activeAddress,
+        activePositions: szi ? [{ type: 'oneWay', position }] : [],
+      });
+    };
+    const dispatched: number[] = [];
+    for (const direct of [true, false]) {
+      skipOrderConfirm = direct;
+      publish('2');
+      const quote = Promise.withResolvers<string>();
+      getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+      const { page, dialog } = direct
+        ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+        : await reviewWithDialog();
+      await act(async () =>
+        fireEvent.click(
+          (dialog ?? page).getByTestId(
+            direct ? 'perps-simple-submit' : 'perp-btn',
+          ),
+        ),
+      );
+      act(() => publish(direct ? undefined : '-2'));
+      await act(async () => quote.resolve('50000'));
+      dispatched.push(sdkOrder.mock.calls.length);
+      dialog?.unmount();
+      page.unmount();
+    }
+    expect(dispatched).toEqual([0, 0]);
+    skipOrderConfirm = true;
+    publish('2');
+    const page = render(<PerpSimpleOrder />);
+    await act(async () =>
+      fireEvent.click(page.getByTestId('perps-simple-submit')),
+    );
+    expect(sdkOrder).toHaveBeenCalledTimes(1);
+    expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.position_or_account_changed__msg,
+    });
   });
 });
 

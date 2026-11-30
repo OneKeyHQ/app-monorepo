@@ -130,44 +130,30 @@ describe('simple limit price presets', () => {
 });
 
 describe('simple order preview', () => {
-  it('uses USD order size without multiplying it by leverage', () => {
-    const preview = getSimpleOrderPreview({
-      ...order,
-      inputUnit: 'usd',
-      inputAmount: '500',
-    });
-    expect(preview.size.toFixed()).toBe('0.01');
-    expect(preview.error).toBeUndefined();
-  });
-  it('preserves an exact token lot with non-terminating margin conversion', () => {
-    const preview = getSimpleOrderPreview({
-      ...order,
-      inputUnit: 'token',
-      inputAmount: '0.00032',
-      price: '75920',
-      leverage: 27,
-    });
-    expect(preview.size.toFixed()).toBe('0.00032');
-    expect(preview.error).toBeUndefined();
-  });
+  it.each([
+    ['usd', '500', '50000', 5, '0.01', '500'],
+    ['token', '0.00032', '75920', 27, '0.00032', '24.2944'],
+    ['margin', '100', '50000', 5, '0.01', '500'],
+    ['margin', '100', '33333', 5, '0.015', '499.995'],
+    ['margin', '100', '25000', 5, '0.02', '500'],
+  ] as const)(
+    'converts %s %s at price %s into a market lot',
+    (inputUnit, inputAmount, price, leverage, size, value) => {
+      const preview = getSimpleOrderPreview({
+        ...order,
+        inputUnit,
+        inputAmount,
+        price,
+        leverage,
+      });
+      expect([
+        preview.size.toFixed(),
+        preview.value.toFixed(),
+        preview.error,
+      ]).toEqual([size, value, undefined]);
+    },
+  );
 
-  it('converts margin into notional without changing the entered margin', () => {
-    const preview = getSimpleOrderPreview(order);
-    expect(preview.size.toFixed()).toBe('0.01');
-    expect(preview.value.toFixed()).toBe('500');
-    expect(preview.error).toBeUndefined();
-  });
-  it('rounds the quantity down to the market lot size', () => {
-    const preview = getSimpleOrderPreview({ ...order, price: '33333' });
-    expect(preview.size.toFixed()).toBe('0.015');
-    expect(preview.value.lte(500)).toBe(true);
-  });
-  it('uses the selected limit price for the order quantity and value', () => {
-    const preview = getSimpleOrderPreview({ ...order, price: '25000' });
-    expect(preview.size.toFixed()).toBe('0.02');
-    expect(preview.value.toFixed()).toBe('500');
-    expect(preview.error).toBeUndefined();
-  });
   it.each(['', '-1', 'NaN', 'Infinity', '1e3', '0'])(
     'rejects invalid margin %s',
     (inputAmount) => {
