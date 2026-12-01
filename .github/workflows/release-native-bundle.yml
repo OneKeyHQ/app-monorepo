@@ -168,11 +168,27 @@ jobs:
         # would let Priority 3 recompute a fresh timestamp and re-introduce
         # the cross-platform drift this workflow was changed to fix.
         if: ${{ github.event.workflow_run }}
-        uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-        with:
-          name: workflow-params
-          run_id: ${{ github.event.workflow_run.id }}
-          path: ${{ runner.temp }}/workflow-params
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Missing active workflow-params artifact from upstream workflow_run ${UPSTREAM_RUN_ID}"
+            exit 1
+          fi
+
+          params_zip="${RUNNER_TEMP}/workflow-params.zip"
+          params_dir="${RUNNER_TEMP}/workflow-params"
+          rm -rf "$params_zip" "$params_dir"
+          mkdir -p "$params_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+          unzip -qo "$params_zip" -d "$params_dir"
+          rm -f "$params_zip"
 
       - name: Compute BUILD_BUNDLE_VERSION
         id: compute
@@ -362,10 +378,15 @@ jobs:
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_COMMIT: ${{ inputs.commit }}
+          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
+          elif [ -n "$WR_COMMIT" ]; then
+            BRANCH="$WR_BRANCH"
+            COMMIT="$WR_COMMIT"
           else
             BRANCH="${{ github.ref_name }}"
             COMMIT="${{ github.sha }}"
@@ -502,7 +523,7 @@ jobs:
         # rerun-failed-jobs only reruns qa-upload, never recreating the
         # bundle artifact.
         with:
-          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle-zip
             !**/.DS_Store
@@ -511,7 +532,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
-          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle/${{ matrix.platform }}
             !**/.DS_Store
@@ -525,7 +546,7 @@ jobs:
         run: |
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${{ github.sha }}" \
+            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \

@@ -5,12 +5,13 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
 
 const yaml = require('yaml');
 
 const devVendorConfig = require('../dev-vendor.config');
 
-const { signAndVerifyIosSimulatorApp } = require('./mobile-dev-shell-resource');
+const { signAndVerifyIosSimulatorApp } = require('./ios-simulator-signing');
 const {
   getPlatformArtifact,
   getShellCompatibility,
@@ -269,20 +270,99 @@ function hasSpecRepoChecksumChange(iosDirectory, output) {
   return changedPods.some((name) => specRepoPods.has(name));
 }
 
-function installIosPods(iosDirectory = path.join(MOBILE_ROOT, 'ios')) {
-  refreshStaleIosPodspecs(iosDirectory);
-  const install = (extraArgs) => {
-    const result = spawnSync('pod', ['install', '--deployment', ...extraArgs], {
-      cwd: iosDirectory,
-      encoding: 'utf8',
-      maxBuffer: 256 * 1024 * 1024,
+function normalizePrivacyAccessedApis(plist) {
+  const apis = plist?.NSPrivacyAccessedAPITypes;
+  if (
+    !Array.isArray(apis) ||
+    !apis.every((api) => typeof api?.NSPrivacyAccessedAPIType === 'string')
+  ) {
+    return plist;
+  }
+
+  // React Native aggregates these categories and reason codes in pod traversal order.
+  const sortedApis = apis
+    .map((api) => {
+      const reasons = api.NSPrivacyAccessedAPITypeReasons;
+      if (
+        !Array.isArray(reasons) ||
+        !reasons.every((reason) => typeof reason === 'string')
+      ) {
+        return api;
+      }
+      return { ...api, NSPrivacyAccessedAPITypeReasons: reasons.toSorted() };
+    })
+    .toSorted((first, second) => {
+      const left = first.NSPrivacyAccessedAPIType;
+      const right = second.NSPrivacyAccessedAPIType;
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return 0;
     });
+  return { ...plist, NSPrivacyAccessedAPITypes: sortedApis };
+}
+
+function restoreUnchangedPlistFiles(snapshots) {
+  const parsePlist = (filePath, input) => {
+    const plist = JSON.parse(
+      runForOutput('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], {
+        input,
+      }),
+    );
+    return path.basename(filePath) === 'PrivacyInfo.xcprivacy'
+      ? normalizePrivacyAccessedApis(plist)
+      : plist;
+  };
+  for (const [filePath, originalBytes] of snapshots) {
+    if (fs.existsSync(filePath)) {
+      const installedBytes = fs.readFileSync(filePath);
+      if (
+        !installedBytes.equals(originalBytes) &&
+        isDeepStrictEqual(
+          parsePlist(filePath, originalBytes),
+          parsePlist(filePath, installedBytes),
+        )
+      ) {
+        // Preserve the checkout bytes when CocoaPods makes an equivalent rewrite.
+        fs.writeFileSync(filePath, originalBytes);
+      }
+    }
+  }
+}
+
+function installIosPods(
+  iosDirectory = path.join(MOBILE_ROOT, 'ios'),
+  podVersion,
+  { deployment = true } = {},
+) {
+  const protectedPlistFiles = [
+    path.join(iosDirectory, 'OneKeyWallet.xcodeproj/project.pbxproj'),
+    path.join(iosDirectory, 'PrivacyInfo.xcprivacy'),
+  ];
+  const snapshots = protectedPlistFiles
+    .filter((filePath) => fs.existsSync(filePath))
+    .map((filePath) => [filePath, fs.readFileSync(filePath)]);
+  refreshStaleIosPodspecs(iosDirectory);
+  const podArgs = podVersion ? [`_${podVersion}_`] : [];
+  const baseInstallArgs = deployment
+    ? ['install', '--deployment']
+    : ['install'];
+  const install = (extraArgs) => {
+    const result = spawnSync(
+      'pod',
+      [...podArgs, ...baseInstallArgs, ...extraArgs],
+      {
+        cwd: iosDirectory,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+      },
+    );
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');
     return result;
   };
   let result = install([]);
   if (
+    deployment &&
     result.status !== 0 &&
     !result.error &&
     hasSpecRepoChecksumChange(
@@ -303,6 +383,8 @@ function installIosPods(iosDirectory = path.join(MOBILE_ROOT, 'ios')) {
       cause: result.error,
     });
   }
+
+  restoreUnchangedPlistFiles(snapshots);
 }
 
 function buildIosSimulator({ artifactPath, nativeContractKey }) {
@@ -396,12 +478,33 @@ async function buildMobileDevShell({
 }
 
 function parseArgs(argv = process.argv.slice(2)) {
-  if (argv[0] !== 'build') {
+  const command = argv[0];
+  if (command === 'install-pods') {
+    const values = { command, deployment: true, podVersion: undefined };
+    for (let index = 1; index < argv.length; index += 1) {
+      const argument = argv[index];
+      if (argument === '--no-deployment') {
+        values.deployment = false;
+      } else if (argument === '--pod-version') {
+        values.podVersion = argv[index + 1];
+        if (!values.podVersion) {
+          throw new Error(
+            '[buildMobileDevShell] --pod-version requires a value.',
+          );
+        }
+        index += 1;
+      } else {
+        throw new Error(`[buildMobileDevShell] Unknown option: ${argument}`);
+      }
+    }
+    return values;
+  }
+  if (command !== 'build') {
     throw new Error(
-      'Usage: build-mobile-dev-shell.js build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods]',
+      'Usage: build-mobile-dev-shell.js <build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods] | install-pods [--no-deployment] [--pod-version <version>]>',
     );
   }
-  const values = { skipPods: false };
+  const values = { command, skipPods: false };
   for (let index = 1; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--skip-pods') {
@@ -429,6 +532,12 @@ function parseArgs(argv = process.argv.slice(2)) {
 
 async function main() {
   const args = parseArgs();
+  if (args.command === 'install-pods') {
+    installIosPods(path.join(MOBILE_ROOT, 'ios'), args.podVersion, {
+      deployment: args.deployment,
+    });
+    return;
+  }
   const result = await buildMobileDevShell(args);
   if (args.resultPath) {
     await fs.promises.mkdir(path.dirname(path.resolve(args.resultPath)), {
