@@ -55,6 +55,9 @@ export interface IFeaturedCarouselProps {
    * so a parent can drive its own explicit-height wrapper for a smooth dialog
    * resize on platforms whose container doesn't transition auto-height. */
   totalHeight?: SharedValue<number>;
+  /** Size the content region to the tallest slide so swiping never resizes
+   * the container (native overlay sheets cannot follow per-frame changes). */
+  lockHeightToTallest?: boolean;
 }
 
 interface ISlideWrapperProps {
@@ -166,6 +169,7 @@ export const FeaturedCarousel = forwardRef<
     onClose,
     onActiveFeatureChange,
     totalHeight,
+    lockHeightToTallest = false,
   }: IFeaturedCarouselProps,
   ref,
 ) {
@@ -196,7 +200,11 @@ export const FeaturedCarousel = forwardRef<
   // leaving the visible slide out of step with the footer CTA and active index.
   const isJumpAnimatingRef = useRef(false);
 
-  const heightSpring = useHeightSpring({ progress, measuredHeights });
+  const heightSpring = useHeightSpring({
+    progress,
+    measuredHeights,
+    lockToTallest: lockHeightToTallest,
+  });
 
   // Web-only: cancel the browser's native drag-ghost on the media. RN-web's
   // View doesn't forward onDragStart and the shared Image chain doesn't
@@ -553,6 +561,30 @@ export const FeaturedCarousel = forwardRef<
           contentRegionStyle,
         ]}
       >
+        {/* Locked mode needs every slide's height up front, not only the
+            rendered window, so the tallest one is known before swiping. */}
+        {lockHeightToTallest && containerWidth > 0
+          ? features.map((feature, i) => (
+              <Stack
+                key={`measure-${i}`}
+                position="absolute"
+                top={0}
+                left={0}
+                right={0}
+                opacity={0}
+                pointerEvents="none"
+                aria-hidden
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                <FeaturedContentSlide
+                  feature={feature}
+                  slideIndex={i}
+                  onContentLayout={handleContentLayout}
+                />
+              </Stack>
+            ))
+          : null}
         {renderSlides('content', (feature, i) => (
           <FeaturedContentSlide
             feature={feature}

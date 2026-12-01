@@ -42,6 +42,7 @@ jest.mock('@onekeyhq/components', () => {
       },
     ),
     Toast: { success: jest.fn() },
+    useIsDialogSheetPresentation: () => false,
     acquireDeferredGuideBlocker: () => mockRelease,
   };
 });

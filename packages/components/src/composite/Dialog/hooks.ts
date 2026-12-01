@@ -1,8 +1,12 @@
 import { useCallback, useContext, useMemo } from 'react';
 
-import { DialogContext } from './context';
+import { DialogContext, DialogSheetPresentationContext } from './context';
 
 import type { IDialogInstance } from './type';
+
+/** Whether the enclosing dialog is presented as a bottom sheet. */
+export const useIsDialogSheetPresentation = () =>
+  useContext(DialogSheetPresentationContext);
 
 export const useDialogInstance: () => IDialogInstance = () => {
   const { dialogInstance } = useContext(DialogContext);

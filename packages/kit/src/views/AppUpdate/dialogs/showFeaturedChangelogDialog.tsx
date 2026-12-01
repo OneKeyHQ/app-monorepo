@@ -17,7 +17,12 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 
-import { Dialog, DialogContainer, Toast } from '@onekeyhq/components';
+import {
+  Dialog,
+  DialogContainer,
+  Toast,
+  useIsDialogSheetPresentation,
+} from '@onekeyhq/components';
 import type {
   IDialogContainerProps,
   IDialogInstance,
@@ -304,6 +309,11 @@ function FeaturedChangelogContent({
   const navigation = useAppNavigation();
   const isPreview = useContext(FeaturedChangelogPreviewContext) !== undefined;
   const features = useFeatures();
+  // The native overlay sheet resizes only after its content settles, so a
+  // per-frame content height spring moves the footer inside a sheet frame that
+  // has not followed yet (footer jumps, bottom gap). Keep its height constant.
+  const isSheet = useIsDialogSheetPresentation();
+  const lockHeightToTallest = platformEnv.isNative && isSheet;
   const {
     updateInfo,
     isForceUpdate: isLiveLocked,
@@ -410,6 +420,7 @@ function FeaturedChangelogContent({
         onClose={() => void closeDialog()}
         onActiveFeatureChange={onActiveFeatureChange}
         totalHeight={totalCarouselHeight}
+        lockHeightToTallest={lockHeightToTallest}
       />
       <FeaturedFooter
         ctaText={ctaText}

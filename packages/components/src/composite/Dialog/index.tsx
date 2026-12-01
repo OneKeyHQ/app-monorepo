@@ -65,7 +65,7 @@ import { assertOverlayProps } from '../../shared/assertOverlayProps';
 import { getDialogKeyboardPaddingBottom } from './boundedDialogLayout';
 import { BoundedDialogScrollLayout } from './BoundedDialogScrollLayout';
 import { Content } from './Content';
-import { DialogContext } from './context';
+import { DialogContext, DialogSheetPresentationContext } from './context';
 import { addDialogInstance, removeDialogInstance } from './dialogInstances';
 import { DialogScrollView } from './DialogScrollView';
 import { Footer, FooterAction } from './Footer';
@@ -662,7 +662,9 @@ function DialogFrame({
       cardProps={cardProps}
       testID={testID}
     >
-      {dialogBody}
+      <DialogSheetPresentationContext.Provider value={useSheetPresentation}>
+        {dialogBody}
+      </DialogSheetPresentationContext.Provider>
     </OverlayDialogPresentation>
   );
 }
