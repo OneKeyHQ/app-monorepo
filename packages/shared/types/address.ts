@@ -175,6 +175,8 @@ export type IAddressQueryResult = {
   walletId?: string;
   addressBookId?: string;
   addressBookName?: string;
+  // The saved name alone; addressBookName puts the address book label first.
+  addressBookItemName?: string;
   resolveAddress?: string;
   validAddress?: string;
   resolveOptions?: string[];

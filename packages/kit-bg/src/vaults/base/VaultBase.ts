@@ -541,6 +541,15 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     return unsignedTx;
   }
 
+  // Override in chain vaults whose signer signs a digest the transaction
+  // carries instead of one it derives from the fields: tells whether that
+  // digest covers the fields `buildDecodedTx` reads. A check that relies on
+  // the decode asks this first, as the two can differ in a transaction a
+  // remote service built.
+  async verifyUnsignedTxDigest(_unsignedTx: IUnsignedTxPro): Promise<boolean> {
+    return true;
+  }
+
   // Override in chain vaults whose tx carries a short-lived field (e.g. the
   // Solana blockhash) that must be re-stamped right before signing, after
   // the user confirmed but before hardware PIN/passphrase/confirm can run
