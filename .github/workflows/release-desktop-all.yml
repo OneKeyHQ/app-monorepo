@@ -592,7 +592,7 @@ jobs:
           fi
 
           artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
-            --jq '.artifacts[] | select(.name == "workflow-params" and (.expired | not)) | .id' | head -n 1)
+            --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
           if [[ -z "$artifact_id" ]]; then
             echo "::error::Upstream run ${UPSTREAM_RUN_ID} has no active workflow-params artifact to bind build parameters"
             exit 1

@@ -66,11 +66,27 @@ runs:
   steps:
     - name: Download workflow parameters
       if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
-      uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-      with:
-        name: workflow-params
-        run_id: ${{ github.event.workflow_run.id }}
-        path: ${{ runner.temp }}/workflow-params
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+      run: |
+        set -euo pipefail
+
+        artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+          --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+        if [[ -z "$artifact_id" ]]; then
+          echo "::error::Missing active workflow-params artifact from upstream workflow_run ${UPSTREAM_RUN_ID}"
+          exit 1
+        fi
+
+        params_zip="${RUNNER_TEMP}/workflow-params.zip"
+        params_dir="${RUNNER_TEMP}/workflow-params"
+        rm -rf "$params_zip" "$params_dir"
+        mkdir -p "$params_dir"
+        gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+        unzip -qo "$params_zip" -d "$params_dir"
+        rm -f "$params_zip"
 
     - name: Load workflow parameters
       if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
