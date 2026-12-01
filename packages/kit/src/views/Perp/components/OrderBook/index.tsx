@@ -28,8 +28,12 @@ import {
   useThemeName,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { useSpotActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  usePerpsCustomSettingsAtom,
+  useSpotActiveAssetCtxAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -318,7 +322,7 @@ const styles = StyleSheet.create({
     // from a custom family via fontWeight, so name the medium face explicitly.
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontVariant: TABULAR_NUMS,
     fontSize: 12,
     lineHeight: 16,
@@ -404,10 +408,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   bodySm: {
+    fontFamily: platformEnv.isNative ? undefined : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
   },
   desktopTickSelectorText: {
+    fontFamily: webFontFamily,
     fontSize: 13,
     lineHeight: 20,
   },
@@ -484,6 +490,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   hoverSummaryValue: {
+    fontFamily: webFontFamily,
     flexShrink: 0,
     fontSize: 12,
     lineHeight: 18,
@@ -548,7 +555,7 @@ const styles = StyleSheet.create({
   sideRatioLabel: {
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '500',
@@ -651,6 +658,8 @@ const useBlockColors = () => {
   const themeName = useThemeName();
   return useMemo(() => {
     return {
+      flashRed: colorTokens[themeName].red.red5,
+      flashGreen: colorTokens[themeName].green.green5,
       red: colorTokens[themeName].red.red3,
       green: colorTokens[themeName].green.green3,
     };
@@ -1153,6 +1162,9 @@ export function OrderBook({
 }: IOrderBookProps) {
   const isDesktopVertical =
     variant === 'web' && !platformEnv.isNative && !horizontal;
+  const [settings] = usePerpsCustomSettingsAtom();
+  const flashEnabled =
+    isDesktopVertical && (settings.animateNewOrderBookLevels ?? true);
   const [displayMode, setDisplayMode] = useState<IOrderBookDisplayMode>('both');
   const effectiveDisplayMode = isDesktopVertical ? displayMode : 'both';
   const showAsks = effectiveDisplayMode !== 'bids';
@@ -1248,6 +1260,7 @@ export function OrderBook({
     priceDecimals,
     sizeDecimals,
     verticalExtraBidLevels,
+    flashEnabled,
   );
   // Keep aggregation and the B/S sample stable when changing the visible side.
   const aggregatedData = useMemo(
@@ -1400,8 +1413,9 @@ export function OrderBook({
         calculatePercentage(item.cumSize, bidDepth),
       ),
       levels: aggregatedData.bids,
+      bookPrices: fullAggregatedData.bookPrices,
     }),
-    [aggregatedData.bids, bidDepth],
+    [aggregatedData.bids, bidDepth, fullAggregatedData.bookPrices],
   );
   const askLadderRaw = useMemo(
     () => ({
@@ -1424,14 +1438,15 @@ export function OrderBook({
         calculatePercentage(item.cumSize, askDepth),
       ),
       levels,
+      bookPrices: fullAggregatedData.bookPrices,
     };
-  }, [aggregatedData.asks, askDepth]);
+  }, [aggregatedData.asks, askDepth, fullAggregatedData.bookPrices]);
   // Mobile is already throttled to 200ms upstream, so coalescing to the frame
   // can merge nothing and only adds latency. Desktop has no such snapshot —
   // bursts still land within a frame there, which REACT-NATIVE-1JZ was about.
   const verticalVisualEpoch = useMemo(
-    () => ({ depthEpoch, resolvedMaxLevelsPerSide }),
-    [depthEpoch, resolvedMaxLevelsPerSide],
+    () => ({ depthEpoch, resolvedMaxLevelsPerSide, flashEnabled }),
+    [depthEpoch, resolvedMaxLevelsPerSide, flashEnabled],
   );
   const visualEpoch = isDesktopVertical ? verticalVisualEpoch : depthEpoch;
   const bidLadder = useRafCoalesced(
@@ -1997,6 +2012,15 @@ export function OrderBook({
             {showAsks ? (
               <View style={verticalAskSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    reversedAskLadder.bookPrices
+                      ? {
+                          bookPrices: reversedAskLadder.bookPrices,
+                          levels: reversedAskLadder.levels,
+                          color: blockColors.flashRed,
+                        }
+                      : undefined
+                  }
                   percents={reversedAskPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -2016,6 +2040,15 @@ export function OrderBook({
             {showBids ? (
               <View style={verticalBidSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    bidLadder.bookPrices
+                      ? {
+                          bookPrices: bidLadder.bookPrices,
+                          levels: bidLadder.levels,
+                          color: blockColors.flashGreen,
+                        }
+                      : undefined
+                  }
                   percents={bidPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -2540,7 +2573,7 @@ function MobileSpreadInfoContent({
               color: latestPriceColor,
               fontFamily: platformEnv.isNative
                 ? BRAND_FONT_NATIVE_FAMILY.semibold
-                : undefined,
+                : webFontFamily,
               fontSize: 20,
               fontWeight: '600',
               lineHeight: 24,

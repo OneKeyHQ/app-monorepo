@@ -1245,6 +1245,7 @@ export interface IPerpsCustomSettings {
   mobileTradingMode?: 'simple' | 'pro';
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
+  animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
@@ -1264,6 +1265,7 @@ export const {
     mobileTradingMode: 'pro',
     skipOrderConfirm: false,
     showTradeMarks: true,
+    animateNewOrderBookLevels: true,
     showChartLines: true,
     chartPosition: 'bottom',
     chartMode: 'native',

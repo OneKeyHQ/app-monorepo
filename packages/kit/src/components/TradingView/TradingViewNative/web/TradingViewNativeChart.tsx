@@ -526,9 +526,8 @@ export const TradingViewNativeChart = memo(
     const themeName = useThemeName();
     const background = chartSettings.background.colors[0];
     const grid = chartSettings.grid.horizontalColor;
-    const timeAxisBorder = extendTimeAxisBorderToCanvasEdge
-      ? theme.border.val
-      : undefined;
+    const timeAxisBorder =
+      timeAxisBorderWidth !== undefined ? theme.border.val : undefined;
     const axisText = theme.textSubdued.val;
     const line = theme.text.val;
     const watermarkOpacity =

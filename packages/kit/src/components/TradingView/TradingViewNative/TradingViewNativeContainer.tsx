@@ -1324,7 +1324,10 @@ const TradingViewNativeContent = memo(
           onPriceSelect={onPriceSelect}
           priceSelectionLabel={priceSelectionLabel}
           onInteractionChange={onInteractionChange}
-          extendTimeAxisBorderToCanvasEdge={isCompactDisplayMode}
+          extendTimeAxisBorderToCanvasEdge={
+            isCompactDisplayMode ||
+            Boolean(platformEnv.isWeb || platformEnv.isDesktop)
+          }
           hasVolume={false}
           indicatorSeries={indicatorSeries}
           indicatorSeriesSettingsKey={mainIndicatorSettingsKey}

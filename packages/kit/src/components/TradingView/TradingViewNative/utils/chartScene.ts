@@ -1264,6 +1264,7 @@ export function buildTradingViewNativeChartScene({
     chartWidth,
     commands,
     customPaintStyles,
+    dividerRightEdgeX: extendTimeAxisBorderToCanvasEdge ? width : priceAxisX,
     endIndex: visiblePointRange.endIndex,
     getPointX,
     layouts: subIndicatorLayouts,
