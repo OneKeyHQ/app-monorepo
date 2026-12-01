@@ -79,12 +79,16 @@ jest.mock('@onekeyhq/components', () => {
       testID,
       role,
       onPress,
+      onKeyDown,
+      tabIndex,
       'aria-checked': ariaChecked,
     }: {
       children?: ReactNode;
       testID?: string;
       role?: string;
       onPress?: () => void;
+      onKeyDown?: (event: { key: string; preventDefault: () => void }) => void;
+      tabIndex?: number;
       'aria-checked'?: boolean;
     }) =>
       React.createElement(
@@ -94,6 +98,8 @@ jest.mock('@onekeyhq/components', () => {
           role,
           'aria-checked': ariaChecked,
           onClick: onPress,
+          onKeyDown,
+          tabIndex,
         },
         children,
       ),
@@ -327,6 +333,26 @@ describe('PrimeGiftClaimContent claim-source question', () => {
         .getAttribute('aria-checked'),
     ).toBe('true');
     expect(screen.getByTestId('prime-gift-view-code')).toBeTruthy();
+  });
+
+  it('selects an option from the keyboard on web', () => {
+    const onSelect = jest.fn();
+    renderContent({
+      redemptionCode: 'OKP-GIFT-CODE',
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: true,
+        onSelect,
+      },
+    });
+    const option = screen.getByTestId('prime-gift-claim-source-friend');
+    expect(option.getAttribute('tabindex')).toBe('0');
+    fireEvent.keyDown(option, { key: 'Enter' });
+    fireEvent.keyDown(screen.getByTestId('prime-gift-claim-source-x'), {
+      key: ' ',
+    });
+    fireEvent.keyDown(option, { key: 'Tab' });
+    expect(onSelect.mock.calls).toEqual([['friend'], ['x']]);
   });
 
   it('shows the pending hint before verification and no options', () => {

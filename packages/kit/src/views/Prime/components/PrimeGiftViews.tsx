@@ -146,6 +146,19 @@ function ClaimSourceOption({
       cursor="default"
       userSelect="none"
       onPress={() => onSelect(channel)}
+      // The option renders as a div on web, so keyboard activation is wired
+      // by hand; claiming stays disabled until an option is picked.
+      tabIndex={platformEnv.isNative ? undefined : 0}
+      onKeyDown={
+        platformEnv.isNative
+          ? undefined
+          : (event: { key: string; preventDefault: () => void }) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onSelect(channel);
+              }
+            }
+      }
     >
       <SizableText
         size="$bodyMdMedium"
