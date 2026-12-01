@@ -34,6 +34,30 @@ const fail = (message) => {
   throw new Error(message);
 };
 const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
+// url(#id) paint servers, clip paths and masks inside an external <use>
+// resolve against a separate resource document, which is not reliable on
+// first paint (the Prime logo's gradient half was observed blank on desktop).
+// Small non-illustration symbols with internal references ship inline and are
+// injected into the page. Illustrations keep the external URL so the JS bundle
+// stays small, so they remain exposed to the same first-paint gap.
+const INLINE_SYMBOL_MAX_BYTES = 4096;
+const INLINE_SYMBOL_EXCLUDED_DIRECTORY = 'illus';
+// Bundle both variants of the main routes and the sidebar's overflow button.
+// The route icons are configured in packages/kit/src/routes/Tab/router.ts.
+const SIDEBAR_ICONS = new Set(
+  [
+    'CodeBrackets',
+    'Coins',
+    'Compass',
+    'DotHor',
+    'Gift',
+    'Phone',
+    'SwitchHor',
+    'Trade',
+    'TradingViewCandles',
+    'Wallet4',
+  ].flatMap((name) => [`${name}Outline`, `${name}Solid`]),
+);
 
 export function loadTools(appRoot) {
   const appRequire = createRequire(
@@ -292,6 +316,7 @@ export function compileSource(source, name, tools) {
     currentColor,
     digest: digest(raw),
     missingReferences,
+    hasInternalReferences: refs.length > 0,
   };
 }
 
@@ -331,6 +356,8 @@ export async function generateOutputs(
   const outputs = new Map();
   const manifest = {};
   const urls = [];
+  const inlineSymbols = [];
+  const sidebarSymbols = [];
   const diagnostics = [];
   for (const entry of entries) {
     const result = compileSource(
@@ -355,10 +382,21 @@ export async function generateOutputs(
         missingReferences: result.missingReferences,
       });
     if (web) {
+      const webAsset = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${result.symbol}</svg>\n`;
+      const markup = JSON.stringify(webAsset.trimEnd());
       outputs.set(
         path.join(outputRoot, 'web/assets', `${entry.name}.svg`),
-        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${result.symbol}</svg>\n`,
+        webAsset,
       );
+      if (SIDEBAR_ICONS.has(entry.name)) {
+        sidebarSymbols.push(`  ${entry.name}: ${markup},`);
+      } else if (
+        result.hasInternalReferences &&
+        !entry.source.startsWith(`${INLINE_SYMBOL_EXCLUDED_DIRECTORY}/`) &&
+        Buffer.byteLength(webAsset) <= INLINE_SYMBOL_MAX_BYTES
+      ) {
+        inlineSymbols.push(`  ${entry.name}: ${markup},`);
+      }
       urls.push(
         `  ${entry.name}: () => new URL('./assets/${entry.name}.svg', import.meta.url).href,`,
       );
@@ -378,12 +416,47 @@ const urls: Record<string, () => string> = {
 ${urls.join('\n')}
 };
 
+// Symbols with internal url(#id) references resolve in-document only.
+const inlineSymbols: Record<string, string> = {
+${inlineSymbols.join('\n')}
+};
+
+// A selected sidebar icon must be drawable on its first render after a switch.
+const sidebarSymbols: Record<string, string> = {
+${sidebarSymbols.join('\n')}
+};
+
 const SPRITE_ROOT_ID = 'onekey-icon-sprite-root';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const pendingSymbols = new Map<string, Promise<void>>();
 const symbolMarkupCache = new Map<string, string>();
 
-function isCrossOriginResource(assetUrl: string): boolean {
+function symbolIdFor(name: string): string {
+  return \`onekey-\${name}\`;
+}
+
+function ownValue<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+// The Rspack build defines ONEKEY_PLATFORM per target. Other file: hosts (the
+// iOS web-embed WKWebView) may refuse fetch() of file: URLs. Builds that do not
+// define it reference a missing \`process\` and count as non-desktop.
+function isDesktopBuild(): boolean {
+  try {
+    return process.env.ONEKEY_PLATFORM === 'desktop';
+  } catch {
+    return false;
+  }
+}
+
+// Cross-origin documents cannot reference external symbols. Chromium never
+// reuses desktop file: resources, so every external <use> href change re-reads
+// the file through Electron's protocol handler and paints blank until it
+// resolves (OK-68236). Both load each symbol once and keep it in the page sprite.
+function shouldInjectDocumentSymbol(assetUrl: string): boolean {
   if (
     typeof document === 'undefined' ||
     typeof location === 'undefined' ||
@@ -393,11 +466,10 @@ function isCrossOriginResource(assetUrl: string): boolean {
   }
   try {
     const resolved = new URL(assetUrl, location.href);
-    if (
-      resolved.protocol === 'file:' ||
-      resolved.protocol === 'data:' ||
-      resolved.protocol === 'blob:'
-    ) {
+    if (resolved.protocol === 'file:') {
+      return isDesktopBuild();
+    }
+    if (resolved.protocol === 'data:' || resolved.protocol === 'blob:') {
       return false;
     }
     return resolved.origin !== location.origin;
@@ -429,13 +501,17 @@ function ensureSpriteRoot(doc: Document): SVGSVGElement | undefined {
   return svg;
 }
 
-function injectSymbolMarkup(symbolId: string, markup: string): void {
-  if (typeof document === 'undefined' || document.getElementById(symbolId)) {
-    return;
+// Returns whether the symbol is available in the document afterwards.
+function injectSymbolMarkup(symbolId: string, markup: string): boolean {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  if (document.getElementById(symbolId)) {
+    return true;
   }
   const spriteRoot = ensureSpriteRoot(document);
   if (!spriteRoot) {
-    return;
+    return false;
   }
   let parsedSymbol: Element | null = null;
   if (typeof DOMParser !== 'undefined') {
@@ -456,7 +532,7 @@ function injectSymbolMarkup(symbolId: string, markup: string): void {
     }
   }
   if (!parsedSymbol) {
-    return;
+    return false;
   }
   spriteRoot.appendChild(parsedSymbol);
   for (const useNode of Array.from(
@@ -464,10 +540,17 @@ function injectSymbolMarkup(symbolId: string, markup: string): void {
   )) {
     useNode.setAttribute('href', \`#\${symbolId}\`);
   }
+  return true;
 }
 
-function ensureCrossOriginSymbol(name: string, assetUrl: string): string {
-  const symbolId = \`onekey-\${name}\`;
+export function preloadDesktopSidebarIcons(): void {
+  for (const [name, markup] of Object.entries(sidebarSymbols)) {
+    injectSymbolMarkup(symbolIdFor(name), markup);
+  }
+}
+
+function ensureDocumentSymbol(name: string, assetUrl: string): string {
+  const symbolId = symbolIdFor(name);
   const fragment = \`#\${symbolId}\`;
   if (typeof document === 'undefined') {
     return fragment;
@@ -503,17 +586,21 @@ function ensureCrossOriginSymbol(name: string, assetUrl: string): string {
 }
 
 export function iconResourceHref(name: string): string | undefined {
-  const load = Object.prototype.hasOwnProperty.call(urls, name)
-    ? urls[name]
-    : undefined;
+  const load = ownValue(urls, name);
   if (!load) {
     return undefined;
   }
-  const assetUrl = load();
-  if (isCrossOriginResource(assetUrl)) {
-    return ensureCrossOriginSymbol(name, assetUrl);
+  const symbolId = symbolIdFor(name);
+  const inlineMarkup =
+    ownValue(sidebarSymbols, name) ?? ownValue(inlineSymbols, name);
+  if (inlineMarkup && injectSymbolMarkup(symbolId, inlineMarkup)) {
+    return \`#\${symbolId}\`;
   }
-  return \`\${assetUrl}#onekey-\${name}\`;
+  const assetUrl = load();
+  if (shouldInjectDocumentSymbol(assetUrl)) {
+    return ensureDocumentSymbol(name, assetUrl);
+  }
+  return \`\${assetUrl}#\${symbolId}\`;
 }
 `,
       ),

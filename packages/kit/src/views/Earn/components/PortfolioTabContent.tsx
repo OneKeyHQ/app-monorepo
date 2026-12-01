@@ -54,6 +54,7 @@ import { EarnTestIDs } from '../testIDs';
 import {
   type IPortfolioClaimProtocolIdentity,
   type IPortfolioClaimSourceCandidate,
+  resolvePortfolioActionSymbol,
   resolvePortfolioClaimProtocolIdentity,
   resolveUniquePortfolioClaimSourceIdentity,
 } from '../utils/portfolioClaimUtils';
@@ -77,11 +78,20 @@ type IPortfolioActionableAssetStatusItem = Omit<
 > & {
   button: IEarnActionIcon;
 };
+type IPortfolioRewardAsset =
+  IEarnPortfolioInvestment['assets'][number]['rewardAssets'][number];
+type IPortfolioActionableRewardAsset = IPortfolioRewardAsset & {
+  button: NonNullable<IPortfolioRewardAsset['button']>;
+};
 type IWrappedActionReward =
-  | IEarnPortfolioInvestment['assets'][number]['rewardAssets'][number]
+  | IPortfolioActionableRewardAsset
   | IEarnPortfolioInvestment['airdropAssets'][number]['airdropAssets'][number]
   | IPortfolioActionableAssetStatusItem;
 type IWrappedActionButton = IWrappedActionReward['button'];
+
+const hasRewardButton = (
+  reward: IPortfolioRewardAsset,
+): reward is IPortfolioActionableRewardAsset => Boolean(reward.button);
 
 const toActionableAssetStatusItem = (
   status: IPortfolioAssetStatusItem,
@@ -149,6 +159,7 @@ export const PortfolioPendingTxsProvider = ({
 export const usePortfolioPendingTxs = () =>
   useContext(PortfolioPendingTxsContext);
 
+/** Keep receipt tokens as display assets; actions use protocol or airdrop source identities. */
 const WrappedActionButtonCmp = ({
   asset,
   reward,
@@ -185,6 +196,7 @@ const WrappedActionButtonCmp = ({
     isAirdrop,
     providerName,
     assetSymbol: asset.token.info.symbol,
+    protocolSymbol: isAirdrop ? undefined : asset.metadata.protocol.symbol,
     assetVault: asset.metadata.protocol.vault,
     claimSymbol: isAirdrop ? asset.metadata.protocol.claimSymbol : undefined,
     claimSymbolStatus: isAirdrop
@@ -600,11 +612,13 @@ const ActionField = ({
               <EarnTooltip tooltip={reward.tooltip} />
             </XStack>
           ) : null}
-          <WrappedActionButton
-            asset={asset}
-            reward={reward}
-            rewardSymbol={getRewardButtonSymbol(reward.button)}
-          />
+          {hasRewardButton(reward) ? (
+            <WrappedActionButton
+              asset={asset}
+              reward={reward}
+              rewardSymbol={getRewardButtonSymbol(reward.button)}
+            />
+          ) : null}
         </Stack>
       ))}
     </FieldWrapper>
@@ -963,24 +977,35 @@ const PortfolioItemComponent = ({
 
   const isAssetNavigationDisabled = useCallback(
     (asset: IEarnPortfolioInvestment['assets'][number]) =>
-      earnUtils.isPendleProvider({
+      resolvePortfolioActionSymbol({
+        providerName: asset.metadata.protocol.providerDetail.code,
+        assetSymbol: asset.token.info.symbol,
+        protocolSymbol: asset.metadata.protocol.symbol,
+      }) === undefined ||
+      (earnUtils.isPendleProvider({
         providerName: asset.metadata.protocol.providerDetail.code,
       }) &&
-      asset.metadata.protocol.symbol === 'USDe' &&
-      (!asset.buttons || asset.buttons.length === 0),
+        asset.metadata.protocol.symbol === 'USDe' &&
+        (!asset.buttons || asset.buttons.length === 0)),
     [],
   );
 
   const handleRowPress = useCallback(
     async (asset: IEarnPortfolioInvestment['assets'][number]) => {
-      if (isAssetNavigationDisabled(asset)) {
+      const symbol = resolvePortfolioActionSymbol({
+        providerName: asset.metadata.protocol.providerDetail.code,
+        assetSymbol: asset.token.info.symbol,
+        protocolSymbol: asset.metadata.protocol.symbol,
+      });
+      if (symbol === undefined || isAssetNavigationDisabled(asset)) {
         return;
       }
       await EarnNavigation.pushToEarnProtocolDetails(appNavigation, {
         networkId: asset.metadata.network.networkId,
-        symbol: asset.token.info.symbol,
+        symbol,
         provider: asset.metadata.protocol.providerDetail.code,
         vault: asset.metadata.protocol.vault,
+        fromPortfolio: true,
       });
     },
     [appNavigation, isAssetNavigationDisabled],
@@ -991,10 +1016,14 @@ const PortfolioItemComponent = ({
       asset: IEarnPortfolioInvestment['assets'][number],
       defaultTab?: 'deposit' | 'withdraw',
     ) => {
-      if (isAssetNavigationDisabled(asset)) {
+      const symbol = resolvePortfolioActionSymbol({
+        providerName: asset.metadata.protocol.providerDetail.code,
+        assetSymbol: asset.token.info.symbol,
+        protocolSymbol: asset.metadata.protocol.symbol,
+      });
+      if (symbol === undefined || isAssetNavigationDisabled(asset)) {
         return;
       }
-      const symbol = asset.token.info.symbol;
 
       appNavigation.pushModal(EModalRoutes.StakingModal, {
         screen: EModalStakingRoutes.ManagePosition,
@@ -1123,13 +1152,15 @@ const PortfolioItemComponent = ({
                               />
                               <EarnTooltip tooltip={reward.tooltip} />
                             </XStack>
-                            <WrappedActionButton
-                              asset={asset}
-                              reward={reward}
-                              rewardSymbol={getRewardButtonSymbol(
-                                reward.button,
-                              )}
-                            />
+                            {hasRewardButton(reward) ? (
+                              <WrappedActionButton
+                                asset={asset}
+                                reward={reward}
+                                rewardSymbol={getRewardButtonSymbol(
+                                  reward.button,
+                                )}
+                              />
+                            ) : null}
                           </XStack>
                         ))}
 
@@ -1225,12 +1256,26 @@ const PortfolioItemComponent = ({
         ) : null}
         <ProtocolAirdrop
           airdropAssets={portfolioItem.airdropAssets}
-          claimSourceCandidates={portfolioItem.assets.map((asset) => ({
-            networkId: asset.metadata.network.networkId,
-            providerName: asset.metadata.protocol.providerDetail.code,
-            symbol: asset.token.info.symbol,
-            vault: asset.metadata.protocol.vault,
-          }))}
+          claimSourceCandidates={portfolioItem.assets.flatMap<IPortfolioClaimSourceCandidate>(
+            (asset) => {
+              const symbol = resolvePortfolioActionSymbol({
+                providerName: asset.metadata.protocol.providerDetail.code,
+                assetSymbol: asset.token.info.symbol,
+                protocolSymbol: asset.metadata.protocol.symbol,
+              });
+              if (symbol === undefined) {
+                return [];
+              }
+              return [
+                {
+                  networkId: asset.metadata.network.networkId,
+                  providerName: asset.metadata.protocol.providerDetail.code,
+                  symbol,
+                  vault: asset.metadata.protocol.vault,
+                },
+              ];
+            },
+          )}
           isPendle={isPendle}
         />
       </YStack>

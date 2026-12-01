@@ -1,5 +1,5 @@
 PODS:
-  - AesCrypto (6.8.0-3):
+  - AesCrypto (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -31,7 +31,7 @@ PODS:
     - GoogleUtilities/Environment (~> 8.0)
     - GoogleUtilities/UserDefaults (~> 8.0)
     - PromisesObjC (~> 2.4)
-  - AsyncStorage (6.8.0-3):
+  - AsyncStorage (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -53,7 +53,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - AutoSizeInput (6.8.0-3):
+  - AutoSizeInput (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -77,7 +77,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - BackgroundThread (6.8.0-3):
+  - BackgroundThread (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -124,7 +124,7 @@ PODS:
     - Yoga
   - boost (1.84.0):
     - ReactNativeDependencies
-  - ChartWebview (6.8.0-3):
+  - ChartWebview (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -149,7 +149,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - CloudFs (6.8.0-3):
+  - CloudFs (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -171,7 +171,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - CloudKitModule (6.8.0-3):
+  - CloudKitModule (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -199,7 +199,7 @@ PODS:
   - CocoaLumberjack/Core (3.9.0)
   - CocoaLumberjack/Swift (3.9.0):
     - CocoaLumberjack/Core
-  - DnsLookup (6.8.0-3):
+  - DnsLookup (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -266,12 +266,6 @@ PODS:
     - ExpoModulesCore
   - ExpoBlur (58.0.4):
     - ExpoModulesCore
-  - ExpoCamera (58.0.10):
-    - ExpoModulesCore
-  - ExpoCameraBarcodeScanning (58.0.10):
-    - ExpoCamera
-    - ZXingObjC/OneD
-    - ZXingObjC/PDF417
   - ExpoClipboard (58.0.3):
     - ExpoModulesCore
   - ExpoCrypto (58.0.7):
@@ -399,12 +393,8 @@ PODS:
   - hermes-engine/Pre-built (260318099.0.4)
   - ImageColors (2.5.0):
     - ExpoModulesCore
-  - JCoreRN (2.3.2):
-    - React
-  - JPushRN (3.2.1):
-    - React
   - JuiceboxSdk (0.3.2)
-  - KeychainModule (6.8.0-3):
+  - KeychainModule (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -491,7 +481,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - NetworkInfo (6.8.0-3):
+  - NetworkInfo (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -561,7 +551,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - OneKeyImage (6.8.0-3):
+  - OneKeyImage (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -589,7 +579,7 @@ PODS:
     - SDWebImageWebPCoder (~> 0.14.6)
     - Skeleton
     - Yoga
-  - OneKeyTextInput (6.8.0-3):
+  - OneKeyTextInput (6.8.0-53):
     - React-Core
   - OnramperReactNative (1.3.1):
     - hermes-engine
@@ -615,7 +605,7 @@ PODS:
     - ReactNativeDependencies
     - Yoga
   - OpenSSL-Universal (3.6.2000)
-  - Pbkdf2 (6.8.0-3):
+  - Pbkdf2 (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -637,7 +627,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - PerpDepthBar (6.8.0-3):
+  - PerpDepthBar (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -661,7 +651,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - Ping (6.8.0-3):
+  - Ping (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -686,6 +676,31 @@ PODS:
   - PromisesObjC (2.4.0)
   - PurchasesHybridCommon (18.21.0):
     - RevenueCat (= 5.80.3)
+  - QrScanner (6.8.0-53):
+    - hermes-engine
+    - NitroModules
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-callinvoker
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
+    - zxing-cpp (= 2.2.0)
   - QuickCrypto (1.1.5):
     - hermes-engine
     - NitroModules
@@ -2218,7 +2233,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-bottom-tabs (6.8.0-3):
+  - react-native-bottom-tabs (6.8.0-53):
     - hermes-engine
     - OneKeyImage
     - RCTRequired
@@ -2232,7 +2247,7 @@ PODS:
     - React-graphics
     - React-ImageManager
     - React-jsi
-    - react-native-bottom-tabs/common (= 6.8.0-3)
+    - react-native-bottom-tabs/common (= 6.8.0-53)
     - React-NativeModulesApple
     - React-RCTFabric
     - React-renderercss
@@ -2242,7 +2257,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-bottom-tabs/common (6.8.0-3):
+  - react-native-bottom-tabs/common (6.8.0-53):
     - hermes-engine
     - OneKeyImage
     - RCTRequired
@@ -2355,7 +2370,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-native-list (6.8.0-3):
+  - react-native-native-list (6.8.0-53):
     - hermes-engine
     - NitroModules
     - OneKeyImage
@@ -2402,7 +2417,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-pager-view (6.8.0-3):
+  - react-native-pager-view (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2539,51 +2554,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-slider (5.2.0):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - react-native-slider/common (= 5.2.0)
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
-  - react-native-slider/common (5.2.0):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - react-native-view-shot (5.1.0):
     - hermes-engine
     - RCTRequired
@@ -2628,7 +2598,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-webview-cleaner (6.8.0-3):
+  - react-native-webview-cleaner (6.8.0-53):
     - React
   - React-NativeModulesApple (0.88.0):
     - hermes-engine
@@ -3034,7 +3004,7 @@ PODS:
     - React-perflogger (= 0.88.0)
     - React-utils (= 0.88.0)
     - ReactNativeDependencies
-  - ReactNativeAppUpdate (6.8.0-3):
+  - ReactNativeAppUpdate (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3059,7 +3029,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeBundleCrypto (6.8.0-3):
+  - ReactNativeBundleCrypto (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3084,7 +3054,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeBundleUpdate (6.8.0-3):
+  - ReactNativeBundleUpdate (6.8.0-53):
     - hermes-engine
     - MMKV (= 2.4.0)
     - NitroModules
@@ -3113,29 +3083,7 @@ PODS:
     - ReactNativeRangeDownloader
     - SSZipArchive (>= 2.5.4)
     - Yoga
-  - ReactNativeCameraKit (17.0.1):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
-  - ReactNativeCaptureProtection (6.8.0-3):
+  - ReactNativeCaptureProtection (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3160,7 +3108,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeCheckBiometricAuthChanged (6.8.0-3):
+  - ReactNativeCheckBiometricAuthChanged (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3186,7 +3134,7 @@ PODS:
     - ReactNativeNativeLogger
     - Yoga
   - ReactNativeDependencies (0.88.0)
-  - ReactNativeDeviceUtils (6.8.0-3):
+  - ReactNativeDeviceUtils (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3233,7 +3181,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ReactNativeGetRandomValues (6.8.0-3):
+  - ReactNativeGetRandomValues (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3258,7 +3206,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeImageCropPicker (6.8.0-3):
+  - ReactNativeImageCropPicker (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3283,7 +3231,32 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeLiteCard (6.8.0-3):
+  - ReactNativeJpush (6.8.0-53):
+    - hermes-engine
+    - NitroModules
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-callinvoker
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - ReactNativeNativeLogger
+    - Yoga
+  - ReactNativeLiteCard (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3306,7 +3279,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeNativeLogger (6.8.0-3):
+  - ReactNativeNativeLogger (6.8.0-53):
     - CocoaLumberjack/Swift (~> 3.8)
     - hermes-engine
     - NitroModules
@@ -3331,7 +3304,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ReactNativeNetworkThrottle (6.8.0-3):
+  - ReactNativeNetworkThrottle (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3355,7 +3328,7 @@ PODS:
     - Yoga
   - ReactNativePasskeys (0.3.3):
     - ExpoModulesCore
-  - ReactNativePerfMemory (6.8.0-3):
+  - ReactNativePerfMemory (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3380,7 +3353,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativePerfStats (6.8.0-3):
+  - ReactNativePerfStats (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3405,7 +3378,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativePhotoLibrary (6.8.0-3):
+  - ReactNativePhotoLibrary (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3430,7 +3403,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeRangeDownloader (6.8.0-3):
+  - ReactNativeRangeDownloader (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3456,7 +3429,7 @@ PODS:
     - ReactNativeNativeLogger
     - SSZipArchive (= 2.5.5)
     - Yoga
-  - ReactNativeSplashScreen (6.8.0-3):
+  - ReactNativeSplashScreen (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3504,7 +3477,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ReactNativeZipArchive (6.8.0-3):
+  - ReactNativeZipArchive (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3959,7 +3932,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ScrollGuard (6.8.0-3):
+  - ScrollGuard (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -3991,7 +3964,7 @@ PODS:
   - SDWebImageWebPCoder (0.14.6):
     - libwebp (~> 1.0)
     - SDWebImage/Core (~> 5.17)
-  - SegmentSlider (6.8.0-3):
+  - SegmentSlider (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -4018,7 +3991,7 @@ PODS:
   - Sentry (9.5.1):
     - Sentry/Core (= 9.5.1)
   - Sentry/Core (9.5.1)
-  - Skeleton (6.8.0-3):
+  - Skeleton (6.8.0-53):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -4042,7 +4015,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - SniConnect (6.8.0-3):
+  - SniConnect (6.8.0-53):
     - EMASCurl (= 1.5.5)
     - hermes-engine
     - RCTRequired
@@ -4068,7 +4041,7 @@ PODS:
     - Yoga
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
-  - SplitBundleLoader (6.8.0-3):
+  - SplitBundleLoader (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4092,7 +4065,7 @@ PODS:
     - ReactNativeNativeLogger
     - Yoga
   - SSZipArchive (2.5.5)
-  - TcpSocket (6.8.0-3):
+  - TcpSocket (6.8.0-53):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4116,11 +4089,11 @@ PODS:
     - Yoga
   - Yoga (0.0.0)
   - YttriumWrapper (0.10.54)
-  - ZXingObjC/Core (3.6.9)
-  - ZXingObjC/OneD (3.6.9):
-    - ZXingObjC/Core
-  - ZXingObjC/PDF417 (3.6.9):
-    - ZXingObjC/Core
+  - zxing-cpp (2.2.0):
+    - zxing-cpp/Wrapper (= 2.2.0)
+  - zxing-cpp/Core (2.2.0)
+  - zxing-cpp/Wrapper (2.2.0):
+    - zxing-cpp/Core
 
 DEPENDENCIES:
   - AesCrypto (from `../../../node_modules/react-native-aes-crypto`)
@@ -4142,8 +4115,6 @@ DEPENDENCIES:
   - ExpoApplication (from `../../../node_modules/expo-application/ios`)
   - ExpoAsset (from `../../../node_modules/expo-asset/ios`)
   - ExpoBlur (from `../../../node_modules/expo-blur/ios`)
-  - ExpoCamera (from `../../../node_modules/expo-camera/ios`)
-  - ExpoCameraBarcodeScanning (from `../../../node_modules/expo-camera/ios`)
   - ExpoClipboard (from `../../../node_modules/expo-clipboard/ios`)
   - ExpoCrypto (from `../../../node_modules/expo-crypto/ios`)
   - ExpoDevice (from `../../../node_modules/expo-device/ios`)
@@ -4174,8 +4145,6 @@ DEPENDENCIES:
   - glog (from `build/rndeps-facades/glog`)
   - hermes-engine (from `../../../node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec`)
   - ImageColors (from `../../../node_modules/react-native-image-colors/ios`)
-  - JCoreRN (from `../../../node_modules/jcore-react-native`)
-  - JPushRN (from `../../../node_modules/jpush-react-native`)
   - "KeychainModule (from `../../../node_modules/@onekeyfe/react-native-keychain-module`)"
   - lottie-react-native (from `../../../node_modules/lottie-react-native`)
   - MMKV (from `../../../node_modules/.cache/onekey-mmkv-native/4007cba64e697a153127daa7578c13666f34525e-b4c0dcafcbcb`)
@@ -4190,6 +4159,7 @@ DEPENDENCIES:
   - Pbkdf2 (from `../../../node_modules/react-native-fast-pbkdf2`)
   - "PerpDepthBar (from `../../../node_modules/@onekeyfe/react-native-perp-depth-bar`)"
   - Ping (from `../../../node_modules/react-native-ping`)
+  - "QrScanner (from `../../../node_modules/@onekeyfe/react-native-qr-scanner`)"
   - QuickCrypto (from `../../../node_modules/react-native-quick-crypto`)
   - RCT-Folly (from `build/rndeps-facades/RCT-Folly`)
   - RCTDeprecation (from `../../../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation`)
@@ -4242,7 +4212,6 @@ DEPENDENCIES:
   - react-native-quick-base64 (from `../../../node_modules/react-native-quick-base64`)
   - react-native-safe-area-context (from `../../../node_modules/react-native-safe-area-context`)
   - "react-native-skia (from `../../../node_modules/@shopify/react-native-skia`)"
-  - "react-native-slider (from `../../../node_modules/@react-native-community/slider`)"
   - react-native-view-shot (from `../../../node_modules/react-native-view-shot`)
   - react-native-webview (from `../../../node_modules/react-native-webview`)
   - react-native-webview-cleaner (from `../../../node_modules/react-native-webview-cleaner`)
@@ -4285,7 +4254,6 @@ DEPENDENCIES:
   - "ReactNativeAppUpdate (from `../../../node_modules/@onekeyfe/react-native-app-update`)"
   - "ReactNativeBundleCrypto (from `../../../node_modules/@onekeyfe/react-native-bundle-crypto`)"
   - "ReactNativeBundleUpdate (from `../../../node_modules/@onekeyfe/react-native-bundle-update`)"
-  - ReactNativeCameraKit (from `../../../node_modules/react-native-camera-kit`)
   - "ReactNativeCaptureProtection (from `../../../node_modules/@onekeyfe/react-native-capture-protection`)"
   - "ReactNativeCheckBiometricAuthChanged (from `../../../node_modules/@onekeyfe/react-native-check-biometric-auth-changed`)"
   - ReactNativeDependencies (from `../../../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
@@ -4293,6 +4261,7 @@ DEPENDENCIES:
   - ReactNativeFs (from `../../../node_modules/react-native-fs`)
   - ReactNativeGetRandomValues (from `../../../node_modules/react-native-get-random-values`)
   - "ReactNativeImageCropPicker (from `../../../node_modules/@onekeyfe/react-native-image-crop-picker`)"
+  - ReactNativeJpush (from `../../../node_modules/jpush-react-native`)
   - "ReactNativeLiteCard (from `../../../node_modules/@onekeyfe/react-native-lite-card`)"
   - "ReactNativeNativeLogger (from `../../../node_modules/@onekeyfe/react-native-native-logger`)"
   - "ReactNativeNetworkThrottle (from `../../../node_modules/@onekeyfe/react-native-network-throttle`)"
@@ -4329,6 +4298,7 @@ DEPENDENCIES:
   - "SplitBundleLoader (from `../../../node_modules/@onekeyfe/react-native-split-bundle-loader`)"
   - TcpSocket (from `../../../node_modules/react-native-tcp-socket`)
   - Yoga (from `../../../node_modules/react-native/ReactCommon/yoga`)
+  - zxing-cpp (= 2.2.0)
 
 SPEC REPOS:
   https://github.com/aliyun/aliyun-specs.git:
@@ -4355,7 +4325,7 @@ SPEC REPOS:
     - Sentry
     - SSZipArchive
     - YttriumWrapper
-    - ZXingObjC
+    - zxing-cpp
 
 EXTERNAL SOURCES:
   AesCrypto:
@@ -4394,10 +4364,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/expo-asset/ios"
   ExpoBlur:
     :path: "../../../node_modules/expo-blur/ios"
-  ExpoCamera:
-    :path: "../../../node_modules/expo-camera/ios"
-  ExpoCameraBarcodeScanning:
-    :path: "../../../node_modules/expo-camera/ios"
   ExpoClipboard:
     :path: "../../../node_modules/expo-clipboard/ios"
   ExpoCrypto:
@@ -4459,10 +4425,6 @@ EXTERNAL SOURCES:
     :tag: hermes-v260318099.0.2
   ImageColors:
     :path: "../../../node_modules/react-native-image-colors/ios"
-  JCoreRN:
-    :path: "../../../node_modules/jcore-react-native"
-  JPushRN:
-    :path: "../../../node_modules/jpush-react-native"
   KeychainModule:
     :path: "../../../node_modules/@onekeyfe/react-native-keychain-module"
   lottie-react-native:
@@ -4491,6 +4453,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/@onekeyfe/react-native-perp-depth-bar"
   Ping:
     :path: "../../../node_modules/react-native-ping"
+  QrScanner:
+    :path: "../../../node_modules/@onekeyfe/react-native-qr-scanner"
   QuickCrypto:
     :path: "../../../node_modules/react-native-quick-crypto"
   RCT-Folly:
@@ -4593,8 +4557,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/react-native-safe-area-context"
   react-native-skia:
     :path: "../../../node_modules/@shopify/react-native-skia"
-  react-native-slider:
-    :path: "../../../node_modules/@react-native-community/slider"
   react-native-view-shot:
     :path: "../../../node_modules/react-native-view-shot"
   react-native-webview:
@@ -4679,8 +4641,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/@onekeyfe/react-native-bundle-crypto"
   ReactNativeBundleUpdate:
     :path: "../../../node_modules/@onekeyfe/react-native-bundle-update"
-  ReactNativeCameraKit:
-    :path: "../../../node_modules/react-native-camera-kit"
   ReactNativeCaptureProtection:
     :path: "../../../node_modules/@onekeyfe/react-native-capture-protection"
   ReactNativeCheckBiometricAuthChanged:
@@ -4695,6 +4655,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/react-native-get-random-values"
   ReactNativeImageCropPicker:
     :path: "../../../node_modules/@onekeyfe/react-native-image-crop-picker"
+  ReactNativeJpush:
+    :path: "../../../node_modules/jpush-react-native"
   ReactNativeLiteCard:
     :path: "../../../node_modules/@onekeyfe/react-native-lite-card"
   ReactNativeNativeLogger:
@@ -4763,19 +4725,19 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/react-native/ReactCommon/yoga"
 
 SPEC CHECKSUMS:
-  AesCrypto: 080102d4dd9dcd44449ec7ea369b1e86743a94ac
-  AppAuth: 1c1a8afa7e12f2ec3a294d9882dfa5ab7d3cb063
+  AesCrypto: 2f77b53f2309c2d6d40e06fef92f1e4aa6e00afe
+  AppAuth: 3147509b510313b43ce49b34af43c5bded8d2ee7
   AppCheckCore: cc8fd0a3a230ddd401f326489c99990b013f0c4f
-  AsyncStorage: 5f514cfd7542fb82a1b0a262f58f5d3e6957b7ff
-  AutoSizeInput: 1901e91470556b84713b3f721ecc26b8ed2a75a1
-  BackgroundThread: 7bc23f3dd02e3067a783c30341c8a41ec5259f6a
+  AsyncStorage: 57884a65e4ab48320de78e3e6aabb6518923db8e
+  AutoSizeInput: 51568310daa94a7e8693cb67ea913505e42d0499
+  BackgroundThread: 78c4f1fb3ab3ac520d8594a57f7e6442433e8089
   BleUtils: 42d45afffcf4fcbb6b235aa094816117b556aced
   boost: 8502bfdc46e2804408af2e163049ece181009af4
-  ChartWebview: 9e8c8ebb3b110576d6ce352465cafc608f75265f
-  CloudFs: b1eefd3fd30ec033e7c3982128e57ab09ce56138
-  CloudKitModule: 2290d2f09e295f5f391d9a94958c02bf458cc430
+  ChartWebview: de3ace0d916892bfff739fd4f0885386a4449b2d
+  CloudFs: 110ae5fb2c29f0c7aeddb908115c189e95f817f7
+  CloudKitModule: ee9911fda1157df86716aa8dec0d2a0d6dd878e7
   CocoaLumberjack: 5644158777912b7de7469fa881f8a3f259c2512a
-  DnsLookup: e703a76a4c4214847f48bec29671fa058da22395
+  DnsLookup: 3fab7362c4bf0baeb1948a71921f454336c2ad5e
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
   EMASCurl: d75387e1ce9dec1a75cd25cb33c7a7e7bf21997f
   EXConstants: ff5c226215048137ea31d39fa460027a6daeeadc
@@ -4785,8 +4747,6 @@ SPEC CHECKSUMS:
   ExpoApplication: c83355b2f69f996b5d26b64fef39228e7f1e1208
   ExpoAsset: 7c69bf16ddb143a238c9d6a55b9f699cc60b72cf
   ExpoBlur: fc9e98a643cf63e25c5a31360220970f63e68563
-  ExpoCamera: 8687ecfd49647eb6b0e33d9290a2f413d93d45db
-  ExpoCameraBarcodeScanning: ec2afad27d20ed275907efab1447b8c9b5cd715a
   ExpoClipboard: 4fe2f488588bef9708f9b7a9aacf11aa2c312300
   ExpoCrypto: 33ede543a3747abbef071c3bd747135ccc4e4fd5
   ExpoDevice: 77a9816436a09a0bfc00f5ace649c6ccb219b96d
@@ -4815,16 +4775,14 @@ SPEC CHECKSUMS:
   FBLazyVector: 7f2e79a18f9e32521fffdda4a2e3375c969b6502
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
-  GoogleSignIn: fcee2257188d5eda57a5e2b6a715550ffff9206d
+  GoogleSignIn: ddc94fbec7fcc7422d470b8febd1b3b54d34ee39
   GoogleUtilities: 00c88b9a86066ef77f0da2fab05f65d7768ed8e1
-  GTMAppAuth: 217a876b249c3c585a54fd6f73e6b58c4f5c4238
+  GTMAppAuth: 9566e1a3451fd6967b58188fa15286fb6ae7914f
   GTMSessionFetcher: 5aea5ba6bd522a239e236100971f10cb71b96ab6
   hermes-engine: 9458d26f2edf7c65ad37da5c067990c267ac807f
   ImageColors: 51cd79f7a9d2524b7a681c660b0a50574085563b
-  JCoreRN: d985de509185b381c177fde4bb6bfc686089fdbd
-  JPushRN: 807bc962b2f25860e5c0caa5fcb7b4910572b890
   JuiceboxSdk: b2222491ce92b263694c217ea202a54b66c5ec5f
-  KeychainModule: 58b30dd68c2a4439280ca83716ef4081e6949718
+  KeychainModule: aa600e7189973324b0dd6f839fa9873478c501ef
   libwebp: 02b23773aedb6ff1fd38cec7a77b81414c6842a8
   lottie-ios: 8f959969761e9c45d70353667d00af0e5b9cadb3
   lottie-react-native: ef334593cc9835de8d70cdc588d6b8bc2b39134f
@@ -4832,18 +4790,19 @@ SPEC CHECKSUMS:
   MMKVCore: 3d16ce9f7d411e135020915fde98a056859a1efa
   MultiplatformBleAdapter: b1fddd0d499b96b607e00f0faa8e60648343dc1d
   NativeOverlay: cea7f5d18d034e3bb7f56b1238b444c102c314fe
-  NetworkInfo: a96f4d02c424a2c3e1c3cba47e47cb7737a13e24
+  NetworkInfo: c6eb6fed16bd04582b1d17fba95e828c7b278cd4
   NitroMmkv: dab8e85e78160675f3abc5d4d0823729373b5cc2
   NitroModules: 478fffe07d5f054cc24ce7a5449714f4c26a0fe0
-  OneKeyImage: 28551ff563278b8c1322ef48babec8a9e60711bb
-  OneKeyTextInput: 225b9f866a6f2d196c82d9f7f15abdc4bbf25843
+  OneKeyImage: 2eb0c78f5e03c175df0b360cf551408435b0909b
+  OneKeyTextInput: 0416a47c4a0b58675ce55d9d2de3f1b66e57ec08
   OnramperReactNative: 288960a8f2ebb2d76458480389a3f8b5648cfa2e
   OpenSSL-Universal: ecee7b138fa75a74ecf00d7ffd248fb584739b9e
-  Pbkdf2: a0d5da78907c3d693df6c583c0a847aad53e7027
-  PerpDepthBar: de45172a08f76bddcd8f2927026f23b9516b4416
-  Ping: 383bbbce55d5c08a46c6acfa1255c7f26cbaf2e1
+  Pbkdf2: 5bf99f45a8173670141daeae6b82682b2c9beb61
+  PerpDepthBar: 304585c9e620828065664047b6daaba1950c4ab3
+  Ping: 95e19241a6b50f845c9073cf02d91b7b6d91e885
   PromisesObjC: f5707f49cb48b9636751c5b2e7d227e43fba9f47
   PurchasesHybridCommon: 097af88db3cb39b415bef2f3140e6b3324899756
+  QrScanner: 86197cce87575aedbf9ac90dc62c103e5926f07d
   QuickCrypto: d3364c47b4b1597c89820dac8d8d0196e132cdc5
   RCT-Folly: 82921e585c0400eda46fac1068297aa9dfb035e4
   RCTDeprecation: 2bd5800f105cb2e604fc8be5e71198f301c5a501
@@ -4885,20 +4844,19 @@ SPEC CHECKSUMS:
   React-microtasksnativemodule: 9c3ef6512b06cb615b5291fef33495b68dbce2b4
   React-mutationobservernativemodule: 018f3ea574a50db4ae3cac0ece16d4cb4850cfc1
   react-native-ble-plx: 9f1fb8f1e478a7e1249b922031b1d0d3fb8f099e
-  react-native-bottom-tabs: 7efafecb3a958afc0b94f8246fd77be366a5f1fe
+  react-native-bottom-tabs: f3f7559e0a72cf5844079a2aab9a93e416903847
   react-native-compat: 3daa09b83589170412693b46ff289f868ac9bd8e
   react-native-document-picker: 58a3a5797bb334a2c4dad0583416057657a0c44f
   react-native-keyboard-controller: 8e4aaae6b15664bda1cf867ab1720213cbf52492
-  react-native-native-list: 51bacbfe9d3f71beb01bde2ea038220c3566ef8d
+  react-native-native-list: d867fffa6f62e29e2039121dcbcadd25a42b60e5
   react-native-netinfo: aac21e38ce217d5625187e3388fba2ff22a422d1
-  react-native-pager-view: a49f5cc4e2a311e8247ae2aabbfa97fd53040164
+  react-native-pager-view: 60c0e3faf1a4d13c19bd57d3cb36dc12247142b8
   react-native-quick-base64: 3f24d3c28843c94ac266b2d7b3afb3c32e86196f
   react-native-safe-area-context: ec6954aaf61fa1985272c71b5ca32ebc3e87c3a6
   react-native-skia: 6276d26c85494e87642b7f6e0c693de1736277a0
-  react-native-slider: a675a3128f24ab70e8cadff749c24c35b9aa6f4f
   react-native-view-shot: acef7a4e8f7b5d78b1e2451a37029e939d24087d
   react-native-webview: 2fbc4003c4f0284b0d01e3dcdbfe982694bae0d4
-  react-native-webview-cleaner: ffd20da27595428c53061fe145ffd8f54f1a1eb3
+  react-native-webview-cleaner: 2905b5b0c469154867c94ea92fedde83d7d118d5
   React-NativeModulesApple: 02d3c79d816db9aa06789d7c3888b84631d85eac
   React-networking: d310a269bdf5f9678244bbd992ee59c4a0648bd9
   React-oscompat: c43a8f3d98385003b47a73b5e6e5ad885327a347
@@ -4935,28 +4893,28 @@ SPEC CHECKSUMS:
   ReactAppDependencyProvider: 782ee9546c9cd3b53b73f1e9e3dd728540085fc7
   ReactCodegen: 5f85aff5e67899f70a7687c1d118c8ed55e26acd
   ReactCommon: 45dcd306c673c44a962e3b5370c430da02d5e353
-  ReactNativeAppUpdate: 5d232fcce6d9b00f62f6b69dafbb1c6666ef06e7
-  ReactNativeBundleCrypto: ada47828ab7f8c90630bc58903761ab212466071
-  ReactNativeBundleUpdate: f272c2442a61cd89a3a9c5235295c83e99945cd4
-  ReactNativeCameraKit: 5c9e583faeec196811bde0e2df39ed7a8ab15364
-  ReactNativeCaptureProtection: 1cc15b382dad40e94652f9b8fc623e439bb742f3
-  ReactNativeCheckBiometricAuthChanged: 02f4398497e78ba09eb2b50439610e71e293c93b
+  ReactNativeAppUpdate: acbd75d06bb481ea911a405ad36ed0681979b29f
+  ReactNativeBundleCrypto: 874e1e2745ad35f53e71b885827f2166058af602
+  ReactNativeBundleUpdate: fc7d67caf4980cb4d3bf598f6e6fff230a15fa1a
+  ReactNativeCaptureProtection: 1a9db0b166cae553ff307ae77b0a6d7a38f7ba75
+  ReactNativeCheckBiometricAuthChanged: 8fef899c7ac38112807e4136be02356681304e5f
   ReactNativeDependencies: d3b7423ba1e52525e42085c8470109abde583d2e
-  ReactNativeDeviceUtils: 72dd14e962cea68a2d93d10b2ce63ef95dca2cfd
+  ReactNativeDeviceUtils: 01416aa413c2cc53e24ad593e537fb34be4c99e7
   ReactNativeFs: 1ea825ad068d8547e7024d51a4c4f7195a5fe927
-  ReactNativeGetRandomValues: b8847742016aca353fa74f31ea6d22546a2f2f77
-  ReactNativeImageCropPicker: 2fb23bf451d0856e2e4379d08f5450c904df60fa
-  ReactNativeLiteCard: 657bdd11f72476e8313eb5351b4f12e89c793b60
-  ReactNativeNativeLogger: af977773c83b867303bc0c3c6129a648f5cc0a3f
-  ReactNativeNetworkThrottle: cb94ed43adc8b229a47245aceb199e0f79c25666
+  ReactNativeGetRandomValues: 987d0db00b26e3d7a4d9b0a52d878f398add5590
+  ReactNativeImageCropPicker: b878bcec5cf2ca6bb67be4bee386b7c56137bb44
+  ReactNativeJpush: eab63e5d5d24d77e813f94905b19839d99d55f06
+  ReactNativeLiteCard: 8dd580cc48aedae397aa77b8125f0171cb799af2
+  ReactNativeNativeLogger: 12688783d3fe8ba8e16a4d82253ea64f28ac95f4
+  ReactNativeNetworkThrottle: 5ad102124efbc86f15fce1fd932fcc9208539f98
   ReactNativePasskeys: 9e950e8cbf0e7d6aad9df4dcd21cee0efeb4e5cd
-  ReactNativePerfMemory: 0e9b5fa3da991e2478cb45b46946a50120afcf27
-  ReactNativePerfStats: 8ea34035ebc7389e1f60b9d552f0a30c1378409e
-  ReactNativePhotoLibrary: aa73d4c5ed8055fbee5d3c51394ba93a3d812b2a
-  ReactNativeRangeDownloader: c490bc421d221a7a3785bf9bec8ac68d6b0dae46
-  ReactNativeSplashScreen: 902d59f65e2fe63abb52279b93fd603c4144b7ec
+  ReactNativePerfMemory: 12b1ab24469edc90dec1e06baf2eb26ec4e16266
+  ReactNativePerfStats: 99870d78a4c0d9c53bbdb9293fe2d429569429ce
+  ReactNativePhotoLibrary: 3344deadd50326b4bef9d144829548a409938e00
+  ReactNativeRangeDownloader: c7fdd793492d7df2db81be1df09a6803254df082
+  ReactNativeSplashScreen: 4aedeb4adc087c66b626213bd149322cc1f54211
   ReactNativeVideo: ee48d1215824c90c1e4e0b12f807ee09e8e38a5e
-  ReactNativeZipArchive: 1904d3c8c23b57fcb2178418835cbc2408e41aa0
+  ReactNativeZipArchive: 3274cfd6a971b04d901d7bc9c1466e900d43f222
   RealmJS: 1c37c6bdfe060f4caa0f9175aa0eedb962622ee1
   RevenueCat: 72d1e14966339bf38c41d9b2841ef64c8fd79646
   RNCMaskedView: 32fcd05b80ffa770263c05362e28068209b8f66b
@@ -4972,22 +4930,22 @@ SPEC CHECKSUMS:
   RNSentry: 8a2c31cc304f13b56c9df3afbc03d52e4f6e40b9
   RNSVG: a1c26dc446043d4b5d74a41e260a87b201c59da3
   RNWorklets: 3438e4c9d9b0f653a688c212cac59846061e4a9c
-  ScrollGuard: adbdb7704ae29a52f82423d60ebd804f58b5e78e
+  ScrollGuard: 47037feb0e5e70cee3c20dc2cc47e852e992cfa4
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c
   SDWebImageWebPCoder: e38c0a70396191361d60c092933e22c20d5b1380
-  SegmentSlider: f2bbda05245d9605c9687ce4bd176a3b2188d063
+  SegmentSlider: dfce3af7fc0d89d49024dca76ff8f1eb038862ec
   Sentry: 7475eb7bf6a41d7505f46341706015ad2d1766b9
-  Skeleton: c5ba6d3c9a87fbe8b1f75635da0ba9173cc706f9
-  SniConnect: 56b2ac09a586c59cf17de7853119b0721f26d9c5
+  Skeleton: 075a4b625da434d722e02655e725333c31cdb731
+  SniConnect: 3ae070efd02c40d9b7f6a9bb9bf4e45bb5bd886d
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
-  SplitBundleLoader: 298ef910bba10f18b582ee5ccea81fd3c64ce02a
+  SplitBundleLoader: 3bb658c8b2a6b9e105b5bef899c438273709850c
   SSZipArchive: c69881e8ac5521f0e622291387add5f60f30f3c4
-  TcpSocket: e2b5f4d62644f2584cf6aab5a1bc72491549d601
+  TcpSocket: c7fdceb60c2f7942d3c2d34a28f53b9170dcce8b
   Yoga: 036ab99e2b9e7ee71b3ada998ed11ded63bda2e0
   YttriumWrapper: 850d3c5bfa7815ad9962591ff3c1b289039266f2
-  ZXingObjC: 8898711ab495761b2dbbdec76d90164a6d7e14c5
+  zxing-cpp: 7486c8459df40d8f6a5453cc1ec35e67b10cd25a
 
-PODFILE CHECKSUM: cc8cc36085906961ee48264afc579585f42bb307
+PODFILE CHECKSUM: 8a4b87256658f729a04a9231bcb66ba83c8ad909
 
 COCOAPODS: 1.17.0

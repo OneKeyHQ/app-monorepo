@@ -9,6 +9,7 @@ import type {
   IFetchLimitOrderRes,
   IFetchQuoteResult,
   IMarketPresetTokenContext,
+  ISwapInitParams,
   ISwapNetwork,
   ISwapToken,
   ISwapTxHistory,
@@ -34,18 +35,28 @@ export enum EModalSwapRoutes {
   DustSweep = 'DustSweep',
 }
 
+export type ISwapHistoryTradeAgainHandler = {
+  isAllowed: (params: ISwapInitParams) => boolean;
+  refreshEligibility?: (params: ISwapInitParams) => Promise<number | undefined>;
+  handle: (params: ISwapInitParams) => boolean;
+};
+
 export type IModalSwapParamList = {
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
     marketSwapDirection?: 'from' | 'to';
+    marketStockTrade?: boolean;
+    marketNonStockTrade?: boolean;
     importFromToken?: ISwapToken;
     importToToken?: ISwapToken;
     importAccountKey?: string;
     fromAmount?: string;
+    clearInputAmounts?: boolean;
     importNetworkId?: string;
     swapTabSwitchType?: ESwapTabSwitchType;
     importDeriveType?: IAccountDeriveTypes;
     swapSource?: ESwapSource;
+    tradeAgainFromHistory?: boolean;
     marketPresetToken?: IMarketPresetTokenContext;
     closeModalAfterSwapBroadcast?: boolean;
     onSwapBroadcast?: () => void | Promise<void>;
@@ -76,16 +87,20 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.SwapHistoryList]: {
     type?: EProtocolOfExchange;
     storeName: EJotaiContextStoreNames;
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
   };
   [EModalSwapRoutes.SwapHistoryDetail]: {
+    liveActivityOrderKey?: string;
     txHistoryOrderId?: string;
     txHistoryList?: ISwapTxHistory[];
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
     // storeName: EJotaiContextStoreNames;
   };
   [EModalSwapRoutes.LimitOrderDetail]: {
     orderId?: string;
     orderItem?: IFetchLimitOrderRes;
     storeName: EJotaiContextStoreNames;
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
   };
   [EModalSwapRoutes.SwapToAnotherAddress]: {
     storeName: EJotaiContextStoreNames;

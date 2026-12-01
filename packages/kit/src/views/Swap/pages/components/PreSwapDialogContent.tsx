@@ -46,6 +46,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ESwapNetworkFeeLevel,
@@ -53,6 +54,7 @@ import type {
   IFetchQuoteResult,
   IQuoteTip,
   ISwapPreSwapData,
+  ISwapReviewQuoteValidity,
   ISwapStep,
   ISwapToken,
   ISwapTxHistory,
@@ -78,7 +80,12 @@ import {
   type ISwapReviewSlippageSaveScope,
   SwapReviewSlippageEditor,
 } from '../../components/SwapReviewSlippageEditor';
+import { useSwapReviewQuoteExpiry } from '../../hooks/useSwapReviewQuoteExpiry';
 import { resolveQuoteShowTip } from '../../utils/quoteShowTipUtils';
+import {
+  getSwapDisplayAmount,
+  hasScaledSwapLimitPair,
+} from '../../utils/swapAmountUtils';
 import { getSwapReviewOrderId } from '../../utils/swapReviewAnalytics';
 import {
   ESwapReviewRebuildPhase,
@@ -88,6 +95,7 @@ import {
 import {
   type ISwapReviewState,
   NATIVE_BTC_MIN_SLIPPAGE_PERCENTAGE,
+  canRefreshSwapReviewSteps,
   invalidateSwapReviewForSlippageChange,
   resolveSwapReviewResultStep,
   shouldShowSwapReviewToAmountSkeleton,
@@ -108,7 +116,10 @@ interface IPreSwapDialogContentProps {
   reviewAnalytics?: ISwapReviewAnalytics;
   analyticsCreateFrom?: string;
   analyticsInitialState?: ISwapReviewState;
-  onConfirm: () => void;
+  onConfirm: (
+    isQuoteValid?: ISwapReviewQuoteValidity,
+    onCancelConfirmation?: () => void,
+  ) => void;
   onDone: () => void;
   disableGlobalApproveSync?: boolean;
   preSwapBeforeStepActions: (
@@ -121,6 +132,7 @@ interface IPreSwapDialogContentProps {
     steps: ISwapStep[];
     preSwapData: ISwapPreSwapData;
     quoteResult?: IFetchQuoteResult;
+    isQuoteValid?: ISwapReviewQuoteValidity;
   }) => void | Promise<void>;
   defaultNetworkFeeLevel?: ESwapNetworkFeeLevel;
   defaultCustomPriorityFee?: ICustomPriorityFeeOverride;
@@ -130,6 +142,7 @@ interface IPreSwapDialogContentProps {
     slippagePercentage: number,
     options?: ISwapReviewRebuildOptions,
   ) => Promise<void>;
+  refreshReviewQuote?: () => Promise<void>;
   reviewRebuildState?: ISwapReviewRebuildState;
   resetUncommittedReviewRebuildError?: () => void;
   saveSlippageForFutureOrders?: (
@@ -152,6 +165,7 @@ const PreSwapDialogContent = ({
   showCustomNetworkFeeOption,
   isSwapPro,
   rebuildReviewWithSlippage,
+  refreshReviewQuote,
   reviewRebuildState,
   resetUncommittedReviewRebuildError,
   saveSlippageForFutureOrders,
@@ -166,6 +180,9 @@ const PreSwapDialogContent = ({
   const [slippageSavingScope, setSlippageSavingScope] = useState<
     ISwapReviewSlippageSaveScope | undefined
   >(undefined);
+  const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
+  const isRefreshingQuoteRef = useRef(false);
+  const resumeQuoteAfterTipRef = useRef<(() => void) | undefined>(undefined);
   const isMountedRef = useRef(true);
   const analyticsPreparationCount = useRef(0);
   const [analyticsPreparationRevision, setAnalyticsPreparationRevision] =
@@ -248,8 +265,25 @@ const PreSwapDialogContent = ({
     swapStepNetFeeLevel.networkFeeLevel,
   ]);
   const swapStepsRef = useRef(swapSteps);
-  const latestApproveTxIdRef = useRef('');
+  const latestApproveTxIdRef = useRef<
+    | {
+        txId: string;
+        approvalRequestId?: string;
+        quoteId?: string;
+        expiryKey?: string;
+      }
+    | undefined
+  >(undefined);
   const handledApproveStatusRef = useRef('');
+  const approvalContinuationRef = useRef<
+    | {
+        quoteResult?: IFetchQuoteResult;
+        expiryKey?: string;
+        stepIndex: number;
+        txHash?: string;
+      }
+    | undefined
+  >(undefined);
   if (!isEqual(swapStepsRef.current, swapSteps)) {
     swapStepsRef.current = swapSteps;
   }
@@ -328,13 +362,32 @@ const PreSwapDialogContent = ({
     if (!pairMatched) {
       return false;
     }
+    if (hasScaledSwapLimitPair(preSwapData?.fromToken, preSwapData?.toToken)) {
+      const reviewPayDisplayAmount = getSwapDisplayAmount(
+        preSwapData?.fromTokenAmount ?? '',
+        preSwapData?.fromToken?.balanceMultiplier,
+      );
+      const reviewReceiveDisplayAmount = getSwapDisplayAmount(
+        preSwapData?.toTokenAmount ?? '',
+        preSwapData?.toToken?.balanceMultiplier,
+      );
+      return Boolean(
+        reviewPayDisplayAmount &&
+        reviewReceiveDisplayAmount &&
+        new BigNumber(reviewReceiveDisplayAmount).lt(
+          new BigNumber(reviewPayDisplayAmount).times(marketRate),
+        ),
+      );
+    }
     return userRate.lt(marketRate);
   }, [
     quoteResult,
     limitPriceUseRate,
     limitPriceMarketPrice,
     preSwapData?.fromToken,
+    preSwapData?.fromTokenAmount,
     preSwapData?.toToken,
+    preSwapData?.toTokenAmount,
   ]);
   const { activeAccount } = useActiveAccount({ num: 0 });
   const isHwWallet = useMemo(
@@ -364,6 +417,8 @@ const PreSwapDialogContent = ({
 
   const [inAppNotificationAtom, setInAppNotificationAtom] =
     useInAppNotificationAtom();
+  const inAppNotificationRef = useRef(inAppNotificationAtom);
+  inAppNotificationRef.current = inAppNotificationAtom;
 
   const [showPreSwapTipInfo, setShowPreSwapTipInfo] = useState<
     IQuoteTip | undefined
@@ -386,6 +441,9 @@ const PreSwapDialogContent = ({
       toAmount,
     ],
   );
+  const isXmrSource = isXmrSwapNetwork(preSwapData.fromToken?.networkId);
+  const needsXmrPreparation =
+    isXmrSource && !preSwapData.swapBuildResultData?.xmrPrepared;
   const isPrimaryButtonDisabled = useMemo(
     () =>
       Boolean(
@@ -393,6 +451,8 @@ const PreSwapDialogContent = ({
         preSwapData?.swapBuildLoading ||
         preSwapData?.stepBeforeActionsLoading ||
         preSwapData?.stepBeforeActionsError ||
+        isRefreshingQuote ||
+        needsXmrPreparation ||
         isSwapReviewConfirmBlocked(reviewRebuildState?.phase),
       ),
     [
@@ -400,14 +460,139 @@ const PreSwapDialogContent = ({
       preSwapData?.stepBeforeActionsError,
       preSwapData?.stepBeforeActionsLoading,
       preSwapData?.swapBuildLoading,
+      isRefreshingQuote,
+      needsXmrPreparation,
       reviewRebuildState?.phase,
     ],
   );
+  const {
+    expired: quoteExpired,
+    checkExpired,
+    confirmQuote,
+    captureQuoteValidity,
+  } = useSwapReviewQuoteExpiry({
+    enabled: Boolean(refreshReviewQuote) || isXmrSource,
+    quoteResult,
+    expiryKey: preSwapData.reviewQuoteExpiryKey,
+    absoluteDeadline: isXmrSource
+      ? preSwapData.swapBuildResultData?.orderDeadline
+      : undefined,
+    expiredTime:
+      preSwapData.swapBuildResultData?.swapInfo?.swapBuildResData.result
+        ?.expiredTime ?? quoteResult?.expiredTime,
+    ready: Boolean(
+      swapSteps.steps[0]?.status === ESwapStepStatus.READY &&
+      !isPrimaryButtonDisabled &&
+      (!preSwapData.supportPreBuild ||
+        !preSwapData.supportNetworkFeeLevel ||
+        preSwapData.swapBuildResultData),
+    ),
+  });
+
+  useEffect(() => {
+    if (quoteExpired) {
+      setShowPreSwapTipInfo(undefined);
+    }
+  }, [quoteExpired]);
+
+  const isQuoteValid = useCallback(() => !checkExpired(), [checkExpired]);
+
+  useEffect(() => {
+    const stepIndex = swapSteps.steps.findIndex(
+      (step) =>
+        step.type === ESwapStepType.APPROVE_TX &&
+        step.status === ESwapStepStatus.PENDING &&
+        step.approvalTrackingRequestId,
+    );
+    const step = swapSteps.steps[stepIndex];
+    if (!step?.approvalTrackingRequestId) return;
+    const isTracked = () => {
+      const approval = inAppNotificationRef.current.swapApprovingTransaction;
+      return (
+        approval !== undefined &&
+        approval.approvalRequestId === step.approvalTrackingRequestId &&
+        approval.txId === step.txHash
+      );
+    };
+    if (isTracked()) return;
+    const expiryKey = swapSteps.preSwapData.reviewQuoteExpiryKey;
+    const timer = setTimeout(() => {
+      if (isTracked()) return;
+      setSwapSteps((prev) => {
+        const current = prev.steps[stepIndex];
+        if (
+          prev.preSwapData.reviewQuoteExpiryKey !== expiryKey ||
+          current?.status !== ESwapStepStatus.PENDING ||
+          current.approvalTrackingRequestId !==
+            step.approvalTrackingRequestId ||
+          current.txHash !== step.txHash
+        )
+          return prev;
+        return {
+          ...prev,
+          steps: prev.steps.map((item, index) =>
+            index === stepIndex
+              ? {
+                  ...item,
+                  status: ESwapStepStatus.FAILED,
+                  canRetry: false,
+                  submitResultUnknown: true,
+                  errorMessage: intl.formatMessage({
+                    id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                  }),
+                }
+              : item,
+          ),
+        };
+      });
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [
+    swapSteps.steps,
+    swapSteps.preSwapData.reviewQuoteExpiryKey,
+    inAppNotificationAtom.swapApprovingTransaction,
+    intl,
+    setSwapSteps,
+  ]);
+
+  const handleRefreshQuote = useCallback(async () => {
+    if (
+      !refreshReviewQuote ||
+      isRefreshingQuoteRef.current ||
+      slippageSavingScope ||
+      isPrimaryButtonDisabled ||
+      !canRefreshSwapReviewSteps(swapStepsRef.current.steps) ||
+      !checkExpired()
+    ) {
+      return;
+    }
+    isRefreshingQuoteRef.current = true;
+    setIsRefreshingQuote(true);
+    try {
+      await refreshReviewQuote();
+    } catch (error) {
+      if (isMountedRef.current) {
+        errorToastUtils.toastIfError(error);
+        errorToastUtils.showToastOfError(error);
+      }
+    } finally {
+      isRefreshingQuoteRef.current = false;
+      if (isMountedRef.current) {
+        setIsRefreshingQuote(false);
+      }
+    }
+  }, [
+    checkExpired,
+    isPrimaryButtonDisabled,
+    refreshReviewQuote,
+    slippageSavingScope,
+  ]);
 
   const handleSlippageEditorOpenChange = useCallback(
     (open: boolean) => {
       if (
         !slippageSavingScope &&
+        !isRefreshingQuoteRef.current &&
         !isSwapReviewRebuildInProgress(reviewRebuildState?.phase)
       ) {
         if (!open) {
@@ -424,7 +609,11 @@ const PreSwapDialogContent = ({
   );
   const handleSaveSlippage = useCallback(
     async (scope: ISwapReviewSlippageSaveScope, slippagePercentage: number) => {
-      if (!rebuildReviewWithSlippage || slippageSavingScope) {
+      if (
+        !rebuildReviewWithSlippage ||
+        slippageSavingScope ||
+        isRefreshingQuoteRef.current
+      ) {
         return;
       }
 
@@ -479,37 +668,86 @@ const PreSwapDialogContent = ({
   );
 
   const handleConfirmPress = useCallback(() => {
-    if (isPrimaryButtonDisabled) {
+    if (
+      isRefreshingQuoteRef.current ||
+      isPrimaryButtonDisabled ||
+      !isQuoteValid()
+    ) {
       return;
     }
+    const resumeQuote = confirmQuote();
+    if (!resumeQuote) return;
     reviewAnalytics?.confirm(
       quoteResult?.quoteId,
       getSwapReviewOrderId(preSwapData.swapBuildResultData?.swapInfo),
     );
     if (validatedQuoteShowTip) {
+      resumeQuoteAfterTipRef.current = resumeQuote;
       setShowPreSwapTipInfo(validatedQuoteShowTip);
     } else {
-      onConfirm();
+      if (refreshReviewQuote) {
+        onConfirm(captureQuoteValidity(), resumeQuote);
+      } else {
+        onConfirm(undefined, resumeQuote);
+      }
     }
   }, [
     isPrimaryButtonDisabled,
+    isQuoteValid,
     onConfirm,
     validatedQuoteShowTip,
     reviewAnalytics,
     quoteResult?.quoteId,
     preSwapData.swapBuildResultData?.swapInfo,
+    refreshReviewQuote,
+    captureQuoteValidity,
+    confirmQuote,
   ]);
 
   const tipOnConfirm = useCallback(() => {
-    if (isPrimaryButtonDisabled) {
+    if (
+      isRefreshingQuoteRef.current ||
+      isPrimaryButtonDisabled ||
+      !isQuoteValid()
+    ) {
+      resumeQuoteAfterTipRef.current?.();
+      resumeQuoteAfterTipRef.current = undefined;
+      setShowPreSwapTipInfo(undefined);
       return;
     }
-    onConfirm();
+    const resumeQuote = resumeQuoteAfterTipRef.current;
+    resumeQuoteAfterTipRef.current = undefined;
+    if (refreshReviewQuote) {
+      onConfirm(captureQuoteValidity(), resumeQuote);
+    } else {
+      onConfirm(undefined, resumeQuote);
+    }
     setShowPreSwapTipInfo(undefined);
-  }, [isPrimaryButtonDisabled, onConfirm]);
+  }, [
+    isPrimaryButtonDisabled,
+    isQuoteValid,
+    onConfirm,
+    refreshReviewQuote,
+    captureQuoteValidity,
+  ]);
   const tipOnCancel = useCallback(() => {
+    resumeQuoteAfterTipRef.current?.();
+    resumeQuoteAfterTipRef.current = undefined;
     setShowPreSwapTipInfo(undefined);
   }, []);
+  const handleRetry = useCallback(() => {
+    if (
+      isRefreshingQuoteRef.current ||
+      (refreshReviewQuote && !isQuoteValid())
+    ) {
+      return;
+    }
+    if (refreshReviewQuote) {
+      onConfirm(captureQuoteValidity());
+    } else {
+      onConfirm();
+    }
+  }, [captureQuoteValidity, isQuoteValid, onConfirm, refreshReviewQuote]);
   useEffect(() => {
     if (disableGlobalApproveSync) {
       return;
@@ -517,7 +755,12 @@ const PreSwapDialogContent = ({
 
     const approveTransaction = inAppNotificationAtom.swapApprovingTransaction;
     if (approveTransaction?.txId) {
-      latestApproveTxIdRef.current = approveTransaction.txId;
+      latestApproveTxIdRef.current = {
+        txId: approveTransaction.txId,
+        approvalRequestId: approveTransaction.approvalRequestId,
+        quoteId: approveTransaction.quoteId,
+        expiryKey: swapStepsRef.current.preSwapData.reviewQuoteExpiryKey,
+      };
     }
 
     if (
@@ -525,12 +768,38 @@ const PreSwapDialogContent = ({
       approveTransaction.status !== ESwapApproveTransactionStatus.PENDING
     ) {
       const approveTxIdFromNotification = approveTransaction.txId ?? '';
+      const previousApproval = latestApproveTxIdRef.current;
+      const canReusePreviousTxId = Boolean(
+        previousApproval &&
+        ((approveTransaction.approvalRequestId &&
+          previousApproval.approvalRequestId ===
+            approveTransaction.approvalRequestId) ||
+          (!approveTransaction.approvalRequestId &&
+            !previousApproval.approvalRequestId &&
+            approveTransaction.quoteId &&
+            previousApproval.quoteId === approveTransaction.quoteId &&
+            previousApproval.expiryKey ===
+              swapStepsRef.current.preSwapData.reviewQuoteExpiryKey)),
+      );
       const trackedApproveTxId =
-        approveTxIdFromNotification || latestApproveTxIdRef.current || '';
+        approveTxIdFromNotification ||
+        (canReusePreviousTxId ? previousApproval?.txId : '') ||
+        '';
+      const isSameApproval = (current?: typeof approveTransaction) =>
+        Boolean(
+          current &&
+          current.status === approveTransaction.status &&
+          (current === approveTransaction ||
+            (approveTransaction.approvalRequestId &&
+              current.approvalRequestId ===
+                approveTransaction.approvalRequestId) ||
+            (approveTransaction.txId &&
+              current.txId === approveTransaction.txId)),
+        );
       const isResetApproveTransaction = approveTransaction.amount === '0';
       const isFallbackTrackedApproveTxId =
         !approveTxIdFromNotification && !!trackedApproveTxId;
-      const approveStatusKey = `${trackedApproveTxId || 'no-tx'}:${
+      const approveStatusKey = `${approveTransaction.approvalRequestId ?? ''}:${trackedApproveTxId || 'no-tx'}:${
         isResetApproveTransaction ? 'reset' : 'approve'
       }:${approveTransaction.status}`;
       if (handledApproveStatusRef.current === approveStatusKey) {
@@ -545,6 +814,13 @@ const PreSwapDialogContent = ({
 
       const currentSwapSteps = swapStepsRef.current;
       const stepIndex = currentSwapSteps.steps.findIndex((step) => {
+        if (
+          step.approvalTrackingRequestId &&
+          step.approvalTrackingRequestId !==
+            approveTransaction.approvalRequestId
+        ) {
+          return false;
+        }
         if (
           trackedApproveTxId &&
           step.txHash === trackedApproveTxId &&
@@ -564,46 +840,114 @@ const PreSwapDialogContent = ({
       });
 
       if (stepIndex === -1) {
-        setInAppNotificationAtom((prev) => ({
-          ...prev,
-          swapApprovingTransaction: undefined,
-        }));
+        setInAppNotificationAtom((prev) =>
+          isSameApproval(prev.swapApprovingTransaction)
+            ? { ...prev, swapApprovingTransaction: undefined }
+            : prev,
+        );
         return;
       }
 
       const updatedSteps: ISwapStep[] = [...currentSwapSteps.steps];
+      const confirmedTxHash =
+        approveTxIdFromNotification ||
+        updatedSteps[stepIndex].txHash ||
+        trackedApproveTxId ||
+        undefined;
+      const approvalResultUnknown =
+        approveStepStatus === ESwapStepStatus.SUCCESS && !confirmedTxHash;
       updatedSteps[stepIndex] = {
         ...updatedSteps[stepIndex],
-        status: approveStepStatus,
-        txHash: approveTxIdFromNotification || updatedSteps[stepIndex].txHash,
+        status: approvalResultUnknown
+          ? ESwapStepStatus.FAILED
+          : approveStepStatus,
+        txHash: confirmedTxHash,
+        approvalConfirmedFailed:
+          approveStepStatus === ESwapStepStatus.FAILED &&
+          Boolean(confirmedTxHash),
         stepSubTitle: undefined,
+        ...(approvalResultUnknown
+          ? {
+              canRetry: false,
+              submitResultUnknown: true,
+              errorMessage: intl.formatMessage({
+                id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+              }),
+            }
+          : {}),
       };
 
-      setSwapSteps((prevSteps) => ({
-        ...prevSteps,
-        steps: updatedSteps,
-      }));
-      setInAppNotificationAtom((prev) => ({
-        ...prev,
-        swapApprovingTransaction: undefined,
-      }));
-
-      if (approveStepStatus !== ESwapStepStatus.SUCCESS) {
-        return;
+      if (
+        approveStepStatus === ESwapStepStatus.SUCCESS &&
+        !approvalResultUnknown &&
+        !currentSwapSteps.preSwapData.reviewRequiresConfirmation &&
+        (!refreshReviewQuote || !checkExpired())
+      ) {
+        approvalContinuationRef.current = {
+          quoteResult: currentSwapSteps.quoteResult,
+          expiryKey: currentSwapSteps.preSwapData.reviewQuoteExpiryKey,
+          stepIndex,
+          txHash: updatedSteps[stepIndex].txHash,
+        };
       }
 
-      void preSwapStepsStart({
-        steps: updatedSteps,
-        preSwapData: currentSwapSteps.preSwapData,
-        quoteResult: currentSwapSteps.quoteResult as IFetchQuoteResult,
-      });
+      setSwapSteps((prevSteps) =>
+        prevSteps.preSwapData.reviewQuoteExpiryKey ===
+          currentSwapSteps.preSwapData.reviewQuoteExpiryKey &&
+        isEqual(prevSteps.quoteResult, currentSwapSteps.quoteResult) &&
+        isEqual(prevSteps.steps, currentSwapSteps.steps)
+          ? { ...prevSteps, steps: updatedSteps }
+          : prevSteps,
+      );
+      setInAppNotificationAtom((prev) =>
+        isSameApproval(prev.swapApprovingTransaction)
+          ? { ...prev, swapApprovingTransaction: undefined }
+          : prev,
+      );
     }
   }, [
     disableGlobalApproveSync,
     inAppNotificationAtom.swapApprovingTransaction,
     setSwapSteps,
-    preSwapStepsStart,
+    refreshReviewQuote,
+    checkExpired,
+    intl,
     setInAppNotificationAtom,
+  ]);
+
+  useEffect(() => {
+    const pending = approvalContinuationRef.current;
+    if (!pending) return;
+    if (
+      pending.expiryKey !== swapSteps.preSwapData.reviewQuoteExpiryKey ||
+      !isEqual(pending.quoteResult, swapSteps.quoteResult)
+    ) {
+      approvalContinuationRef.current = undefined;
+      return;
+    }
+    const step = swapSteps.steps[pending.stepIndex];
+    if (step?.status === ESwapStepStatus.PENDING) return;
+    approvalContinuationRef.current = undefined;
+    if (
+      !step ||
+      step.status !== ESwapStepStatus.SUCCESS ||
+      step.txHash !== pending.txHash ||
+      !swapSteps.quoteResult ||
+      (refreshReviewQuote && checkExpired())
+    )
+      return;
+    void preSwapStepsStart({
+      steps: swapSteps.steps,
+      preSwapData: swapSteps.preSwapData,
+      quoteResult: swapSteps.quoteResult,
+      ...(refreshReviewQuote ? { isQuoteValid: captureQuoteValidity() } : {}),
+    });
+  }, [
+    swapSteps,
+    refreshReviewQuote,
+    checkExpired,
+    captureQuoteValidity,
+    preSwapStepsStart,
   ]);
 
   useLayoutEffect(() => {
@@ -637,8 +981,9 @@ const PreSwapDialogContent = ({
 
   useLayoutEffect(() => {
     if (
-      swapStepsRef.current.preSwapData.supportNetworkFeeLevel &&
-      swapStepsRef.current.preSwapData.supportPreBuild
+      isXmrSource ||
+      (swapStepsRef.current.preSwapData.supportNetworkFeeLevel &&
+        swapStepsRef.current.preSwapData.supportPreBuild)
     ) {
       analyticsPreparationCount.current += 1;
       void Promise.resolve(
@@ -657,6 +1002,7 @@ const PreSwapDialogContent = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    isXmrSource,
     swapStepNetFeeLevel.networkFeeLevel,
     swapStepNetFeeLevel.customPriorityFee?.customValue,
   ]);
@@ -779,8 +1125,18 @@ const PreSwapDialogContent = ({
     resultStep.canRetry &&
     !resultStep.submitResultUnknown &&
     resultStep !== swapSteps.steps[swapSteps.steps.length - 1];
+  const canShowExpiredQuoteRefresh = Boolean(
+    quoteExpired &&
+    refreshReviewQuote &&
+    canRefreshSwapReviewSteps(swapSteps.steps),
+  );
+  const canResumeAfterApproval = Boolean(
+    preSwapData.reviewRequiresConfirmation &&
+    canRefreshSwapReviewSteps(swapSteps.steps),
+  );
   const supportSlippageRebuild = Boolean(
     rebuildReviewWithSlippage &&
+    !isRefreshingQuote &&
     preSwapData?.swapBuildResultData?.swapInfo?.swapBuildResData
       .supportRebuildTx &&
     !preSwapData?.unSupportSlippage &&
@@ -915,9 +1271,9 @@ const PreSwapDialogContent = ({
         title={intl.formatMessage({ id: ETranslations.global_review_order })}
         showExitButton={!slippageSavingScope}
       />
-      {showResultContent && resultStep ? (
+      {showResultContent && resultStep && !canShowExpiredQuoteRefresh ? (
         <PreSwapConfirmResult
-          onConfirm={retryFailedApproval ? onConfirm : onDone}
+          onConfirm={retryFailedApproval ? handleRetry : onDone}
           fromToken={preSwapData?.fromToken}
           supportUrl={quoteResult?.supportUrl}
           lastStep={resultStep}
@@ -1043,7 +1399,9 @@ const PreSwapDialogContent = ({
           {stockReviewDisplay ? null : <Divider />}
 
           {swapSteps.steps.length > 0 &&
-          swapSteps.steps[0].status === ESwapStepStatus.READY ? (
+          (swapSteps.steps[0].status === ESwapStepStatus.READY ||
+            canShowExpiredQuoteRefresh ||
+            canResumeAfterApproval) ? (
             <YStack gap="$4">
               {/* Info items */}
               {showPreSwapTipInfo ? (
@@ -1086,17 +1444,27 @@ const PreSwapDialogContent = ({
                   <Button
                     testID="swap-btn"
                     variant="primary"
-                    onPress={handleConfirmPress}
+                    onPress={
+                      quoteExpired ? handleRefreshQuote : handleConfirmPress
+                    }
                     size={md ? 'large' : 'medium'}
-                    disabled={isPrimaryButtonDisabled}
+                    loading={isRefreshingQuote}
+                    disabled={
+                      isPrimaryButtonDisabled ||
+                      (isXmrSource && quoteExpired && !refreshReviewQuote)
+                    }
                   >
-                    {actionBtnTest}
+                    {quoteExpired
+                      ? intl.formatMessage({
+                          id: ETranslations.swap_page_button_refresh_quotes,
+                        })
+                      : actionBtnTest}
                   </Button>
                 </>
               )}
             </YStack>
           ) : (
-            <PreSwapStep steps={swapSteps.steps} onRetry={onConfirm} />
+            <PreSwapStep steps={swapSteps.steps} onRetry={handleRetry} />
           )}
         </YStack>
       )}

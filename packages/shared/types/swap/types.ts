@@ -1,7 +1,11 @@
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
 import type { IEncodedTxXrp } from '@onekeyhq/core/src/chains/xrp/types';
-import type { EAddressEncodings, IEncodedTx } from '@onekeyhq/core/src/types';
+import type {
+  EAddressEncodings,
+  IEncodedTx,
+  IUnsignedTxPro,
+} from '@onekeyhq/core/src/types';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import type { IDBWalletId } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type {
@@ -34,6 +38,7 @@ import type {
   IGasEIP1559,
   IGasLegacy,
   IGasPayer,
+  ISendSelectedFeeInfo,
 } from '../fee';
 import type { IMarketStockInfo } from '../marketV2';
 import type { EMessageTypesEth } from '../message';
@@ -200,6 +205,12 @@ export interface IMarketPresetTokenContext {
   isNative?: boolean;
 }
 
+export interface ISwapTabPrefill {
+  requestId: string;
+  fromToken: IMarketPresetTokenContext;
+  toToken: IMarketPresetTokenContext;
+}
+
 export interface ISwapInitParams {
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
@@ -208,9 +219,14 @@ export interface ISwapInitParams {
   importAccountKey?: string;
   importNetworkId?: string;
   swapTabSwitchType?: ESwapTabSwitchType;
+  swapTabNavigationId?: string;
+  swapTabPrefill?: ISwapTabPrefill;
+  onSwapTabPrefillHandled?: (requestId: string) => void;
   fromAmount?: string;
   marketPresetToken?: IMarketPresetTokenContext;
   swapSource?: ESwapSource;
+  tradeAgainFromHistory?: boolean;
+  tradeAgainRequestId?: number;
   closeModalAfterSwapBroadcast?: boolean;
   onSwapBroadcast?: () => void | Promise<void>;
 }
@@ -260,10 +276,8 @@ export interface ISwapTokenBase {
   speedSwapDefaultAmount?: number[];
   supportProtocol?: boolean;
   isStock?: boolean;
-  // Scaled-UI (rebase) token multiplier, copied from the wallet token
-  // snapshot at the wallet->swap boundary. Swap has no end-to-end
-  // scaled-UI support; gates use this to fail-close (see swap actions).
-  // /swap/v1 responses do not populate it today.
+  // Display multiplier for scaled-UI tokens. balanceParsed and protocol
+  // amounts remain in raw token units.
   balanceMultiplier?: string;
 }
 
@@ -593,6 +607,8 @@ export enum ESwapBatchTransferType {
 export interface ISwapStep {
   type: ESwapStepType;
   status: ESwapStepStatus;
+  approvalTrackingRequestId?: string;
+  approvalConfirmedFailed?: boolean;
   stepTitle?: string;
   stepSubTitle?: string;
   stepActionsLabel?: string;
@@ -603,6 +619,7 @@ export interface ISwapStep {
   // Set when a sponsored direct send ended result-unknown (OK-64746): the tx
   // may already be on chain, so this review must not retry or confirm again.
   submitResultUnknown?: boolean;
+  resourceRental?: { txid: string; orderId?: string };
   shouldWaitApproved?: boolean;
   isResetApprove?: boolean;
   skipSendTransAction?: boolean;
@@ -647,7 +664,12 @@ export interface ISwapGasInfo {
   // the review UI still advertises "zero network fee with OneKey wallet".
   externalSponsorPromoEligible?: boolean;
 }
+export type ISwapReviewQuoteValidity = (() => boolean) & { deadline?: number };
+
 export interface ISwapPreSwapData {
+  /** Identifies the quote request that owns the current review expiry. */
+  reviewQuoteExpiryKey?: string;
+  reviewRequiresConfirmation?: boolean;
   strictCurrencyConversion?: boolean;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
@@ -674,10 +696,16 @@ export interface ISwapPreSwapData {
     reviewQuoteResult?: IFetchQuoteResult;
     swapInfo?: ISwapTxInfo;
     orderId?: string;
+    orderDeadline?: number;
     slippagePercentage?: number;
     skipSendTransAction?: boolean;
     encodedTx?: IEncodedTx;
     transferInfo?: ITransferInfo;
+    xmrPrepared?: {
+      unsignedTx: IUnsignedTxPro;
+      fee: ISendSelectedFeeInfo;
+      totalAtomic: string;
+    };
   };
   fee?: IFetchQuoteFee;
   supportNetworkFeeLevel?: boolean;
@@ -695,6 +723,7 @@ export interface ISwapPreSwapData {
 
 export interface IFetchSwapQuoteParams {
   source?: ESwapQuoteSource;
+  skipSingleSwapProviderDenyList?: boolean;
   denySingleSwapProvider?: string;
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -719,6 +748,8 @@ export interface IFetchSwapQuoteParams {
 export interface IFetchQuoteResult {
   quoteId?: string;
   eventId?: string;
+  /** Review quote validity duration in seconds. */
+  expiredTime?: number;
   protocol?: EProtocolOfExchange;
   info: IFetchQuoteInfo;
   isFloating?: boolean;
@@ -827,6 +858,7 @@ export interface IQuoteResultFeeOtherFeeInfo {
     symbol: string;
     price: string;
     decimals: number;
+    balanceMultiplier?: string;
     logoURI?: string;
     name?: string;
     isNative?: boolean;
@@ -1028,8 +1060,9 @@ export interface ILMTronObject {
 
 export interface IFetchBuildTxResponse {
   result: IFetchBuildTxResult;
+  reviewQuoteExpiredBeforeSubmit?: true;
   supportRebuildTx?: boolean;
-  tx?: ITransaction;
+  tx?: ITransaction | IAptosSwapTransaction;
   thorSwapCallData?: IThorSwapCallData;
   swftOrder?: IFetchBuildTxOrderResponse;
   changellyOrder?: IFetchBuildTxChangellyOrderResponse;
@@ -1083,6 +1116,7 @@ export interface ISwapInfoSide {
   };
 }
 export interface ISwapTxInfo {
+  quoteSource?: ESwapQuoteSource;
   reviewAnalyticsContext?: ISwapReviewAnalyticsContext;
   protocol: EProtocolOfExchange;
   sender: ISwapInfoSide;
@@ -1090,6 +1124,8 @@ export interface ISwapTxInfo {
   accountAddress: string;
   receivingAddress: string;
   swapBuildResData: IFetchBuildTxResponse;
+  /** Safe local order metadata used to track an uncertain Monero broadcast. */
+  xmrPendingHistoryItem?: ISwapTxHistory;
   /** The payer selected by the final estimate-fee/send path. */
   isNetworkFeeSponsored?: boolean;
   swapRequiredApproves?: IDecodedTxActionTokenApprove[];
@@ -1099,6 +1135,13 @@ export interface IEVMTransaction {
   to: string;
   value: string;
   data: string;
+}
+
+export interface IAptosSwapTransaction {
+  type: 'entry_function_payload';
+  function?: string;
+  arguments?: unknown[];
+  type_arguments?: unknown[];
 }
 
 export type ITransaction = IEVMTransaction | string;
@@ -1169,6 +1212,7 @@ export interface ISwapCheckSupportResponse {
 }
 
 export interface ISwapTxHistory {
+  quoteSource?: ESwapQuoteSource;
   protocol?: EProtocolOfExchange;
   status: ESwapTxHistoryStatus;
   extraStatus?: ESwapExtraStatus;
@@ -1210,6 +1254,8 @@ export interface ISwapTxHistory {
     receiverTransactionId?: string;
   };
   swapInfo: {
+    estimatedTimeSeconds?: number;
+    liveActivityOrderKey?: string;
     provider: IFetchQuoteInfo;
     socketBridgeScanUrl?: string;
     chainFlipExplorerUrl?: string;

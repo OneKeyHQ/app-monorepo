@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -27,6 +28,7 @@ import {
 import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
+import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from '../utils/chartComponentTree';
 import {
   type ITradingViewNativeSubIndicator,
@@ -46,12 +48,10 @@ import {
   type ITradingViewNativeChartRuntimeState,
   createTradingViewNativeChartRuntimeState,
   getTradingViewNativeChartRuntimeVisiblePointRange,
+  getTradingViewNativeViewportRequestEvent,
   reduceTradingViewNativeChartRuntime,
 } from '../utils/chartRuntime';
-import {
-  getTradingViewNativeDataUpdateMetadata,
-  getTradingViewNativeViewportPointRange,
-} from '../utils/chartViewport';
+import { getTradingViewNativeDataUpdateMetadata } from '../utils/chartViewport';
 import { getTradingViewNativeMainPriceRange } from '../utils/mainPriceRange';
 import { getTradingViewNativeMainPriceAxisLayout } from '../utils/priceAxisScale';
 import {
@@ -69,6 +69,10 @@ import {
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
 } from '../utils/subIndicatorRender';
+import {
+  getTradingViewNativeFollowedViewport,
+  getTradingViewNativeSyncedViewport,
+} from '../utils/syncedViewport';
 
 import {
   type ITradingViewNativeCanvasPriceAxisLabels,
@@ -91,13 +95,22 @@ import {
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
-import { useChartDrawings } from './drawings/useChartDrawings';
+import {
+  isEditableKeyTarget,
+  useChartDrawings,
+} from './drawings/useChartDrawings';
 import { drawTradingViewNativeCanvasChart } from './drawTradingViewNativeCanvasChart';
+import { TradingViewNativeMaximizeButton } from './TradingViewNativeMaximizeButton';
 import { TradingViewNativeNavigationControls } from './TradingViewNativeNavigationControls';
 import { TradingViewNativePriceScaleControls } from './TradingViewNativePriceScaleControls';
 import { TradingViewNativeSubIndicatorPriceAxis } from './TradingViewNativeSubIndicatorPriceAxis';
+import { useChartCrosshairSync } from './useChartCrosshairSync';
 import { useChartPriceSelection } from './useChartPriceSelection';
-import { useReferenceLineInteraction } from './useReferenceLineInteraction';
+import { useChartViewportSync } from './useChartViewportSync';
+import {
+  containsPoint,
+  useReferenceLineInteraction,
+} from './useReferenceLineInteraction';
 import { useTradingViewNativeCanvasRender } from './useTradingViewNativeCanvasRender';
 import {
   createTradingViewNativeWebPriceScaleModel,
@@ -172,6 +185,7 @@ export const TradingViewNativeChart = memo(
     priceAxisFontSize = AXIS_FONT_SIZE,
     priceAxisTickCount,
     showLegend = true,
+    showPriceLegend = true,
     timeAxisFontSize = AXIS_FONT_SIZE,
     timeAxisHeight = TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
     timeAxisBorderWidth,
@@ -226,12 +240,53 @@ export const TradingViewNativeChart = memo(
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const drawingRootRef = useRef<HTMLDivElement>(null);
+    // In a split view the grid shows the selected chart's drawing tools at the
+    // left of all charts, outside this chart's root.
+    const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
+    const sharedDrawingTools = controlsSlot?.drawingTools;
+    // In a split view: the chart's panel can fill the grid.
+    const maximize = controlsSlot?.maximize;
+    // Whether each of the last two presses in the chart was on the plot
+    // itself, not on a drawing, an order line, a pane's legend or a control.
+    // A double click maximizes the panel only when both of its presses were:
+    // the first one can place a drawing and leave the cursor tool armed.
+    const plotPressesRef = useRef<[boolean, boolean]>([false, false]);
+    const drawingToolsRef = useRef<HTMLDivElement>(null);
+    const getDrawingToolsCollapseGain = sharedDrawingTools?.getCollapseGain;
+    // Where the plot's reference width starts: the chart's root, which holds a
+    // single chart's tools, and in a split view also the width that
+    // collapsing the tools column would give the chart. Revealing candles
+    // then never rescales the plot.
+    const getReferenceLeft = useCallback(
+      (fallbackLeft: number) => {
+        const root = drawingRootRef.current;
+        if (!root) return fallbackLeft;
+        const rect = root.getBoundingClientRect();
+        return rect.left - (getDrawingToolsCollapseGain?.() ?? 0);
+      },
+      [getDrawingToolsCollapseGain],
+    );
     const drawingProjectionRef = useRef<IDrawingProjection | null>(null);
     const drawingText = useDrawingCanvasText();
     const drawingRedrawRef = useRef<() => void>(() => undefined);
+    // Redraws for what the other charts of a split view share.
+    const syncRedrawRef = useRef<() => void>(() => undefined);
+    const { getSyncedCrosshair, publishCrosshair } =
+      useChartCrosshairSync(syncRedrawRef);
+    const {
+      getFollowedTimeRange,
+      getFollowedViewport,
+      leadViewport,
+      publishViewport,
+    } = useChartViewportSync(syncRedrawRef);
     const priceSelectionLeaveRef = useRef<() => void>(() => undefined);
     const referenceLineHitRegionsRef = useRef<
       ITradingViewNativeReferenceLineHitRegion[]
+    >([]);
+    // Every order or position line drawn, its labels and cancel buttons, also
+    // those that take no press, e.g. a position's PnL label.
+    const referenceLineRectsRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'][]
     >([]);
     const [cancelLoadingRegions, setCancelLoadingRegions] = useState<
       ITradingViewNativeReferenceLineHitRegion[]
@@ -257,6 +312,10 @@ export const TradingViewNativeChart = memo(
       loadHistory: loadDrawingHistory,
       historyContext: { points, interval: candleIntervalSeconds },
       rootRef: drawingRootRef,
+      toolsRef: drawingToolsRef,
+      // Only the chart whose tools are on screen takes drawing shortcuts, so
+      // none arms a tool out of sight in another chart of a split view.
+      takesKeys: !sharedDrawingTools || sharedDrawingTools.container !== null,
     });
     const {
       draw: drawDrawings,
@@ -292,13 +351,17 @@ export const TradingViewNativeChart = memo(
     const activePointerIdsRef = useRef(new Set<number>());
     const [pointerInteraction, setPointerInteraction] = useState(false);
     const trackPointerInteraction = Boolean(onInteractionChange);
+    // Maximizing a split-view panel also waits for the pressed pointers, so a
+    // gesture under way, e.g. on an order's cancel control, ends on the
+    // geometry it started with.
+    const tracksPointers = trackPointerInteraction || Boolean(maximize);
     const startPointerInteraction = useCallback(
       (event: ReactPointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
         activePointerIdsRef.current.add(event.pointerId);
-        setPointerInteraction(true);
+        if (trackPointerInteraction) setPointerInteraction(true);
       },
-      [],
+      [trackPointerInteraction],
     );
     const finishPointerInteraction = useCallback(
       ({ pointerId }: { pointerId: number }) => {
@@ -313,7 +376,7 @@ export const TradingViewNativeChart = memo(
         activePointerIdsRef.current.clear();
         setPointerInteraction(false);
       };
-      if (!trackPointerInteraction) {
+      if (!tracksPointers) {
         reset();
         return;
       }
@@ -338,7 +401,14 @@ export const TradingViewNativeChart = memo(
         );
         globalThis.removeEventListener('blur', reset);
       };
-    }, [finishPointerInteraction, trackPointerInteraction]);
+    }, [finishPointerInteraction, tracksPointers]);
+    // An order line gesture also holds off for its whole life, e.g. after a
+    // preset change has let the pressed pointers go.
+    const toggleMaximize = useCallback(() => {
+      if (activePointerIdsRef.current.size > 0 || isReferenceLineInteracting())
+        return;
+      maximize?.toggle();
+    }, [isReferenceLineInteracting, maximize]);
     useEffect(() => {
       onInteractionChange?.(drawingInteraction || pointerInteraction);
     }, [drawingInteraction, onInteractionChange, pointerInteraction]);
@@ -519,9 +589,7 @@ export const TradingViewNativeChart = memo(
         );
         // Include the toolbar width so revealing candles does not rescale the plot.
         const canvasRect = canvas.getBoundingClientRect();
-        const chartLeft =
-          drawingRootRef.current?.getBoundingClientRect().left ??
-          canvasRect.left;
+        const chartLeft = getReferenceLeft(canvasRect.left);
         const autoScalePointRange =
           getTradingViewNativeChartRuntimeVisiblePointRange({
             chartWidth: getTradingViewNativeChartWidth(
@@ -588,7 +656,9 @@ export const TradingViewNativeChart = memo(
             priceScaleModelRef.current.mode,
           runtimeState: nextRuntimeState,
           showLegend,
+          showPriceLegend,
           subIndicatorPanes: scaledSubIndicatorPanes,
+          syncedCrosshair: getSyncedCrosshair(),
           timeAxisFontSize,
           timeAxisHeight,
           timeAxisBorderWidth,
@@ -599,6 +669,7 @@ export const TradingViewNativeChart = memo(
           scene?.subIndicatorLegendHitRegions ?? [];
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
+        referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
         const loadingRegions = referenceLineHitRegionsRef.current.filter(
           (region) => region.loadingColor !== undefined,
         );
@@ -648,6 +719,19 @@ export const TradingViewNativeChart = memo(
         setMeasuredChartWidth((currentWidth) =>
           currentWidth === nextChartWidth ? currentWidth : nextChartWidth,
         );
+        // Last: the charts following this one redraw inside these calls.
+        publishViewport(
+          scene?.layout
+            ? getTradingViewNativeSyncedViewport({
+                candleIntervalSeconds,
+                candleTimeMode,
+                chartWidth: scene.layout.priceAxisX - CHART_HORIZONTAL_PADDING,
+                points,
+                viewport: scene.viewport,
+              })
+            : null,
+        );
+        publishCrosshair(scene?.crosshairPosition ?? null);
       },
       [
         axisText,
@@ -658,6 +742,9 @@ export const TradingViewNativeChart = memo(
         getInteractiveChartComponents,
         getDrawingRenderState,
         getReferenceLinePriceRange,
+        getSyncedCrosshair,
+        publishCrosshair,
+        publishViewport,
         chartSettings,
         chartType,
         currentPriceLabel,
@@ -666,6 +753,7 @@ export const TradingViewNativeChart = memo(
         drawDrawings,
         drawingsEnabled,
         drawingText,
+        getReferenceLeft,
         updateData,
         extendTimeAxisBorderToCanvasEdge,
         grid,
@@ -680,6 +768,7 @@ export const TradingViewNativeChart = memo(
         priceAxisLabels,
         priceAxisTickCount,
         showLegend,
+        showPriceLegend,
         subIndicatorPanes,
         subIndicatorPriceScales,
         timeAxisFontSize,
@@ -691,10 +780,74 @@ export const TradingViewNativeChart = memo(
       ],
     );
 
+    // Lines the viewport up with the chart the user moved last, if this chart
+    // follows one. Done before every draw, so the chart stays lined up as its
+    // own candles load and its size changes.
+    const followSyncedViewport = useCallback(() => {
+      const followed = getFollowedViewport();
+      const canvas = canvasRef.current;
+      if (
+        !followed ||
+        !canvas ||
+        pointerPanDragStateRef.current ||
+        timeAxisPointerDragStateRef.current
+      ) {
+        return;
+      }
+      const chartWidth = getTradingViewNativeCanvasChartWidth(
+        canvas,
+        priceAxisLabels,
+        priceScaleModelRef.current,
+        priceAxisFontSize,
+      );
+      const currentRuntimeState = runtimeStateRef.current;
+      const viewport = getTradingViewNativeFollowedViewport({
+        candleIntervalSeconds,
+        candleTimeMode,
+        chartWidth,
+        fitRange: followed.fitRange,
+        followed: followed.viewport,
+        points,
+        viewport: currentRuntimeState.viewport,
+      });
+      if (
+        !viewport ||
+        (viewport.offset === currentRuntimeState.viewport.offset &&
+          viewport.zoomScale === currentRuntimeState.viewport.zoomScale)
+      ) {
+        return;
+      }
+      runtimeStateRef.current = {
+        ...currentRuntimeState,
+        viewport: { ...currentRuntimeState.viewport, ...viewport },
+      };
+      setViewportState(runtimeStateRef.current.viewport);
+    }, [
+      candleIntervalSeconds,
+      candleTimeMode,
+      getFollowedViewport,
+      points,
+      priceAxisFontSize,
+      priceAxisLabels,
+    ]);
+    const isDrawingRef = useRef(false);
     const drawCurrentChart = useCallback(() => {
-      drawChart(runtimeStateRef.current);
-    }, [drawChart]);
+      isDrawingRef.current = true;
+      try {
+        followSyncedViewport();
+        drawChart(runtimeStateRef.current);
+      } finally {
+        isDrawingRef.current = false;
+      }
+    }, [drawChart, followSyncedViewport]);
     const renderChart = useTradingViewNativeCanvasRender(drawCurrentChart);
+    useLayoutEffect(() => {
+      // Draw in the frame of the chart the user is on, so the charts move
+      // together. A change that arrives while this chart is drawing, as when
+      // the pointer crosses from it to another chart, waits for a frame.
+      syncRedrawRef.current = () =>
+        renderChart({ immediate: !isDrawingRef.current });
+    }, [renderChart]);
 
     useLayoutEffect(() => {
       renderChart();
@@ -772,32 +925,19 @@ export const TradingViewNativeChart = memo(
     }, [pointCount, points, priceAxisFontSize, priceAxisLabels]);
 
     useLayoutEffect(() => {
-      if (
-        !viewportRequest ||
-        (viewportRequest.requestId ===
-          appliedViewportRequestRef.current.requestId &&
-          measuredChartWidth ===
-            appliedViewportRequestRef.current.chartWidth) ||
-        measuredChartWidth <= 0 ||
-        pointCount <= 0
-      ) {
-        return;
-      }
-      const pointRange = getTradingViewNativeViewportPointRange({
+      if (!viewportRequest) return;
+      const event = getTradingViewNativeViewportRequestEvent({
+        applied: appliedViewportRequestRef.current,
+        chartWidth: measuredChartWidth,
         points,
-        target: viewportRequest.target,
+        request: viewportRequest,
       });
-      if (!pointRange) {
+      if (!event) {
         return;
       }
       const nextRuntimeState = reduceTradingViewNativeChartRuntime(
         runtimeStateRef.current,
-        {
-          chartWidth: measuredChartWidth,
-          pointCount,
-          pointRange,
-          type: 'viewportRequested',
-        },
+        event,
       );
       const nextViewport = nextRuntimeState.viewport;
       if (
@@ -811,6 +951,10 @@ export const TradingViewNativeChart = memo(
         chartWidth: measuredChartWidth,
         requestId: viewportRequest.requestId,
       };
+      // A request that only keeps the view in place is not the user's move.
+      if (!viewportRequest.preserveVisibleAnchor) {
+        leadViewport(runtimeStateRef.current.viewport, nextViewport);
+      }
       runtimeStateRef.current = nextRuntimeState;
       const dragState = pointerPanDragStateRef.current;
       const timeAxisDragState = timeAxisPointerDragStateRef.current;
@@ -833,6 +977,7 @@ export const TradingViewNativeChart = memo(
       setViewportState(nextViewport);
       onViewportRequestApplied?.(viewportRequest.requestId);
     }, [
+      leadViewport,
       measuredChartWidth,
       onViewportRequestApplied,
       pointCount,
@@ -878,9 +1023,7 @@ export const TradingViewNativeChart = memo(
           },
         );
         const rightOffset = measuredRuntimeState.viewport.initialRightOffset;
-        const chartLeft =
-          drawingRootRef.current?.getBoundingClientRect().left ??
-          canvasRect.left;
+        const chartLeft = getReferenceLeft(canvasRect.left);
         const referenceWidth = getTradingViewNativeChartWidth(
           canvasRect.right - chartLeft,
           nextPriceAxisWidth,
@@ -923,6 +1066,7 @@ export const TradingViewNativeChart = memo(
         );
       },
       [
+        getReferenceLeft,
         priceAxisFontSize,
         priceAxisLabels,
         renderChart,
@@ -955,14 +1099,16 @@ export const TradingViewNativeChart = memo(
       if (measuredChartWidth <= 0 || pointCount <= 0) {
         return;
       }
-      onVisiblePointRangeChange?.(
-        getTradingViewNativeChartRuntimeVisiblePointRange({
+      onVisiblePointRangeChange?.({
+        ...getTradingViewNativeChartRuntimeVisiblePointRange({
           chartWidth: measuredChartWidth,
           pointCount,
           state: runtimeStateRef.current,
         }),
-      );
+        followedTimeRange: getFollowedTimeRange(),
+      });
     }, [
+      getFollowedTimeRange,
       measuredChartWidth,
       onVisiblePointRangeChange,
       panOffset,
@@ -1034,12 +1180,21 @@ export const TradingViewNativeChart = memo(
           priceAxisFontSize,
         );
         const canvasRect = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - canvasRect.left;
+        const y = event.clientY - canvasRect.top;
         const subIndicatorSettingsTarget =
           getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
-            x: event.clientX - canvasRect.left,
-            y: event.clientY - canvasRect.top,
+            x,
+            y,
           });
+        // An order or position line that takes no press, e.g. a PnL label or
+        // a pending order, is still no part of the plot.
+        plotPressesRef.current[1] =
+          subIndicatorSettingsTarget === null &&
+          !referenceLineRectsRef.current.some((rect) =>
+            containsPoint(rect, x, y),
+          );
         let nextRuntimeState = runtimeStateRef.current;
         if (subIndicatorSettingsTarget === null) {
           nextRuntimeState = reduceTradingViewNativeChartRuntime(
@@ -1144,6 +1299,10 @@ export const TradingViewNativeChart = memo(
           // cannot clamp away movement discarded at the edge.
           dragState.startClientX = event.clientX;
           dragState.startOffset = nextRuntimeState.viewport.offset;
+          leadViewport(
+            runtimeStateRef.current.viewport,
+            nextRuntimeState.viewport,
+          );
           runtimeStateRef.current = nextRuntimeState;
           renderChart();
           setViewportState((currentState) =>
@@ -1193,6 +1352,7 @@ export const TradingViewNativeChart = memo(
         chartSettings.options.crossLine,
         handlePriceRangePan,
         handlePriceScalePointerLeave,
+        leadViewport,
         pointCount,
         priceAxisFontSize,
         priceAxisLabels,
@@ -1335,6 +1495,10 @@ export const TradingViewNativeChart = memo(
         dragState.startOffset = nextRuntimeState.viewport.offset;
         dragState.startX = currentX;
         dragState.startZoomScale = nextRuntimeState.viewport.zoomScale;
+        leadViewport(
+          runtimeStateRef.current.viewport,
+          nextRuntimeState.viewport,
+        );
         runtimeStateRef.current = nextRuntimeState;
         renderChart();
         setViewportState((currentState) =>
@@ -1344,7 +1508,7 @@ export const TradingViewNativeChart = memo(
             : nextRuntimeState.viewport,
         );
       },
-      [measuredChartWidth, pointCount, renderChart],
+      [leadViewport, measuredChartWidth, pointCount, renderChart],
     );
 
     const finishTimeAxisPointerDrag = useCallback(
@@ -1465,6 +1629,7 @@ export const TradingViewNativeChart = memo(
             },
           );
         }
+        leadViewport(currentRuntimeState.viewport, nextRuntimeState.viewport);
         runtimeStateRef.current = nextRuntimeState;
         setViewportState((currentState) =>
           currentState.offset === nextRuntimeState.viewport.offset &&
@@ -1477,6 +1642,7 @@ export const TradingViewNativeChart = memo(
         handlePriceScaleWheel,
         chartSettings.options.yAxis,
         isReferenceLineInteracting,
+        leadViewport,
         measuredPriceAxisWidth,
         pointCount,
         priceAxisFontSize,
@@ -1562,6 +1728,7 @@ export const TradingViewNativeChart = memo(
           runtimeStateRef.current,
           runtimeEvent,
         );
+        leadViewport(previousViewport, nextRuntimeState.viewport);
         runtimeStateRef.current = nextRuntimeState;
         if (
           previousViewport.offset === nextRuntimeState.viewport.offset &&
@@ -1580,6 +1747,7 @@ export const TradingViewNativeChart = memo(
       [
         handleAutoScalePress,
         isAutoScale,
+        leadViewport,
         pointCount,
         priceAxisFontSize,
         priceAxisLabels,
@@ -1590,9 +1758,34 @@ export const TradingViewNativeChart = memo(
     return (
       <div
         ref={drawingRootRef}
-        onPointerDownCapture={
-          trackPointerInteraction ? startPointerInteraction : undefined
-        }
+        onPointerDownCapture={(event) => {
+          // Every press in the chart counts as one off the plot until the
+          // canvas finds it on the plot.
+          plotPressesRef.current = [plotPressesRef.current[1], false];
+          if (tracksPointers) startPointerInteraction(event);
+        }}
+        // Alt+Enter (Option+Enter) with focus in the chart maximizes its
+        // split-view panel or brings the split back, also without the corner
+        // button. Taken before that button, so it toggles once. An editable
+        // field, e.g. a drawing's name, keeps the key.
+        onKeyDownCapture={(event) => {
+          const { target } = event;
+          if (
+            !maximize ||
+            event.key !== 'Enter' ||
+            !event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            !(target instanceof HTMLElement) ||
+            !event.currentTarget.contains(target) ||
+            isEditableKeyTarget(target)
+          ) {
+            return;
+          }
+          event.preventDefault();
+          if (!event.repeat) toggleMaximize();
+        }}
         onLostPointerCapture={finishPointerInteraction}
         style={{
           display: 'flex',
@@ -1605,7 +1798,15 @@ export const TradingViewNativeChart = memo(
         {drawingsEnabled ? (
           <DrawingToolbar
             controller={drawingController}
-            mainChartBottomInset={measuredMainChartBottomInset}
+            // The grid's column runs past this chart's panes, down to the
+            // time axis of the bottom panels.
+            mainChartBottomInset={
+              sharedDrawingTools ? timeAxisHeight : measuredMainChartBottomInset
+            }
+            toolsContainer={sharedDrawingTools?.container}
+            toolsRef={drawingToolsRef}
+            isCollapsed={sharedDrawingTools?.isCollapsed}
+            onCollapsedChange={sharedDrawingTools?.onCollapsedChange}
           />
         ) : null}
         <Stack
@@ -1628,7 +1829,11 @@ export const TradingViewNativeChart = memo(
             data-drawing-tool={drawingController.state.tool}
             tabIndex={drawingsEnabled ? 0 : undefined}
             aria-label="Price chart"
-            onDoubleClick={drawingController.onDoubleClick}
+            onDoubleClick={(event) => {
+              if (drawingController.onDoubleClick(event)) return;
+              const [isFirstOnPlot, isSecondOnPlot] = plotPressesRef.current;
+              if (isFirstOnPlot && isSecondOnPlot) toggleMaximize();
+            }}
             onContextMenu={priceSelection.onContextMenu}
             onLostPointerCapture={(event) => {
               if (referenceLineInteraction.onPointerUp(event)) return;
@@ -1806,6 +2011,22 @@ export const TradingViewNativeChart = memo(
                 ) : null;
               })
             : null}
+          {/* Only in the empty corner where the price axis meets the time
+              axis. Without a price axis every edge of the plot and the axis
+              hold controls of their own, so a double click is the way. */}
+          {maximize &&
+          measuredChartWidth > 0 &&
+          chartSettings.options.yAxis &&
+          measuredPriceAxisWidth > 0 ? (
+            <TradingViewNativeMaximizeButton
+              backgroundColor={background}
+              isMaximized={maximize.isMaximized}
+              onPress={toggleMaximize}
+              priceAxisWidth={measuredPriceAxisWidth}
+              testID={testID}
+              timeAxisHeight={timeAxisHeight}
+            />
+          ) : null}
           {showNavigationControls && measuredChartWidth > 0 ? (
             <TradingViewNativeNavigationControls
               backgroundColor={background}

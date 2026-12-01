@@ -29,6 +29,36 @@ export const PUBLIC_ACCOUNT_SNAPSHOT_MAX_BYTES = 16 * 1024;
 export const PUBLIC_ACCOUNT_IMPORT_BATCH_SIZE = 50;
 export const normalizePublicAccountWalletXfp = normalizeFullWalletXfp;
 
+export function getPublicAccountWalletMatchKey({
+  kind,
+  xfp,
+  hidden,
+}: ICloudPublicAccountSnapshot['wallet']): string {
+  return `${kind}__${xfp}__${hidden}`;
+}
+
+export function getLocalPublicAccountWalletMatchKey(wallet: IDBWallet) {
+  const hardware = accountUtils.isHwWallet({ walletId: wallet.id });
+  if (
+    wallet.isMocked ||
+    wallet.isTemp ||
+    (!hardware &&
+      (!accountUtils.isHdWallet({ walletId: wallet.id }) ||
+        accountUtils.isBotWallet({ walletId: wallet.id })))
+  ) {
+    return undefined;
+  }
+  try {
+    return getPublicAccountWalletMatchKey({
+      kind: hardware ? 'hardware' : 'hd',
+      xfp: normalizePublicAccountWalletXfp(wallet.xfp || ''),
+      hidden: Boolean(wallet.passphraseState),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 export function getPublicAccountSnapshotTaprootDescriptor({
   walletXfp,
   path,
@@ -423,67 +453,89 @@ export function publicAccountSnapshotToAccount(
   };
 }
 
+function projectPublicAccountIdentity(account: IDBAccount) {
+  let xpub = 'xpub' in account ? account.xpub : undefined;
+  if (!['btc', 'evm', 'sol'].includes(account.impl)) xpub ??= '';
+  let pub = account.pub ?? '';
+  if (account.impl === 'sol' && pub && !/^[\da-f]{64}$/i.test(pub)) {
+    try {
+      const decoded = bs58.decode(pub);
+      if (decoded.length === 32) pub = Buffer.from(decoded).toString('hex');
+    } catch {
+      // Preserve malformed metadata exactly rather than folding distinct keys.
+    }
+  } else if (
+    /^(0x)?([\da-f]{64}|(02|03)[\da-f]{64}|04[\da-f]{128})$/i.test(pub)
+  )
+    pub = pub.toLowerCase();
+  let addresses = 'addresses' in account ? (account.addresses ?? {}) : {};
+  // Older Realm SIMPLE projections omitted this redundant mapping. Only
+  // fold the canonical singleton; different or additional addresses conflict.
+  if (
+    account.type === EDBAccountType.SIMPLE &&
+    ['lightning', 'tlightning', 'scdo'].includes(account.impl) &&
+    (account.impl === 'scdo' || account.relPath === '0/0') &&
+    Object.keys(addresses).length === 1 &&
+    addresses['0/0'] === account.address
+  ) {
+    addresses = {};
+  }
+  return {
+    impl: account.impl,
+    type: account.type,
+    path: account.path,
+    pathIndex: account.pathIndex,
+    template: account.template,
+    idSuffix: accountUtils.parseAccountId({ accountId: account.id }).idSuffix,
+    coinType: account.coinType,
+    address:
+      account.impl === 'evm' ? account.address.toLowerCase() : account.address,
+    pub,
+    xpub,
+    ...(!['btc', 'evm', 'sol'].includes(account.impl)
+      ? {
+          relPath: account.relPath,
+          addresses,
+          xpubSegwit: 'xpubSegwit' in account ? (account.xpubSegwit ?? '') : '',
+        }
+      : {}),
+    networks: account.networks ? [...account.networks].toSorted() : [],
+  };
+}
+
 export function publicAccountIdentityEqual(
   a: IDBAccount,
   b: IDBAccount,
 ): boolean {
-  const project = (account: IDBAccount) => {
-    let xpub = 'xpub' in account ? account.xpub : undefined;
-    if (!['btc', 'evm', 'sol'].includes(account.impl)) xpub ??= '';
-    let pub = account.pub ?? '';
-    if (account.impl === 'sol' && pub && !/^[\da-f]{64}$/i.test(pub)) {
-      try {
-        const decoded = bs58.decode(pub);
-        if (decoded.length === 32) pub = Buffer.from(decoded).toString('hex');
-      } catch {
-        // Preserve malformed metadata exactly rather than folding distinct keys.
-      }
-    } else if (
-      /^(0x)?([\da-f]{64}|(02|03)[\da-f]{64}|04[\da-f]{128})$/i.test(pub)
-    )
-      pub = pub.toLowerCase();
-    let addresses = 'addresses' in account ? (account.addresses ?? {}) : {};
-    // Older Realm SIMPLE projections omitted this redundant mapping. Only
-    // fold the canonical singleton; different or additional addresses conflict.
-    if (
-      account.type === EDBAccountType.SIMPLE &&
-      ['lightning', 'tlightning', 'scdo'].includes(account.impl) &&
-      (account.impl === 'scdo' || account.relPath === '0/0') &&
-      Object.keys(addresses).length === 1 &&
-      addresses['0/0'] === account.address
-    ) {
-      addresses = {};
-    }
-    return {
-      impl: account.impl,
-      type: account.type,
-      path: account.path,
-      pathIndex: account.pathIndex,
-      template: account.template,
-      idSuffix: accountUtils.parseAccountId({ accountId: account.id }).idSuffix,
-      coinType: account.coinType,
-      address:
-        account.impl === 'evm'
-          ? account.address.toLowerCase()
-          : account.address,
-      pub,
-      xpub,
-      ...(!['btc', 'evm', 'sol'].includes(account.impl)
-        ? {
-            relPath: account.relPath,
-            addresses,
-            xpubSegwit:
-              'xpubSegwit' in account ? (account.xpubSegwit ?? '') : '',
-          }
-        : {}),
-      networks: account.networks ? [...account.networks].toSorted() : [],
-      createAtNetwork: account.createAtNetwork,
-    };
-  };
   return (
-    stringUtils.stableStringify(project(a)) ===
-    stringUtils.stableStringify(project(b))
+    a.createAtNetwork === b.createAtNetwork &&
+    publicAccountSyncIdentityEqual(a, b)
   );
+}
+
+export function publicAccountSyncIdentityEqual(
+  a: IDBAccount,
+  b: IDBAccount,
+): boolean {
+  return (
+    stringUtils.stableStringify(projectPublicAccountIdentity(a)) ===
+    stringUtils.stableStringify(projectPublicAccountIdentity(b))
+  );
+}
+
+export function getPublicAccountSnapshotIdentityHash(
+  snapshot: ICloudPublicAccountSnapshot,
+): string {
+  // Wallet identity is checked by the snapshot ID; the projection checks
+  // canonical public account fields and does not use the device's local ID.
+  const account = publicAccountSnapshotToAccount(snapshot, 'hd-0');
+  const identity = stringUtils.stableStringify({
+    ...projectPublicAccountIdentity(account),
+    createAtNetwork: account.createAtNetwork,
+  });
+  return Buffer.from(
+    appCrypto.hash.sha256Sync(Buffer.from(identity, 'utf8')),
+  ).toString('hex');
 }
 
 export function buildPublicAccountSnapshot({
@@ -516,6 +568,8 @@ export function buildPublicAccountSnapshot({
     ] ||
     Object.values(map).find((id) => id.startsWith(`${account.impl}--`));
   const { idSuffix } = accountUtils.parseAccountId({ accountId: account.id });
+  // Realm represents absent optional strings as null, unlike the wire DTO.
+  const relPath = account.relPath === null ? undefined : account.relPath;
   const raw = {
     schema: 'onekey-public-account',
     version: 1,
@@ -541,12 +595,13 @@ export function buildPublicAccountSnapshot({
         ? {
             xpub: account.xpub,
             xpubSegwit: account.xpubSegwit,
-            relPath: account.relPath,
+            relPath,
             addresses: account.addresses,
           }
         : {}),
       networks: account.networks,
-      createAtNetwork: account.createAtNetwork,
+      createAtNetwork:
+        account.createAtNetwork === null ? undefined : account.createAtNetwork,
     },
   };
   if (['btc', 'evm', 'sol'].includes(account.impl)) {
@@ -562,10 +617,8 @@ export function buildPublicAccountSnapshot({
     capabilities: ['account-copy-v2'],
     account: {
       ...raw.account,
-      ...(account.relPath !== undefined ? { relPath: account.relPath } : {}),
-      ...('addresses' in account && account.addresses !== undefined
-        ? { addresses: account.addresses }
-        : {}),
+      relPath,
+      addresses: 'addresses' in account ? account.addresses : undefined,
     },
   });
 }

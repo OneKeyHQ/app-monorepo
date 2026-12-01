@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { type IntlShape, useIntl } from 'react-intl';
+import { Dimensions } from 'react-native';
 
 import {
   Button,
@@ -17,8 +18,10 @@ import {
   YStack,
   getFontSize,
   useKeyboardHeight,
+  useScrollView,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { getOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   useConnectionStateAtom,
@@ -56,8 +59,8 @@ import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice
 import { resolveTpSlTriggerPx } from '../../utils/resolveTpSlTriggerPx';
 import { buildDefaultTpSlPercent } from '../../utils/tpslSeed';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
@@ -80,6 +83,7 @@ import {
 } from './utils/addPosition';
 
 import type { IAddPositionValidationError } from './utils/addPosition';
+import type { TextInputInstance } from 'react-native';
 
 type IAddPositionOrderType = 'market' | 'limit';
 
@@ -91,12 +95,21 @@ export interface IAddPositionParams {
 
 interface IAddPositionFormProps extends IAddPositionParams {
   onClose: () => void;
+  resizeOnKeyboard: boolean;
 }
 
 const AddPositionForm = memo(
-  ({ coin, isBuy, accountAddress, onClose }: IAddPositionFormProps) => {
+  ({
+    coin,
+    isBuy,
+    accountAddress,
+    onClose,
+    resizeOnKeyboard,
+  }: IAddPositionFormProps) => {
     const intl = useIntl();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const keyboardHeight = useKeyboardHeight();
+    const { scrollViewRef } = useScrollView();
     const actions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
     const [activeAccount] = usePerpsActiveAccountAtom();
@@ -104,7 +117,9 @@ const AddPositionForm = memo(
     const [tradingPreferences] = usePerpsTradingPreferencesAtom();
     const sizeInputUnit = tradingPreferences.sizeInputUnit ?? 'usd';
     const tpslButtonPaddingTop =
-      keyboardHeight > 0 || !platformEnv.isNative ? 0 : '$4';
+      (resizeOnKeyboard && keyboardHeight > 0) || !platformEnv.isNative
+        ? 0
+        : '$4';
     const [allMids] = usePerpsAllMidsAtom();
     const activePositions = usePerpsAccountScopedActivePositions();
     const currentPosition = useMemo(
@@ -138,7 +153,9 @@ const AddPositionForm = memo(
     const orderBookTop = useCoinOrderBookTop(coin);
     const requestIdRef = useRef(0);
     const isLimitPriceInitializedRef = useRef(false);
-    const sizeInputRef = useRef<IInputRef>(null);
+    const sizeInputRef = useRef<
+      IInputRef & Partial<Pick<TextInputInstance, 'measureLayout'>>
+    >(null);
     const minimumOrderActionRef = useRef<
       ISizeInputMinimumOrderAction | undefined
     >(undefined);
@@ -405,8 +422,27 @@ const AddPositionForm = memo(
 
     const requestSizeInputFocus = useCallback(() => {
       if (!platformEnv.isNative) return;
-      requestAnimationFrame(() => sizeInputRef.current?.focus());
-    }, []);
+      const focus = () =>
+        requestAnimationFrame(() => sizeInputRef.current?.focus());
+      const scroll = resizeOnKeyboard ? undefined : scrollViewRef.current;
+      const content = scroll?.getInnerViewRef();
+      const input = sizeInputRef.current;
+      if (!scroll || !content || !input?.measureLayout) {
+        focus();
+        return;
+      }
+      // Reveal a clipped input before UIKit starts the keyboard transition.
+      input.measureLayout(
+        content,
+        (_, top) => {
+          if (top < scroll.scrollTop) {
+            scroll.scrollTo({ y: top, animated: false });
+          }
+          focus();
+        },
+        focus,
+      );
+    }, [resizeOnKeyboard, scrollViewRef]);
 
     // Size problems keep the button pressable and surface a toast on press,
     // matching the main trading panel instead of silently disabling it.
@@ -883,10 +919,10 @@ const AddPositionForm = memo(
           </XStack>
         </YStack>
         <YStack pt={tpslButtonPaddingTop}>
-          <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+          <TradingGuardWrapper buttonSize={dialogButtonSize}>
             <Button
               testID={PerpTestIDs.AddPositionConfirmButton}
-              size={PERP_DIALOG_BUTTON_SIZE}
+              size={dialogButtonSize}
               variant="primary"
               // Stays pressable on a load failure so the press can explain
               // itself and retry, instead of leaving a dead button after
@@ -918,6 +954,10 @@ export function showAddPositionDialog({
 }: IAddPositionParams & {
   intl: IntlShape;
 }) {
+  // UIKit already moves the sheet with the keyboard. Keep its detent stable.
+  const resizeOnKeyboard =
+    !platformEnv.isNativeIOS ||
+    getOverlayWidthClass(Dimensions.get('window').width) === 'expanded';
   const dialogInstance = Dialog.show({
     title: intl.formatMessage({
       id: ETranslations.add_position__title,
@@ -926,12 +966,13 @@ export function showAddPositionDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
+          <PerpKeyboardAwareDialogContent resizeOnKeyboard={resizeOnKeyboard}>
             <AddPositionForm
               coin={coin}
               isBuy={isBuy}
               accountAddress={accountAddress}
               onClose={() => dialogInstance.close()}
+              resizeOnKeyboard={resizeOnKeyboard}
             />
           </PerpKeyboardAwareDialogContent>
         </PerpsProviderMirror>

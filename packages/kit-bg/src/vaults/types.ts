@@ -50,6 +50,7 @@ import type { IPrimeFreeTrialBroadcastUsage } from '@onekeyhq/shared/types/prime
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 import type { EUtxoSelectionStrategy } from '@onekeyhq/shared/types/send';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
+import type { IStrk20TransferKind } from '@onekeyhq/shared/types/starknetPrivacy';
 import type {
   ESwapTabSwitchType,
   EWrappedType,
@@ -76,6 +77,10 @@ import type {
   IAccountDeriveTypesKaspa,
 } from './impls/kaspa/settings';
 import type {
+  IAccountDeriveInfoMapStarknet,
+  IAccountDeriveTypesStarknet,
+} from './impls/starknet/settings';
+import type {
   IAccountDeriveInfoMapXmr,
   IAccountDeriveTypesXmr,
 } from './impls/xmr/settings';
@@ -100,6 +105,20 @@ export enum ESignedTxBroadcastStatus {
   NotBroadcast = 'notBroadcast',
   // The vault cannot tell.
   Unknown = 'unknown',
+}
+
+// What a send does with a tx, given an earlier attempt under its uuid. For
+// a step that runs before the send and pays for the tx signed next (TRON
+// rents energy for it, OK-67168).
+export enum EEarlierBroadcastAttempt {
+  // A new tx is signed: nothing is on record, the request is sign-only, or
+  // the flow keeps signing again on a retry.
+  None = 'none',
+  // A node took the tx: its signed result is replayed and nothing is sent.
+  OnNetwork = 'onNetwork',
+  // The payload left the device with no verdict: it is sent again, or the
+  // very tx that was signed is signed again.
+  NoVerdict = 'noVerdict',
 }
 
 export enum EVaultKeyringTypes {
@@ -164,13 +183,15 @@ export type IAccountDeriveInfoMap =
   | IAccountDeriveInfoMapBtc
   | IAccountDeriveInfoMapCosmos
   | IAccountDeriveInfoMapKaspa
-  | IAccountDeriveInfoMapXmr;
+  | IAccountDeriveInfoMapXmr
+  | IAccountDeriveInfoMapStarknet;
 export type IAccountDeriveTypes =
   | 'default'
   | IAccountDeriveTypesEvm
   | IAccountDeriveTypesBtc
   | IAccountDeriveTypesKaspa
-  | IAccountDeriveTypesXmr;
+  | IAccountDeriveTypesXmr
+  | IAccountDeriveTypesStarknet;
 
 export type INetworkDeriveInfo = {
   deriveType: IAccountDeriveTypes;
@@ -184,6 +205,12 @@ export type IVaultSettingsNetworkInfo = {
   nativeTokenAddress?: string;
   genesisHash?: string;
 };
+
+export type IVaultSettingsPrivacyPool = {
+  /** Blocks a private tx must wait behind any tx its proof will read. */
+  sequencingCooldownBlocks: number;
+};
+
 export type IVaultSettings = {
   impl: string;
   coinTypeDefault: string;
@@ -240,6 +267,8 @@ export type IVaultSettings = {
   utxoDustAmount?: string;
 
   accountType: EDBAccountType;
+  /** Account options select a wallet contract and may share a derivation path. */
+  accountDeriveMode?: 'walletContract';
   accountDeriveInfo: IAccountDeriveInfoMap;
   networkInfo: {
     default: IVaultSettingsNetworkInfo;
@@ -304,6 +333,11 @@ export type IVaultSettings = {
     // Address-scoped backend endpoints never receive this chain's addresses.
     withholdAddressFromBackend?: boolean;
   };
+  /**
+   * Descriptor for a shielded-pool feature. UI reads these fields and never
+   * branches on a chain name. Absent means the chain has no privacy pool.
+   */
+  privacyPool?: IVaultSettingsPrivacyPool;
   saveConfirmedTxsEnabled?: boolean;
 
   cannotSendToSelf?: boolean;
@@ -384,7 +418,10 @@ export type IVaultSettings = {
 
   fixConfirmedTxEnabled?: boolean;
 
-  supportBatchEstimateFee?: Record<string, boolean>;
+  prepareSendConfirmation?: boolean;
+
+  // true uses the server batch endpoint; 'local' uses the chain vault's estimator.
+  supportBatchEstimateFee?: Record<string, boolean | 'local'>;
 
   afterSendTxActionEnabled?: boolean;
 
@@ -429,8 +466,11 @@ export type IGetDefaultPrivateKeyResult = {
 export type IGetPrivateKeysParams = {
   password: string;
   relPaths?: string[] | undefined;
+  // chains whose derive types share a template resolve the key per encoding
+  addressEncoding?: EAddressEncodings;
 };
 export type IGetPrivateKeysResult = ICoreApiPrivateKeysMap;
+
 export type IPrepareExternalAccountsParams = {
   name: string;
   networks?: string[];
@@ -663,6 +703,7 @@ export type ITransferInfo = {
   useCustomAddressesBalance?: boolean;
   opReturn?: string;
   coinSelectAlgorithm?: ICoinSelectAlgorithm;
+  starknetPrivacyKind?: IStrk20TransferKind;
   zcashMemoHex?: string; // Canonical ZIP 302 field; never EVM call data.
   memo?: string; // Ripple chain destination tag, Cosmos chain memo
   keepAlive?: boolean; // Polkadot chain keep alive
@@ -798,6 +839,15 @@ export interface IBuildDecodedTxParams {
   isToContract?: boolean;
   sourceInfo?: IDappSourceInfo;
 }
+export type ISendConfirmationPreparation = {
+  unsignedTxs: IUnsignedTxPro[];
+  prerequisite?: {
+    transfersInfo: ITransferInfo[];
+    unsignedTx?: IUnsignedTxPro;
+    pendingTxid?: string;
+  };
+};
+
 export interface IBuildUnsignedTxParams {
   unsignedTx?: IUnsignedTxPro;
   encodedTx?: IEncodedTx;
@@ -852,6 +902,7 @@ export interface IBroadcastTransactionParams {
   gasAccountUiState?: IGasAccountUiState;
   isPrivateSend?: boolean;
   useDefaultRpc?: boolean;
+  reviewQuoteValidUntil?: number;
 }
 
 export interface IBroadcastTransactionByCustomRpcParams extends IBroadcastTransactionParams {
@@ -913,6 +964,7 @@ export interface IBatchSignTransactionParamsBase {
   // cancel an in-flight 90212 retry via ServiceSend.abortGasAccountSubmit.
   gasAccountSubmitId?: string;
   broadcastDeadline?: number;
+  reviewQuoteValidUntil?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
   // WalletConnect Pay only: identity of the durable progress slot the
   // background writes the txid into between signing and broadcast
@@ -926,6 +978,19 @@ export interface IBatchSignTransactionParamsBase {
   // show which tx of the batch is being signed.
   progressEventId?: string;
 }
+
+// What a vault's pre-send step gets. `signOnly` and the two pre-broadcast
+// bindings are handed over as the send that follows will receive them: they
+// decide whether that send signs a new tx or settles an earlier attempt.
+export type IPreActionsBeforeSendingParams = Pick<
+  IBatchSignTransactionParamsBase,
+  | 'unsignedTxs'
+  | 'tronResourceRentalInfo'
+  | 'signOnly'
+  | 'beforeBroadcastAction'
+  | 'wcPayPreBroadcastRecord'
+  | 'reviewQuoteValidUntil'
+>;
 
 export interface ISignMessageParams extends IPbkdf2KdfParams {
   messages: IUnsignedMessage[];

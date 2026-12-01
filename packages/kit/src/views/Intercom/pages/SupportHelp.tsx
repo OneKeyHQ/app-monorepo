@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -10,6 +10,7 @@ import {
   Input,
   Page,
   SizableText,
+  Skeleton,
   Spinner,
   XStack,
   YStack,
@@ -17,6 +18,7 @@ import {
 import type { IModalNavigationProp } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
+import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
@@ -28,6 +30,7 @@ import type {
   IIntercomParamList,
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
+import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { SupportNavigation } from '../components/SupportNavigation';
@@ -36,6 +39,7 @@ import { useSupportResource } from '../hooks/useSupportResource';
 
 // Stable empty list: FlatList treats a new array as changed data.
 const NO_ARTICLES: IIntercomArticleLink[] = [];
+const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 
 function SupportHelpContent({
   session,
@@ -62,7 +66,11 @@ function SupportHelpContent({
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
     return session.getHome();
   }, [session]);
-  const home = useSupportResource(loadHome, active);
+  const homeCache = useMemo(
+    () => getIntercomResponseCache(session, 'home'),
+    [session],
+  );
+  const home = useSupportResource(loadHome, active, false, homeCache);
   const loadSearch = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
     return session.searchArticles(phrase);
@@ -70,26 +78,54 @@ function SupportHelpContent({
   const search = useSupportResource(loadSearch, active && !!phrase);
   const isSearching = !!input.trim();
   const waiting = input.trim() !== phrase;
-  const loading = isSearching ? waiting || search.loading : home.loading;
+  // Placeholders cover only the first answer; later retries keep the screen.
+  const homeLoading = !sessionError && !home.settled;
+  const showSkeleton = homeLoading && !isSearching;
+  // Suggestions on screen refresh silently instead of under a spinner.
+  const loading = isSearching
+    ? waiting || search.loading
+    : home.loading && !home.data;
   const failed = !!sessionError || (isSearching ? search.failed : home.failed);
   let articles = NO_ARTICLES;
-  if (!failed && !waiting)
-    articles = (isSearching ? search.data : home.data?.articles) ?? NO_ARTICLES;
+  if (!waiting) {
+    // Suggestions on screen stay usable while their refresh is retried; a
+    // failed search shows only its retry.
+    if (!isSearching) articles = home.data?.articles ?? NO_ARTICLES;
+    else if (!failed) articles = search.data ?? NO_ARTICLES;
+  }
+  const retryPrompt = (
+    <Empty
+      title={intl.formatMessage({
+        id: ETranslations.global_connet_error_try_again,
+      })}
+      buttonProps={{
+        testID: 'support-help-retry',
+        children: intl.formatMessage({ id: ETranslations.global_retry }),
+        onPress: sessionError || (isSearching ? search.refresh : home.refresh),
+      }}
+    />
+  );
   let emptyState: ReactElement | undefined;
-  if (failed) {
+  if (showSkeleton) {
     emptyState = (
-      <Empty
-        title={intl.formatMessage({
-          id: ETranslations.global_connet_error_try_again,
-        })}
-        buttonProps={{
-          testID: 'support-help-retry',
-          children: intl.formatMessage({ id: ETranslations.global_retry }),
-          onPress:
-            sessionError || (isSearching ? search.refresh : home.refresh),
-        }}
-      />
+      <YStack testID="support-help-skeleton">
+        {/* Same box as a result row. */}
+        {ARTICLE_PLACEHOLDER_WIDTHS.map((width) => (
+          <YStack
+            key={width}
+            minHeight="$11"
+            justifyContent="center"
+            mx="$2"
+            px="$3"
+            py="$2"
+          >
+            <Skeleton.BodyLg w={width} />
+          </YStack>
+        ))}
+      </YStack>
     );
+  } else if (failed) {
+    emptyState = retryPrompt;
   } else if (!loading) {
     emptyState = (
       <Empty
@@ -128,20 +164,29 @@ function SupportHelpContent({
           data={articles}
           keyExtractor={(article) => article.id}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}
-          ListHeaderComponent={loading ? <Spinner /> : undefined}
+          contentContainerStyle={{ paddingBottom: 20 }}
+          ListHeaderComponent={
+            loading && !showSkeleton ? <Spinner /> : undefined
+          }
           ListEmptyComponent={emptyState}
+          ListFooterComponent={
+            failed && articles.length ? retryPrompt : undefined
+          }
           renderItem={({ item }) => (
+            // Standard list-row spacing, so the highlight pads the text. The
+            // row keeps its own button role, which ListItem does not declare.
             <XStack
               testID={`support-help-result-${item.id}`}
               role="button"
-              py="$4"
+              minHeight="$11"
+              mx="$2"
+              px="$3"
+              py="$2"
               gap="$3"
               alignItems="center"
-              borderBottomWidth={1}
-              borderBottomColor="$borderSubdued"
-              hoverStyle={{ bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
+              borderRadius="$3"
+              borderCurve="continuous"
+              {...listItemPressStyle}
               onPress={() => openUrlExternal(item.url)}
             >
               <YStack flex={1} gap="$1">
@@ -156,7 +201,11 @@ function SupportHelpContent({
                   </SizableText>
                 ) : null}
               </YStack>
-              <Icon name="ChevronRightOutline" size="$5" />
+              <Icon
+                name="ChevronRightSmallOutline"
+                color="$iconSubdued"
+                flexShrink={0}
+              />
             </XStack>
           )}
         />
@@ -167,6 +216,7 @@ function SupportHelpContent({
           unread={unread}
           homeLabel={home.data?.homeLabel}
           messagesLabel={home.data?.messagesLabel}
+          loading={homeLoading}
           onHome={navigation.pop}
           onMessages={() => navigation.replace(EIntercomRoutes.Messages, route)}
         />

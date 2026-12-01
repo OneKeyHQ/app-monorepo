@@ -28,9 +28,14 @@ import type {
 import type { IAccountNFT } from '../../types/nft';
 import type { IPrimeFreeTrialBroadcastUsage } from '../../types/prime/primeFreeTrialTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '../../types/prime/primeTypes';
+import type { IStrk20TransferKind } from '../../types/starknetPrivacy';
 import type { ISwapTxInfo } from '../../types/swap/types';
 import type { IToken, ITokenFiat } from '../../types/token';
-import type { EReplaceTxType, ISendTxOnSuccessData } from '../../types/tx';
+import type {
+  EReplaceTxType,
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '../../types/tx';
 import type { IZcashMemoEncoding } from '../utils/zcashMemo';
 import type { IWcPayPreBroadcastRecord } from '../walletConnect/payTypes';
 
@@ -61,6 +66,7 @@ export type IModalSignatureConfirmParamList = {
   [EModalSignatureConfirmRoutes.TxSelectToken]: ITokenSelectorParamList;
   [EModalSignatureConfirmRoutes.TxSelectAggregateToken]: IAggregateTokenSelectorParams;
   [EModalSignatureConfirmRoutes.TxDataInput]: {
+    starknetPrivacyKind?: IStrk20TransferKind;
     networkId: string;
     accountId: string;
     activeAccountId?: string;
@@ -79,6 +85,7 @@ export type IModalSignatureConfirmParamList = {
     localWalletSourcePool?: ITransferInfo['localWalletSourcePool'];
   };
   [EModalSignatureConfirmRoutes.TxAmountInput]: {
+    starknetPrivacyKind?: IStrk20TransferKind;
     networkId: string;
     accountId: string;
     isNFT: boolean;
@@ -109,9 +116,17 @@ export type IModalSignatureConfirmParamList = {
     useFeeInTx?: boolean;
     feeInfoEditable?: boolean;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
+    onLateBroadcastAccepted?: (
+      fact: IBroadcastAcceptedFact,
+    ) => void | Promise<void>;
     onFail?: (error: Error) => void;
+    onSafePreSendFail?: (error: Error) => void;
     onCancel?: () => void;
-    onBeforeSend?: () => void | Promise<void>;
+    onBeforeSend?: (params?: {
+      preSendTx?: { txid: string; orderId?: string };
+    }) => void | Promise<void>;
+    onBeforePreActions?: () => void | Promise<void>;
+    reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     // WalletConnect Pay only: durable pre-broadcast txid record identity
@@ -119,6 +134,7 @@ export type IModalSignatureConfirmParamList = {
     wcPayPreBroadcastRecord?: IWcPayPreBroadcastRecord;
     transferPayload?: ITransferPayload;
     popStack?: boolean;
+    transactionStep?: { step: number; total: number };
     // Review-only page: no confirm action is rendered, the footer offers
     // only the (Back-labeled) cancel. Used by the batch psbt drill-down for
     // already-signed items.
@@ -163,9 +179,17 @@ export type IModalSignatureConfirmParamList = {
     useFeeInTx?: boolean;
     feeInfoEditable?: boolean;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
+    onLateBroadcastAccepted?: (
+      fact: IBroadcastAcceptedFact,
+    ) => void | Promise<void>;
     onFail?: (error: Error) => void;
+    onSafePreSendFail?: (error: Error) => void;
     onCancel?: () => void;
-    onBeforeSend?: () => void | Promise<void>;
+    onBeforeSend?: (params?: {
+      preSendTx?: { txid: string; orderId?: string };
+    }) => void | Promise<void>;
+    onBeforePreActions?: () => void | Promise<void>;
+    reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     transferPayload?: ITransferPayload;

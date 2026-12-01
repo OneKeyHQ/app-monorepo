@@ -1,5 +1,11 @@
-import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EPrimeCloudSyncDataType,
+  PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+} from '@onekeyhq/shared/src/consts/primeConsts';
+import {
+  IncorrectMasterPassword,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -14,6 +20,8 @@ import type {
   ICloudPublicAccountSnapshotResult,
 } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
+import { ELocalDBStoreNames } from '../../../dbs/local/localDBStoreNames';
+import { logHardwareCloudSyncDiagnostic } from '../../ServiceKeylessCloudSync/hardwareCloudSyncLog';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { isPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
@@ -22,13 +30,18 @@ import {
   PublicAccountSnapshotUnsupportedError,
   buildPublicAccountSnapshot,
   getPublicAccountSnapshotId,
+  getPublicAccountSnapshotIdentityHash,
   normalizePublicAccountSnapshot,
   normalizePublicAccountSnapshotRecord,
   normalizePublicAccountWalletXfp,
   publicAccountIdentityEqual,
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
-import { rememberPublicAccountSnapshotWrite } from '../publicAccountSnapshotWriteGuard';
+import {
+  rememberPreparedAccountDeletion,
+  rememberPublicAccountSnapshotWrite,
+  removeUnsyncedPublicAccountSnapshot,
+} from '../publicAccountSnapshotWriteGuard';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -129,6 +142,31 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     };
   }
 
+  private async deferPublicAccountDeletion(
+    existing: IDBCloudSyncItem,
+    snapshot: ICloudPublicAccountSnapshot,
+  ) {
+    if (existing.pendingPublicAccountDeletionAt) return undefined;
+    const pendingPublicAccountDeletionAt =
+      await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
+        syncItemKey: existing.id,
+        existingDataTime: Math.max(
+          existing.dataTime ?? 0,
+          existing.pendingPublicAccountDeletionAt ?? 0,
+        ),
+      });
+    // Keep the old ciphertext and its version until its key authenticates it.
+    return rememberPublicAccountSnapshotWrite(
+      {
+        ...existing,
+        pendingPublicAccountDeletionAt,
+        pendingPublicAccountDeletionHash:
+          getPublicAccountSnapshotIdentityHash(snapshot),
+      },
+      existing,
+    );
+  }
+
   override async buildSyncItem(
     params: Parameters<
       CloudSyncFlowManagerBase<
@@ -139,48 +177,116 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
   ) {
     const snapshot = await this.snapshotForTarget(params.target);
     let existing: IDBCloudSyncItem | undefined;
+    let hasAuthenticatedDeletionBase = false;
     if (snapshot) {
       const key = this.rawKeyToHashKey(
         `${this.dataType} >> ${getPublicAccountSnapshotId(snapshot)}`,
       );
       existing = await this.backgroundApi.localDb.getSyncItemSafe({ id: key });
+      if (params.isDeleted && !params.syncCredential && !existing)
+        return undefined;
       if (existing) {
-        if (existing.isDeleted && !params.isDeleted) return undefined;
+        if (
+          !params.isDeleted &&
+          (existing.isDeleted || existing.pendingPublicAccountDeletionAt)
+        )
+          return undefined;
+        const canReadCloudSnapshot =
+          !!params.syncCredential &&
+          !!existing.pwdHash &&
+          cloudSyncItemBuilder.getPwdHash(params.syncCredential) ===
+            existing.pwdHash;
+        if (params.isDeleted && existing.pendingPublicAccountDeletionAt)
+          return undefined;
+        if (params.isDeleted && !canReadCloudSnapshot) {
+          // An unreadable scope is not evidence of where to publish a new
+          // deletion. Keep its existing ciphertext and pending edit intact.
+          if (existing.data || existing.pwdHash || existing.serverUploaded)
+            return undefined;
+          if (!params.syncCredential && !existing.serverUploaded)
+            return removeUnsyncedPublicAccountSnapshot(existing);
+        }
         try {
-          if (!params.syncCredential && !existing.rawData && params.isDeleted)
-            throw new OneKeyLocalError(
-              'Unlock Cloud before removing this synced account. Existing data has been preserved.',
-            );
-          const raw = existing.rawData
-            ? (JSON.parse(existing.rawData) as {
-                dataType?: unknown;
-                payload?: { publicAccountSnapshot?: unknown };
-              })
-            : (
-                await cloudSyncItemBuilder.decryptSyncItem({
-                  item: existing,
-                  syncCredential: params.syncCredential,
+          const raw =
+            existing.rawData && (!existing.data || !params.isDeleted)
+              ? (JSON.parse(existing.rawData) as {
+                  dataType?: unknown;
+                  payload?: { publicAccountSnapshot?: unknown };
                 })
-              ).rawDataJson;
+              : (
+                  await cloudSyncItemBuilder.decryptSyncItem({
+                    item: existing,
+                    syncCredential: params.syncCredential,
+                  })
+                ).rawDataJson;
           const parsed = normalizePublicAccountSnapshotRecord(raw);
-          if (this.rawKeyToHashKey(parsed.rawKey) !== existing.id)
+          if (
+            this.rawKeyToHashKey(parsed.rawKey) !== existing.id ||
+            (params.isDeleted &&
+              getPublicAccountSnapshotIdentityHash(parsed.snapshot) !==
+                getPublicAccountSnapshotIdentityHash(snapshot))
+          )
             throw new OneKeyLocalError('Invalid public account sync identity');
+          hasAuthenticatedDeletionBase =
+            !!params.isDeleted &&
+            !existing.isDeleted &&
+            existing.dataType === EPrimeCloudSyncDataType.Account &&
+            !!existing.data &&
+            canReadCloudSnapshot;
         } catch (error) {
-          if (params.isDeleted) throw error;
+          if (params.isDeleted) {
+            if (
+              canReadCloudSnapshot &&
+              !existing.isDeleted &&
+              existing.data &&
+              this.rawKeyToHashKey(existing.rawKey) === existing.id &&
+              error instanceof IncorrectMasterPassword
+            )
+              return this.deferPublicAccountDeletion(existing, snapshot);
+            return undefined;
+          }
           return undefined;
         }
       }
     }
+    // Do not turn preparation latency into a newer business action. This
+    // applies only after the existing encrypted Account passed authentication.
+    const requestedDeletionTime = hasAuthenticatedDeletionBase
+      ? (params.resolveHistoricalDataTime?.() ?? params.dataTime)
+      : undefined;
+    if (
+      requestedDeletionTime !== undefined &&
+      (!Number.isSafeInteger(requestedDeletionTime) ||
+        requestedDeletionTime <= 0 ||
+        requestedDeletionTime <= (existing?.dataTime ?? 0))
+    )
+      return undefined;
     const built = await super.buildSyncItem({
       ...params,
+      dataTime: requestedDeletionTime ?? params.dataTime,
+      allowHistoricalTime:
+        requestedDeletionTime !== undefined || params.allowHistoricalTime,
       // A downloaded version may be ahead of this process's clock or cache.
       existingDataTime: existing
-        ? Math.max(existing.dataTime ?? 0, params.existingDataTime ?? 0)
+        ? Math.max(
+            existing.dataTime ?? 0,
+            existing.pendingPublicAccountDeletionAt ?? 0,
+            params.existingDataTime ?? 0,
+          )
         : params.existingDataTime,
     });
+    // If the existing clock protection cannot use that exact time, the
+    // local removal may still proceed but we must not send another version.
+    if (
+      requestedDeletionTime !== undefined &&
+      built?.dataTime !== requestedDeletionTime
+    )
+      return undefined;
     if (snapshot && built) {
       if (built.data) built.rawData = '';
       rememberPublicAccountSnapshotWrite(built, existing);
+      if (requestedDeletionTime !== undefined && built.data)
+        rememberPreparedAccountDeletion(built);
     }
     return built;
   }
@@ -203,8 +309,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const existing = await this.backgroundApi.localDb.getSyncItemSafe({
       id: key,
     });
-    if (!existing?.isDeleted) return undefined;
-    if (!syncCredential)
+    if (!existing?.isDeleted && !existing?.pendingPublicAccountDeletionAt)
+      return undefined;
+    if (
+      !syncCredential ||
+      (existing.pwdHash &&
+        cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash)
+    )
       throw new OneKeyLocalError(
         'Unlock Cloud before restoring this synced account.',
       );
@@ -279,18 +390,18 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         // naming metadata is missing or cannot be read with this Cloud key.
       }
     }
+    const existingDataTime = Math.max(
+      existing.dataTime ?? 0,
+      existing.pendingPublicAccountDeletionAt ?? 0,
+    );
     const item = await super.buildSyncItem({
       target: { ...target, account: { ...target.account, name } },
       syncCredential,
       isDeleted: false,
       dataTime: undefined,
-      existingDataTime: existing.dataTime,
+      existingDataTime,
     });
-    if (
-      !item?.data ||
-      !item.dataTime ||
-      item.dataTime <= (existing.dataTime ?? 0)
-    ) {
+    if (!item?.data || !item.dataTime || item.dataTime <= existingDataTime) {
       throw new OneKeyLocalError(
         'A newer Cloud timestamp is required to restore this account.',
       );
@@ -300,18 +411,64 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     return { item, name };
   }
 
+  async buildHardwareRestoreLegacyAccountItems({
+    items,
+    syncCredential,
+  }: {
+    items: readonly IDBCloudSyncItem[];
+    syncCredential: ICloudSyncCredential;
+  }) {
+    const rawKeyPrefix = `${this.dataType} >> `;
+    const legacyAccountIds = new Set<string>();
+    const requiredSyncItems = new Map<string, string>();
+    for (const { id, rawKey } of items) {
+      if (rawKey.startsWith(rawKeyPrefix)) {
+        const accountId = rawKey.slice(rawKeyPrefix.length);
+        // Only watching/imported accounts have a rawKey derived directly
+        // from a local account ID. Public snapshots are deliberately kept
+        // opaque by init, even if their local business record still exists.
+        if (
+          (accountUtils.isWatchingAccount({ accountId }) ||
+            accountUtils.isImportedAccount({ accountId })) &&
+          this.rawKeyToHashKey(rawKey) === id
+        ) {
+          legacyAccountIds.add(accountId);
+          requiredSyncItems.set(id, rawKey);
+        }
+      }
+    }
+    if (!requiredSyncItems.size) return [];
+    const { accounts } = await this.backgroundApi.serviceAccount.getAllAccounts(
+      {
+        ids: [...legacyAccountIds],
+      },
+    );
+    return this._buildInitSyncDBItems({
+      dbRecords: accounts,
+      initDataTime: undefined,
+      syncCredential,
+      requiredSyncItems,
+    });
+  }
+
   override async buildInitSyncDBItems({
     dbRecords,
     allDevices,
     initDataTime,
     syncCredential,
+    isCurrent = () => true,
+    lookupIndexedAccountsById = false,
   }: {
     dbRecords: ICloudSyncDBRecords;
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential;
+    isCurrent?: () => boolean;
+    lookupIndexedAccountsById?: boolean;
   }) {
+    if (!isCurrent()) return [];
     const { wallets } = await this.backgroundApi.localDb.getAllWallets();
+    if (!isCurrent()) return [];
     const byWallet = new Map(wallets.map((wallet) => [wallet.id, wallet]));
     const byDevice = new Map(allDevices?.map((device) => [device.id, device]));
     const { items } =
@@ -319,7 +476,37 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const existing = new Map(items.map((item) => [item.id, item]));
     const built: IDBCloudSyncItem[] = [];
     const accounts = dbRecords as IDBAccount[];
+    const localDb = this.backgroundApi.localDb;
+    let indexedAccountIds: Set<string>;
+    if (lookupIndexedAccountsById) {
+      const ids = [
+        ...new Set(
+          accounts
+            .map(({ indexedAccountId }) => indexedAccountId)
+            .filter(Boolean),
+        ),
+      ];
+      const records = ids.length
+        ? (
+            await localDb.getRecordsByIds({
+              name: ELocalDBStoreNames.IndexedAccount,
+              ids,
+            })
+          ).records
+        : [];
+      indexedAccountIds = new Set(records.filter(Boolean).map(({ id }) => id));
+    } else {
+      const { indexedAccounts } = await localDb.getAllIndexedAccounts();
+      indexedAccountIds = new Set(indexedAccounts.map(({ id }) => id));
+    }
     const buildEach = async (account: IDBAccount) => {
+      // Legacy account removal leaves the network records until cleanup.
+      if (
+        account.indexedAccountId &&
+        !indexedAccountIds.has(account.indexedAccountId)
+      ) {
+        return;
+      }
       const wallet = byWallet.get(
         accountUtils.getWalletIdFromAccountId({ accountId: account.id }) ?? '',
       );
@@ -330,9 +517,9 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         wallet,
         dbDevice: byDevice.get(wallet?.associatedDevice ?? ''),
       };
-      if (!(await this.isSupportSync(target))) return;
+      if (!(await this.isSupportSync(target)) || !isCurrent()) return;
       const keyInfo = await this.buildSyncKeyInfo({ target });
-      if (!keyInfo) return;
+      if (!keyInfo || !isCurrent()) return;
       const old = existing.get(keyInfo.key);
       // Never regenerate an existing snapshot during a full scan. This also
       // preserves unknown future payloads, conflicts, and sticky tombstones.
@@ -345,6 +532,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       const item = await super.buildSyncItem({
         target,
         dataTime: initDataTime,
+        allowHistoricalTime:
+          initDataTime === PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
         preserveUndefinedDataTime: true,
         syncCredential,
       });
@@ -365,12 +554,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         offset,
         offset + PUBLIC_ACCOUNT_IMPORT_BATCH_SIZE,
       )) {
+        if (!isCurrent()) return [];
         await buildEach(account);
       }
       if (offset + PUBLIC_ACCOUNT_IMPORT_BATCH_SIZE < accounts.length)
         await timerUtils.wait(0);
     }
-    return built;
+    return isCurrent() ? built : [];
   }
 
   override async syncToScene({
@@ -378,11 +568,17 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     items,
     forceSync,
     isCurrent: isOperationCurrent,
+    onAccountsChanged,
+    foreignAccountsByWireId,
+    localOnly = false,
   }: {
+    localOnly?: boolean;
+    foreignAccountsByWireId?: ReadonlyMap<string, IDBCloudSyncItem>;
     syncCredential: ICloudSyncCredential | undefined;
     items: IDBCloudSyncItem[];
     forceSync?: boolean;
     isCurrent?: () => boolean;
+    onAccountsChanged?: () => void;
   }) {
     if (!syncCredential || !items.length) return;
     const keyless = this.backgroundApi.serviceKeylessCloudSync;
@@ -425,9 +621,11 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       )
         return;
       try {
-        const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        const { decrypted } = await this.readItemForScene({
           item,
           syncCredential,
+          isCurrent,
+          localOnly,
         });
         const payload = decrypted.rawDataJson?.payload;
         if (
@@ -441,7 +639,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           return;
         }
         if (!payload.accountId.startsWith(PUBLIC_ACCOUNT_SNAPSHOT_PREFIX)) {
-          legacy.push(item);
+          if (!foreignAccountsByWireId?.has(item.id))
+            legacy.push(decrypted.dbItem);
           return;
         }
         const { snapshot, rawKey } = normalizePublicAccountSnapshotRecord(
@@ -452,8 +651,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           issues.set(item.id, 'rejected');
           return;
         }
-        (item.isDeleted ? tombstones : candidates).push({
-          item,
+        (decrypted.dbItem.isDeleted ? tombstones : candidates).push({
+          item: decrypted.dbItem,
           snapshot,
           rawKey,
         });
@@ -475,11 +674,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     }
     await keyless.runWithCloudAccountImportLock(async () => {
       if (!isCurrent()) return;
-      const selected =
-        await this.backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe();
+      const selected = localOnly
+        ? await keyless.getLocalMutationSyncCredential()
+        : await this.backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe();
       if (
+        !isCurrent() ||
         cloudSyncItemBuilder.getPwdHash(selected) !==
-        cloudSyncItemBuilder.getPwdHash(syncCredential)
+          cloudSyncItemBuilder.getPwdHash(syncCredential)
       )
         return;
       await super.syncToScene({
@@ -487,6 +688,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         items: legacy,
         forceSync,
         isCurrent,
+        // The scan already attempted repair before acquiring the import lock.
+        localOnly: true,
       });
       if (!isCurrent()) return;
       let result: ICloudPublicAccountSnapshotResult = {
@@ -498,7 +701,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         rejected: 0,
         cancelled: false,
       };
+      let updated = 0;
       let deleted = 0;
+      let indexedAccountsChanged = false;
+      let skippedAccountCount = 0;
       const applyCandidates = async (
         entries: typeof candidates,
         action: 'copy' | 'delete',
@@ -518,6 +724,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           ),
           action,
           isCurrent,
+          foreignAccountsByWireId,
         });
         result = {
           appliedSnapshotIds: [
@@ -531,13 +738,20 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           rejected: result.rejected + applied.rejected,
           cancelled: result.cancelled || applied.cancelled,
         };
+        updated += applied.updated ?? 0;
         deleted += applied.deleted;
-        const appliedIds = new Set(applied.appliedSnapshotIds);
+        indexedAccountsChanged ||= applied.indexedAccountsChanged;
+        skippedAccountCount += applied.skippedSnapshotIds.length;
+        // Clear issues persisted when an absent wallet was treated as pending.
+        const clearIssueIds = new Set([
+          ...applied.appliedSnapshotIds,
+          ...applied.skippedSnapshotIds,
+        ]);
         for (const candidate of entries) {
           const id = getPublicAccountSnapshotId(candidate.snapshot);
           issues.set(
             candidate.item.id,
-            appliedIds.has(id)
+            clearIssueIds.has(id)
               ? undefined
               : (applied.issuesBySnapshotId[id] ?? 'pending'),
           );
@@ -550,8 +764,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       const applied = new Set(result.appliedSnapshotIds);
       const byKey = new Map(
         [...tombstones, ...candidates]
-          .filter((candidate) =>
-            applied.has(getPublicAccountSnapshotId(candidate.snapshot)),
+          .filter(
+            (candidate) =>
+              applied.has(getPublicAccountSnapshotId(candidate.snapshot)) &&
+              !foreignAccountsByWireId?.has(candidate.item.id),
           )
           .map((candidate) => [candidate.item.id, candidate]),
       );
@@ -597,6 +813,21 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           },
         },
       );
+      if (
+        skippedAccountCount &&
+        syncCredential.keylessCredential?.source?.type === 'hardware'
+      )
+        logHardwareCloudSyncDiagnostic('account_wallet_missing', {
+          skippedAccountCount,
+        });
+      if (
+        legacy.length ||
+        result.added ||
+        updated ||
+        deleted ||
+        indexedAccountsChanged
+      )
+        onAccountsChanged?.();
     });
   }
 

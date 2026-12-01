@@ -54,14 +54,15 @@ import { useActiveTradeDisplay } from '../../../hooks/useActiveTradeDisplay';
 import { useTradingPrice } from '../../../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
+import { isPerpsOrderFormDataOfInstrument } from '../../../utils/perpsMarketDataFreshness';
 import {
   getTradingButtonStyleProps,
   getTradingSideTextColor,
 } from '../../../utils/styleUtils';
 import { getTifLabel } from '../../../utils/timeInForce';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
 import { TradingGuardWrapper } from '../../TradingGuardWrapper';
 import { LiquidationPriceDisplay } from '../components/LiquidationPriceDisplay';
@@ -142,6 +143,7 @@ function OrderConfirmContent({
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
 }: IOrderConfirmContentProps) {
+  const dialogButtonSize = usePerpDialogButtonSize();
   const [isPreparingEnableTrading, setIsPreparingEnableTrading] =
     useState(false);
   const [perpsAccount] = usePerpsActiveAccountAtom();
@@ -521,6 +523,24 @@ function OrderConfirmContent({
       closeDialog();
       return;
     }
+    // Nor against the sizes of another market: another page can have moved
+    // the one the background holds, e.g. an extension tab. submitOrder
+    // refuses it too, without a toast of its own.
+    if (
+      !(await isPerpsOrderFormDataOfInstrument({
+        mode: activeInstrument.mode,
+        coin: activeInstrument.coin,
+        assetId: activeInstrument.assetId,
+      }))
+    ) {
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.target_market_data_changed__msg,
+        }),
+      });
+      closeDialog();
+      return;
+    }
     setIsOverrideSubmitting(true);
     try {
       await hyperliquidActions.current.submitOrder({
@@ -539,6 +559,7 @@ function OrderConfirmContent({
   }, [
     activeInstrument.assetId,
     activeInstrument.coin,
+    activeInstrument.mode,
     closeDialog,
     expectedCoin,
     formDataOverride,
@@ -1002,13 +1023,13 @@ function OrderConfirmContent({
 
         <TradingGuardWrapper
           bypassEnableTradingGuard={Boolean(enableTradingBeforeConfirm)}
-          buttonSize={PERP_DIALOG_BUTTON_SIZE}
+          buttonSize={dialogButtonSize}
           beforeDeposit={closeBeforeDeposit}
         >
           <Button
             testID="perp-btn"
             variant="primary"
-            size={PERP_DIALOG_BUTTON_SIZE}
+            size={dialogButtonSize}
             disabled={isConfirmLoading}
             loading={isConfirmLoading}
             onPress={handleConfirm}

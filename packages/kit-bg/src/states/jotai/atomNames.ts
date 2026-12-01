@@ -11,6 +11,7 @@ export enum EAtomNames {
   termsConsentPersistAtom = 'termsConsentPersistAtom',
   settingsAtom = 'settingsAtom',
   devSettingsPersistAtom = 'devSettingsPersistAtom',
+  walletLocalSecretEnvelopeStatusAtom = 'walletLocalSecretEnvelopeStatusAtom',
   currencyPersistAtom = 'currencyPersistAtom',
   settingsLastActivityAtom = 'settingsLastActivityAtom',
   cloudBackupPersistAtom = 'cloudBackupPersistAtom',
@@ -85,6 +86,7 @@ export enum EAtomNames {
   hardwareForceTransportAtom = 'hardwareForceTransportAtom',
   // perps
   webviewPerpTradeTargetAtom = 'webviewPerpTradeTargetAtom',
+  perpsRecallProgressAtom = 'perpsRecallProgressAtom',
   perpsActiveAccountAtom = 'perpsActiveAccountAtom',
   perpsActiveAccountRefreshHookAtom = 'perpsActiveAccountRefreshHookAtom',
   perpsActiveAccountSummaryAtom = 'perpsActiveAccountSummaryAtom',
