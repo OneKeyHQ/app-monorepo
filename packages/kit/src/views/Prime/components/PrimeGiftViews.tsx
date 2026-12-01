@@ -499,12 +499,14 @@ export function PrimeGiftClaimFooter({
   isProcessing,
   onSubmit,
   hint,
+  isPrimaryDisabled = false,
 }: {
   primaryLabel: string;
   isProcessing: boolean;
   onSubmit: () => void;
   // Gray prompt above the primary button, e.g. when an answer is required.
   hint?: string;
+  isPrimaryDisabled?: boolean;
 }) {
   const intl = useIntl();
   return (
@@ -516,7 +518,7 @@ export function PrimeGiftClaimFooter({
         onConfirmText={primaryLabel}
         confirmButtonProps={{
           loading: isProcessing,
-          disabled: isProcessing,
+          disabled: isProcessing || isPrimaryDisabled,
           testID: 'prime-gift-claim-primary',
         }}
       >
@@ -667,6 +669,7 @@ export function PrimeGiftClaimView({
   isProcessing,
   onSubmit,
   hint,
+  isPrimaryDisabled,
   ...contentProps
 }: ComponentProps<typeof PrimeGiftClaimContent> &
   ComponentProps<typeof PrimeGiftClaimFooter>) {
@@ -683,6 +686,7 @@ export function PrimeGiftClaimView({
         isProcessing={isProcessing}
         onSubmit={onSubmit}
         hint={hint}
+        isPrimaryDisabled={isPrimaryDisabled}
       />
     </YStack>
   );

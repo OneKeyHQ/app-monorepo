@@ -177,6 +177,7 @@ jest.mock('../../components/PrimeGiftViews', () => {
     PrimeGiftClaimView: ({
       error,
       hint,
+      isPrimaryDisabled,
       isAccountReady,
       isProcessing,
       onLogout,
@@ -186,6 +187,7 @@ jest.mock('../../components/PrimeGiftViews', () => {
     }: {
       error?: string;
       hint?: string;
+      isPrimaryDisabled?: boolean;
       isAccountReady?: boolean;
       isProcessing?: boolean;
       onLogout?: () => void;
@@ -196,7 +198,14 @@ jest.mock('../../components/PrimeGiftViews', () => {
       React.createElement(
         'div',
         null,
-        React.createElement('button', { onClick: onSubmit }, primaryLabel),
+        React.createElement(
+          'button',
+          {
+            disabled: isPrimaryDisabled,
+            onClick: isPrimaryDisabled ? undefined : onSubmit,
+          },
+          primaryLabel,
+        ),
         hint
           ? React.createElement(
               'span',
@@ -491,7 +500,7 @@ it('returns to sign in after logout and drops the previous account code', () => 
   expect(screen.queryByTestId('prime-gift-logout')).toBeNull();
 });
 
-it('blocks claiming until a source is chosen and attaches the answer to the claim', () => {
+it('disables claiming until a source is chosen and attaches the answer to the claim', () => {
   mockSource = 'deviceDetails';
   mockClaimOverride = {
     isLoggedIn: true,
@@ -511,12 +520,15 @@ it('blocks claiming until a source is chosen and attaches the answer to the clai
       <PrimeGiftPage />
     </IntlProvider>,
   );
-  expect(screen.queryByTestId('prime-gift-claim-hint')).toBeNull();
-  fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
-  expect(mockRedeem).not.toHaveBeenCalled();
   expect(screen.getByTestId('prime-gift-claim-hint').textContent).toBe(
     zhTranslations.prime_gift_claim_source_required__msg,
   );
+  const primaryButton = screen.getByText(
+    zhTranslations.prime_gift__title,
+  ) as HTMLButtonElement;
+  expect(primaryButton.disabled).toBe(true);
+  fireEvent.click(primaryButton);
+  expect(mockRedeem).not.toHaveBeenCalled();
 
   mockClaimSource = {
     isQuestionVisible: true,
@@ -531,5 +543,5 @@ it('blocks claiming until a source is chosen and attaches the answer to the clai
   expect(screen.queryByTestId('prime-gift-claim-hint')).toBeNull();
   fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
   expect(mockRedeem).toHaveBeenCalledWith({ discoveryChannel: 'friend' });
-  expect(mockClaimSourceSubmit).toHaveBeenCalledTimes(2);
+  expect(mockClaimSourceSubmit).toHaveBeenCalledTimes(1);
 });

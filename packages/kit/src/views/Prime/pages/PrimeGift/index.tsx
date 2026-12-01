@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -170,11 +170,6 @@ export default function PrimeGiftPage() {
     onekeyUserId: claim.isLoggedIn ? claim.onekeyUserId : undefined,
     isClaimable: Boolean(claim.deviceVerified && isEligible && claim.code),
   });
-  const [isSourceHintRequested, setIsSourceHintRequested] = useState(false);
-  const isSourceHintVisible =
-    isSourceHintRequested &&
-    claimSource.isQuestionVisible &&
-    !claimSource.isAnswered;
   const giftDuration = getPrimeGiftDurationText(claim.eligibility ?? {}, intl);
   const successFromOnboarding = params.source === 'onboarding';
   const successConfirmLabel = intl.formatMessage({
@@ -194,6 +189,10 @@ export default function PrimeGiftPage() {
     hasError: Boolean(claim.error),
     giftDuration,
   });
+  const isAnswerRequired =
+    primary.action === 'claim' &&
+    claimSource.isQuestionVisible &&
+    !claimSource.isAnswered;
   const primaryLabel = intl.formatMessage(
     { id: primary.labelId },
     primary.labelValues,
@@ -262,8 +261,10 @@ export default function PrimeGiftPage() {
               isQuestionVisible: claimSource.isQuestionVisible,
               onSelect: claimSource.select,
             }}
+            // Claim stays disabled until an answer is picked; the hint says why.
+            isPrimaryDisabled={isAnswerRequired}
             hint={
-              isSourceHintVisible
+              isAnswerRequired
                 ? intl.formatMessage({
                     id: ETranslations.prime_gift_claim_source_required__msg,
                   })
@@ -275,10 +276,7 @@ export default function PrimeGiftPage() {
               if (primary.action === 'login') void claim.login();
               else if (primary.action === 'claim') {
                 const answer = claimSource.submit();
-                if (!answer.ok) {
-                  setIsSourceHintRequested(true);
-                  return;
-                }
+                if (!answer.ok) return;
                 void claim.claim({
                   discoveryChannel: answer.discoveryChannel,
                 });
