@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -75,6 +75,7 @@ import { shouldHandleMarketPagerPageSelected } from './marketTabSelectionGuards'
 import {
   MARKET_MOBILE_CATEGORY_ROW_HEIGHT,
   MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT,
+  MARKET_MOBILE_SEARCH_HEADER_HEIGHT,
   getMarketMobileBannerHeaderHeight,
   getMarketMobileSecondaryHeaderHeight,
   resolveMarketBannerHeaderDecision,
@@ -109,6 +110,9 @@ interface IMobileLayoutProps {
   tabsRef?: RefObject<IAppPagerRef | null>;
   isFocused?: boolean;
   nestedPager?: boolean;
+  // Search row rendered at the top of the collapsible header, so it scrolls
+  // away with the banners. It must be MARKET_MOBILE_SEARCH_HEADER_HEIGHT tall.
+  searchHeader?: ReactNode;
 }
 
 interface ITabBarDynamicContext {
@@ -387,6 +391,7 @@ function MobileLayoutComponent({
   tabsRef,
   isFocused = true,
   nestedPager = false,
+  searchHeader,
 }: IMobileLayoutProps) {
   const intl = useIntl();
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
@@ -564,9 +569,11 @@ function MobileLayoutComponent({
   });
   const headerHeight = Math.max(
     1,
-    (bannerDecisionRef.current.hasBanners
-      ? bannerHeaderHeightRef.current.height
-      : 0) + (hasHighlightSlot ? MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT : 0),
+    (searchHeader ? MARKET_MOBILE_SEARCH_HEADER_HEIGHT : 0) +
+      (bannerDecisionRef.current.hasBanners
+        ? bannerHeaderHeightRef.current.height
+        : 0) +
+      (hasHighlightSlot ? MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT : 0),
   );
   const [measuredStickyHeaderHeight, setMeasuredStickyHeaderHeight] = useState(
     MARKET_TAB_BAR_HEIGHT + getMarketMobileSecondaryHeaderHeight(),
@@ -979,6 +986,7 @@ function MobileLayoutComponent({
           onPageScrollStateChanged={handlePagerScrollStateChanged}
           header={
             <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
+              {searchHeader}
               {hasHighlightSlot ? (
                 <MarketHighlightStrip
                   highlight={highlight}

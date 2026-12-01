@@ -1330,6 +1330,14 @@ class ServiceSend extends ServiceBase {
           reason: 'signOnly',
         });
       }
+      // A Binance deposit is signed as its check before signing read it, or
+      // not at all. Asked here, after the last step that may rewrite the
+      // transaction; any other transaction passes untouched.
+      await this.backgroundApi.serviceBinanceDeposit.assertSigningPayload({
+        networkId,
+        accountId,
+        unsignedTx,
+      });
       diagnosticStage = 'sign';
       logSolanaTxDiagnostic(activeDiagnostic, {
         stage: 'sign',

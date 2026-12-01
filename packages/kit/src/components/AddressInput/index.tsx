@@ -20,10 +20,6 @@ import {
 } from '@onekeyhq/components';
 import { useFormContext } from '@onekeyhq/components/src/hooks/useForm';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import type {
-  IAccountDeriveInfo,
-  IAccountDeriveTypes,
-} from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getCexDepositWarningFacts } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
@@ -31,9 +27,8 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
-  type EAddressInteractionStatus,
   EInputAddressChangeType,
-  type IAddressBadge,
+  type IAddressQueryResult,
   type IAddressValidateStatus,
   type ICexSupportedInfo,
   type IQueryCheckAddressArgs,
@@ -57,7 +52,10 @@ import {
 } from './utils';
 
 import type { IScanPluginProps } from './plugins/scan';
+import type { IAddressLookalikeCheck } from './types';
 import type { IAccountSelectorActiveAccountInfo } from '../../states/jotai/contexts/accountSelector';
+
+export type { IAddressQueryResult };
 
 type IResolvedAddressProps = {
   value: string;
@@ -177,35 +175,9 @@ type IAddressInputProps = Omit<
   onScanResult?: IScanPluginProps['onScanResult'];
   hasQuickSelectMatches?: boolean;
   tokenAddress?: string;
-};
-
-export type IAddressQueryResult = {
-  input?: string;
-  validStatus?: IAddressValidateStatus;
-  walletName?: string;
-  accountName?: string;
-  walletAccountName?: string;
-  walletAccountId?: string; // accountId or indexedAccountId
-  walletId?: string;
-  addressBookId?: string;
-  addressBookName?: string;
-  resolveAddress?: string;
-  validAddress?: string;
-  resolveOptions?: string[];
-  addressInteractionStatus?: EAddressInteractionStatus;
-  isContract?: boolean;
-  addressLabel?: string;
-  isAllowListed?: boolean;
-  isEnableTransferAllowList?: boolean;
-  isScam?: boolean;
-  isCex?: boolean;
-  addressBadges?: IAddressBadge[];
-  addressDeriveInfo?: IAccountDeriveInfo;
-  addressDeriveType?: IAccountDeriveTypes;
-  addressNote?: string;
-  addressMemo?: string;
-  similarAddress?: string;
-  cexSupportedInfo?: ICexSupportedInfo;
+  // Such an address is not offered for the address book, the same as one
+  // the query flags as similar.
+  isLookalikeAddress?: IAddressLookalikeCheck;
 };
 
 type IAddressInputBadgeGroupProps = {
@@ -351,6 +323,7 @@ export function AddressInput(props: IAddressInputProps) {
     enableCheckSimilarAddressInAddressBook,
     hasQuickSelectMatches: _hasQuickSelectMatches,
     tokenAddress,
+    isLookalikeAddress,
     ...rest
   } = props;
   const intl = useIntl();
@@ -786,7 +759,11 @@ export function AddressInput(props: IAddressInputProps) {
         numberOfLines={screenWidth <= 768 ? 3 : 2}
         {...(screenWidth <= 768 && { minHeight: 64 })}
       />
-      <AddressInputWarnings queryResult={queryResult} networkId={networkId} />
+      <AddressInputWarnings
+        queryResult={queryResult}
+        networkId={networkId}
+        isLookalikeAddress={isLookalikeAddress}
+      />
     </>
   );
 }
@@ -803,6 +780,7 @@ export function AddressInputField({
     name,
     hideNonBackedUpWallet,
     hasQuickSelectMatches,
+    isLookalikeAddress,
   } = props;
   const { trigger, watch } = useFormContext();
   const toValue = watch(name) as IAddressInputValue | undefined;
@@ -821,8 +799,9 @@ export function AddressInputField({
       networkId,
       accountId,
       hideNonBackedUpWallet,
+      isLookalikeAddress,
     }),
-    [accountId, hideNonBackedUpWallet, name, networkId],
+    [accountId, hideNonBackedUpWallet, isLookalikeAddress, name, networkId],
   );
 
   // Show hint when: has matches, has input, not resolved, not pending
