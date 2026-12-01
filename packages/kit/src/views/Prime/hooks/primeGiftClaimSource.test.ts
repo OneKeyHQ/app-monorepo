@@ -96,11 +96,4 @@ describe('getPrimeGiftDiscoveryOptions', () => {
     }
     expect(seen.size).toBeGreaterThan(1);
   });
-
-  it('is deterministic for a given random source', () => {
-    const random = () => 0;
-    expect(getPrimeGiftDiscoveryOptions('en', random)).toEqual(
-      getPrimeGiftDiscoveryOptions('en', random),
-    );
-  });
 });

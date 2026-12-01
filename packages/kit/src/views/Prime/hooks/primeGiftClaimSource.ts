@@ -1,4 +1,6 @@
 /* cspell:ignore dcard kakao lihkg wechat zalo xiaohongshu naver */
+import { shuffle } from 'lodash';
+
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IPrimeGiftDiscoveryChannel,
@@ -315,18 +317,9 @@ export function resolvePrimeGiftDiscoveryOptionSet(
   );
 }
 
-/** Fisher-Yates shuffle of the set, with `other` pinned last. */
+/** Shuffles the set, with `other` pinned last. */
 export function getPrimeGiftDiscoveryOptions(
   optionSet: IPrimeGiftDiscoveryOptionSet,
-  random: () => number = Math.random,
 ): IPrimeGiftDiscoveryChannel[] {
-  const options: IPrimeGiftDiscoveryChannel[] = [
-    ...PRIME_GIFT_DISCOVERY_OPTION_SETS[optionSet],
-  ];
-  for (let i = options.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
-    [options[i], options[j]] = [options[j], options[i]];
-  }
-  options.push('other');
-  return options;
+  return [...shuffle(PRIME_GIFT_DISCOVERY_OPTION_SETS[optionSet]), 'other'];
 }
