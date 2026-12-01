@@ -412,6 +412,10 @@ function SignatureConfirmPageBody(props: IProps) {
     isRevealPendingRef.current = false;
     reveal(moreRef.current as unknown as HostInstance | null);
   }, [reveal]);
+  // The transition tells it has ended before its last frame is laid out.
+  const revealMoreOnceLaidOut = useCallback(() => {
+    requestAnimationFrame(revealMore);
+  }, [revealMore]);
   const toggleMore = useCallback(() => {
     if (isMoreOpen) {
       setIsMoreOpen(false);
@@ -978,7 +982,7 @@ function SignatureConfirmPageBody(props: IProps) {
           <YStack mx="$-2">
             <HeightTransition
               hide={!isMoreShown}
-              onHeightDidAnimate={revealMore}
+              onHeightDidAnimate={revealMoreOnceLaidOut}
             >
               <YStack ref={moreRowsRef} pt="$1" px="$2">
                 {moreRows}
