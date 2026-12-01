@@ -30,7 +30,6 @@ import {
   LEVERAGE_WRITE_TTL_MS,
   getLiveOrderAssetData,
   getSimpleLeverageRequests,
-  reconcileSimpleLeverage,
   replaceSimplePendingLeverage,
   sameLeverage,
 } from '../../hooks/useLiquidationPrice';
@@ -100,7 +99,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         request,
         previous,
       );
-    const waitForTargetFrame = () => {
+    const waitForTargetFrame = (unsettled?: true) => {
       const frameAtAck = getLiveOrderAssetData(
         settings.coin,
         settings.accountAddress,
@@ -113,6 +112,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
           target,
           writing: false,
           frameAtAck,
+          unsettled,
         },
       );
     };
@@ -141,13 +141,9 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         restorePrevious();
         return;
       }
-      // The exchange can still apply the signed write until its deadline.
+      // Allow a retry after the deadline, but keep orders blocked until a target frame.
       await deadline;
-      if (
-        !(await reconcileSimpleLeverage(settings, request, setPendingLeverage))
-      ) {
-        waitForTargetFrame();
-      }
+      waitForTargetFrame(true);
       return;
     }
     waitForTargetFrame();

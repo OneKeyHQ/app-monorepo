@@ -1066,6 +1066,8 @@ export type IPerpsSimplePendingLeverage = {
   target: Pick<HL.IActiveAssetData['leverage'], 'type' | 'value'>;
   writing: boolean;
   frameAtAck?: HL.IPerpsActiveAssetData;
+  // An unknown write outcome can only be cleared by a target frame or a new write.
+  unsettled?: true;
 };
 export const {
   atom: perpsSimplePendingLeverageAtom,

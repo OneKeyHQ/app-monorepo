@@ -1222,13 +1222,9 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it.each([
-    [5, 5],
-    [5, 10],
-    [2, 2],
-  ])(
-    'reconciles an interrupted leverage write with REST at %i× and WS at %i×',
-    async (restLeverage, wsLeverage) => {
+  it.each(['a target frame', 'a retry followed by a target frame'])(
+    'keeps an interrupted leverage write pending until %s',
+    async (recovery) => {
       jest.useFakeTimers();
       try {
         const bookTime = Date.now() - 3000;
@@ -1247,10 +1243,9 @@ describe('Easy orders at the exchange SDK', () => {
             }),
           );
         });
-        exchangeLeverage = restLeverage;
-        getActiveAssetDataByCoin.mockResolvedValueOnce(buildAssetData());
-        exchangeLeverage = wsLeverage;
-        await publishAssetFrame();
+        getActiveAssetDataByCoin.mockImplementation(async () =>
+          buildAssetData(),
+        );
         await act(async () => jest.advanceTimersByTimeAsync(11_799));
         expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
         expect(
@@ -1262,28 +1257,27 @@ describe('Easy orders at the exchange SDK', () => {
         fireEvent.click(dialog.getByText('Dismiss dialog'));
         await expectWaiting(page);
         await act(async () => jest.advanceTimersByTimeAsync(1));
-        if (wsLeverage !== restLeverage) {
-          expect(
-            page.getByTestId('perps-simple-submit').hasAttribute('disabled'),
-          ).toBe(true);
-          exchangeLeverage = restLeverage;
-          await publishAssetFrame();
-        }
-        await submit(page);
-        expect(sdkOrder).toHaveBeenCalledWith(
-          expect.objectContaining({
-            orders: [expect.objectContaining({ s: String(restLeverage) })],
-          }),
-        );
-        expect(getActiveAssetDataByCoin.mock.calls).toEqual([
-          [{ coin: 'BTC', user: accountA }],
-        ]);
         expect(sdkUpdateLeverage.mock.calls).toEqual([
           [
             { asset: 0, leverage: 2, isCross: true },
             { expiresAfter: bookTime + 10_000 },
           ],
         ]);
+        if (recovery === 'a retry followed by a target frame') {
+          await act(async () => jest.advanceTimersByTimeAsync(12_000));
+          await expectWaiting(page);
+          exchangeLeverage = 5;
+          await publishAssetFrame();
+          await act(async () => jest.advanceTimersByTimeAsync(24_000));
+          await expectWaiting(page);
+          await applySelectedLeverage(openLeverageDialog(page));
+          expect(sdkUpdateLeverage).toHaveBeenCalledTimes(2);
+          await expectWaiting(page);
+        }
+        exchangeLeverage = 2;
+        await publishAssetFrame();
+        await expectOrderSize(page, '2');
+        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
       } finally {
         jest.useRealTimers();
       }
