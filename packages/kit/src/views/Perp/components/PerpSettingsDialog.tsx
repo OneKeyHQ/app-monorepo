@@ -352,7 +352,7 @@ function PerpSettingsMainContent({
   const intl = useIntl();
   const { gtMd } = useMedia();
   // The resizable split layout is used by every non-native large-screen target.
-  const showResetLayoutEntry = gtMd && !platformEnv.isNative;
+  const isDesktopLayout = gtMd && !platformEnv.isNative;
 
   const handleResetLayout = useCallback(() => {
     setPerpsLayoutState(resetPerpDesktopLeftSplit);
@@ -439,6 +439,30 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
+      {isDesktopLayout ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          titleProps={{ size: '$bodyMdMedium' }}
+          title={intl.formatMessage({
+            id: ETranslations.perp_animate_new_order_book_levels__title,
+          })}
+          cursor="default"
+        >
+          <Switch
+            testID="perp-order-book-flash-switch"
+            size={ESwitchSize.small}
+            value={perpsCustomSettings.animateNewOrderBookLevels ?? true}
+            onChange={(value) => {
+              setPerpsCustomSettings((prev) => ({
+                ...prev,
+                animateNewOrderBookLevels: value,
+              }));
+            }}
+          />
+        </ListItem>
+      ) : null}
+
       {showChartPositionSetting && onOpenLayoutSettings ? (
         <PerpLayoutSettingsEntry
           onPress={onOpenLayoutSettings}
@@ -480,7 +504,7 @@ function PerpSettingsMainContent({
         </ListItem>
       ) : null}
 
-      {showResetLayoutEntry ? (
+      {isDesktopLayout ? (
         <ListItem
           testID={PerpTestIDs.ResetLayoutButton}
           mx="$0"

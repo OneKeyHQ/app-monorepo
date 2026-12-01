@@ -49,6 +49,7 @@ interface IAppendSubIndicatorCommandsOptions {
   chartWidth: number;
   commands: ITradingViewNativeChartSceneCommand[];
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
+  dividerRightEdgeX?: number;
   endIndex: number;
   getPointX: (index: number) => number;
   layouts: readonly ITradingViewNativeSubIndicatorPaneLayout[];
@@ -802,6 +803,7 @@ export function appendTradingViewNativeSubIndicatorCommands({
   chartWidth,
   commands,
   customPaintStyles,
+  dividerRightEdgeX,
   endIndex,
   getPointX,
   layouts,
@@ -815,7 +817,7 @@ export function appendTradingViewNativeSubIndicatorCommands({
       kind: 'line',
       paint: 'gridSolidLine',
       x1: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-      x2: priceAxisX,
+      x2: dividerRightEdgeX ?? priceAxisX,
       y1: layout.top,
       y2: layout.top,
     });
