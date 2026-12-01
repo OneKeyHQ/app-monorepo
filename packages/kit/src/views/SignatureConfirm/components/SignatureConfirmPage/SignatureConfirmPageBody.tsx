@@ -973,11 +973,18 @@ function SignatureConfirmPageBody(props: IProps) {
             {moreRows}
           </YStack>
         ) : (
-          <HeightTransition hide={!isMoreShown} onHeightDidAnimate={revealMore}>
-            <YStack ref={moreRowsRef} pt="$1">
-              {moreRows}
-            </YStack>
-          </HeightTransition>
+          // The transition clips what it opens, and a row's hover reaches a little past its words: the clip reaches as
+          // far, the rows keeping their place.
+          <YStack mx="$-2">
+            <HeightTransition
+              hide={!isMoreShown}
+              onHeightDidAnimate={revealMore}
+            >
+              <YStack ref={moreRowsRef} pt="$1" px="$2">
+                {moreRows}
+              </YStack>
+            </HeightTransition>
+          </YStack>
         )}
       </YStack>
     );
