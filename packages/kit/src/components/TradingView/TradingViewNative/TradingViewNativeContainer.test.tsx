@@ -2503,27 +2503,50 @@ describe('TradingViewNativeContainer', () => {
     expect(getRuntimeRef()).not.toBe(inlineRuntimeRef);
   });
 
-  it.each([true, false])(
-    'preserves the perps canvas on interval changes only for native=%s',
-    (isNative) => {
+  it.each([
+    { isNative: true, storageNamespace: 'perps' as const },
+    { isNative: true, storageNamespace: 'swap' as const },
+    { isNative: true, storageNamespace: undefined },
+    { isNative: false, storageNamespace: 'perps' as const },
+    { isNative: false, storageNamespace: 'swap' as const },
+    { isNative: false, storageNamespace: undefined },
+  ])(
+    'preserves the canvas on interval changes only on native (native=$isNative, namespace=$storageNamespace)',
+    ({ isNative, storageNamespace }) => {
       const platform = jest.replaceProperty(platformEnv, 'isNative', isNative);
       const mounted = jest.fn(() => null);
       mockTradingViewNativeChart.mockImplementation(function Chart() {
         useState(mounted);
         return null;
       });
+      const getRuntimeRef = () =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).runtimeRef;
       const chart = () => (
         <TradingViewNativeContainer
           source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
-          storageNamespace="perps"
+          storageNamespace={storageNamespace}
         />
       );
       try {
         const { rerender } = render(chart());
         expect(mounted).toHaveBeenCalledTimes(1);
+        const runtimeRef = getRuntimeRef();
         mockCandleIntervalSeconds = 60;
         rerender(chart());
         expect(mounted).toHaveBeenCalledTimes(isNative ? 1 : 2);
+        expect(getRuntimeRef() === runtimeRef).toBe(isNative);
+
+        // Another symbol always owns a fresh canvas and viewport.
+        const mountCount = mounted.mock.calls.length;
+        const intervalRuntimeRef = getRuntimeRef();
+        mockDataProviderKey = 'hyperliquid:ETH:mainnet';
+        rerender(chart());
+        expect(mounted).toHaveBeenCalledTimes(mountCount + 1);
+        expect(getRuntimeRef()).not.toBe(intervalRuntimeRef);
       } finally {
         platform.restore();
         mockTradingViewNativeChart.mockImplementation(() => null);
