@@ -3,7 +3,6 @@ name: 05-security-checks
 on:
   pull_request:
     branches:
-      - onekey
       - x
       - hotfix/*
       - release/*

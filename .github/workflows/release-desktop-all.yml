@@ -71,29 +71,7 @@ env:
   SOURCE_REF_NAME: ${{ github.event.inputs.source_ref_name || github.ref_name }}
 
 jobs:
-  # The verified nightly dispatch gives all checks and packaging the same github.sha.
-  nightly-lint:
-    needs: windows-signing-source
-    if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'
-    uses: ./.github/workflows/lint.yml
-    with:
-      nightly: true
-    permissions:
-      contents: read
-      issues: write
-      packages: read
-
-  nightly-unittest:
-    needs: windows-signing-source
-    if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'
-    uses: ./.github/workflows/unittest.yml
-    with:
-      nightly: true
-    permissions:
-      contents: read
-      issues: write
-      packages: read
-
+  # Scan the same github.sha used by the verified nightly desktop release.
   nightly-trivy:
     needs: windows-signing-source
     if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'

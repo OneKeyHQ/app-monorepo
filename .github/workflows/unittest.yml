@@ -17,29 +17,22 @@ on:
           - '100%'
   pull_request:
     branches:
-      - onekey
       - x
       - hotfix/*
       - release/*
-  push:
-    branches:
-      - onekey
-  workflow_call:
-    inputs:
-      nightly:
-        type: boolean
-        default: false
+  schedule:
+    - cron: '47 17 * * *'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: 02-unittest-${{ inputs.nightly && github.run_id || github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
   cancel-in-progress: true
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
   JEST_SHARD_TOTAL: 3
-  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'push' || inputs.nightly }}
+  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -239,7 +232,7 @@ jobs:
 
   notify-failure:
     needs: coverage
-    if: failure() && inputs.nightly
+    if: failure() && github.event_name == 'schedule'
     permissions:
       contents: read
       issues: write
