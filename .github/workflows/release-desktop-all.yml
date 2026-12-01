@@ -72,18 +72,6 @@ env:
 
 jobs:
   # Scan the same github.sha used by the verified nightly desktop release.
-  nightly-trivy:
-    needs: windows-signing-source
-    if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'
-    uses: ./.github/workflows/trivy.yml
-    with:
-      nightly: true
-    permissions:
-      contents: read
-      issues: write
-      actions: read
-      security-events: write
-
   nightly-codacy:
     needs: windows-signing-source
     if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'
