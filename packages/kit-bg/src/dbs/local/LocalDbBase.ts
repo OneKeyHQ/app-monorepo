@@ -10329,7 +10329,19 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               cloudSyncItemBuilder.getPwdHash(mutationCred) ||
               oneKeyIdPwdHash ||
               '';
-            const { syncItems } = await this.getAllSyncItems();
+            const { records: rawSyncItems } = await this.withTransaction(
+              EIndexedDBBucketNames.account,
+              async (tx) =>
+                this.txGetAllRecords({
+                  tx,
+                  name: ELocalDBStoreNames.CloudSyncItem,
+                }),
+              { readOnly: true },
+            );
+            const syncItems = rawSyncItems.filter(
+              (item): item is IDBCloudSyncItem =>
+                Boolean(item) && item.dataType !== EPrimeCloudSyncDataType.Lock,
+            );
             for (const row of syncItems) {
               if (
                 !row ||
