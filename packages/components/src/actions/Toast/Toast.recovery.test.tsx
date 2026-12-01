@@ -6,7 +6,6 @@ import { Toast, ToastContent, setToastsSuppressed } from '.';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -404,29 +403,6 @@ it.each([true, false])(
   },
 );
 
-it('settles Toast.promise in place and preserves custom web position', async () => {
-  jest.replaceProperty(platformEnv, 'isNative', false);
-  const value = await Toast.promise(
-    Promise.resolve('0xabc'),
-    {
-      loading: { title: 'Broadcasting transaction', position: 'top-center' },
-      success: (hash) => ({ title: 'Confirmed', message: hash }),
-      error: 'Broadcast failed',
-    },
-    { position: 'bottom-right', duration: 3200 },
-  );
-  expect(value).toBe('0xabc');
-  const items = realToastStore.getSnapshot().items;
-  expect(items).toHaveLength(1);
-  expect(items[0]?.spec).toMatchObject({
-    position: 'top-center',
-    duration: 3200,
-    icon: { name: STATUS_ICON_NAMES.success },
-  });
-  expect(textOf(items[0]?.spec.title)).toBe('Confirmed');
-  expect(textOf(items[0]?.spec.message)).toBe('0xabc');
-});
-
 it.each([true, false])(
   'puts the web result at the front of its group (covered=%s)',
   (covered) => {
@@ -448,73 +424,6 @@ it.each([true, false])(
     expect(result?.spec.id === loadingId).toBe(!covered);
   },
 );
-
-it('gives a concurrent task with the same toast ID no feedback of its own', async () => {
-  const messages = { loading: 'Submitting', success: 'Done', error: 'Failed' };
-  const options = { toastId: 'submission' };
-  const { promise, resolve } = Promise.withResolvers<number>();
-  const original = Toast.promise(promise, messages, options);
-  await expect(Toast.promise(async () => 1, messages, options)).resolves.toBe(
-    1,
-  );
-  const error = new Error('Duplicate task failed');
-  await expect(
-    Toast.promise(Promise.reject(error), messages, options),
-  ).rejects.toBe(error);
-  expect(mockShow).toHaveBeenCalledTimes(1);
-
-  resolve(2);
-  await expect(original).resolves.toBe(2);
-  expect(mockShow).toHaveBeenCalledTimes(2);
-  expect(latest().spec).toMatchObject({
-    icon: { name: STATUS_ICON_NAMES.success },
-  });
-  // The result settles on the loading card.
-  expect(latest().spec.id).toBe(options.toastId);
-  expect(realToastStore.getSnapshot().items).toHaveLength(1);
-  expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
-});
-
-it('settles a synchronous task failure at the loading position', async () => {
-  jest.replaceProperty(platformEnv, 'isNative', false);
-  const error = new Error('Task validation failed');
-  await expect(
-    Toast.promise(
-      () => {
-        throw error;
-      },
-      {
-        loading: { title: 'Submitting', position: 'top-center' },
-        success: 'Submitted',
-        error: 'Submission failed',
-      },
-    ),
-  ).rejects.toBe(error);
-  expect(latest().spec).toMatchObject({
-    position: 'top-center',
-    icon: { name: STATUS_ICON_NAMES.error },
-  });
-});
-
-it('preserves resolved and rejected task outcomes if a toast formatter throws', async () => {
-  const error = new Error('Task failed');
-  const formatter = () => {
-    throw new OneKeyLocalError('Message formatting failed');
-  };
-  const messages = {
-    loading: 'Submitting',
-    success: formatter,
-    error: formatter,
-  };
-
-  await expect(Toast.promise(Promise.resolve(42), messages)).resolves.toBe(42);
-  expect(realToastStore.getSnapshot().items).toHaveLength(0);
-
-  await expect(Toast.promise(Promise.reject(error), messages)).rejects.toBe(
-    error,
-  );
-  expect(realToastStore.getSnapshot().items).toHaveLength(0);
-});
 
 it('ignores a result while the loading toast is leaving', () => {
   const detach = realToastStore.attachRenderer();

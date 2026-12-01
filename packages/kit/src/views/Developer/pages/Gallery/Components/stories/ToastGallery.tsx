@@ -442,16 +442,6 @@ function ToastScenes() {
               });
             }}
           />
-          <Trigger
-            label="Toast.promise"
-            onPress={() => {
-              void Toast.promise(timerUtils.wait(1500), {
-                loading: t('正在检查更新…', 'Checking for updates…'),
-                success: t('已是最新版本', 'You’re up to date'),
-                error: t('检查失败', 'Couldn’t check'),
-              });
-            }}
-          />
         </Row>
       ),
     },

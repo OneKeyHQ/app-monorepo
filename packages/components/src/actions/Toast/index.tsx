@@ -558,32 +558,6 @@ export interface IToastLoadingResult {
   ) => boolean;
 }
 
-export interface IToastPromiseMessages<T> {
-  loading: string | Omit<IToastBaseProps, 'haptic' | 'preset'>;
-  success:
-    | string
-    | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>
-    | ((
-        data: T,
-      ) =>
-        | string
-        | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>);
-  error:
-    | string
-    | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>
-    | ((
-        error: unknown,
-      ) =>
-        | string
-        | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>);
-}
-
-function normalizeToastProps<T extends { title: string }>(
-  value: string | T,
-): T {
-  return typeof value === 'string' ? ({ title: value } as T) : value;
-}
-
 function isCovered(id: string, position: IOverlayToastPosition | undefined) {
   const snapshot = overlayToastStore.getSnapshot();
   const defaultPosition = snapshot.config.position ?? 'bottom-right';
@@ -659,68 +633,6 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
       return true;
     },
   };
-}
-
-/** An active toast ID owns the feedback for one task. Other tasks still run. */
-function toastPromise<T>(
-  task: Promise<T> | (() => Promise<T>),
-  messages: IToastPromiseMessages<T>,
-  options: Pick<
-    IToastBaseProps,
-    'toastId' | 'duration' | 'position' | 'onClose'
-  > = {},
-): Promise<T> {
-  const loadingProps = normalizeToastProps(messages.loading);
-  const loadingPosition = loadingProps.position ?? options.position;
-  const loading = toastLoading({
-    ...options,
-    ...loadingProps,
-    position: loadingPosition,
-    duration: Infinity,
-  });
-  const showResult = (
-    status: 'success' | 'error',
-    resolveProps: () => string | IToastBaseProps,
-  ) => {
-    if (!loading) return;
-    try {
-      const props = normalizeToastProps(resolveProps());
-      const resultProps = {
-        duration: options.duration,
-        ...props,
-        position: props.position ?? loadingPosition,
-      };
-      if (!loading.settle(status, resultProps)) {
-        toastMessage({ haptic: status, ...resultProps });
-      }
-    } catch {
-      try {
-        loading.close();
-      } catch {
-        // Toast presentation and cleanup must preserve the task outcome.
-      }
-    }
-  };
-  const pending =
-    typeof task === 'function' ? Promise.resolve().then(task) : task;
-  return pending.then(
-    (data) => {
-      showResult('success', () =>
-        typeof messages.success === 'function'
-          ? messages.success(data)
-          : messages.success,
-      );
-      return data;
-    },
-    (error) => {
-      showResult('error', () =>
-        typeof messages.error === 'function'
-          ? messages.error(error)
-          : messages.error,
-      );
-      throw error;
-    },
-  );
 }
 
 function toastNotification({
@@ -813,7 +725,6 @@ export const Toast = {
     return toastMessage({ haptic: 'info', preset: 'none', ...props });
   },
   loading: toastLoading,
-  promise: toastPromise,
   notification: (props: IToastNotificationProps) => {
     return toastNotification({ haptic: 'info', preset: 'none', ...props });
   },
