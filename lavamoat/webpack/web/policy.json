@@ -3924,33 +3924,18 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true,
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": true,
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv-formats": true,
         "@onekeyhq/core>near-api-js>@near-js/crypto": true,
         "@onekeyhq/core>near-api-js>@near-js/providers": true,
         "@onekeyhq/core>near-api-js>@near-js/signers": true,
         "@onekeyhq/core>near-api-js>@near-js/transactions": true,
         "@onekeyhq/core>near-api-js>@near-js/types": true,
         "@onekeyhq/core>near-api-js>@near-js/utils": true,
+        "@onekeyhq/core>near-api-js>ajv": true,
+        "@onekeyhq/core>near-api-js>ajv-formats": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>near-api-js>borsh": true,
         "@onekeyhq/core>near-api-js>depd": true,
         "@onekeyhq/core>near-api-js>near-abi": true
-      }
-    },
-    "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": {
-      "globals": {
-        "console": true
-      },
-      "packages": {
-        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
-        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
-        "@onekeyhq/core>near-api-js>ajv>uri-js": true
-      }
-    },
-    "@onekeyhq/core>near-api-js>@near-js/accounts>ajv-formats": {
-      "packages": {
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": true
       }
     },
     "@onekeyhq/core>near-api-js>@near-js/crypto": {
@@ -4061,6 +4046,21 @@
         "@onekeyhq/core>near-api-js>@near-js/transactions": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>near-api-js>borsh": true
+      }
+    },
+    "@onekeyhq/core>near-api-js>ajv": {
+      "globals": {
+        "console": true
+      },
+      "packages": {
+        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
+        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
+        "@onekeyhq/core>near-api-js>ajv>uri-js": true
+      }
+    },
+    "@onekeyhq/core>near-api-js>ajv-formats": {
+      "packages": {
+        "@onekeyhq/core>near-api-js>ajv": true
       }
     },
     "@onekeyhq/core>near-api-js>ajv>uri-js": {
@@ -4463,12 +4463,16 @@
       "globals": {
         "__BUNDLE_START_TIME__": true,
         "__CURRENT_FILE_PATH__": true,
+        "__ONEKEY_BOOTSTRAP_DATA__": true,
         "__ONEKEY_COLD_START_GATE_TIMEOUT__": "write",
         "__ONEKEY_CTX_ATOM_SNAPSHOT__": true,
         "__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT": true,
         "__ONEKEY_MAIN_ENTRY_START__": true,
         "__ONEKEY_PERPS_L2_BOOK_COLD_CACHE__": true,
         "__onekeyBalanceDisplayed": "write",
+        "__onekeyMarketListReadyAt": "write",
+        "__onekeyMarketListReadyCount": "write",
+        "__onekeyMarketPerf": "write",
         "__onekeyWebUnmatchedPath": true,
         "__webpack_public_path__": true,
         "_frameTimestamp": "write",

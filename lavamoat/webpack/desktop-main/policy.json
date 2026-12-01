@@ -107,6 +107,21 @@
         "WebKitMutationObserver": true
       }
     },
+    "@onekeyhq/core>near-api-js>ajv": {
+      "globals": {
+        "console": true
+      },
+      "packages": {
+        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
+        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
+        "@onekeyhq/core>near-api-js>ajv>uri-js": true
+      }
+    },
+    "@onekeyhq/core>near-api-js>ajv-formats": {
+      "packages": {
+        "@onekeyhq/core>near-api-js>ajv": true
+      }
+    },
     "@onekeyhq/core>near-api-js>ajv>uri-js": {
       "globals": {
         "define": true
@@ -442,7 +457,7 @@
         "@onekeyhq/shared>react-native-url-polyfill>whatwg-url-without-unicode>punycode": true,
         "@onekeyhq/shared>react-native-uuid": true,
         "$root$": true,
-        "electron-builder>dmg-builder>dmg-license>ajv>fast-json-stable-stringify": true,
+        "electron-builder>app-builder-lib>@develar/schema-utils>ajv>fast-json-stable-stringify": true,
         "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/index.js": true,
         "external:../../node_modules/@onekeyfe/cross-inpage-provider-errors/dist/index.js": true,
         "external:../../node_modules/@onekeyfe/hd-core/package.json": true,
@@ -1581,8 +1596,8 @@
         "process.platform": true
       },
       "packages": {
-        "electron-store>conf>ajv": true,
-        "electron-store>conf>ajv-formats": true,
+        "@onekeyhq/core>near-api-js>ajv": true,
+        "@onekeyhq/core>near-api-js>ajv-formats": true,
         "electron-store>conf>atomically": true,
         "electron-store>conf>debounce-fn": true,
         "electron-store>conf>dot-prop": true,
@@ -1590,21 +1605,6 @@
         "electron-store>conf>onetime": true,
         "electron-store>conf>pkg-up": true,
         "semver": true
-      }
-    },
-    "electron-store>conf>ajv": {
-      "globals": {
-        "console": true
-      },
-      "packages": {
-        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
-        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
-        "@onekeyhq/core>near-api-js>ajv>uri-js": true
-      }
-    },
-    "electron-store>conf>ajv-formats": {
-      "packages": {
-        "electron-store>conf>ajv": true
       }
     },
     "electron-store>conf>atomically": {

@@ -538,7 +538,19 @@ module.exports = ({
                 /[\\/]packages[\\/]components[\\/]src[\\/]primitives[\\/]Icon[\\/]react[\\/]/;
               return module.resource && iconTestRegex.test(module.resource);
             },
-            name: 'icons',
+            name: (module) => {
+              const resource = (module.resource || '').replaceAll(
+                path.sep,
+                '/',
+              );
+              const match = resource.match(
+                /\/Icon\/react\/([^/]+)\/([^/.]+)\.[jt]sx?$/,
+              );
+              const category = match?.[1] || 'misc';
+              const fileName = match?.[2] || 'misc';
+              const prefix = fileName.slice(0, 1).toLowerCase() || 'misc';
+              return `icons-${category}-${prefix}`;
+            },
             chunks: 'async',
             enforce: true,
             priority: 30,

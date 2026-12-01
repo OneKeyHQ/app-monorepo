@@ -904,7 +904,7 @@
         "@onekeyhq/shared": true,
         "@onekeyhq/shared>axios": true,
         "@onekeyhq/shared>react-native-url-polyfill>whatwg-url-without-unicode>punycode": true,
-        "electron-builder>dmg-builder>dmg-license>ajv>fast-json-stable-stringify": true,
+        "electron-builder>app-builder-lib>@develar/schema-utils>ajv>fast-json-stable-stringify": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/bcs/src/b64.js": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/cryptography/index.js": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/cryptography/intent.js": true,
@@ -3730,33 +3730,18 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true,
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": true,
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv-formats": true,
         "@onekeyhq/core>near-api-js>@near-js/crypto": true,
         "@onekeyhq/core>near-api-js>@near-js/providers": true,
         "@onekeyhq/core>near-api-js>@near-js/signers": true,
         "@onekeyhq/core>near-api-js>@near-js/transactions": true,
         "@onekeyhq/core>near-api-js>@near-js/types": true,
         "@onekeyhq/core>near-api-js>@near-js/utils": true,
+        "@onekeyhq/core>near-api-js>ajv": true,
+        "@onekeyhq/core>near-api-js>ajv-formats": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>near-api-js>borsh": true,
         "@onekeyhq/core>near-api-js>depd": true,
         "@onekeyhq/core>near-api-js>near-abi": true
-      }
-    },
-    "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": {
-      "globals": {
-        "console": true
-      },
-      "packages": {
-        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
-        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
-        "@onekeyhq/core>near-api-js>ajv>uri-js": true
-      }
-    },
-    "@onekeyhq/core>near-api-js>@near-js/accounts>ajv-formats": {
-      "packages": {
-        "@onekeyhq/core>near-api-js>@near-js/accounts>ajv": true
       }
     },
     "@onekeyhq/core>near-api-js>@near-js/crypto": {
@@ -3867,6 +3852,21 @@
         "@onekeyhq/core>near-api-js>@near-js/transactions": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>near-api-js>borsh": true
+      }
+    },
+    "@onekeyhq/core>near-api-js>ajv": {
+      "globals": {
+        "console": true
+      },
+      "packages": {
+        "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
+        "@onekeyhq/core>near-api-js>ajv>json-schema-traverse": true,
+        "@onekeyhq/core>near-api-js>ajv>uri-js": true
+      }
+    },
+    "@onekeyhq/core>near-api-js>ajv-formats": {
+      "packages": {
+        "@onekeyhq/core>near-api-js>ajv": true
       }
     },
     "@onekeyhq/core>near-api-js>ajv>uri-js": {
@@ -4269,12 +4269,16 @@
       "globals": {
         "__BUNDLE_START_TIME__": true,
         "__CURRENT_FILE_PATH__": true,
+        "__ONEKEY_BOOTSTRAP_DATA__": true,
         "__ONEKEY_COLD_START_GATE_TIMEOUT__": "write",
         "__ONEKEY_CTX_ATOM_SNAPSHOT__": true,
         "__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT": true,
         "__ONEKEY_MAIN_ENTRY_START__": true,
         "__ONEKEY_PERPS_L2_BOOK_COLD_CACHE__": true,
         "__onekeyBalanceDisplayed": "write",
+        "__onekeyMarketListReadyAt": "write",
+        "__onekeyMarketListReadyCount": "write",
+        "__onekeyMarketPerf": "write",
         "__onekeyWebUnmatchedPath": true,
         "__webpack_public_path__": true,
         "_frameTimestamp": "write",
@@ -4498,7 +4502,7 @@
         "@onekeyhq/shared>async-mutex": true,
         "@onekeyhq/shared>axios": true,
         "$root$": true,
-        "electron-builder>dmg-builder>dmg-license>ajv>fast-json-stable-stringify": true,
+        "electron-builder>app-builder-lib>@develar/schema-utils>ajv>fast-json-stable-stringify": true,
         "external:../../node_modules/@cowprotocol/contracts/lib/esm/index.js": true,
         "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/index.mjs": true,
@@ -4758,7 +4762,7 @@
         "@onekeyhq/shared": true,
         "@onekeyhq/shared>async-mutex": true,
         "@onekeyhq/shared>axios": true,
-        "electron-builder>dmg-builder>dmg-license>ajv>fast-json-stable-stringify": true,
+        "electron-builder>app-builder-lib>@develar/schema-utils>ajv>fast-json-stable-stringify": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/bcs/src/b64.js": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/client/client.js": true,
         "external:../../node_modules/@benfen/bfc.js/dist/esm/client/index.js": true,
@@ -5872,7 +5876,7 @@
         "@onekeyhq/shared>stackblur-canvas": true,
         "@sentry/electron": true,
         "$root$": true,
-        "electron-builder>dmg-builder>dmg-license>ajv>fast-json-stable-stringify": true,
+        "electron-builder>app-builder-lib>@develar/schema-utils>ajv>fast-json-stable-stringify": true,
         "electron-log": true,
         "external:../../node_modules/@ethereumjs/util/dist/index.js": true,
         "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,

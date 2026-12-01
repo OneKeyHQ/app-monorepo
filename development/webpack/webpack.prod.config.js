@@ -17,6 +17,7 @@ const FILES_TO_DELETE_AFTER_UPLOAD = [
 
 module.exports = ({ platform, basePath }) => {
   const isExt = platform === babelTools.developmentConsts.platforms.ext;
+  const isWeb = platform === babelTools.developmentConsts.platforms.web;
   const isPolicyGeneration = isLavaMoatPolicyGeneration();
   const shouldUploadSourcemapsByCli =
     process.env.SENTRY_UPLOAD_BY_CLI === 'true';
@@ -72,8 +73,10 @@ module.exports = ({ platform, basePath }) => {
       ],
       splitChunks: {
         chunks: 'all',
-        minSize: 102_400,
-        maxSize: 4_194_304,
+        minSize: isWeb ? 153_600 : 102_400,
+        maxSize: isWeb ? 614_400 : 4_194_304,
+        // Keep initial requests coarser while retaining smaller async route chunks.
+        ...(isWeb ? { maxInitialSize: 768_000 } : {}),
         hidePathInfo: true,
         automaticNameDelimiter: '.',
         name: false,
@@ -104,13 +107,41 @@ module.exports = ({ platform, basePath }) => {
                 priority: 30,
                 reuseExistingChunk: true,
               },
+              supabaseVendor: {
+                test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+                name: 'vendor-supabase',
+                chunks: 'async',
+                priority: 35,
+                reuseExistingChunk: true,
+              },
+              reactHookFormVendor: {
+                test: /[\\/]node_modules[\\/]react-hook-form[\\/]/,
+                name: 'vendor-react-hook-form',
+                chunks: 'all',
+                enforce: true,
+                priority: 35,
+                reuseExistingChunk: true,
+              },
               networkVendor: {
-                test: /[\\/]node_modules[\\/](axios|@supabase)[\\/]/,
+                test: /[\\/]node_modules[\\/]axios[\\/]/,
                 name: 'vendor-network',
                 chunks: 'all',
                 priority: 30,
                 reuseExistingChunk: true,
               },
+              ...(isWeb
+                ? {
+                    dateFnsVendor: {
+                      // Keep eager date utilities in one stable package group.
+                      // Initial-only keeps async-only locales out of startup.
+                      test: /[\\/]node_modules[\\/]date-fns[\\/]/,
+                      name: 'vendor-date-fns',
+                      chunks: 'initial',
+                      priority: 20,
+                      reuseExistingChunk: true,
+                    },
+                  }
+                : {}),
               cryptoVendor: {
                 // 'initial' for the same reason as lodashVendor: with 'all',
                 // crypto copies used solely by async SDK chunks (e.g. the
@@ -121,6 +152,15 @@ module.exports = ({ platform, basePath }) => {
                 name: 'vendor-crypto',
                 chunks: 'initial',
                 priority: 20,
+                reuseExistingChunk: true,
+              },
+              // Keep small shared UI primitives out of dozens of async chunks.
+              sharedUiPrimitives: {
+                test: /[\\/]packages[\\/]components[\\/]src[\\/](actions[\\/](Popover|Tooltip|SegmentControl)|forms[\\/]Select|content[\\/]DashText)[\\/]/,
+                name: 'shared-ui-primitives',
+                chunks: 'all',
+                enforce: true,
+                priority: 25,
                 reuseExistingChunk: true,
               },
             },

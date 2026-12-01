@@ -1663,6 +1663,7 @@
         "@onekeyhq/core>@starcoin/starcoin>@ethersproject/bytes": true,
         "@onekeyhq/core>@starcoin/starcoin>@ethersproject/web>@ethersproject/strings": true,
         "@onekeyhq/core>bip39": true,
+        "@onekeyhq/core>bitcoinjs-lib>bech32": true,
         "@onekeyhq/core>tronweb>validator": true,
         "@onekeyhq/core>xrpl>lodash": true,
         "@onekeyhq/shared>fast-safe-stringify": true,

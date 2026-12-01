@@ -10,7 +10,7 @@ Symbol.metadata ??= Symbol('metadata');
 // a package's receiver back to the host. Bind only these reviewed browser APIs
 // before application wrappers capture them; later package replacements retain
 // the core's existing write propagation and receiver behavior.
-for (const name of ['fetch', 'requestAnimationFrame']) {
+for (const name of ['fetch', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   // WorkerGlobalScope exposes fetch on its prototype instead of the global.
   let holder = globalThis;
   let descriptor;
