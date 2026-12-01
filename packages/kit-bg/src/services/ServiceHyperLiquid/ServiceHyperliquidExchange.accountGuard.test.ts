@@ -47,6 +47,7 @@ interface IMockExchangeClient {
 }
 
 const mockExchangeClients: IMockExchangeClient[] = [];
+const mockApiRequestFailure = jest.fn();
 const mockAgentApprovalResponse = jest.fn<
   Promise<{ status: string; response: { type: string } }>,
   [{ agentAddress: string }]
@@ -150,7 +151,15 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     perp: {
       agentLifeCycle: { trackReason: jest.fn() },
-      hyperliquid: new Proxy({}, { get: () => () => undefined }),
+      hyperliquid: new Proxy(
+        {},
+        {
+          get: (_, action) =>
+            action === 'apiRequestFailure'
+              ? mockApiRequestFailure
+              : () => undefined,
+        },
+      ),
     },
   },
 }));
@@ -585,6 +594,22 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(client.approveBuilderFee).not.toHaveBeenCalled();
       expect(client.approveAgent).not.toHaveBeenCalled();
     }
+  });
+
+  it('recognizes an expired deadline probe without logging the API failure', async () => {
+    mockExchangeClients[0].noop.mockRejectedValueOnce(
+      Object.assign(new Error('Action already expired'), {
+        name: 'ApiRequestError',
+        response: { status: 'err', response: 'Action already expired' },
+      }),
+    );
+    await expect(
+      service.isActionDeadlinePassed(
+        { expiresAfter: Date.now() + 10_000 },
+        { expectedAccountAddress: ADDRESS_A },
+      ),
+    ).resolves.toBe(true);
+    expect(mockApiRequestFailure).not.toHaveBeenCalled();
   });
 
   const margin = { asset: 0, isBuy: true, ntli: 100 };

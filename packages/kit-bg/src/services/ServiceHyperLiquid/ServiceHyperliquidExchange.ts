@@ -251,6 +251,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       context: () => this._buildLogContext(),
       extra: { source: 'ServiceHyperliquidExchange' },
       shouldLogFailure: ({ action, error }) =>
+        action !== 'noop' &&
         !(action === 'setReferrer' && isReferrerAlreadySetError(error)),
     });
   }
