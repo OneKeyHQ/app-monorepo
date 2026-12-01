@@ -38,6 +38,15 @@ describe('Kaspa Address Tests', () => {
 
     expect(isValid).toBe(false);
   });
+
+  it('rejects legacy base58 addresses such as BTC P2PKH and P2SH', () => {
+    expect(isValidAddress('1MPnERb1u3iGgnjuBxnjiGF5orr9FcHqNJ', 'kaspa')).toBe(
+      false,
+    );
+    expect(isValidAddress('3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', 'kaspa')).toBe(
+      false,
+    );
+  });
 });
 
 // oxlint-disable-next-line unicorn/require-module-specifiers
