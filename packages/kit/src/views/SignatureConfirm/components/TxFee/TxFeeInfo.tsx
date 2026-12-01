@@ -145,7 +145,10 @@ import {
   useSignatureConfirmValueAlign,
 } from '../SignatureConfirmPage/SignatureConfirmRow';
 
-import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
+import {
+  buildPresetMultiTxsFee,
+  getPickedPresetIndex,
+} from './presetFeeInfoUtils';
 import { TxFeeMenu } from './TxFeeChoices';
 import { TxFeeEditor } from './TxFeeEditor';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
@@ -1950,25 +1953,24 @@ function TxFeeInfo(props: IProps) {
           multiTxsFeeSelectorItems[multiTxsFeeSelectorItems.length - 1]
             .feeInfos;
       } else {
-        let feeSelectorItem =
-          multiTxsFeeSelectorItems[sendSelectedFee.presetIndex] ??
-          multiTxsFeeSelectorItems[0];
-        if (feeSelectorItem.type === EFeeType.Custom) {
-          feeSelectorItem = multiTxsFeeSelectorItems[0];
-        }
-        selectedFeeInfos = feeSelectorItem.feeInfos;
+        selectedFeeInfos =
+          multiTxsFeeSelectorItems[
+            getPickedPresetIndex(
+              multiTxsFeeSelectorItems,
+              sendSelectedFee.presetIndex,
+            )
+          ].feeInfos;
       }
     } else if (sendSelectedFee.feeType === EFeeType.Custom) {
       selectedFeeInfos = [
         feeSelectorItems[feeSelectorItems.length - 1].feeInfo,
       ];
     } else {
-      let feeSelectorItem =
-        feeSelectorItems[sendSelectedFee.presetIndex] ?? feeSelectorItems[0];
-      if (feeSelectorItem.type === EFeeType.Custom) {
-        feeSelectorItem = feeSelectorItems[0];
-      }
-      selectedFeeInfos = [feeSelectorItem.feeInfo];
+      selectedFeeInfos = [
+        feeSelectorItems[
+          getPickedPresetIndex(feeSelectorItems, sendSelectedFee.presetIndex)
+        ].feeInfo,
+      ];
     }
 
     return { selectedFee: computeFeeTotals(selectedFeeInfos) };
@@ -3113,6 +3115,10 @@ function TxFeeInfo(props: IProps) {
     };
     const isCustomPicked = sendSelectedFee.feeType === EFeeType.Custom;
     const isDappPicked = isCustomPicked && sendSelectedFee.source === 'dapp';
+    const pickedPresetIndex = getPickedPresetIndex(
+      feeSelectorItems,
+      sendSelectedFee.presetIndex,
+    );
     const choices: ITxFeeChoice[] = [];
     if (dappSuggestedFee) {
       choices.push({
@@ -3131,7 +3137,7 @@ function TxFeeInfo(props: IProps) {
       choices.push({
         key: String(index),
         label: item.label,
-        isSelected: !isCustomPicked && sendSelectedFee.presetIndex === index,
+        isSelected: !isCustomPicked && pickedPresetIndex === index,
         ...totalsOf(item.feeInfo),
       });
     });
