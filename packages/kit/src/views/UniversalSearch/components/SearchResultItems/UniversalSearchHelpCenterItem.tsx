@@ -68,8 +68,9 @@ export function UniversalSearchHelpCenterItem({
       type: item.type,
       timestamp: Date.now(),
       extra: {
-        // Refill the query that found the article, not its long title.
-        autoFillText: searchInput || title,
+        // The chip shows the article title, so tapping it must refill the
+        // same title rather than the query that found the article.
+        autoFillText: title,
       },
     });
   }, [
