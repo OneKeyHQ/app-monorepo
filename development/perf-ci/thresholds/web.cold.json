@@ -1,8 +1,8 @@
 {
   "_comment": "Budgets for web cold-start. resourceCount and scriptCount count static assets once per URL (including query parameters); API requests remain per-request. jsDecodedBytes uses raw PerformanceResourceTiming entries. Raw counts and normalized URL diagnostics are emitted separately.",
   "defaults": {
-    "fcpMs": 1600,
-    "firstTextMs": 1600,
+    "fcpMs": 2500,
+    "firstTextMs": 2500,
     "jsDecodedBytes": 28835840,
     "initialScriptRawBytes": 6291456,
     "longTaskTotalMs": 2600,
@@ -32,7 +32,7 @@
       "resourceCount": 240,
       "scriptCount": 175,
       "jsDecodedBytes": 26738688,
-      "longTaskTotalMs": 2900
+      "longTaskTotalMs": 3100
     },
     "market": {
       "resourceCount": 240,

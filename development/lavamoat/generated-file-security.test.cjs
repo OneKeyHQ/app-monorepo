@@ -62,24 +62,20 @@ function write(directory, file, content = '{}\n') {
 const rejectedFiles = [
   'lavamoat/supply-chain/install-scripts.json',
   ...enabledTargets.map(({ override }) => `lavamoat/${override}`),
+  'lavamoat/review/summary.json',
   'lavamoat/review/README.review.md',
   'lavamoat/review/payload.js',
 ];
 const cases = [
   {
-    name: 'enabled policies and regular review JSON files are allowed',
+    name: 'enabled policies are allowed',
     allowed: true,
     change(directory) {
-      for (const file of [
-        ...enabledTargets.map(({ policy }) => `lavamoat/${policy}`),
-        'lavamoat/review/summary.json',
-        'lavamoat/review/webpack/web/new-report.json',
-        'lavamoat/review/literal[1].json',
-        'lavamoat/review/line\nbreak.json',
-      ]) {
+      for (const file of enabledTargets.map(
+        ({ policy }) => `lavamoat/${policy}`,
+      )) {
         write(directory, file, '{"generated":true}\n');
       }
-      fs.unlinkSync(path.join(directory, 'lavamoat/review/obsolete.json'));
     },
   },
   ...rejectedFiles.map((file) => ({
@@ -89,32 +85,35 @@ const cases = [
       write(directory, file);
     },
   })),
-  ...['executable.json', '[missing].json', 'line\nexecutable.json'].map(
-    (file) => ({
-      name: `reject executable ${JSON.stringify(file)}`,
-      allowed: false,
-      change(directory) {
-        const target = `lavamoat/review/${file}`;
-        write(directory, target);
-        fs.chmodSync(path.join(directory, target), 0o755);
-      },
-    }),
-  ),
-  ...['symlink.json', '[missing].json'].map((file) => ({
-    name: `reject symlink ${file}`,
-    allowed: false,
-    change(directory) {
-      fs.symlinkSync(
-        '../../src/input.js',
-        path.join(directory, 'lavamoat/review', file),
-      );
-    },
-  })),
   {
-    name: 'reject rename from outside scope into a review JSON path',
+    name: 'reject executable generated policy',
     allowed: false,
     change(directory) {
-      git(directory, ['mv', 'src/input.js', 'lavamoat/review/moved.json']);
+      const target = 'lavamoat/webpack/web/policy.json';
+      write(directory, target, '{"generated":true}\n');
+      fs.chmodSync(path.join(directory, target), 0o755);
+    },
+  },
+  {
+    name: 'reject symlink generated policy',
+    allowed: false,
+    change(directory) {
+      const target = path.join(directory, 'lavamoat/webpack/web/policy.json');
+      fs.unlinkSync(target);
+      fs.symlinkSync('../../../src/input.js', target);
+    },
+  },
+  {
+    name: 'reject rename from outside scope into a generated policy path',
+    allowed: false,
+    change(directory) {
+      const target = path.join(directory, 'lavamoat/webpack/web/policy.json');
+      fs.unlinkSync(target);
+      git(directory, [
+        'mv',
+        'src/input.js',
+        'lavamoat/webpack/web/policy.json',
+      ]);
     },
   },
 ];
@@ -134,8 +133,6 @@ for (const scenario of cases) {
       for (const file of [
         'src/input.js',
         ...enabledTargets.map(({ policy }) => `lavamoat/${policy}`),
-        'lavamoat/review/summary.json',
-        'lavamoat/review/obsolete.json',
       ]) {
         write(checkout, file, '{"base":true}\n');
       }
@@ -235,7 +232,7 @@ for (const scenario of cases) {
   });
 }
 
-test('diff output excludes manual inputs and executable review sources', () => {
+test('diff output excludes manual inputs and uncommitted review files', () => {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'onekey-lavamoat-filtered-diff-'),
   );
@@ -253,17 +250,21 @@ test('diff output excludes manual inputs and executable review sources', () => {
     const rejectedOnly = execute(process.execPath, command, directory);
     assert.equal(rejectedOnly.status, 0);
     assert.equal(rejectedOnly.stdout, '');
-    write(directory, 'lavamoat/review/new\nreport.json');
+    write(
+      directory,
+      'lavamoat/webpack/web/policy.json',
+      '{"generated":true}\n',
+    );
     const untracked = execute(process.execPath, command, directory);
     assert.equal(untracked.status, 1, untracked.stderr);
-    assert.match(untracked.stdout, /new\\nreport\.json/);
-    git(directory, ['add', 'lavamoat/review']);
+    assert.match(untracked.stdout, /lavamoat\/webpack\/web\/policy\.json/);
+    git(directory, ['add', 'lavamoat/webpack/web/policy.json']);
     const staged = execute(process.execPath, command, directory);
     assert.equal(staged.status, 1, staged.stderr);
-    assert.match(staged.stdout, /new\\nreport\.json/);
+    assert.match(staged.stdout, /lavamoat\/webpack\/web\/policy\.json/);
     assert.doesNotMatch(
       staged.stdout,
-      /payload\.js|policy-override|install-scripts/,
+      /payload\.js|policy-override|install-scripts|lavamoat\/review/,
     );
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

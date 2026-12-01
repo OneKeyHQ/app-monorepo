@@ -56,7 +56,8 @@ async function deadline(promise, label, milliseconds = 15_000) {
 }
 
 test('the named native binding shim preserves data flags and rejects accessors, nonwritable values and Object.prototype', () => {
-  const marker = "for (const name of ['fetch', 'requestAnimationFrame'])";
+  const marker =
+    "for (const name of ['fetch', 'requestAnimationFrame', 'cancelAnimationFrame'])";
   assert.ok(shimSource.includes(marker));
   // Execute the actual descriptor-binding loop in fresh realms. Browser
   // polyfills and Symbol metadata initialization have independent coverage.

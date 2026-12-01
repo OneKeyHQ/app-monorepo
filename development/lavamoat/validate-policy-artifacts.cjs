@@ -17,39 +17,6 @@ const dollarSign = String.fromCodePoint(36);
 
 const expectedPolicyFiles = enabledTargets.map((target) => target.policy);
 const expectedOverrideFiles = enabledTargets.map((target) => target.override);
-const expectedReviewFiles = [
-  'all-high-risk-entries.json',
-  'code-execution.json',
-  'crypto-random.json',
-  'denied-overrides.json',
-  'dom-injection-navigation.json',
-  'effective-policy-summary.json',
-  'extension-desktop-bridge.json',
-  'hardware-device.json',
-  'native-modules.json',
-  'network.json',
-  'node-builtins.json',
-  'node-system.json',
-  'package-edges-to-risky-resources.json',
-  'storage-privacy.json',
-  'summary.json',
-];
-const expectedReviewCategories = expectedReviewFiles
-  .filter((file) => file.endsWith('.json'))
-  .map((file) => file.replace(/\.json$/, ''))
-  .filter(
-    (category) =>
-      ![
-        'all-high-risk-entries',
-        'denied-overrides',
-        'effective-policy-summary',
-        'native-modules',
-        'node-builtins',
-        'package-edges-to-risky-resources',
-        'summary',
-      ].includes(category),
-  )
-  .toSorted();
 
 const requiredToolFiles = [
   'development/lavamoat/check-generated-file-scope.cjs',
@@ -309,75 +276,12 @@ function validateDisabledTargetDirs() {
   }
 }
 
-function validateReviewSummary() {
-  const summaryFile = path.join(lavamoatRoot, 'review/summary.json');
-  const reviewIndexFile = path.join(lavamoatRoot, 'review/README.review.md');
+function validateNoCommittedReviewDir() {
+  const reviewDir = path.join(lavamoatRoot, 'review');
   assert(
-    fs.existsSync(summaryFile),
-    'Missing review summary: review/summary.json',
+    !fs.existsSync(reviewDir),
+    'Unexpected committed review directory: lavamoat/review (generate on demand with yarn lavamoat:review or in CI)',
   );
-  assert(
-    !fs.existsSync(reviewIndexFile),
-    'Unexpected committed review index: review/README.review.md (render dynamically with split-policy-for-review.cjs --print-summary)',
-  );
-
-  const summary = readJson(summaryFile);
-  const sourcePolicies = (summary.policies || [])
-    .map((item) => item.sourcePolicy)
-    .toSorted();
-  const expectedSources = expectedPolicyFiles
-    .map((file) => path.join('lavamoat', file).replaceAll(path.sep, '/'))
-    .toSorted();
-
-  assert(
-    summary.totalPolicies === expectedPolicyFiles.length,
-    `Review summary totalPolicies should be ${expectedPolicyFiles.length}, got ${summary.totalPolicies}`,
-  );
-  assert(
-    JSON.stringify(sourcePolicies) === JSON.stringify(expectedSources),
-    `Review summary source policies do not match enabled targets:\nexpected: ${expectedSources.join(
-      ', ',
-    )}\nactual: ${sourcePolicies.join(', ')}`,
-  );
-}
-
-function validateReviewFiles() {
-  for (const target of enabledTargets) {
-    const reviewDir = path.join(
-      lavamoatRoot,
-      'review',
-      path.dirname(target.policy),
-    );
-    assert(
-      fs.existsSync(reviewDir),
-      `Missing review directory for enabled target: ${target.id}`,
-    );
-
-    const actualReviewFiles = walk(reviewDir)
-      .map((file) => path.relative(reviewDir, file))
-      .toSorted();
-    const expectedSortedReviewFiles = [...expectedReviewFiles].toSorted();
-
-    assert(
-      JSON.stringify(actualReviewFiles) ===
-        JSON.stringify(expectedSortedReviewFiles),
-      `Unexpected review files for ${target.id}:\nexpected: ${expectedSortedReviewFiles.join(
-        ', ',
-      )}\nactual: ${actualReviewFiles.join(', ')}`,
-    );
-
-    const targetSummary = readJson(path.join(reviewDir, 'summary.json'));
-    const summaryCategories = Object.keys(
-      targetSummary.categoryCounts || {},
-    ).toSorted();
-    assert(
-      JSON.stringify(summaryCategories) ===
-        JSON.stringify(expectedReviewCategories),
-      `Unexpected review summary categories for ${target.id}:\nexpected: ${expectedReviewCategories.join(
-        ', ',
-      )}\nactual: ${summaryCategories.join(', ')}`,
-    );
-  }
 }
 
 function validateRootScripts() {
@@ -613,6 +517,8 @@ function validateWorkflowCoverage() {
     'yarn lavamoat:policy:all',
     'yarn lavamoat:validate-artifacts',
     'yarn lavamoat:validate-generated-scope',
+    'development/lavamoat/split-policy-for-review.cjs',
+    'name: lavamoat-policy-review',
     'development/lavamoat/check-policy-diff.cjs',
     'lavamoat-policy-diff-all.patch',
     'uses: actions/upload-artifact@v4\n        with:\n          name: lavamoat-policy-diff-all',
@@ -761,8 +667,7 @@ function validateCanonicalPolicyJson() {
 
 validateExpectedPolicies();
 validateDisabledTargetDirs();
-validateReviewSummary();
-validateReviewFiles();
+validateNoCommittedReviewDir();
 validateRootScripts();
 validateWorkflowCoverage();
 validateToolFiles();

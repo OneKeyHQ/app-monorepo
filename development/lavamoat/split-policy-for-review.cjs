@@ -10,7 +10,10 @@ const { disabledTargetDirs, enabledTargets } = require('./targets.cjs');
 
 const repoRoot = path.resolve(__dirname, '../..');
 const lavamoatRoot = path.join(repoRoot, 'lavamoat');
-const reviewRoot = path.join(lavamoatRoot, 'review');
+const defaultReviewRoot = path.join(
+  repoRoot,
+  'node_modules/.cache/lavamoat-review',
+);
 
 const riskRules = [
   {
@@ -296,7 +299,7 @@ function getPolicyFiles() {
   return policyFiles;
 }
 
-function analyzePolicy(policyFile) {
+function analyzePolicy(policyFile, reviewRoot) {
   const policy = readJson(policyFile);
   const overrideFile = path.join(
     path.dirname(policyFile),
@@ -311,7 +314,9 @@ function analyzePolicy(policyFile) {
   const relativePolicyDir = path.dirname(
     path.relative(lavamoatRoot, policyFile),
   );
-  const outputDir = path.join(reviewRoot, relativePolicyDir);
+  const outputDir = reviewRoot
+    ? path.join(reviewRoot, relativePolicyDir)
+    : null;
 
   const categorized = Object.fromEntries(
     riskRules.map((rule) => [
@@ -418,29 +423,33 @@ function analyzePolicy(policyFile) {
         );
       }, 0),
     };
-    writeJson(path.join(outputDir, `${category}.json`), sortObject(report));
+    if (outputDir) {
+      writeJson(path.join(outputDir, `${category}.json`), sortObject(report));
+    }
   }
 
-  writeJson(
-    path.join(outputDir, 'all-high-risk-entries.json'),
-    sortObject(allHighRiskEntries),
-  );
-  writeJson(
-    path.join(outputDir, 'node-builtins.json'),
-    sortObject(builtinEntries),
-  );
-  writeJson(
-    path.join(outputDir, 'native-modules.json'),
-    sortObject(nativeEntries),
-  );
-  writeJson(
-    path.join(outputDir, 'denied-overrides.json'),
-    sortObject(deniedOverrides),
-  );
-  writeJson(
-    path.join(outputDir, 'package-edges-to-risky-resources.json'),
-    sortObject(packageEdgesToRiskyResources),
-  );
+  if (outputDir) {
+    writeJson(
+      path.join(outputDir, 'all-high-risk-entries.json'),
+      sortObject(allHighRiskEntries),
+    );
+    writeJson(
+      path.join(outputDir, 'node-builtins.json'),
+      sortObject(builtinEntries),
+    );
+    writeJson(
+      path.join(outputDir, 'native-modules.json'),
+      sortObject(nativeEntries),
+    );
+    writeJson(
+      path.join(outputDir, 'denied-overrides.json'),
+      sortObject(deniedOverrides),
+    );
+    writeJson(
+      path.join(outputDir, 'package-edges-to-risky-resources.json'),
+      sortObject(packageEdgesToRiskyResources),
+    );
+  }
 
   const summary = {
     sourcePolicy: toPosixPath(path.relative(repoRoot, policyFile)),
@@ -456,11 +465,13 @@ function analyzePolicy(policyFile) {
       packageEdgesToRiskyResources,
     ).reduce((sum, edges) => sum + Object.keys(edges).length, 0),
   };
-  writeJson(
-    path.join(outputDir, 'effective-policy-summary.json'),
-    sortObject(summary),
-  );
-  writeJson(path.join(outputDir, 'summary.json'), sortObject(summary));
+  if (outputDir) {
+    writeJson(
+      path.join(outputDir, 'effective-policy-summary.json'),
+      sortObject(summary),
+    );
+    writeJson(path.join(outputDir, 'summary.json'), sortObject(summary));
+  }
   return summary;
 }
 
@@ -490,9 +501,9 @@ function createReviewIndex(summaries) {
   const lines = [
     '# LavaMoat Policy Review Index',
     '',
-    '本摘要由 `node development/lavamoat/split-policy-for-review.cjs --print-summary` 基于 `lavamoat/review/summary.json` 动态渲染，用于 PR review 时快速定位高风险权限分类。',
+    '本摘要由 `node development/lavamoat/split-policy-for-review.cjs --print-summary` 基于当前 `lavamoat/**/policy.json` 与 `policy-override.json` 动态渲染，用于 PR review 时快速定位高风险权限分类；完整分类 JSON 可从 CI artifact (`lavamoat-policy-review`) 下载或本地运行 `yarn lavamoat:review` 生成。',
     '',
-    '`review/` 目录中的高风险分类文件基于 `policy.json` 与同目录 `policy-override.json` merge 后的有效 policy 生成；显式 deny 的 override 会从有效权限视图中移除，并单独写入 `denied-overrides.json`。',
+    '高风险分类文件基于 `policy.json` 与同目录 `policy-override.json` merge 后的有效 policy 生成；显式 deny 的 override 会从有效权限视图中移除，并单独写入 `denied-overrides.json`。',
     '',
     '## 当前范围',
     '',
@@ -586,7 +597,7 @@ function createReviewIndex(summaries) {
     '',
     '## PR 作者自查',
     '',
-    '如果本 PR 修改了 `lavamoat/**/policy.json` 或 `lavamoat/review/**`，PR 作者需要先解释新增 package、新增强权限，以及不确定项，再请求 security reviewer 检查。',
+    '如果本 PR 修改了 `lavamoat/**/policy.json` 或 `lavamoat/**/policy-override.json`，PR 作者需要先解释新增 package、新增强权限，以及不确定项，再请求 security reviewer 检查。',
     '',
     '重点优先看 `all-high-risk-entries.json` 和 `package-edges-to-risky-resources.json`：前者列出当前 policy 中命中的强权限，后者说明哪些 package 可以访问到带高风险能力的 resource。判断新增或变化时必须结合 PR 的 `git diff`，不要只看快照文件本身。',
     '',
@@ -629,33 +640,60 @@ function createReviewIndex(summaries) {
   return lines.join('\n');
 }
 
-const args = process.argv.slice(2);
-if (args.length === 1 && args[0] === '--print-summary') {
-  const summaryFile = path.join(reviewRoot, 'summary.json');
-  if (!fs.existsSync(summaryFile)) {
-    throw new LavaMoatError(
-      'Missing lavamoat/review/summary.json. Run yarn lavamoat:review first.',
-    );
-  }
-  const summary = readJson(summaryFile);
-  process.stdout.write(
-    `${createReviewIndex(summary.policies || []).trimEnd()}\n`,
-  );
-} else if (args.length === 0) {
-  fs.rmSync(reviewRoot, { recursive: true, force: true });
-  const policyFiles = getPolicyFiles();
-  const summaries = policyFiles.map(analyzePolicy);
+function parseArgs(argv) {
+  let outputDir;
+  let printSummary = false;
 
-  writeJson(path.join(reviewRoot, 'summary.json'), {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--print-summary') {
+      printSummary = true;
+    } else if (arg === '--output') {
+      outputDir = argv[index + 1];
+      if (!outputDir || outputDir.startsWith('--')) {
+        throw new LavaMoatError('Missing output directory after --output');
+      }
+      index += 1;
+    } else if (arg.startsWith('--output=')) {
+      outputDir = arg.slice('--output='.length);
+      if (!outputDir) {
+        throw new LavaMoatError('Missing output directory after --output=');
+      }
+    } else {
+      throw new LavaMoatError(
+        `Unknown arguments: ${argv.join(' ')}. Usage: split-policy-for-review.cjs [--output <dir>] [--print-summary]`,
+      );
+    }
+  }
+
+  const writeFiles = Boolean(outputDir) || !printSummary;
+  const resolvedOutputDir = writeFiles
+    ? path.resolve(process.cwd(), outputDir || defaultReviewRoot)
+    : null;
+
+  return { outputDir: resolvedOutputDir, printSummary };
+}
+
+const { outputDir, printSummary } = parseArgs(process.argv.slice(2));
+if (outputDir) {
+  fs.rmSync(outputDir, { recursive: true, force: true });
+}
+const policyFiles = getPolicyFiles();
+const summaries = policyFiles.map((policyFile) =>
+  analyzePolicy(policyFile, outputDir),
+);
+
+if (outputDir) {
+  writeJson(path.join(outputDir, 'summary.json'), {
     policies: summaries,
     totalPolicies: summaries.length,
   });
+}
 
-  console.log(
-    `Generated LavaMoat review files for ${summaries.length} policies.`,
-  );
+if (printSummary) {
+  process.stdout.write(`${createReviewIndex(summaries).trimEnd()}\n`);
 } else {
-  throw new LavaMoatError(
-    `Unknown arguments: ${args.join(' ')}. Usage: split-policy-for-review.cjs [--print-summary]`,
+  console.log(
+    `Generated LavaMoat review files for ${summaries.length} policies in ${path.relative(repoRoot, outputDir) || outputDir}.`,
   );
 }

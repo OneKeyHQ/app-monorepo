@@ -124,6 +124,7 @@ function testGeneratedFileScope(tempRoot) {
   for (const forbidden of [
     'lavamoat/supply-chain/install-scripts.json',
     'lavamoat/webpack/web/policy-override.json',
+    'lavamoat/review/summary.json',
     'lavamoat/review/executable.js',
   ]) {
     const file = path.join(repo, forbidden);
@@ -193,7 +194,7 @@ function testPolicyDiff(tempRoot) {
     '{"new":true}\n',
   );
   writeFile(
-    path.join(repo, 'lavamoat/review/summary.json'),
+    path.join(repo, 'lavamoat/webpack/cli/policy.json'),
     '{"resources":{}}\n',
   );
   expectStatus(
@@ -342,33 +343,52 @@ function testPolicyReview(tempRoot) {
     );
   }
 
-  expectStatus(
-    runScript(
-      path.join(repo, 'development/lavamoat/split-policy-for-review.cjs'),
-      repo,
-    ),
-    0,
-    'policy review generates reports from effective permissions',
-  );
-  assert.equal(
-    fs.existsSync(path.join(repo, 'lavamoat/review/README.review.md')),
-    false,
-    'policy review should not commit README.review.md to the repository',
-  );
-  const summaryOutput = runScript(
+  const reviewOutDir = path.join(tempRoot, 'review-output');
+  const summaryOnlyOutput = runScript(
     path.join(repo, 'development/lavamoat/split-policy-for-review.cjs'),
     repo,
     ['--print-summary'],
   );
   expectStatus(
+    summaryOnlyOutput,
+    0,
+    'policy review renders markdown summary on demand without writing files',
+  );
+  assert.ok(
+    summaryOnlyOutput.stdout.includes('# LavaMoat Policy Review Index') &&
+      summaryOnlyOutput.stdout.includes('## Policy 摘要'),
+    'policy review --print-summary outputs markdown summary',
+  );
+  assert.equal(
+    fs.existsSync(path.join(repo, 'lavamoat/review')),
+    false,
+    'policy review --print-summary must not write into lavamoat/review',
+  );
+
+  const summaryOutput = runScript(
+    path.join(repo, 'development/lavamoat/split-policy-for-review.cjs'),
+    repo,
+    ['--output', reviewOutDir, '--print-summary'],
+  );
+  expectStatus(
     summaryOutput,
     0,
-    'policy review renders markdown summary on demand',
+    'policy review generates reports to --output and prints markdown summary',
+  );
+  assert.equal(
+    fs.existsSync(path.join(repo, 'lavamoat/review')),
+    false,
+    'policy review must not commit lavamoat/review to the repository',
+  );
+  assert.equal(
+    fs.existsSync(path.join(reviewOutDir, 'README.review.md')),
+    false,
+    'policy review should not write README.review.md',
   );
   assert.ok(
     summaryOutput.stdout.includes('# LavaMoat Policy Review Index') &&
       summaryOutput.stdout.includes('## Policy 摘要'),
-    'policy review --print-summary outputs markdown summary',
+    'policy review --output --print-summary outputs markdown summary',
   );
 
   const expectedCategories = {
@@ -392,7 +412,7 @@ function testPolicyReview(tempRoot) {
     denied: [],
   };
   for (const target of policyTargets) {
-    const reviewDir = path.join(repo, 'lavamoat/review', target);
+    const reviewDir = path.join(reviewOutDir, target);
     const readReview = (file) =>
       JSON.parse(fs.readFileSync(path.join(reviewDir, file), 'utf8'));
     const entries = readReview('all-high-risk-entries.json');
@@ -511,35 +531,12 @@ function copyLavamoatValidationFixture(targetRepo) {
     'development/webpack/lavamoat-kaspa-compatibility.cjs',
     'development/webpack/lavamoat-wasm-loader.cjs',
     'package.json',
-    'lavamoat/review/summary.json',
     ...enabledTargets.flatMap(({ policy, override }) => [
       `lavamoat/${policy}`,
       `lavamoat/${override}`,
     ]),
   ]) {
     copyFileFromRepo(targetRepo, file);
-  }
-
-  for (const target of policyTargets) {
-    for (const file of [
-      'all-high-risk-entries.json',
-      'code-execution.json',
-      'crypto-random.json',
-      'denied-overrides.json',
-      'dom-injection-navigation.json',
-      'effective-policy-summary.json',
-      'extension-desktop-bridge.json',
-      'hardware-device.json',
-      'native-modules.json',
-      'network.json',
-      'node-builtins.json',
-      'node-system.json',
-      'package-edges-to-risky-resources.json',
-      'storage-privacy.json',
-      'summary.json',
-    ]) {
-      copyFileFromRepo(targetRepo, `lavamoat/review/${target}/${file}`);
-    }
   }
 }
 
@@ -951,41 +948,20 @@ function testPolicyArtifactValidation(tempRoot) {
     'validate-policy-artifacts rejects secrets in workflow if conditions',
   );
 
-  const missingReviewCategoryRepo = path.join(
+  const committedReviewDirRepo = path.join(
     tempRoot,
-    'artifacts-missing-review-category',
+    'artifacts-committed-review-dir',
   );
-  fs.mkdirSync(missingReviewCategoryRepo);
-  copyLavamoatValidationFixture(missingReviewCategoryRepo);
-  fs.rmSync(
-    path.join(
-      missingReviewCategoryRepo,
-      'lavamoat/review/webpack/web/hardware-device.json',
-    ),
+  fs.mkdirSync(committedReviewDirRepo);
+  copyLavamoatValidationFixture(committedReviewDirRepo);
+  writeFile(
+    path.join(committedReviewDirRepo, 'lavamoat/review/summary.json'),
+    '{}\n',
   );
   expectStatus(
-    runScript(validatePolicyArtifactsScript, missingReviewCategoryRepo),
+    runScript(validatePolicyArtifactsScript, committedReviewDirRepo),
     1,
-    'validate-policy-artifacts rejects missing review category file',
-  );
-
-  const missingReviewSummaryCategoryRepo = path.join(
-    tempRoot,
-    'artifacts-missing-review-summary-category',
-  );
-  fs.mkdirSync(missingReviewSummaryCategoryRepo);
-  copyLavamoatValidationFixture(missingReviewSummaryCategoryRepo);
-  const reviewSummaryFile = path.join(
-    missingReviewSummaryCategoryRepo,
-    'lavamoat/review/webpack/web/summary.json',
-  );
-  const reviewSummary = JSON.parse(fs.readFileSync(reviewSummaryFile, 'utf8'));
-  delete reviewSummary.categoryCounts['hardware-device'];
-  writeFile(reviewSummaryFile, `${JSON.stringify(reviewSummary, null, 2)}\n`);
-  expectStatus(
-    runScript(validatePolicyArtifactsScript, missingReviewSummaryCategoryRepo),
-    1,
-    'validate-policy-artifacts rejects missing review summary category',
+    'validate-policy-artifacts rejects committed lavamoat/review directory',
   );
 
   const missingToolFileRepo = path.join(
@@ -1063,7 +1039,6 @@ function testTargetRunner(tempRoot) {
     ['copy:inject'],
     ['workspace', '@onekeyhq/ext', 'lavamoat:policy:background'],
     ['lavamoat:normalize-policies'],
-    ['lavamoat:review'],
   ]);
   assert.deepEqual(invoke(['build', 'desktop-services-windowsHello'], 0), [
     ['copy:inject'],
@@ -1071,7 +1046,7 @@ function testTargetRunner(tempRoot) {
   ]);
 
   const allPolicies = invoke(['policy', 'all'], 0);
-  assert.equal(allPolicies.length, enabledTargets.length + 3);
+  assert.equal(allPolicies.length, enabledTargets.length + 2);
   assert.ok(
     allPolicies.some(([script]) => script === 'lavamoat:policy:node-build:raw'),
   );
@@ -1079,10 +1054,9 @@ function testTargetRunner(tempRoot) {
     ['copy:inject'],
     ['workspace', '@onekeyfe/cli', 'lavamoat:policy'],
   ]);
-  assert.deepEqual(allPolicies.slice(-3), [
+  assert.deepEqual(allPolicies.slice(-2), [
     ['workspace', '@onekeyhq/desktop', 'lavamoat:policy:renderer'],
     ['lavamoat:normalize-policies'],
-    ['lavamoat:review'],
   ]);
   const allBuilds = invoke(['build', 'all'], 0);
   assert.equal(allBuilds.length, enabledTargets.length + 2);

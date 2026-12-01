@@ -77,10 +77,7 @@ function main([action, selection, ...options]) {
   }
 
   if (action === 'policy') {
-    commands.push(
-      { args: ['lavamoat:normalize-policies'] },
-      { args: ['lavamoat:review'] },
-    );
+    commands.push({ args: ['lavamoat:normalize-policies'] });
   } else if (allTargets && group !== '--registry-only') {
     commands.push({
       args: ['workspace', '@onekeyhq/ext', 'lavamoat:finalize'],

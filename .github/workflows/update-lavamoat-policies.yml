@@ -308,7 +308,7 @@ jobs:
           invalid_paths=()
           while IFS= read -r -d '' changed_path; do
             case "${changed_path}" in
-              lavamoat/webpack/cli/policy.json|lavamoat/webpack/desktop-main/policy.json|lavamoat/webpack/desktop-preload/policy.json|lavamoat/webpack/desktop-services/index/policy.json|lavamoat/webpack/desktop-services/enum/policy.json|lavamoat/webpack/desktop-services/windowsHello/policy.json|lavamoat/webpack/desktop-services/checkBiometricAuthChanged/policy.json|lavamoat/node/build-tools/policy.json|lavamoat/webpack/ext/mv3/pages/policy.json|lavamoat/webpack/ext/mv3/background/policy.json|lavamoat/webpack/ext/mv3/content-script/policy.json|lavamoat/webpack/web-embed/policy.json|lavamoat/webpack/web/policy.json|lavamoat/webpack/desktop-renderer/policy.json|lavamoat/review/*.json) ;;
+              lavamoat/webpack/cli/policy.json|lavamoat/webpack/desktop-main/policy.json|lavamoat/webpack/desktop-preload/policy.json|lavamoat/webpack/desktop-services/index/policy.json|lavamoat/webpack/desktop-services/enum/policy.json|lavamoat/webpack/desktop-services/windowsHello/policy.json|lavamoat/webpack/desktop-services/checkBiometricAuthChanged/policy.json|lavamoat/node/build-tools/policy.json|lavamoat/webpack/ext/mv3/pages/policy.json|lavamoat/webpack/ext/mv3/background/policy.json|lavamoat/webpack/ext/mv3/content-script/policy.json|lavamoat/webpack/web-embed/policy.json|lavamoat/webpack/web/policy.json|lavamoat/webpack/desktop-renderer/policy.json) ;;
               *) invalid_paths+=("${changed_path}") ;;
             esac
             file_mode=$(git --literal-pathspecs ls-files --format='%(objectmode)' -- "${changed_path}")

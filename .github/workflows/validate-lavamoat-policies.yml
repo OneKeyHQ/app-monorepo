@@ -113,8 +113,17 @@ jobs:
       - name: Validate generated file scope
         run: yarn lavamoat:validate-generated-scope
 
-      - name: Summarize LavaMoat policy review
-        run: node development/lavamoat/split-policy-for-review.cjs --print-summary >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate and summarize LavaMoat policy review
+        id: policy-review
+        run: node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review" --print-summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload LavaMoat policy review artifact
+        if: ${{ always() && steps.policy-review.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-review
+          path: ${{ runner.temp }}/lavamoat-policy-review
+          if-no-files-found: ignore
 
       - name: Check working tree
         id: check-working-tree

@@ -3,13 +3,10 @@
 const { enabledTargets } = require('./targets.cjs');
 
 const policyFiles = enabledTargets.map(({ policy }) => `lavamoat/${policy}`);
-const generatedPolicyPaths = [...policyFiles, 'lavamoat/review'];
+const generatedPolicyPaths = [...policyFiles];
 
 function isGeneratedPolicyFile(file) {
-  return (
-    policyFiles.includes(file) ||
-    (file.startsWith('lavamoat/review/') && file.endsWith('.json'))
-  );
+  return policyFiles.includes(file);
 }
 
 module.exports = { generatedPolicyPaths, isGeneratedPolicyFile };
