@@ -46,6 +46,10 @@ const mockSecureItems = new Map<string, string>();
 const mockStuckKeys = new Set<string>();
 // Storage keys that cannot be read.
 const mockUnreadableKeys = new Set<string>();
+// Stored items that read as null, as on Android while the Keystore alias is
+// unavailable.
+const mockUndecryptableKeys = new Set<string>();
+const mockSecureStorageState = { isPersistenceAvailable: true };
 
 jest.mock(
   '@onekeyhq/shared/src/storage/instance/secureStorageInstance',
@@ -57,8 +61,14 @@ jest.mock(
           // eslint-disable-next-line onekey/no-raw-error
           throw new Error('keychain error');
         }
+        if (mockUndecryptableKeys.has(key)) {
+          return null;
+        }
         return mockSecureItems.get(key) ?? null;
       },
+      hasStoredSecureItem: async (key: string) => mockSecureItems.has(key),
+      isPersistenceAvailable: () =>
+        mockSecureStorageState.isPersistenceAvailable,
       setSecureItem: async (key: string, value: string) => {
         mockSecureItems.set(key, value);
       },
@@ -2237,6 +2247,8 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockSecureItems.clear();
     mockStuckKeys.clear();
     mockUnreadableKeys.clear();
+    mockUndecryptableKeys.clear();
+    mockSecureStorageState.isPersistenceAvailable = true;
     jest.replaceProperty(platformEnv, 'isNative', true);
   });
 
@@ -2305,6 +2317,56 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockUnreadableKeys.clear();
     await expect(service.eraseForReset()).resolves.toBeUndefined();
     expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('does not take an index Android cannot read right now for an empty one', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    // The index is the only reference to this key: its session never got
+    // saved.
+    mockSecureItems.set('onekey_bcd_sk.orphan', SESSION_KEY);
+    mockSecureItems.set(KEY_INDEX_STORAGE_KEY, JSON.stringify(['orphan']));
+    mockUndecryptableKeys.add(KEY_INDEX_STORAGE_KEY);
+    const { service } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    // The reset does not pass, and the index is neither removed nor
+    // overwritten.
+    await expect(service.eraseForReset()).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
+    // A new deposit does not replace it either.
+    await expect(service.startSession(ASSET)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.StorageUnavailable,
+    });
+    expect(mockSecureItems.get(KEY_INDEX_STORAGE_KEY)).toBe(
+      JSON.stringify(['orphan']),
+    );
+    expect(mockSecureItems.has('onekey_bcd_sk.orphan')).toBe(true);
+
+    // Readable again: the retry erases the key the index names.
+    mockUndecryptableKeys.clear();
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('takes an index Android confirms absent for an empty one', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const { service } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+    const snapshot = await service.startSession(ASSET);
+
+    expect(indexOf()).toEqual([snapshot.localId]);
+  });
+
+  it('passes the reset where secure storage is out of reach in Travel Mode', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    mockSecureStorageState.isPersistenceAvailable = false;
+    mockUndecryptableKeys.add(KEY_INDEX_STORAGE_KEY);
+    const { service } = createService(undefined);
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
   });
 
   it('remembers a key it could not erase nor name for the retry in this process', async () => {

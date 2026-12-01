@@ -1421,13 +1421,31 @@ class ServiceBinanceDeposit extends ServiceBase {
     }
   }
 
-  // Throws when secure storage could not be read. An index that cannot be
+  // Throws when the index could not be read: its names are then unknown, and
+  // it is neither taken for empty nor written over. An index that cannot be
   // parsed names nothing.
   private async readKeyIndex(): Promise<string[]> {
+    // Travel Mode keeps no session key and reaches none.
+    if (secureStorageInstance.isPersistenceAvailable?.() === false) {
+      return [];
+    }
     const raw = await secureStorageInstance.getSecureItem(
       SESSION_KEY_INDEX_STORAGE_KEY,
     );
     if (typeof raw !== 'string' || !raw) {
+      // On Android a stored item reads as null while its Keystore alias is
+      // unavailable. Empty only when the store confirms nothing is there.
+      if (
+        platformEnv.isNativeAndroid &&
+        (await secureStorageInstance.hasStoredSecureItem?.(
+          SESSION_KEY_INDEX_STORAGE_KEY,
+        )) !== false
+      ) {
+        throw new OneKeyLocalError({
+          message: 'Binance deposit session key index is unavailable',
+          autoToast: false,
+        });
+      }
       return [];
     }
     try {
