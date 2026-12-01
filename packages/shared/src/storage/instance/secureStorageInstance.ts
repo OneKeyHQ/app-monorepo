@@ -95,6 +95,15 @@ const travelModeSecureStorage: ISecureStorage = {
       onBlocked: () => undefined,
     });
   },
+  async removeStoredSecureItemsWithPrefix(keyPrefix) {
+    return travelModeManager.getRuntimeEnvironmentSync().persistence.run({
+      operation: async () =>
+        (await getRealSecureStorageInstance().removeStoredSecureItemsWithPrefix?.(
+          keyPrefix,
+        )) ?? false,
+      onBlocked: () => false,
+    });
+  },
   async verifySecureStorageOperational() {
     return travelModeManager.getRuntimeEnvironmentSync().persistence.run({
       operation: async () =>
