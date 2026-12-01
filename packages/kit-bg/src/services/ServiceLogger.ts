@@ -3,10 +3,13 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import type { ILoggerConfig } from '@onekeyhq/shared/src/logger/loggerConfig';
 import { loggerConfig } from '@onekeyhq/shared/src/logger/loggerConfig';
 import {
   BROWSER_LOG_MAX_BYTES,
+  ELogUploadStage,
   type ILogExportScope,
   type ILogUploadViaIpTableResult,
   RECENT_LOG_EXPORT_BYTES,
@@ -27,6 +30,9 @@ import createLogStore from './logger/createLogStore';
 import { notifyLogReset } from './logger/logReset';
 import ServiceBase from './ServiceBase';
 
+const RESET_DIAGNOSTIC_LOG_MAX_BYTES = 256 * 1024;
+const RESET_DIAGNOSTIC_MESSAGE_LIMIT = 2048;
+
 @backgroundClass()
 class ServiceLogger extends ServiceBase {
   constructor({ backgroundApi }: { backgroundApi: any }) {
@@ -41,12 +47,42 @@ class ServiceLogger extends ServiceBase {
 
   private resettingLogs = false;
 
+  private resetExportBlocked = false;
+
+  private resetDiagnosticActive = false;
+
+  private resetFailedDiagnosticExport = false;
+
+  // In-memory diagnostic ring for logs emitted after stopPersistenceForReset(true),
+  // allowing post-failure export without touching disk or retaining pre-reset logs.
+  private resetDiagnosticBuffer: { message: string; bytes: number }[] = [];
+
+  private resetDiagnosticBytes = 0;
+
   // Circular buffer: O(1) insert, O(n) read (read is infrequent)
   private buffer: string[] = [];
 
   private writeIndex = 0;
 
   private isFull = false;
+
+  private appendResetDiagnosticMsg(message: string) {
+    if (!message) return;
+    const bounded =
+      message.length > RESET_DIAGNOSTIC_MESSAGE_LIMIT
+        ? `${message.slice(0, RESET_DIAGNOSTIC_MESSAGE_LIMIT - 16)}...(truncated)\r\n`
+        : message;
+    const bytes = new TextEncoder().encode(bounded).byteLength;
+    this.resetDiagnosticBuffer.push({ message: bounded, bytes });
+    this.resetDiagnosticBytes += bytes;
+    while (
+      this.resetDiagnosticBytes > RESET_DIAGNOSTIC_LOG_MAX_BYTES &&
+      this.resetDiagnosticBuffer.length > 1
+    ) {
+      const removed = this.resetDiagnosticBuffer.shift();
+      if (removed) this.resetDiagnosticBytes -= removed.bytes;
+    }
+  }
 
   @backgroundMethod()
   async getAllMsg() {
@@ -65,6 +101,12 @@ class ServiceLogger extends ServiceBase {
 
   @backgroundMethod()
   async addMsg(message: string) {
+    if (this.resettingLogs) {
+      if (this.resetDiagnosticActive) {
+        this.appendResetDiagnosticMsg(message);
+      }
+      return true;
+    }
     if (this.persistentLogs) {
       await this.persistentLogs.add(message);
       return true;
@@ -81,21 +123,57 @@ class ServiceLogger extends ServiceBase {
     return Promise.resolve(true);
   }
 
-  async stopPersistenceForReset(clear = true) {
+  beginResetAttempt() {
+    this.resetExportBlocked = true;
+    this.resetFailedDiagnosticExport = false;
+    this.logExport.close();
+  }
+
+  markResetFailed() {
+    this.resetExportBlocked = false;
+    if (this.resettingLogs && this.resetDiagnosticActive) {
+      this.resetFailedDiagnosticExport = true;
+    }
+  }
+
+  async stopPersistenceForReset(clear = true, clearDatabase = clear) {
     this.resettingLogs = true;
+    this.resetDiagnosticActive = clear;
+    this.resetFailedDiagnosticExport = false;
+    this.resetDiagnosticBuffer = [];
+    this.resetDiagnosticBytes = 0;
     this.logExport.close();
     if (clear) notifyLogReset();
-    // The general reset also clears all buckets/databases if explicit deletion fails.
-    await this.persistentLogs?.stop(clear).catch(() => {});
+    // ServiceApp erases both storage layouts without queuing a default IDB delete.
+    await this.persistentLogs?.stop(clearDatabase).catch(() => {});
   }
 
   @backgroundMethod()
   async beginLogExport({ scope = 'recent' }: { scope?: ILogExportScope } = {}) {
     if (scope !== 'recent' && scope !== 'full')
       throw new OneKeyLocalError('Invalid log export scope');
+    if (this.resetExportBlocked) {
+      throw new OneKeyLocalError('Log export unavailable during app reset');
+    }
+    if (this.resettingLogs) {
+      if (!this.resetFailedDiagnosticExport || !this.resetDiagnosticActive) {
+        throw new OneKeyLocalError('Log export unavailable during app reset');
+      }
+      return this.logExport.begin(async (isCancelled) => {
+        await loggerUtils.flushPendingRepeat();
+        // resetDiagnosticBuffer is already capped at 256 KiB (below both export limits).
+        const snapshot = new Blob(
+          this.resetDiagnosticBuffer.map((item) => item.message),
+          { type: 'text/plain' },
+        );
+        return createLogArchive(snapshot, isCancelled);
+      });
+    }
     const store = this.persistentLogs;
-    if (!store || this.resettingLogs)
-      throw new OneKeyLocalError('Log export unavailable');
+    if (!store)
+      throw new OneKeyLocalError(
+        'Log export unavailable: persistent logger not initialized',
+      );
     return this.logExport.begin(async (isCancelled) => {
       // Web shares the UI heap; extension background must also flush its own tail.
       await loggerUtils.flushPendingRepeat();
@@ -147,13 +225,15 @@ class ServiceLogger extends ServiceBase {
    */
   @backgroundMethod()
   async uploadLogFileViaIpTable(params: {
+    requestId?: string;
     uploadToken: string;
     filePath: string;
     mimeType: string;
     sizeBytes: number;
     timeoutMs: number;
   }): Promise<ILogUploadViaIpTableResult> {
-    const { uploadToken, filePath, mimeType, sizeBytes, timeoutMs } = params;
+    const { uploadToken, filePath, mimeType, sizeBytes, timeoutMs, requestId } =
+      params;
     if (!platformEnv.isNative && !platformEnv.isDesktop) {
       return { route: 'skipped', reason: 'unsupported_platform' };
     }
@@ -179,10 +259,27 @@ class ServiceLogger extends ServiceBase {
 
     try {
       const result = await uploadFileViaIpTable({
+        ...(requestId ? { requestId } : {}),
         url: uploadUrl,
         filePath,
         headers,
         timeout: timeoutMs,
+        ...(requestId
+          ? {
+              onUploadProgress: (bytesSent: number, totalBytes: number) => {
+                appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
+                  stage: ELogUploadStage.Uploading,
+                  requestId,
+                  bytesSent,
+                  totalBytes,
+                  progressPercent: Math.min(
+                    99,
+                    Math.floor((bytesSent / totalBytes) * 100),
+                  ),
+                });
+              },
+            }
+          : {}),
       });
       if (result.route === 'skipped') {
         return result;

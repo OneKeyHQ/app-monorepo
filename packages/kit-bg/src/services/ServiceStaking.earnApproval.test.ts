@@ -109,6 +109,77 @@ describe('Earn approval boundary', () => {
       expect.objectContaining({ params: expect.objectContaining({ vault }) }),
     );
   });
+
+  it('checks a matured Pendle vault with the holding account and requests public details', async () => {
+    const { service, get, getProtocolList, protocol } = harness('Pendle');
+    getProtocolList.mockRestore();
+    const list = jest
+      .spyOn(service, '_getProtocolList')
+      .mockImplementation(async ({ accountAddress }) =>
+        accountAddress === account ? [protocol] : [],
+      );
+    jest.spyOn(service, 'getEarnAccount').mockResolvedValue({
+      accountId: query.accountId,
+      accountAddress: account,
+      networkId: query.networkId,
+      walletId: 'wallet',
+      account: {
+        id: query.accountId,
+        address: account,
+        name: 'Position account',
+        impl: 'evm',
+        coinType: '60',
+        path: '',
+        type: undefined,
+        pub: 'public-key',
+        addressDetail: {
+          isValid: true,
+          networkId: query.networkId,
+          address: account,
+          baseAddress: account,
+          normalizedAddress: account,
+          displayAddress: account,
+          allowEmptyAddress: false,
+        },
+      },
+    });
+    const publicQuery = {
+      networkId: query.networkId,
+      provider: 'pendle',
+      symbol: 'sUSDe',
+      vault,
+    };
+    await expect(service.getProtocolDetailsV2(publicQuery)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    expect(get).not.toHaveBeenCalled();
+    await service.getProtocolDetailsV2({
+      ...publicQuery,
+      accountId: query.accountId,
+      expectedAccountAddress: account,
+      accountForValidationOnly: true,
+    });
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountAddress: account }),
+    );
+    expect(get).toHaveBeenCalledWith(
+      '/earn/v2/stake-protocol/detail',
+      expect.objectContaining({ params: publicQuery }),
+    );
+  });
+
+  it('cancels an account-scoped detail request when its expected address cannot be resolved', async () => {
+    const { service, get } = harness();
+
+    await expect(
+      service.getProtocolDetailsV2({
+        ...query,
+        expectedAccountAddress: account,
+      }),
+    ).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it.each([
     { enabled: false, group: EStakeProtocolGroupEnum.Available },
     { enabled: true, group: EStakeProtocolGroupEnum.WithdrawOnly },

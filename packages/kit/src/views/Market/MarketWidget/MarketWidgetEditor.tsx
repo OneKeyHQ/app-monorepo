@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useNavigationState, usePreventRemove } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { FlatList } from 'react-native';
+import { SectionList } from 'react-native';
 
 import {
   Alert,
@@ -33,8 +33,10 @@ import type {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
+  getMarketWidgetAddressCollisions,
   getMarketWidgetAssetKey,
-  getMarketWidgetAssetSearchText,
+  getMarketWidgetAssetLogoUrls,
+  getMarketWidgetAssetSections,
   getMarketWidgetAssetSubtitle,
   getMarketWidgetAssetTitle,
   getMarketWidgetDisplayAsset,
@@ -50,22 +52,16 @@ import type {
   IModalMarketParamList,
 } from '../router/types';
 
-export const MarketWidgetEditor = () => {
+const MarketWidgetEditorForm = ({
+  profileId: routeProfileId,
+  kind: routeKind,
+  editorSession,
+}: IModalMarketParamList[EModalMarketRoutes.MarketWidgetEditor]) => {
   const intl = useIntl();
   const copy = useMarketWidgetCopy();
   const navigation =
     useAppNavigation<IModalNavigationProp<IModalMarketParamList>>();
   const hasPreviousPage = useNavigationState((state) => state.index > 0);
-  const route = useAppRoute<
-    IModalMarketParamList,
-    EModalMarketRoutes.MarketWidgetEditor
-  >();
-  const {
-    profileId: routeProfileId,
-    kind: routeKind,
-    editorSession,
-  } = route.params;
-  const editor = useMarketWidgetEditorState(editorSession);
   const initializedRef = useRef(false);
   const finishedRef = useRef(false);
   const [kind, setKind] = useState<IMarketWidgetKind>(routeKind ?? 'single');
@@ -74,16 +70,15 @@ export const MarketWidgetEditor = () => {
   const [activeSlot, setActiveSlot] = useState<number>();
   const isPickingAsset = activeSlot !== undefined;
   const [query, setQuery] = useState('');
-  const { searchStocks, cancelSearch, cancelDraft } = editor;
-  useEffect(() => {
-    const normalized = query.trim();
-    if (!normalized || !isPickingAsset || source !== 'hot') return;
-    const timer = setTimeout(() => void searchStocks(normalized), 300);
-    return () => {
-      clearTimeout(timer);
-      cancelSearch();
-    };
-  }, [query, isPickingAsset, source, searchStocks, cancelSearch]);
+  const canSearchRemotely =
+    source === 'hot' || (marketWidget.supportsAssetSearch?.() ?? false);
+  const editor = useMarketWidgetEditorState(
+    editorSession,
+    isPickingAsset && canSearchRemotely ? query.trim() : undefined,
+    routeProfileId,
+    routeKind,
+  );
+  const { searchAssets, cancelDraft } = editor;
   const [saveError, setSaveError] = useState<string>();
   const legacyKind = editor.state?.profiles.find(
     (item) => item.id === routeProfileId,
@@ -194,21 +189,25 @@ export const MarketWidgetEditor = () => {
           kind,
         }),
     );
-  const visibleAssets = useMemo(() => {
-    const search = query.trim().toLowerCase();
-    const candidates = [
-      ...(editor.state?.[source] ?? []),
-      ...(search && source === 'hot' ? (editor.state?.searchAssets ?? []) : []),
-    ];
-    const seen = new Set<string>();
-    return candidates.filter((item) => {
-      const key = getMarketWidgetAssetKey(item);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return !search || getMarketWidgetAssetSearchText(item).includes(search);
-    });
-  }, [editor.state, query, source]);
+  const assetSections = useMemo(
+    () =>
+      getMarketWidgetAssetSections({
+        state: editor.state,
+        source,
+        query,
+        searchQuery: editor.searchQuery,
+      }),
+    [editor.state, editor.searchQuery, query, source],
+  );
 
+  const addressCollisions = useMemo(
+    () =>
+      getMarketWidgetAddressCollisions([
+        ...assetSections.flatMap((section) => section.data),
+        ...displaySlots,
+      ]),
+    [assetSections, displaySlots],
+  );
   const closePicker = useCallback(() => {
     cancelDraft();
     setActiveSlot(undefined);
@@ -300,6 +299,8 @@ export const MarketWidgetEditor = () => {
   const showFooter = isReady && !isPickingAsset;
   let title = kind === 'single' ? copy.singleCoin : copy.marketList;
   if (isPickingAsset) title = copy.coin;
+  else if (settings?.instanceNumber)
+    title = `${title} #${settings.instanceNumber}`;
   return (
     <Page scrollEnabled={false}>
       <Page.Header
@@ -330,18 +331,51 @@ export const MarketWidgetEditor = () => {
                 onChangeText={setQuery}
               />
             </YStack>
-            <FlatList
-              data={visibleAssets}
+            <SectionList
+              sections={assetSections}
+              stickySectionHeadersEnabled={false}
+              renderSectionHeader={({ section }) =>
+                section.key === 'all' ? null : (
+                  <SizableText
+                    px="$5"
+                    py="$2"
+                    size="$headingSm"
+                    color="$textSubdued"
+                  >
+                    {intl.formatMessage({
+                      id:
+                        section.key === 'stocks'
+                          ? ETranslations.perps_token_selector_stocks
+                          : ETranslations.global_universal_search_tabs_tokens,
+                    })}
+                  </SizableText>
+                )
+              }
               keyExtractor={getMarketWidgetAssetKey}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (
                 <ListItem
                   testID={`market-widget-coin-${getMarketWidgetAssetKey(item)}`}
                   renderAvatar={
-                    <Token size="lg" tokenImageUri={item.logoURL} />
+                    <Token
+                      size="lg"
+                      tokenImageUris={getMarketWidgetAssetLogoUrls({
+                        asset: item,
+                        state: editor.state,
+                        source,
+                        kind,
+                      })}
+                      networkId={
+                        item.kind === 'token' ? item.chainId : undefined
+                      }
+                      showNetworkIcon={item.kind === 'token'}
+                    />
                   }
                   title={getMarketWidgetAssetTitle(item)}
-                  subtitle={getMarketWidgetAssetSubtitle(item)}
+                  subtitle={getMarketWidgetAssetSubtitle(
+                    item,
+                    addressCollisions,
+                  )}
                   checkMark={
                     !!slots[activeSlot] &&
                     getMarketWidgetAssetKey(slots[activeSlot]) ===
@@ -354,13 +388,13 @@ export const MarketWidgetEditor = () => {
               )}
               ListEmptyComponent={
                 query &&
-                source === 'hot' &&
+                canSearchRemotely &&
                 (editor.isSearching || editor.searchError) ? (
                   <MarketWidgetStateView
                     privacyMasked={editor.privacyMasked}
                     isLoading={editor.isSearching}
                     hasError={editor.searchError}
-                    onRetry={() => searchStocks(query.trim())}
+                    onRetry={() => searchAssets(query.trim())}
                   />
                 ) : (
                   <Empty
@@ -378,6 +412,19 @@ export const MarketWidgetEditor = () => {
                     }
                   />
                 )
+              }
+              ListFooterComponent={
+                query &&
+                canSearchRemotely &&
+                assetSections.length > 0 &&
+                editor.searchError ? (
+                  <MarketWidgetStateView
+                    privacyMasked={editor.privacyMasked}
+                    isLoading={editor.isSearching}
+                    hasError
+                    onRetry={() => searchAssets(query.trim())}
+                  />
+                ) : undefined
               }
             />
           </YStack>
@@ -406,7 +453,14 @@ export const MarketWidgetEditor = () => {
                   borderColor="$borderSubdued"
                   borderRadius="$3"
                   renderAvatar={
-                    <Token size="lg" tokenImageUri={asset?.logoURL} />
+                    <Token
+                      size="lg"
+                      tokenImageUri={asset?.logoURL}
+                      networkId={
+                        asset?.kind === 'token' ? asset.chainId : undefined
+                      }
+                      showNetworkIcon={asset?.kind === 'token'}
+                    />
                   }
                   title={
                     asset
@@ -416,8 +470,11 @@ export const MarketWidgetEditor = () => {
                         })
                   }
                   subtitle={
-                    asset ? getMarketWidgetAssetSubtitle(asset) : undefined
+                    asset
+                      ? getMarketWidgetAssetSubtitle(asset, 'full')
+                      : undefined
                   }
+                  subtitleProps={{ numberOfLines: 0 }}
                   drillIn
                   disabled={isSaving}
                   onPress={() => setActiveSlot(index)}
@@ -448,5 +505,18 @@ export const MarketWidgetEditor = () => {
         {showFooter ? undefined : <YStack />}
       </Page.Footer>
     </Page>
+  );
+};
+
+export const MarketWidgetEditor = () => {
+  const { params } = useAppRoute<
+    IModalMarketParamList,
+    EModalMarketRoutes.MarketWidgetEditor
+  >();
+  return (
+    <MarketWidgetEditorForm
+      key={[params.profileId, params.kind, params.editorSession].join('/')}
+      {...params}
+    />
   );
 };

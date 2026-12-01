@@ -1,4 +1,4 @@
-import { Mutex, Semaphore } from 'async-mutex';
+import { Semaphore } from 'async-mutex';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
@@ -15,6 +15,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { appRestart } from '@onekeyhq/shared/src/modules3rdParty/appRestart';
@@ -33,8 +34,10 @@ import appStorage, {
 import secureStorageInstance from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
 import type { IOpenUrlRouteInfo } from '@onekeyhq/shared/src/utils/extUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
+import { resetFirstLaunchState } from '@onekeyhq/shared/src/utils/freshInstallDetector';
 import { storeExtensionTokenPreview } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
@@ -58,10 +61,62 @@ import v4dbHubs from '../migrations/v4ToV5Migration/v4dbHubs';
 import { appIsLocked } from '../states/jotai/atoms';
 import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 
+import {
+  APP_RESET_CONTROL_NAME,
+  broadcastAppReset,
+  listenForAppReset,
+  readAppResetMarker,
+  runWithAppResetLock,
+  writeAppResetMarker,
+  writeAppResetPrivacyCleanup,
+} from './appResetState';
+import { takeRecoveryTestFault } from './recoveryTestFaults';
 import ServiceBase from './ServiceBase';
+import { RecoveryCacheErasureError } from './ServiceCloudBackupV2/RecoveryCacheErasureError';
+import { markIdentityRecoveryFailed } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
+import { beginSupabaseAuthAppReset } from './ServicePrime/primeAuthSessionAccess';
 
+import type { IAppResetMarker } from './appResetState';
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
+
+const RESET_REMOTE_DEADLINE_MS = 10_000;
+const RESET_LOCAL_STAGE_DEADLINE_MS = 15_000;
+const RESET_OPTIONAL_CLEANUP_DEADLINE_MS = 1000;
+const RESET_DATABASE_DELETE_WINDOW_MS = 3000;
+const RESET_RECOVERY_STAGE_DEADLINE_MS = 30_000;
+const LIVE_ACTIVITY_RESET_TIMEOUT_MS = 3000;
+const WALLET_CONNECT_INDEXED_DB_NAME = 'WALLET_CONNECT_V2_INDEXED_DB';
+const WORKBOX_EXPIRATION_INDEXED_DB_NAME = 'workbox-expiration';
+const UI_SNAPSHOT_DATABASE = 'onekey-ui-snapshot';
+const BROWSER_LOG_DATABASE = 'OneKeyDiagnosticLogs';
+const OPTIONAL_RESET_DATABASES = new Set([
+  WORKBOX_EXPIRATION_INDEXED_DB_NAME,
+  BROWSER_LOG_DATABASE,
+  UI_SNAPSHOT_DATABASE,
+  'sentry-offline',
+]);
+const OPTIONAL_RESET_BUCKETS = new Set([
+  'diagnostic-logs_onekey-bucket',
+  UI_SNAPSHOT_DATABASE,
+]);
+
+type IResetStageLogger = (
+  stage: string,
+  event: string,
+  details?: { elapsedMs?: number; deadlineMs?: number; detail?: string },
+) => void;
+
+const resetStageErrorDetails = new WeakMap<Error, string>();
+
+function createResetStageError(
+  message: string,
+  stageDetail: string,
+): OneKeyLocalError {
+  const error = new OneKeyLocalError(message);
+  resetStageErrorDetails.set(error, stageDetail);
+  return error;
+}
 
 type IExtensionPrimeWebCheckoutParams = Pick<
   IPrimeWebCheckoutPendingSession,
@@ -160,48 +215,59 @@ class ServiceApp extends ServiceBase {
   }
 
   private async resetNativeLocalSecretEnvelopeKeys() {
-    if (!platformEnv.isNative) {
-      return;
-    }
+    if (!platformEnv.isNative) return;
 
-    try {
-      await deleteMmkvProfileKeyForLocalSecretEnvelope();
-    } catch {
-      defaultLogger.app.error.log('Native LSE MMKV key reset failed');
-    }
-    try {
-      await secureStorageInstance.removeSecureItem(
+    const results = await Promise.allSettled([
+      deleteMmkvProfileKeyForLocalSecretEnvelope(),
+      secureStorageInstance.removeSecureItem(
         DEFAULT_SECURE_STORAGE_LSE_GLOBAL_KEY_REF,
-      );
-    } catch {
-      defaultLogger.app.error.log('Native LSE secure-storage key reset failed');
-    }
+      ),
+    ]);
     localSecretEnvelopeService.clearCapabilityCache();
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new OneKeyLocalError('Native wallet encryption key erasure failed');
+    }
   }
 
-  private async resetData() {
-    await this.backgroundApi.serviceLogger.stopPersistenceForReset();
-    let appStorageClearError: unknown;
-    let nativeJotaiResetError: unknown;
-    // const v4migrationPersistData = await v4migrationPersistAtom.get();
-    // const v4migrationAutoStartDisabled =
-    //   v4migrationPersistData?.v4migrationAutoStartDisabled;
-    // ----------------------------------------------
+  private async resetData(
+    log: IResetStageLogger = () => {},
+    failedStages = new Map<string, unknown>(),
+  ) {
+    const runCleanup = (stage: string, task: () => unknown) =>
+      this.runResetCleanup(log, failedStages, stage, task);
+    if (!this.completedResetCleanups.has('logPersistence')) {
+      await this.runOptionalResetCleanup(log, 'logPersistence', async () => {
+        await this.backgroundApi.serviceLogger.stopPersistenceForReset(
+          true,
+          false,
+        );
+        this.completedResetCleanups.add('logPersistence');
+      });
+    }
 
     // Client-scanned chains keep state in their own databases, outside every store cleared below; failures
     // come back as networks to retry and must not take App Reset down.
-    let privacyChainDropFailed: string[] = [];
+    let privacyChainDropFailed: string[] | null = null;
     try {
-      privacyChainDropFailed =
-        await this.backgroundApi.servicePrivacyChain.dropAllLocalWalletData();
+      privacyChainDropFailed = await this.runResetStage(
+        log,
+        'privacyChain',
+        () => this.backgroundApi.servicePrivacyChain.dropAllLocalWalletData(),
+      );
     } catch {
       console.error('servicePrivacyChain.dropAllLocalWalletData() error');
     }
     defaultLogger.setting.page.clearDataStep('privacyChain-dropLocalData');
+    // The old host records may be the only evidence of an unfinished wipe.
+    await this.markPrivacyResetFailures(log, privacyChainDropFailed);
 
     if (platformEnv.isNative) {
       try {
-        await resetIntercomVisitorStorage();
+        await this.runResetStage(
+          log,
+          'supportVisitor',
+          resetIntercomVisitorStorage,
+        );
       } catch {
         // The general app-storage clear below also revokes a visitor reference
         // if secure-store cleanup fails. Wallet erasure must still continue.
@@ -209,304 +275,663 @@ class ServiceApp extends ServiceBase {
       }
     }
 
-    // clean app storage
-    try {
-      await appStorage.clear();
-    } catch (error) {
-      console.error('appStorage.clear() error');
-      if (platformEnv.isNative) {
-        appStorageClearError = error;
-      }
-    }
-    defaultLogger.setting.page.clearDataStep('appStorage-clear');
+    await runCleanup('appStorage', () => appStorage.clear());
+    await runCleanup('biometricStorage', () =>
+      biologyAuthUtils.deletePassword(),
+    );
+    await runCleanup('syncStorage', () => appStorage.syncStorage.clearAll());
 
-    // clean secure storage (WebAuth password)
-    try {
-      await biologyAuthUtils.deletePassword();
-    } catch {
-      console.error('deleteWebAuthPassword error');
-    }
-
-    try {
-      await appStorage.syncStorage.clearAll();
-    } catch {
-      console.error('syncStorage.clear() error');
-    }
-    defaultLogger.setting.page.clearDataStep('syncStorage-clearAll');
-
-    // Clean jotai MMKV per-key storage (separate instance from syncStorage)
     if (platformEnv.isNative) {
-      try {
+      await runCleanup('jotaiStorage', async () => {
         const { clearNativeJotaiStorageForReset } =
           await import('../states/jotai/jotaiStorage');
         await clearNativeJotaiStorageForReset();
-      } catch (error) {
-        nativeJotaiResetError = error;
-        console.error('jotaiMMKV.clearAll() error', error);
-      }
-      defaultLogger.setting.page.clearDataStep('jotaiMMKV-clearAll');
+      });
+      await runCleanup('firstLaunchState', async () => {
+        if (!(await resetFirstLaunchState())) {
+          throw new OneKeyLocalError(
+            'Failed to reset native first-launch state',
+          );
+        }
+      });
     }
+    await this.runOptionalResetCleanup(
+      log,
+      'snapshotCaches',
+      async (canContinue) => {
+        const { clearAllSnapshotCaches } =
+          await import('@onekeyhq/shared/src/storage/SnapshotCache');
+        if (canContinue()) await clearAllSnapshotCaches();
+      },
+    );
+    await runCleanup('legacyAppStorage', () => v4appStorage.clear());
+    await runCleanup('walletEncryptionKeys', () =>
+      this.resetNativeLocalSecretEnvelopeKeys(),
+    );
 
-    // Clear every UI snapshot namespace: the context-atom snapshot, the SWR
-    // records and the caches a feature declares. On web one database covers
-    // them all; on native each declared namespace is its own file.
-
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { clearAllSnapshotCaches } =
-        require('@onekeyhq/shared/src/storage/SnapshotCache') as typeof import('@onekeyhq/shared/src/storage/SnapshotCache');
-      await clearAllSnapshotCaches();
-    } catch {
-      console.error('clearAllSnapshotCaches() error');
-    }
-    defaultLogger.setting.page.clearDataStep('uiSnapshotCaches-clearAll');
-
-    await timerUtils.wait(100);
-
-    try {
-      await v4appStorage.clear();
-    } catch {
-      console.error('v4appStorage.clear() error');
-    }
-    defaultLogger.setting.page.clearDataStep('v4appStorage-clear');
-    await timerUtils.wait(100);
-
-    // Explicit App Reset performs crypto erasure before Realm is removed. The
-    // two native LSE keys live outside Realm and general app-settings storage.
-    await this.resetNativeLocalSecretEnvelopeKeys();
-    defaultLogger.setting.page.clearDataStep('localSecretEnvelopeKeys-reset');
-
-    // WARNING:
-    // After deleting the realm database on Android, it blocks the thread for about 300ms. Root cause unknown.
-    // Therefore, do not add any Android-specific business logic after cleaning the realm db
-    try {
-      // clean local db
-      await localDb.reset();
-    } catch {
-      console.error('localDb.reset() error');
-    }
-    defaultLogger.setting.page.clearDataStep('localDb-reset');
-
-    try {
-      const isV4DbExist: boolean =
-        await this.backgroundApi.serviceV4Migration.checkIfV4DbExist();
-      if (isV4DbExist) {
-        await v4dbHubs.v4localDb.reset();
-        if (!platformEnv.isNativeAndroid) {
-          await timerUtils.wait(600);
-        }
-      }
-    } catch (_error) {
-      //
-    }
-    defaultLogger.setting.page.clearDataStep('v4localDb-reset');
-
-    if (!platformEnv.isNative) {
-      if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
-        try {
-          const storageBuckets = (globalThis.navigator as INavigator)
-            .storageBuckets;
-          const names = await storageBuckets?.keys();
-          if (names) {
-            for (const name of names) {
-              try {
-                await storageBuckets?.delete(name);
-              } catch (error) {
-                console.error('storageBuckets.delete() error', error);
-              }
-            }
-          }
-        } catch {
-          console.error('storageBuckets.delete() error');
-        }
-        await timerUtils.wait(100);
-        defaultLogger.setting.page.clearDataStep('storageBuckets-delete');
-      }
-
-      if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
-        const shouldDeleteAllOtherIndexedDBs = true;
-        try {
-          if (globalThis?.indexedDB && shouldDeleteAllOtherIndexedDBs) {
-            const indexedDB = globalThis?.indexedDB;
-            const deleteAllIndexedDBs = async () => {
-              const dbNames: IDBDatabaseInfo[] =
-                (await indexedDB?.databases?.()) || [];
-              for (const { name } of dbNames) {
-                if (name) {
-                  try {
-                    await new Promise<void>((resolve, reject) => {
-                      const timer = setTimeout(() => {
-                        reject(new Error(`deleteIndexedDB timeout: ${name}`));
-                      }, 1000);
-
-                      const deleteRequest = indexedDB?.deleteDatabase(name);
-                      deleteRequest.onsuccess = () => {
-                        clearTimeout(timer);
-                        resolve();
-                      };
-                      deleteRequest.onerror = () => {
-                        clearTimeout(timer);
-                        reject(new Error(`deleteIndexedDB error: ${name}`));
-                      };
-                    });
-                  } catch (error) {
-                    console.error('deleteIndexedDB error', error);
-                  }
-                }
-              }
-            };
-            await deleteAllIndexedDBs();
-          }
-        } catch (error) {
-          console.error('deleteAllIndexedDBs error', error);
-        }
-        await timerUtils.wait(100);
-        defaultLogger.setting.page.clearDataStep(
-          'shouldDeleteAllOtherIndexedDBs',
-        );
-      }
-
-      // clear localStorage/sessionStorage
-      if (platformEnv.isRuntimeBrowser) {
-        try {
-          globalThis.localStorage.clear();
-        } catch {
-          console.error('window.localStorage.clear() error');
-        }
-        try {
-          globalThis.sessionStorage.clear();
-        } catch {
-          console.error('window.sessionStorage.clear() error');
-        }
-      } else if (platformEnv.isExtensionBackground) {
-        appEventBus.emit(EAppEventBusNames.ClearStorageOnExtension, undefined);
-        await timerUtils.wait(1200);
-      }
-
-      if (platformEnv.isExtension) {
-        try {
-          await globalThis.chrome.storage.local.clear();
-        } catch {
-          console.error('chrome.storage.local.clear() error');
-        }
-        // try {
-        //   await globalThis.chrome.storage.sync.clear();
-        // } catch {
-        //   console.error('chrome.storage.sync.clear() error');
-        // }
-        try {
-          await globalThis.chrome.storage.session.clear();
-        } catch {
-          console.error('chrome.storage.session.clear() error');
-        }
-        // try {
-        //   await globalThis.chrome.storage.managed.clear();
-        // } catch {
-        //   console.error('chrome.storage.managed.clear() error');
-        // }
-      }
-
-      if (platformEnv.isDesktop) {
-        try {
-          await globalThis.desktopApiProxy?.storage.resetAppConfiguration();
-        } catch (error) {
-          console.error('desktopApi.resetAppConfiguration() error', error);
-        }
-      }
-    }
-    // Written last: the stores above are cleared, including the IndexedDB holding this marker, while the scan
-    // databases (OPFS) survive and the next reset must retry them.
-    if (privacyChainDropFailed.length > 0) {
-      try {
-        await this.backgroundApi.servicePrivacyChain.markLocalDataDropPending({
-          networkIds: privacyChainDropFailed,
-        });
-      } catch {
-        console.error('markLocalDataDropPending error');
-      }
-    }
-
-    if (appStorageClearError) {
-      return Promise.reject(
-        appStorageClearError instanceof Error
-          ? appStorageClearError
-          : new OneKeyLocalError('AppStorage clear failed'),
+    // The wallet records may still be needed to locate Keyless credentials.
+    if (!failedStages.has('keylessStorage')) {
+      await runCleanup('walletDatabase', () =>
+        localDb.reset((bucket) => log('walletDatabase', `blocked:${bucket}`)),
       );
     }
-    if (nativeJotaiResetError) {
-      throw new OneKeyLocalError('Jotai storage reset failed');
+    await runCleanup('legacyWalletDatabase', async () => {
+      if (await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()) {
+        await v4dbHubs.v4localDb.reset();
+      }
+    });
+
+    if (!platformEnv.isNative) {
+      // Origin deletion closes the handles earlier stages may need on retry.
+      if (
+        !failedStages.size &&
+        (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+      ) {
+        await runCleanup('storageBuckets', async () => {
+          const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
+          if (!buckets) return;
+          const names = await buckets.keys();
+          const results = await Promise.allSettled(
+            names.map(async (name) => {
+              if (OPTIONAL_RESET_BUCKETS.has(name)) {
+                await this.runOptionalResetCleanup(
+                  log,
+                  `optionalBucket:${name}`,
+                  () => buckets.delete(name),
+                );
+              } else {
+                await buckets.delete(name);
+              }
+            }),
+          );
+          const failed = results.findIndex(
+            (result) => result.status === 'rejected',
+          );
+          if (failed >= 0) {
+            throw new OneKeyLocalError(
+              `Unable to erase storage bucket ${names[failed]}`,
+            );
+          }
+        });
+        if (!platformEnv.isDesktop) {
+          await runCleanup('otherIndexedDBs', () =>
+            this.clearRemainingBrowserData(log),
+          );
+        }
+      }
+      if (platformEnv.isRuntimeBrowser) {
+        await runCleanup('browserStorage', async () => {
+          globalThis.localStorage.clear();
+          await resetFirstLaunchState();
+        });
+        await runCleanup('browserSessionStorage', () =>
+          globalThis.sessionStorage.clear(),
+        );
+      } else if (platformEnv.isExtensionBackground) {
+        await runCleanup('extensionPageStorage', async () => {
+          appEventBus.emit(
+            EAppEventBusNames.ClearStorageOnExtension,
+            undefined,
+          );
+          await timerUtils.wait(1200);
+        });
+      }
+      if (platformEnv.isExtension) {
+        await runCleanup('extensionStorage', () =>
+          globalThis.chrome.storage.local.clear(),
+        );
+        await runCleanup('extensionSessionStorage', () =>
+          globalThis.chrome.storage.session.clear(),
+        );
+      }
+      if (platformEnv.isDesktop) {
+        await runCleanup('desktopConfiguration', () =>
+          globalThis.desktopApiProxy?.storage.resetAppConfiguration(),
+        );
+      }
+    }
+    if (failedStages.size === 1) throw failedStages.values().next().value;
+    if (failedStages.size > 1) {
+      const details = [...failedStages.entries()]
+        .map(([stage, err]) => {
+          const detail = this.formatResetErrorDetail(err);
+          return detail ? `${stage} (${detail})` : stage;
+        })
+        .join(', ');
+      throw new OneKeyLocalError(
+        `App reset could not complete ${details}. Retry Reset App.`,
+      );
     }
   }
 
-  private resetAppMutex = new Mutex();
+  private deleteClearedBrowserDatabases?: () => void;
+
+  private async clearRemainingBrowserData(log: IResetStageLogger) {
+    const indexedDB = globalThis.indexedDB;
+    let databases: IDBDatabaseInfo[] = [];
+    if (indexedDB?.databases) {
+      databases = await indexedDB.databases();
+    } else if (indexedDB) {
+      databases = [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({
+        name,
+      }));
+    }
+    const cacheCleanup = this.clearBrowserCacheStorage(log);
+    const results = await Promise.allSettled([
+      cacheCleanup,
+      ...databases.map(async ({ name }) => {
+        if (!name || name === APP_RESET_CONTROL_NAME) return;
+        let stage = 'otherIndexedDBs';
+        if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
+          stage = 'walletConnectIndexedDB';
+        } else if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
+          stage = 'workboxExpirationIndexedDB';
+        }
+        try {
+          if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
+            // Give the matching cached assets a chance to be removed first.
+            await cacheCleanup;
+          }
+          // Verify erasure without waiting for other connections to close.
+          const clear = async (canClear?: () => boolean) => {
+            const onBlocked = () => log(stage, 'blocked', { detail: name });
+            await IndexedDBPromised.clearDatabaseForReset(
+              indexedDB,
+              name,
+              onBlocked,
+              canClear,
+              name === BROWSER_LOG_DATABASE
+                ? (transaction) => {
+                    // Keep the retained logger schema ready for fresh writes.
+                    transaction
+                      .objectStore('meta')
+                      .put({ nextId: 1, bytes: 0, count: 0 }, 'state');
+                  }
+                : undefined,
+            );
+            if (!canClear || canClear()) {
+              log(stage, 'cleared', { detail: name });
+            }
+          };
+          if (OPTIONAL_RESET_DATABASES.has(name)) {
+            await this.runOptionalResetCleanup(
+              log,
+              `optionalIndexedDB:${name}`,
+              clear,
+              false,
+            );
+          } else {
+            await clear();
+          }
+        } catch (error) {
+          log(stage, 'clear_failed', {
+            detail: `${name}: ${this.formatResetErrorDetail(error)}`,
+          });
+          throw error;
+        }
+      }),
+    ]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    if (indexedDB) {
+      this.deleteClearedBrowserDatabases = () => {
+        const deadline = Date.now() + RESET_DATABASE_DELETE_WINDOW_MS;
+        for (const { name } of databases) {
+          if (Date.now() >= deadline) break;
+          if (name && name !== APP_RESET_CONTROL_NAME) {
+            try {
+              // Do not await or retry. The browser may keep an already-issued
+              // delete queued beyond this dispatch window.
+              indexedDB.deleteDatabase(name).onerror = (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              };
+            } catch {
+              // A best-effort delete does not affect reset success.
+            }
+          }
+        }
+      };
+    }
+  }
+
+  private async clearBrowserCacheStorage(log: IResetStageLogger) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const clearCaches = async () => {
+      const { caches } = globalThis;
+      if (!caches) return;
+      const names = await caches.keys();
+      // A late enumeration must not start deleting caches after reset.
+      if (timedOut) return;
+      const results = await Promise.allSettled(
+        names.map(async (name) => caches.delete(name)),
+      );
+      if (timedOut) return;
+      let failed = false;
+      results.forEach((result, index) => {
+        if (result.status !== 'rejected') return;
+        failed = true;
+        log('cacheStorage', 'clear_failed', {
+          detail: `${names[index]}: ${this.formatResetErrorDetail(result.reason)}`,
+        });
+      });
+      if (!failed) log('cacheStorage', 'cleared');
+    };
+    try {
+      await Promise.race([
+        clearCaches(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            log('cacheStorage', 'timeout', {
+              deadlineMs: RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
+            });
+            resolve();
+          }, RESET_OPTIONAL_CLEANUP_DEADLINE_MS);
+        }),
+      ]);
+    } catch (error) {
+      log('cacheStorage', 'clear_failed', {
+        detail: this.formatResetErrorDetail(error),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async markPrivacyResetFailures(
+    log: IResetStageLogger,
+    networkIds: string[] | null,
+  ) {
+    if (networkIds?.length === 0) return;
+    await this.runResetStage(log, 'privacyChainRetry', () =>
+      writeAppResetPrivacyCleanup({
+        id: stringUtils.generateUUID(),
+        networkIds,
+      }),
+    );
+  }
+
+  private resetRequest?: Promise<void>;
+
+  private resetMarker?: IAppResetMarker;
+
+  private readonly runningResetStages = new Map<string, Promise<unknown>>();
+
+  private readonly completedResetCleanups = new Set<string>();
+
+  private async runOptionalResetCleanup(
+    log: IResetStageLogger,
+    stage: string,
+    task: (canContinue: () => boolean) => unknown,
+    rejoinPending = true,
+  ) {
+    let active = true;
+    try {
+      await this.runResetStage(
+        log,
+        stage,
+        () => task(() => active),
+        RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
+        rejoinPending,
+      );
+    } catch {
+      // runResetStage records the failure, but this is not required erasure.
+    } finally {
+      active = false;
+    }
+  }
+
+  private async runResetCleanup(
+    log: IResetStageLogger,
+    failedStages: Map<string, unknown>,
+    stage: string,
+    task: () => unknown,
+  ) {
+    if (this.completedResetCleanups.has(stage)) return;
+    try {
+      await this.runResetStage(log, stage, async () => {
+        await task();
+        this.completedResetCleanups.add(stage);
+      });
+    } catch (error) {
+      failedStages.set(stage, error);
+    }
+  }
+
+  private formatResetErrorDetail(error: unknown): string {
+    if (error instanceof Error && resetStageErrorDetails.has(error)) {
+      return resetStageErrorDetails.get(error) ?? '';
+    }
+    if (error instanceof Error) {
+      const message = error.message?.trim().replace(/\.+$/, '');
+      const name = error.name?.trim();
+      if (
+        name &&
+        name !== 'Error' &&
+        name !== 'OneKeyLocalError' &&
+        message &&
+        !message.startsWith(name)
+      ) {
+        return `${name}: ${message}`;
+      }
+      return message || name || '';
+    }
+    return error === null || error === undefined
+      ? ''
+      : String(error).trim().replace(/\.+$/, '');
+  }
+
+  private async runResetStage<T>(
+    log: IResetStageLogger,
+    stage: string,
+    task: () => T | Promise<T>,
+    deadlineMs = RESET_LOCAL_STAGE_DEADLINE_MS,
+    rejoinPending = true,
+  ): Promise<T> {
+    const start = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    log(stage, 'start', { deadlineMs });
+    try {
+      // Rejoin a native or database operation after its deadline.
+      // Starting another delete could leave it queued behind a successful retry.
+      const pending =
+        (rejoinPending
+          ? (this.runningResetStages.get(stage) as Promise<T> | undefined)
+          : undefined) ?? Promise.resolve().then(task);
+      this.runningResetStages.set(stage, pending);
+      const clearPending = () => {
+        if (this.runningResetStages.get(stage) === pending) {
+          this.runningResetStages.delete(stage);
+        }
+      };
+      void pending.then(clearPending, clearPending);
+      const result = await Promise.race([
+        pending,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            log(stage, 'timeout', {
+              elapsedMs: Date.now() - start,
+              deadlineMs,
+            });
+            reject(
+              createResetStageError(
+                `App reset timed out at ${stage}. Retry Reset App.`,
+                'timed out',
+              ),
+            );
+          }, deadlineMs);
+        }),
+      ]);
+      log(stage, 'completed', { elapsedMs: Date.now() - start });
+      return result;
+    } catch (error) {
+      const detail = this.formatResetErrorDetail(error);
+      log(stage, 'failed', {
+        elapsedMs: Date.now() - start,
+        deadlineMs,
+        ...(detail ? { detail } : undefined),
+      });
+      if (error instanceof RecoveryCacheErasureError || timedOut) throw error;
+      throw createResetStageError(
+        detail
+          ? `App reset could not complete ${stage}: ${detail}. Retry Reset App.`
+          : `App reset could not complete ${stage}. Retry Reset App.`,
+        detail,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private runResetRemoteJobs(
+    log: IResetStageLogger,
+    revokeAuth: (signal: AbortSignal) => Promise<string>,
+  ) {
+    const controller = new AbortController();
+    const start = Date.now();
+    const deadline = setTimeout(
+      () => controller.abort(),
+      RESET_REMOTE_DEADLINE_MS,
+    );
+    const run = async (stage: string, task: () => Promise<unknown>) => {
+      log(stage, 'start', { deadlineMs: RESET_REMOTE_DEADLINE_MS });
+      try {
+        const result = await task();
+        if (!controller.signal.aborted) {
+          log(stage, result === 'skipped' ? 'skipped' : 'completed', {
+            elapsedMs: Date.now() - start,
+          });
+        }
+      } catch {
+        if (!controller.signal.aborted)
+          log(stage, 'failed', { elapsedMs: Date.now() - start });
+      }
+    };
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        log('remote', 'timeout', { elapsedMs: Date.now() - start });
+      },
+      { once: true },
+    );
+    void Promise.all([
+      run('remoteAuth', () => revokeAuth(controller.signal)),
+      run('remoteNotification', () =>
+        this.backgroundApi.serviceNotification.unregisterClient({
+          signal: controller.signal,
+        }),
+      ),
+      run('remoteGoogle', async () => {
+        if (
+          !platformEnv.isNativeAndroid ||
+          !(await isAvailable()) ||
+          controller.signal.aborted
+        ) {
+          return 'skipped';
+        }
+        await logoutFromGoogleDrive(true, { signal: controller.signal });
+        return 'completed';
+      }),
+    ]).finally(() => clearTimeout(deadline));
+  }
 
   @backgroundMethod()
-  async resetApp(options: { preserveBackupRecovery?: boolean } = {}) {
-    return this.resetAppMutex.runExclusive(async () => {
+  async resetApp({
+    preserveBackupRecovery = false,
+  }: { preserveBackupRecovery?: boolean } = {}) {
+    if (this.resetRequest) return this.resetRequest;
+    return this.startAppReset(
+      this.resetMarker ?? {
+        operationId: stringUtils.generateUUID(),
+        preserveBackupRecovery,
+      },
+      !this.resetMarker,
+    );
+  }
+
+  async resumeInterruptedAppReset(): Promise<boolean> {
+    listenForAppReset(() => {
+      resetUtils.startResetting();
+      markIdentityRecoveryFailed('appReset:otherWindow');
+      beginSupabaseAuthAppReset();
+      this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
+    });
+    const marker = await readAppResetMarker();
+    if (!marker) return false;
+    if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
+      await runWithAppResetLock(async () => {
+        resetUtils.startResetting();
+        const log = this.buildResetLogger(marker);
+        await this.runResetStage(log, 'otherIndexedDBs', () =>
+          this.clearRemainingBrowserData(log),
+        );
+        await this.finishAppReset(log);
+        resetUtils.endResetting();
+      });
+      return false;
+    }
+    await this.startAppReset(marker, false);
+    return true;
+  }
+
+  private async startAppReset(marker: IAppResetMarker, tryRemote: boolean) {
+    this.backgroundApi.serviceCloudBackupV2?.beginLocalRecoveryReset?.();
+    const request = runWithAppResetLock(async () => {
+      const pendingMarker = await readAppResetMarker().catch(() => undefined);
+      if (!tryRemote && !this.resetMarker && !pendingMarker) return;
+      const currentMarker = pendingMarker ?? marker;
+      if (this.resetMarker?.operationId !== currentMarker.operationId) {
+        this.completedResetCleanups.clear();
+        this.deleteClearedBrowserDatabases = undefined;
+      }
+      this.resetMarker = currentMarker;
+      this.backgroundApi.serviceLogger?.beginResetAttempt?.();
       try {
-        await this.resetAppInternal(options);
+        await this.resetAppInternal(currentMarker, tryRemote && !pendingMarker);
       } catch (error) {
-        await this.backgroundApi.serviceCloudBackupV2.finishLocalRecoveryReset();
+        this.backgroundApi.serviceLogger?.markResetFailed?.();
         throw error;
       }
     });
+    this.resetRequest = request;
+    try {
+      await request;
+    } finally {
+      this.resetRequest = undefined;
+    }
   }
 
-  private async resetAppInternal({
-    preserveBackupRecovery = false,
-  }: { preserveBackupRecovery?: boolean } = {}) {
-    let recoveryErasureFailed = false;
-    // Unknown/programmatic callers retain the existing secure-erasure default.
-    try {
-      await this.backgroundApi.serviceCloudBackupV2.prepareLocalRecoveryForReset(
-        {
-          preserve: preserveBackupRecovery,
-        },
-      );
-    } catch {
-      // Still erase wallet secrets if recovery storage is unavailable.
-      recoveryErasureFailed = true;
-    }
-    defaultLogger.prime.subscription.onekeyIdLogout({
-      reason: 'ServiceApp.resetApp',
-    });
-    try {
-      await this.backgroundApi.serviceIdentityExit.prepareIdentityAuthForAppReset();
-    } catch {
-      // App Reset must remain available when identity recovery itself is
-      // broken; resetData clears the same persisted identity state.
-      defaultLogger.setting.page.clearDataStep('identityAuthCleanup-skipped');
-    }
+  private buildResetLogger(marker: IAppResetMarker): IResetStageLogger {
+    return (stage, event, details) =>
+      defaultLogger.setting.page.appResetStage({
+        operationId: marker.operationId,
+        stage,
+        event,
+        ...details,
+      });
+  }
 
-    defaultLogger.setting.page.clearDataStep('servicePrime-apiLogout');
-    void this.backgroundApi.serviceNotification.unregisterClient();
-    defaultLogger.setting.page.clearDataStep(
-      'serviceNotification-unregisterClient',
+  private async finishAppReset(log: IResetStageLogger) {
+    await this.runResetStage(log, 'clearResetMarker', () =>
+      writeAppResetMarker(),
     );
-    // logout from Google Drive
-    if (platformEnv.isNativeAndroid && (await isAvailable())) {
-      void logoutFromGoogleDrive(true);
-      defaultLogger.setting.page.clearDataStep('logoutFromGoogleDrive');
+    const deleteDatabases = this.deleteClearedBrowserDatabases;
+    this.deleteClearedBrowserDatabases = undefined;
+    deleteDatabases?.();
+    log('localCleanup', 'reset_completed');
+    broadcastAppReset('completed');
+  }
+
+  private async resetAppInternal(marker: IAppResetMarker, tryRemote: boolean) {
+    const log = this.buildResetLogger(marker);
+    if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
+      await this.restartAfterAppReset(log);
+      return;
     }
-    await timerUtils.wait(1000);
 
     resetUtils.startResetting();
-    defaultLogger.setting.page.clearDataStep('startResetting');
-    try {
-      defaultLogger.setting.page.clearDataStep('resetData-start');
-      await this.resetData();
-      defaultLogger.setting.page.clearDataStep('resetData-end');
-      if (recoveryErasureFailed) {
-        throw new OneKeyLocalError('Recovery cache erasure failed');
+    void this.backgroundApi.servicePrimeCloudSync
+      ?.clearCachedSyncCredential()
+      .catch(() => {
+        log('cloudSync', 'cancel_failed');
+      });
+    markIdentityRecoveryFailed(marker.operationId);
+    appEventBus.emit(EAppEventBusNames.AppResetIsolating, undefined);
+    broadcastAppReset('isolating');
+    const auth = beginSupabaseAuthAppReset();
+    await this.runResetStage(log, 'resetMarker', () =>
+      writeAppResetMarker(marker),
+    );
+    let liveActivityCleanupFailed = false;
+    if (platformEnv.isNativeIOS) {
+      try {
+        await this.runResetStage(
+          log,
+          'liveActivityCleanup',
+          () =>
+            this.backgroundApi.serviceLiveActivity.stopForPrivacyTransition(),
+          LIVE_ACTIVITY_RESET_TIMEOUT_MS,
+        );
+      } catch {
+        // Continue erasing wallet data even if the system card could not close.
+        liveActivityCleanupFailed = true;
       }
-    } catch (error) {
-      console.error('resetData error', error);
-      throw error;
-    } finally {
-      resetUtils.endResetting();
-      defaultLogger.setting.page.clearDataStep('endResetting');
+    }
+    if (tryRemote) {
+      this.runResetRemoteJobs(log, async (signal) => {
+        const simulateTimeout =
+          await takeRecoveryTestFault('resetRemoteTimeout');
+        if (signal.aborted) return 'skipped';
+        if (simulateTimeout) {
+          log('remoteAuth', 'developer_fault_injected');
+          appEventBus.emit(EAppEventBusNames.ShowToast, {
+            method: 'error',
+            title: '开发者模拟：远程撤销请求挂起',
+            message: '本地重置继续，远程请求最多等待 10 秒。',
+          });
+          return auth.revoke(signal, { simulateTimeout: true });
+        }
+        return auth.revoke(signal);
+      });
     }
 
+    let recoveryErasureFailed = false;
+    try {
+      await this.runResetStage(
+        log,
+        'recoveryDrain',
+        () =>
+          this.backgroundApi.serviceCloudBackupV2.prepareLocalRecoveryForReset({
+            preserve: marker.preserveBackupRecovery,
+          }),
+        RESET_RECOVERY_STAGE_DEADLINE_MS,
+      );
+    } catch (error) {
+      if (!(error instanceof RecoveryCacheErasureError)) {
+        const detail = this.formatResetErrorDetail(error);
+        throw new OneKeyLocalError(
+          detail
+            ? `App reset could not drain recovery tasks: ${detail}. Retry Reset App.`
+            : 'App reset could not drain recovery tasks. Retry Reset App.',
+        );
+      }
+      recoveryErasureFailed = true;
+    }
+    const failedStages = new Map<string, unknown>();
+    await this.runResetCleanup(log, failedStages, 'identityStorage', () =>
+      auth.erase(),
+    );
+    await this.runResetCleanup(log, failedStages, 'keylessStorage', () =>
+      this.backgroundApi.serviceKeylessWallet?.eraseKeylessStorageForAppReset(),
+    );
+    await this.resetData(log, failedStages);
+    if (recoveryErasureFailed) throw new RecoveryCacheErasureError();
+    if (platformEnv.isDesktop) {
+      // Reload to stop renderer-owned writers before sweeping remaining
+      // IndexedDB data. This phase uses the same clear as Web and extension.
+      const nextMarker: IAppResetMarker = {
+        ...marker,
+        desktopIndexedDBCleanup: true,
+      };
+      await this.runResetStage(log, 'resetMarker', () =>
+        writeAppResetMarker(nextMarker),
+      );
+      this.resetMarker = nextMarker;
+    } else {
+      await this.finishAppReset(log);
+    }
+
+    await this.restartAfterAppReset(log);
+    if (liveActivityCleanupFailed) {
+      throw new OneKeyLocalError('Live Activity cleanup failed');
+    }
+  }
+
+  private async restartAfterAppReset(log: IResetStageLogger) {
     if (!platformEnv.isNative && (platformEnv.isWeb || platformEnv.isDesktop)) {
       // reset route/href
       try {
@@ -527,10 +952,12 @@ class ServiceApp extends ServiceBase {
     // is now holding stale state and bundle moduleIds may have re-keyed via
     // OTA. mode=All forces both runtimes cold so nothing reads from the
     // dead state.
-    await this.restartApp({
-      mode: EAppRestartMode.All,
-      reason: 'auth.resetData',
-    });
+    await this.runResetStage(log, 'restart', () =>
+      this.restartApp({
+        mode: EAppRestartMode.All,
+        reason: 'auth.resetData',
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -541,6 +968,9 @@ class ServiceApp extends ServiceBase {
   @backgroundMethod()
   async dispatchUnlockJob() {
     defaultLogger.app.page.dispatchUnlockJob();
+    void this.backgroundApi.serviceStarknetPrivacy
+      .prepareUnlockedViewingKeys()
+      .catch(() => undefined);
     appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
   }
 
@@ -737,6 +1167,7 @@ class ServiceApp extends ServiceBase {
     from?: EEnterWay;
     showFavoriteButton?: boolean;
     marketTokenCategory?: string;
+    entryCategory?: string;
     tokenDetailPreview?: IMarketTokenDetailPreview;
   }) {
     const {
@@ -750,6 +1181,7 @@ class ServiceApp extends ServiceBase {
       from,
       showFavoriteButton,
       marketTokenCategory,
+      entryCategory,
       tokenDetailPreview,
     } = params;
     const routeParams: IOpenUrlRouteInfo['params'] = {};
@@ -772,6 +1204,9 @@ class ServiceApp extends ServiceBase {
     }
     if (marketTokenCategory) {
       routeParams.marketTokenCategory = marketTokenCategory;
+    }
+    if (entryCategory) {
+      routeParams.entryCategory = entryCategory;
     }
     if (marketTokenId) {
       routeParams.marketTokenId = marketTokenId;
@@ -812,6 +1247,7 @@ class ServiceApp extends ServiceBase {
     network?: string;
     isNative?: boolean;
     from?: EEnterWay;
+    entryCategory?: string;
     disableTrade?: boolean;
     showFavoriteButton?: boolean;
   }) {
@@ -824,6 +1260,7 @@ class ServiceApp extends ServiceBase {
       network,
       isNative,
       from,
+      entryCategory,
       disableTrade,
       showFavoriteButton,
     } = params;
@@ -849,6 +1286,9 @@ class ServiceApp extends ServiceBase {
     }
     if (from) {
       routeParams.from = from;
+    }
+    if (entryCategory) {
+      routeParams.entryCategory = entryCategory;
     }
     if (typeof disableTrade === 'boolean') {
       routeParams.disableTrade = disableTrade;

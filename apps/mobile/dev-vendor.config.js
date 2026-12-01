@@ -6,6 +6,7 @@ const SCHEMA_VERSION = 4;
 const STRATEGY_VERSION = 5;
 const NATIVE_CONTRACT_VERSION = 3;
 const NATIVE_LOADER_PROTOCOL_VERSION = 2;
+const SHELL_BUILD_RULES_VERSION = 1;
 const RELEASE_SCHEMA_VERSION = 2;
 const RELEASE_ASSET_PREFIX = 'metro-dev-prebundle';
 const RELEASE_ATTESTATION_BUNDLE_NAME = `${RELEASE_ASSET_PREFIX}-attestations.jsonl`;
@@ -62,9 +63,7 @@ const fingerprintFiles = [
   'development/envExposedToClient.js',
   'development/platformEnvDefine.js',
   'package.json',
-  // Native font family names are baked into the vendor bundle; the generated
-  // manifest keeps private-font vendor bundles apart from fallback ones.
-  'packages/components/src/hocs/Provider/fonts/brand/manifest.ts',
+  // The generated font manifest is a workspace module served by Metro.
   'packages/components/src/hocs/Provider/fonts/brandFont.ts',
   'packages/components/src/utils/scale.ts',
   'packages/components/src/utils/webFontFamily.ts',
@@ -114,6 +113,7 @@ const nativeContractDependencies = {
     '@onekeyfe/react-native-perf-memory',
     '@onekeyfe/react-native-perf-stats',
     '@onekeyfe/react-native-perp-depth-bar',
+    '@onekeyfe/react-native-qr-scanner',
     '@onekeyfe/react-native-range-downloader',
     '@onekeyfe/react-native-scroll-guard',
     '@onekeyfe/react-native-segment-slider',
@@ -136,7 +136,6 @@ const nativeContractDependencies = {
     'expo-application',
     'expo-asset',
     'expo-blur',
-    'expo-camera',
     'expo-clipboard',
     'expo-constants',
     'expo-crypto',
@@ -162,7 +161,6 @@ const nativeContractDependencies = {
     'react-native',
     'react-native-aes-crypto',
     'react-native-ble-plx',
-    'react-native-camera-kit',
     'react-native-cloud-fs',
     'react-native-dns-lookup',
     'react-native-fast-pbkdf2',
@@ -209,25 +207,33 @@ const nativeContractFiles = {
 const nativeContractDirectories = {
   android: [
     'apps/mobile/android/app/src/main',
+    // Native contract covers all Android flavors (including non-prod Google builds).
     'apps/mobile/android/app-update-noop/src/main',
   ],
   ios: ['apps/mobile/ios/OneKeyWallet'],
   shared: [],
 };
 
+const nativeIconResourceDirectories = [
+  'packages/components/svg',
+  'development/onekey-icons',
+];
+
 const shellInputDirectories = {
   android: [
     'apps/mobile/android/app/src',
-    'apps/mobile/android/app-update-noop/src',
     'apps/mobile/android/build-logic',
     'apps/mobile/android/mmkv',
   ],
   ios: [
+    'apps/mobile/ios/LiveActivity',
+    'apps/mobile/ios/OneKeyAppClip',
     'apps/mobile/ios/OneKeyLogo.icon',
     'apps/mobile/ios/OneKeyMarketWidget',
     'apps/mobile/ios/OneKeyWallet',
     'apps/mobile/ios/ServiceExtension',
     'apps/mobile/ios/SharedMarketWidget',
+    'apps/mobile/ios/SharedAppClipAttribution',
     'apps/mobile/ios/bn.lproj',
     'apps/mobile/ios/de.lproj',
     'apps/mobile/ios/en.lproj',
@@ -252,19 +258,17 @@ const shellInputDirectories = {
     'apps/mobile/ios/zh-Hans.lproj',
     'apps/mobile/ios/zh-Hant.lproj',
   ],
-  shared: ['packages/components/svg', 'development/onekey-icons'],
+  shared: nativeIconResourceDirectories,
 };
 
 const shellInputFiles = {
   android: [
-    '.github/workflows/mobile-dev-shell-android.yml',
-    'apps/mobile/android/app-update-noop/build.gradle',
     'apps/mobile/android/app/build.gradle',
     'apps/mobile/android/app/debug.keystore',
     'apps/mobile/android/app/google-services.json',
-    'apps/mobile/android/app/proguard-rules.pro',
     'apps/mobile/android/build.gradle',
     'apps/mobile/android/gradle.properties',
+    'apps/mobile/android/gradle/verification-metadata.xml',
     'apps/mobile/android/gradle/wrapper/gradle-wrapper.jar',
     'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties',
     'apps/mobile/android/gradlew',
@@ -272,19 +276,20 @@ const shellInputFiles = {
     'apps/mobile/android/settings.gradle',
   ],
   ios: [
-    '.github/workflows/mobile-dev-shell-ios-simulator.yml',
     'apps/mobile/ios/.xcode.env',
     'apps/mobile/ios/AppDelegate.swift',
     'apps/mobile/ios/OneKeyWallet.xcodeproj/project.pbxproj',
     'apps/mobile/ios/OneKeyWallet.xcodeproj/xcshareddata/xcschemes/OneKeyWallet.xcscheme',
     'apps/mobile/ios/OneKeyWallet.xcworkspace/contents.xcworkspacedata',
-    'apps/mobile/ios/OneKeyWallet.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist',
     'apps/mobile/ios/Podfile',
     'apps/mobile/ios/Podfile.lock',
     'apps/mobile/ios/Podfile.properties.json',
     'apps/mobile/ios/PrivacyInfo.xcprivacy',
     'apps/mobile/ios/sentry.properties',
-    'apps/mobile/scripts/mobile-dev-shell-resource.js',
+    'apps/mobile/scripts/inject-sentry-native-config.sh',
+    'apps/mobile/scripts/ios-simulator-signing.js',
+    'packages/components/src/hocs/Provider/fonts/GeistMono-Medium.ttf',
+    'packages/components/src/hocs/Provider/fonts/GeistMono-Regular.ttf',
   ],
   shared: [
     'apps/mobile/native/mmkv/checked-sync.patch',
@@ -293,6 +298,10 @@ const shellInputFiles = {
     'apps/mobile/react-native.config.js',
     'apps/mobile/scripts/build-mobile-dev-shell.js',
     'development/scripts/prepare-mmkv-source.js',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Bold.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Medium.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-Regular.ttf',
+    'packages/components/src/hocs/Provider/fonts/fallback/Inter-SemiBold.ttf',
     'yarn.lock',
   ],
 };
@@ -328,6 +337,7 @@ module.exports = {
   RELEASE_ATTESTATION_BUNDLE_NAME,
   RELEASE_SCHEMA_VERSION,
   SCHEMA_VERSION,
+  SHELL_BUILD_RULES_VERSION,
   SOURCE_REPOSITORY,
   STRATEGY_VERSION,
   applyTransformationEnvironment,
@@ -339,6 +349,7 @@ module.exports = {
   nativeContractDependencies,
   nativeContractDirectories,
   nativeContractFiles,
+  nativeIconResourceDirectories,
   getTransformationEnvironment,
   isVendorModule(moduleKey) {
     return moduleKey.startsWith('node_modules/');
@@ -355,6 +366,11 @@ module.exports = {
   shellInputDirectories,
   shellInputFiles,
   shellInputIgnoredDirectories: [
+    'apps/mobile/android/app/src/androidTest',
+    'apps/mobile/android/app/src/detox',
+    'apps/mobile/android/app/src/google',
+    'apps/mobile/android/app/src/huawei',
+    'apps/mobile/android/app/src/release',
     'apps/mobile/android/app/src/main/assets/web-embed',
     'apps/mobile/ios/OneKeyWallet/web-embed',
   ],

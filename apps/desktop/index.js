@@ -20,10 +20,16 @@ import '@onekeyhq/kit-bg/src/hydration/hydrate';
 // imports behind the hardened runtime.
 import '@onekeyhq/kit-bg/src/desktopApis/instance/desktopApiProxy';
 import '@onekeyhq/shared/src/security/sesHarden/installDesktopRenderer';
+import { initFirstLaunchForApp } from '@onekeyhq/shared/src/utils/freshInstallDetector';
 
 import { registerRootComponent } from 'expo';
 
+import { preloadDesktopSidebarIcons } from '#onekey-icon-assets';
+
 import App from './App';
+
+initFirstLaunchForApp();
+preloadDesktopSidebarIcons();
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,

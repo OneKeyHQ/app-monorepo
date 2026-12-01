@@ -32,6 +32,7 @@ export interface ICreateBucketTransactionOptions extends IDBTransactionOptions {
    * recoverable state into a dead end.
    */
   allowWhenStorageFull?: boolean;
+  onNativeTransaction?: (transaction: IDBTransaction) => void;
 }
 
 export interface IDBInitOptions<DBTypes extends DBSchema | unknown = unknown> {
@@ -228,7 +229,8 @@ export class IndexedDBPromised<
     mode: Mode,
     options?: ICreateBucketTransactionOptions,
   ): Promise<IndexedDBTransactionPromised<DBTypes, Names, Mode>> {
-    const { allowWhenStorageFull, ...restOptions } = options ?? {};
+    const { allowWhenStorageFull, onNativeTransaction, ...restOptions } =
+      options ?? {};
     if (mode !== 'readonly' && !allowWhenStorageFull) {
       storageChecker.checkIfDiskIsFullSync();
     }
@@ -241,7 +243,13 @@ export class IndexedDBPromised<
 
     const openTransaction = async () => {
       const nativeDB = await this.open();
-      return nativeDB.transaction(storeNamesArray, mode, nativeOptions);
+      const transaction = nativeDB.transaction(
+        storeNamesArray,
+        mode,
+        nativeOptions,
+      );
+      onNativeTransaction?.(transaction);
+      return transaction;
     };
 
     let tx: IDBTransaction;
@@ -262,6 +270,7 @@ export class IndexedDBPromised<
       db: this,
       mode,
       tx,
+      trackFinished: !!onNativeTransaction,
     });
   }
 
@@ -283,6 +292,10 @@ export class IndexedDBPromised<
         trigger,
       });
     }
+    // Drop the cached Storage Bucket factory too: when a bucket is deleted or
+    // evicted, reusing its old IDBFactory fails every later open() with
+    // UnknownError instead of opening a fresh bucket.
+    this.nativeDBFactory = null;
   }
 
   /**
@@ -653,16 +666,79 @@ export class IndexedDBPromised<
     return bucket.indexedDB;
   }
 
+  // Clear data without a version change. Deleting a database waits for
+  // every open connection, including other windows and third-party SDKs.
+  static async clearDatabaseForReset(
+    factory: IDBFactory,
+    name: string,
+    onBlocked?: () => void,
+    canClear?: () => boolean,
+    afterClear?: (transaction: IDBTransaction) => void,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const request = factory.open(name);
+      if (onBlocked) request.addEventListener('blocked', onBlocked);
+      let missing = false;
+      request.onupgradeneeded = () => {
+        // The database may have disappeared since it was listed.
+        missing = true;
+        request.transaction?.abort();
+      };
+      request.onerror = () => {
+        if (missing && request.error?.name === 'AbortError') {
+          resolve();
+        } else {
+          reject(request.error);
+        }
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          // Optional reset must not clear data written after it has finished.
+          if (canClear && !canClear()) {
+            resolve();
+            return;
+          }
+          const stores = Array.from(db.objectStoreNames);
+          if (stores.length === 0) {
+            resolve();
+            return;
+          }
+          const tx = db.transaction(stores, 'readwrite');
+          tx.oncomplete = () => resolve();
+          tx.onabort = () =>
+            reject(tx.error ?? new OneKeyLocalError(`${name} clear aborted`));
+          try {
+            for (const store of stores) {
+              tx.objectStore(store).clear();
+            }
+            afterClear?.(tx);
+          } catch (error) {
+            tx.abort();
+            reject(error);
+          }
+        } catch (error) {
+          reject(error);
+        } finally {
+          db.close();
+        }
+      };
+    });
+  }
+
   static async deleteDatabase({
     bucketName,
     name,
+    onBlocked,
   }: {
     bucketName: string;
     name: string;
+    onBlocked?: () => void;
   }): Promise<IDBDatabase> {
     const dbFactory =
       await IndexedDBPromised.getBucketIndexedDBFactory(bucketName);
     const request: IDBOpenDBRequest = dbFactory.deleteDatabase(name);
+    if (onBlocked) request.addEventListener('blocked', onBlocked);
     return indexedDBPromisedUtils.toPromiseResult({ request });
     // return new Promise((resolve, reject) => {
     //   request.onerror = (event) => {
