@@ -527,7 +527,11 @@ async function validatePublicAccountData(
   if (account.impl === 'nostr' && /^[0-9a-fA-F]{64}$/.test(publicKey))
     publicKey = `02${publicKey}`;
   const curve = account.impl === 'neo' ? 'nistp256' : networkInfo.curve;
-  if (snapshot.version === 2 && !validPublicKey(publicKey, curve)) return false;
+  if (
+    (snapshot.version === 2 || snapshot.version === 3) &&
+    !validPublicKey(publicKey, curve)
+  )
+    return false;
   let derivedAddress: string;
   let derivedAddresses: Record<string, string> | undefined;
   if (account.impl === 'alph') {

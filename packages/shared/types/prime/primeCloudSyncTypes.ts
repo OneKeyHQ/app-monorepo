@@ -17,11 +17,17 @@ import type { ICloudPublicAccountSnapshot } from './publicAccountSnapshot';
 import type { IServerNetwork } from '..';
 import type { EPrimeCloudSyncDataType } from '../../src/consts/primeConsts';
 import type { IAvatarInfo } from '../../src/utils/emojiUtils';
+import type { IQrWalletAirGapAccount } from '../account';
 import type { IBotWalletMetadata, IBotWalletStatus } from '../botWallet';
 import type { IDBCustomRpc } from '../customRpc';
+import type { IOneKeyDeviceFeatures, IOneKeyDeviceType } from '../device';
 import type { IKeylessCloudSyncCredential } from '../keylessCloudSync';
 import type { IMarketWatchListItemV2 } from '../market';
 import type { ICloudSyncCustomToken } from '../token';
+import type { EFirmwareType } from '@onekeyfe/hd-shared';
+
+export type EOneKeyAppFirmwareType = EFirmwareType;
+export type IWalletAvatar = IAvatarInfo;
 
 // for user to manual resolve diff items
 export type ICloudSyncServerDiffItem = {
@@ -30,6 +36,7 @@ export type ICloudSyncServerDiffItem = {
   serverPayload:
     | ICloudSyncPayloadLock
     | ICloudSyncPayloadWallet
+    | ICloudSyncPayloadQrWallet
     | ICloudSyncPayloadBotWallet
     | ICloudSyncPayloadAccount
     | ICloudSyncPayloadIndexedAccount
@@ -186,6 +193,12 @@ export type ICloudSyncTargetWallet = ICloudSyncTargetBase & {
   dbDevice: IDBDevice | undefined;
 };
 
+export type ICloudSyncTargetQrWallet = ICloudSyncTargetBase & {
+  dataType: EPrimeCloudSyncDataType.QrWallet;
+  wallet: IDBWallet & ICloudSyncPayloadDbWalletFields;
+  dbDevice: IDBDevice | undefined;
+};
+
 export type ICloudSyncBotWalletRecord = {
   walletId: string;
   metadata: IBotWalletMetadata;
@@ -253,6 +266,7 @@ export type ICloudSyncTargetAddressBook = ICloudSyncTargetBase & {
 
 export interface ICloudSyncTargetMap {
   [EPrimeCloudSyncDataType.Wallet]: ICloudSyncTargetWallet;
+  [EPrimeCloudSyncDataType.QrWallet]: ICloudSyncTargetQrWallet;
   [EPrimeCloudSyncDataType.BotWallet]: ICloudSyncTargetBotWallet;
   [EPrimeCloudSyncDataType.Account]: ICloudSyncTargetAccount;
   [EPrimeCloudSyncDataType.IndexedAccount]: ICloudSyncTargetIndexedAccount;
@@ -276,6 +290,10 @@ export type ICloudSyncKeyInfoWallet = ICloudSyncKeyInfoBase & {
   // walletType: IDBWalletType;
   // walletHash: string | undefined;
   // hwDeviceId: string | undefined;
+};
+export type ICloudSyncKeyInfoQrWallet = ICloudSyncKeyInfoBase & {
+  dataType: EPrimeCloudSyncDataType.QrWallet;
+  payload: ICloudSyncPayloadQrWallet;
 };
 export type ICloudSyncKeyInfoBotWallet = ICloudSyncKeyInfoBase & {
   dataType: EPrimeCloudSyncDataType.BotWallet;
@@ -326,6 +344,7 @@ export type ICloudSyncKeyInfoAddressBook = ICloudSyncKeyInfoBase & {
 
 export interface ICloudSyncKeyInfoMap {
   [EPrimeCloudSyncDataType.Wallet]: ICloudSyncKeyInfoWallet;
+  [EPrimeCloudSyncDataType.QrWallet]: ICloudSyncKeyInfoQrWallet;
   [EPrimeCloudSyncDataType.BotWallet]: ICloudSyncKeyInfoBotWallet;
   [EPrimeCloudSyncDataType.Account]: ICloudSyncKeyInfoAccount;
   [EPrimeCloudSyncDataType.IndexedAccount]: ICloudSyncKeyInfoIndexedAccount;
@@ -352,6 +371,27 @@ export type ICloudSyncPayloadWallet = {
   hwDeviceId: string | undefined;
   passphraseState: string | undefined;
   walletType: IDBWalletType | undefined;
+};
+
+export type ICloudSyncPayloadQrWallet = {
+  qrDevice: {
+    deviceId: string;
+    deviceType: IOneKeyDeviceType;
+    name: string;
+    features?: IOneKeyDeviceFeatures & {
+      $app_firmware_type?: EOneKeyAppFirmwareType;
+    };
+  };
+  wallet: {
+    xfp: string;
+    passphraseState?: string;
+    name: string;
+    avatar?: IWalletAvatar;
+    isCustomAvatar?: boolean;
+    firstEvmAddress?: string;
+    firmwareTypeAtCreated?: EOneKeyAppFirmwareType;
+    airGapAccounts: IQrWalletAirGapAccount[];
+  };
 };
 
 export type ICloudSyncPayloadBotWallet = {
@@ -410,6 +450,7 @@ export type ICloudSyncPayloadAddressBook = {
 
 export type ICloudSyncPayload =
   | ICloudSyncPayloadWallet
+  | ICloudSyncPayloadQrWallet
   | ICloudSyncPayloadBotWallet
   | ICloudSyncPayloadAccount
   | ICloudSyncPayloadIndexedAccount
@@ -423,6 +464,7 @@ export type ICloudSyncPayload =
 
 export interface ICloudSyncPayloadMap {
   [EPrimeCloudSyncDataType.Wallet]: ICloudSyncPayloadWallet;
+  [EPrimeCloudSyncDataType.QrWallet]: ICloudSyncPayloadQrWallet;
   [EPrimeCloudSyncDataType.BotWallet]: ICloudSyncPayloadBotWallet;
   [EPrimeCloudSyncDataType.Account]: ICloudSyncPayloadAccount;
   [EPrimeCloudSyncDataType.IndexedAccount]: ICloudSyncPayloadIndexedAccount;
@@ -449,6 +491,10 @@ export type ICloudSyncRawDataJson =
   | (ICloudSyncRawDataJsonBase & {
       dataType: EPrimeCloudSyncDataType.Wallet;
       payload: ICloudSyncPayloadWallet;
+    })
+  | (ICloudSyncRawDataJsonBase & {
+      dataType: EPrimeCloudSyncDataType.QrWallet;
+      payload: ICloudSyncPayloadQrWallet;
     })
   | (ICloudSyncRawDataJsonBase & {
       dataType: EPrimeCloudSyncDataType.BotWallet;

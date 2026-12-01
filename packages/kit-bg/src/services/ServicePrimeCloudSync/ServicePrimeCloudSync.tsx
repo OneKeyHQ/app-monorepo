@@ -127,6 +127,7 @@ import { CloudSyncFlowManagerCustomToken } from './CloudSyncFlowManager/CloudSyn
 import { CloudSyncFlowManagerIndexedAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerIndexedAccount';
 import { CloudSyncFlowManagerLock } from './CloudSyncFlowManager/CloudSyncFlowManagerLock';
 import { CloudSyncFlowManagerMarketWatchList } from './CloudSyncFlowManager/CloudSyncFlowManagerMarketWatchList';
+import { CloudSyncFlowManagerQrWallet } from './CloudSyncFlowManager/CloudSyncFlowManagerQrWallet';
 import {
   CloudSyncFlowManagerWallet,
   isRetryableWalletVerificationReadError,
@@ -534,6 +535,9 @@ class ServicePrimeCloudSync extends ServiceBase {
     wallet: new CloudSyncFlowManagerWallet({
       backgroundApi: this.backgroundApi,
     }),
+    qrWallet: new CloudSyncFlowManagerQrWallet({
+      backgroundApi: this.backgroundApi,
+    }),
     botWallet: new CloudSyncFlowManagerBotWallet({
       backgroundApi: this.backgroundApi,
     }),
@@ -704,6 +708,8 @@ class ServicePrimeCloudSync extends ServiceBase {
     switch (dataType) {
       case EPrimeCloudSyncDataType.Wallet:
         return this.syncManagers.wallet;
+      case EPrimeCloudSyncDataType.QrWallet:
+        return this.syncManagers.qrWallet;
       case EPrimeCloudSyncDataType.BotWallet:
         return this.syncManagers.botWallet;
       case EPrimeCloudSyncDataType.Account:
@@ -2509,6 +2515,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     foreignAccountsByWireId?: ReadonlyMap<string, IDBCloudSyncItem>;
   }) {
     const walletItems: IDBCloudSyncItem[] = [];
+    const qrWalletItems: IDBCloudSyncItem[] = [];
     const botWalletItems: IDBCloudSyncItem[] = [];
     const accountItems: IDBCloudSyncItem[] = [];
     const indexedAccountItems: IDBCloudSyncItem[] = [];
@@ -2531,6 +2538,9 @@ class ServicePrimeCloudSync extends ServiceBase {
       switch (item.dataType) {
         case EPrimeCloudSyncDataType.Wallet:
           walletItems.push(item);
+          break;
+        case EPrimeCloudSyncDataType.QrWallet:
+          qrWalletItems.push(item);
           break;
         case EPrimeCloudSyncDataType.BotWallet:
           botWalletItems.push(item);
@@ -2584,6 +2594,26 @@ class ServicePrimeCloudSync extends ServiceBase {
         ? { isCurrent, localOnly }
         : {};
 
+    // qr wallet sync runs before wallet & account sync so newly materialized QR
+    // wallets exist locally before metadata and public account snapshots replay.
+    let qrWalletsMaterialized = false;
+    let qrWalletsChanged = false;
+    if (qrWalletItems.length && this.syncManagers.qrWallet?.syncToScene) {
+      await this.syncManagers.qrWallet.syncToScene({
+        syncCredential,
+        items: qrWalletItems,
+        forceSync,
+        ...hardwareReadScope,
+        onQrWalletsMaterialized: () => {
+          qrWalletsMaterialized = true;
+        },
+        onQrWalletsChanged: () => {
+          qrWalletsChanged = true;
+        },
+      });
+      assertCurrent();
+    }
+
     // wallet sync
     await this.syncManagers.wallet.syncToScene({
       syncCredential,
@@ -2601,10 +2631,50 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...hardwareReadScope,
     });
     assertCurrent();
-    if (walletItems?.length || botWalletItems?.length) {
+    if (
+      walletItems?.length ||
+      qrWalletItems?.length ||
+      qrWalletsChanged ||
+      botWalletItems?.length
+    ) {
       emitEventsStack.push(() => {
         appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
       });
+    }
+
+    if (qrWalletsMaterialized && syncCredential && activePwdHash) {
+      try {
+        const { items: allStoredItems } = await this.getAllLocalSyncItems();
+        assertCurrent();
+        const queuedAccountIds = new Set(accountItems.map((i) => i.id));
+        const queuedIndexedIds = new Set(indexedAccountItems.map((i) => i.id));
+        for (const stored of allStoredItems) {
+          if (
+            stored.pwdHash !== activePwdHash ||
+            stored.pendingPublicAccountDeletionAt ||
+            stored.localSceneUpdated ||
+            !stored.data ||
+            !stored.dataTime
+          ) {
+            continue;
+          }
+          if (
+            stored.dataType === EPrimeCloudSyncDataType.Account &&
+            !queuedAccountIds.has(stored.id)
+          ) {
+            queuedAccountIds.add(stored.id);
+            accountItems.push(stored);
+          } else if (
+            stored.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
+            !queuedIndexedIds.has(stored.id)
+          ) {
+            queuedIndexedIds.add(stored.id);
+            indexedAccountItems.push(stored);
+          }
+        }
+      } catch (error) {
+        errorUtils.autoPrintErrorIgnore(error);
+      }
     }
 
     // account sync
@@ -2628,7 +2698,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...hardwareReadScope,
     });
     assertCurrent();
-    if (accountsChanged || indexedAccountItems.length) {
+    if (accountsChanged || indexedAccountItems.length || qrWalletsChanged) {
       emitEventsStack.push(() => {
         appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
       });
@@ -5722,6 +5792,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     opaqueCopies: readonly IDBCloudSyncItem[],
   ): Promise<IDBCloudSyncItem[]> {
     const walletKeys = new Map<string, string>();
+    const qrWalletKeys = new Map<string, string | undefined>();
     const accountItems: IDBCloudSyncItem[] = [];
     const indexedAccountKeys = new Map<string, string | undefined>();
     const metadataKeys = new Map<
@@ -5731,6 +5802,8 @@ class ServicePrimeCloudSync extends ServiceBase {
     for (const item of opaqueCopies) {
       if (item.dataType === EPrimeCloudSyncDataType.Wallet) {
         walletKeys.set(item.id, item.rawKey);
+      } else if (item.dataType === EPrimeCloudSyncDataType.QrWallet) {
+        qrWalletKeys.set(item.id, item.rawKey || undefined);
       } else if (item.dataType === EPrimeCloudSyncDataType.Account) {
         accountItems.push(item);
       } else if (item.dataType === EPrimeCloudSyncDataType.IndexedAccount) {
@@ -5744,16 +5817,30 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
     }
     const buildWallets = async () => {
-      if (!walletKeys.size) return [];
+      if (!walletKeys.size && !qrWalletKeys.size) return [];
       const { wallets, allDevices } =
         await this.backgroundApi.serviceAccount.getAllWallets({});
-      return this.syncManagers.wallet.buildInitSyncDBItems({
-        dbRecords: wallets,
-        allDevices,
-        syncCredential,
-        initDataTime: undefined,
-        requiredSyncItems: walletKeys,
-      });
+      const [walletItems, qrWalletItems] = await Promise.all([
+        walletKeys.size
+          ? this.syncManagers.wallet.buildInitSyncDBItems({
+              dbRecords: wallets,
+              allDevices,
+              syncCredential,
+              initDataTime: undefined,
+              requiredSyncItems: walletKeys,
+            })
+          : [],
+        qrWalletKeys.size
+          ? this.syncManagers.qrWallet.buildInitSyncDBItems({
+              dbRecords: wallets,
+              allDevices,
+              syncCredential,
+              initDataTime: undefined,
+              requiredSyncItems: qrWalletKeys,
+            })
+          : [],
+      ]);
+      return [...walletItems, ...qrWalletItems];
     };
     const buildIndexedAccounts = async () => {
       if (!indexedAccountKeys.size) return [];
@@ -6012,6 +6099,13 @@ class ServicePrimeCloudSync extends ServiceBase {
         // for legacy data, dateTime must be undefined, so that users can manually resolve conflicts
         initDataTime: undefined,
       });
+    const syncItemsForQrWallets: IDBCloudSyncItem[] =
+      await this.syncManagers.qrWallet.buildInitSyncDBItems({
+        dbRecords: allWallets,
+        allDevices,
+        syncCredential,
+        initDataTime: undefined,
+      });
     const syncItemsForAccounts: IDBCloudSyncItem[] =
       await this.syncManagers.account.buildInitSyncDBItems({
         dbRecords: allAccounts,
@@ -6035,6 +6129,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     });
     const totalItems = [
       ...syncItemsForWallets,
+      ...syncItemsForQrWallets,
       ...syncItemsForAccounts,
       ...syncItemsForIndexedAccounts,
       ...syncItemsForMetadata,
@@ -6052,7 +6147,8 @@ class ServicePrimeCloudSync extends ServiceBase {
       preserveExisting: (row) =>
         isForeignLiveCloudSyncItem(row, activePwdHash) ||
         (!!preserveInactiveWallets &&
-          row.dataType === EPrimeCloudSyncDataType.Wallet &&
+          (row.dataType === EPrimeCloudSyncDataType.Wallet ||
+            row.dataType === EPrimeCloudSyncDataType.QrWallet) &&
           isInactiveHardwareWalletAccount(row, activePwdHash)),
       // as init item dataTime is undefined, server will reject the upload
       skipUploadToServer: true, // startSyncFlow() will handle uploading to server
@@ -6104,6 +6200,37 @@ class ServicePrimeCloudSync extends ServiceBase {
       },
       item,
     );
+  }
+
+  private async resolvePendingQrWalletDeletion(
+    item: IDBCloudSyncItem,
+    syncCredential: ICloudSyncCredential,
+    dataTime: number,
+  ): Promise<IDBCloudSyncItem> {
+    const { rawDataJson } = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...item },
+      syncCredential,
+    });
+    if (
+      !item.data ||
+      item.dataType !== EPrimeCloudSyncDataType.QrWallet ||
+      rawDataJson?.dataType !== EPrimeCloudSyncDataType.QrWallet ||
+      typeof rawDataJson.rawKey !== 'string' ||
+      this.syncManagers.qrWallet.rawKeyToHashKey(rawDataJson.rawKey) !== item.id
+    ) {
+      throw new OneKeyLocalError('Invalid QrWallet sync identity');
+    }
+    return {
+      ...item,
+      rawKey: rawDataJson.rawKey,
+      rawData: '',
+      dataTime,
+      isDeleted: true,
+      localSceneUpdated: true,
+      serverUploaded: false,
+      pendingPublicAccountDeletionAt: undefined,
+      pendingPublicAccountDeletionHash: undefined,
+    };
   }
 
   async fillingSyncItemsMissingDataFromRawData({
@@ -6164,6 +6291,20 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
       if (item.pendingPublicAccountDeletionAt) {
         if (item.pwdHash && item.pwdHash === currentPwdHash) {
+          if (item.dataType === EPrimeCloudSyncDataType.QrWallet) {
+            try {
+              itemsToUpdate.push(
+                await this.resolvePendingQrWalletDeletion(
+                  item,
+                  syncCredential,
+                  item.pendingPublicAccountDeletionAt,
+                ),
+              );
+            } catch (error) {
+              errorUtils.autoPrintErrorIgnore(error);
+            }
+            continue;
+          }
           try {
             itemsToUpdate.push(
               await this.resolvePendingPublicAccountDeletion(

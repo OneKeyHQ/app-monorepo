@@ -2,7 +2,9 @@ import { sha512 } from '@noble/hashes/sha512';
 import { isNil } from 'lodash';
 
 import { decryptStringAsync } from '@onekeyhq/core/src/secret';
+import { sha512ProSync } from '@onekeyhq/core/src/secret/hash';
 import {
+  DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_TYPE_HW,
   WALLET_TYPE_QR,
 } from '@onekeyhq/shared/src/consts/dbConsts';
@@ -13,8 +15,12 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import cloudSyncUtils from '@onekeyhq/shared/src/utils/cloudSyncUtils';
+import { resolveQrWalletDeviceType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import {
+  EHardwareVendor,
+  type IOneKeyDeviceType,
+} from '@onekeyhq/shared/types/device';
 import type {
   ICloudSyncCredential,
   ICloudSyncCredentialForLock,
@@ -155,6 +161,37 @@ class CloudSyncItemBuilder {
       walletType,
       walletHash: hdWalletHash,
       passphraseState,
+    };
+  }
+
+  buildQrWalletSyncKey({
+    deviceType,
+    deviceName,
+    rawDeviceId,
+    passphraseState,
+  }: {
+    deviceType: IOneKeyDeviceType | undefined;
+    deviceName?: string;
+    rawDeviceId: string | undefined;
+    passphraseState?: string;
+  }) {
+    if (!rawDeviceId || rawDeviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) {
+      throw new OneKeyLocalError(
+        'Valid rawDeviceId is required for QrWallet sync',
+      );
+    }
+    const normalizedDeviceType = resolveQrWalletDeviceType({
+      deviceName,
+      deviceType,
+    });
+    const rawKeyBody = `qr:${normalizedDeviceType}__${rawDeviceId}:${passphraseState || ''}`;
+    const rawKey = `${EPrimeCloudSyncDataType.QrWallet} >> ${rawKeyBody}`;
+    const key = sha512ProSync({ data: rawKey });
+    return {
+      rawKeyBody,
+      rawKey,
+      key,
+      deviceType: normalizedDeviceType,
     };
   }
 

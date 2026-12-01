@@ -1,3 +1,4 @@
+import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
 import {
   EPrimeCloudSyncDataType,
   PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
@@ -66,17 +67,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
     });
-    if (
-      !walletId ||
-      (!accountUtils.isHwWallet({ walletId }) &&
-        !accountUtils.isHdWallet({ walletId }))
-    )
-      return undefined;
+    if (!walletId) return undefined;
+    const isHw = accountUtils.isHwWallet({ walletId });
+    const isQr = accountUtils.isQrWallet({ walletId });
+    const isHd = accountUtils.isHdWallet({ walletId });
+    if (!isHw && !isQr && !isHd) return undefined;
     const wallet =
       target.wallet ??
       (await this.backgroundApi.localDb.getWalletSafe({ walletId }));
     if (!wallet || wallet.isMocked || wallet.isTemp) return undefined;
-    if (accountUtils.isHwWallet({ walletId })) {
+    if (isHw || isQr) {
       const device =
         target.dbDevice ??
         (wallet.associatedDevice
@@ -86,6 +86,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           : undefined);
       if (
         !device ||
+        (isQr && device.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) ||
         (device.vendor ?? EHardwareVendor.onekey) !== EHardwareVendor.onekey
       )
         return undefined;
@@ -561,6 +562,48 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         await timerUtils.wait(0);
     }
     return isCurrent() ? built : [];
+  }
+
+  async replayPendingAccountSnapshots({
+    syncCredential,
+    forceSync,
+    isCurrent,
+    localOnly = false,
+    onAccountsChanged,
+    foreignAccountsByWireId,
+  }: {
+    syncCredential: ICloudSyncCredential | undefined;
+    forceSync?: boolean;
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    onAccountsChanged?: () => void;
+    foreignAccountsByWireId?: ReadonlyMap<string, IDBCloudSyncItem>;
+  }) {
+    if (!syncCredential || (isCurrent && !isCurrent())) return;
+    const { items } =
+      await this.backgroundApi.servicePrimeCloudSync.getAllLocalSyncItems();
+    if (isCurrent && !isCurrent()) return;
+    const pendingItems = items.filter(
+      (item) =>
+        item.dataType === EPrimeCloudSyncDataType.Account &&
+        !item.localSceneUpdated &&
+        !item.pendingPublicAccountDeletionAt &&
+        cloudSyncItemBuilder.canLocalItemSyncToScene({
+          item,
+          syncCredential,
+          forceSync,
+        }),
+    );
+    if (!pendingItems.length) return;
+    await this.syncToScene({
+      syncCredential,
+      items: pendingItems,
+      forceSync,
+      isCurrent,
+      localOnly,
+      onAccountsChanged,
+      foreignAccountsByWireId,
+    });
   }
 
   override async syncToScene({
