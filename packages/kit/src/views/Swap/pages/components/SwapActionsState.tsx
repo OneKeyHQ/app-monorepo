@@ -34,8 +34,13 @@ import {
   usePopoverContext,
 } from '@onekeyhq/components';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
+import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
+import {
+  type IPrivacyRegionCheck,
+  usePrivacyRegionCheck,
+} from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -87,8 +92,6 @@ import {
   SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { PrivacyRegionNotice } from '../../components/PrivacyRegionNotice';
-import { usePrivacyRegionCheck } from '../../hooks/usePrivacyRegionCheck';
 import { useSettledSwapRecipientRequired } from '../../hooks/useSettledSwapRecipientRequired';
 import {
   useSwapAddressInfo,
@@ -138,6 +141,7 @@ interface ISwapActionsStateProps {
   forceQuoteActionLoading?: boolean;
   onRefreshQuote?: () => void;
   onPreSwap: () => void;
+  privacyRegion?: IPrivacyRegionCheck;
   onOpenRecipientAddress: () => void;
   onSelectPercentageStage?: (stage: number) => void;
   stockRecipientSnapshotScope?: string;
@@ -444,6 +448,7 @@ const SwapActionsState = ({
   forceQuoteActionLoading,
   onRefreshQuote,
   onPreSwap,
+  privacyRegion: sharedPrivacyRegion,
   onOpenRecipientAddress,
   onSelectPercentageStage,
   stockRecipientSnapshotScope,
@@ -511,7 +516,10 @@ const SwapActionsState = ({
   ] = useSettingsAtom();
   const isPrivacyModeActive =
     swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
-  const privacyRegion = usePrivacyRegionCheck(isPrivacyModeActive);
+  const localPrivacyRegion = usePrivacyRegionCheck(
+    isPrivacyModeActive && !sharedPrivacyRegion,
+  );
+  const privacyRegion = sharedPrivacyRegion ?? localPrivacyRegion;
   const { isBlocked: isPrivacyRegionBlocked, status: privacyRegionStatus } =
     privacyRegion;
   const [settingsPersistAtom] = useSettingsPersistAtom();
@@ -845,10 +853,12 @@ const SwapActionsState = ({
       toTokenAmount,
       hasTokenPair: Boolean(fromToken && toToken),
     });
+  const isPrivacyTradeBlocked =
+    isPrivacyRegionBlocked && !swapActionState.shouldDepositToTrade;
   const shouldShowQuoteActionLoading =
     !noConnectWallet &&
-    (privacyRegion.isChecking ||
-      (!isPrivacyRegionBlocked &&
+    ((privacyRegion.isChecking && !swapActionState.shouldDepositToTrade) ||
+      (!isPrivacyTradeBlocked &&
         (shouldShowMultiplierLoading ||
           (multiplierStatus === 'ready' &&
             !swapActionState.isRefreshQuote &&
@@ -858,7 +868,7 @@ const SwapActionsState = ({
   const isActionDisabled = noConnectWallet
     ? shouldRedirectOnboardingToTravelMode()
     : Boolean(disabled) ||
-      isPrivacyRegionBlocked ||
+      isPrivacyTradeBlocked ||
       (!shouldRetryTokenDetails &&
         (swapActionState.disabled || swapActionState.isLoading)) ||
       isWaitingForMultiplier ||
@@ -882,7 +892,7 @@ const SwapActionsState = ({
       }
       return;
     }
-    if (isPrivacyRegionBlocked) {
+    if (isPrivacyTradeBlocked) {
       return;
     }
     if (shouldRetryTokenDetails) {
@@ -925,7 +935,7 @@ const SwapActionsState = ({
     onPreSwap();
   }, [
     currentQuoteRes?.kind,
-    isPrivacyRegionBlocked,
+    isPrivacyTradeBlocked,
     isWaitingForMultiplier,
     onDepositToTrade,
     navigation,
