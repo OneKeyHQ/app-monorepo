@@ -26,6 +26,24 @@ export function getPerpsChartTradeSettings(
   };
 }
 
+/**
+ * The lines a chart shows. Layouts without a liquidation line switch have one
+ * switch for both, so a value set for that line elsewhere does not apply.
+ */
+export function getPerpsChartLineVisibility(
+  settings: IStoredPerpsChartTradeSettings,
+  { hasLiquidationLineSwitch }: { hasLiquidationLineSwitch: boolean },
+): Pick<IPerpsChartTradeSettings, 'showChartLines' | 'showLiquidationLine'> {
+  const { showChartLines, showLiquidationLine } =
+    getPerpsChartTradeSettings(settings);
+  return {
+    showChartLines,
+    showLiquidationLine: hasLiquidationLineSwitch
+      ? showLiquidationLine
+      : showChartLines,
+  };
+}
+
 export function setPerpsChartTradeSetting<
   T extends IStoredPerpsChartTradeSettings,
 >(settings: T, key: IPerpsChartTradeSettingKey, value: boolean): T {
@@ -44,9 +62,8 @@ export function setPerpsChartTradeSetting<
 }
 
 /**
- * The settings panels' switch for positions and orders. Where the chart has no
- * liquidation line switch of its own, it is the only one and covers that line
- * too.
+ * The settings panels' switch for positions and orders. Layouts without a
+ * liquidation line switch leave the value the others keep for that line.
  */
 export function setPerpsChartLinesSetting<
   T extends IStoredPerpsChartTradeSettings,
@@ -57,7 +74,7 @@ export function setPerpsChartLinesSetting<
 ): T {
   return hasLiquidationLineSwitch
     ? setPerpsChartTradeSetting(settings, 'showChartLines', value)
-    : { ...settings, showChartLines: value, showLiquidationLine: undefined };
+    : { ...settings, showChartLines: value };
 }
 
 export function filterPerpsChartLines(

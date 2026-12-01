@@ -2,16 +2,18 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import { useMedia } from '@onekeyhq/components';
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
 import { buildAllLinesForSymbol } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/utils/lineBuilder';
 import {
   filterPerpsChartLines,
-  getPerpsChartTradeSettings,
+  getPerpsChartLineVisibility,
 } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsCustomSettingsAtom,
   useSpotActiveOpenOrdersAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SPOT_ASSET_ID_OFFSET } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
@@ -42,9 +44,13 @@ export function usePerpsChartLines({
   const [
     { openOrders: spotOpenOrders, accountAddress: spotOrdersAccountAddress },
   ] = useSpotActiveOpenOrdersAtom();
+  const { gtMd } = useMedia();
   const [customSettings] = usePerpsCustomSettingsAtom();
-  const { showChartLines, showLiquidationLine } =
-    getPerpsChartTradeSettings(customSettings);
+  const { showChartLines, showLiquidationLine } = getPerpsChartLineVisibility(
+    customSettings,
+    // Only the desktop layout's chart controls have the switch.
+    { hasLiquidationLineSwitch: gtMd && !platformEnv.isNative },
+  );
   const normalizedUserAddress = normalizePerpsAccountAddress(userAddress);
 
   const currentOrders = useMemo(() => {

@@ -2,6 +2,7 @@ import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingVi
 
 import {
   filterPerpsChartLines,
+  getPerpsChartLineVisibility,
   getPerpsChartTradeSettings,
   setPerpsChartLinesSetting,
   setPerpsChartTradeSetting,
@@ -103,20 +104,29 @@ describe('Perps chart trade settings', () => {
   it.each([
     [false, undefined],
     [false, true],
+    [false, false],
     [true, undefined],
+    [true, true],
     [true, false],
   ])(
-    'covers the liquidation line from a settings panel without that switch, turned %s from %s',
+    'has one switch for both without the liquidation line switch, turned %s with %s kept for that line',
     (value, showLiquidationLine) => {
+      const next = setPerpsChartLinesSetting(
+        { showChartLines: !value, showLiquidationLine },
+        value,
+        { hasLiquidationLineSwitch: false },
+      );
+
       expect(
-        getPerpsChartTradeSettings(
-          setPerpsChartLinesSetting(
-            { showChartLines: !value, showLiquidationLine },
-            value,
-            { hasLiquidationLineSwitch: false },
-          ),
-        ),
-      ).toMatchObject({ showChartLines: value, showLiquidationLine: value });
+        getPerpsChartLineVisibility(next, { hasLiquidationLineSwitch: false }),
+      ).toEqual({ showChartLines: value, showLiquidationLine: value });
+      // The layout with the switch keeps what was set there.
+      expect(
+        getPerpsChartLineVisibility(next, { hasLiquidationLineSwitch: true }),
+      ).toEqual({
+        showChartLines: value,
+        showLiquidationLine: showLiquidationLine ?? value,
+      });
     },
   );
 
