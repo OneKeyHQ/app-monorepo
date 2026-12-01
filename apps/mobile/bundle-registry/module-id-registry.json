@@ -26255,6 +26255,7 @@
     "packages/kit/src/views/Perp/components/TradingPanel/modals/useUsdcWithdrawRouting.ts": 22549,
     "packages/kit/src/views/Perp/components/TradingPanel/modals/withdrawFeeDisplayUtils.ts": 17933,
     "packages/kit/src/views/Perp/components/TradingPanel/panels/LimitOrderForm.tsx": 19194,
+    "packages/kit/src/views/Perp/components/TradingPanel/panels/OrderTypeInfoButton.tsx": 3765,
     "packages/kit/src/views/Perp/components/TradingPanel/panels/PerpAccountPanel.tsx": 22332,
     "packages/kit/src/views/Perp/components/TradingPanel/panels/PerpTradingForm.tsx": 21274,
     "packages/kit/src/views/Perp/components/TradingPanel/panels/useTwapDurationInputs.ts": 4248,
