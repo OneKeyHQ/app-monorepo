@@ -19328,6 +19328,7 @@
     "packages/components/src/layouts/Navigation/Header/HeaderView.tsx": 19953,
     "packages/components/src/layouts/Navigation/Header/index.tsx": 7093,
     "packages/components/src/layouts/Navigation/Modal/createOnBoardingNavigator.tsx": 8123,
+    "packages/components/src/layouts/Navigation/Modal/createWebModalNavigator.native.tsx": 22804,
     "packages/components/src/layouts/Navigation/Modal/createWebModalNavigator.tsx": 23263,
     "packages/components/src/layouts/Navigation/Modal/createWebViewNavigator.tsx": 8115,
     "packages/components/src/layouts/Navigation/Navigator/CommonConfig.ts": 15297,
