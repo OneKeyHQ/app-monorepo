@@ -12,6 +12,7 @@ export * from './useOrientation';
 export * from './usePage';
 export * from './useIsDesktopModeUI';
 export * from './usePreventRemove';
+export * from './useSettledSafeAreaInsets';
 export * from './useShare';
 export * from './useShortcuts';
 export * from './useStyle';
