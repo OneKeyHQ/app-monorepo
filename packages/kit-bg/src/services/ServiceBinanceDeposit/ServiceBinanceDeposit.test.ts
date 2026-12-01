@@ -49,7 +49,11 @@ const mockUnreadableKeys = new Set<string>();
 // Stored items that read as null, as on Android while the Keystore alias is
 // unavailable.
 const mockNullReadKeys = new Set<string>();
-const mockSecureStorageState = { isPersistenceAvailable: true };
+const mockSecureStorageState = {
+  isPersistenceAvailable: true,
+  // Whether the Keystore itself can encrypt and decrypt right now.
+  isOperational: false,
+};
 
 jest.mock(
   '@onekeyhq/shared/src/storage/instance/secureStorageInstance',
@@ -67,6 +71,8 @@ jest.mock(
         return mockSecureItems.get(key) ?? null;
       },
       hasStoredSecureItem: async (key: string) => mockSecureItems.has(key),
+      verifySecureStorageOperational: async () =>
+        mockSecureStorageState.isOperational,
       isPersistenceAvailable: () =>
         mockSecureStorageState.isPersistenceAvailable,
       setSecureItem: async (key: string, value: string) => {
@@ -2249,6 +2255,7 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockUnreadableKeys.clear();
     mockNullReadKeys.clear();
     mockSecureStorageState.isPersistenceAvailable = true;
+    mockSecureStorageState.isOperational = false;
     jest.replaceProperty(platformEnv, 'isNative', true);
   });
 
@@ -2347,6 +2354,48 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockNullReadKeys.clear();
     await expect(service.eraseForReset()).resolves.toBeUndefined();
     expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('drops an index Android can never decrypt instead of failing every reset', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    // A phone transfer copied the index without its Keystore key: the
+    // Keystore works and still reads the item as null.
+    mockSecureItems.set(KEY_INDEX_STORAGE_KEY, JSON.stringify(['copied']));
+    mockNullReadKeys.add(KEY_INDEX_STORAGE_KEY);
+    mockSecureStorageState.isOperational = true;
+    const { service } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+    expect(mockSecureItems.has(KEY_INDEX_STORAGE_KEY)).toBe(false);
+
+    // And a deposit can start on this device.
+    mockNullReadKeys.clear();
+    const snapshot = await service.startSession(ASSET);
+    expect(indexOf()).toEqual([snapshot.localId]);
+  });
+
+  it('reads the index again once the Android Keystore is ready', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    mockSecureItems.set('onekey_bcd_sk.orphan', SESSION_KEY);
+    mockSecureItems.set(KEY_INDEX_STORAGE_KEY, JSON.stringify(['orphan']));
+    const { service } = createService(undefined);
+    // Null on the first read only: the Keystore was warming up.
+    const get = mockSecureItems.get.bind(mockSecureItems);
+    let reads = 0;
+    jest.spyOn(mockSecureItems, 'get').mockImplementation((key: string) => {
+      if (key === KEY_INDEX_STORAGE_KEY) {
+        reads += 1;
+        return reads === 1 ? undefined : get(key);
+      }
+      return get(key);
+    });
+    mockSecureStorageState.isOperational = true;
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+
+    expect(mockSecureItems.has('onekey_bcd_sk.orphan')).toBe(false);
+    expect(mockSecureItems.has(KEY_INDEX_STORAGE_KEY)).toBe(false);
   });
 
   it('takes an index Android confirms absent for an empty one', async () => {

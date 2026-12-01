@@ -1421,31 +1421,21 @@ class ServiceBinanceDeposit extends ServiceBase {
     }
   }
 
-  // Throws when the index could not be read: its names are then unknown, and
-  // it is neither taken for empty nor written over. An index that cannot be
-  // parsed names nothing.
+  // Throws when the index could not be read for now: its names are then
+  // unknown, and it is neither taken for empty nor written over. An index
+  // that cannot be parsed names nothing.
   private async readKeyIndex(): Promise<string[]> {
     // Travel Mode keeps no session key and reaches none.
     if (secureStorageInstance.isPersistenceAvailable?.() === false) {
       return [];
     }
-    const raw = await secureStorageInstance.getSecureItem(
+    let raw = await secureStorageInstance.getSecureItem(
       SESSION_KEY_INDEX_STORAGE_KEY,
     );
+    if (!raw && platformEnv.isNativeAndroid) {
+      raw = await this.readAndroidKeyIndexAgain();
+    }
     if (typeof raw !== 'string' || !raw) {
-      // On Android a stored item reads as null while its Keystore alias is
-      // unavailable. Empty only when the store confirms nothing is there.
-      if (
-        platformEnv.isNativeAndroid &&
-        (await secureStorageInstance.hasStoredSecureItem?.(
-          SESSION_KEY_INDEX_STORAGE_KEY,
-        )) !== false
-      ) {
-        throw new OneKeyLocalError({
-          message: 'Binance deposit session key index is unavailable',
-          autoToast: false,
-        });
-      }
       return [];
     }
     try {
@@ -1459,6 +1449,42 @@ class ServiceBinanceDeposit extends ServiceBase {
     } catch {
       return [];
     }
+  }
+
+  // On Android a stored item reads as null while its Keystore key is not
+  // available. Three cases, told apart as the wallet key storage does:
+  // nothing is stored, and the index is empty; the Keystore is not ready,
+  // and the read fails for now; or the Keystore works and still cannot
+  // decrypt the item, as after a phone transfer that copied the item
+  // without its key. Nothing on this device can then decrypt the session
+  // keys either, so the index is dropped instead of failing every reset.
+  private async readAndroidKeyIndexAgain(): Promise<string | null> {
+    const stored = await secureStorageInstance.hasStoredSecureItem?.(
+      SESSION_KEY_INDEX_STORAGE_KEY,
+    );
+    if (stored === false) {
+      return null;
+    }
+    if (
+      stored === true &&
+      (await secureStorageInstance
+        .verifySecureStorageOperational?.()
+        .catch(() => false))
+    ) {
+      const retried = await secureStorageInstance.getSecureItem(
+        SESSION_KEY_INDEX_STORAGE_KEY,
+      );
+      if (!retried) {
+        await secureStorageInstance.removeSecureItem(
+          SESSION_KEY_INDEX_STORAGE_KEY,
+        );
+      }
+      return retried;
+    }
+    throw new OneKeyLocalError({
+      message: 'Binance deposit session key index is unavailable',
+      autoToast: false,
+    });
   }
 
   private async writeKeyIndex(localIds: string[]): Promise<void> {
