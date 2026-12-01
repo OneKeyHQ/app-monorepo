@@ -168,6 +168,7 @@ jobs:
         env:
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
+          INPUT_SOURCE_REF_NAME: ${{ inputs.source_ref_name }}
           PINNED_SHA: ${{ inputs.checkout_ref || github.sha }}
         run: |
           set -euo pipefail
@@ -176,27 +177,46 @@ jobs:
             echo "::error::Invalid checkout_ref SHA: $PINNED_SHA"
             exit 1
           fi
+          if [[ -n "$INPUT_SOURCE_REF_NAME" && ! "$INPUT_SOURCE_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid source_ref_name: $INPUT_SOURCE_REF_NAME"
+            exit 1
+          fi
+          if [[ -n "$INPUT_BUILD_NUMBER" && ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_number: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          if [[ -n "$INPUT_BUILD_BUNDLE_VERSION" && ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+
           echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
-          sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=${PINNED_SHA}/" .env
-
           if [[ -n "$INPUT_BUILD_NUMBER" ]]; then
-            if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
-              echo "::error::Invalid build_number: $INPUT_BUILD_NUMBER"
-              exit 1
-            fi
             echo "BUILD_NUMBER=${INPUT_BUILD_NUMBER}" >> "$GITHUB_ENV"
-            sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${INPUT_BUILD_NUMBER}/" .env
-            sed -i "s|^SENTRY_RELEASE_NAME=.*|SENTRY_RELEASE_NAME=${GITHUB_TAG}-${INPUT_BUILD_NUMBER}|" .env
+          fi
+          if [[ -n "$INPUT_BUILD_BUNDLE_VERSION" ]]; then
+            echo "BUILD_BUNDLE_VERSION=${INPUT_BUILD_BUNDLE_VERSION}" >> "$GITHUB_ENV"
           fi
 
-          if [[ -n "$INPUT_BUILD_BUNDLE_VERSION" ]]; then
-            if [[ ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
-              echo "::error::Invalid build_bundle_version: $INPUT_BUILD_BUNDLE_VERSION"
-              exit 1
-            fi
-            echo "BUILD_BUNDLE_VERSION=${INPUT_BUILD_BUNDLE_VERSION}" >> "$GITHUB_ENV"
-            sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${INPUT_BUILD_BUNDLE_VERSION}/" .env
-          fi
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([["GITHUB_SHA", process.env.PINNED_SHA]]);
+            const tag = process.env.INPUT_SOURCE_REF_NAME || process.env.GITHUB_TAG || "";
+            if (process.env.INPUT_BUILD_NUMBER) {
+              updates.set("CI_BUILD_NUMBER", process.env.INPUT_BUILD_NUMBER);
+              updates.set("SENTRY_RELEASE_NAME", `${tag}-${process.env.INPUT_BUILD_NUMBER}`);
+            }
+            if (process.env.INPUT_BUILD_BUNDLE_VERSION) {
+              updates.set("BUNDLE_VERSION", process.env.INPUT_BUILD_BUNDLE_VERSION);
+            }
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

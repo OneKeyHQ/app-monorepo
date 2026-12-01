@@ -93,7 +93,7 @@ jobs:
     with:
       build_number: ${{ github.event.inputs.build_number || '' }}
       build_bundle_version: ${{ github.event.inputs.build_bundle_version || '' }}
-      source_ref_name: ${{ github.event.inputs.source_ref_name || github.ref_name }}
+      source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
       checkout_ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
     secrets:
@@ -174,7 +174,7 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
           source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
           build_number: ${{ needs.renderer.outputs.build_number }}
           build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
@@ -192,15 +192,32 @@ jobs:
       - name: Align version with renderer build
         env:
           PINNED_SHA: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          VERIFIED_TAG: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          RENDERER_BUILD_NUMBER: ${{ needs.renderer.outputs.build_number }}
+          RENDERER_BUNDLE_VERSION: ${{ needs.renderer.outputs.build_bundle_version }}
+          RENDERER_APP_VERSION: ${{ needs.renderer.outputs.build_app_version }}
         run: |
-          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> $GITHUB_ENV
-          echo "BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" >> $GITHUB_ENV
-          echo "BUILD_APP_VERSION=${{ needs.renderer.outputs.build_app_version }}" >> $GITHUB_ENV
-          sed -i '' "s/^GITHUB_SHA=.*/GITHUB_SHA=${PINNED_SHA}/" .env
-          sed -i '' "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}/" .env
-          sed -i '' "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}/" .env
-          sed -i '' "s|^SENTRY_RELEASE_NAME=.*|SENTRY_RELEASE_NAME=${GITHUB_TAG}-${{ needs.renderer.outputs.build_number }}|" .env
+          set -euo pipefail
+          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${RENDERER_BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUILD_BUNDLE_VERSION=${RENDERER_BUNDLE_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_APP_VERSION=${RENDERER_APP_VERSION}" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([
+              ["GITHUB_SHA", process.env.PINNED_SHA],
+              ["BUNDLE_VERSION", process.env.RENDERER_BUNDLE_VERSION],
+              ["CI_BUILD_NUMBER", process.env.RENDERER_BUILD_NUMBER],
+              ["SENTRY_RELEASE_NAME", `${process.env.VERIFIED_TAG}-${process.env.RENDERER_BUILD_NUMBER}`],
+            ]);
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Warn if GPG verification is skipped
         if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
@@ -506,6 +523,7 @@ jobs:
     outputs:
       upstream_verified: ${{ steps.verify.outputs.upstream_verified }}
       checkout_sha: ${{ steps.verify.outputs.checkout_sha }}
+      source_ref_name: ${{ steps.verify.outputs.source_ref_name }}
     steps:
       - name: Verify upstream daily-build run
         id: verify
@@ -514,6 +532,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_RUN_ID: ${{ github.event.inputs.upstream_run_id }}
           CHECKOUT_REF: ${{ github.event.inputs.checkout_ref }}
+          INPUT_SOURCE_REF_NAME: ${{ github.event.inputs.source_ref_name || github.ref_name }}
           INPUT_BUILD_NUMBER: ${{ github.event.inputs.build_number }}
           INPUT_BUILD_BUNDLE_VERSION: ${{ github.event.inputs.build_bundle_version }}
           INPUT_ALLOW_SKIP_GPG: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
@@ -521,6 +540,11 @@ jobs:
           INPUT_UPLOAD_SNAP: ${{ github.event.inputs.upload_snap_to_store || 'false' }}
         run: |
           set -euo pipefail
+
+          if [[ ! "$INPUT_SOURCE_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::source_ref_name contains unsupported characters (${INPUT_SOURCE_REF_NAME})"
+            exit 1
+          fi
 
           if [[ -n "$CHECKOUT_REF" && ! "$CHECKOUT_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::checkout_ref must be a 40-character lowercase hex commit SHA (${CHECKOUT_REF})"
@@ -537,6 +561,7 @@ jobs:
             fi
             echo "upstream_verified=false" >> "$GITHUB_OUTPUT"
             echo "checkout_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "source_ref_name=${INPUT_SOURCE_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "No upstream_run_id input; packaging dispatch SHA ${GITHUB_SHA}."
             exit 0
           fi
@@ -551,7 +576,7 @@ jobs:
           head_repo=$(jq -r '.head_repository.full_name // ""' <<<"$run")
           head_branch=$(jq -r '.head_branch // ""' <<<"$run")
           head_sha=$(jq -r '.head_sha' <<<"$run")
-          upstream_created_at=$(jq -r '.created_at // ""' <<<"$run")
+          upstream_started_at=$(jq -r '.run_started_at // .created_at // ""' <<<"$run")
 
           is_daily_build="false"
           if [[ "$workflow_path" == ".github/workflows/daily-build.yml" ]]; then
@@ -573,21 +598,27 @@ jobs:
             echo "::error::Run ${UPSTREAM_RUN_ID} built ${head_branch}, but this dispatch packages ${GITHUB_REF_NAME}"
             exit 1
           fi
+          if [[ "$INPUT_SOURCE_REF_NAME" != "$head_branch" ]]; then
+            echo "::error::source_ref_name (${INPUT_SOURCE_REF_NAME}) must match upstream run branch (${head_branch})"
+            exit 1
+          fi
 
           # Bind upstream_run_id to this dispatch via timestamp proximity and
           # the upstream run's immutable workflow-params artifact so a caller
           # cannot replay an unrelated run ID to authorize an old snapshot.
-          # Using this run's created_at keeps reruns of the same dispatch valid.
+          # Using run_started_at (upstream attempt start) and this run's
+          # created_at keeps both upstream daily-build reruns and downstream
+          # release-desktop-all reruns valid.
           this_created_at=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq '.created_at // ""')
-          if [[ -z "$upstream_created_at" || -z "$this_created_at" ]]; then
-            echo "::error::Failed to resolve creation timestamps for upstream run ${UPSTREAM_RUN_ID} or current run ${GITHUB_RUN_ID}"
+          if [[ -z "$upstream_started_at" || -z "$this_created_at" ]]; then
+            echo "::error::Failed to resolve timestamps for upstream run ${UPSTREAM_RUN_ID} or current run ${GITHUB_RUN_ID}"
             exit 1
           fi
-          upstream_epoch=$(date -u -d "$upstream_created_at" +%s)
+          upstream_epoch=$(date -u -d "$upstream_started_at" +%s)
           this_epoch=$(date -u -d "$this_created_at" +%s)
           age_seconds=$(( this_epoch - upstream_epoch ))
           if (( age_seconds < 0 || age_seconds > 900 )); then
-            echo "::error::Run ${UPSTREAM_RUN_ID} (${upstream_created_at}) is not bound to this dispatch (${this_created_at}, delta=${age_seconds}s)"
+            echo "::error::Run ${UPSTREAM_RUN_ID} (${upstream_started_at}) is not bound to this dispatch (${this_created_at}, delta=${age_seconds}s)"
             exit 1
           fi
 
@@ -642,6 +673,7 @@ jobs:
 
           echo "upstream_verified=${is_daily_build}" >> "$GITHUB_OUTPUT"
           echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
+          echo "source_ref_name=${head_branch}" >> "$GITHUB_OUTPUT"
           echo "Verified ${workflow_path} run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME} at ${target_sha} (upstream_verified=${is_daily_build})."
 
   # ═══════════════════════════════════════════════════
@@ -717,7 +749,7 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
           source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
           build_number: ${{ needs.renderer.outputs.build_number }}
           build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
@@ -1183,7 +1215,7 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
           source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
           build_number: ${{ needs.renderer.outputs.build_number }}
           build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
@@ -1201,15 +1233,32 @@ jobs:
       - name: Align version with renderer build
         env:
           PINNED_SHA: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          VERIFIED_TAG: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          RENDERER_BUILD_NUMBER: ${{ needs.renderer.outputs.build_number }}
+          RENDERER_BUNDLE_VERSION: ${{ needs.renderer.outputs.build_bundle_version }}
+          RENDERER_APP_VERSION: ${{ needs.renderer.outputs.build_app_version }}
         run: |
-          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> $GITHUB_ENV
-          echo "BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" >> $GITHUB_ENV
-          echo "BUILD_APP_VERSION=${{ needs.renderer.outputs.build_app_version }}" >> $GITHUB_ENV
-          sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=${PINNED_SHA}/" .env
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}/" .env
-          sed -i "s|^SENTRY_RELEASE_NAME=.*|SENTRY_RELEASE_NAME=${GITHUB_TAG}-${{ needs.renderer.outputs.build_number }}|" .env
+          set -euo pipefail
+          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${RENDERER_BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUILD_BUNDLE_VERSION=${RENDERER_BUNDLE_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_APP_VERSION=${RENDERER_APP_VERSION}" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([
+              ["GITHUB_SHA", process.env.PINNED_SHA],
+              ["BUNDLE_VERSION", process.env.RENDERER_BUNDLE_VERSION],
+              ["CI_BUILD_NUMBER", process.env.RENDERER_BUILD_NUMBER],
+              ["SENTRY_RELEASE_NAME", `${process.env.VERIFIED_TAG}-${process.env.RENDERER_BUILD_NUMBER}`],
+            ]);
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Warn if GPG verification is skipped
         if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
