@@ -89,32 +89,62 @@ class ServiceAddressBook extends ServiceBase {
         );
       }
     }
+    const networkById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getNetworkSafe>
+    >();
+    const vaultSettingsById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getVaultSettings>
+    >();
+    const watchingRegexByPattern = new Map<string, RegExp>();
+
+    const getNetworkCached = (id: string) => {
+      let cached = networkById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getNetworkSafe({
+          networkId: id,
+        });
+        networkById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getVaultSettingsCached = (id: string) => {
+      let cached = vaultSettingsById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: id,
+        });
+        vaultSettingsById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getWatchingRegex = (pattern: string) => {
+      let regex = watchingRegexByPattern.get(pattern);
+      if (!regex) {
+        regex = new RegExp(pattern);
+        watchingRegexByPattern.set(pattern, regex);
+      }
+      return regex;
+    };
+
     const promises = rawItems.map(async (item) => {
-      const network = await this.backgroundApi.serviceNetwork.getNetworkSafe({
-        networkId: item.networkId,
-      });
+      const network = await getNetworkCached(item.networkId);
       if (!network) {
         return undefined;
       }
       let isPortfolioSupported = false;
       try {
-        const vaultSettings =
-          await this.backgroundApi.serviceNetwork.getVaultSettings({
-            networkId: item.networkId,
-          });
+        const vaultSettings = await getVaultSettingsCached(item.networkId);
         if (vaultSettings.watchingAccountEnabled) {
-          if (vaultSettings.localWallet) {
-            const watchingValidation =
-              await this.backgroundApi.serviceValidator.localValidateWatchingAddress(
-                {
-                  networkId: item.networkId,
-                  address: item.address,
-                },
-              );
-            isPortfolioSupported = watchingValidation.isValid;
-          } else {
-            isPortfolioSupported = true;
-          }
+          const watchingPattern =
+            vaultSettings.localWallet?.watchingAddressPattern ??
+            vaultSettings.localWallet?.publicAddressPattern;
+          isPortfolioSupported = watchingPattern
+            ? getWatchingRegex(watchingPattern).test(item.address.trim())
+            : true;
         }
       } catch {
         isPortfolioSupported = false;

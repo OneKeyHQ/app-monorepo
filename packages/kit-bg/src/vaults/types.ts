@@ -312,6 +312,9 @@ export type IVaultSettings = {
     publicAddressPattern?: string;
     // Formats of wallet-known private recipients; never a public-chain claim.
     privateAddressPattern?: string;
+    // Addresses eligible for watching/portfolio flows on this local-wallet chain.
+    // Absent: falls back to `publicAddressPattern` if set, otherwise every address.
+    watchingAddressPattern?: string;
     // Names a history endpoint the chain keeps private when its pool is not
     // known (an unknown counterparty). Absent: a generic "Shielded".
     hiddenEndpointLabelId?: ETranslations | ETranslationsMock;

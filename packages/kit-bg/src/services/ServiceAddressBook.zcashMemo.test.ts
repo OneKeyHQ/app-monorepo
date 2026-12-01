@@ -1,7 +1,7 @@
 import { Semaphore } from 'async-mutex';
 
-import type { IAddressItem } from '@onekeyhq/kit/src/views/AddressBook/type';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IAddressItem } from '@onekeyhq/shared/types/addressBook';
 
 import ServiceAddressBook from './ServiceAddressBook';
 
@@ -54,7 +54,9 @@ function createService(existingItems: IAddressItem[] = []) {
               if (networkId === 'zec--0') {
                 return {
                   watchingAccountEnabled: true,
-                  localWallet: {},
+                  localWallet: {
+                    watchingAddressPattern: '^t1[1-9A-HJ-NP-Za-km-z]{33}$',
+                  },
                   withMemo: true,
                   memoAddressPolicy: {
                     supportedAddressPrefixes: ['u1'],
@@ -152,7 +154,7 @@ describe('ServiceAddressBook Zcash memo validation', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('marks portfolio unsupported for Monero and Zcash private addresses while keeping Zcash t1 and EVM supported', async () => {
+  it('marks portfolio unsupported for Monero and Zcash private addresses while keeping Zcash t1 and EVM supported without per-item vault calls', async () => {
     const { service } = createService([
       {
         id: 'xmr-1',
@@ -171,7 +173,7 @@ describe('ServiceAddressBook Zcash memo validation', () => {
         id: 'zec-public',
         name: 'ZEC Public',
         networkId: 'zec--0',
-        address: 't1abc12345678901234567890123456789',
+        address: `t1${'A'.repeat(33)}`,
       },
       {
         id: 'evm-1',
@@ -193,5 +195,14 @@ describe('ServiceAddressBook Zcash memo validation', () => {
       { id: 'zec-public', isPortfolioSupported: true },
       { id: 'evm-1', isPortfolioSupported: true },
     ]);
+
+    // Vault settings are deduplicated per networkId (3 unique networks for 4 items)
+    // and list reads never invoke the vault-backed watching validator.
+    expect(
+      service.backgroundApi.serviceNetwork.getVaultSettings,
+    ).toHaveBeenCalledTimes(3);
+    expect(
+      service.backgroundApi.serviceValidator.localValidateWatchingAddress,
+    ).not.toHaveBeenCalled();
   });
 });

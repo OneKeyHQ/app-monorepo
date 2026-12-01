@@ -69,6 +69,8 @@ const settings: IVaultSettings = {
     publicAddressPattern:
       '^(t[13][1-9A-HJ-NP-Za-km-z]{33}|tex1[02-9ac-hj-np-z]{38})$',
     privateAddressPattern: '^u1[02-9ac-hj-np-z]+$',
+    // Only transparent P2PKH (t1) addresses support watching/portfolio lookup.
+    watchingAddressPattern: '^t1[1-9A-HJ-NP-Za-km-z]{33}$',
     hiddenEndpointLabelId: ETranslations.private_send_private_option,
     tipLagWarningBlocks: 48,
     syncedBelowBlocks: 48,
