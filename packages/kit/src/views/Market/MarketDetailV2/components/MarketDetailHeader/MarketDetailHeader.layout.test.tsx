@@ -168,6 +168,11 @@ jest.mock('@onekeyhq/components', () => {
       left: 0,
       right: 0,
     }),
+    useSettledSafeAreaInsets: () => ({
+      top: mockSafeAreaTop,
+      left: 0,
+      right: 0,
+    }),
     useShare: () => ({ shareText: mockShareText }),
   };
 });

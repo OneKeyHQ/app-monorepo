@@ -20,6 +20,8 @@ import type {
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 
+import { getSpotTokenSelectorVolume24h } from './tokenSelectorTabs';
+
 type ITokenSelectorFavoriteItem = {
   mode: 'perp' | 'spot';
   coinName: string;
@@ -178,7 +180,7 @@ function getTokenSelectorFavoriteSortEntry<
     const prevDayPx = Number(ctx?.prevDayPx || 0);
     const change24hPercent =
       prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-    const volume24h = Number(ctx?.dayNtlVlm || 0);
+    const volume24h = getSpotTokenSelectorVolume24h(ctx);
     const marketCapValue = getSpotMarketCapValue(
       ctx,
       item.spotUniverse.baseName,
