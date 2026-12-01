@@ -19,7 +19,6 @@ import {
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
-  isPlaceholderUpdateDownloadUrl,
   isUsableUpdateDownloadUrl,
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
@@ -99,6 +98,7 @@ function matchesFailedPackageSnapshot(
     current.latestVersion === snapshot.latestVersion &&
     current.jsBundleVersion === snapshot.jsBundleVersion &&
     current.downloadUrl === snapshot.downloadUrl &&
+    current.sha512 === snapshot.sha512 &&
     current.jsBundle?.sha256 === snapshot.jsBundle?.sha256 &&
     current.downloadedEvent?.latestVersion ===
       snapshot.downloadedEvent?.latestVersion &&
@@ -106,7 +106,8 @@ function matchesFailedPackageSnapshot(
       snapshot.downloadedEvent?.bundleVersion &&
     current.downloadedEvent?.downloadUrl ===
       snapshot.downloadedEvent?.downloadUrl &&
-    current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256
+    current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256 &&
+    current.downloadedEvent?.sha512 === snapshot.downloadedEvent?.sha512
   );
 }
 
@@ -646,8 +647,17 @@ class ServiceAppUpdate extends ServiceBase {
       allowRollback: true,
       hasActiveCustomBundle,
     });
+    if (resolved.decision === 'appShellUpdate') {
+      if (
+        platformEnv.isDesktop &&
+        !isUsableUpdateDownloadUrl(releaseInfo.downloadUrl) &&
+        !releaseInfo.storeUrl?.startsWith('https://')
+      ) {
+        return false;
+      }
+      return true;
+    }
     return (
-      resolved.decision === 'appShellUpdate' ||
       resolved.decision === 'jsBundleUpgrade' ||
       resolved.decision === 'jsBundleRollback' ||
       resolved.decision === 'jsBundleRollbackToBuiltin'
@@ -1282,12 +1292,27 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   async fetchConfig(options?: { isManualCheck?: boolean }) {
     const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const response = await (options?.isManualCheck
+    const params: { checkSource?: string; arch?: string } = {};
+    if (options?.isManualCheck) {
+      params.checkSource = 'manual';
+    }
+    if (platformEnv.isDesktop) {
+      const arch =
+        (await globalThis.desktopApiProxy?.appUpdate
+          ?.getRuntimeArch?.()
+          .catch(() => undefined)) ||
+        globalThis.desktopApi?.arch ||
+        undefined;
+      if (arch) {
+        params.arch = arch;
+      }
+    }
+    const response = await (Object.keys(params).length > 0
       ? client.get<{
           code: number;
           data: IResponseAppUpdateInfo;
         }>('/utility/v1/app-update', {
-          params: { checkSource: 'manual' },
+          params,
         })
       : client.get<{
           code: number;
@@ -1313,6 +1338,8 @@ class ServiceAppUpdate extends ServiceBase {
         summary: normalizeOptionalString(data.summary),
         jsBundleVersion: normalizeOptionalString(data.jsBundleVersion),
         fileSize: normalizeOptionalNumber(data.fileSize),
+        sha256: normalizeOptionalString(data.sha256),
+        sha512: normalizeOptionalString(data.sha512),
         jsBundleCount: normalizeOptionalNumber(data.jsBundleCount),
         jsBundle: data.jsBundle
           ? {
@@ -1368,26 +1395,34 @@ class ServiceAppUpdate extends ServiceBase {
         );
         return this.cachedUpdateInfo;
       }
-      // Security: Validate downloadUrl and storeUrl use HTTPS.
-      //
-      // Desktop app-shell releases carry a known placeholder here
-      // (`DESKTOP_APP_SHELL_PLACEHOLDER_DOWNLOAD_URL`): the desktop client never
-      // downloads from this field — the Electron main process resolves the
-      // installer from the signed electron feed — and the backend mirrors the
-      // value only to keep the response shape identical across platforms.
-      // Accept that exact placeholder instead of discarding the whole update
-      // notice; any other non-HTTPS value is still rejected.
-      const isDesktopPlaceholderDownloadUrl = isPlaceholderUpdateDownloadUrl(
-        normalizedData.downloadUrl,
-      );
+      // Security: Validate downloadUrl, sha256, and storeUrl.
       if (
         normalizedData.downloadUrl &&
-        !normalizedData.downloadUrl.startsWith('https://') &&
-        !isDesktopPlaceholderDownloadUrl
+        !normalizedData.downloadUrl.startsWith('https://')
       ) {
         defaultLogger.app.appUpdate.endInstallPackage(
           false,
           new Error('downloadUrl must use HTTPS'),
+        );
+        return this.cachedUpdateInfo;
+      }
+      if (
+        normalizedData.sha256 &&
+        !/^[a-fA-F0-9]{64}$/.test(normalizedData.sha256)
+      ) {
+        defaultLogger.app.appUpdate.endInstallPackage(
+          false,
+          new Error('sha256 is invalid'),
+        );
+        return this.cachedUpdateInfo;
+      }
+      if (
+        normalizedData.sha512 &&
+        !/^[A-Za-z0-9+/]{86}==$/.test(normalizedData.sha512)
+      ) {
+        defaultLogger.app.appUpdate.endInstallPackage(
+          false,
+          new Error('sha512 is invalid'),
         );
         return this.cachedUpdateInfo;
       }
@@ -2162,31 +2197,6 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async updateDownloadUrl(downloadUrl: string) {
-    // Security: Reject empty or non-HTTPS download URLs
-    if (!downloadUrl || !downloadUrl.startsWith('https://')) {
-      defaultLogger.app.appUpdate.log(
-        `updateDownloadUrl: invalid URL rejected: ${downloadUrl}`,
-      );
-      defaultLogger.app.appUpdate.endInstallPackage(
-        false,
-        new Error('Download URL must be a non-empty HTTPS URL'),
-      );
-      return;
-    }
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      downloadUrl,
-      downloadedEvent: prev.downloadedEvent
-        ? {
-            ...prev.downloadedEvent,
-            downloadUrl,
-          }
-        : undefined,
-    }));
-  }
-
-  @backgroundMethod()
   public async getDownloadEvent() {
     const appInfo = await appUpdatePersistAtom.get();
     return appInfo.downloadedEvent;
@@ -2213,6 +2223,8 @@ class ServiceAppUpdate extends ServiceBase {
   public async refreshDownloadUrlForRetry(): Promise<{
     refreshed: boolean;
     downloadUrl?: string;
+    sha512?: string;
+    fileSize?: number;
     jsBundleDownloadUrl?: string;
   }> {
     const before = await appUpdatePersistAtom.get();
@@ -2265,6 +2277,8 @@ class ServiceAppUpdate extends ServiceBase {
     return {
       refreshed: appUrlRefreshed || bundleUrlRefreshed,
       downloadUrl,
+      sha512: appUrlRefreshed ? after.sha512 : undefined,
+      fileSize: appUrlRefreshed ? after.fileSize : undefined,
       jsBundleDownloadUrl,
     };
   }
@@ -2720,6 +2734,8 @@ class ServiceAppUpdate extends ServiceBase {
           storeUrl: latest.storeUrl,
           changeLog: latest.changeLog,
           fileSize: latest.fileSize,
+          sha256: latest.sha256,
+          sha512: latest.sha512,
           summary: latest.summary,
         },
         requestSeq,
@@ -3480,6 +3496,8 @@ class ServiceAppUpdate extends ServiceBase {
             downloadUrl: releaseInfo.downloadUrl || undefined,
             changeLog: releaseInfo.changeLog || undefined,
             fileSize: releaseInfo.fileSize,
+            sha256: releaseInfo.sha256 || undefined,
+            sha512: releaseInfo.sha512 || undefined,
             jsBundleVersion: effectiveJsBundleVersion,
             jsBundle: effectiveJsBundle,
             summary: releaseInfo?.summary || '',
@@ -3500,9 +3518,8 @@ class ServiceAppUpdate extends ServiceBase {
             installSource: shouldTransitionToNotify
               ? undefined
               : prev.installSource,
-            // A quarantine is bound to the target that failed: the desktop
-            // placeholder ("feedUrl") is identical across releases, so reuse it
-            // only while the target version is unchanged.
+            // A quarantine is bound to the target that failed, so reuse it only
+            // while both the download URL and target version are unchanged.
             blockedDownloadUrl:
               releaseInfo.downloadUrl === prev.blockedDownloadUrl &&
               releaseInfo.version === prev.latestVersion

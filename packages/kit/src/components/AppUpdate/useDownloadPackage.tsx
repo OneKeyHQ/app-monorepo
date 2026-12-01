@@ -674,7 +674,10 @@ export const useDownloadPackage = () => {
               ? asOptionalString(jsBundle?.downloadUrl)
               : asOptionalString(downloadUrl),
             fileSize: isJsBundle ? jsBundle?.fileSize : (params.fileSize ?? 0),
-            sha256: isJsBundle ? asOptionalString(jsBundle?.sha256) : undefined,
+            sha256: isJsBundle
+              ? asOptionalString(jsBundle?.sha256)
+              : asOptionalString(params.sha256),
+            sha512: isJsBundle ? undefined : asOptionalString(params.sha512),
             skipGPGVerification: isJsBundle ? skipGPGVerification : undefined,
             headers,
           };
@@ -725,6 +728,12 @@ export const useDownloadPackage = () => {
                 activeDownloadParams = {
                   ...activeDownloadParams,
                   downloadUrl: freshUrl,
+                  ...(!isJsBundle && refreshed.sha512
+                    ? { sha512: refreshed.sha512 }
+                    : {}),
+                  ...(!isJsBundle && refreshed.fileSize !== undefined
+                    ? { fileSize: refreshed.fileSize }
+                    : {}),
                 };
                 return true;
               },

@@ -4,12 +4,12 @@
 
 Replace the runtime `electron-updater` dependency with a Node-based app-shell
 downloader and platform-specific install handoff. Keep the existing OneKey
-`AppUpdate` contract and UI flow. The Utility app-update response remains the
-authority for whether a user may update and which target version is selected.
-The existing `electron-feed-url?version=<selected version>` endpoint remains the
-source of platform artifacts and checksums. Do not implement the feed's
-`stagingPercentage`, updater ID, prerelease channel, differential download, or
-other `electron-updater` rollout policy.
+`AppUpdate` contract and UI flow. The Utility `/utility/v1/app-update` response
+is the single authority for whether a user may update, which target version is
+selected, and the platform/architecture installer artifact (`downloadUrl`,
+`fileSize`, `sha256`). Desktop clients send their runtime `arch` (including
+macOS Rosetta resolution) to `/utility/v1/app-update` and no longer fetch or
+parse `electron-feed-url` / `latest*.yml` feeds.
 
 Desktop main and background code runs in one JS runtime. The Electron main
 process owns download files, cache metadata, the local macOS feed, and install
@@ -24,7 +24,7 @@ native `ReactNativeAppUpdate`; Desktop delegates to the Electron main process.
 
 | Shared function | Android APK operation | Desktop app-shell operation |
 | --- | --- | --- |
-| `downloadPackage` | `downloadAPK` from the Utility-selected URL | Resolve the Utility-selected version through the existing Electron feed, then download the OS artifact in Node |
+| `downloadPackage` | `downloadAPK` from the Utility-selected URL | Validate and download the Utility-selected OS artifact directly in Node |
 | `downloadASC`, `verifyASC`, `verifyPackage` | Native ASC download, GPG check, and APK check | Fetch `.SHA256SUMS.asc`, verify GPG, and hash the cached installer |
 | `checkPackageAvailability` | Currently returns `notApplicable`; native install checks existence | Check the canonical, verified main-process cache record |
 | `installPackage` | `installAPK` | Native confirmation followed by Squirrel.Mac, NSIS, or AppImage handoff |
@@ -32,8 +32,7 @@ native `ReactNativeAppUpdate`; Desktop delegates to the Electron main process.
 | `clearPackage` | Clear native update cache | Cancel the active Node transfer and clear its cache |
 | `clearApkCache` | Clear the separate APK cache | No-op, since Desktop has no APK cache |
 
-The Android native method names do not become new Desktop IPC methods. Desktop
-continues to expose `checkForUpdates`, `downloadUpdate`, and the existing
+Desktop exposes `downloadPackage`, `getRuntimeArch`, and the existing
 verification/install methods through `desktopApiProxy.appUpdate`.
 
 Desktop API visibility is enforced in the shared main-process dispatcher used
@@ -54,12 +53,11 @@ Both IPC entrances require the current main window's main frame.
 - `/utility/v1/app-update` and `ServiceAppUpdate` choose the eligible version,
   strategy, and app-shell versus JS-bundle path. Only a selected app-shell
   update invokes the desktop package downloader.
-- Query the current `electron-feed-url` endpoint with the selected version and
-  the current custom user-agent/request headers. The feed is artifact metadata,
-  not a second rollout decision. Reject a feed version that differs from the
-  selected version. Select the artifact matching OS and architecture: macOS ZIP
-  (not the website DMG), Windows NSIS EXE, Linux AppImage. Reject missing or
-  ambiguous artifacts and non-HTTPS remote URLs/redirects.
+- `/utility/v1/app-update?arch=<runtimeArch>` returns the HTTPS installer
+  `downloadUrl`, `fileSize`, and `sha512` (or `sha256`) directly for desktop
+  clients that send `arch`. Reject non-HTTPS URLs/redirects, mismatched OS
+  extensions (macOS `.zip`, Windows `.exe`, Linux `.AppImage`), missing/invalid
+  checksum, or filenames that do not match the selected version.
 - Keep progress/error/downloaded IPC, window progress, the native install
   confirmation dialog, manual-install fallback, ASC/GPG verification, and
   a second integrity check immediately before install. Store-channel builds
@@ -95,7 +93,7 @@ Both IPC entrances require the current main window's main frame.
   ranges. Bind a resume manifest to the selected version, OS, architecture,
   artifact identity, size, and checksum so a changed URL/object cannot mix
   bytes with the old package.
-- Verify the feed checksum (SHA-512) before promoting a partial file. Continue
+- Verify the API-provided SHA-256 before promoting a partial file. Continue
   to fetch and verify the existing `.SHA256SUMS.asc` sidecar and compare its
   SHA-256 with the downloaded file. Stream hashes instead of reading a full
   installer into memory. Revalidate the selected version, canonical cache
@@ -202,10 +200,10 @@ Sensitive public method inventory for this review:
   `pruneStaleAppVersionBundles`, `clearDownload`, `clearBundleExtract`,
   `clearBundle`, `clearAllJSBundleData`, `resetToBuiltInBundle`, `restart`,
   `restartAppForBundleUpdate`.
-- `appUpdate`: `checkForUpdates`, `downloadUpdate`, `downloadASC`, `getSha256`,
+- `appUpdate`: `downloadPackage`, `getRuntimeArch`, `downloadASC`, `getSha256`,
   `verifyASC`, `verifyFile`, `verifyPackage`, `checkDownloadedFileExists`,
   `getDownloadedFileAvailability`, `installPackage`, `manualInstallPackage`,
-  `clearUpdateCache`, `useTestUpdateFeedUrl`.
+  `clearUpdateCache`.
 - `dev`: `collectLoggerDigest`, `exportLoggerZip`, `uploadLoggerBundle`,
   `getLogDirectory`, `getLogFilePaths`, `openLoggerFile`, `deleteLogFiles`.
 - `storage`: `storeSetItemAsync`, `storeGetItemAsync`, `storeDelItemAsync`,

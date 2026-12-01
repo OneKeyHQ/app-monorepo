@@ -55,7 +55,7 @@ const mockStore = {
   setUpdateSettings: jest.fn(),
 };
 const mockDownloadNodeFile = jest.fn(
-  async ({ targetPath }: { targetPath: string }) => {
+  async ({ targetPath }: { targetPath: string; signal?: AbortSignal }) => {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, mockPackage);
   },
@@ -147,8 +147,17 @@ const mockMainWindow = Object.assign(new EventEmitter(), {
   focus: jest.fn(),
 });
 
-function feed(version: string, files: string[]): string {
-  return `version: ${version}\nfiles:\n${files.map((file) => `  - url: ${file}\n    sha512: ${mockSha512}`).join('\n')}\n`;
+function artifactUrlFor(
+  platform: NodeJS.Platform,
+  version = '6.0.0',
+  origin = 'https://cdn.onekey.test/releases',
+): string {
+  if (platform === 'linux') {
+    const arch = process.arch === 'x64' ? 'x86_64' : process.arch;
+    return `${origin}/OneKey-Wallet-${version}-linux-${arch}.AppImage`;
+  }
+  const extension = platform === 'darwin' ? 'zip' : 'exe';
+  return `${origin}/OneKey-${version}-${process.arch}.${extension}`;
 }
 
 function mockHttpsResponse(body: string, statusCode = 200, finalUrl?: string) {
@@ -213,35 +222,26 @@ function linuxArtifactName(): string {
 
 async function preparePackage(platform: NodeJS.Platform, channel?: string) {
   const api = createApi(platform, channel);
-  let extension = 'AppImage';
-  if (platform === 'darwin') extension = 'zip';
-  else if (platform === 'win32') extension = 'exe';
-  mockHttpsResponse(
-    feed('6.0.0', [
-      platform === 'linux'
-        ? linuxArtifactName()
-        : `OneKey-6.0.0-${process.arch}.${extension}`,
-    ]),
-  );
-  const artifact = await api.checkForUpdates(
-    false,
-    { Authorization: 'test-token' },
-    '6.0.0',
-  );
-  await api.downloadUpdate();
+  const downloadUrl = artifactUrlFor(platform, '6.0.0');
+  const downloaded = await api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+    headers: { Authorization: 'test-token' },
+  });
   const file = (
     api as unknown as {
       readRecord: () => { downloadedFile: string } | undefined;
     }
   ).readRecord()?.downloadedFile;
-  if (!artifact || !file || !api.downloadedEvent?.downloadUrl)
+  if (!downloaded || !file || !api.downloadedEvent?.downloadUrl)
     throw new OneKeyLocalError('package not prepared');
   return {
     api,
     file,
     params: {
       buildNumber: '123',
-      downloadUrl: artifact.url,
+      downloadUrl: downloaded.downloadUrl!,
       latestVersion: '6.0.0',
       skipGPGVerification: true,
     },
@@ -318,167 +318,165 @@ afterEach(async () => {
   else process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION = originalSkipGPG;
 });
 
-test('selects the chosen-version macOS ZIP and keeps feed headers for same-origin artifacts', async () => {
+test('downloads macOS ZIP directly with expectedSha256 and strips sensitive headers', async () => {
   const api = createApi('darwin');
-  const get = mockHttpsResponse(
-    feed('6.0.0', [
-      `OneKey-6.0.0-${process.arch}.dmg`,
-      `OneKey-6.0.0-${process.arch}.zip`,
-    ]),
-  );
-  const artifact = await api.checkForUpdates(
-    false,
-    { Authorization: 'test-token' },
-    '6.0.0',
-  );
-  expect(artifact?.fileName).toBe(`OneKey-6.0.0-${process.arch}.zip`);
-  expect(get).toHaveBeenCalledWith(
-    expect.stringMatching(/^https:/),
-    { Authorization: 'test-token', 'User-Agent': 'OneKey-test' },
-    expect.any(AbortSignal),
-    30_000,
-  );
-  await api.downloadUpdate();
+  const downloadUrl = `https://cdn.onekey.test/releases/OneKey-6.0.0-${process.arch}.zip`;
+  const result = await api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    fileSize: mockPackage.length,
+    sha256: mockSha256.toUpperCase(),
+    headers: {
+      Authorization: 'test-token',
+      Cookie: 'session=secret',
+      'X-Onekey-Instance-Id': 'instance-1',
+      Accept: 'application/octet-stream',
+    },
+  });
+  expect(result).toEqual({
+    latestVersion: '6.0.0',
+    downloadUrl,
+    sha256: mockSha256,
+  });
+  expect(mockRequestUpdateUrl).not.toHaveBeenCalled();
   expect(mockDownloadNodeFile).toHaveBeenCalledWith(
     expect.objectContaining({
-      url: artifact?.url,
-      headers: { Authorization: 'test-token', 'User-Agent': 'OneKey-test' },
-      expectedSha512: mockSha512,
+      url: downloadUrl,
+      headers: {
+        Accept: 'application/octet-stream',
+        'User-Agent': 'OneKey-test',
+      },
+      expectedSha256: mockSha256,
+      expectedBytes: mockPackage.length,
     }),
   );
   expect(mockNativeUpdater.setFeedURL).not.toHaveBeenCalled();
 });
 
-test.each([
-  [
-    'relative CDN artifact',
-    `OneKey-6.0.0-${process.arch}.zip`,
-    `https://cdn.fixture.test/releases/6.0.0/OneKey-6.0.0-${process.arch}.zip?feed_token=fixture`,
-    false,
-  ],
-  [
-    'absolute original-origin artifact',
-    `https://updates.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
-    `https://updates.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
-    true,
-  ],
-  [
-    'absolute same-CDN-origin artifact',
-    `https://cdn.fixture.test/packages/OneKey-6.0.0-${process.arch}.zip`,
-    `https://cdn.fixture.test/packages/OneKey-6.0.0-${process.arch}.zip?feed_token=fixture`,
-    false,
-  ],
-  [
-    'absolute cross-origin artifact with its own query',
-    `https://artifact.fixture.test/OneKey-6.0.0-${process.arch}.zip?artifact_token=own`,
-    `https://artifact.fixture.test/OneKey-6.0.0-${process.arch}.zip?artifact_token=own`,
-    false,
-  ],
-])(
-  'resolves %s from the redirected feed without leaking headers',
-  async (_label, fileUrl, expectedUrl, sameOrigin) => {
-    const api = createApi('darwin');
-    const get = mockHttpsResponse(
-      feed('6.0.0', [fileUrl]),
-      200,
-      'https://cdn.fixture.test/releases/6.0.0/latest.yml?feed_token=fixture',
-    );
-    const artifact = await api.checkForUpdates(
-      false,
-      { Authorization: 'private-fixture' },
-      '6.0.0',
-    );
-    expect(get).toHaveBeenCalledWith(
-      expect.stringContaining('https://updates.onekey.test/'),
-      { Authorization: 'private-fixture', 'User-Agent': 'OneKey-test' },
-      expect.any(AbortSignal),
-      30_000,
-    );
-    expect(artifact?.url).toBe(expectedUrl);
-    await api.downloadUpdate();
-    expect(mockDownloadNodeFile).toHaveBeenCalledWith(
-      expect.objectContaining({
-        url: expectedUrl,
-        headers: sameOrigin
-          ? { Authorization: 'private-fixture', 'User-Agent': 'OneKey-test' }
-          : { 'User-Agent': 'OneKey-test' },
-      }),
-    );
-  },
-);
-
-test.each([
-  ['version mismatch', feed('6.0.1', [`OneKey-6.0.1-${process.arch}.zip`])],
-  [
-    'ambiguous ZIPs',
-    feed('6.0.0', [
-      `OneKey-a-${process.arch}.zip`,
-      `OneKey-b-${process.arch}.zip`,
-    ]),
-  ],
-])('rejects %s before download', async (_label, response) => {
+test('downloads macOS ZIP directly with expectedSha512 when backend returns sha512', async () => {
   const api = createApi('darwin');
-  mockHttpsResponse(response);
-  await expect(api.checkForUpdates(false, {}, '6.0.0')).rejects.toThrow();
+  const downloadUrl = `https://cdn.onekey.test/releases/OneKey-6.0.0-${process.arch}.zip`;
+  const result = await api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    fileSize: mockPackage.length,
+    sha512: mockSha512,
+  });
+  expect(result).toEqual({
+    latestVersion: '6.0.0',
+    downloadUrl,
+    sha512: mockSha512,
+  });
+  expect(mockDownloadNodeFile).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: downloadUrl,
+      expectedSha512: mockSha512,
+      expectedSha256: undefined,
+      expectedBytes: mockPackage.length,
+    }),
+  );
+});
+
+test('getRuntimeArch resolves macOS Rosetta x64 to arm64', async () => {
+  mockExecFileSync.mockImplementationOnce((file: string, args: string[]) => {
+    if (file === 'sysctl' && args[1] === 'sysctl.proc_translated') {
+      return '1\n';
+    }
+    throw new OneKeyLocalError('unexpected command');
+  });
+  const api = createApi('darwin', undefined, 'x64');
+  expect(await api.getRuntimeArch()).toBe('arm64');
+});
+
+test.each([
+  [
+    'non-HTTPS URL',
+    {
+      downloadUrl: `http://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      latestVersion: '6.0.0',
+      sha256: mockSha256,
+    },
+    '"code":"SECURITY_REJECTED"',
+  ],
+  [
+    'macOS DMG instead of ZIP',
+    {
+      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.dmg`,
+      latestVersion: '6.0.0',
+      sha256: mockSha256,
+    },
+    '"code":"INCOMPATIBLE"',
+  ],
+  [
+    'filename missing latestVersion',
+    {
+      downloadUrl: `https://cdn.onekey.test/OneKey-5.9.9-${process.arch}.zip`,
+      latestVersion: '6.0.0',
+      sha256: mockSha256,
+    },
+    '"code":"INCOMPATIBLE"',
+  ],
+  [
+    'missing sha256',
+    {
+      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      latestVersion: '6.0.0',
+    },
+    '"code":"INTEGRITY_FAILED"',
+  ],
+  [
+    'version not newer than current app version',
+    {
+      downloadUrl: `https://cdn.onekey.test/OneKey-5.9.0-${process.arch}.zip`,
+      latestVersion: '5.9.0',
+      sha256: mockSha256,
+    },
+    '"code":"INVALID_ARGUMENT"',
+  ],
+  [
+    'negative fileSize',
+    {
+      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      latestVersion: '6.0.0',
+      sha256: mockSha256,
+      fileSize: -1,
+    },
+    '"code":"INVALID_ARGUMENT"',
+  ],
+])('rejects %s before download', async (_label, params, expectedError) => {
+  const api = createApi('darwin');
+  await expect(api.downloadPackage(params)).rejects.toThrow(expectedError);
   expect(mockDownloadNodeFile).not.toHaveBeenCalled();
 });
 
 test.each([
-  ['x64', 'x86_64', 'latest-linux.yml'],
-  ['arm64', 'arm64', 'latest-linux-arm64.yml'],
+  ['x64', 'x86_64'],
+  ['arm64', 'arm64'],
 ] as const)(
-  'Linux %s selects the release AppImage name and correct channel',
-  async (arch, artifactArch, channel) => {
+  'Linux %s downloads the direct AppImage URL and records runtime arch',
+  async (arch, artifactArch) => {
     const api = createApi('linux', 'appImage', arch);
-    const get = mockHttpsResponse(
-      feed('6.6.1', [
-        'OneKey-Wallet-6.6.1-linux-x86_64.AppImage',
-        'OneKey-Wallet-6.6.1-linux-arm64.AppImage',
-      ]),
-    );
-    const artifact = await api.checkForUpdates(false, {}, '6.6.1');
-    expect(artifact?.fileName).toBe(
-      `OneKey-Wallet-6.6.1-linux-${artifactArch}.AppImage`,
-    );
-    expect(get).toHaveBeenCalledWith(
-      expect.stringContaining(`/${channel}`),
-      expect.any(Object),
-      expect.any(AbortSignal),
-      30_000,
-    );
-    await api.downloadUpdate();
+    const downloadUrl = `https://cdn.onekey.test/OneKey-Wallet-6.6.1-linux-${artifactArch}.AppImage`;
+    const result = await api.downloadPackage({
+      downloadUrl,
+      latestVersion: '6.6.1',
+      fileSize: 0,
+      sha256: mockSha256,
+    });
+    expect(result).toEqual({
+      latestVersion: '6.6.1',
+      downloadUrl,
+      sha256: mockSha256,
+    });
     expect(mockDownloadNodeFile).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: expect.stringContaining(`-linux-${artifactArch}.AppImage`),
+        url: downloadUrl,
+        expectedSha256: mockSha256,
+        expectedBytes: undefined,
       }),
     );
   },
 );
-
-test('Linux x64 rejects feeds without a matching architecture', async () => {
-  const api = createApi('linux', 'appImage', 'x64');
-  mockHttpsResponse(
-    feed('6.6.1', ['OneKey-Wallet-6.6.1-linux-arm64.AppImage']),
-  );
-  await expect(api.checkForUpdates(false, {}, '6.6.1')).rejects.toThrow(
-    '"code":"PACKAGE_MISSING"',
-  );
-  expect(mockDownloadNodeFile).not.toHaveBeenCalled();
-});
-
-test('Linux x64 rejects ambiguous matching AppImages', async () => {
-  const api = createApi('linux', 'appImage', 'x64');
-  mockHttpsResponse(
-    feed('6.6.1', [
-      'OneKey-Wallet-6.6.1-linux-x86_64.AppImage',
-      'OneKey-Wallet-Test-6.6.1-linux-x86_64.AppImage',
-    ]),
-  );
-  await expect(api.checkForUpdates(false, {}, '6.6.1')).rejects.toThrow(
-    '"code":"INVALID_ARGUMENT"',
-  );
-  expect(mockDownloadNodeFile).not.toHaveBeenCalled();
-});
 
 test('reuses a verified cache and rejects a mismatched release identity or corrupt bytes', async () => {
   const { api, file, params } = await preparePackage('darwin');
@@ -498,15 +496,21 @@ test('reuses a verified cache and rejects a mismatched release identity or corru
     }),
   ).rejects.toThrow('"code":"PACKAGE_MISSING"');
   const count = mockDownloadNodeFile.mock.calls.length;
-  await api.downloadUpdate();
+  await api.downloadPackage({
+    downloadUrl: params.downloadUrl,
+    latestVersion: params.latestVersion,
+    sha256: mockSha256,
+  });
   expect(mockDownloadNodeFile).toHaveBeenCalledTimes(count);
   const restartedApi = createApi('darwin');
   expect(await restartedApi.getDownloadedFileAvailability(params)).toEqual({
     status: EAppUpdatePackageAvailabilityStatus.available,
   });
-  mockHttpsResponse(feed('6.0.0', [`OneKey-6.0.0-${process.arch}.zip`]));
-  await restartedApi.checkForUpdates(false, {}, '6.0.0');
-  await restartedApi.downloadUpdate();
+  await restartedApi.downloadPackage({
+    downloadUrl: params.downloadUrl,
+    latestVersion: params.latestVersion,
+    sha256: mockSha256,
+  });
   expect(mockDownloadNodeFile).toHaveBeenCalledTimes(count);
   fs.writeFileSync(file, 'tampered');
   expect(await api.getDownloadedFileAvailability(params)).toEqual({
@@ -588,9 +592,11 @@ test.each(['installPackage', 'manualInstallPackage'] as const)(
 
 test('macOS stages only after confirmation and verification', async () => {
   const api = createApi('darwin');
-  mockHttpsResponse(feed('6.0.0', [`OneKey-6.0.0-${process.arch}.zip`]));
-  await api.checkForUpdates(false, {}, '6.0.0');
-  await api.downloadUpdate();
+  await api.downloadPackage({
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
   expect(mockNativeUpdater.setFeedURL).not.toHaveBeenCalled();
   const params = {
     buildNumber: '123',
@@ -639,64 +645,46 @@ test('macOS local ZIP requires its random capability path', async () => {
   await staging;
 });
 
-test('clearing update cache cancels a stalled feed request', async () => {
+test('clearing update cache cancels an active download and a new download waits for cleanup', async () => {
   const api = createApi('darwin');
+  const downloadUrl = artifactUrlFor('darwin', '6.0.0');
   let started!: () => void;
-  const requestStarted = new Promise<void>((resolve) => {
+  const downloadStarted = new Promise<void>((resolve) => {
     started = resolve;
   });
   let signal: AbortSignal | undefined;
-  mockRequestUpdateUrl.mockImplementationOnce(
-    (
-      _url: string,
-      _headers: Record<string, string>,
-      requestSignal: AbortSignal,
-    ) =>
-      new Promise((_, reject) => {
-        signal = requestSignal;
-        requestSignal.addEventListener('abort', () =>
+  mockDownloadNodeFile.mockImplementationOnce(
+    ({
+      signal: downloadSignal,
+    }: {
+      targetPath: string;
+      signal?: AbortSignal;
+    }) =>
+      new Promise<void>((_, reject) => {
+        signal = downloadSignal;
+        downloadSignal?.addEventListener('abort', () =>
           reject(new OneKeyLocalError('Download cancelled')),
         );
         started();
       }),
   );
-  const check = api.checkForUpdates(false, {}, '6.0.0');
-  void check.catch(() => {});
-  await requestStarted;
-  await api.clearUpdateCache();
-  await expect(check).rejects.toThrow('"code":"CANCELLED"');
-  expect(signal?.aborted).toBe(true);
-});
-
-test('a new update check waits for cache clearing to finish', async () => {
-  const api = createApi('darwin');
-  const get = mockHttpsResponse(
-    feed('6.0.0', [`OneKey-6.0.0-${process.arch}.zip`]),
-  );
-  let started!: () => void;
-  const requestStarted = new Promise<void>((resolve) => {
-    started = resolve;
+  const oldDownload = api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
   });
-  let rejectOld!: (error: OneKeyLocalError) => void;
-  get.mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        rejectOld = reject;
-        started();
-      }),
-  );
-  const oldCheck = api.checkForUpdates(false, {}, '6.0.0');
-  void oldCheck.catch(() => {});
-  await requestStarted;
+  void oldDownload.catch(() => {});
+  await downloadStarted;
   const clear = api.clearUpdateCache();
-  const newCheck = api.checkForUpdates(false, {}, '6.0.0');
-  expect(get).toHaveBeenCalledTimes(1);
-  rejectOld(new OneKeyLocalError('Download cancelled'));
+  const newDownload = api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
   await clear;
-  await expect(oldCheck).rejects.toThrow('"code":"CANCELLED"');
-  expect((await newCheck)?.version).toBe('6.0.0');
-  await api.downloadUpdate();
-  expect(api.downloadedEvent?.downloadUrl).toBeTruthy();
+  expect(signal?.aborted).toBe(true);
+  await expect(oldDownload).rejects.toThrow();
+  expect((await newDownload)?.downloadUrl).toBe(downloadUrl);
 });
 
 test('clearing update cache cancels a stalled ASC request', async () => {
@@ -869,12 +857,12 @@ test('macOS staged package cannot be cleared and remains installable', async () 
 test('macOS restages when the checksum changes at the same cache path', async () => {
   const { api } = await preparePackage('darwin');
   const internal = api as unknown as {
-    readRecord: () => { sha512: string };
-    stageMacUpdate: (record: { sha512: string }) => Promise<void>;
+    readRecord: () => { sha256: string };
+    stageMacUpdate: (record: { sha256: string }) => Promise<void>;
   };
   const record = internal.readRecord();
   await internal.stageMacUpdate(record);
-  await internal.stageMacUpdate({ ...record, sha512: 'different-sha512' });
+  await internal.stageMacUpdate({ ...record, sha256: 'b'.repeat(64) });
   expect(mockNativeUpdater.setFeedURL).toHaveBeenCalledTimes(2);
 });
 
@@ -1322,13 +1310,21 @@ test('Linux quit update holds the install lock until AppImage replacement finish
 });
 
 test.each(['x64', 'arm64'] as const)(
-  'Windows %s selects a single multi-arch NSIS installer',
+  'Windows %s downloads a direct NSIS installer',
   async (arch) => {
     const api = createApi('win32', undefined, arch);
-    mockHttpsResponse(feed('6.6.0', ['OneKey-Wallet-6.6.0-win.exe']));
-    const artifact = await api.checkForUpdates(false, {}, '6.6.0');
-    expect(artifact?.fileName).toBe('OneKey-Wallet-6.6.0-win.exe');
-    expect(artifact?.arch).toBe(arch);
+    const downloadUrl = 'https://cdn.onekey.test/OneKey-Wallet-6.6.0-win.exe';
+    const result = await api.downloadPackage({
+      downloadUrl,
+      latestVersion: '6.6.0',
+      sha256: mockSha256,
+    });
+    expect(result).toEqual({
+      latestVersion: '6.6.0',
+      downloadUrl,
+      sha256: mockSha256,
+    });
+    expect(await api.getRuntimeArch()).toBe(arch);
   },
 );
 
@@ -1355,27 +1351,6 @@ test('rejects an ASC signed for a different artifact filename', async () => {
       skipGPGVerification: false,
     }),
   ).toBe(false);
-});
-
-test('rejects feed artifact filename that does not contain selectedVersion and guards useTestUpdateFeedUrl in packaged builds', async () => {
-  const api = createApi('darwin');
-  mockHttpsResponse(feed('6.0.0', [`OneKey-5.9.9-${process.arch}.zip`]));
-  await expect(api.checkForUpdates(false, {}, '6.0.0')).rejects.toThrow(
-    '"code":"INCOMPATIBLE"',
-  );
-
-  mockApp.isPackaged = true;
-  mockStore.getDevSettingsEnabled.mockReturnValue(false);
-  await api.useTestUpdateFeedUrl(true);
-  expect(mockStore.setUpdateSettings).not.toHaveBeenCalled();
-
-  mockStore.getDevSettingsEnabled.mockReturnValue(true);
-  await api.useTestUpdateFeedUrl(true);
-  expect(mockStore.setUpdateSettings).toHaveBeenCalledWith({
-    useTestFeedUrl: true,
-  });
-  mockApp.isPackaged = false;
-  mockStore.getDevSettingsEnabled.mockReturnValue(false);
 });
 
 test('Linux AppImage handoff keeps marker if an unrelated AppImage starts and falls back to copyFile on EXDEV', async () => {
@@ -1428,15 +1403,16 @@ test('Linux permits a later verified update after the candidate AppImage is move
   const nextApi = createApi('linux', 'appImage');
   expect(fs.existsSync(marker)).toBe(true);
 
-  mockHttpsResponse(
-    feed('6.1.0', [linuxArtifactName().replace('6.0.0', '6.1.0')]),
-  );
-  const nextArtifact = await nextApi.checkForUpdates(false, {}, '6.1.0');
-  await nextApi.downloadUpdate();
+  const nextUrl = artifactUrlFor('linux', '6.1.0');
+  const nextArtifact = await nextApi.downloadPackage({
+    downloadUrl: nextUrl,
+    latestVersion: '6.1.0',
+    sha256: mockSha256,
+  });
   expect(
     await nextApi.installPackage({
       buildNumber: '124',
-      downloadUrl: nextArtifact?.url || '',
+      downloadUrl: nextArtifact?.downloadUrl || '',
       latestVersion: '6.1.0',
       skipGPGVerification: true,
     }),
@@ -1509,15 +1485,17 @@ test('Linux restores an existing versioned destination when the old AppImage res
 
 test('a failed replacement download retains the last verified installer', async () => {
   const { api, file } = await preparePackage('linux', 'appImage');
-  mockHttpsResponse(
-    feed('6.1.0', [linuxArtifactName().replace('6.0.0', '6.1.0')]),
-  );
-  await api.checkForUpdates(false, {}, '6.1.0');
   mockDownloadNodeFile.mockRejectedValueOnce(
     Object.assign(new Error('connection lost'), { code: 'ECONNRESET' }),
   );
 
-  await expect(api.downloadUpdate()).rejects.toThrow('"code":"NETWORK_ERROR"');
+  await expect(
+    api.downloadPackage({
+      downloadUrl: artifactUrlFor('linux', '6.1.0'),
+      latestVersion: '6.1.0',
+      sha256: mockSha256,
+    }),
+  ).rejects.toThrow('"code":"NETWORK_ERROR"');
   expect(fs.readFileSync(file)).toEqual(mockPackage);
 });
 
@@ -1537,64 +1515,57 @@ test('Linux retains the old package until startup and drops the candidate if the
   expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
 });
 
-test.each([
-  ['same origin', 'https://updates.onekey.test', true],
-  ['normalized same origin', 'https://UPDATES.onekey.test:443', true],
-  ['external CDN', 'https://cdn.fixture.test', false],
-  ['lookalike host', 'https://updates.onekey.test.external.test', false],
-  ['different port', 'https://updates.onekey.test:444', false],
-])(
-  'binds artifact and ASC headers to the feed origin: %s',
-  async (_label, origin, sameOrigin) => {
-    const api = createApi('darwin');
-    const headers = {
-      Authorization: 'private-fixture',
-      Cookie: 'private-cookie',
-      'X-Onekey-Instance-Id': 'private-instance',
-      'X-Onekey-Locale': 'private-locale',
-      'X-Onekey-Currency': 'private-currency',
-      'X-Onekey-Platform': 'private-platform',
-      Accept: 'application/octet-stream',
-    };
-    const metadataRequest = mockHttpsResponse(
-      feed('6.0.0', [`${origin}/OneKey-6.0.0-${process.arch}.zip`]),
-    );
-    const artifact = await api.checkForUpdates(false, headers, '6.0.0');
-    expect(metadataRequest).toHaveBeenCalledWith(
-      expect.stringContaining('https://updates.onekey.test/'),
-      { ...headers, 'User-Agent': 'OneKey-test' },
-      expect.any(AbortSignal),
-      30_000,
-    );
-    await api.downloadUpdate();
-    const expectedHeaders = sameOrigin
-      ? { ...headers, 'User-Agent': 'OneKey-test' }
-      : { Accept: 'application/octet-stream', 'User-Agent': 'OneKey-test' };
-    expect(mockDownloadNodeFile).toHaveBeenCalledWith(
-      expect.objectContaining({ url: artifact?.url, headers: expectedHeaders }),
-    );
-    const ascRequest = mockHttpsResponse('signed checksums');
-    expect(
-      await api.downloadASC({
-        buildNumber: '123',
-        downloadUrl: artifact?.url,
-        latestVersion: artifact?.version,
-        skipGPGVerification: false,
-      }),
-    ).toBe(true);
-    expect(ascRequest).toHaveBeenLastCalledWith(
-      expect.stringContaining('.zip.SHA256SUMS.asc'),
-      expectedHeaders,
-      expect.any(AbortSignal),
-      30_000,
-    );
-  },
-);
-
-test('concurrent downloadUpdate calls await activeDownload and emit UPDATE_DOWNLOADED', async () => {
+test('strips sensitive renderer headers for both direct package and ASC requests', async () => {
   const api = createApi('darwin');
-  mockHttpsResponse(feed('6.0.0', [`OneKey-6.0.0-${process.arch}.zip`]));
-  await api.checkForUpdates(false, {}, '6.0.0');
+  const downloadUrl = `https://cdn.fixture.test/OneKey-6.0.0-${process.arch}.zip`;
+  const headers = {
+    Authorization: 'private-fixture',
+    Cookie: 'private-cookie',
+    'X-Onekey-Instance-Id': 'private-instance',
+    'X-Onekey-Locale': 'private-locale',
+    'X-Onekey-Currency': 'private-currency',
+    'X-Onekey-Platform': 'private-platform',
+    Accept: 'application/octet-stream',
+  };
+  await api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+    headers,
+  });
+  expect(mockDownloadNodeFile).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: downloadUrl,
+      headers: {
+        Accept: 'application/octet-stream',
+        'User-Agent': 'OneKey-test',
+      },
+    }),
+  );
+  const ascRequest = mockHttpsResponse('signed checksums');
+  expect(
+    await api.downloadASC({
+      buildNumber: '123',
+      downloadUrl,
+      latestVersion: '6.0.0',
+      skipGPGVerification: false,
+    }),
+  ).toBe(true);
+  expect(ascRequest).toHaveBeenLastCalledWith(
+    expect.stringContaining('.zip.SHA256SUMS.asc'),
+    { 'User-Agent': 'OneKey-test' },
+    expect.any(AbortSignal),
+    30_000,
+  );
+});
+
+test('concurrent downloadPackage calls for the same target await activeDownload and emit UPDATE_DOWNLOADED', async () => {
+  const api = createApi('darwin');
+  const downloadParams = {
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  };
 
   let finishDownload!: () => void;
   mockDownloadNodeFile.mockImplementationOnce(
@@ -1609,23 +1580,26 @@ test('concurrent downloadUpdate calls await activeDownload and emit UPDATE_DOWNL
   );
 
   let secondResolved = false;
-  const first = api.downloadUpdate();
-  const second = api.downloadUpdate().then(() => {
+  const first = api.downloadPackage(downloadParams);
+  const second = api.downloadPackage(downloadParams).then((res) => {
     secondResolved = true;
+    return res;
   });
 
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(secondResolved).toBe(false);
 
   finishDownload();
-  await Promise.all([first, second]);
+  const [firstRes, secondRes] = await Promise.all([first, second]);
   expect(secondResolved).toBe(true);
+  expect(firstRes).toEqual(secondRes);
   expect(mockDownloadNodeFile).toHaveBeenCalledTimes(1);
   expect(mockMainWindow.webContents.send).toHaveBeenCalledWith(
     'UPDATE_DOWNLOADED',
     expect.objectContaining({
       latestVersion: '6.0.0',
       downloadUrl: expect.stringContaining('.zip'),
+      sha256: mockSha256,
     }),
   );
 });

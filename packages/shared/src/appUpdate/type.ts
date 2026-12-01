@@ -136,6 +136,8 @@ export interface IBasicAppUpdateInfo {
   summary?: string;
   jsBundleVersion?: string;
   fileSize?: number;
+  sha256?: string;
+  sha512?: string;
   jsBundle?: {
     downloadUrl?: string;
     fileSize?: number;

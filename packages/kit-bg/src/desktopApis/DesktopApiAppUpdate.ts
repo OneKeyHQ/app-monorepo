@@ -8,7 +8,6 @@ import { BrowserWindow, app, autoUpdater, dialog, shell } from 'electron';
 import logger from 'electron-log/main';
 import { readCleartextMessage, readKey } from 'openpgp';
 import semver from 'semver';
-import YAML from 'yaml';
 
 import { ipcMessageKeys } from '@onekeyhq/desktop/app/config';
 import { PUBLIC_KEY } from '@onekeyhq/desktop/app/constant/gpg';
@@ -24,7 +23,6 @@ import {
   clearWindowProgressBar,
   updateWindowProgressBar,
 } from '@onekeyhq/desktop/app/windowProgressBar';
-import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EUpdateErrorCode,
   createUpdateError,
@@ -38,7 +36,6 @@ import {
   type IUpdateProgressUpdate,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
 import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
-import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import { getDownloadedFileAvailability } from './appUpdatePackageAvailability';
 import { requestUpdateUrl } from './electronUpdateRequest';
@@ -58,31 +55,22 @@ function wrapAppUpdateOperationError(error: unknown, step: TUpdateErrorStep) {
   return createUpdateError(getUpdateError(classifyNodeError(error), step));
 }
 
-export interface ILatestVersion {
-  version: string;
-  releaseDate: string;
-  isManualCheck?: boolean;
-}
-
 export type { IUpdateProgressUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
 
-interface IFeedFile {
-  url: string;
-  sha512: string;
-  size?: number;
-}
-
-interface IFeedData {
-  version: string;
-  releaseDate?: string;
-  files: IFeedFile[];
+export interface IDesktopDownloadPackageParams {
+  downloadUrl: string;
+  latestVersion: string;
+  fileSize?: number;
+  sha256?: string;
+  sha512?: string;
+  headers?: Record<string, string>;
 }
 
 interface IArtifact {
   version: string;
-  releaseDate: string;
   url: string;
-  sha512: string;
+  sha256?: string;
+  sha512?: string;
   size?: number;
   platform: NodeJS.Platform;
   arch: string;
@@ -154,48 +142,21 @@ function getWindowsInstallScope(): 'currentUser' | 'allUsers' | 'unknown' {
   if (currentUser === allUsers) return 'unknown';
   return currentUser ? 'currentUser' : 'allUsers';
 }
-const MAX_FEED_BYTES = 2 * 1024 * 1024;
+const MAX_ASC_BYTES = 2 * 1024 * 1024;
 const METADATA_STALL_MS = 30_000;
+const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
+const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
 
-function buildFeedUrl(useTestFeedUrl: boolean, version: string): string {
-  const endpoint = buildServiceEndpoint({
-    serviceName: EServiceEndpointEnum.Utility,
-    env: useTestFeedUrl ? 'test' : 'prod',
-  });
-  return `${endpoint}/utility/v1/app-update/electron-feed-url?version=${encodeURIComponent(version)}`;
+function getArtifactChecksumKey(
+  artifact: Pick<IArtifact, 'sha256' | 'sha512'>,
+): string {
+  return `${artifact.sha512 ?? ''}:${artifact.sha256 ?? ''}`;
 }
 
-function getChannelName(): string {
-  if (isMac) return 'latest-mac.yml';
-  if (isLinux) {
-    return process.arch === 'x64'
-      ? 'latest-linux.yml'
-      : `latest-linux-${process.arch}.yml`;
-  }
-  return 'latest.yml';
-}
-
-function makeFeedFileUrl(baseUrl: string): string {
-  const base = new URL(baseUrl);
-  if (!base.pathname.endsWith('/')) base.pathname += '/';
-  const feed = new URL(getChannelName(), base);
-  feed.search = base.search;
-  return feed.toString();
-}
-
-function resolveArtifactUrl(fileUrl: string, feedUrl: string): string {
-  const base = new URL(feedUrl);
-  const resolved = new URL(fileUrl, base);
-  if (!resolved.search && base.search && resolved.origin === base.origin) {
-    resolved.search = base.search;
-  }
-  if (resolved.protocol !== 'https:') {
-    throw createUpdateError({
-      code: EUpdateErrorCode.securityRejected,
-      step: 'download',
-    });
-  }
-  return resolved.toString();
+function getExpectedInstallerExtension(): string {
+  if (isMac) return '.zip';
+  if (isWin) return '.exe';
+  return '.AppImage';
 }
 
 function getRuntimeArch(): string {
@@ -216,97 +177,117 @@ function getRuntimeArch(): string {
   return arch;
 }
 
-function selectArtifact(
-  feed: IFeedData,
-  selectedVersion: string,
-  baseUrl: string,
+function resolveDirectArtifact(
+  params: IDesktopDownloadPackageParams,
   arch = getRuntimeArch(),
 ): IArtifact {
-  if (feed.version !== selectedVersion || !Array.isArray(feed.files)) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.incompatible,
-      step: 'download',
-    });
-  }
-  let extension = '.AppImage';
-  if (isMac) extension = '.zip';
-  else if (isWin) extension = '.exe';
-  const files = feed.files.filter((file) => {
-    if (typeof file?.url !== 'string' || typeof file.sha512 !== 'string') {
-      return false;
-    }
-    return new URL(file.url, baseUrl).pathname.endsWith(extension);
-  });
-  // electron-builder names x64 AppImages with the Linux artifact arch x86_64.
-  const artifactArch = isLinux && arch === 'x64' ? 'x86_64' : arch;
-  const archMarker = `-${artifactArch}.`;
-  const matching = files.filter((file) =>
-    new URL(file.url, baseUrl).pathname.includes(archMarker),
-  );
-  if (matching.length > 1) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.invalidArgument,
-      step: 'download',
-    });
-  }
-  let fallback: IFeedFile[] = [];
-  if (matching.length === 0) {
-    if (isMac) {
-      fallback = files.filter((file) =>
-        /-(?:universal|all)\./i.test(new URL(file.url, baseUrl).pathname),
-      );
-    } else if (isWin) {
-      fallback = files.filter(
-        (file) =>
-          !/-(?:x64|amd64|arm64|aarch64|ia32)\./i.test(
-            new URL(file.url, baseUrl).pathname,
-          ),
-      );
-    }
-  }
-  const selected = matching.length === 1 ? matching : fallback;
-  if (selected.length !== 1) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.packageMissing,
-      step: 'download',
-    });
-  }
-  const file = selected[0];
-  if (!/^[A-Za-z0-9+/]{86}==$/.test(file.sha512)) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.integrityFailed,
-      step: 'download',
-    });
-  }
+  const latestVersion =
+    typeof params?.latestVersion === 'string'
+      ? params.latestVersion.trim()
+      : '';
+  const rawUrl =
+    typeof params?.downloadUrl === 'string' ? params.downloadUrl.trim() : '';
+  const rawSha256 =
+    typeof params?.sha256 === 'string' ? params.sha256.trim() : '';
+  const rawSha512 =
+    typeof params?.sha512 === 'string' ? params.sha512.trim() : '';
+
   if (
-    file.size !== undefined &&
-    (!Number.isSafeInteger(file.size) || file.size <= 0)
+    !latestVersion ||
+    !semver.valid(latestVersion) ||
+    !semver.gt(latestVersion, app.getVersion())
   ) {
     throw createUpdateError({
       code: EUpdateErrorCode.invalidArgument,
       step: 'download',
     });
   }
-  const url = resolveArtifactUrl(file.url, baseUrl);
-  const fileName = path.basename(new URL(url).pathname);
-  if (!fileName || fileName === '.' || fileName === '..') {
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
     throw createUpdateError({
       code: EUpdateErrorCode.invalidArgument,
       step: 'download',
     });
   }
-  if (!fileName.includes(selectedVersion)) {
+  if (parsedUrl.protocol !== 'https:') {
+    throw createUpdateError({
+      code: EUpdateErrorCode.securityRejected,
+      step: 'download',
+    });
+  }
+
+  const extension = getExpectedInstallerExtension();
+  if (!parsedUrl.pathname.endsWith(extension)) {
     throw createUpdateError({
       code: EUpdateErrorCode.incompatible,
       step: 'download',
     });
   }
+
+  const rawFileName = path.basename(parsedUrl.pathname);
+  let fileName = rawFileName;
+  try {
+    fileName = decodeURIComponent(rawFileName);
+  } catch {
+    fileName = rawFileName;
+  }
+  if (
+    !fileName ||
+    fileName === '.' ||
+    fileName === '..' ||
+    path.basename(fileName) !== fileName
+  ) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'download',
+    });
+  }
+  if (!fileName.includes(latestVersion)) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.incompatible,
+      step: 'download',
+    });
+  }
+
+  if (rawSha256 && !SHA256_HEX_RE.test(rawSha256)) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.integrityFailed,
+      step: 'download',
+    });
+  }
+  if (rawSha512 && !SHA512_BASE64_RE.test(rawSha512)) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.integrityFailed,
+      step: 'download',
+    });
+  }
+  if (!rawSha256 && !rawSha512) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.integrityFailed,
+      step: 'download',
+    });
+  }
+
+  let size: number | undefined;
+  if (params.fileSize !== undefined && params.fileSize !== 0) {
+    if (!Number.isSafeInteger(params.fileSize) || params.fileSize <= 0) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.invalidArgument,
+        step: 'download',
+      });
+    }
+    size = params.fileSize;
+  }
+
   return {
-    version: feed.version,
-    releaseDate: feed.releaseDate || '',
-    url,
-    sha512: file.sha512,
-    size: file.size,
+    version: latestVersion,
+    url: parsedUrl.toString(),
+    sha256: rawSha256 ? rawSha256.toLowerCase() : undefined,
+    sha512: rawSha512 || undefined,
+    size,
     platform: process.platform,
     arch,
     fileName,
@@ -345,7 +326,7 @@ async function requestText(
   for await (const chunk of response) {
     const bytes = chunk as Buffer;
     length += bytes.length;
-    if (length > MAX_FEED_BYTES) {
+    if (length > MAX_ASC_BYTES) {
       response.destroy();
       throw createUpdateError({
         code: EUpdateErrorCode.securityRejected,
@@ -377,30 +358,23 @@ async function hashFile(
 /**
  * Desktop app-shell updater, running in the Electron main process.
  *
- * The `/utility/v1/app-update` `downloadUrl` field is deprecated here: this
- * class never reads it. It exists only so the backend response shape matches
- * native platforms (test environments send a placeholder such as "feedUrl"),
- * while the installer is always resolved from the signed electron feed
- * (`electron-feed-url?version=<latestVersion>`). The `downloadUrl` carried by
- * `IVerifyUpdateParams` is our own feed-resolved artifact URL echoed back by
- * the renderer for cache-identity matching — not the backend field.
+ * Aligns with the Android APK update flow: `/utility/v1/app-update` returns
+ * the platform/architecture-specific installer `downloadUrl`, `fileSize`, and
+ * `sha256` directly, so the main process downloads and verifies the installer
+ * without fetching or parsing an Electron YAML feed.
  */
 class DesktopApiAppUpdate {
   desktopApi: IDesktopApi;
-
-  isManualCheck = false;
-
-  latestVersion = {} as ILatestVersion;
 
   isDownloading = false;
 
   downloadedEvent: IUpdateDownloadedEvent;
 
-  private selectedArtifact?: IArtifact;
+  private activeArtifact?: IArtifact;
 
   private activeController?: AbortController;
 
-  private activeDownload?: Promise<void>;
+  private activeDownload?: Promise<IUpdateDownloadedEvent>;
 
   private metadataControllers = new Set<AbortController>();
 
@@ -437,7 +411,7 @@ class DesktopApiAppUpdate {
     filePath: string;
     size: number;
     mtimeMs: number;
-    sha512: string;
+    checksumKey: string;
   };
 
   private isSkipGPGAllowed(skip?: boolean): boolean {
@@ -456,11 +430,15 @@ class DesktopApiAppUpdate {
     if (isAppImage) this.reconcileAppImageHandoff();
   }
 
-  private getRuntimeArch(): string {
+  private getRuntimeArchSync(): string {
     if (!this.cachedRuntimeArch) {
       this.cachedRuntimeArch = getRuntimeArch();
     }
     return this.cachedRuntimeArch;
+  }
+
+  async getRuntimeArch(): Promise<string> {
+    return this.getRuntimeArchSync();
   }
 
   private getMainWindow(): BrowserWindow | undefined {
@@ -571,19 +549,30 @@ class DesktopApiAppUpdate {
       const record = JSON.parse(
         fs.readFileSync(this.getRecordPath(), 'utf8'),
       ) as ICacheRecord;
+      const hasValidSha256 =
+        typeof record.sha256 === 'string' && SHA256_HEX_RE.test(record.sha256);
+      const hasValidSha512 =
+        typeof record.sha512 === 'string' &&
+        SHA512_BASE64_RE.test(record.sha512);
       if (
         path.basename(record.fileName) !== record.fileName ||
         record.platform !== process.platform ||
-        record.arch !== this.getRuntimeArch() ||
+        record.arch !== this.getRuntimeArchSync() ||
         record.downloadedFile !== this.getTargetPath(record) ||
         !semver.valid(record.version) ||
         !semver.gt(record.version, app.getVersion()) ||
-        !/^[A-Za-z0-9+/]{86}==$/.test(record.sha512) ||
+        (record.sha256 !== undefined && !hasValidSha256) ||
+        (record.sha512 !== undefined && !hasValidSha512) ||
+        (!hasValidSha256 && !hasValidSha512) ||
         new URL(record.url).protocol !== 'https:'
       ) {
         return undefined;
       }
-      return record;
+      return {
+        ...record,
+        sha256: hasValidSha256 ? record.sha256!.toLowerCase() : undefined,
+        sha512: hasValidSha512 ? record.sha512 : undefined,
+      };
     } catch {
       return undefined;
     }
@@ -616,24 +605,33 @@ class DesktopApiAppUpdate {
     if (record.size && stat.size !== record.size) {
       return undefined;
     }
+    const expectedChecksumKey = getArtifactChecksumKey(record);
     if (
       this.lastVerifiedFile &&
       this.lastVerifiedFile.filePath === record.downloadedFile &&
       this.lastVerifiedFile.size === stat.size &&
       this.lastVerifiedFile.mtimeMs === stat.mtimeMs &&
-      this.lastVerifiedFile.sha512 === record.sha512
+      this.lastVerifiedFile.checksumKey === expectedChecksumKey
     ) {
       return record;
     }
-    const actual = await hashFile(record.downloadedFile, 'sha512');
-    if (actual !== record.sha512) {
-      return undefined;
+    if (record.sha512) {
+      const actualSha512 = await hashFile(record.downloadedFile, 'sha512');
+      if (actualSha512 !== record.sha512) {
+        return undefined;
+      }
+    }
+    if (record.sha256) {
+      const actualSha256 = await hashFile(record.downloadedFile, 'sha256');
+      if (actualSha256 !== record.sha256) {
+        return undefined;
+      }
     }
     this.lastVerifiedFile = {
       filePath: record.downloadedFile,
       size: stat.size,
       mtimeMs: stat.mtimeMs,
-      sha512: actual,
+      checksumKey: expectedChecksumKey,
     };
     return record;
   }
@@ -741,7 +739,7 @@ class DesktopApiAppUpdate {
       this.macFeedServer = undefined;
       this.macStagedIdentity = undefined;
       this.downloadedEvent = undefined;
-      this.selectedArtifact = undefined;
+      this.activeArtifact = undefined;
       this.lastVerifiedFile = undefined;
       this.isDownloading = false;
       store.clearASCFile();
@@ -781,100 +779,6 @@ class DesktopApiAppUpdate {
     }
   }
 
-  async checkForUpdates(
-    isManual = false,
-    requestHeaders: Record<string, string> = {},
-    latestVersion: string,
-  ): Promise<IArtifact | null> {
-    try {
-      return await this.checkForUpdatesInternal(
-        isManual,
-        requestHeaders,
-        latestVersion,
-      );
-    } catch (error) {
-      throw wrapAppUpdateOperationError(error, 'download');
-    }
-  }
-
-  private async checkForUpdatesInternal(
-    isManual: boolean,
-    requestHeaders: Record<string, string>,
-    latestVersion: string,
-  ): Promise<IArtifact | null> {
-    if (this.cacheClearPromise) await this.cacheClearPromise;
-    if (this.installInProgress) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.installFailed,
-        step: 'download',
-      });
-    }
-    this.isManualCheck = isManual;
-    const metadataGeneration = this.metadataGeneration;
-    if (!latestVersion || isStoreVersion) return null;
-    if (
-      !semver.valid(latestVersion) ||
-      !semver.gt(latestVersion, app.getVersion())
-    ) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'download',
-      });
-    }
-    const feedBase = buildFeedUrl(
-      store.getUpdateSettings().useTestFeedUrl,
-      latestVersion,
-    );
-    const feedUrl = makeFeedFileUrl(feedBase);
-    const headers = await withCustomUAHeaders(feedUrl, requestHeaders);
-    if (metadataGeneration !== this.metadataGeneration) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.cancelled,
-        step: 'download',
-      });
-    }
-    const { text: raw, url: finalFeedUrl } = await this.requestMetadata(
-      feedUrl,
-      headers,
-    );
-    if (metadataGeneration !== this.metadataGeneration) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.cancelled,
-        step: 'download',
-      });
-    }
-    const parsed = YAML.parse(raw) as IFeedData;
-    const artifact = selectArtifact(
-      parsed,
-      latestVersion,
-      finalFeedUrl,
-      this.getRuntimeArch(),
-    );
-    this.selectedArtifact = artifact;
-    this.latestVersion = {
-      version: artifact.version,
-      releaseDate: artifact.releaseDate,
-      isManualCheck: isManual,
-    };
-    this.requestHeaders = headers;
-    this.requestHeadersOrigin = new URL(feedUrl).origin;
-    this.getMainWindow()?.webContents.send(
-      ipcMessageKeys.UPDATE_DOWNLOAD_FILE_INFO,
-      artifact.url,
-    );
-    return artifact;
-  }
-
-  private requestHeaders: Record<string, string> = {};
-
-  private requestHeadersOrigin: string | undefined;
-
-  private getArtifactRequestHeaders(url: string): Record<string, string> {
-    return new URL(url).origin === this.requestHeadersOrigin
-      ? this.requestHeaders
-      : stripSensitiveHeaders(this.requestHeaders);
-  }
-
   private emitProgress(progress: IUpdateProgressUpdate): void {
     this.getMainWindow()?.webContents.send(
       ipcMessageKeys.UPDATE_DOWNLOADING,
@@ -883,12 +787,15 @@ class DesktopApiAppUpdate {
     updateWindowProgressBar(this.getMainWindow(), progress.percent / 100);
   }
 
-  private emitDownloaded(record: ICacheRecord): void {
+  private emitDownloaded(record: ICacheRecord): IUpdateDownloadedEvent {
     this.downloadedEvent = {
       latestVersion: record.version,
       downloadUrl: record.url,
+      ...(record.sha256 ? { sha256: record.sha256 } : {}),
+      ...(record.sha512 ? { sha512: record.sha512 } : {}),
     };
     this.emitDownloadedFromEvent();
+    return this.downloadedEvent;
   }
 
   private emitDownloadedFromEvent(): void {
@@ -911,44 +818,67 @@ class DesktopApiAppUpdate {
     clearWindowProgressBar(this.getMainWindow());
   }
 
-  async downloadUpdate(): Promise<void> {
+  async downloadPackage(
+    params: IDesktopDownloadPackageParams,
+  ): Promise<IUpdateDownloadedEvent | null> {
+    try {
+      return await this.downloadPackageInternal(params);
+    } catch (error) {
+      throw wrapAppUpdateOperationError(error, 'download');
+    }
+  }
+
+  private async downloadPackageInternal(
+    params: IDesktopDownloadPackageParams,
+  ): Promise<IUpdateDownloadedEvent | null> {
+    if (this.cacheClearPromise) await this.cacheClearPromise;
     if (this.installInProgress) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
         step: 'download',
       });
     }
-    if (this.isDownloading) {
-      if (this.activeDownload) {
-        await this.activeDownload;
+    if (isStoreVersion) return null;
+    const artifact = resolveDirectArtifact(params, this.getRuntimeArchSync());
+    const artifactChecksumKey = getArtifactChecksumKey(artifact);
+    if (this.isDownloading && this.activeDownload) {
+      if (
+        this.activeArtifact &&
+        this.activeArtifact.version === artifact.version &&
+        this.activeArtifact.url === artifact.url &&
+        getArtifactChecksumKey(this.activeArtifact) === artifactChecksumKey
+      ) {
+        const result = await this.activeDownload;
         this.emitDownloadedFromEvent();
+        return result;
       }
-      return;
-    }
-    const artifact = this.selectedArtifact;
-    if (!artifact)
       throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
+        code: EUpdateErrorCode.invalidArgument,
         step: 'download',
       });
+    }
     this.isDownloading = true;
+    this.activeArtifact = artifact;
     this.downloadedEvent = undefined;
     this.activeController = new AbortController();
-    const run = async () => {
+    const run = async (): Promise<IUpdateDownloadedEvent> => {
       try {
-        let record = await this.verifiedRecord();
-        if (
-          !record ||
-          record.version !== artifact.version ||
-          record.url !== artifact.url ||
-          record.sha512 !== artifact.sha512
-        ) {
+        const headers = await withCustomUAHeaders(
+          artifact.url,
+          stripSensitiveHeaders(params.headers ?? {}),
+        );
+        let record = await this.verifiedRecord({
+          latestVersion: artifact.version,
+          downloadUrl: artifact.url,
+        });
+        if (!record || getArtifactChecksumKey(record) !== artifactChecksumKey) {
           const targetPath = this.getTargetPath(artifact);
           await downloadNodeFile({
             url: artifact.url,
             targetPath,
-            identity: `${artifact.version}:${artifact.platform}:${artifact.arch}:${artifact.fileName}:${artifact.sha512}`,
-            headers: this.getArtifactRequestHeaders(artifact.url),
+            identity: `${artifact.version}:${artifact.platform}:${artifact.arch}:${artifact.fileName}:${artifactChecksumKey}`,
+            headers,
+            expectedSha256: artifact.sha256,
             expectedSha512: artifact.sha512,
             expectedBytes: artifact.size,
             transport: requestUpdateUrl,
@@ -960,13 +890,13 @@ class DesktopApiAppUpdate {
             filePath: targetPath,
             size: stat.size,
             mtimeMs: stat.mtimeMs,
-            sha512: artifact.sha512,
+            checksumKey: artifactChecksumKey,
           };
           record = { ...artifact, downloadedFile: targetPath };
           this.writeRecord(record);
           this.cleanupStaleInstallers(artifact.fileName);
         }
-        this.emitDownloaded(record);
+        return this.emitDownloaded(record);
       } catch (error) {
         this.emitError(error);
         throw createUpdateError(
@@ -974,19 +904,20 @@ class DesktopApiAppUpdate {
         );
       } finally {
         this.isDownloading = false;
+        this.activeArtifact = undefined;
         this.activeController = undefined;
       }
     };
     this.activeDownload = run();
     try {
-      await this.activeDownload;
+      return await this.activeDownload;
     } finally {
       this.activeDownload = undefined;
     }
   }
 
   private async stageMacUpdate(record: ICacheRecord): Promise<void> {
-    const identity = `${record.version}:${record.sha512}:${record.url}`;
+    const identity = `${record.version}:${getArtifactChecksumKey(record)}:${record.url}`;
     if (this.macStagedIdentity === identity) return;
     this.macFeedServer?.close();
     const user = 'autoupdater';
@@ -1117,10 +1048,7 @@ class DesktopApiAppUpdate {
     if (this.isSkipGPGAllowed(params.skipGPGVerification)) return true;
     const ascUrl = new URL(record.url);
     ascUrl.pathname += '.SHA256SUMS.asc';
-    const headers = await withCustomUAHeaders(
-      ascUrl.toString(),
-      this.getArtifactRequestHeaders(ascUrl.toString()),
-    );
+    const headers = await withCustomUAHeaders(ascUrl.toString(), {});
     if (metadataGeneration !== this.metadataGeneration) {
       throw createUpdateError({
         code: EUpdateErrorCode.cancelled,
@@ -1762,17 +1690,6 @@ class DesktopApiAppUpdate {
             : classified.code,
       });
     }
-  }
-
-  private isDevSettingsEnabled(): boolean {
-    return Boolean(store.getDevSettingsEnabled?.());
-  }
-
-  async useTestUpdateFeedUrl(enabled = false): Promise<void> {
-    if (app.isPackaged && !this.isDevSettingsEnabled()) {
-      return;
-    }
-    store.setUpdateSettings({ useTestFeedUrl: enabled });
   }
 
   async getPreviousUpdateBuildNumber(): Promise<string> {
