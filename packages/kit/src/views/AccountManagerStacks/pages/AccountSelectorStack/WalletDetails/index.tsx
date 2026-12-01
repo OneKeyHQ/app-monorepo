@@ -46,6 +46,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IAccountSelectorRouteParamsExtraConfig } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 
@@ -62,10 +63,18 @@ import { AccountSearchBar } from './WalletDetailsHeader/AccountSearchBar';
 
 export interface IWalletDetailsProps {
   num: number;
-  showHeader?: boolean;
-  showSearch?: boolean;
-  compact?: boolean;
+  // 'compact' is the list of an embedded selector: denser rows, no wallet
+  // header and no search.
+  variant?: 'default' | 'compact';
+  // Dismisses an embedded selector once an account is selected, in place of
+  // closing the account selector modal.
   onAccountSelected?: () => void;
+  // The configuration of an embedded selector, which is not opened through
+  // the account selector route. Takes the place of the route params.
+  selectorParams?: Omit<
+    IAccountSelectorRouteParamsExtraConfig,
+    'hideNonBackedUpWallet'
+  >;
   wallet?: IDBWallet;
   device?: IDBDevice | undefined;
 }
@@ -96,10 +105,9 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
 
 function WalletDetailsView({
   num,
-  showHeader = true,
-  showSearch = true,
-  compact = false,
+  variant = 'default',
   onAccountSelected,
+  selectorParams,
 }: IWalletDetailsProps) {
   const intl = useIntl();
   const { serviceAccountSelector } = backgroundApiProxy;
@@ -107,19 +115,21 @@ function WalletDetailsView({
   const actions = useAccountSelectorActions();
   const listRef = useRef<ISortableSectionListRef<any> | null>(null);
   const route = useAccountSelectorRoute();
+  const params = selectorParams ?? route.params;
+  const compact = variant === 'compact';
   const selectedAccountRef =
     useRef<IAccountSelectorSelectedAccount>(selectedAccount);
   selectedAccountRef.current = selectedAccount;
 
-  const linkNetwork: boolean | undefined = route.params?.linkNetwork;
-  const linkNetworkId: string | undefined = route.params?.linkNetworkId;
+  const linkNetwork: boolean | undefined = params?.linkNetwork;
+  const linkNetworkId: string | undefined = params?.linkNetworkId;
   const linkNetworkDeriveType: IAccountDeriveTypes | undefined =
-    route.params?.linkNetworkDeriveType;
+    params?.linkNetworkDeriveType;
 
-  const isEditableRouteParams = route.params?.editable;
-  const keepAllOtherAccounts = route.params?.keepAllOtherAccounts;
-  const allowSelectEmptyAccount = route.params?.allowSelectEmptyAccount;
-  const hideAddress = route.params?.hideAddress;
+  const isEditableRouteParams = params?.editable;
+  const keepAllOtherAccounts = params?.keepAllOtherAccounts;
+  const allowSelectEmptyAccount = params?.allowSelectEmptyAccount;
+  const hideAddress = params?.hideAddress;
   const linkedNetworkId = useMemo(() => {
     if (linkNetworkId) {
       return linkNetworkId;
@@ -837,7 +847,7 @@ function WalletDetailsView({
       pb={Math.max(bottom, 8)}
       testID={AccountManagerTestIDs.accountList}
     >
-      {showHeader ? (
+      {compact ? null : (
         <WalletDetailsHeader
           wallet={focusedWalletInfo?.wallet}
           device={focusedWalletInfo?.device}
@@ -846,7 +856,7 @@ function WalletDetailsView({
           num={num}
           title={title}
         />
-      ) : null}
+      )}
 
       {focusedWalletInfo?.wallet?.id &&
       accountUtils.isBotWallet({ walletId: focusedWalletInfo.wallet.id }) ? (
@@ -869,7 +879,7 @@ function WalletDetailsView({
         <HiddenWalletRememberSwitch wallet={focusedWalletInfo?.wallet} />
       ) : null}
 
-      {showSearch &&
+      {!compact &&
       !platformEnv.isWebDappMode &&
       !isMockedStandardHwWallet &&
       sectionDataOriginal?.length &&

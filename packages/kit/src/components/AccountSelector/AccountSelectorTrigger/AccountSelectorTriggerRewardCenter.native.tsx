@@ -1,27 +1,13 @@
-import { useMedia } from '@onekeyhq/components';
-
-import { AccountSelectorTriggerBase } from './AccountSelectorTriggerBase';
+import { AccountSelectorRewardPill } from './AccountSelectorRewardPill';
 
 export function AccountSelectorTriggerRewardCenter({
   num,
   linkNetworkId,
-  compact,
 }: {
   num: number;
   linkNetworkId?: string;
+  // The trigger has a single, compact look. Kept for its caller.
   compact?: boolean;
 }) {
-  const media = useMedia();
-
-  return (
-    <AccountSelectorTriggerBase
-      horizontalLayout
-      compact={compact}
-      showChevron={!compact}
-      autoWidthForHome
-      num={num}
-      linkNetworkId={linkNetworkId}
-      showWalletName={media.gtMd && !compact}
-    />
-  );
+  return <AccountSelectorRewardPill num={num} linkNetworkId={linkNetworkId} />;
 }

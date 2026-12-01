@@ -1,12 +1,4 @@
-import {
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import type { RefObject } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 
 import { Popover, Spinner, YStack, useMedia } from '@onekeyhq/components';
 import { useAccountSelectorContextData } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -14,7 +6,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { AccountSelectorProviderMirror } from '../AccountSelectorProvider';
 
-import { AccountSelectorTriggerBase } from './AccountSelectorTriggerBase';
+import { AccountSelectorRewardPill } from './AccountSelectorRewardPill';
 
 const LazyPopoverContent = lazy(
   () => import('./AccountSelectorRewardPopoverContent'),
@@ -28,64 +20,42 @@ const floatingPanelProps = {
   trapFocus: true,
 } as const;
 
-// The content of one opening of the popover. What it starts can outlive it:
-// creating an address goes on after the popover was dismissed, and its
-// completion asks to close. By then another opening may be on screen, which
-// that request must leave alone.
-function RewardPopoverContent({
-  opening,
-  currentOpeningRef,
-  closePopover,
-  num,
-  linkNetworkId,
-}: {
-  opening: number;
-  currentOpeningRef: RefObject<number>;
-  closePopover: () => void;
-  num: number;
-  linkNetworkId?: string;
-}) {
-  const closeThisOpening = useCallback(() => {
-    if (currentOpeningRef.current === opening) {
-      closePopover();
-    }
-  }, [closePopover, currentOpeningRef, opening]);
-  return (
-    <LazyPopoverContent
-      num={num}
-      linkNetworkId={linkNetworkId}
-      closePopover={closeThisOpening}
-    />
-  );
-}
-
 export function AccountSelectorTriggerRewardCenter({
   num,
   linkNetworkId,
-  compact,
 }: {
   num: number;
   linkNetworkId?: string;
+  // The trigger has a single, compact look. Kept for its caller.
   compact?: boolean;
 }) {
   const media = useMedia();
   const { config } = useAccountSelectorContextData();
-  const [open, setOpen] = useState(false);
-  // Numbers the openings, so a close can be told apart by the opening it
-  // was handed to.
-  const [opening, setOpening] = useState(0);
-  const currentOpeningRef = useRef(opening);
-  currentOpeningRef.current = opening;
-  const isOpenRef = useRef(false);
+  // Whether the popover is open, and the number of its latest opening.
+  const [popover, setPopover] = useState({ open: false, opening: 0 });
+  const { open, opening } = popover;
   const handleOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen && !isOpenRef.current) {
-      setOpening((value) => value + 1);
-    }
-    isOpenRef.current = nextOpen;
-    setOpen(nextOpen);
+    setPopover((prev) => {
+      if (prev.open === nextOpen) {
+        return prev;
+      }
+      return {
+        open: nextOpen,
+        opening: nextOpen ? prev.opening + 1 : prev.opening,
+      };
+    });
   }, []);
+  // What the content of one opening starts can outlive it: creating an
+  // address goes on after the popover was dismissed, and its completion asks
+  // to close. By then another opening may be on screen, which that request
+  // must leave alone, so each opening gets a close that only closes itself.
+  const closeThisOpening = useCallback(() => {
+    setPopover((prev) =>
+      prev.open && prev.opening === opening ? { open: false, opening } : prev,
+    );
+  }, [opening]);
   const usePopover = Boolean(
-    compact && media.gtMd && (platformEnv.isDesktop || platformEnv.isWeb),
+    media.gtMd && (platformEnv.isDesktop || platformEnv.isWeb),
   );
   useEffect(() => {
     if (!usePopover) {
@@ -97,7 +67,7 @@ export function AccountSelectorTriggerRewardCenter({
     [handleOpenChange],
   );
   const renderContent = useCallback(
-    ({ closePopover }: { closePopover: () => void }) =>
+    () =>
       config ? (
         <AccountSelectorProviderMirror config={config} enabledNum={[num]}>
           <Suspense
@@ -107,28 +77,21 @@ export function AccountSelectorTriggerRewardCenter({
               </YStack>
             }
           >
-            <RewardPopoverContent
-              opening={opening}
-              currentOpeningRef={currentOpeningRef}
+            <LazyPopoverContent
               num={num}
               linkNetworkId={linkNetworkId}
-              closePopover={closePopover}
+              closePopover={closeThisOpening}
             />
           </Suspense>
         </AccountSelectorProviderMirror>
       ) : null,
-    [config, linkNetworkId, num, opening],
+    [closeThisOpening, config, linkNetworkId, num],
   );
 
   const trigger = (
-    <AccountSelectorTriggerBase
-      horizontalLayout
-      compact={compact}
-      showChevron={!compact}
-      autoWidthForHome
+    <AccountSelectorRewardPill
       num={num}
       linkNetworkId={linkNetworkId}
-      showWalletName={media.gtMd && !compact}
       onPress={usePopover ? openPopover : undefined}
     />
   );

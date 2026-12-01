@@ -45,6 +45,23 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   useOneKeyAuth: () => mockUseOneKeyAuth(),
 }));
 
+// Every subsidy diagnostics line: (method, payload).
+const mockSubsidyLog: jest.Mock<void, [string, Record<string, unknown>]> =
+  jest.fn();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    reward: {
+      subsidy: {
+        recordsQuery: (params: Record<string, unknown>) =>
+          mockSubsidyLog('recordsQuery', params),
+        historyPageLoaded: (params: Record<string, unknown>) =>
+          mockSubsidyLog('historyPageLoaded', params),
+      },
+    },
+  },
+}));
+
 const tronRecord = {
   id: 'tron_energy:attempt-1',
   kind: 'tron_energy',
@@ -156,6 +173,16 @@ describe('useSubsidyRecentHistory', () => {
       hasMore: true,
       total: 1,
     });
+    // A partial page looks like an empty one on screen; the log tells them
+    // apart.
+    expect(mockSubsidyLog).toHaveBeenCalledWith('historyPageLoaded', {
+      page: 1,
+      limit: expect.any(Number),
+      count: 0,
+      total: 1,
+      isPartial: true,
+      hasMore: true,
+    });
   });
 
   it.each([
@@ -231,6 +258,23 @@ describe('useSubsidyRecentHistory', () => {
     expect(result.current.isError).toBe(false);
     expect(result.current.isFetching).toBe(false);
     expect(result.current.data?.items).toHaveLength(1);
+    // The list still shows records, so the failed refresh is only in the log.
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'recordsQuery',
+      expect.objectContaining({
+        scope: 'history-recent',
+        phase: 'failed',
+        isReload: true,
+      }),
+    );
+    // The scope names the query, never the member it was made for.
+    expect(
+      JSON.stringify(
+        mockSubsidyLog.mock.calls.map(
+          ([method, { error: _error, ...rest }]) => [method, rest],
+        ),
+      ),
+    ).not.toContain('user-a');
   });
 
   // The case that matters: an empty history, a successful claim, and a

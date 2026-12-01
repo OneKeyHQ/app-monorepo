@@ -1,20 +1,153 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, Spinner, YStack } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
-  useAccountSelectorSceneInfo,
-  useActiveAccount,
-} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+  Button,
+  Icon,
+  ScrollView,
+  SizableText,
+  Spinner,
+  Stack,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import { WalletDetails } from '@onekeyhq/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletDetails';
-import { AccountSelectorWalletListSideBar } from '@onekeyhq/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList';
-import { AccountSelectorRouteContext } from '@onekeyhq/kit/src/views/AccountManagerStacks/router/useAccountSelectorRoute';
+import { useAccountSelectorWallets } from '@onekeyhq/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/useAccountSelectorWallets';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EAccountManagerStacksRoutes } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+
+// The wallet row above the account list. Pressing it swaps the account list
+// for the list of wallets to switch to; watching wallets are left out.
+function RewardWalletSwitcher({
+  num,
+  walletListOpen,
+  onWalletListOpenChange,
+}: {
+  num: number;
+  walletListOpen: boolean;
+  onWalletListOpenChange: (open: boolean) => void;
+}) {
+  const intl = useIntl();
+  const actions = useAccountSelectorActions();
+  const { selectedAccount } = useSelectedAccount({ num });
+  const { walletsResult } = useAccountSelectorWallets();
+
+  const wallets = useMemo(
+    () =>
+      (walletsResult?.wallets ?? []).filter(
+        (wallet) => !accountUtils.isWatchingWallet({ walletId: wallet.id }),
+      ),
+    [walletsResult?.wallets],
+  );
+
+  useEffect(() => {
+    if (
+      walletsResult &&
+      accountUtils.isWatchingWallet({ walletId: selectedAccount.focusedWallet })
+    ) {
+      void actions.current.updateSelectedAccountFocusedWallet({
+        num,
+        focusedWallet: wallets[0]?.id,
+        reason: 'hideWatchingWallet',
+      });
+    }
+  }, [actions, num, selectedAccount.focusedWallet, wallets, walletsResult]);
+
+  if (walletsResult !== undefined && wallets.length === 0 && !walletListOpen) {
+    return null;
+  }
+
+  const options = wallets.flatMap((wallet) => [
+    wallet,
+    ...(wallet.hiddenWallets ?? []),
+    ...(wallet.botWallets ?? []),
+  ]);
+
+  if (walletListOpen) {
+    return (
+      <YStack flex={1} minHeight={0}>
+        <Stack px="$5" pt="$3" pb="$2">
+          <Button
+            testID="reward-account-wallet-back"
+            size="small"
+            variant="tertiary"
+            icon="ArrowLeftOutline"
+            alignSelf="flex-start"
+            onPress={() => onWalletListOpenChange(false)}
+          >
+            {intl.formatMessage({ id: ETranslations.global_wallet })}
+          </Button>
+        </Stack>
+        <ScrollView flex={1}>
+          {options.map((wallet) => (
+            <ListItem
+              key={wallet.id}
+              testID={`reward-account-wallet-${wallet.id}`}
+              title={wallet.name}
+              titleProps={{ size: '$bodyMdMedium', numberOfLines: 1 }}
+              renderAvatar={<WalletAvatar wallet={wallet} size="$6" />}
+              onPress={async () => {
+                await actions.current.updateSelectedAccountFocusedWallet({
+                  num,
+                  focusedWallet: wallet.id,
+                  reason: 'userSelectWallet',
+                });
+                onWalletListOpenChange(false);
+              }}
+            >
+              {wallet.id === selectedAccount.focusedWallet ? (
+                <Icon name="CheckRadioSolid" size="$5" color="$iconActive" />
+              ) : null}
+            </ListItem>
+          ))}
+        </ScrollView>
+      </YStack>
+    );
+  }
+
+  const focusedWallet = options.find(
+    (wallet) => wallet.id === selectedAccount.focusedWallet,
+  );
+  return (
+    <Stack px="$5" pt="$3">
+      <XStack
+        testID="reward-account-wallet-trigger"
+        role="button"
+        onPress={() => onWalletListOpenChange(true)}
+        alignSelf="flex-start"
+        maxWidth="100%"
+        alignItems="center"
+        gap="$2"
+        px="$1.5"
+        py="$1.5"
+        mx="$-1.5"
+        borderRadius="$2"
+        hoverStyle={{ bg: '$bgHover' }}
+        pressStyle={{ bg: '$bgActive' }}
+        focusable
+        focusVisibleStyle={{
+          outlineWidth: 2,
+          outlineColor: '$focusRing',
+          outlineStyle: 'solid',
+        }}
+      >
+        <WalletAvatar wallet={focusedWallet} size="$5" />
+        <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
+          {focusedWallet?.name ??
+            intl.formatMessage({ id: ETranslations.global_wallet })}
+        </SizableText>
+        <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
+      </XStack>
+    </Stack>
+  );
+}
 
 export default function AccountSelectorRewardPopoverContent({
   num,
@@ -27,9 +160,6 @@ export default function AccountSelectorRewardPopoverContent({
 }) {
   const intl = useIntl();
   const actions = useAccountSelectorActions();
-  const { sceneName, sceneUrl } = useAccountSelectorSceneInfo();
-  const { activeAccount } = useActiveAccount({ num });
-  const initialWalletId = useRef(activeAccount.wallet?.id);
   const [walletListOpen, setWalletListOpen] = useState(false);
   const { result, isLoading, run } = usePromiseResult(
     async () => {
@@ -38,10 +168,13 @@ export default function AccountSelectorRewardPopoverContent({
             networkId: linkNetworkId,
           })
         : undefined;
-      if (initialWalletId.current) {
+      // Open on the wallet of the active account, as the full selector does.
+      const activeWalletId = actions.current.getActiveAccount({ num }).wallet
+        ?.id;
+      if (activeWalletId) {
         await actions.current.updateSelectedAccountFocusedWallet({
           num,
-          focusedWallet: initialWalletId.current,
+          focusedWallet: activeWalletId,
           reason: 'openRewardAccountPopover',
         });
       }
@@ -54,21 +187,16 @@ export default function AccountSelectorRewardPopoverContent({
       undefinedResultIfError: true,
     },
   );
-  const route = useMemo(
+  // The popover is not opened through the account selector route, so the
+  // list gets here what that route would carry.
+  const selectorParams = useMemo(
     () => ({
-      key: 'reward-account-popover',
-      name: EAccountManagerStacksRoutes.AccountSelectorStack as const,
-      params: {
-        num,
-        sceneName,
-        sceneUrl,
-        linkNetwork: Boolean(linkNetworkId),
-        linkNetworkId,
-        linkNetworkDeriveType: result?.linkNetworkDeriveType,
-        editable: false,
-      },
+      linkNetwork: Boolean(linkNetworkId),
+      linkNetworkId,
+      linkNetworkDeriveType: result?.linkNetworkDeriveType,
+      editable: false,
     }),
-    [linkNetworkId, num, result?.linkNetworkDeriveType, sceneName, sceneUrl],
+    [linkNetworkId, result?.linkNetworkDeriveType],
   );
 
   if (!result) {
@@ -89,25 +217,20 @@ export default function AccountSelectorRewardPopoverContent({
   }
 
   return (
-    <AccountSelectorRouteContext.Provider value={route}>
-      <YStack height={360} maxHeight="100%" minHeight={0}>
-        <AccountSelectorWalletListSideBar
+    <YStack height={360} maxHeight="100%" minHeight={0}>
+      <RewardWalletSwitcher
+        num={num}
+        walletListOpen={walletListOpen}
+        onWalletListOpenChange={setWalletListOpen}
+      />
+      {walletListOpen ? null : (
+        <WalletDetails
           num={num}
-          presentation="popover"
-          hideWatchingWallet
-          walletListOpen={walletListOpen}
-          onWalletListOpenChange={setWalletListOpen}
+          variant="compact"
+          selectorParams={selectorParams}
+          onAccountSelected={closePopover}
         />
-        {walletListOpen ? null : (
-          <WalletDetails
-            num={num}
-            compact
-            showHeader={false}
-            showSearch={false}
-            onAccountSelected={closePopover}
-          />
-        )}
-      </YStack>
-    </AccountSelectorRouteContext.Provider>
+      )}
+    </YStack>
   );
 }

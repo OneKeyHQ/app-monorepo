@@ -7,6 +7,19 @@ that carry a value may be sent, and a failed query must stay silent because
 the subsidy center renders its own retry state.
 */
 const mockGetOneKeyIdClient: jest.Mock<Promise<unknown>, unknown[]> = jest.fn();
+const mockQueryRequestFailed: jest.Mock<void, [Record<string, unknown>]> =
+  jest.fn();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    reward: {
+      subsidy: {
+        queryRequestFailed: (params: Record<string, unknown>) =>
+          mockQueryRequestFailed(params),
+      },
+    },
+  },
+}));
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => () => undefined,
@@ -238,6 +251,59 @@ describe('ServiceGas subsidy record queries', () => {
     await expect(service.fetchSubsidySummary()).rejects.toBe(serverError);
     expect(serverError.autoToast).toBe(false);
     expect(serverError.code).toBe(90_802);
+    // The silenced toast leaves the log as the only trace.
+    expect(mockQueryRequestFailed).toHaveBeenCalledTimes(1);
+    expect(mockQueryRequestFailed).toHaveBeenCalledWith({
+      query: 'summary',
+      isPinnedToMember: false,
+      paramKeys: [],
+      isToastSilenced: true,
+      error: serverError,
+    });
+  });
+
+  it('logs a failed query by parameter name, never by value or member', async () => {
+    const get = jest.fn(async () => {
+      throw new OneKeyServerApiError({ message: 'unavailable', code: 90_802 });
+    });
+    const service = createService(get, { signedInAs: 'user-a' });
+
+    await expect(
+      service.fetchSubsidyHistory({
+        onekeyUserId: 'user-a',
+        cursor: 'opaque-cursor',
+        limit: 20,
+      }),
+    ).rejects.toMatchObject({ code: 90_802 });
+    const [{ error: _error, ...logged }] = mockQueryRequestFailed.mock.calls[0];
+    expect(logged).toEqual({
+      query: 'history',
+      isPinnedToMember: true,
+      paramKeys: expect.arrayContaining(['cursor', 'limit']),
+      isToastSilenced: true,
+    });
+    const text = JSON.stringify(logged);
+    expect(text).not.toContain('opaque-cursor');
+    expect(text).not.toContain('user-a');
+  });
+
+  it('logs a query dropped because the session changed', async () => {
+    const get = jest.fn(async () => ({ data: { code: 0, data: {} } }));
+    const service = createService(get, {
+      signedInAs: 'user-a',
+      changesWhileLoading: true,
+    });
+
+    await expect(
+      service.fetchSubsidySummary({ onekeyUserId: 'user-a' }),
+    ).rejects.toMatchObject({ autoToast: false });
+    expect(mockQueryRequestFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: 'summary',
+        isPinnedToMember: true,
+        isToastSilenced: true,
+      }),
+    );
   });
 
   it('leaves a rejected session error untouched', async () => {

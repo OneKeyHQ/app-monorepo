@@ -32,6 +32,8 @@ const mockReloadActiveAccountInfo = jest.fn(
   async (_params: unknown) => undefined,
 );
 const mockErrorLog = jest.fn((_message: string) => undefined);
+// Every subsidy diagnostics line: (method, payload).
+const mockSubsidyLog = jest.fn<void, [string, unknown]>();
 const mockIsOthersAccount = jest.fn((_params: unknown) => false);
 
 const mockNetwork = { id: 'tron--0x2b6653dc' };
@@ -152,6 +154,14 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     reward: {
       tronReward: { claimResource: jest.fn(), redeemResource: jest.fn() },
+      subsidy: {
+        tronInventoryReadFailed: (params: unknown) =>
+          mockSubsidyLog('tronInventoryReadFailed', params),
+        tronClaimDayReset: (params: unknown) =>
+          mockSubsidyLog('tronClaimDayReset', params),
+        tronIssuanceSettled: (params: unknown) =>
+          mockSubsidyLog('tronIssuanceSettled', params),
+      },
     },
     app: {
       error: {
@@ -363,6 +373,7 @@ describe('inline TRON energy claim', () => {
     mockClaim.mockReset();
     mockRedeem.mockReset();
     mockRequestOwner.mockClear();
+    mockSubsidyLog.mockClear();
     mockRedeemCode = '';
     clearTronPoolCache();
   });
@@ -715,6 +726,14 @@ describe('inline TRON energy claim', () => {
     );
     expect(screen.getByText('inventory-ready')).toBeTruthy();
     expect(screen.getByText('pool:none/none')).toBeTruthy();
+    // The proxy toast is all the user sees; the log keeps the failure.
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'tronInventoryReadFailed',
+      expect.objectContaining({
+        networkId: mockNetwork.id,
+        isRejectedByBody: false,
+      }),
+    );
 
     mockInventoryFails = false;
     fireEvent.click(retry);
@@ -1120,6 +1139,10 @@ describe('inline TRON energy claim', () => {
     expect(
       screen.queryByTestId(RewardCenterTestIDs.retryInventoryBtn),
     ).toBeNull();
+    expect(mockSubsidyLog).toHaveBeenCalledWith('tronClaimDayReset', {
+      reason: 'confirmedClaimTimer',
+      hadInventory: false,
+    });
   }, 15_000);
 
   it('does not read the inventory again when the claiming account stays selected', async () => {
@@ -1276,6 +1299,13 @@ describe('inline TRON energy claim', () => {
       expect(screen.getByText('valid')).toBeTruthy();
       expect(claim).toHaveProperty('disabled', true);
       expect(onIssued).toHaveBeenCalledTimes(1);
+      expect(mockSubsidyLog).toHaveBeenCalledWith('tronIssuanceSettled', {
+        kind: 'claim',
+        networkId: mockNetwork.id,
+        outcome: 'delivered',
+        isEmptyBody: true,
+        isCountedForToday: true,
+      });
       fireEvent.click(claim);
       expect(mockClaim).toHaveBeenCalledTimes(1);
     },
@@ -1410,6 +1440,10 @@ describe('inline TRON energy claim', () => {
     expect(mockRedeemCode).toBe('test-coupon');
     expect(redeem).toHaveProperty('disabled', false);
     expect(onIssued).not.toHaveBeenCalled();
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'tronIssuanceSettled',
+      expect.objectContaining({ kind: 'redeem', outcome: 'requestFailed' }),
+    );
   });
 
   it('does not report a rejected redemption', async () => {
@@ -1425,5 +1459,32 @@ describe('inline TRON energy claim', () => {
     });
     expect(mockRedeem).toHaveBeenCalledTimes(1);
     expect(onIssued).not.toHaveBeenCalled();
+    expect(mockSubsidyLog).toHaveBeenCalledWith('tronIssuanceSettled', {
+      kind: 'redeem',
+      networkId: mockNetwork.id,
+      outcome: 'rejectedByBody',
+    });
+  });
+
+  it('logs a redemption without its code or the address it was for', async () => {
+    mockRedeem.mockResolvedValue(null);
+    const view = render(inlineCenter());
+    mockRedeemCode = 'test-coupon';
+    view.rerender(inlineCenter());
+    const redeem = await screen.findByTestId(RewardCenterTestIDs.redeemBtn);
+    await waitFor(() => expect(redeem).toHaveProperty('disabled', false));
+    await act(async () => {
+      fireEvent.click(redeem);
+    });
+    expect(mockSubsidyLog).toHaveBeenCalledWith('tronIssuanceSettled', {
+      kind: 'redeem',
+      networkId: mockNetwork.id,
+      outcome: 'delivered',
+      isEmptyBody: true,
+    });
+    const logged = JSON.stringify(mockSubsidyLog.mock.calls);
+    expect(logged).not.toContain('test-coupon');
+    expect(logged).not.toContain(mockAccount.address);
+    expect(logged).not.toContain(mockAccount.id);
   });
 });

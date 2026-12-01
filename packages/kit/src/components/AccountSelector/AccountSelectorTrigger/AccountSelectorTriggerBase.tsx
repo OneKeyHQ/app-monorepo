@@ -33,15 +33,12 @@ export function AccountSelectorTriggerBase({
   horizontalLayout,
   showWalletAvatar,
   showWalletName = true,
-  showChevron = true,
   showConnectWalletModalInDappMode,
   disabled,
   linkNetworkId,
   linkNetwork,
   containerProps,
   alignChevronToEnd,
-  compact,
-  onPress,
   ...others
 }: {
   num: number;
@@ -50,15 +47,12 @@ export function AccountSelectorTriggerBase({
   horizontalLayout?: boolean;
   showWalletAvatar?: boolean;
   showWalletName?: boolean;
-  showChevron?: boolean;
   showConnectWalletModalInDappMode?: boolean;
   disabled?: boolean;
   containerProps?: IXStackProps;
   // Full-width form-field triggers pin the chevron to the row end; adaptive
   // header triggers keep it right after the label (native default).
   alignChevronToEnd?: boolean;
-  compact?: boolean;
-  onPress?: () => void;
 } & IAccountSelectorRouteParamsExtraConfig) {
   const { sceneName } = useAccountSelectorSceneInfo();
   const {
@@ -94,16 +88,10 @@ export function AccountSelectorTriggerBase({
     if (isTriggerDisabled) {
       return;
     }
-    if (onPress) {
-      onPress();
-    } else {
-      showAccountSelector();
-    }
-  }, [isTriggerDisabled, onPress, showAccountSelector]);
+    showAccountSelector();
+  }, [isTriggerDisabled, showAccountSelector]);
 
   const contentView = useMemo(() => {
-    const labelPadding = showWalletAvatar ? '$2.5' : '$2';
-    const labelSize = showWalletName ? '$bodyMdMedium' : '$bodyLgMedium';
     if (isWebDappModeWithNoWallet) {
       return (
         <Button
@@ -132,28 +120,15 @@ export function AccountSelectorTriggerBase({
         testID={AccountSelectorTestIDs.trigger}
         role={isTriggerDisabled ? undefined : 'button'}
         alignItems="center"
-        gap={compact ? '$2' : undefined}
-        width={compact ? 'auto' : '$full'}
-        maxWidth={compact ? '100%' : undefined}
-        minHeight={compact ? '$7' : undefined}
-        flexShrink={compact ? 1 : undefined}
+        width="$full"
+        // width="$80"
+        // flex={1}
         py="$1"
-        px={compact ? '$3' : '$1.5'}
-        mx={compact ? '$0' : '$-1.5'}
-        bg={compact ? '$bgStrong' : undefined}
-        borderRadius={compact ? '$full' : '$2'}
-        hitSlop={compact ? { top: 8, bottom: 8, left: 0, right: 0 } : undefined}
-        cursor={compact && !isTriggerDisabled ? 'pointer' : undefined}
-        hoverStyle={
-          isTriggerDisabled
-            ? undefined
-            : { bg: compact ? '$bgStrongHover' : '$bgHover' }
-        }
-        pressStyle={
-          isTriggerDisabled
-            ? undefined
-            : { bg: compact ? '$bgStrongActive' : '$bgActive' }
-        }
+        px="$1.5"
+        mx="$-1.5"
+        borderRadius="$2"
+        hoverStyle={isTriggerDisabled ? undefined : { bg: '$bgHover' }}
+        pressStyle={isTriggerDisabled ? undefined : { bg: '$bgActive' }}
         focusable={!isTriggerDisabled}
         focusVisibleStyle={
           isTriggerDisabled
@@ -169,7 +144,7 @@ export function AccountSelectorTriggerBase({
         {...containerProps}
       >
         <AccountAvatar
-          size={compact ? '$4' : 'small'}
+          size="small"
           borderRadius="$1"
           indexedAccount={indexedAccount}
           account={account}
@@ -178,19 +153,15 @@ export function AccountSelectorTriggerBase({
         />
         <Stack
           flexDirection={horizontalLayout ? 'row' : 'column'}
-          pl={compact ? '$0' : labelPadding}
+          pl={showWalletAvatar ? '$2.5' : '$2'}
           flexShrink={1}
-          flex={
-            alignChevronToEnd || (!compact && !platformEnv.isNative)
-              ? 1
-              : undefined
-          }
+          flex={alignChevronToEnd || !platformEnv.isNative ? 1 : undefined}
         >
           {horizontalLayout ? (
             <SizableText
-              size={compact ? '$bodySmMedium' : labelSize}
+              size={showWalletName ? '$bodyMdMedium' : '$bodyLgMedium'}
               $gtMd={{
-                size: compact ? '$bodySmMedium' : '$bodyMdMedium',
+                size: '$bodyMdMedium',
               }}
               color="$text"
               $gtXl={{
@@ -226,19 +197,14 @@ export function AccountSelectorTriggerBase({
             </>
           )}
         </Stack>
-        {isTriggerDisabled || !showChevron ? null : (
-          <Icon
-            name="ChevronDownSmallOutline"
-            size={compact ? '$4' : '$5'}
-            color="$iconSubdued"
-          />
+        {isTriggerDisabled ? null : (
+          <Icon name="ChevronDownSmallOutline" size="$5" color="$iconSubdued" />
         )}
       </XStack>
     );
   }, [
     account,
     alignChevronToEnd,
-    compact,
     containerProps,
     dbAccount,
     displayLabel,
@@ -247,7 +213,6 @@ export function AccountSelectorTriggerBase({
     indexedAccount,
     isWebDappModeWithNoWallet,
     isTriggerDisabled,
-    showChevron,
     showWalletAvatar,
     showWalletName,
     wallet,

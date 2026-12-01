@@ -11,6 +11,7 @@ import {
   OneKeyLocalError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -79,10 +80,12 @@ class ServiceGas extends ServiceBase {
   // anyone else, and a session that changed while it was in flight fails the
   // query, so one member's records are never returned under another's name.
   private async requestSubsidyQuery<T>({
+    query: queryName,
     url,
     params,
     onekeyUserId,
   }: {
+    query: 'history' | 'summary';
     url: string;
     params?: Record<string, string | number | undefined>;
     onekeyUserId?: string;
@@ -123,9 +126,23 @@ class ServiceGas extends ServiceBase {
       // The subsidy center shows its own retry state for a failed query, so
       // the server error must not raise the global toast as well. Session
       // errors are converted by the OneKey ID client and keep their handling.
-      if (error instanceof OneKeyServerApiError) {
+      const isServerError = error instanceof OneKeyServerApiError;
+      if (isServerError) {
         error.autoToast = false;
       }
+      // With the toast gone this line is the only trace of the failure. The
+      // scene keeps the error's class, code and redacted message, and the
+      // names of the parameters, never their values (a cursor is opaque
+      // server state) or the member id.
+      defaultLogger.reward.subsidy.queryRequestFailed({
+        query: queryName,
+        isPinnedToMember: Boolean(onekeyUserId),
+        paramKeys: Object.keys(query),
+        isToastSilenced:
+          isServerError ||
+          (error instanceof OneKeyLocalError && error.autoToast === false),
+        error,
+      });
       throw error;
     }
   }
@@ -147,6 +164,7 @@ class ServiceGas extends ServiceBase {
       });
     }
     return this.requestSubsidyQuery<ISubsidyHistory>({
+      query: 'history',
       url: '/prime/v1/subsidy/history',
       params,
       onekeyUserId,
@@ -159,6 +177,7 @@ class ServiceGas extends ServiceBase {
     onekeyUserId,
   }: ISubsidyQueryOwner = {}): Promise<ISubsidySummary> {
     return this.requestSubsidyQuery<ISubsidySummary>({
+      query: 'summary',
       url: '/prime/v1/subsidy/summary',
       onekeyUserId,
     });

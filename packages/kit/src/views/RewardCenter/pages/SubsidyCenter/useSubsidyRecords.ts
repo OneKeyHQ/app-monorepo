@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import {
   SUBSIDY_RECENT_RECORD_LIMIT,
@@ -252,6 +253,13 @@ function useSubsidyQuery<T>({
         return;
       }
       const cached = readCache<T>(identity, scope);
+      // The scope names the query and its page, never the member.
+      defaultLogger.reward.subsidy.recordsQuery({
+        scope,
+        phase: 'start',
+        isReload,
+        fromCache: cached !== undefined,
+      });
       setState((prev) => {
         const ownsData = prev.identity === identity && prev.data !== undefined;
         if (isReload && ownsData && prev.dataScope === scope) {
@@ -275,24 +283,45 @@ function useSubsidyQuery<T>({
       });
       try {
         const data = await fetcherRef.current(getSubsidyMemberId(identity));
-        if (requestRef.current === request) {
+        const isCurrent = requestRef.current === request;
+        defaultLogger.reward.subsidy.recordsQuery({
+          scope,
+          phase: isCurrent ? 'loaded' : 'dropped',
+          isReload,
+        });
+        if (isCurrent) {
           writeCache(identity, scope, data);
           setState({ ...idle, data, dataScope: scope });
         }
-      } catch {
+      } catch (error) {
         // The service already silenced the toast. Data of this scope is
         // better than an error, so it stays, marked as not refreshed: the
         // view must not present it as the current answer. Data of another
         // scope would be mislabelled, so it gives way to the retry state.
-        if (requestRef.current === request) {
-          setState((prev) =>
+        if (requestRef.current !== request) {
+          defaultLogger.reward.subsidy.recordsQuery({
+            scope,
+            phase: 'dropped',
+            isReload,
+            error,
+          });
+          return;
+        }
+        setState((prev) => {
+          const keepsData =
             prev.identity === identity &&
             prev.data !== undefined &&
-            prev.dataScope === scope
-              ? { ...prev, isFetching: false, isRefreshError: true }
-              : { ...idle, isError: true },
-          );
-        }
+            prev.dataScope === scope;
+          return keepsData
+            ? { ...prev, isFetching: false, isRefreshError: true }
+            : { ...idle, isError: true };
+        });
+        defaultLogger.reward.subsidy.recordsQuery({
+          scope,
+          phase: 'failed',
+          isReload,
+          error,
+        });
       }
     },
     [identity, scope, enabled, keepPreviousData],
@@ -364,7 +393,7 @@ async function fetchSubsidyHistoryView({
         ? history.total
         : null;
   }
-  return {
+  const view: ISubsidyHistoryView = {
     // A row carries its network ID; the list resolves the icon from it.
     items: (Array.isArray(history?.items) ? history.items : []).map(
       buildSubsidyRecordRow,
@@ -373,6 +402,15 @@ async function fetchSubsidyHistoryView({
     hasMore: Boolean(history?.nextCursor),
     total,
   };
+  defaultLogger.reward.subsidy.historyPageLoaded({
+    page,
+    limit,
+    count: view.items.length,
+    total: view.total,
+    isPartial: view.isPartial,
+    hasMore: view.hasMore,
+  });
+  return view;
 }
 
 // The signed-in OneKey ID the records belong to; undefined while signed out,

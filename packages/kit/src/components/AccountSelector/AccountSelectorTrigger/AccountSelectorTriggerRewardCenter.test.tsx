@@ -55,8 +55,8 @@ jest.mock('../AccountSelectorProvider', () => ({
     children ?? null,
 }));
 
-jest.mock('./AccountSelectorTriggerBase', () => ({
-  AccountSelectorTriggerBase: ({ onPress }: { onPress?: () => void }) => (
+jest.mock('./AccountSelectorRewardPill', () => ({
+  AccountSelectorRewardPill: ({ onPress }: { onPress?: () => void }) => (
     <button type="button" data-testid="trigger" onClick={onPress}>
       account
     </button>
