@@ -2,7 +2,12 @@ import { useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Dialog, Toast, useClipboard } from '@onekeyhq/components';
+import {
+  Dialog,
+  Toast,
+  subscribeToastsSuppressed,
+  useClipboard,
+} from '@onekeyhq/components';
 import { closeOneKeyIdLoginDialogs } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdLoginDialogs';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -65,20 +70,27 @@ export function ErrorToastContainer() {
         return;
       }
       if (warnedEpoch === status.epoch) return;
-      warnedEpoch = status.epoch;
-      Toast.warning({
+      const shown = Toast.warning({
         title: 'Emergency storage mode',
         duration: 10_000,
         message:
           'Using current MMKV data, which may be incomplete. Legacy data and old transaction evidence are retained. Migration is not complete. Back up your wallets; future recovery must explicitly choose which snapshot to keep.',
       });
+      // Dropped behind the app lock: warn again once it unlocks.
+      if (shown) warnedEpoch = status.epoch;
     };
     // Locale/provider startup may mount this consumer after the bg snapshot.
     // Subscribe before reading, and repeat the warning on a new app mount.
     const unsubscribe =
       subscribeNativeAppStorageEmergencyStatus(showEmergencyWarning);
+    const unsubscribeSuppressed = subscribeToastsSuppressed((suppressed) => {
+      if (!suppressed) showEmergencyWarning();
+    });
     showEmergencyWarning();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeSuppressed();
+    };
   }, []);
 
   useEffect(
