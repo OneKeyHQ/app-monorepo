@@ -33,6 +33,7 @@ import {
   normalizeBinanceDepositTxHash,
 } from '@onekeyhq/shared/src/utils/binanceDepositUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EBinanceDepositErrorCode,
@@ -136,8 +137,12 @@ class ServiceBinanceDeposit extends ServiceBase {
   // race a create that is still running.
   private createLock = new Semaphore(1);
 
-  // The session key index is read, changed and written back as one step.
+  // The session key index is read, changed and written back as one step,
+  // and a key is stored under the same lock: App Reset erases under it.
   private keyIndexLock = new Semaphore(1);
+
+  // Keys an App Reset could not erase, for its retry in this process.
+  private unerasedKeyIds: string[] = [];
 
   // The start running for an asset. A start that arrives while it runs is
   // the same tap twice, or a tap after a cancel: it gets the same answer.
@@ -1059,51 +1064,70 @@ class ServiceBinanceDeposit extends ServiceBase {
   // reset then fails and is retried until the key is gone. The session is
   // dropped either way.
   async eraseForReset(): Promise<void> {
-    // Only a phone ever stores a session key.
-    if (!platformEnv.isNative) {
-      await this.discardSession();
-      return;
-    }
-    const session =
-      await this.backgroundApi.simpleDb.binanceDeposit.getSession();
+    const { binanceDeposit } = this.backgroundApi.simpleDb;
+    // Gone already on a retry that comes after app storage was cleared.
+    const session = await binanceDeposit.getSession().catch(() => undefined);
+    this.memoryLink = undefined;
+    this.signGuard = undefined;
     try {
-      await this.keyIndexLock.runExclusive(async () => {
-        const index = await this.readKeyIndex();
-        const localIds = [...index];
-        if (
-          session &&
-          SESSION_KEY_LOCAL_ID_REGEX.test(session.localId) &&
-          !localIds.includes(session.localId)
-        ) {
+      // Only a phone ever stores a session key.
+      if (platformEnv.isNative) {
+        await this.eraseSessionKeys(session?.localId);
+      }
+    } finally {
+      // App storage refuses writes while a reset runs. Removing the record
+      // is not one, with or without a session in it.
+      await binanceDeposit.clearRawData();
+    }
+  }
+
+  // Holds the lock every key is stored under, so a start cannot store one
+  // behind it; from here on `storeSessionKey` refuses, as a reset is running.
+  private async eraseSessionKeys(sessionLocalId?: string): Promise<void> {
+    await this.keyIndexLock.runExclusive(async () => {
+      let index: string[] | undefined;
+      try {
+        index = await this.readKeyIndex();
+      } catch {
+        // Not read: what it names is not known to this attempt.
+      }
+      const localIds = new Set([...(index ?? []), ...this.unerasedKeyIds]);
+      if (sessionLocalId && SESSION_KEY_LOCAL_ID_REGEX.test(sessionLocalId)) {
+        if (index && !index.includes(sessionLocalId)) {
           // Named in the index before anything is erased: app storage, and
           // the session with it, is cleared after this stage either way.
-          localIds.push(session.localId);
-          await this.writeKeyIndex(localIds);
+          await this.writeKeyIndex([...index, sessionLocalId]).catch(
+            () => undefined,
+          );
         }
-        const left: string[] = [];
-        for (const localId of localIds) {
-          try {
-            await secureStorageInstance.removeSecureItem(
-              `${SESSION_KEY_STORAGE_PREFIX}${localId}`,
-            );
-          } catch {
-            // Not logged: a native storage error may quote what it was given.
-            left.push(localId);
-          }
+        localIds.add(sessionLocalId);
+      }
+      const left: string[] = [];
+      for (const localId of localIds) {
+        try {
+          await secureStorageInstance.removeSecureItem(
+            `${SESSION_KEY_STORAGE_PREFIX}${localId}`,
+          );
+        } catch {
+          // Not logged: a native storage error may quote what it was given.
+          left.push(localId);
         }
+      }
+      // Kept in memory too, for a retry in this process when the index
+      // cannot take them.
+      this.unerasedKeyIds = left;
+      // An index that could not be read is not overwritten: it may name keys
+      // this attempt never saw.
+      if (index) {
         await this.writeKeyIndex(left);
-        if (left.length) {
-          throw new OneKeyLocalError({
-            message: 'Binance deposit session key erasure failed',
-            autoToast: false,
-          });
-        }
-      });
-    } finally {
-      this.memoryLink = undefined;
-      this.signGuard = undefined;
-      await this.backgroundApi.simpleDb.binanceDeposit.clearSession();
-    }
+      }
+      if (!index || left.length) {
+        throw new OneKeyLocalError({
+          message: 'Binance deposit session key erasure failed',
+          autoToast: false,
+        });
+      }
+    });
   }
 
   // ---- internals ----
@@ -1369,24 +1393,28 @@ class ServiceBinanceDeposit extends ServiceBase {
     sessionKey: string,
   ): Promise<boolean> {
     try {
-      // The name goes into the index first: a stop between the two writes
-      // leaves a name without a key, never a key nothing names.
-      const isIndexed = await this.keyIndexLock.runExclusive(async () => {
+      return await this.keyIndexLock.runExclusive(async () => {
+        // A reset owns the keys from its start: nothing is stored behind
+        // the erasure.
+        if (resetUtils.getIsResetting()) {
+          return false;
+        }
+        // The name goes into the index first: a stop between the two writes
+        // leaves a name without a key, never a key nothing names.
         const index = await this.readKeyIndex();
         if (!index.includes(localId)) {
           await this.writeKeyIndex([...index, localId]);
         }
         // setSecureItem is skipped silently in Travel Mode.
-        return (await this.readKeyIndex()).includes(localId);
+        if (!(await this.readKeyIndex()).includes(localId)) {
+          return false;
+        }
+        const storageKey = `${SESSION_KEY_STORAGE_PREFIX}${localId}`;
+        await secureStorageInstance.setSecureItem(storageKey, sessionKey);
+        return (
+          (await secureStorageInstance.getSecureItem(storageKey)) === sessionKey
+        );
       });
-      if (!isIndexed) {
-        return false;
-      }
-      const storageKey = `${SESSION_KEY_STORAGE_PREFIX}${localId}`;
-      await secureStorageInstance.setSecureItem(storageKey, sessionKey);
-      return (
-        (await secureStorageInstance.getSecureItem(storageKey)) === sessionKey
-      );
     } catch {
       // Not logged: a native storage error may quote what it was given.
       return false;

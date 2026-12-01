@@ -1,6 +1,7 @@
 import { EBinanceDepositLocalErrorCode } from '@onekeyhq/shared/src/consts/binanceDepositConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import {
   EBinanceDepositErrorCode,
   EBinanceDepositSessionStatus,
@@ -10,6 +11,8 @@ import type {
   IBinanceDepositAuthorizedDestination,
   IBinanceDepositLocalSession,
 } from '@onekeyhq/shared/types/binanceDeposit';
+
+import { SimpleDbEntityBinanceDeposit } from '../../dbs/simple/entity/SimpleDbEntityBinanceDeposit';
 
 import ServiceBinanceDeposit from './ServiceBinanceDeposit';
 
@@ -41,13 +44,21 @@ jest.mock('../ServiceBase', () => ({
 const mockSecureItems = new Map<string, string>();
 // Storage keys whose erasure fails, as a native keychain error would.
 const mockStuckKeys = new Set<string>();
+// Storage keys that cannot be read.
+const mockUnreadableKeys = new Set<string>();
 
 jest.mock(
   '@onekeyhq/shared/src/storage/instance/secureStorageInstance',
   () => ({
     __esModule: true,
     default: {
-      getSecureItem: async (key: string) => mockSecureItems.get(key) ?? null,
+      getSecureItem: async (key: string) => {
+        if (mockUnreadableKeys.has(key)) {
+          // eslint-disable-next-line onekey/no-raw-error
+          throw new Error('keychain error');
+        }
+        return mockSecureItems.get(key) ?? null;
+      },
       setSecureItem: async (key: string, value: string) => {
         mockSecureItems.set(key, value);
       },
@@ -222,6 +233,8 @@ function createService(
     fetchHistoryTxDetails = jest.fn(
       async (_params: { txid: string }): Promise<unknown> => null,
     ),
+    // The real entity over app storage, in place of the stand-in below.
+    binanceDepositDb = undefined as unknown,
   } = {},
 ) {
   let stored = session;
@@ -229,6 +242,9 @@ function createService(
     getSession: async () => stored,
     setSession: async (next: IBinanceDepositLocalSession | undefined) => {
       stored = next;
+    },
+    clearRawData: async () => {
+      stored = undefined;
     },
     clearSession: async (localId?: string) => {
       if (!stored || (localId && stored.localId !== localId)) {
@@ -251,7 +267,10 @@ function createService(
   };
   const service = new ServiceBinanceDeposit({
     backgroundApi: {
-      simpleDb: { binanceDeposit, localHistory: { getLocalHistoryTxById } },
+      simpleDb: {
+        binanceDeposit: binanceDepositDb ?? binanceDeposit,
+        localHistory: { getLocalHistoryTxById },
+      },
       serviceNetwork: { getVaultSettings: async () => ({ replaceTxEnabled }) },
       serviceAccount: {
         getAccountAddressForApi: async () => SENDER,
@@ -2217,11 +2236,99 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockClient.post.mockReset();
     mockSecureItems.clear();
     mockStuckKeys.clear();
+    mockUnreadableKeys.clear();
     jest.replaceProperty(platformEnv, 'isNative', true);
   });
 
   afterEach(() => {
+    resetUtils.endResetting();
     jest.restoreAllMocks();
+  });
+
+  it.each([true, false])(
+    'finishes while app storage refuses writes for the reset (native: %p)',
+    async (isNative) => {
+      jest.replaceProperty(platformEnv, 'isNative', isNative);
+      // The real entity over app storage, as App Reset runs it.
+      const binanceDepositDb = new SimpleDbEntityBinanceDeposit();
+      await binanceDepositDb.setSession(buildAuthorizedSession());
+      mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+      const { service } = createService(undefined, { binanceDepositDb });
+      resetUtils.startResetting();
+
+      // A write would be refused: the guard is on.
+      await expect(
+        binanceDepositDb.setSession(buildAuthorizedSession()),
+      ).rejects.toThrow('Cannot perform operation while resetting');
+
+      await expect(service.eraseForReset()).resolves.toBeUndefined();
+      await expect(binanceDepositDb.getSession()).resolves.toBeUndefined();
+      if (isNative) {
+        expect(mockSecureItems.size).toBe(0);
+      }
+
+      // And again with nothing left, as on a device that never used the
+      // deposit, or on a retry.
+      await expect(service.eraseForReset()).resolves.toBeUndefined();
+    },
+  );
+
+  it('stores no key once a reset is running', async () => {
+    const { service, getStored } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+    resetUtils.startResetting();
+
+    await expect(service.startSession(ASSET)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.StorageUnavailable,
+    });
+
+    expect(mockSecureItems.size).toBe(0);
+    expect(getStored()).toBeUndefined();
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it('fails the reset when the index cannot be read, and still erases the key it knows', async () => {
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    mockSecureItems.set('onekey_bcd_sk.older', SESSION_KEY);
+    mockSecureItems.set(KEY_INDEX_STORAGE_KEY, JSON.stringify(['older']));
+    const { service } = createService(buildAuthorizedSession());
+    mockUnreadableKeys.add(KEY_INDEX_STORAGE_KEY);
+
+    // What the index names is not known: the reset may not pass.
+    await expect(service.eraseForReset()).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
+    expect(mockSecureItems.has(SESSION_KEY_STORAGE_KEY)).toBe(false);
+    // The index is left as it was, not overwritten with less.
+    expect(indexOf()).toEqual(['older']);
+
+    mockUnreadableKeys.clear();
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('remembers a key it could not erase nor name for the retry in this process', async () => {
+    // A key from before the index existed, and an index that takes no write.
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    mockStuckKeys.add(SESSION_KEY_STORAGE_KEY);
+    const { service } = createService(buildAuthorizedSession());
+    const set = mockSecureItems.set.bind(mockSecureItems);
+    const setSpy = jest
+      .spyOn(mockSecureItems, 'set')
+      .mockImplementation((key: string, value: string) =>
+        key === KEY_INDEX_STORAGE_KEY ? mockSecureItems : set(key, value),
+      );
+
+    await expect(service.eraseForReset()).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
+    expect(mockSecureItems.has(KEY_INDEX_STORAGE_KEY)).toBe(false);
+
+    // The session is gone with app storage; the retry still finds the key.
+    setSpy.mockRestore();
+    mockStuckKeys.clear();
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+    expect(mockSecureItems.size).toBe(0);
   });
 
   it('names a session key in secure storage before it stores the key', async () => {
