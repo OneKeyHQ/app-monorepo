@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { Keyboard, View, useWindowDimensions } from 'react-native';
+import { Keyboard, PixelRatio, View, useWindowDimensions } from 'react-native';
 import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
@@ -70,6 +70,8 @@ type IConfirmSheet = {
 
 // A fold has landed once the page asks for no more than the height it took, give or take its rounding.
 const FOLD_HEIGHT_SLACK = 2;
+// What sizes of the layout can be off by when they are added up.
+const LAYOUT_NOISE = 0.01;
 
 const ConfirmSheetContext = createContext<IConfirmSheet | undefined>(undefined);
 
@@ -451,10 +453,13 @@ export function useConfirmSheetScrollProps() {
       }
       stageRef.current = 'settled';
       current.chromeRef.current = chrome;
-      const next = Math.ceil(chrome + contentRef.current);
-      // A fraction of a point either way is the layout settling, not the content. A fold can hold the sheet below what
-      // the page asks for, so the ask is weighed against the page's own last one.
-      if (Math.abs(next - current.openHeightRef.current) >= 1) {
+      const needed = chrome + contentRef.current - LAYOUT_NOISE;
+      const next = Math.ceil(needed);
+      // A fold can hold the sheet below what the page asks for, so the ask is weighed against the page's own last one. A
+      // page lays out up to a pixel taller or shorter depending on the sheet's height, so it can ask for the next height
+      // up in one sheet and the next one down in the other: the sheet goes down only for more than that pixel.
+      const openHeight = current.openHeightRef.current;
+      if (next > openHeight || needed < openHeight - 1 - 1 / PixelRatio.get()) {
         current.setContentHeight(next);
       }
     };
