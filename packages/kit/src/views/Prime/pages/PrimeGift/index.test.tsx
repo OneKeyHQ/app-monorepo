@@ -139,6 +139,26 @@ jest.mock('../../hooks/usePrimeGiftClaim', () => ({
         };
   },
 }));
+let mockClaimSource: {
+  isQuestionVisible: boolean;
+  isAnswered: boolean;
+  submitResult: { ok: true; discoveryChannel?: string } | { ok: false };
+} = { isQuestionVisible: false, isAnswered: true, submitResult: { ok: true } };
+const mockClaimSourceSubmit = jest.fn();
+jest.mock('../../hooks/usePrimeGiftClaimSource', () => ({
+  usePrimeGiftClaimSource: () => ({
+    optionSet: 'zh-CN',
+    options: ['friend', 'other'],
+    isQuestionVisible: mockClaimSource.isQuestionVisible,
+    isAnswered: mockClaimSource.isAnswered,
+    selectedChannel: undefined,
+    select: jest.fn(),
+    submit: () => {
+      mockClaimSourceSubmit();
+      return mockClaimSource.submitResult;
+    },
+  }),
+}));
 jest.mock('../../hooks/usePrimeGiftMessages', () => ({
   usePrimeGiftReasonMessage: () => (message?: string) => message,
 }));
@@ -156,6 +176,7 @@ jest.mock('../../components/PrimeGiftViews', () => {
   return {
     PrimeGiftClaimView: ({
       error,
+      hint,
       isAccountReady,
       isProcessing,
       onLogout,
@@ -164,6 +185,7 @@ jest.mock('../../components/PrimeGiftViews', () => {
       redemptionCode,
     }: {
       error?: string;
+      hint?: string;
       isAccountReady?: boolean;
       isProcessing?: boolean;
       onLogout?: () => void;
@@ -175,6 +197,13 @@ jest.mock('../../components/PrimeGiftViews', () => {
         'div',
         null,
         React.createElement('button', { onClick: onSubmit }, primaryLabel),
+        hint
+          ? React.createElement(
+              'span',
+              { 'data-testid': 'prime-gift-claim-hint' },
+              hint,
+            )
+          : null,
         redemptionCode
           ? React.createElement(
               'span',
@@ -240,6 +269,11 @@ beforeEach(() => {
   mockSource = 'onboarding';
   mockClaimState = 'success';
   mockClaimOverride = undefined;
+  mockClaimSource = {
+    isQuestionVisible: false,
+    isAnswered: true,
+    submitResult: { ok: true },
+  };
   mockLogoutReason = '';
   getCreatedWallet.mockReturnValue(wallet);
   getReferralCheck.mockResolvedValue({ data: false, bindable: true });
@@ -455,4 +489,47 @@ it('returns to sign in after logout and drops the previous account code', () => 
   expect(screen.queryByTestId('prime-gift-redemption-code')).toBeNull();
   expect(screen.queryByTestId('prime-gift-error')).toBeNull();
   expect(screen.queryByTestId('prime-gift-logout')).toBeNull();
+});
+
+it('blocks claiming until a source is chosen and attaches the answer to the claim', () => {
+  mockSource = 'deviceDetails';
+  mockClaimOverride = {
+    isLoggedIn: true,
+    user: { displayEmail: 'ada@example.com' },
+    code: 'OKP-NEW',
+    isQuerying: false,
+    isSubmitting: false,
+    verification: { hasCode: true, status: 'available' },
+  };
+  mockClaimSource = {
+    isQuestionVisible: true,
+    isAnswered: false,
+    submitResult: { ok: false },
+  };
+  const view = render(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  expect(screen.queryByTestId('prime-gift-claim-hint')).toBeNull();
+  fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
+  expect(mockRedeem).not.toHaveBeenCalled();
+  expect(screen.getByTestId('prime-gift-claim-hint').textContent).toBe(
+    zhTranslations.prime_gift_claim_source_required__msg,
+  );
+
+  mockClaimSource = {
+    isQuestionVisible: true,
+    isAnswered: true,
+    submitResult: { ok: true, discoveryChannel: 'friend' },
+  };
+  view.rerender(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  expect(screen.queryByTestId('prime-gift-claim-hint')).toBeNull();
+  fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
+  expect(mockRedeem).toHaveBeenCalledWith({ discoveryChannel: 'friend' });
+  expect(mockClaimSourceSubmit).toHaveBeenCalledTimes(2);
 });

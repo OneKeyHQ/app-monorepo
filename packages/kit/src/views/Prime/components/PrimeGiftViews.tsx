@@ -28,9 +28,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import type {
   IPrimeGiftClaimResult,
+  IPrimeGiftDiscoveryChannel,
   IPrimeGiftEligibility,
 } from '@onekeyhq/shared/types/prime/primeGiftTypes';
 
+import { PRIME_GIFT_DISCOVERY_CHANNEL_LABELS } from '../hooks/primeGiftClaimSource';
 import { getPrimeGiftDurationText } from '../hooks/primeGiftDuration';
 import { PrimeBenefitsItem } from '../pages/PrimeDashboard/PrimeBenefitsList';
 import { PRIME_FEATURE_INTROS } from '../pages/PrimeFeatures/primeFeatureIntroUtils';
@@ -52,7 +54,7 @@ function StatusCheckRow({
 }: {
   done: boolean;
   title: string;
-  status: string;
+  status?: string;
   testID: string;
   children?: ReactNode;
 }) {
@@ -106,18 +108,62 @@ function AccountLogoutButton({
   );
 }
 
-function EligibilityCodeRow({
-  done,
-  title,
-  status,
+export type IPrimeGiftClaimSourceProps = {
+  options: IPrimeGiftDiscoveryChannel[];
+  selected?: IPrimeGiftDiscoveryChannel;
+  // The question is shown; false when this OneKey ID already answered.
+  isQuestionVisible: boolean;
+  onSelect: (channel: IPrimeGiftDiscoveryChannel) => void;
+};
+
+function ClaimSourceOption({
+  channel,
+  selected,
+  onSelect,
+}: {
+  channel: IPrimeGiftDiscoveryChannel;
+  selected: boolean;
+  onSelect: (channel: IPrimeGiftDiscoveryChannel) => void;
+}) {
+  const intl = useIntl();
+  return (
+    <XStack
+      testID={`prime-gift-claim-source-${channel}`}
+      role="radio"
+      aria-checked={selected}
+      focusable
+      px="$3"
+      py="$1"
+      minHeight={platformEnv.isNative ? 36 : 32}
+      alignItems="center"
+      borderRadius="$full"
+      // Same border width in both states so a tap never re-wraps the list.
+      borderWidth={1}
+      borderColor={selected ? '$borderActive' : '$borderSubdued'}
+      bg={selected ? '$bgActive' : '$transparent'}
+      pressStyle={selected ? undefined : { bg: '$bgActive' }}
+      cursor="pointer"
+      userSelect="none"
+      onPress={() => onSelect(channel)}
+    >
+      <SizableText
+        size="$bodyMdMedium"
+        color={selected ? '$text' : '$textSubdued'}
+      >
+        {intl.formatMessage({
+          id: PRIME_GIFT_DISCOVERY_CHANNEL_LABELS[channel],
+        })}
+      </SizableText>
+    </XStack>
+  );
+}
+
+function RedemptionCodeReveal({
   code,
   onViewCode,
   onCopyCode,
 }: {
-  done: boolean;
-  title: string;
-  status: string;
-  code?: string;
+  code: string;
   onViewCode?: () => void;
   onCopyCode?: () => void;
 }) {
@@ -128,73 +174,141 @@ function EligibilityCodeRow({
     setIsVisible(false);
   }, [code]);
   return (
-    <YStack>
-      <StatusCheckRow
-        testID="prime-gift-check-eligibility"
-        done={done}
-        title={title}
-        status={status}
-      />
-      {code ? (
-        // ListItem text starts after px $3 + icon $5 + gap $3.
-        <YStack pl="$11" pr="$3" pb="$3" gap="$2">
+    <YStack gap="$2">
+      <Button
+        variant="tertiary"
+        size="small"
+        alignSelf="flex-start"
+        maxWidth="100%"
+        minHeight={platformEnv.isNative ? 44 : undefined}
+        height="auto"
+        iconAfter={
+          isVisible ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'
+        }
+        aria-expanded={isVisible}
+        testID="prime-gift-view-code"
+        onPress={() => {
+          if (!isVisible) onViewCode?.();
+          setIsVisible((visible) => !visible);
+        }}
+      >
+        {intl.formatMessage({
+          id: isVisible
+            ? ETranslations.global_collapse
+            : ETranslations.prime_gift_view_code__action,
+        })}
+      </Button>
+      {isVisible ? (
+        <XStack
+          px="$3"
+          py="$2.5"
+          bg="$bgApp"
+          borderRadius="$3"
+          alignItems="center"
+          gap="$2"
+        >
+          <SizableText
+            flex={1}
+            minWidth={0}
+            size="$bodyLgMedium"
+            fontFamily="$monoMedium"
+            testID="prime-gift-redemption-code"
+            style={
+              platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
+            }
+          >
+            {code}
+          </SizableText>
           <Button
             variant="tertiary"
             size="small"
-            alignSelf="flex-start"
-            maxWidth="100%"
-            minHeight={platformEnv.isNative ? 44 : undefined}
-            height="auto"
-            iconAfter={
-              isVisible ? 'ChevronTopSmallOutline' : 'ChevronDownSmallOutline'
-            }
-            aria-expanded={isVisible}
-            testID="prime-gift-view-code"
+            flexShrink={0}
+            testID="prime-gift-copy-code"
             onPress={() => {
-              if (!isVisible) onViewCode?.();
-              setIsVisible((visible) => !visible);
+              copyText(code);
+              onCopyCode?.();
             }}
           >
-            {intl.formatMessage({
-              id: isVisible
-                ? ETranslations.global_collapse
-                : ETranslations.prime_gift_view_code__action,
-            })}
+            {intl.formatMessage({ id: ETranslations.global_copy })}
           </Button>
-          {isVisible ? (
+        </XStack>
+      ) : null}
+    </YStack>
+  );
+}
+
+function ClaimStepRow({
+  isDeviceVerified,
+  isEligible,
+  code,
+  claimSource,
+  onViewCode,
+  onCopyCode,
+}: {
+  isDeviceVerified: boolean;
+  isEligible: boolean;
+  code?: string;
+  claimSource?: IPrimeGiftClaimSourceProps;
+  onViewCode?: () => void;
+  onCopyCode?: () => void;
+}) {
+  const intl = useIntl();
+  const isQuestionVisible = Boolean(
+    isDeviceVerified && isEligible && code && claimSource?.isQuestionVisible,
+  );
+  const isAnswered = !isQuestionVisible || Boolean(claimSource?.selected);
+  const isReady = Boolean(isDeviceVerified && isEligible && code);
+  let status: string | undefined;
+  if (!isDeviceVerified) {
+    status = intl.formatMessage({
+      id: ETranslations.prime_gift_claim_source_pending__desc,
+    });
+  } else if (isQuestionVisible) {
+    status = intl.formatMessage({
+      id: ETranslations.prime_gift_claim_source_question__title,
+    });
+  } else if (isReady) {
+    status = intl.formatMessage({
+      id: ETranslations.prime_gift_code_received__desc,
+    });
+  }
+  return (
+    <YStack>
+      <StatusCheckRow
+        testID="prime-gift-check-claim"
+        done={isReady && isAnswered}
+        title={intl.formatMessage({ id: ETranslations.prime_gift__title })}
+        status={status}
+      />
+      {isReady ? (
+        // ListItem text starts after px $3 + icon $5 + gap $3.
+        <YStack pl="$11" pr="$3" pb="$3" gap="$3">
+          {isQuestionVisible && claimSource ? (
             <XStack
-              px="$3"
-              py="$2.5"
-              bg="$bgApp"
-              borderRadius="$3"
-              alignItems="center"
+              role="radiogroup"
+              aria-label={intl.formatMessage({
+                id: ETranslations.prime_gift_claim_source_question__title,
+              })}
+              flexWrap="wrap"
               gap="$2"
+              testID="prime-gift-claim-source-options"
             >
-              <SizableText
-                flex={1}
-                minWidth={0}
-                size="$bodyLgMedium"
-                fontFamily="$monoMedium"
-                testID="prime-gift-redemption-code"
-                style={
-                  platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
-                }
-              >
-                {code}
-              </SizableText>
-              <Button
-                variant="tertiary"
-                size="small"
-                flexShrink={0}
-                testID="prime-gift-copy-code"
-                onPress={() => {
-                  copyText(code);
-                  onCopyCode?.();
-                }}
-              >
-                {intl.formatMessage({ id: ETranslations.global_copy })}
-              </Button>
+              {claimSource.options.map((channel) => (
+                <ClaimSourceOption
+                  key={channel}
+                  channel={channel}
+                  selected={claimSource.selected === channel}
+                  onSelect={claimSource.onSelect}
+                />
+              ))}
             </XStack>
+          ) : null}
+          {code && isAnswered ? (
+            <RedemptionCodeReveal
+              code={code}
+              onViewCode={onViewCode}
+              onCopyCode={onCopyCode}
+            />
           ) : null}
         </YStack>
       ) : null}
@@ -251,6 +365,7 @@ export function PrimeGiftClaimContent({
   errorDescription,
   onLogout,
   logoutDisabled = false,
+  claimSource,
 }: Partial<Pick<IPrimeGiftEligibility, 'giftMonths' | 'giftDays'>> & {
   deviceModelName: string;
   eligibilityStatus: string;
@@ -266,9 +381,20 @@ export function PrimeGiftClaimContent({
   errorDescription?: string;
   onLogout?: () => void;
   logoutDisabled?: boolean;
+  claimSource?: IPrimeGiftClaimSourceProps;
 }) {
   const intl = useIntl();
   const giftDuration = getPrimeGiftDurationText({ giftMonths, giftDays }, intl);
+  // The eligibility result lives on the verify step: verified, or the reason
+  // this device cannot claim.
+  let deviceStatus = intl.formatMessage({
+    id: ETranslations.prime_gift_verify__desc,
+  });
+  if (isDeviceVerified) {
+    deviceStatus = isEligible
+      ? intl.formatMessage({ id: ETranslations.prime_gift_verified__desc })
+      : eligibilityStatus;
+  }
   const icon =
     useThemeName() === 'light'
       ? 'OnekeyPrimeLightColored'
@@ -328,29 +454,17 @@ export function PrimeGiftClaimContent({
         </StatusCheckRow>
         <StatusCheckRow
           testID="prime-gift-check-device"
-          done={isDeviceVerified}
-          title={intl.formatMessage({
-            id: ETranslations.prime_gift_verify__title,
-          })}
-          status={intl.formatMessage({
-            id: isDeviceVerified
-              ? ETranslations.prime_gift_verified__desc
-              : ETranslations.prime_gift_verify__desc,
-          })}
-        />
-        <EligibilityCodeRow
           done={isDeviceVerified && isEligible}
           title={intl.formatMessage({
-            id: ETranslations.prime_gift_eligibility__title,
+            id: ETranslations.prime_gift_verify_device__action,
           })}
-          status={
-            isDeviceVerified
-              ? eligibilityStatus
-              : intl.formatMessage({
-                  id: ETranslations.prime_gift_eligibility_pending__desc,
-                })
-          }
+          status={deviceStatus}
+        />
+        <ClaimStepRow
+          isDeviceVerified={isDeviceVerified}
+          isEligible={isEligible}
           code={redemptionCode}
+          claimSource={claimSource}
           onViewCode={onViewCode}
           onCopyCode={onCopyCode}
         />
@@ -383,10 +497,13 @@ export function PrimeGiftClaimFooter({
   primaryLabel,
   isProcessing,
   onSubmit,
+  hint,
 }: {
   primaryLabel: string;
   isProcessing: boolean;
   onSubmit: () => void;
+  // Gray prompt above the primary button, e.g. when an answer is required.
+  hint?: string;
 }) {
   const intl = useIntl();
   return (
@@ -402,14 +519,17 @@ export function PrimeGiftClaimFooter({
           testID: 'prime-gift-claim-primary',
         }}
       >
+        {/* The hint takes the note's place so the footer never stacks two gray lines. */}
         <SizableText
           size="$bodySm"
           color="$textSubdued"
           $md={{ mb: '$2', textAlign: 'center' }}
+          testID={hint ? 'prime-gift-claim-hint' : undefined}
         >
-          {intl.formatMessage({
-            id: ETranslations.prime_gift_eligible_device_once__desc,
-          })}
+          {hint ??
+            intl.formatMessage({
+              id: ETranslations.prime_gift_eligible_device_once__desc,
+            })}
         </SizableText>
       </Page.FooterActions>
     </Page.Footer>
@@ -545,6 +665,7 @@ export function PrimeGiftClaimView({
   primaryLabel,
   isProcessing,
   onSubmit,
+  hint,
   ...contentProps
 }: ComponentProps<typeof PrimeGiftClaimContent> &
   ComponentProps<typeof PrimeGiftClaimFooter>) {
@@ -560,6 +681,7 @@ export function PrimeGiftClaimView({
         primaryLabel={primaryLabel}
         isProcessing={isProcessing}
         onSubmit={onSubmit}
+        hint={hint}
       />
     </YStack>
   );

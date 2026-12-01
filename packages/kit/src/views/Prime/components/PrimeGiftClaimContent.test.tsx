@@ -74,7 +74,29 @@ jest.mock('@onekeyhq/components', () => {
       testID?: string;
     }) => React.createElement('span', { 'data-testid': testID }, children),
     Stack: Container,
-    XStack: Container,
+    XStack: ({
+      children,
+      testID,
+      role,
+      onPress,
+      'aria-checked': ariaChecked,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      role?: string;
+      onPress?: () => void;
+      'aria-checked'?: boolean;
+    }) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': testID,
+          role,
+          'aria-checked': ariaChecked,
+          onClick: onPress,
+        },
+        children,
+      ),
     YStack: Container,
     useClipboard: () => ({ copyText: mockCopyText }),
     useThemeName: () => 'light',
@@ -249,5 +271,128 @@ describe('PrimeGiftClaimContent account logout', () => {
     expect((logout as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(logout);
     expect(onLogout).not.toHaveBeenCalled();
+  });
+});
+
+describe('PrimeGiftClaimContent claim-source question', () => {
+  const options = ['x', 'friend', 'other'] as const;
+
+  it('asks for a channel after verification and hides the code until answered', () => {
+    const onSelect = jest.fn();
+    const { rerender } = renderContent({
+      redemptionCode: 'OKP-GIFT-CODE',
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: true,
+        onSelect,
+      },
+    });
+    expect(screen.getByTestId('prime-gift-check-claim').textContent).toContain(
+      messages.prime_gift_claim_source_question__title,
+    );
+    expect(
+      screen
+        .getAllByRole('radio')
+        .map((option) => option.getAttribute('data-testid')),
+    ).toEqual([
+      'prime-gift-claim-source-x',
+      'prime-gift-claim-source-friend',
+      'prime-gift-claim-source-other',
+    ]);
+    expect(screen.queryByTestId('prime-gift-view-code')).toBeNull();
+    fireEvent.click(screen.getByTestId('prime-gift-claim-source-friend'));
+    expect(onSelect).toHaveBeenCalledWith('friend');
+
+    rerender(
+      <IntlProvider locale="en" messages={messages}>
+        <PrimeGiftClaimContent
+          deviceModelName="OneKey Pro 2"
+          eligibilityStatus="Redemption code received"
+          isEligible
+          isAccountReady
+          isDeviceVerified
+          redemptionCode="OKP-GIFT-CODE"
+          claimSource={{
+            options: [...options],
+            selected: 'friend',
+            isQuestionVisible: true,
+            onSelect,
+          }}
+        />
+      </IntlProvider>,
+    );
+    expect(
+      screen
+        .getByTestId('prime-gift-claim-source-friend')
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(screen.getByTestId('prime-gift-view-code')).toBeTruthy();
+  });
+
+  it('shows the pending hint before verification and no options', () => {
+    renderContent({
+      isDeviceVerified: false,
+      isEligible: false,
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: false,
+        onSelect: jest.fn(),
+      },
+    });
+    expect(screen.getByTestId('prime-gift-check-claim').textContent).toContain(
+      messages.prime_gift_claim_source_pending__desc,
+    );
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+  });
+
+  it('shows the ineligible reason on the verify step and keeps step 3 closed', () => {
+    renderContent({
+      isEligible: false,
+      eligibilityStatus: 'Claimed',
+      redemptionCode: undefined,
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: false,
+        onSelect: jest.fn(),
+      },
+    });
+    expect(screen.getByTestId('prime-gift-check-device').textContent).toContain(
+      'Claimed',
+    );
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.queryByTestId('prime-gift-view-code')).toBeNull();
+  });
+
+  it('skips the question when this OneKey ID already answered', () => {
+    renderContent({
+      redemptionCode: 'OKP-GIFT-CODE',
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: false,
+        onSelect: jest.fn(),
+      },
+    });
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.getByTestId('prime-gift-view-code')).toBeTruthy();
+  });
+
+  it('renders the required-answer hint above the primary action', () => {
+    render(
+      <IntlProvider locale="en" messages={messages}>
+        <PrimeGiftClaimView
+          deviceModelName="OneKey Pro 2"
+          eligibilityStatus="Redemption code received"
+          isEligible
+          isAccountReady
+          primaryLabel="Claim"
+          isProcessing={false}
+          onSubmit={() => undefined}
+          hint={messages.prime_gift_claim_source_required__msg}
+        />
+      </IntlProvider>,
+    );
+    expect(screen.getByTestId('prime-gift-claim-hint').textContent).toBe(
+      messages.prime_gift_claim_source_required__msg,
+    );
   });
 });

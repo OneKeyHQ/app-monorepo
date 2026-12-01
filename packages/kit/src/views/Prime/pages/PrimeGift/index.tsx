@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -36,6 +36,7 @@ import {
 import { getPrimeGiftDurationText } from '../../hooks/primeGiftDuration';
 import { resolvePrimeGiftPrimaryAction } from '../../hooks/primeGiftPrimaryAction';
 import { usePrimeGiftClaim } from '../../hooks/usePrimeGiftClaim';
+import { usePrimeGiftClaimSource } from '../../hooks/usePrimeGiftClaimSource';
 import { usePrimeGiftReasonMessage } from '../../hooks/usePrimeGiftMessages';
 
 function PrimeGiftPageHeader({
@@ -164,6 +165,16 @@ export default function PrimeGiftPage() {
         : ETranslations.prime_gift_no_code__desc,
     });
   }
+  const claimSource = usePrimeGiftClaimSource({
+    source: params.source,
+    onekeyUserId: claim.isLoggedIn ? claim.onekeyUserId : undefined,
+    isClaimable: Boolean(claim.deviceVerified && isEligible && claim.code),
+  });
+  const [isSourceHintRequested, setIsSourceHintRequested] = useState(false);
+  const isSourceHintVisible =
+    isSourceHintRequested &&
+    claimSource.isQuestionVisible &&
+    !claimSource.isAnswered;
   const giftDuration = getPrimeGiftDurationText(claim.eligibility ?? {}, intl);
   const successFromOnboarding = params.source === 'onboarding';
   const successConfirmLabel = intl.formatMessage({
@@ -245,12 +256,33 @@ export default function PrimeGiftPage() {
             isPendingPaymentConfirm={claim.isPendingPaymentConfirm}
             error={reasonMessage(claim.error)}
             onLogout={handleLogout}
+            claimSource={{
+              options: claimSource.options,
+              selected: claimSource.selectedChannel,
+              isQuestionVisible: claimSource.isQuestionVisible,
+              onSelect: claimSource.select,
+            }}
+            hint={
+              isSourceHintVisible
+                ? intl.formatMessage({
+                    id: ETranslations.prime_gift_claim_source_required__msg,
+                  })
+                : undefined
+            }
             primaryLabel={primaryLabel}
             isProcessing={claim.isSubmitting || claim.isQuerying}
             onSubmit={() => {
               if (primary.action === 'login') void claim.login();
-              else if (primary.action === 'claim') void claim.claim();
-              else if (primary.action === 'close') closePage();
+              else if (primary.action === 'claim') {
+                const answer = claimSource.submit();
+                if (!answer.ok) {
+                  setIsSourceHintRequested(true);
+                  return;
+                }
+                void claim.claim({
+                  discoveryChannel: answer.discoveryChannel,
+                });
+              } else if (primary.action === 'close') closePage();
               else void claim.submit();
             }}
           />

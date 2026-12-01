@@ -1,0 +1,332 @@
+/* cspell:ignore dcard kakao lihkg wechat zalo xiaohongshu naver */
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IPrimeGiftDiscoveryChannel,
+  IPrimeGiftDiscoveryOptionSet,
+} from '@onekeyhq/shared/types/prime/primeGiftTypes';
+
+export const PRIME_GIFT_DISCOVERY_CHANNEL_LABELS: Record<
+  IPrimeGiftDiscoveryChannel,
+  ETranslations
+> = {
+  friend: ETranslations.prime_gift_claim_source_friend__title,
+  x: ETranslations.prime_gift_claim_source_x__title,
+  youtube: ETranslations.prime_gift_claim_source_youtube__title,
+  search: ETranslations.prime_gift_claim_source_search__title,
+  ai: ETranslations.prime_gift_claim_source_ai__title,
+  article: ETranslations.prime_gift_claim_source_article__title,
+  offline: ETranslations.prime_gift_claim_source_offline__title,
+  telegram: ETranslations.prime_gift_claim_source_telegram__title,
+  instagram: ETranslations.prime_gift_claim_source_instagram__title,
+  tiktok: ETranslations.prime_gift_claim_source_tiktok__title,
+  whatsapp: ETranslations.prime_gift_claim_source_whatsapp__title,
+  facebook: ETranslations.prime_gift_claim_source_facebook__title,
+  line: ETranslations.prime_gift_claim_source_line__title,
+  facebook_instagram:
+    ETranslations.prime_gift_claim_source_facebook_instagram__title,
+  online_shop: ETranslations.prime_gift_claim_source_online_shop__title,
+  wechat: ETranslations.prime_gift_claim_source_wechat__title,
+  xiaohongshu: ETranslations.prime_gift_claim_source_xiaohongshu__title,
+  reddit: ETranslations.prime_gift_claim_source_reddit__title,
+  lihkg: ETranslations.prime_gift_claim_source_lihkg__title,
+  ptt_dcard: ETranslations.prime_gift_claim_source_ptt_dcard__title,
+  note_blog: ETranslations.prime_gift_claim_source_note_blog__title,
+  kakao: ETranslations.prime_gift_claim_source_kakao__title,
+  naver: ETranslations.prime_gift_claim_source_naver__title,
+  forum: ETranslations.prime_gift_claim_source_forum__title,
+  podcast: ETranslations.prime_gift_claim_source_podcast__title,
+  discord: ETranslations.prime_gift_claim_source_discord__title,
+  vk: ETranslations.prime_gift_claim_source_vk__title,
+  zalo: ETranslations.prime_gift_claim_source_zalo__title,
+  other: ETranslations.prime_gift_claim_source_other__title,
+};
+
+// Channels shown per app language, from the OK-68119 survey spec. `other` is
+// appended after shuffling, so it is not listed here.
+export const PRIME_GIFT_DISCOVERY_OPTION_SETS: Record<
+  IPrimeGiftDiscoveryOptionSet,
+  readonly Exclude<IPrimeGiftDiscoveryChannel, 'other'>[]
+> = {
+  'zh-CN': [
+    'friend',
+    'x',
+    'telegram',
+    'youtube',
+    'wechat',
+    'xiaohongshu',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'en': [
+    'friend',
+    'x',
+    'youtube',
+    'telegram',
+    'reddit',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'zh-HK': [
+    'friend',
+    'x',
+    'telegram',
+    'youtube',
+    'facebook_instagram',
+    'whatsapp',
+    'lihkg',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'zh-TW': [
+    'friend',
+    'x',
+    'telegram',
+    'youtube',
+    'facebook_instagram',
+    'line',
+    'ptt_dcard',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'ja': [
+    'friend',
+    'x',
+    'youtube',
+    'line',
+    'note_blog',
+    'search',
+    'ai',
+    'article',
+    'online_shop',
+    'offline',
+  ],
+  'ko': [
+    'friend',
+    'x',
+    'youtube',
+    'telegram',
+    'kakao',
+    'naver',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'bn': [
+    'friend',
+    'facebook',
+    'youtube',
+    'telegram',
+    'whatsapp',
+    'x',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'hi': [
+    'friend',
+    'youtube',
+    'x',
+    'telegram',
+    'instagram',
+    'whatsapp',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'de': [
+    'youtube',
+    'friend',
+    'article',
+    'forum',
+    'instagram',
+    'search',
+    'x',
+    'podcast',
+    'ai',
+    'offline',
+    'online_shop',
+  ],
+  'es': [
+    'friend',
+    'x',
+    'youtube',
+    'telegram',
+    'instagram',
+    'tiktok',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'fr': [
+    'friend',
+    'x',
+    'youtube',
+    'telegram',
+    'discord',
+    'instagram',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'id': [
+    'friend',
+    'x',
+    'youtube',
+    'telegram',
+    'instagram',
+    'tiktok',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'it': [
+    'friend',
+    'youtube',
+    'x',
+    'telegram',
+    'instagram',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'pt': [
+    'friend',
+    'youtube',
+    'x',
+    'telegram',
+    'instagram',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'pt-BR': [
+    'friend',
+    'youtube',
+    'instagram',
+    'x',
+    'telegram',
+    'whatsapp',
+    'tiktok',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'ru': [
+    'telegram',
+    'friend',
+    'youtube',
+    'vk',
+    'x',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'th': [
+    'friend',
+    'facebook',
+    'youtube',
+    'line',
+    'x',
+    'telegram',
+    'tiktok',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'uk': [
+    'telegram',
+    'friend',
+    'youtube',
+    'x',
+    'instagram',
+    'facebook',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+  'vi': [
+    'friend',
+    'facebook',
+    'telegram',
+    'youtube',
+    'tiktok',
+    'zalo',
+    'x',
+    'search',
+    'ai',
+    'article',
+    'offline',
+  ],
+};
+
+const OPTION_SET_BY_LOCALE: Record<string, IPrimeGiftDiscoveryOptionSet> = {
+  'zh-cn': 'zh-CN',
+  'zh-hk': 'zh-HK',
+  'zh-tw': 'zh-TW',
+  'pt-br': 'pt-BR',
+};
+
+const OPTION_SET_BY_LANGUAGE: Record<string, IPrimeGiftDiscoveryOptionSet> = {
+  en: 'en',
+  ja: 'ja',
+  ko: 'ko',
+  bn: 'bn',
+  hi: 'hi',
+  de: 'de',
+  es: 'es',
+  fr: 'fr',
+  id: 'id',
+  it: 'it',
+  pt: 'pt',
+  ru: 'ru',
+  th: 'th',
+  uk: 'uk',
+  vi: 'vi',
+};
+
+/** Maps an app locale (`ja-JP`, `pt-BR`, `en`) to its option set; unknown languages use `en`. */
+export function resolvePrimeGiftDiscoveryOptionSet(
+  locale: string | undefined,
+): IPrimeGiftDiscoveryOptionSet {
+  const normalized = (locale ?? '').replace('_', '-').toLowerCase();
+  const [language] = normalized.split('-');
+  return (
+    OPTION_SET_BY_LOCALE[normalized] ?? OPTION_SET_BY_LANGUAGE[language] ?? 'en'
+  );
+}
+
+/** Fisher-Yates shuffle of the set, with `other` pinned last. */
+export function getPrimeGiftDiscoveryOptions(
+  optionSet: IPrimeGiftDiscoveryOptionSet,
+  random: () => number = Math.random,
+): IPrimeGiftDiscoveryChannel[] {
+  const options: IPrimeGiftDiscoveryChannel[] = [
+    ...PRIME_GIFT_DISCOVERY_OPTION_SETS[optionSet],
+  ];
+  for (let i = options.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+  options.push('other');
+  return options;
+}
