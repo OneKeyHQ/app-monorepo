@@ -38,7 +38,6 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -47,7 +46,6 @@ import type {
   ISignatureConfirmOpening,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { calculateTxExtraFee } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
@@ -132,7 +130,6 @@ import {
 } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useInPlaceHeader } from '../../components/SignatureConfirmPage/useInPlaceHeader';
 import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
-import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
 import TaskQueueController from '../../components/TaskQueueController/TaskQueueController';
@@ -148,7 +145,14 @@ import {
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
+import { TxConfirmState, useTxConfirmDecodedTxs } from './TxConfirmState';
+
 import type { RouteProp } from '@react-navigation/core';
+
+type ITxConfirmRoute = RouteProp<
+  IModalSignatureConfirmParamList,
+  EModalSignatureConfirmRoutes.TxConfirm
+>;
 
 // A display the app built itself has no server type; its own decode says what the request does.
 function getLocalParseType(decodedTx: IDecodedTx) {
@@ -162,15 +166,7 @@ function getLocalParseType(decodedTx: IDecodedTx) {
   }
 }
 
-function TxConfirm() {
-  const route =
-    useRoute<
-      RouteProp<
-        IModalSignatureConfirmParamList,
-        EModalSignatureConfirmRoutes.TxConfirm
-      >
-    >();
-
+function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const intl = useIntl();
 
   const {
@@ -181,15 +177,14 @@ function TxConfirm() {
     unsignedTxQueue,
     gasAccountScenario,
     opening,
+    transactionStep,
   } = route.params;
 
   const {
-    updateDecodedTxs,
     updateUnsignedTxs,
     updateNativeTokenInfo,
     updatePreCheckTxStatus,
     updateSendFeeStatus,
-    updateExtraFeeInfo,
     updateDecodedTxsInit,
     updateSendTxStatus,
     updateCustomRpcStatus,
@@ -219,67 +214,33 @@ function TxConfirm() {
     isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
   });
 
-  const { result: decodedTxs, isLoading: isBuildingDecodedTxs } =
-    usePromiseResult(
-      async () => {
-        updateDecodedTxs({
-          isBuildingDecodedTxs: true,
-        });
-
-        if (!reactiveUnsignedTxs || reactiveUnsignedTxs.length === 0) {
-          return [];
-        }
-        const r =
-          await backgroundApiProxy.serviceSignatureConfirm.buildDecodedTxs({
-            accountId,
-            networkId,
-            unsignedTxs: reactiveUnsignedTxs,
-            transferPayload,
-            sourceInfo,
-          });
-
-        let extraFeeNativeTotal = new BigNumber(0);
-        for (const [index, decodedTx] of r.entries()) {
-          const extraFeeNative = calculateTxExtraFee({
-            decodedTx,
-            solanaRent: reactiveUnsignedTxs[index]?.solanaRent,
-          });
-          extraFeeNativeTotal = extraFeeNativeTotal.plus(extraFeeNative);
-        }
-
-        updateExtraFeeInfo({ feeNative: extraFeeNativeTotal.toFixed() });
-
-        updateDecodedTxs({
-          decodedTxs: r,
-          isBuildingDecodedTxs: false,
-        });
-
-        updateDecodedTxsInit(true);
-
-        return r;
-      },
-      [
-        updateDecodedTxs,
-        reactiveUnsignedTxs,
-        accountId,
-        networkId,
-        transferPayload,
-        sourceInfo,
-        updateExtraFeeInfo,
-        updateDecodedTxsInit,
-      ],
-      {
-        watchLoading: true,
-      },
-    );
+  const { decodedTxs: readTxs, isBuildingDecodedTxs } = useTxConfirmDecodedTxs({
+    accountId,
+    networkId,
+    unsignedTxs: reactiveUnsignedTxs,
+    transferPayload,
+    sourceInfo,
+  });
+  const currentTxUuid =
+    reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewConfirmLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  // Today's page shows only what is read now. On the new one, a request read again (its amount edited) stays up as it
+  // was last read, the button waiting, rather than going back to its skeleton for a moment.
+  const [lastRead, setLastRead] = useState<{
+    uuid?: string;
+    decodedTxs: IDecodedTx[];
+  }>();
+  if (readTxs?.length && lastRead?.decodedTxs !== readTxs) {
+    setLastRead({ uuid: currentTxUuid, decodedTxs: readTxs });
+  }
+  const decodedTxs =
+    readTxs ?? (isNewConfirmLayout ? lastRead?.decodedTxs : undefined);
 
   useEffect(() => {
     if (accountId && networkId && reactiveUnsignedTxs?.[0]?.uuid) {
-      updateDecodedTxs({
-        decodedTxs: [],
-        isBuildingDecodedTxs: false,
-      });
-      updateDecodedTxsInit(false);
       updateSendTxStatus({
         isInsufficientNativeBalance: false,
         isInsufficientTokenBalance: false,
@@ -297,8 +258,6 @@ function TxConfirm() {
   }, [
     txConfirmParamsInit,
     reactiveUnsignedTxs,
-    updateDecodedTxs,
-    updateDecodedTxsInit,
     accountId,
     networkId,
     updateSendFeeStatus,
@@ -429,7 +388,7 @@ function TxConfirm() {
   }, [unsignedTxs]);
 
   const txConfirmTitle = useMemo(() => {
-    if ((!decodedTxs || decodedTxs.length === 0) && !decodedTxsInit) {
+    if (!decodedTxs?.length) {
       return '';
     }
 
@@ -449,15 +408,11 @@ function TxConfirm() {
     return intl.formatMessage({
       id: ETranslations.transaction__transaction_confirm,
     });
-  }, [decodedTxs, intl, decodedTxsInit, stakingInfo]);
+  }, [decodedTxs, intl, stakingInfo]);
 
-  const [devSettings] = useDevSettingsPersistAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
   const [{ isSendNativeTokenOnly, isSubmitting }] = useSendTxStatusAtom();
-  const isNewConfirmLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
   // The new layout reads one request; several in a row keep today's list. It is known from the request before it is
   // read, so the page is new from its first frame, and from before the request is built on a page that opens at once.
   const isNewLayoutPage =
@@ -471,8 +426,6 @@ function TxConfirm() {
   });
   // One by one (T1.7): where the request on screen stands among those chosen, counted from the first. The next one shows
   // as the page's skeleton, under the same header, until it is read, so the one before never shows under its count.
-  const currentTxUuid =
-    reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
   const [queueUuids] = useState(() =>
     unsignedTxQueue?.toArray().map((tx) => tx.uuid),
   );
@@ -480,15 +433,8 @@ function TxConfirm() {
     isQueueMode && queueUuids && currentTxUuid
       ? queueUuids.indexOf(currentTxUuid)
       : -1;
-  const [queueItem, setQueueItem] = useState<{
-    uuid?: string;
-    readBefore?: IDecodedTx[];
-  }>({ uuid: currentTxUuid });
-  if (isQueueMode && currentTxUuid !== queueItem.uuid) {
-    setQueueItem({ uuid: currentTxUuid, readBefore: decodedTxs });
-  }
   const isNextRequestReading = Boolean(
-    queueItem.readBefore && decodedTxs === queueItem.readBefore,
+    isQueueMode && lastRead && lastRead.uuid !== currentTxUuid,
   );
   const { canEditNonce: isNonceEditable, vaultSettings } = useTxNonceEditable({
     networkId,
@@ -658,8 +604,8 @@ function TxConfirm() {
         requestKey: transactionSecurityRequestKey,
         origin: sourceInfo?.origin,
         urlSecurityInfo,
-        decodedTxs,
-        isParserPending: !decodedTxsInit || isBuildingDecodedTxs,
+        decodedTxs: readTxs,
+        isParserPending: isBuildingDecodedTxs,
         transactionSecurityInfo,
         isTransactionSecurityPending,
         isTransactionSecurityApplicable,
@@ -667,8 +613,7 @@ function TxConfirm() {
         intl,
       }),
     [
-      decodedTxs,
-      decodedTxsInit,
+      readTxs,
       intl,
       isBuildingDecodedTxs,
       isPrimeUser,
@@ -709,13 +654,18 @@ function TxConfirm() {
         urlSecurityInfo,
       })
     : 'none';
-  const queueCaption =
-    queueUuids && queueIndex >= 0
-      ? intl.formatMessage(
-          { id: ETranslations.tx_confirm_queue_position__desc },
-          { current: queueIndex + 1, total: queueUuids.length },
-        )
-      : undefined;
+  let headerCaption: string | undefined;
+  if (queueUuids && queueIndex >= 0) {
+    headerCaption = intl.formatMessage(
+      { id: ETranslations.tx_confirm_queue_position__desc },
+      { current: queueIndex + 1, total: queueUuids.length },
+    );
+  } else if (transactionStep) {
+    headerCaption = intl.formatMessage(
+      { id: ETranslations.defi_lending_step_of_total },
+      transactionStep,
+    );
+  }
   const confirmModal = useConfirmModalSize(
     Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
   );
@@ -725,12 +675,12 @@ function TxConfirm() {
       <SignatureConfirmHeaderTitle
         title={pageTitle ?? ''}
         host={siteHost}
-        caption={queueCaption}
+        caption={headerCaption}
         siteState={siteState}
         isWide={isWide}
       />
     ),
-    [isWide, pageTitle, queueCaption, siteHost, siteState],
+    [headerCaption, isWide, pageTitle, siteHost, siteState],
   );
   // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
   // a hold to go ahead anyway (T3.10). Custom pushes its fields over the choices (T3.3); Save goes back to the request.
@@ -794,6 +744,10 @@ function TxConfirm() {
     useRef<(anchor: HTMLElement) => void>(undefined);
   const editApproval = useCallback(
     (anchor: TamaguiElement | null) => {
+      // An amount being built in, or a request being read again, comes first, as in today's editor.
+      if (!decodedTxsInit || isBuildingDecodedTxs) {
+        return;
+      }
       const openPanel = approvalPanelOpenerRef.current;
       if (isWide && anchor && openPanel) {
         openPanel(anchor as HTMLElement);
@@ -801,7 +755,7 @@ function TxConfirm() {
       }
       openApprovalChoices();
     },
-    [isWide, openApprovalChoices],
+    [decodedTxsInit, isBuildingDecodedTxs, isWide, openApprovalChoices],
   );
   const isApprovalAmountShown = Boolean(
     isApprovalChoicesOpen && editedApproval,
@@ -1013,11 +967,6 @@ function TxConfirm() {
     };
   }, [fetchNativeTokenInfo, updateSendFeeStatus]);
 
-  useEffect(() => {
-    dismissKeyboard();
-    updateUnsignedTxs(unsignedTxs);
-  }, [unsignedTxs, updateUnsignedTxs]);
-
   // Today's page asks for the backup in a dialog as it opens; the new one says it on the page instead (S5.2).
   useEffect(() => {
     if (sourceInfo && !isNewLayoutPage) {
@@ -1043,11 +992,7 @@ function TxConfirm() {
   }, [accountId]);
 
   const renderTxConfirmContent = useCallback(() => {
-    if (
-      !isNewLayoutPage &&
-      (isBuildingDecodedTxs || !decodedTxs || decodedTxs.length === 0) &&
-      !decodedTxsInit
-    ) {
+    if (!isNewLayoutPage && !decodedTxs?.length) {
       return <SignatureConfirmLoading />;
     }
     // The new page is one tree from its skeleton to the request it reads, so the fee's row is never set up twice.
@@ -1210,7 +1155,6 @@ function TxConfirm() {
     isNewLayoutPage,
     route.params.useFeeInTx,
     route.params.feeInfoEditable,
-    isBuildingDecodedTxs,
     decodedTxs,
     networkId,
     accountId,
@@ -1226,7 +1170,6 @@ function TxConfirm() {
     unsignedTxs,
     swapInfo,
     stakingInfo,
-    decodedTxsInit,
     pageModel,
     shownModel,
     isSendNativeTokenOnly,
@@ -1357,7 +1300,14 @@ function TxConfirm() {
           testID={SignatureConfirmTestIDs.TxConfirmPage}
         >
           <Page.Header
-            title={pageTitle}
+            title={
+              transactionStep && pageTitle && !isNewLayoutPage
+                ? `${pageTitle} · ${intl.formatMessage(
+                    { id: ETranslations.defi_lending_step_of_total },
+                    transactionStep,
+                  )}`
+                : pageTitle
+            }
             headerRight={headerRight}
             unstable_headerRightItems={undefined}
             {...(isHeaderLoading
@@ -1430,23 +1380,15 @@ function useConfirmOpening(opening: ISignatureConfirmOpening | undefined) {
   }, [initialOpening]);
 }
 
-function TxConfirmRoute() {
-  const route =
-    useRoute<
-      RouteProp<
-        IModalSignatureConfirmParamList,
-        EModalSignatureConfirmRoutes.TxConfirm
-      >
-    >();
+const TxConfirmWithProvider = memo(() => {
+  const route = useRoute<ITxConfirmRoute>();
   useConfirmOpening(route.params.opening);
-  return <TxConfirm />;
-}
-
-const TxConfirmWithProvider = memo(() => (
-  <SignatureConfirmProviderMirror>
-    <TxConfirmRoute />
-  </SignatureConfirmProviderMirror>
-));
+  return (
+    <TxConfirmState unsignedTxs={route.params.unsignedTxs}>
+      <TxConfirm route={route} />
+    </TxConfirmState>
+  );
+});
 TxConfirmWithProvider.displayName = 'TxConfirmWithProvider';
 
 export default TxConfirmWithProvider;

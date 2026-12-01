@@ -1,20 +1,28 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import type {
+  ISendConfirmationPreparation,
+  ITransferInfo,
+} from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useSignatureConfirm } from './useSignatureConfirm';
 
-const mockPush = jest.fn();
+type IConfirmParams =
+  IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm];
+
+const mockWaitForPrerequisite = jest.fn<Promise<boolean>, [unknown]>();
+const mockPush = jest.fn<void, [string, IConfirmParams]>();
 const mockPushModal = jest.fn();
 const mockPushConfirmSheet = jest.fn();
 const mockPreActionsBeforeConfirm = jest.fn(
@@ -24,6 +32,15 @@ const mockDevSettings = {
   enabled: false,
   settings: { newConfirmLayout: false },
 };
+const mockPrepareUnsigned = jest.fn<Promise<IUnsignedTxPro>, [unknown]>();
+const mockPrepareUnsignedTxs = jest.fn<
+  Promise<IUnsignedTxPro[]>,
+  [{ unsignedTxs: IUnsignedTxPro[] }]
+>();
+const mockPrerequisite = jest.fn<
+  ISendConfirmationPreparation['prerequisite'],
+  []
+>();
 const mockFindLnurl = jest.fn<
   Promise<{ tag: 'payRequest' | 'withdrawRequest' } | null>,
   [unknown]
@@ -33,6 +50,13 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => id,
   }),
+}));
+
+jest.mock('./transactionConfirmationUtils', () => ({
+  ...jest.requireActual<typeof import('./transactionConfirmationUtils')>(
+    './transactionConfirmationUtils',
+  ),
+  waitForSendPrerequisite: (params: unknown) => mockWaitForPrerequisite(params),
 }));
 
 jest.mock('./useAppNavigation', () => ({
@@ -68,12 +92,16 @@ const mockPlatformEnv = jest.requireMock<{
   };
 }>('@onekeyhq/shared/src/platformEnv').default;
 
-const mockPrepareUnsignedTx = jest.fn<Promise<unknown>, [unknown]>();
 const mockReleaseUnsignedTxs = jest.fn(async (_params: unknown) => undefined);
 
 jest.mock('../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceNetwork: {
+      getVaultSettings: async ({ networkId }: { networkId: string }) => ({
+        prepareSendConfirmation: networkId.startsWith('starknet--'),
+      }),
+    },
     serviceLightning: {
       findAndValidateLnurl: (params: unknown) => mockFindLnurl(params),
     },
@@ -83,8 +111,14 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
       ): Promise<Record<string, never>> => mockPreActionsBeforeConfirm(params),
     },
     serviceSend: {
+      prepareSendConfirmation: async (params: {
+        unsignedTxs: IUnsignedTxPro[];
+      }) => ({
+        unsignedTxs: await mockPrepareUnsignedTxs(params),
+        prerequisite: mockPrerequisite(),
+      }),
       prepareSendConfirmUnsignedTx: (params: unknown) =>
-        mockPrepareUnsignedTx(params),
+        mockPrepareUnsigned(params),
       releaseUnsignedTxs: (params: unknown) => mockReleaseUnsignedTxs(params),
     },
   },
@@ -95,9 +129,147 @@ describe('useSignatureConfirm', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockPrepareUnsignedTx.mockResolvedValue(unsignedTx);
+    mockPrepareUnsigned.mockResolvedValue(unsignedTx);
+    mockPrepareUnsignedTxs.mockImplementation(
+      async (params) => params.unsignedTxs,
+    );
     mockFindLnurl.mockResolvedValue(null);
   });
+
+  it.each(['deposit', 'withdraw', 'transfer'] as const)(
+    'prepares a %s intent once through the ordinary vault route',
+    async (starknetPrivacyKind) => {
+      const sender = { accountId: 'account', networkId: 'starknet--mainnet' };
+      const transfersInfo: ITransferInfo[] = [
+        { from: '0x12', to: '0x34', amount: '0.5', starknetPrivacyKind },
+      ];
+      const ui = renderHook(() => useSignatureConfirm(sender));
+      await act(async () =>
+        ui.result.current.navigationToTxConfirm({
+          transfersInfo,
+          sameModal: true,
+        }),
+      );
+      expect(mockPrepareUnsigned).toHaveBeenCalledTimes(1);
+      expect(mockPrepareUnsigned).toHaveBeenCalledWith(
+        expect.objectContaining({ ...sender, transfersInfo }),
+      );
+      expect(mockPush).toHaveBeenCalledWith(
+        EModalSignatureConfirmRoutes.TxConfirm,
+        expect.objectContaining({ unsignedTxs: [unsignedTx] }),
+      );
+    },
+  );
+
+  it.each([true, false])(
+    'opens the transfer only after its prerequisite confirms (submit=%s)',
+    async (submit) => {
+      const deployTx = {
+        encodedTx: { type: 'DEPLOY_ACCOUNT' },
+      } as IUnsignedTxPro;
+      const transfersInfo = [{ to: '0x123', amount: '1' }] as ITransferInfo[];
+      const transferTx = {
+        encodedTx: { type: 'INVOKE', deploymentDependency: true },
+        transfersInfo,
+      } as IUnsignedTxPro;
+      const rebuiltTransfer = {
+        encodedTx: { type: 'INVOKE' },
+      } as IUnsignedTxPro;
+      mockPrepareUnsignedTxs.mockResolvedValueOnce([transferTx]);
+      mockPrerequisite.mockReturnValueOnce({
+        unsignedTx: deployTx,
+        transfersInfo,
+      });
+      mockPrepareUnsigned
+        .mockResolvedValueOnce(transferTx)
+        .mockResolvedValueOnce(rebuiltTransfer);
+      let acceptReceipt!: (confirmed: boolean) => void;
+      mockWaitForPrerequisite.mockReturnValueOnce(
+        new Promise((resolve) => {
+          acceptReceipt = resolve;
+        }),
+      );
+      const onCancel = jest.fn();
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'starknet--mainnet',
+        }),
+      );
+
+      const attempt = result.current.navigationToTxConfirm({
+        transfersInfo,
+        prerequisites: { isCurrent: () => true },
+        sameModal: true,
+        onCancel,
+      });
+      await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+      const [, first] = mockPush.mock.calls[0];
+      expect(first.unsignedTxs).toEqual([deployTx]);
+      expect(first.transactionStep).toEqual({ step: 1, total: 2 });
+      expect(first.popStack).toBe(false);
+      if (!submit) {
+        first.onCancel?.();
+        await attempt;
+        expect(onCancel).toHaveBeenCalledTimes(1);
+        expect(mockWaitForPrerequisite).not.toHaveBeenCalled();
+        expect(mockPush).toHaveBeenCalledTimes(1);
+        return;
+      }
+
+      first.onSuccess?.([{ signedTx: { txid: '0x123' } }] as Parameters<
+        NonNullable<IConfirmParams['onSuccess']>
+      >[0]);
+      await waitFor(() =>
+        expect(mockWaitForPrerequisite).toHaveBeenCalledWith(
+          expect.objectContaining({ txid: '0x123' }),
+        ),
+      );
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      acceptReceipt(true);
+      await attempt;
+      expect(mockPush).toHaveBeenCalledTimes(2);
+      const [, second] = mockPush.mock.calls[1];
+      expect(second.unsignedTxs).toEqual([rebuiltTransfer]);
+      expect(second.transactionStep).toEqual({ step: 2, total: 2 });
+    },
+  );
+
+  it.each([false, true])(
+    'passes chain-prepared activation and transfer to the existing confirmation (sameModal=%s)',
+    async (sameModal) => {
+      const activation = { uuid: 'activation' } as IUnsignedTxPro;
+      const transfer = { uuid: 'transfer' } as IUnsignedTxPro;
+      mockPrepareUnsignedTxs.mockResolvedValueOnce([activation, transfer]);
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'starknet--mainnet',
+        }),
+      );
+      await act(async () => {
+        await result.current.navigationToTxConfirm({ sameModal });
+      });
+      expect(mockPreActionsBeforeConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ unsignedTxs: [activation, transfer] }),
+      );
+      if (sameModal) {
+        expect(mockPush).toHaveBeenCalledWith(
+          EModalSignatureConfirmRoutes.TxConfirm,
+          expect.objectContaining({ unsignedTxs: [activation, transfer] }),
+        );
+      } else {
+        expect(mockPushModal).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            params: expect.objectContaining({
+              unsignedTxs: [activation, transfer],
+            }),
+          }),
+        );
+      }
+    },
+  );
 
   it.each([false, true])(
     'passes the late broadcast observer to the confirmation route (sameModal=%s)',
@@ -136,7 +308,7 @@ describe('useSignatureConfirm', () => {
     'preserves setup error semantics (onFail present=%s)',
     async (hasOnFail) => {
       const error = new Error('prepare failed');
-      mockPrepareUnsignedTx.mockRejectedValueOnce(error);
+      mockPrepareUnsigned.mockRejectedValueOnce(error);
       const onFail = jest.fn();
       const onConfirmationFail = jest.fn();
       const { result } = renderHook(() =>
@@ -252,8 +424,9 @@ describe('useSignatureConfirm', () => {
       useSignatureConfirm({ accountId: 'account-id', networkId: 'network-id' }),
     );
     await result.current.navigationToTxConfirm({ onConfirmationFail });
-    expect(mockPrepareUnsignedTx).toHaveBeenCalledTimes(1);
-    expect(mockPrepareUnsignedTx.mock.calls[0][0]).not.toHaveProperty(
+    expect(mockPrepareUnsigned).toHaveBeenCalledTimes(1);
+    expect(mockPrepareUnsignedTxs).not.toHaveBeenCalled();
+    expect(mockPrepareUnsigned.mock.calls[0][0]).not.toHaveProperty(
       'onConfirmationFail',
     );
   });
@@ -529,7 +702,7 @@ describe('useSignatureConfirm', () => {
           networkId: 'network-id',
         }),
       );
-      mockPrepareUnsignedTx.mockResolvedValueOnce(unsignedTx);
+      mockPrepareUnsigned.mockResolvedValueOnce(unsignedTx);
       await act(async () => {
         await result.current.normalizeTxConfirm({
           transfersInfo: [{ from: '0xme', to: '0xpayin', amount: '1' }],
@@ -557,7 +730,7 @@ describe('useSignatureConfirm', () => {
         },
       });
       // Only the navigation reads it: the request is built as before.
-      expect(mockPrepareUnsignedTx).toHaveBeenCalledWith(
+      expect(mockPrepareUnsigned).toHaveBeenCalledWith(
         expect.not.objectContaining({ floatsOverForm: true }),
       );
     });
@@ -660,7 +833,7 @@ describe('useSignatureConfirm', () => {
       let finishBuild: (unsignedTx: IUnsignedTxPro) => void = () => {};
       let failBuild: (error: Error) => void = () => {};
       beforeEach(() => {
-        mockPrepareUnsignedTx.mockImplementation(
+        mockPrepareUnsigned.mockImplementation(
           () =>
             new Promise((resolve, reject) => {
               finishBuild = resolve;
@@ -669,15 +842,15 @@ describe('useSignatureConfirm', () => {
         );
       });
 
-      const startSend = async (callbacks: {
-        onCancel?: () => void;
-        onFail?: (error: Error) => void;
-      }) => {
+      const startSend = async (
+        callbacks: {
+          onCancel?: () => void;
+          onFail?: (error: Error) => void;
+        },
+        networkId = 'network-id',
+      ) => {
         const { result } = renderHook(() =>
-          useSignatureConfirm({
-            accountId: 'account-id',
-            networkId: 'network-id',
-          }),
+          useSignatureConfirm({ accountId: 'account-id', networkId }),
         );
         let sending: Promise<void> = Promise.resolve();
         await act(async () => {
@@ -691,7 +864,7 @@ describe('useSignatureConfirm', () => {
             ...callbacks,
           });
         });
-        const pushed = mockPush.mock.calls[0]?.[1] as
+        const pushed = mockPush.mock.calls[0]?.[1] as unknown as
           | {
               params: {
                 params: {
@@ -769,6 +942,72 @@ describe('useSignatureConfirm', () => {
         await expect(opening?.request).resolves.toBeUndefined();
         expect(onFail).toHaveBeenCalledWith(error);
         expect(mockReleaseUnsignedTxs).not.toHaveBeenCalled();
+      });
+
+      const transfersInfo = [
+        { from: '0xme', to: '0xrecipient', amount: '0.0001' },
+      ];
+      const deployment = { uuid: 'deployment' } as IUnsignedTxPro;
+
+      it('closes the sheet when another request comes first, and opens one anew after it', async () => {
+        mockPrerequisite.mockReturnValueOnce({
+          unsignedTx: deployment,
+          transfersInfo,
+        });
+        mockWaitForPrerequisite.mockReset().mockResolvedValueOnce(true);
+        const { sending, opening } = await startSend({}, 'starknet--mainnet');
+
+        await act(async () => finishBuild(built));
+        await expect(opening?.request).resolves.toBeUndefined();
+        await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
+        const [firstRoute, first] = mockPush.mock.calls[1];
+        expect(firstRoute).toBe(EModalSignatureConfirmRoutes.TxConfirm);
+        expect(first.unsignedTxs).toEqual([deployment]);
+        expect(first.transactionStep).toEqual({ step: 1, total: 2 });
+
+        await act(async () =>
+          first.onSuccess?.([{ signedTx: { txid: '0x123' } }] as Parameters<
+            NonNullable<IConfirmParams['onSuccess']>
+          >[0]),
+        );
+        await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(3));
+        const [secondRoute, second] = mockPush.mock.calls[2];
+        expect(secondRoute).toBe(ERootRoutes.ConfirmSheet);
+        const { opening: secondOpening } = (
+          second as unknown as { params: { params: IConfirmParams } }
+        ).params.params;
+        await act(async () => {
+          finishBuild(built);
+          await sending;
+        });
+        await expect(secondOpening?.request).resolves.toEqual(
+          expect.objectContaining({
+            unsignedTxs: [built],
+            transactionStep: { step: 2, total: 2 },
+          }),
+        );
+      });
+
+      it('asks for nothing first once its sheet was left', async () => {
+        const onCancel = jest.fn();
+        mockPrerequisite.mockReturnValueOnce({
+          unsignedTx: deployment,
+          transfersInfo,
+        });
+        const { sending, opening } = await startSend(
+          { onCancel },
+          'starknet--mainnet',
+        );
+
+        opening?.onLeave();
+        await act(async () => {
+          finishBuild(built);
+          await sending;
+        });
+
+        expect(mockPush).toHaveBeenCalledTimes(1);
+        expect(mockWaitForPrerequisite).not.toHaveBeenCalled();
+        expect(onCancel).toHaveBeenCalledTimes(1);
       });
     });
   });

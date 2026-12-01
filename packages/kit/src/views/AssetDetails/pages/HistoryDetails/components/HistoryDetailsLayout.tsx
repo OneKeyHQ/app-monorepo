@@ -450,6 +450,7 @@ export function HistoryDetailsLayout({
   status,
   time,
   feeRows,
+  feeLabel,
   fee,
   counterparty,
   endpoints,
@@ -473,6 +474,7 @@ export function HistoryDetailsLayout({
   // Rows that go with the fee, between the network and it: Tron's resources (7a).
   // A row with no value yet is still being read.
   feeRows?: { label: string; value?: string }[];
+  feeLabel: string;
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
   counterparty?: { label: string; address: string; description?: ReactNode };
@@ -564,13 +566,7 @@ export function HistoryDetailsLayout({
             )}
           </SignatureConfirmRow>
         ))}
-        <SignatureConfirmRow
-          label={intl.formatMessage({
-            id: ETranslations.swap_history_detail_network_fee,
-          })}
-        >
-          {fee}
-        </SignatureConfirmRow>
+        <SignatureConfirmRow label={feeLabel}>{fee}</SignatureConfirmRow>
         {endpoints?.main.map((endpoint, index) => (
           <EndpointRow
             key={`${endpoint.label}-${index}`}

@@ -6,6 +6,7 @@ import {
   isTaprootAddress,
   isTaprootPath,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   EAppUpdateStatus,
@@ -1109,6 +1110,14 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       enableMenuBarTray: value,
+    }));
+  }
+
+  @backgroundMethod()
+  public async setSidebarShowLabels(value: boolean) {
+    await settingsPersistAtom.set((prev) => ({
+      ...prev,
+      sidebarShowLabels: value,
     }));
   }
 

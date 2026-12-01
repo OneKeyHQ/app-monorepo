@@ -18,9 +18,11 @@ import type { ISizableTextProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useTokenApproveAllowance } from '@onekeyhq/kit/src/hooks/useTokenApproveAllowance';
 import {
+  decodedTxsInitAtom,
+  unsignedTxsAtom,
   useSignatureConfirmActions,
+  useSignatureConfirmContextData,
   useTokenApproveInfoAtom,
-  useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -125,14 +127,16 @@ function AllowanceText({
   );
 }
 
-// The request is built again with the amount, as today's editor does.
+// The request is built again with the amount, as today's editor does. The page is back on screen meanwhile, so its button
+// waits from the pick on; and the amount only goes into the request it was picked for, not the next one in a row.
 function useUpdateApprovalAmount({
   accountId,
   networkId,
   approval,
 }: IApprovalAmountProps) {
-  const [unsignedTxs] = useUnsignedTxsAtom();
-  const { updateUnsignedTxs } = useSignatureConfirmActions().current;
+  const { store } = useSignatureConfirmContextData();
+  const { updateUnsignedTxs, updateDecodedTxsInit } =
+    useSignatureConfirmActions().current;
   return useCallback(
     async ({
       allowance,
@@ -141,23 +145,43 @@ function useUpdateApprovalAmount({
       allowance: string;
       isUnlimited: boolean;
     }) => {
-      const unsignedTx = await backgroundApiProxy.serviceSend.updateUnsignedTx({
-        accountId,
-        networkId,
-        unsignedTx: unsignedTxs[0],
-        tokenApproveInfo: {
-          allowance,
-          isUnlimited,
-          approveType: approval.approveType,
-        },
-      });
-      updateUnsignedTxs([unsignedTx]);
+      // One at a time: an amount being built in, or the request being read again, comes first.
+      if (!store?.get(decodedTxsInitAtom())) {
+        return false;
+      }
+      const unsignedTxs = store.get(unsignedTxsAtom());
+      const isCurrent = () => store.get(unsignedTxsAtom()) === unsignedTxs;
+      updateDecodedTxsInit(false);
+      try {
+        const unsignedTx =
+          await backgroundApiProxy.serviceSend.updateUnsignedTx({
+            accountId,
+            networkId,
+            unsignedTx: unsignedTxs[0],
+            tokenApproveInfo: {
+              allowance,
+              isUnlimited,
+              approveType: approval.approveType,
+            },
+          });
+        if (isCurrent()) {
+          updateUnsignedTxs([unsignedTx]);
+        }
+        return true;
+      } catch (error) {
+        // The request is as it was, and read.
+        if (isCurrent()) {
+          updateDecodedTxsInit(true);
+        }
+        throw error;
+      }
     },
     [
       accountId,
       approval.approveType,
       networkId,
-      unsignedTxs,
+      store,
+      updateDecodedTxsInit,
       updateUnsignedTxs,
     ],
   );
@@ -401,13 +425,15 @@ export function ApprovalAmountCustom({
     ) {
       return;
     }
-    await updateAmount({
+    const isTaken = await updateAmount({
       allowance: amountBN.toFixed(),
       // An increase adds what is typed; only an approval's own amount turns unlimited.
       isUnlimited:
         !isIncrease && amountBN.isGreaterThanOrEqualTo(ALLOWANCE_MAX),
     });
-    onSaved();
+    if (isTaken) {
+      onSaved();
+    }
   }, [isIncrease, minimum, onSaved, updateAmount, value]);
   const saveRef = useRef(save);
   saveRef.current = save;

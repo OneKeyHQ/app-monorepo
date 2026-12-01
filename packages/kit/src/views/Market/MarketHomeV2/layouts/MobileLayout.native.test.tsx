@@ -154,7 +154,7 @@ jest.mock('react-native-pager-view', () => {
         }));
         return (
           <div>
-            {props.header}
+            <div data-testid="pager-header">{props.header}</div>
             {props.stickyHeader}
             {props.children}
           </div>
@@ -743,6 +743,21 @@ it('keeps the header height stable while the first hotspot loads', () => {
   expect(mockPagerProps?.headerHeight).toBe(1);
 });
 
+it('scrolls the search row away with the collapsible header', () => {
+  const { getByTestId } = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      searchHeader={<div data-testid="search-header" />}
+    />,
+  );
+  expect(
+    getByTestId('pager-header').contains(getByTestId('search-header')),
+  ).toBe(true);
+  expect(mockPagerProps?.headerHeight).toBe(48);
+});
+
 const mockPresentation: IMarketNativeListPresentation = {
   theme: {
     background: '#000000',
@@ -928,7 +943,7 @@ it('keeps native Market controller inputs stable on unrelated renders', () => {
   expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(commands);
 });
 
-it('leaves Android header avoidance to the pager while keeping empty Favorites scrollable', () => {
+it('keeps Android empty Favorites scrollable without a header-sized blank area', () => {
   jest.replaceProperty(platformEnv, 'isNativeIOS', false);
   jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
   render(
@@ -940,12 +955,11 @@ it('leaves Android header avoidance to the pager while keeping empty Favorites s
   );
   measureMarketViewport(700);
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
-  expect(
-    mockWatchlistContainerProps?.emptyScrollContentMinHeight,
-  ).toBeGreaterThan(700);
+  expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(657);
 
   act(() => {
     mockStickyHeaderLayout?.({ nativeEvent: { layout: { height: 132 } } });
   });
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
+  expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(569);
 });

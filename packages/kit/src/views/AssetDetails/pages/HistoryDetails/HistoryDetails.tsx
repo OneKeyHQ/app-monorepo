@@ -50,13 +50,20 @@ import {
 } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider';
 import {
+  formatMockMessage,
+  getStarknetHistoryOperationTitle,
+  readStarknetPrivacyBlock,
+} from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
+import {
   isPrivateSendHistoryTx,
   maybeOpenPrivateSendHistoryDetail,
 } from '@onekeyhq/kit/src/views/Swap/utils/privateSendHistory';
 import {
+  useCurrencyPersistAtom,
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   POLLING_DEBOUNCE_INTERVAL,
   POLLING_INTERVAL_FOR_HISTORY,
@@ -84,7 +91,11 @@ import type { IModalAssetDetailsParamList } from '@onekeyhq/shared/src/routes/as
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
-import { getHistoryTxDetailInfo } from '@onekeyhq/shared/src/utils/historyUtils';
+import {
+  convertHistoryTxFiatCurrency,
+  getHistoryTxDetailInfo,
+  hasIndexedTokenTransfers,
+} from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainEndpointFlow,
@@ -456,18 +467,20 @@ function HistoryDetails() {
     notificationId,
     notificationAccountId,
     allowClickAccountNameSwitch,
-    historyTx: historyTxParam,
+    historyTx: routeHistoryTx,
     privacyChainPoolId,
     isAllNetworks,
     checkIsFocused = true,
   } = route.params;
 
-  const historyInit = useRef(false);
+  const initializedCurrency = useRef<string | undefined>(undefined);
   const historyConfirmed = useRef(false);
   const privateSendSwapDetailOpened = useRef(false);
 
   const navigation = useAppNavigation();
   const [settings] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
+  const requestCurrency = settings.currencyInfo.id;
 
   const { account, network, vaultSettings } = useAccountData({
     networkId,
@@ -475,6 +488,20 @@ function HistoryDetails() {
   });
 
   const isLocalWalletHistory = !!vaultSettings?.localWallet;
+  const refreshTransfer =
+    !isLocalWalletHistory && hasIndexedTokenTransfers(routeHistoryTx);
+  const historyTxParam = useMemo(
+    () =>
+      routeHistoryTx && (refreshTransfer || routeHistoryTx.fiatCurrency)
+        ? convertHistoryTxFiatCurrency({
+            tx: routeHistoryTx,
+            targetCurrency: requestCurrency,
+            currencyMap,
+            hideUnconvertible: true,
+          })
+        : routeHistoryTx,
+    [routeHistoryTx, refreshTransfer, requestCurrency, currencyMap],
+  );
   useEffect(() => {
     if (!isLocalWalletHistory) return;
     // Detail snapshots can contain decrypted memos and private recipients,
@@ -522,19 +549,10 @@ function HistoryDetails() {
     ],
   );
 
-  const nativeToken = usePromiseResult(
-    () =>
-      backgroundApiProxy.serviceToken.getNativeToken({
-        accountId,
-        networkId,
-      }),
-    [accountId, networkId],
-  ).result;
-
   const { result, isLoading } = usePromiseResult(
     async () => {
       if (isInitialPrivateSendHistory && historyTxParam) {
-        historyInit.current = true;
+        initializedCurrency.current = requestCurrency;
         await openPrivateSendHistoryDetailOnce(historyTxParam);
         return {
           txDetails: undefined,
@@ -550,6 +568,7 @@ function HistoryDetails() {
         accountAddress,
         txid,
         privacyChainPoolId,
+        requestCurrency,
         fixConfirmedTxStatus: vaultSettings?.fixConfirmedTxEnabled,
         // narrow vault extra params (btc find-address) to the addresses the
         // tapped tx involves; deep links have no tx context and fall back
@@ -560,7 +579,7 @@ function HistoryDetails() {
             })
           : undefined,
       });
-      historyInit.current = true;
+      initializedCurrency.current = requestCurrency;
       if (
         r?.data &&
         r?.data.status !== EOnChainHistoryTxStatus.Pending &&
@@ -572,15 +591,17 @@ function HistoryDetails() {
 
       let decodedOnChainTx: IAccountHistoryTx | undefined = historyTxParam;
 
-      if (!decodedOnChainTx && r?.data) {
+      if ((!decodedOnChainTx && r?.data) || refreshTransfer) {
         decodedOnChainTx =
           await backgroundApiProxy.serviceHistory.decodeOnChainHistoryTx({
             accountId,
             networkId,
             accountAddress,
-            tx: r.data,
-            tokens: r.tokens,
-            nfts: r.nfts,
+            tx: r?.data,
+            cachedTx: historyTxParam,
+            requestCurrency,
+            tokens: r?.tokens,
+            nfts: r?.nfts,
           });
       }
 
@@ -607,8 +628,10 @@ function HistoryDetails() {
       txid,
       privacyChainPoolId,
       vaultSettings?.fixConfirmedTxEnabled,
+      requestCurrency,
       historyTxParam,
       isInitialPrivateSendHistory,
+      refreshTransfer,
       openPrivateSendHistoryDetailOnce,
     ],
     {
@@ -621,13 +644,20 @@ function HistoryDetails() {
       // subtitle (ETA) renders immediately instead of flashing the "waiting"
       // fallback before the request resolves (OK-56372).
       swrKey: txid
-        ? swrKeys.historyTxDetail({ networkId, accountAddress, txid })
+        ? swrKeys.historyTxDetail({
+            networkId,
+            accountAddress,
+            txid,
+            currency: requestCurrency,
+          })
         : undefined,
-      swrShouldPersist: () => !isLocalWalletHistory,
+      swrShouldPersist: () =>
+        !isLocalWalletHistory &&
+        !readStarknetPrivacyBlock(historyTxParam?.decodedTx.extraInfo),
       overrideIsFocused: (isPageFocused) =>
         isPageFocused &&
         !privateSendSwapDetailOpened.current &&
-        (!historyInit.current ||
+        (initializedCurrency.current !== requestCurrency ||
           ((historyTxParam?.decodedTx.status ?? EDecodedTxStatus.Pending) ===
             EDecodedTxStatus.Pending &&
             !historyConfirmed.current)),
@@ -635,7 +665,9 @@ function HistoryDetails() {
   );
 
   const { txDetails, decodedOnChainTx, addressMap } = result || {};
-  const historyTx = historyTxParam ?? decodedOnChainTx;
+  const historyTx = refreshTransfer
+    ? (decodedOnChainTx ?? historyTxParam)
+    : (historyTxParam ?? decodedOnChainTx);
 
   // Prefer the detail response's KYT block, falling back to the one carried from
   // the history list so the section renders before the detail request resolves.
@@ -871,11 +903,17 @@ function HistoryDetails() {
       return '';
     }
     const { decodedTx } = historyTx;
+    const sends = decodedTx.actions[0]?.assetTransfer?.sends;
+    const receives = decodedTx.actions[0]?.assetTransfer?.receives;
+    const operation = getStarknetHistoryOperationTitle(decodedTx.extraInfo, {
+      isReceive: isEmpty(sends) && !isEmpty(receives),
+    });
+    if (operation) {
+      return formatMockMessage(intl, operation);
+    }
     const label = historyTx.decodedTx.payload?.label;
     let title = label;
     const type = historyTx.decodedTx.payload?.type;
-    const sends = decodedTx.actions[0]?.assetTransfer?.sends;
-    const receives = decodedTx.actions[0]?.assetTransfer?.receives;
 
     if (isSendToSelf) {
       title = intl.formatMessage({ id: ETranslations.global_send });
@@ -1685,6 +1723,22 @@ function HistoryDetails() {
     txDetails,
     historyTx,
   });
+  const { result: nativeFeeToken } = usePromiseResult(async () => {
+    const token = await backgroundApiProxy.serviceToken.getNativeToken({
+      accountId,
+      networkId,
+      tokenInfoOnly: true,
+    });
+    return { networkId, symbol: token?.symbol };
+  }, [accountId, networkId]);
+  const feeTokenSymbol =
+    historyTx?.decodedTx.feeInfo?.common?.nativeSymbol ||
+    (nativeFeeToken?.networkId === networkId && nativeFeeToken?.symbol) ||
+    ([getNetworkIdsMap().eth, getNetworkIdsMap().mantapacific].includes(
+      networkId,
+    )
+      ? 'ETH'
+      : undefined);
 
   // Today's page shows the fee subdued; the new one as a row's value (S8.1).
   const renderFeeInfo = useCallback(
@@ -1709,9 +1763,16 @@ function HistoryDetails() {
           </SizableText>
         );
       }
+      if (!feeTokenSymbol) {
+        return (
+          <SizableText size="$bodyMd" color={valueColor}>
+            --
+          </SizableText>
+        );
+      }
       const gasFeeDisplayValues = getHistoryFeeDisplayValues({
-        gasFee: txInfo?.gasFee,
-        gasFeeFiatValue: txInfo?.gasFeeFiatValue,
+        gasFee: txInfo?.feeInNative,
+        gasFeeFiatValue: txInfo?.feeFiatValue,
       });
       const gasFeeTextColor = gasFeeDisplayValues.isRefunded
         ? '$textSuccess'
@@ -1729,7 +1790,7 @@ function HistoryDetails() {
             size="$bodyMd"
             color={gasFeeTextColor}
             formatterOptions={{
-              tokenSymbol: nativeToken?.symbol,
+              tokenSymbol: feeTokenSymbol,
               keepLeadingZero,
             }}
           >
@@ -1764,10 +1825,11 @@ function HistoryDetails() {
       intl,
       isLoading,
       isLocalWalletHistory,
-      nativeToken?.symbol,
+      feeTokenSymbol,
       settings.currencyInfo.symbol,
       txInfo?.gasFee,
-      txInfo?.gasFeeFiatValue,
+      txInfo?.feeInNative,
+      txInfo?.feeFiatValue,
     ],
   );
 
@@ -2384,6 +2446,12 @@ function HistoryDetails() {
         time={txInfo?.date ?? '-'}
         feeRows={newLayoutFeeRows}
         detailRows={newLayoutChainRows.rows}
+        feeLabel={intl.formatMessage({
+          id:
+            txInfo?.protocolFeeInNative === undefined
+              ? ETranslations.swap_history_detail_network_fee
+              : ETranslations.fee_fee,
+        })}
         fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
         counterparty={newLayoutCounterparty}
         endpoints={
@@ -2527,7 +2595,11 @@ function HistoryDetails() {
     // "fetch path, not yet initialized, loading not settled to false" as
     // loading so the spinner shows immediately and the pending placeholder is
     // never rendered.
-    if (!historyTxParam && !historyInit.current && isLoading !== false) {
+    if (
+      !historyTxParam &&
+      initializedCurrency.current !== requestCurrency &&
+      isLoading !== false
+    ) {
       return (
         <Stack pt={240} justifyContent="center" alignItems="center">
           <Spinner size="large" />
@@ -2655,7 +2727,10 @@ function HistoryDetails() {
             />
             <InfoItem
               label={intl.formatMessage({
-                id: ETranslations.swap_history_detail_network_fee,
+                id:
+                  txInfo?.protocolFeeInNative === undefined
+                    ? ETranslations.swap_history_detail_network_fee
+                    : ETranslations.fee_fee,
               })}
               renderContent={renderFeeInfo()}
               compact
@@ -2724,10 +2799,12 @@ function HistoryDetails() {
       </>
     );
   }, [
+    requestCurrency,
     isLoading,
     historyTxParam,
     intl,
     renderTxStatus,
+    txInfo?.protocolFeeInNative,
     txInfo?.date,
     txInfo?.blockHeight,
     txInfo?.nonce,

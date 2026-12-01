@@ -46,6 +46,10 @@ import type {
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { getWalletSendPreview } from '../views/SignatureConfirm/pageModel/signatureConfirmPageModel';
 
+import {
+  requestTxConfirmation,
+  waitForSendPrerequisite,
+} from './transactionConfirmationUtils';
 import useAppNavigation from './useAppNavigation';
 
 type IParams = {
@@ -84,6 +88,9 @@ type IBuildUnsignedTxParams = {
   // with it once sent, as the wallet's own send does (isInternalTransfer), for a form whose request isn't one (a private
   // send, a Lightning address). A form whose cancel answers a site must not: the sheet's ✕ goes back to the form.
   floatsOverForm?: boolean;
+  popStack?: boolean;
+  transactionStep?: { step: number; total: number };
+  prerequisites?: { isCurrent: () => boolean };
   transferPayload?: ITransferPayload;
   signOnly?: boolean;
   useFeeInTx?: boolean;
@@ -128,16 +135,18 @@ function createConfirmOpening({
       }
     },
   };
+  // Whether the page was still there to take it.
   const settle = (built: ITxConfirmParams | undefined) => {
     if (hasLeft) {
       if (built) {
         onLeftBuilt(built);
       }
       resolveRequest(undefined);
-      return;
+      return false;
     }
     builtParams = built;
     resolveRequest(built);
+    return true;
   };
   return { opening, settle };
 }
@@ -232,10 +241,16 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
   const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
 
   const normalizeTxConfirm: INavigationToTxConfirm = useCallback(
-    async (params: IBuildUnsignedTxParams) => {
+    async function confirm(
+      params: IBuildUnsignedTxParams,
+      hasConfirmedPrerequisite = false,
+    ) {
       const {
         sameModal,
         floatsOverForm: floatsOverOtherForm,
+        popStack,
+        transactionStep,
+        prerequisites,
         onSuccess,
         onLateBroadcastAccepted,
         onFail,
@@ -283,7 +298,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             })
           : undefined;
       let settleOpening:
-        | ((confirmParams: ITxConfirmParams | undefined) => void)
+        | ((confirmParams: ITxConfirmParams | undefined) => boolean)
         | undefined;
       if (preview) {
         // The form stays on screen under the sheet, and so would its keyboard.
@@ -383,6 +398,86 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           });
         }
 
+        const settings =
+          await backgroundApiProxy.serviceNetwork.getVaultSettings({
+            networkId,
+          });
+        const prepared = settings.prepareSendConfirmation
+          ? await backgroundApiProxy.serviceSend.prepareSendConfirmation({
+              accountId,
+              networkId,
+              unsignedTxs,
+              confirmPrerequisites: Boolean(prerequisites),
+            })
+          : undefined;
+        if (prepared) unsignedTxs = prepared.unsignedTxs;
+
+        if (prepared?.prerequisite) {
+          if (hasConfirmedPrerequisite) {
+            throw new OneKeyLocalError({
+              key: ETranslations.tx_confirm_waiting__desc,
+            });
+          }
+          // Another request comes first: the sheet this one opened on closes, and each opens one of its own. Left
+          // meanwhile, neither does.
+          if (settleOpening && !settleOpening(undefined)) {
+            onCancel?.();
+            return;
+          }
+          const isCurrent =
+            prerequisites?.isCurrent ?? isNavigationCurrent ?? (() => true);
+          const { unsignedTx: prerequisite, pendingTxid } =
+            prepared.prerequisite;
+          if (!isCurrent()) return;
+
+          let prerequisiteTxid = pendingTxid;
+          if (prerequisite) {
+            const result = await requestTxConfirmation(
+              (callbacks) =>
+                confirm({
+                  sameModal,
+                  popStack: sameModal ? false : undefined,
+                  transactionStep: { step: 1, total: 2 },
+                  unsignedTxs: [prerequisite],
+                  isNavigationCurrent: isCurrent,
+                  ...callbacks,
+                  // The open confirmation still owns retry after a send failure.
+                  onConfirmationFail: noop,
+                }),
+              isCurrent,
+            );
+            prerequisiteTxid = result?.[0]?.signedTx.txid;
+            if (!prerequisiteTxid) {
+              if (isCurrent()) onCancel?.();
+              return;
+            }
+          }
+          if (
+            prerequisiteTxid &&
+            !(await waitForSendPrerequisite({
+              accountId,
+              networkId,
+              txid: prerequisiteTxid,
+              isCurrent,
+            }))
+          )
+            return;
+          if (!isCurrent()) return;
+          await confirm(
+            {
+              ...params,
+              isNavigationCurrent: isCurrent,
+              encodedTx: undefined,
+              unsignedTxs: undefined,
+              feeInfos: undefined,
+              transfersInfo: prepared.prerequisite.transfersInfo,
+              transactionStep: { step: 2, total: 2 },
+            },
+            true,
+          );
+          return;
+        }
+
         const target =
           params.isInternalSwap && !transferPayloadBase?.isPrivateSend
             ? EModalSignatureConfirmRoutes.TxConfirmFromSwap
@@ -430,6 +525,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           useFeeInTx,
           feeInfoEditable,
           gasAccountScenario,
+          ...(popStack !== undefined ? { popStack } : {}),
+          ...(transactionStep ? { transactionStep } : {}),
         };
 
         // The wallet's own send floats over its form instead of taking its place (T1.3), several requests at once in

@@ -20,10 +20,6 @@ import {
 } from '@onekeyhq/components';
 import { useFormContext } from '@onekeyhq/components/src/hooks/useForm';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import type {
-  IAccountDeriveInfo,
-  IAccountDeriveTypes,
-} from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getCexDepositWarningFacts } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
@@ -31,9 +27,8 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
-  type EAddressInteractionStatus,
   EInputAddressChangeType,
-  type IAddressBadge,
+  type IAddressQueryResult,
   type IAddressValidateStatus,
   type ICexSupportedInfo,
   type IQueryCheckAddressArgs,
@@ -58,6 +53,8 @@ import {
 
 import type { IScanPluginProps } from './plugins/scan';
 import type { IAccountSelectorActiveAccountInfo } from '../../states/jotai/contexts/accountSelector';
+
+export type { IAddressQueryResult };
 
 type IResolvedAddressProps = {
   value: string;
@@ -158,6 +155,7 @@ type IAddressInputProps = Omit<
 
   enableAddressContract?: boolean;
   enableAddressInteractionStatus?: boolean; // for check address interaction
+  recipientOnlyBadges?: boolean;
   enableVerifySendFundToSelf?: boolean; // To verify whether funds can be sent to one's own address.
   enableAllowListValidation?: boolean; // Check address if it is on the allow list.
 
@@ -176,35 +174,6 @@ type IAddressInputProps = Omit<
   onScanResult?: IScanPluginProps['onScanResult'];
   hasQuickSelectMatches?: boolean;
   tokenAddress?: string;
-};
-
-export type IAddressQueryResult = {
-  input?: string;
-  validStatus?: IAddressValidateStatus;
-  walletName?: string;
-  accountName?: string;
-  walletAccountName?: string;
-  walletAccountId?: string; // accountId or indexedAccountId
-  walletId?: string;
-  addressBookId?: string;
-  addressBookName?: string;
-  resolveAddress?: string;
-  validAddress?: string;
-  resolveOptions?: string[];
-  addressInteractionStatus?: EAddressInteractionStatus;
-  isContract?: boolean;
-  addressLabel?: string;
-  isAllowListed?: boolean;
-  isEnableTransferAllowList?: boolean;
-  isScam?: boolean;
-  isCex?: boolean;
-  addressBadges?: IAddressBadge[];
-  addressDeriveInfo?: IAccountDeriveInfo;
-  addressDeriveType?: IAccountDeriveTypes;
-  addressNote?: string;
-  addressMemo?: string;
-  similarAddress?: string;
-  cexSupportedInfo?: ICexSupportedInfo;
 };
 
 type IAddressInputBadgeGroupProps = {
@@ -338,6 +307,7 @@ export function AddressInput(props: IAddressInputProps) {
     enableWalletName,
     accountId,
     enableAddressInteractionStatus,
+    recipientOnlyBadges,
     enableAddressContract,
     enableVerifySendFundToSelf,
     enableAllowListValidation,
@@ -376,8 +346,14 @@ export function AddressInput(props: IAddressInputProps) {
   >(undefined);
 
   const inputTypeRef = useRef<EInputAddressChangeType | undefined>(undefined);
-  const queryContextRef = useRef({ networkId, accountId, tokenAddress });
-  queryContextRef.current = { networkId, accountId, tokenAddress };
+  const queryContext = {
+    networkId,
+    accountId,
+    tokenAddress,
+    recipientOnlyBadges,
+  };
+  const queryContextRef = useRef(queryContext);
+  queryContextRef.current = queryContext;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const hasAppliedQueryContextRef = useRef(false);
@@ -463,6 +439,8 @@ export function AddressInput(props: IAddressInputProps) {
           params.networkId === currentQueryContext.networkId &&
           params.accountId === currentQueryContext.accountId &&
           params.tokenAddress === currentQueryContext.tokenAddress &&
+          params.recipientOnlyBadges ===
+            currentQueryContext.recipientOnlyBadges &&
           (!resolvedAddressContext ||
             selectedResolveAddressRef.current ===
               resolvedAddressContext.resolveAddress)
@@ -483,6 +461,7 @@ export function AddressInput(props: IAddressInputProps) {
       accountId,
       enableAddressBook,
       enableAddressInteractionStatus,
+      recipientOnlyBadges,
       enableNameResolve,
       enableWalletName,
       enableVerifySendFundToSelf,
@@ -497,6 +476,7 @@ export function AddressInput(props: IAddressInputProps) {
       enableAddressBook,
       enableAddressContract,
       enableAddressInteractionStatus,
+      recipientOnlyBadges,
       enableAllowListValidation,
       enableCheckSimilarAddressInAddressBook,
       enableNameResolve,
@@ -542,7 +522,7 @@ export function AddressInput(props: IAddressInputProps) {
       raw: textRef.current,
       pending: true,
     });
-  }, [accountId, networkId, tokenAddress]);
+  }, [accountId, networkId, tokenAddress, recipientOnlyBadges]);
 
   // Query address validation when text changes
   useEffect(() => {

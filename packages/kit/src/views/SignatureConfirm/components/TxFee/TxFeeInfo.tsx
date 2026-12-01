@@ -63,6 +63,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeChoice } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { SignatureConfirmTestIDs } from '@onekeyhq/kit/src/views/SignatureConfirm/testIDs';
+import { getStarknetPrivacyFeeDisplay } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import {
   applyEvmThorSwapGasLimit,
   getEvmThorSwapGasLimit,
@@ -79,7 +80,11 @@ import {
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_APPROVE,
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP,
 } from '@onekeyhq/shared/src/consts/walletConsts';
-import { IMPL_APTOS, IMPL_SOL } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_APTOS,
+  IMPL_SOL,
+  IMPL_STARKNET,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IOneKeyError,
@@ -634,6 +639,7 @@ function TxFeeInfo(props: IProps) {
               feeDot: r.feeDot ? [r.feeDot] : undefined,
               feeBudget: r.feeBudget ? [r.feeBudget] : undefined,
               feeNeoN3: r.feeNeoN3 ? [r.feeNeoN3] : undefined,
+              feeStarknet: r.feeStarknet ? [r.feeStarknet] : undefined,
             },
             e,
           };
@@ -1224,6 +1230,7 @@ function TxFeeInfo(props: IProps) {
         txFee.feeDot?.length ||
         txFee.feeBudget?.length ||
         txFee.feeNeoN3?.length ||
+        txFee.feeStarknet?.length ||
         0;
 
       for (let i = 0; i < feeLength; i += 1) {
@@ -1239,6 +1246,7 @@ function TxFeeInfo(props: IProps) {
           feeDot: txFee.feeDot?.[i],
           feeBudget: txFee.feeBudget?.[i],
           feeNeoN3: txFee.feeNeoN3?.[i],
+          feeStarknet: txFee.feeStarknet?.[i],
         };
 
         if (useDappFeeAndNotEditFee && network) {
@@ -1391,11 +1399,26 @@ function TxFeeInfo(props: IProps) {
           };
         }
 
+        const estimatedStarknetFee =
+          txFee.feeStarknet?.[sendSelectedFee.presetIndex] ??
+          txFee.feeStarknet?.[0];
+        if (estimatedStarknetFee) {
+          const bounds = customFee?.feeStarknet ?? estimatedStarknetFee;
+          customFeeInfo.feeStarknet = {
+            ...estimatedStarknetFee,
+            l1Gas: bounds.l1Gas,
+            l2Gas: bounds.l2Gas,
+            l1DataGas: bounds.l1DataGas,
+          };
+        }
+
         if (network && !feeInTxUpdated.current) {
           let originalFeeChanged = false;
 
           const defaultCustomFeeEnabled =
-            defaultCustomFeeInfo?.enabled && defaultCustomFeeInfo?.feeInfo;
+            !estimatedStarknetFee &&
+            defaultCustomFeeInfo?.enabled &&
+            defaultCustomFeeInfo?.feeInfo;
 
           // Saved custom fee has the highest priority
           if (defaultCustomFeeEnabled) {
@@ -1639,6 +1662,7 @@ function TxFeeInfo(props: IProps) {
     customFee?.feeDot,
     customFee?.feeBudget,
     customFee?.feeNeoN3,
+    customFee?.feeStarknet,
     defaultCustomFeeInfo?.enabled,
     defaultCustomFeeInfo?.feeInfo,
     estimateFeeParams,
@@ -1651,13 +1675,18 @@ function TxFeeInfo(props: IProps) {
 
     if (multiTxsFee) {
       const feeItem = multiTxsFee.txFees[0];
-      const feeLength = feeItem.gasEIP1559?.length || feeItem.gas?.length || 0;
+      const feeLength =
+        feeItem.gasEIP1559?.length ||
+        feeItem.gas?.length ||
+        feeItem.feeStarknet?.length ||
+        0;
 
       for (let i = 0; i < feeLength; i += 1) {
         const feeInfos: IFeeInfoUnit[] = multiTxsFee.txFees.map((fee) => ({
           common: multiTxsFee.common,
           gas: fee.gas?.[i],
           gasEIP1559: fee.gasEIP1559?.[i],
+          feeStarknet: fee.feeStarknet?.[i],
         }));
 
         items.push({
@@ -2554,12 +2583,14 @@ function TxFeeInfo(props: IProps) {
     [feeEditorProps, sendSelectedFee, updateFeeCustomSave],
   );
 
+  const showFeeEditor =
+    vaultSettings?.editFeeEnabled &&
+    feeInfoEditable &&
+    !isPayerManagedByService &&
+    !(isMultiTxs && vaultSettings.impl === IMPL_STARKNET);
+
   const renderFeeEditor = useCallback(() => {
-    if (
-      !vaultSettings?.editFeeEnabled ||
-      !feeInfoEditable ||
-      isPayerManagedByService
-    ) {
+    if (!showFeeEditor) {
       return null;
     }
 
@@ -2596,19 +2627,51 @@ function TxFeeInfo(props: IProps) {
       />
     );
   }, [
-    feeInfoEditable,
     handlePress,
     intl,
-    isPayerManagedByService,
     isSinglePreset,
     openFeeEditorEnabled,
     sendFeeStatus.errMessage,
     sendFeeStatus.status,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
+    showFeeEditor,
     txFeeInfoInit,
-    vaultSettings?.editFeeEnabled,
   ]);
+
+  // Protocol fees are already part of decoded native spending. Add them only
+  // to the displayed fee total, leaving gas estimates and balance checks intact.
+  const starknetNetworkFee =
+    txFeeInfoInit &&
+    sendFeeStatus.status !== ESendFeeStatus.Error &&
+    selectedFee?.feeInfos.length &&
+    selectedFee.feeInfos.every(({ feeInfo }) => !!feeInfo.feeStarknet)
+      ? selectedFee.totalNativeMinForDisplay
+      : undefined;
+  const privacyFeeDisplay = useMemo(
+    () =>
+      network?.impl === IMPL_STARKNET
+        ? getStarknetPrivacyFeeDisplay({
+            extraInfos: decodedTxs.map((tx) => tx.extraInfo),
+            decimals: network.feeMeta.decimals,
+            networkFeeNative: starknetNetworkFee,
+            nativeTokenPrice: txFeeCommon?.nativeTokenPrice,
+          })
+        : undefined,
+    [
+      decodedTxs,
+      network?.impl,
+      network?.feeMeta.decimals,
+      starknetNetworkFee,
+      txFeeCommon?.nativeTokenPrice,
+    ],
+  );
+  const displayedTotalNative = privacyFeeDisplay
+    ? privacyFeeDisplay.totalNative
+    : selectedFee?.totalNativeMinForDisplay;
+  const displayedTotalFiat = privacyFeeDisplay
+    ? privacyFeeDisplay.totalFiat
+    : selectedFee?.totalFiatMinForDisplay;
 
   const renderTotalNative = useCallback(() => {
     if (isPayerManagedByService) {
@@ -2647,7 +2710,7 @@ function TxFeeInfo(props: IProps) {
           keepLeadingZero: true,
         }}
       >
-        {selectedFee?.totalNativeMinForDisplay ?? '-'}
+        {displayedTotalNative ?? '-'}
       </NumberSizeableText>
     );
   }, [
@@ -2657,7 +2720,7 @@ function TxFeeInfo(props: IProps) {
     isSwapTrxEnabled,
     payTokenInfo,
     payType,
-    selectedFee?.totalNativeMinForDisplay,
+    displayedTotalNative,
     txFeeCommon?.nativeSymbol,
   ]);
 
@@ -2706,14 +2769,14 @@ function TxFeeInfo(props: IProps) {
             currency: settings.currencyInfo.symbol,
           }}
         >
-          {selectedFee?.totalFiatMinForDisplay ?? '-'}
+          {displayedTotalFiat ?? '-'}
         </NumberSizeableText>
         )
       </SizableText>
     );
   }, [
     isPayerManagedByService,
-    selectedFee?.totalFiatMinForDisplay,
+    displayedTotalFiat,
     isResourceRentalNeeded,
     isResourceRentalEnabled,
     payTokenInfo,
@@ -2928,9 +2991,7 @@ function TxFeeInfo(props: IProps) {
             <Skeleton height="$3" width="$24" />
           </Stack>
         )}
-        {txFeeInfoInit && !isNil(selectedFee?.totalFiatMinForDisplay)
-          ? renderTotalFiat()
-          : null}
+        {txFeeInfoInit && !isNil(displayedTotalFiat) ? renderTotalFiat() : null}
       </XStack>
     );
   }, [
@@ -2938,7 +2999,7 @@ function TxFeeInfo(props: IProps) {
     renderGasAccountSummary,
     renderTotalFiat,
     renderTotalNative,
-    selectedFee?.totalFiatMinForDisplay,
+    displayedTotalFiat,
     shouldShowFreeBadge,
     txFeeInfoInit,
   ]);
@@ -2954,9 +3015,9 @@ function TxFeeInfo(props: IProps) {
     if (isPayerManagedByService) {
       return null;
     }
-    let native = selectedFee?.totalNativeMinForDisplay;
+    let native = displayedTotalNative;
     let symbol = txFeeCommon?.nativeSymbol;
-    let fiat = selectedFee?.totalFiatMinForDisplay;
+    let fiat = displayedTotalFiat;
     if (isResourceRentalNeeded && isResourceRentalEnabled && payTokenInfo) {
       native =
         payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
@@ -3009,8 +3070,8 @@ function TxFeeInfo(props: IProps) {
     payTokenInfo,
     payType,
     renderGasAccountSummary,
-    selectedFee?.totalFiatMinForDisplay,
-    selectedFee?.totalNativeMinForDisplay,
+    displayedTotalFiat,
+    displayedTotalNative,
     settings.currencyInfo.symbol,
     shouldShowFreeBadge,
     txFeeCommon?.nativeSymbol,
@@ -3264,9 +3325,7 @@ function TxFeeInfo(props: IProps) {
       return <SignatureConfirmSkeletonRow labelWidth={80} valueWidth={120} />;
     }
     const isRowEditable = Boolean(
-      vaultSettings?.editFeeEnabled &&
-      feeInfoEditable &&
-      !isPayerManagedByService &&
+      showFeeEditor &&
       !sendFeeStatus.errMessage &&
       openFeeEditorEnabled &&
       txFeeInfoInit &&
@@ -3542,7 +3601,9 @@ function TxFeeInfo(props: IProps) {
       value = <Skeleton width={120} height="$3" radius={8} />;
     }
     const networkFeeLabel = intl.formatMessage({
-      id: ETranslations.swap_history_detail_network_fee,
+      id: privacyFeeDisplay
+        ? ETranslations.fee_expected_fee
+        : ETranslations.swap_history_detail_network_fee,
     });
     // A TRX send to an address TRON has never seen: the whole fee is what activating it costs, said under the dashed
     // label as the page's other words that explain themselves. Only for a fee paid in TRX as it stands.
@@ -3626,13 +3687,12 @@ function TxFeeInfo(props: IProps) {
           <XStack gap="$2" alignItems="center" flexWrap="wrap" pb="$1">
             <SizableText size="$bodyMd" color="$textSubdued">
               {intl.formatMessage({
-                id: ETranslations.global_est_network_fee,
+                id: privacyFeeDisplay
+                  ? ETranslations.fee_expected_fee
+                  : ETranslations.global_est_network_fee,
               })}
             </SizableText>
-            {vaultSettings?.editFeeEnabled &&
-            feeInfoEditable &&
-            !sendFeeStatus.errMessage &&
-            !isPayerManagedByService ? (
+            {showFeeEditor && !sendFeeStatus.errMessage ? (
               <SizableText size="$bodyMd" color="$textSubdued">
                 •
               </SizableText>
