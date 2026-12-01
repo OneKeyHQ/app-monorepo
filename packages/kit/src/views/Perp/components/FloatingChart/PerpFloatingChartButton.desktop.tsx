@@ -84,7 +84,9 @@ export function PerpFloatingChartButton() {
       variant="tertiary"
       icon={isShowingCoin ? 'PictureInPictureSolid' : 'PictureInPictureOutline'}
       iconSize="$5"
-      title={intl.formatMessage({ id: ETranslations.global_pin_to_top })}
+      title={intl.formatMessage({
+        id: ETranslations.perp_chart_floating_window__title,
+      })}
       // The window cannot look the token's price precision up on its own.
       disabled={!coin || priceDecimalPlaces === undefined}
       onPress={handlePress}
