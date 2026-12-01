@@ -2,15 +2,15 @@ name: Codacy Security Scan
 
 on:
   push:
-    branches: [ "x", "hotfix/*", "release/*" ]
+    branches: [ "hotfix/*", "release/*" ]
   pull_request:
     branches: [ "x", "hotfix/*", "release/*" ]
   schedule:
-    - cron: "36 17 * * 0"
+    - cron: "47 18 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
           "${RUNNER_TEMP}/codacy-cli-v2" version
 
       - name: Initialize Codacy default configuration
-        run: "${RUNNER_TEMP}/codacy-cli-v2 init"
+        run: '"$RUNNER_TEMP/codacy-cli-v2" init'
 
       - name: Run Codacy security analysis
         run: |
@@ -77,3 +77,13 @@ jobs:
         with:
           sarif_file: results.sarif
           category: codacy-opengrep
+
+  notify-failure:
+    needs: codacy-security-scan
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: codacy

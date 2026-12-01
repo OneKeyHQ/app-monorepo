@@ -3,7 +3,6 @@ name: Trivy Security Scan
 on:
   push:
     branches:
-      - x
       - hotfix/*
       - release/*
   pull_request:
@@ -12,7 +11,7 @@ on:
       - hotfix/*
       - release/*
   schedule:
-    - cron: "36 17 * * 0"
+    - cron: "17 18 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -128,3 +127,13 @@ jobs:
         run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
       - name: Run real-scanner coverage regressions
         run: python3 -I .github/scripts/trivy_gate_integration_test.py
+
+  notify-failure:
+    needs: trivy-security-scan
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: trivy

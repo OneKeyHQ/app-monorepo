@@ -24,7 +24,8 @@ on:
   push:
     branches:
       - onekey
-      - x
+  schedule:
+    - cron: '47 17 * * *'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
@@ -112,10 +113,10 @@ jobs:
               --cacheDirectory="$RUNNER_TEMP/jest-worker-benchmark"
               --json --outputFile=ci-ai/test-results.json)
           fi
-          # Pushes collect coverage for the merged threshold check; PR runs
+          # Branch runs collect coverage for the merged threshold check; PR runs
           # skip the instrumentation cost.
           coverage_args=()
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == schedule ]]; then
             coverage_args=(
               --coverage
               --coverageDirectory=coverage/shard-${{ matrix.shard }}
@@ -155,7 +156,7 @@ jobs:
 
       - name: Upload Coverage Shard
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
+        if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
         with:
           name: coverage-report-${{ github.sha }}-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}
           path: coverage/shard-${{ matrix.shard }}/
@@ -204,30 +205,40 @@ jobs:
             exit 1
           fi
 
-      # PR runs gate on the shard results only; pushes also merge coverage
+      # PR runs gate on the shard results only; branch runs also merge coverage
       # and check its thresholds.
       - name: Use Node.js 24.x
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         uses: actions/setup-node@v6
         with:
           node-version: 24.x
           check-latest: true
 
       - name: Download Coverage Shards
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-report-${{ github.sha }}-shard-*
           path: coverage-shards
 
       - name: Merge Coverage Reports
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         run: |
           node development/scripts/merge-jest-coverage.js coverage-shards coverage "${JEST_SHARD_TOTAL}"
 
       - name: Upload Coverage Report
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
+        if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
         with:
           name: coverage-report-${{ github.sha }}
           path: coverage/
+
+  notify-failure:
+    needs: coverage
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: unittest
