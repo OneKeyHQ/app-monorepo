@@ -117,6 +117,10 @@ import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
 import {
+  ConfirmFooterBox,
+  useConfirmFooterOverProps,
+} from '../ConfirmSheet/ConfirmFooterRoom';
+import {
   CONFIRM_WIDE_BUTTON,
   useConfirmModalFooterProps,
   useIsConfirmWide,
@@ -126,27 +130,25 @@ import {
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
-import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
 import {
-  GoAheadButton,
-  LookButton,
-  SIGN_GUARD_FINDING_SURFACE,
-  SignGuardFindingFooter,
-} from '../SignatureConfirmPage/SignGuardFindingFooter';
+  HighFeeGoAheadButton,
+  HighFeeLookButton,
+} from '../SignatureConfirmPage/HighFeeButtons';
+import { getSignGuardCardTop } from '../SignatureConfirmPage/signGuardCard';
+import { SignGuardHeard } from '../SignatureConfirmPage/SignGuardCardParts';
+import {
+  SignGuardFooter,
+  useSignGuardFooter,
+} from '../SignatureConfirmPage/SignGuardFooter';
 import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
-import {
-  showSignGuardNotSent,
-  useSignGuardHardwareCancel,
-  useSignGuardWait,
-} from '../SignatureConfirmPage/signGuardTiming';
 import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 import TxFeeInfo from '../TxFee';
 
 import { useConfirmGlyph } from './useConfirmGlyph';
 
 import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict';
 import type { ISignGuardSurface } from '../SignatureConfirmPage/SignGuardWords';
-import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
@@ -182,9 +184,6 @@ function closeConfirmSheetWithSendForm() {
   });
   return true;
 }
-
-// Going ahead with an unusually high fee takes a hold, as a warning does (T3.10).
-const HIGH_FEE_HOLD_MS = 1000;
 
 type IProps = {
   accountId: string;
@@ -224,9 +223,7 @@ type IProps = {
   gasAccountScenario?: IGasAccountScenario;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
-  // SignGuard looked and found nothing: the button says "Checked" as the check ends.
-  isSecurityCheckNothingFound?: boolean;
-  // The new confirm page: one button carries SignGuard's check.
+  // The new confirm page: one button carries SignGuard's check, and grows into a card when something was found.
   isNewLayout?: boolean;
   // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
   // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2).
@@ -241,11 +238,9 @@ type IProps = {
   // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
   isHighFeeReview?: boolean;
   onReviewHighFee?: () => void;
-  signGuard?: ISignGuardFooterState;
-  // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
-  securityCheckRiskKey?: string;
-  // The check ran past its limit: the button confirms as usual while it carries on.
-  isSignGuardPastLimit?: boolean;
+  // What SignGuard said about the request, once its check has ended, and the request it is about.
+  signGuardVerdict?: ISignGuardVerdict;
+  signGuardRequestKey?: string;
   // iPhone: the wallet's own send floats over its form, and both close once it is sent (T1.3).
   isOverSendForm?: boolean;
 };
@@ -258,7 +253,6 @@ type IGasAccountActionDetails = Omit<
 >;
 
 function TxConfirmActions(props: IProps) {
-  // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   // In the desktop modal the footer's button sits at its right.
   const confirmModalFooterProps = useConfirmModalFooterProps(
@@ -295,15 +289,13 @@ function TxConfirmActions(props: IProps) {
     gasAccountScenario,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
-    isSecurityCheckNothingFound,
     isNewLayout,
     inPlacePage,
     approvalCustomSave,
     isHighFeeReview,
     onReviewHighFee,
-    signGuard,
-    securityCheckRiskKey,
-    isSignGuardPastLimit,
+    signGuardVerdict,
+    signGuardRequestKey,
     isOverSendForm,
   } = props;
   const intl = useIntl();
@@ -338,16 +330,6 @@ function TxConfirmActions(props: IProps) {
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendTxStatus] = useSendTxStatusAtom();
   const [feeCustomSave] = useFeeCustomSaveAtom();
-  // A hardware wallet's request that went on with the check still running is cancelled on the device by a finding (S3.2).
-  const takeSignGuardCancel = useSignGuardHardwareCancel({
-    isEnabled:
-      Boolean(isNewLayout) &&
-      (accountUtils.isHwAccount({ accountId }) ||
-        accountUtils.isQrAccount({ accountId })),
-    isSigning: Boolean(sendTxStatus.isSubmitting),
-    riskKey: securityCheckRiskKey ?? '',
-    findingKind: signGuard?.finding.kind,
-  });
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
   const [megafuelEligible] = useMegafuelEligibleAtom();
@@ -1214,24 +1196,12 @@ function TxConfirmActions(props: IProps) {
         navigation.pop();
       }
     } catch (e: any) {
-      // Taken first, so a cancel from the device never outlives the attempt it belongs to.
-      const cancelledFor = takeSignGuardCancel();
       if (beforeSendFailed) throw e;
       // Broadcasting can succeed before local transaction bookkeeping fails.
       if (!successCommitted) checkLateBroadcastCandidates?.();
       // An abandoned attempt must not update a newer confirmation's state.
       if (!successCommitted && gasAccountSubmitIdRef.current !== submitId) {
         if (isGasAccountSubmitCancelledError(e)) muteHandledErrorToast(e);
-        return;
-      }
-      // SignGuard found a risk while the device asked and cancelled the request there (S3.2): it is not sent, and the
-      // request stays, its button naming the finding as before a tap (S3.3).
-      if (cancelledFor && !transactionSubmitted) {
-        muteHandledErrorToast(e);
-        updateSendTxStatus({ isSubmitting: false });
-        isSubmitted.current = false;
-        gasAccountSubmitIdRef.current = null;
-        showSignGuardNotSent(intl, cancelledFor);
         return;
       }
       if (
@@ -1292,7 +1262,6 @@ function TxConfirmActions(props: IProps) {
   }, [
     sourceInfo,
     updateSendTxStatus,
-    takeSignGuardCancel,
     accountId,
     networkId,
     unsignedTxs,
@@ -1344,50 +1313,24 @@ function TxConfirmActions(props: IProps) {
     isFeeSponsored,
   ]);
 
-  const waitForSignGuard = useSignGuardWait({
-    isEnabled: Boolean(isNewLayout),
-    isChecking: securityCheckConfirmation === 'pending',
-    riskKey: securityCheckRiskKey ?? '',
-    findingKind: signGuard?.finding.kind,
-  });
-  // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
-  const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
-
   const handleOnConfirm = useCallback(async () => {
     logGasAccountAction({ action: 'confirmClicked' });
-    setIsAwaitingSignGuard(true);
-    try {
-      // Confirmed while SignGuard's check still runs (past its limit): the request waits for it, and a finding stops it.
-      const { isStopped, findingKind } = await waitForSignGuard();
-      if (isStopped) {
-        showSignGuardNotSent(intl, findingKind);
-        return;
-      }
-      if (isExitHandledRef.current) {
-        return;
-      }
-      if (decodedTxs[0]?.isCustomHexData) {
-        showCustomHexDataAlert({
-          decodedTx: decodedTxs[0],
-          toAddress:
-            transferPayload?.originalRecipient ?? decodedTxs[0].to ?? '',
-          onConfirm: async () => {
-            await submitTxs();
-          },
-        });
-      } else {
-        await submitTxs();
-      }
-    } finally {
-      setIsAwaitingSignGuard(false);
+    if (decodedTxs[0]?.isCustomHexData) {
+      showCustomHexDataAlert({
+        decodedTx: decodedTxs[0],
+        toAddress: transferPayload?.originalRecipient ?? decodedTxs[0].to ?? '',
+        onConfirm: async () => {
+          await submitTxs();
+        },
+      });
+    } else {
+      await submitTxs();
     }
   }, [
     decodedTxs,
-    intl,
     logGasAccountAction,
     submitTxs,
     transferPayload?.originalRecipient,
-    waitForSignGuard,
   ]);
 
   // If a 90212 retry loop is in flight, tear it down before the flow
@@ -1612,15 +1555,15 @@ function TxConfirmActions(props: IProps) {
     }
   }, [sendFeeStatus.status]);
   // The fee picked lands a moment after the request has loaded, and is only ever missing before it first does. The
-  // button waits for it too, so the check's Checked never follows a flash of the blocked look. A fee that couldn't be
-  // estimated has landed as far as the button goes: the page estimates it again every few seconds, and the button stays
-  // on its words through those instead of going back to waiting each time.
+  // button waits for it too, so the action never follows a flash of the blocked look. A fee that couldn't be estimated
+  // has landed as far as the button goes: the page estimates it again every few seconds, and the button stays on its words
+  // through those instead of going back to waiting each time.
   const isWaitingForPickedFee =
     !sendSelectedFeeInfo &&
     !sendFeeStatus.errMessage &&
     !(isFeeUnavailable && txFeeInfoInit);
   // The network's own token can still be loading after both, and it blocks the button while it does; the button waits
-  // for it as well, or the check's Checked passes behind the blocked look.
+  // for it as well.
   const isButtonLoading =
     isConfirmInitializing || isWaitingForPickedFee || nativeTokenInfo.isLoading;
 
@@ -1802,48 +1745,46 @@ function TxConfirmActions(props: IProps) {
     props.isWalletNotBackedUp,
   ]);
 
-  // A risk to accept goes through SignGuard's own footer; without its finding, or for a review-only page, the page keeps
-  // today's buttons. One by one has the same button: Skip is in the header (T1.7).
-  const isGuardButton =
-    Boolean(isNewLayout) &&
-    !readOnly &&
-    (!showTakeRiskAlert || Boolean(signGuard));
-
-  const isGuardSending = Boolean(
-    sendTxStatus.isSubmitting || isAwaitingSignGuard,
-  );
-  // An unfinished check that ends with nothing found, its details still open, confirms as usual from there; one whose site
-  // check didn't answer never ends.
-  const isIncompleteDone =
-    signGuard?.finding.kind === 'incomplete' &&
-    !signGuard.finding.isSiteUnanswered &&
-    !isSecurityCheckPending;
-  const isFindingShown = Boolean(
-    signGuard && !isGuardSending && !isIncompleteDone,
-  );
-  // An unusually high fee, once SignGuard has spoken, takes the button the way a warning does (T3.9).
+  // A review-only page keeps today's buttons. One by one has the same button as a single request: Skip is in the header
+  // (T1.7).
+  const isGuardButton = Boolean(isNewLayout) && !readOnly;
+  const isGuardSending = sendTxStatus.isSubmitting === true;
+  const guard = useSignGuardFooter({
+    verdict: signGuardVerdict,
+    isPending: isSecurityCheckPending,
+    isLoading: isButtonLoading,
+    requestKey: signGuardRequestKey ?? '',
+    isInFront: !inPlacePage,
+  });
+  const { isAccepted: isTicked, setAccepted: setTicked } =
+    useScopedAcknowledgement(guard.key);
+  const handleGuardedConfirm = () => {
+    // Whatever the button shows, nothing is sent before the check has ended and what it found is accepted.
+    if (
+      guard.isChecking ||
+      guard.isWaiting ||
+      (guard.isTickNeeded && !isTicked)
+    ) {
+      return;
+    }
+    void handleOnConfirm();
+  };
+  const isCardShown = isGuardButton && guard.isCard && !inPlacePage;
+  // An unusually high fee, once SignGuard has spoken, asks for a look in the action's place (T3.9). Where there is
+  // something to tick, the tap asks instead.
   const isHighFee =
     Boolean(isNewLayout && sendTxStatus.isFeeOverflow) &&
-    !isFindingShown &&
+    !guard.isTickNeeded &&
+    !guard.isChecking &&
+    !guard.isWaiting &&
     !isSubmitBlocked &&
-    !isGuardSending &&
-    (!isSecurityCheckPending || Boolean(isSignGuardPastLimit));
-  // A finding takes over whatever button was on screen, and eases from its surface.
-  let guardSurface: ISignGuardSurface = 'waiting';
-  if (isFindingShown && signGuard) {
-    // A malicious finding's details put Reject, on the action's surface, where its light red button was.
-    guardSurface =
-      signGuard.finding.kind === 'critical' && signGuard.isDetailsOpen
-        ? 'action'
-        : SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
-  } else if (isHighFee) {
+    !isGuardSending;
+  // It takes over whatever button was on screen, and eases from its surface.
+  let guardSurface: ISignGuardSurface = 'action';
+  if (isHighFee) {
     guardSurface = 'caution';
-  } else if (
-    isGuardSending ||
-    isSignGuardPastLimit ||
-    !isSecurityCheckPending
-  ) {
-    guardSurface = 'action';
+  } else if (guard.isChecking) {
+    guardSurface = 'waiting';
   }
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = (page: IProps['inPlacePage']) => {
@@ -1886,92 +1827,58 @@ function TxConfirmActions(props: IProps) {
       }
       return (
         <YStack {...footerSlotProps}>
-          <GoAheadButton
-            tone="caution"
-            icon="GasSolid"
-            holdMs={HIGH_FEE_HOLD_MS}
-            reason={intl.formatMessage({
-              id: ETranslations.tx_confirm_fee_high__title,
-            })}
+          <HighFeeGoAheadButton
             onHeld={() => {
               feeOverflowAcceptedRef.current = sendTxStatus.feeOverflowKey;
-              void handleOnConfirm();
+              handleGuardedConfirm();
             }}
           />
         </YStack>
       );
     }
-    if (isFindingShown && signGuard) {
-      return (
-        <SignGuardFindingFooter
-          // Each new risk is a new button: it eases in afresh and ignores taps for a moment.
-          key={securityCheckRiskKey}
-          finding={signGuard.finding}
-          isDetailsOpen={signGuard.isDetailsOpen}
-          hasLooked={signGuard.hasLooked}
-          isStatementTicked={signGuard.isStatementTicked}
-          goAheadSlot={signGuard.goAheadSlot}
-          setGoAhead={signGuard.setGoAhead}
-          isBlocked={isSubmitBlocked}
-          enteredFrom={previousGuardSurface}
-          onOpenDetails={signGuard.onOpenDetails}
-          onConfirm={() => {
-            // The hold is the acceptance.
-            setSecurityCheckAccepted(true);
-            void handleOnConfirm();
-          }}
-          onReject={handleOnCancel}
-        />
-      );
-    }
-    if (isHighFee) {
-      return (
-        <YStack {...footerSlotProps}>
-          <LookButton
-            title={intl.formatMessage({
-              id: ETranslations.tx_confirm_fee_high__title,
-            })}
-            icon="GasSolid"
-            enteredFrom={previousGuardSurface}
-            isGuarded={false}
-            onPress={() => onReviewHighFee?.()}
-          />
-        </YStack>
-      );
-    }
     return (
-      <SignGuardConfirmButton
+      <SignGuardFooter
+        state={guard}
         label={confirmText}
+        labelRollKey={
+          gasAccountRetryState && gasAccountRetryRemainingSec > 0
+            ? 'gasSponsorRetry'
+            : undefined
+        }
         glyph={confirmGlyph}
-        isChecking={isSecurityCheckPending}
-        isLoading={isButtonLoading}
-        isInternalRequest={!sourceInfo?.origin}
-        isPastCheckLimit={Boolean(isSignGuardPastLimit)}
-        isNothingFound={Boolean(isSecurityCheckNothingFound)}
-        isSending={isGuardSending}
-        isBlocked={isSubmitBlocked}
-        refreshingLabel={
+        waitingLabel={
           isFeeRefreshing && !isSecurityCheckPending
             ? intl.formatMessage({
                 id: ETranslations.tx_confirm_fee_updating__title,
               })
             : undefined
         }
-        labelRollKey={
-          gasAccountRetryState && gasAccountRetryRemainingSec > 0
-            ? 'gasSponsorRetry'
-            : undefined
+        isInternalRequest={!sourceInfo?.origin}
+        isSending={isGuardSending}
+        isBlocked={isSubmitBlocked}
+        isTicked={isTicked}
+        tickTestID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
+        onTick={setTicked}
+        actionButton={
+          isHighFee ? (
+            <HighFeeLookButton
+              enteredFrom={previousGuardSurface}
+              onPress={() => onReviewHighFee?.()}
+            />
+          ) : undefined
         }
-        onConfirm={() => {
-          void handleOnConfirm();
-        }}
+        onConfirm={handleGuardedConfirm}
+        onReject={handleOnCancel}
       />
     );
   };
   const guardFooter = useSignGuardPushFooter({
     page: inPlacePage,
-    isWide,
+    isWide: isWide && !isCardShown,
     renderButton: renderGuardButton,
+  });
+  const confirmFooterOverProps = useConfirmFooterOverProps({
+    hasButton: guardFooter.hasButton,
   });
 
   return (
@@ -1983,9 +1890,10 @@ function TxConfirmActions(props: IProps) {
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.TxConfirmActions}
         {...confirmSheetFooterProps}
-        // While a page's button waits for the sheet to fit it, the footer lets the page show through.
-        {...(isGuardButton && guardFooter.isClear
-          ? { bg: 'transparent' }
+        // A card stands over the page, and while a page's button waits for the sheet to fit it, the footer lets the page
+        // show through.
+        {...(isCardShown || (isGuardButton && guardFooter.isClear)
+          ? { bg: '$transparent' }
           : null)}
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
@@ -2030,11 +1938,23 @@ function TxConfirmActions(props: IProps) {
           mb: bottom,
         })}
         {...confirmModalFooterProps}
+        {...(isGuardButton ? confirmFooterOverProps : null)}
       >
+        {isGuardButton ? (
+          <>
+            <ConfirmFooterBox
+              page={inPlacePage ?? 'request'}
+              isCard={isCardShown}
+              isGrowing={guard.isGrowing}
+              cardTop={getSignGuardCardTop(isWide)}
+              isAboutRow={guard.hasFlaggedRow}
+            />
+            <SignGuardHeard words={guard.heard} isRed={guard.isRed} />
+          </>
+        ) : null}
         <ConfirmSheetFooterCurtain />
         {/* The new page shows its fee as one of its rows. */}
-        {isNewLayout &&
-        !(showTakeRiskAlert && !readOnly && !isGuardButton) ? null : (
+        {isNewLayout ? null : (
           <Stack
             gap="$2.5"
             pb="$5"
@@ -2042,19 +1962,17 @@ function TxConfirmActions(props: IProps) {
               pb: '$0',
             }}
           >
-            {isNewLayout ? null : (
-              <TxFeeInfo
-                accountId={accountId}
-                networkId={networkId}
-                useFeeInTx={useFeeInTx}
-                feeInfoEditable={feeInfoEditable}
-                transferPayload={transferPayload}
-                gasAccountScenario={gasAccountScenario}
-              />
-            )}
+            <TxFeeInfo
+              accountId={accountId}
+              networkId={networkId}
+              useFeeInTx={useFeeInTx}
+              feeInfoEditable={feeInfoEditable}
+              transferPayload={transferPayload}
+              gasAccountScenario={gasAccountScenario}
+            />
             {/* The checkbox only gates the confirm action, which readOnly
               removes entirely. */}
-            {showTakeRiskAlert && !readOnly && !isGuardButton ? (
+            {showTakeRiskAlert && !readOnly ? (
               <Checkbox
                 testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
                 label={intl.formatMessage({

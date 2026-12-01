@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ReactNode } from 'react';
 
 import Animated, {
   Easing,
@@ -34,6 +33,7 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
 
 import { readHeroAmountHeight } from '../SignatureConfirmComponents/heroAmountFit';
+import SignGuardIcon from '../SimilarAddressDialog/SignGuardIcon';
 
 import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 
@@ -64,14 +64,13 @@ const REDUCED_MS = 150;
 const ONE_LINE_HEIGHT = 24;
 const TWO_LINE_HEIGHT = 18;
 
-// The words' timing, shared with the shield on the header's site line. A finding's shield arrives on a 0.3 s spring with no
-// bounce.
+// The words' timing, shared with the mark on the header's site line. A mark arrives on a 0.3 s spring with no bounce.
 export const SIGN_GUARD_MOTION = {
   outMs: OUT_MS,
   inMs: IN_MS,
   inDelayMs: IN_DELAY_MS,
   reducedMs: REDUCED_MS,
-  shieldSpring: { duration: 300, dampingRatio: 1 },
+  markSpring: { duration: 300, dampingRatio: 1 },
 } as const;
 
 export type ISignGuardWords = {
@@ -81,13 +80,14 @@ export type ISignGuardWords = {
   color?: ISizableTextProps['color'];
   icon?: IKeyOfIcons;
   iconColor?: IIconProps['color'];
-  iconOpacity?: number;
-  // A finding's shield arrives on its own, from 0.9, rather than riding the words.
+  // The icon arrives on its own, from 0.9, rather than riding the words.
   isIconArriving?: boolean;
   trailingIcon?: IKeyOfIcons;
   // The action is under way: a spinner takes the words' place, in the middle, in the icon's color. The text is still
   // what the button is called, for a screen reader.
   isBusy?: boolean;
+  // SignGuard's check runs: its logo takes the words' place, at its own size. The text is still what the button is called.
+  isLogo?: boolean;
 };
 
 type ISlot = {
@@ -121,17 +121,14 @@ export function rollSignGuardSlots(
 }
 
 function wordsKey(words: ISignGuardWords) {
-  return `${words.isBusy ? 'busy|' : ''}${words.icon ?? ''}|${
+  return `${words.isBusy ? 'busy|' : ''}${words.isLogo ? 'logo|' : ''}${words.icon ?? ''}|${
     words.rollKey ?? words.text
   }|${words.trailingIcon ?? ''}`;
 }
 
 function isSameLook(a: ISignGuardWords, b: ISignGuardWords) {
   return (
-    a.text === b.text &&
-    a.color === b.color &&
-    a.iconColor === b.iconColor &&
-    a.iconOpacity === b.iconOpacity
+    a.text === b.text && a.color === b.color && a.iconColor === b.iconColor
   );
 }
 
@@ -156,7 +153,7 @@ function Line({
       easing: SIGN_GUARD_EASE_OUT,
     });
     if (!reduceMotion) {
-      iconScale.value = withSpring(1, SIGN_GUARD_MOTION.shieldSpring);
+      iconScale.value = withSpring(1, SIGN_GUARD_MOTION.markSpring);
     }
   }, [iconOpacity, iconScale, isArriving, reduceMotion]);
   const iconStyle = useAnimatedStyle(() => ({
@@ -192,6 +189,13 @@ function Line({
     [fitToHeight, isOneLine],
   );
   const isTwoLines = fit.isTwoLines && !isOneLine;
+  if (words.isLogo) {
+    return (
+      <XStack alignItems="center" justifyContent="center">
+        <SignGuardIcon width={89} height={15} />
+      </XStack>
+    );
+  }
   if (words.isBusy) {
     return (
       <XStack alignItems="center" justifyContent="center">
@@ -208,12 +212,7 @@ function Line({
     >
       {words.icon ? (
         <Animated.View style={iconStyle}>
-          <Icon
-            name={words.icon}
-            size="$5"
-            color={words.iconColor}
-            opacity={words.iconOpacity}
-          />
+          <Icon name={words.icon} size="$5" color={words.iconColor} />
         </Animated.View>
       ) : null}
       {/* Text doesn't report its size, so the words sit in a view that does. */}
@@ -240,10 +239,12 @@ function Slot({
   slot,
   onGone,
   isOneLine,
+  leavingX,
 }: {
   slot: ISlot;
   onGone: (id: number) => void;
   isOneLine?: boolean;
+  leavingX: number;
 }) {
   const reduceMotion = useReducedMotion();
   const isEntering = slot.role === 'entering';
@@ -292,8 +293,8 @@ function Slot({
               position: 'absolute',
               top: 0,
               bottom: 0,
-              left: 0,
-              right: 0,
+              left: leavingX,
+              right: -leavingX,
               justifyContent: 'center',
             }
           : // Long words keep within the button's padding and wrap there, rather than widening it.
@@ -311,43 +312,30 @@ function Slot({
 }
 
 // SignGuard's button keeps one place for its words: when they change they roll in place, so the page never moves. A
-// button that takes over another's slot (a finding landing) brings its words in rising; one that takes over a button
-// whose words were on screen (the hold after the look, S2.11) rolls them out first.
+// button that takes over another's slot (an unusually high fee's look) brings its words in rising.
 export function SignGuardWords({
   words,
   isEntering,
-  rollFrom,
   isOneLine,
+  leavingX = 0,
 }: {
   words: ISignGuardWords;
   isEntering?: boolean;
-  rollFrom?: ISignGuardWords;
   // The desktop pill grows to hold its words, so they never take a second line there.
   isOneLine?: boolean;
+  // Where the words that leave stood, from where they would stand now: their button has changed places with them.
+  leavingX?: number;
 }) {
   const key = wordsKey(words);
-  const [slots, setSlots] = useState<ISlot[]>(() =>
-    rollFrom
-      ? [
-          {
-            id: 0,
-            key: wordsKey(rollFrom),
-            words: rollFrom,
-            role: 'leaving',
-            delay: 0,
-          },
-          { id: 1, key, words, role: 'entering', delay: IN_DELAY_MS },
-        ]
-      : [
-          {
-            id: 0,
-            key,
-            words,
-            role: isEntering ? 'entering' : 'shown',
-            delay: 0,
-          },
-        ],
-  );
+  const [slots, setSlots] = useState<ISlot[]>(() => [
+    {
+      id: 0,
+      key,
+      words,
+      role: isEntering ? 'entering' : 'shown',
+      delay: 0,
+    },
+  ]);
   const head = slots[slots.length - 1];
   if (head.key !== key) {
     setSlots(rollSignGuardSlots(slots, key, words));
@@ -366,6 +354,7 @@ export function SignGuardWords({
           slot={slot}
           onGone={removeSlot}
           isOneLine={isOneLine}
+          leavingX={leavingX}
         />
       ))}
     </XStack>
@@ -382,26 +371,6 @@ export const SIGN_GUARD_SURFACE_STYLE: ViewStyle = {
   borderRadius: 9999,
   borderCurve: 'continuous',
 };
-
-// A part that joins a button already in place (a finding's reason, the hold in its details) rises in 8 px, 100 ms later.
-export function SignGuardRiseIn({ children }: { children: ReactNode }) {
-  const reduceMotion = useReducedMotion();
-  const opacity = useSharedValue(0);
-  const shift = useSharedValue(reduceMotion ? 0 : 8);
-  useEffect(() => {
-    const config = {
-      duration: reduceMotion ? REDUCED_MS : IN_MS,
-      easing: SIGN_GUARD_EASE_OUT,
-    };
-    opacity.value = withDelay(100, withTiming(1, config));
-    shift.value = withDelay(100, withTiming(0, config));
-  }, [opacity, reduceMotion, shift]);
-  const style = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: shift.value }],
-  }));
-  return <Animated.View style={style}>{children}</Animated.View>;
-}
 
 export type ISignGuardSurface =
   | 'waiting'

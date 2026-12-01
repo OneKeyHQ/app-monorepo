@@ -49,8 +49,6 @@ export type ISecurityCheckStatus =
   | 'limited';
 
 const CHECK_FAILED_FINDING_ID = 'tx-security-check-failed';
-export const SITE_UNKNOWN_FINDING_ID = 'site-unknown';
-export const PERMIT_FINDING_ID = 'message-permit';
 const PARSE_FALLBACK_FINDING_IDS = new Set([
   'tx-parse-fallback',
   'message-parse-fallback',
@@ -115,22 +113,10 @@ export type ISecurityCheckViewModel = {
   status?: ISecurityCheckStatus;
   confirmation: ISecurityCheckConfirmation;
   acknowledgementKey: string;
-  // A risk to accept that has already landed, while other checks may still run, and the key of what it is: SignGuard's
-  // button names a finding as soon as it is known, and a new one (never the end of a check) asks for a fresh look.
-  hasRisk: boolean;
-  riskKey: string;
   findings: ISecurityCheckFinding[];
   coverage: ISecurityCheckCoverageItem[];
   isPending: boolean;
-  // SignGuard looked and found nothing: its button says "Checked" as the check ends.
-  isNothingFound: boolean;
   showPrimeInvite: boolean;
-  // S2.17: a Permit or an order from a site that isn't verified, where nothing else turned up. What remains is what a
-  // verified site would drop, so the page names the site instead of a warning.
-  isSiteUnverifiedOnly?: boolean;
-  // S2.15: a request that hands over the power to spend whose site check didn't answer. It stays unfinished, as while the
-  // check runs: only what lands whatever the site is counts as a risk.
-  isSiteUnanswered?: boolean;
 };
 
 type IIntl = Pick<IntlShape, 'formatMessage'>;
@@ -151,15 +137,9 @@ type IBuildSecurityCheckModelParams = {
   isTransactionSecurityPending?: boolean;
   isTransactionSecurityApplicable?: boolean;
   isPrimeUser?: boolean;
-  // The site check didn't answer (a timeout or an error): its 'unknown' level then says nothing about the site.
-  isSiteCheckFailed?: boolean;
-  // The request hands over the power to spend (SignGuard's allowance).
-  hasAllowance?: boolean;
   // The server reads the Permit as a revoke and raises nothing about it: it takes the power to spend away, so a site that
   // isn't verified asks for nothing on its own (6.10d).
   isRevoke?: boolean;
-  // The account signing, to tell an order that pays out to it from one that pays someone else.
-  accountAddress?: string;
   intl: IIntl;
 };
 
@@ -374,7 +354,7 @@ function isRedundantUnknownFinding(
     finding.status === 'unknown' &&
     !finding.description?.trim() &&
     !finding.action &&
-    (finding.id === SITE_UNKNOWN_FINDING_ID ||
+    (finding.id === 'site-unknown' ||
       finding.id === 'tx-parse-fallback' ||
       finding.id === 'tx-security-partial-coverage')
   );
@@ -509,7 +489,7 @@ function getSiteFinding({
   }
 
   return {
-    id: SITE_UNKNOWN_FINDING_ID,
+    id: 'site-unknown',
     category: 'site',
     status: 'unknown',
     title: intl.formatMessage({ id: ETranslations.global_unverified }),
@@ -859,7 +839,7 @@ function getOperationFindings(
     if (isTypedData && !isSiteVerified && !isPermitRevoke) {
       if (isPermitSignMethod) {
         localMessageFindings.push({
-          id: PERMIT_FINDING_ID,
+          id: 'message-permit',
           category: 'operation',
           status: 'warning',
           title: intl.formatMessage({
@@ -1131,98 +1111,21 @@ export function buildSecurityCheckModel(
     requestScanCoverage === 'locked' &&
     (status === 'success' || status === 'info'),
   );
-  // The wallet's own request has no site to check: once its request is read and nothing turned up, SignGuard has looked as
-  // far as it can. A site the check couldn't place stays unsaid.
-  const isNothingFound =
-    status === 'success' ||
-    (siteCoverage === 'notApplicable' &&
-      (!status || status === 'info') &&
-      shouldShowNoIssueSection({
-        hasCardFindings: findings.some((finding) => finding.status !== 'info'),
-        hasAddressRisk,
-        hasResolvedRequiredChecks: parserCoverage === 'completed',
-        isSecurityCheckPending,
-      }));
   const acknowledgementKey = stableStringify({
     requestKey: params.requestKey ?? '',
     kind,
     confirmation,
     ...causes,
   });
-  // A cause a verified site would drop (a signature's parser alerts, its confirmation flag, and a Permit's or an order's
-  // risky sign method, which is the unverified site itself) hasn't landed while the site check runs: it could still
-  // un-happen, so it neither names itself on SignGuard's button nor counts as a new risk. A request that hands over the
-  // power to spend stays so when the site check doesn't answer (S2.15).
-  const isSiteUnanswered = Boolean(
-    params.isSiteCheckFailed && params.hasAllowance,
-  );
-  const {
-    parserAlerts: _parserAlerts,
-    messageConfirmationRequired: _messageConfirmationRequired,
-    isRiskSignMethod,
-    ...siteIndependentCauses
-  } = causes;
-  const isSiteSignMethod =
-    permitContext.isPermitSignMethod || permitContext.isOrderSignMethod;
-  const landedCauses: typeof causes =
-    siteCoverage === 'pending' || isSiteUnanswered
-      ? {
-          ...siteIndependentCauses,
-          ...(isRiskSignMethod && !isSiteSignMethod
-            ? { isRiskSignMethod }
-            : {}),
-        }
-      : causes;
-  const hasLandedRisk = Boolean(
-    landedCauses.site ||
-    landedCauses.prime ||
-    landedCauses.txConfirmationRequired ||
-    landedCauses.messageConfirmationRequired ||
-    landedCauses.isRiskSignMethod ||
-    landedCauses.parserAlerts?.length ||
-    landedCauses.addressRisk?.length,
-  );
-  const riskKey = stableStringify({
-    requestKey: params.requestKey ?? '',
-    kind,
-    ...landedCauses,
-  });
-  // An order that pays out to another address keeps its warning: that is the shape of an order phishing.
-  const isPaidToOther = getDisplayComponents(params).some(
-    (component) =>
-      (component as { role?: string }).role === 'swapReceiver' &&
-      'address' in component &&
-      typeof component.address === 'string' &&
-      Boolean(params.accountAddress) &&
-      component.address.toLowerCase() !== params.accountAddress?.toLowerCase(),
-  );
-  const isSiteUnverifiedOnly = Boolean(
-    (permitContext.isPermitSignMethod || permitContext.isOrderSignMethod) &&
-    !permitContext.isPermitRevoke &&
-    params.origin &&
-    siteCoverage === 'unknown' &&
-    !params.isSiteCheckFailed &&
-    parserCoverage === 'completed' &&
-    requestScanCoverage !== 'failed' &&
-    !causes.site &&
-    !causes.prime &&
-    addressRisk.length === 0 &&
-    !isPaidToOther,
-  );
 
   return {
     kind,
     status,
     confirmation,
     acknowledgementKey,
-    hasRisk: hasLandedRisk,
-    riskKey,
     findings,
     coverage,
     isPending: isSecurityCheckPending,
-    isNothingFound,
     showPrimeInvite,
-    isSiteUnverifiedOnly,
-    isSiteUnanswered,
   };
 }

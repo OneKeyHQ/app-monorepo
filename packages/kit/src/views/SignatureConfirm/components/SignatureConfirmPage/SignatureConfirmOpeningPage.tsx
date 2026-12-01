@@ -4,9 +4,16 @@ import { Page } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  ConfirmFooterBox,
+  ConfirmFooterProvider,
+  ConfirmFooterRoom,
+  useConfirmFooterOverProps,
+} from '../ConfirmSheet/ConfirmFooterRoom';
+import {
   ConfirmModalSizeProvider,
   useConfirmModalFooterProps,
   useConfirmModalSize,
+  useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 import {
   ConfirmSheetFooterCurtain,
@@ -17,7 +24,8 @@ import {
 
 import { SIGNATURE_CONFIRM_LOADING_HEADER } from './SignatureConfirmHeaderTitle';
 import { SignatureConfirmPageBody } from './SignatureConfirmPageBody';
-import { SignGuardConfirmButton } from './SignGuardButton';
+import { getSignGuardCardTop } from './signGuardCard';
+import { SignGuardFooter, useSignGuardFooter } from './SignGuardFooter';
 
 import type { ISignatureConfirmPageKind } from '../../pageModel/signatureConfirmPageModel';
 
@@ -25,28 +33,46 @@ const noop = () => {};
 
 function OpeningFooter({ isInternalRequest }: { isInternalRequest?: boolean }) {
   const intl = useIntl();
+  const isWide = useIsConfirmWide();
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
+  const confirmFooterOverProps = useConfirmFooterOverProps();
+  const state = useSignGuardFooter({
+    verdict: undefined,
+    isPending: true,
+    isLoading: true,
+    requestKey: '',
+    isInFront: true,
+  });
   return (
     <Page.Footer disableKeyboardAnimation safeAreaBottomMode="content">
       <Page.FooterActions
         {...confirmSheetFooterProps}
         confirmButton={
-          <SignGuardConfirmButton
+          <SignGuardFooter
+            state={state}
             label={intl.formatMessage({ id: ETranslations.global_confirm })}
-            isChecking
-            isLoading
             isInternalRequest={isInternalRequest}
-            isPastCheckLimit={false}
-            isNothingFound={false}
             isSending={false}
             isBlocked={false}
+            isTicked={false}
+            tickTestID=""
+            onTick={noop}
             onConfirm={noop}
+            onReject={noop}
           />
         }
         $gtMd={{ flexDirection: 'row', alignItems: 'flex-end' }}
         {...confirmModalFooterProps}
+        {...confirmFooterOverProps}
       >
+        <ConfirmFooterBox
+          page="request"
+          isCard={false}
+          isGrowing={false}
+          cardTop={getSignGuardCardTop(isWide)}
+          isAboutRow={false}
+        />
         <ConfirmSheetFooterCurtain />
       </Page.FooterActions>
     </Page.Footer>
@@ -77,26 +103,29 @@ export function SignatureConfirmOpeningPage({
   const confirmModal = useConfirmModalSize(true);
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
-      <Page
-        scrollEnabled
-        scrollProps={confirmSheetScrollProps}
-        onClose={onClose}
-        safeAreaEnabled
-        testID={testID}
-      >
-        <Page.Header
-          {...SIGNATURE_CONFIRM_LOADING_HEADER}
-          {...confirmModal.headerProps}
-        />
-        <Page.Body px="$5" pt="$4">
-          <SignatureConfirmPageBody
-            kind={kind}
-            accountId={accountId}
-            networkId={networkId}
+      <ConfirmFooterProvider isEnabled>
+        <Page
+          scrollEnabled
+          scrollProps={confirmSheetScrollProps}
+          onClose={onClose}
+          safeAreaEnabled
+          testID={testID}
+        >
+          <Page.Header
+            {...SIGNATURE_CONFIRM_LOADING_HEADER}
+            {...confirmModal.headerProps}
           />
-        </Page.Body>
-        <OpeningFooter isInternalRequest={isInternalRequest} />
-      </Page>
+          <Page.Body px="$5" pt="$4">
+            <SignatureConfirmPageBody
+              kind={kind}
+              accountId={accountId}
+              networkId={networkId}
+            />
+            <ConfirmFooterRoom page="request" />
+          </Page.Body>
+          <OpeningFooter isInternalRequest={isInternalRequest} />
+        </Page>
+      </ConfirmFooterProvider>
     </ConfirmModalSizeProvider>
   );
 }

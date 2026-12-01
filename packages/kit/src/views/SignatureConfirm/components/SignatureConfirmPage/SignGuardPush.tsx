@@ -19,7 +19,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { NavBackButton, NavCloseButton, YStack } from '@onekeyhq/components';
+import {
+  NavBackButton,
+  NavCloseButton,
+  YStack,
+  useScrollView,
+} from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
@@ -61,7 +67,20 @@ const STANDBY_AFTER_MS = RISE_MS + 100;
 
 const LAYER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 };
 
-// A page pushed over the request (SignGuard's details, the data, a fee's choices…), in the same sheet: it rises into
+// The page going lies over the one coming in, where it stood: that much lower, or higher, as the two are scrolled. What
+// of it reaches above the top is cut off there, out to the sheet's edges: a sheet easing smaller cuts nothing off.
+function getGoingLayer(shift: number): ViewStyle {
+  return {
+    ...LAYER,
+    top: Math.max(0, shift),
+    left: -BODY_INSET,
+    right: -BODY_INSET,
+    paddingHorizontal: BODY_INSET,
+    overflow: shift < 0 ? 'hidden' : 'visible',
+  };
+}
+
+// A page pushed over the request (its data, a fee's choices…), in the same sheet: it rises into
 // place as it fades in over the request, which fades where it stands. The request stays mounted under it, so going back
 // finds it as it was; whichever shows sets the sheet's height.
 export function SignGuardPush({
@@ -77,6 +96,18 @@ export function SignGuardPush({
 }) {
   const reduceMotion = useReducedMotion();
   const isOpen = Boolean(details);
+  // The pages share one scroll view: the details come in at their top, and the page comes back where it was left.
+  const { scrollViewRef, pageOffsetRef } = useScrollView();
+  const [left, setLeft] = useState({ isOpen, pageY: 0, detailsY: 0 });
+  if (left.isOpen !== isOpen) {
+    const { y } = pageOffsetRef.current;
+    setLeft({
+      isOpen,
+      pageY: isOpen ? y : left.pageY,
+      detailsY: isOpen ? 0 : y,
+    });
+  }
+  const { pageY, detailsY } = left;
   const [pageHeight, setPageHeight] = useState(0);
   // The details that went back stay drawn while they slide out.
   const [shownDetails, setShownDetails] = useState(details);
@@ -157,17 +188,35 @@ export function SignGuardPush({
       detailsShift.value = reduceMotion ? 0 : RISE;
     }
     pendingRef.current = isOpen ? 'open' : 'back';
+    const scroll = () =>
+      scrollViewRef.current?.scrollTo?.({
+        y: isOpen ? 0 : pageY,
+        animated: false,
+      });
+    scroll();
     // Laid out, the sheet's content reports a new size (onLayout below); a page of the same height doesn't, so two frames
     // on, once the app has drawn, it goes all the same.
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => {
+      // Android scrolls before it lays the page coming in out, so no further than the one before it reached.
+      if (platformEnv.isNativeAndroid) {
+        scroll();
+      }
       secondFrame = requestAnimationFrame(startPending);
     });
     return () => {
       cancelAnimationFrame(firstFrame);
       cancelAnimationFrame(secondFrame);
     };
-  }, [detailsOpacity, detailsShift, isOpen, reduceMotion, startPending]);
+  }, [
+    detailsOpacity,
+    detailsShift,
+    isOpen,
+    pageY,
+    reduceMotion,
+    scrollViewRef,
+    startPending,
+  ]);
   useEffect(() => () => clearTimeout(goneTimerRef.current), []);
 
   const pageStyle = useAnimatedStyle(() => ({ opacity: pageOpacity.value }));
@@ -192,25 +241,35 @@ export function SignGuardPush({
 
   const drawnDetails = shownDetails ?? (isStandbyDue ? standby : null);
   const hasDetails = Boolean(drawnDetails);
+  const pageShift = isOpen ? -pageY : 0;
+  const detailsRest = isOpen || !shownDetails ? 0 : pageY - detailsY;
   return (
     <YStack onLayout={startPending}>
       {/* Whichever page is in front sits in the flow, so the sheet fits it; the other lies over it. */}
       <Animated.View
-        style={[isOpen ? LAYER : null, pageStyle]}
+        style={[isOpen ? getGoingLayer(pageShift) : null, pageStyle]}
         onLayout={handlePageLayout}
         pointerEvents={isOpen ? 'none' : 'auto'}
         aria-hidden={isOpen}
         importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
       >
-        <YStack ref={pageRef}>{page}</YStack>
+        <YStack ref={pageRef} mt={pageShift}>
+          {page}
+        </YStack>
       </Animated.View>
       {hasDetails ? (
         <Animated.View
-          style={[isOpen ? null : LAYER, detailsStyle]}
+          style={[isOpen ? null : getGoingLayer(detailsRest), detailsStyle]}
           pointerEvents={isOpen ? 'auto' : 'none'}
           aria-hidden={!isOpen}
         >
-          <YStack ref={detailsRef} mx={-BODY_INSET} px={BODY_INSET} bg="$bgApp">
+          <YStack
+            ref={detailsRef}
+            mt={Math.min(0, detailsRest)}
+            mx={-BODY_INSET}
+            px={BODY_INSET}
+            bg="$bgApp"
+          >
             {/* Details shorter than the request still cover all of it as they come in, so none of it shows below them. */}
             <YStack
               position="absolute"
@@ -555,8 +614,14 @@ function HeaderButtonLayer({
     opacity: opacity.value,
     transform: [{ scale: scale.value }],
   }));
+  // The one that doesn't show is out of Tab's reach too.
+  const ref = useCallback(
+    (element: unknown) => setInertOnWeb(element, !isShown),
+    [isShown],
+  );
   return (
     <Animated.View
+      ref={ref}
       pointerEvents={isShown ? 'auto' : 'none'}
       aria-hidden={!isShown}
       importantForAccessibility={isShown ? 'auto' : 'no-hide-descendants'}
@@ -657,8 +722,10 @@ function PushFooterSlot({
   const isLeaving = role === 'leaving';
   let layout: ViewStyle = isWide ? FOOTER_ROW : FOOTER_ROW_GROW;
   if (isLeaving) {
-    // It stays where it stood, on the footer's bottom edge, while the footer closes up under it.
+    // It stays where it stood, on the footer's bottom edge, while the footer closes up under it. Still a row: on the web,
+    // a button growing to fill one would collapse in a column.
     layout = {
+      ...FOOTER_ROW,
       position: 'absolute',
       bottom: 0,
       right: 0,
@@ -789,6 +856,7 @@ export function useSignGuardPushFooter<TPage>({
         ))}
       </View>
     ),
+    hasButton: Boolean(button),
     isClear: Boolean(button) && isWaiting,
   };
 }

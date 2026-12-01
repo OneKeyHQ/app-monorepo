@@ -1108,7 +1108,7 @@ index fd9ecff..76e7066 100644
  @property (nonatomic) BOOL homeIndicatorHidden;
  
 diff --git a/node_modules/react-native-screens/ios/RNSScreen.mm b/node_modules/react-native-screens/ios/RNSScreen.mm
-index 049fd22..4d93547 100644
+index 049fd22..73c0842 100644
 --- a/node_modules/react-native-screens/ios/RNSScreen.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreen.mm
 @@ -8,6 +8,7 @@
@@ -1371,7 +1371,20 @@ index 049fd22..4d93547 100644
  - (BOOL)getFullScreenSwipeShadowEnabled
  {
    if (@available(iOS 26, *)) {
-@@ -516,9 +727,55 @@ RNS_IGNORE_SUPER_CALL_END
+@@ -490,6 +701,12 @@ RNS_IGNORE_SUPER_CALL_END
+   if (self.stackPresentation != RNSScreenStackPresentationFormSheet) {
+     return NO;
+   }
++  // OneKey patch: a stack inside the sheet registers its screens' wrappers too, and those can be taller than the sheet's
++  // own: the page in them may reach down over the bottom inset iOS keeps below it. The sheet's own sets its height.
++  RNSScreenContentWrapper *ownWrapper = _contentWrapperBox.contentWrapper;
++  if (contentWrapper != ownWrapper && ownWrapper.superview == self) {
++    return YES;
++  }
+   _contentWrapperBox = {.contentWrapper = contentWrapper, .contentHeightErrata = errata};
+   contentWrapper.delegate = self;
+   [contentWrapper triggerDelegateUpdate];
+@@ -516,9 +733,55 @@ RNS_IGNORE_SUPER_CALL_END
      }
  
      if (_sheetAllowedDetents.count > 0 && _sheetAllowedDetents[0].intValue == SHEET_FIT_TO_CONTENTS) {
@@ -1427,7 +1440,7 @@ index 049fd22..4d93547 100644
        [self setAllowedDetentsForSheet:sheetController to:detents animate:YES];
      }
    }
-@@ -642,6 +899,20 @@ RNS_IGNORE_SUPER_CALL_END
+@@ -642,6 +905,20 @@ RNS_IGNORE_SUPER_CALL_END
    } else {
      [_touchHandler detachFromView:self];
    }
@@ -1448,7 +1461,7 @@ index 049fd22..4d93547 100644
  }
  
  - (nullable RCTSurfaceTouchHandler *)touchHandler
-@@ -1151,10 +1422,46 @@ RNS_IGNORE_SUPER_CALL_END
+@@ -1151,10 +1428,46 @@ RNS_IGNORE_SUPER_CALL_END
    }
  }
  
@@ -1497,7 +1510,7 @@ index 049fd22..4d93547 100644
  }
  
  #pragma mark - RNSSafeAreaProviding
-@@ -1322,6 +1629,9 @@ RNS_IGNORE_SUPER_CALL_END
+@@ -1322,6 +1635,9 @@ RNS_IGNORE_SUPER_CALL_END
                                                                       newScreenProps.statusBarAnimation)]];
    }
  
@@ -1507,7 +1520,7 @@ index 049fd22..4d93547 100644
    if (newScreenProps.screenOrientation != oldScreenProps.screenOrientation) {
      [self setScreenOrientation:[RCTConvert UIInterfaceOrientationMask:RCTNSStringFromStringNilIfEmpty(
                                                                            newScreenProps.screenOrientation)]];
-@@ -1433,6 +1743,14 @@ RNS_IGNORE_SUPER_CALL_END
+@@ -1433,6 +1749,14 @@ RNS_IGNORE_SUPER_CALL_END
  #endif // !TARGET_OS_TV && !TARGET_OS_VISION
  }
  
@@ -1522,7 +1535,7 @@ index 049fd22..4d93547 100644
  #pragma mark - Dynamic frameworks support
  
  // Needed because of this: https://github.com/facebook/react-native/pull/37274
-@@ -1485,6 +1803,30 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
+@@ -1485,6 +1809,30 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
  - (void)viewWillAppear:(BOOL)animated
  {
    [super viewWillAppear:animated];
@@ -1553,7 +1566,7 @@ index 049fd22..4d93547 100644
    if (!_isSwiping) {
      [self.screenView notifyWillAppear];
      if (self.transitionCoordinator.isInteractive) {
-@@ -1565,6 +1907,8 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
+@@ -1565,6 +1913,8 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
  - (void)viewDidDisappear:(BOOL)animated
  {
    [super viewDidDisappear:animated];

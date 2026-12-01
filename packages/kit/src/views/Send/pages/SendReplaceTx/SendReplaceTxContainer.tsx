@@ -83,7 +83,7 @@ import {
 import {
   getHeaderLeftProps,
   useInPlaceBack,
-} from '../../../SignatureConfirm/components/SignatureConfirmPage/useSignGuardDetails';
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/useInPlaceHeader';
 import { TxFeeAmount } from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
 import { TxFeeEditor } from '../../../SignatureConfirm/components/TxFee/TxFeeEditor';
 import {
@@ -117,8 +117,8 @@ function ReplaceTxConfirmFooter({
   feeCustom?: { save?: ITxFeeCustomSave; onReset?: () => void };
 }) {
   const intl = useIntl();
-  // In the confirm sheet on a phone, iOS keeps the bottom inset under the page; the footer only adds what that leaves
-  // short. In the desktop modal the footer reports its height and its button runs across.
+  // In the confirm sheet on a phone, the sheet says how far the button stays from its bottom. In the desktop modal the
+  // footer reports its height and its button runs across.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   const confirmModalFooterProps = useConfirmModalFooterProps(true);
   // In the desktop modal, the buttons keep their own width at the footer's right.

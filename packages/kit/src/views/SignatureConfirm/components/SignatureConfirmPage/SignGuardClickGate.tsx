@@ -10,11 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
-import type {
-  IIconProps,
-  IKeyOfIcons,
-  ISizableTextProps,
-} from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -29,54 +25,17 @@ import {
   SignGuardWords,
 } from './SignGuardWords';
 
-import type { ISignGuardWords } from './SignGuardWords';
 import type { ViewStyle } from 'react-native';
 
-type ITone = 'caution' | 'critical' | 'neutral';
 type IStage = 'rest' | 'filling' | 'ready';
 
-const LOOK: Record<
-  ITone,
-  {
-    bg: string;
-    hoverBg: string;
-    borderColor: string;
-    fill: string;
-    color: ISizableTextProps['color'];
-    icon: IKeyOfIcons;
-    iconColor: IIconProps['color'];
-  }
-> = {
-  // A warning keeps the pale caution surface; the time fills in a deeper tint of it. Hover is a step lighter.
-  caution: {
-    bg: '$bgCautionSubdued',
-    hoverBg: '$caution1',
-    borderColor: '$caution4',
-    fill: '$caution3',
-    color: '$text',
-    icon: 'ShieldExclamationSolid',
-    iconColor: '$iconCaution',
-  },
-  neutral: {
-    bg: '$bgStrong',
-    hoverBg: '$neutral2',
-    borderColor: '$transparent',
-    fill: '$neutral5',
-    color: '$text',
-    icon: 'ShieldQuestionOutline',
-    iconColor: '$iconSubdued',
-  },
-  // A malicious site's way ahead is never solid: Reject is the only solid button.
-  critical: {
-    bg: '$bgCritical',
-    hoverBg: '$critical2',
-    borderColor: '$transparent',
-    fill: '$critical5',
-    color: '$textCritical',
-    icon: 'ErrorSolid',
-    iconColor: '$iconCritical',
-  },
-};
+// It keeps the pale caution surface; the time fills in a deeper tint of it. Hover is a step lighter.
+const LOOK = {
+  bg: '$bgCautionSubdued',
+  hoverBg: '$caution1',
+  borderColor: '$caution4',
+  fill: '$caution3',
+} as const;
 
 // A click that comes this soon after the button changes is taken for part of the last one.
 const GUARD_MS = 500;
@@ -97,31 +56,18 @@ const LIVE_STYLE = {
   opacity: 0,
 } as const;
 
-// With a mouse and a keyboard there is no hold. A warning is click, wait, click: the first click starts the fill, clicks
-// during it don't count, and once it is full the words ask for the click that confirms; focus leaving starts it over. A
-// malicious site's fill starts by itself once the statement is ticked (`startsOnItsOwn`), and then one click confirms.
+// With a mouse and a keyboard there is no hold but click, wait, click: the first click starts the fill, clicks during it
+// don't count, and once it is full the words ask for the click that confirms; focus leaving starts it over.
 export function SignGuardClickGate({
-  tone,
   icon,
   holdMs,
-  disabled,
-  startsOnItsOwn,
-  rollFrom,
   onHeld,
 }: {
-  tone: ITone;
-  // In place of the tone's shield, when what is gone past is not SignGuard's (an unusually high fee).
-  icon?: IKeyOfIcons;
+  icon: IKeyOfIcons;
   holdMs: number;
-  // Not available yet, yet still reached with Tab.
-  disabled?: boolean;
-  startsOnItsOwn?: boolean;
-  // The words of the button this gate takes the place of, rolled out before its own roll in.
-  rollFrom?: ISignGuardWords;
   onHeld: () => void;
 }) {
   const intl = useIntl();
-  const look = LOOK[tone];
   const [stage, setStage] = useState<IStage>('rest');
   const [width, setWidth] = useState(0);
   const progress = useSharedValue(0);
@@ -149,20 +95,8 @@ export function SignGuardClickGate({
   }, [holdMs, progress]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  // Ticking the statement starts the fill; clearing it, or the request being blocked, stops it.
-  useEffect(() => {
-    if (disabled) {
-      stop();
-    } else if (startsOnItsOwn) {
-      start();
-    }
-  }, [disabled, start, startsOnItsOwn, stop]);
-
   const handlePress = () => {
-    if (disabled) {
-      return;
-    }
-    if (stage === 'rest' && !startsOnItsOwn) {
+    if (stage === 'rest') {
       start();
       return;
     }
@@ -171,7 +105,7 @@ export function SignGuardClickGate({
     }
   };
   const handleBlur = () => {
-    if (!startsOnItsOwn && stage !== 'rest') {
+    if (stage !== 'rest') {
       stop();
     }
   };
@@ -185,18 +119,17 @@ export function SignGuardClickGate({
   const readyText = intl.formatMessage({
     id: ETranslations.sign_guard_click_again_to_confirm__action,
   });
-  const text = stage === 'ready' && !startsOnItsOwn ? readyText : restText;
+  const text = stage === 'ready' ? readyText : restText;
   // In the desktop modal, the gate is a pill as wide as its longer words, so it doesn't grow when they change.
   const isWide = useIsConfirmWide();
   const height = isWide ? CONFIRM_WIDE_BUTTON.h : '$14';
 
-  // While it fills, a click doesn't count yet.
-  const isUnavailable = Boolean(disabled) || stage === 'filling';
   return (
     <YStack
       role="button"
       aria-label={text}
-      aria-disabled={isUnavailable}
+      // While it fills, a click doesn't count yet.
+      aria-disabled={stage === 'filling'}
       {...getSignGuardKeyProps(handlePress)}
       h={height}
       {...(isWide
@@ -204,13 +137,13 @@ export function SignGuardClickGate({
         : null)}
       borderRadius="$full"
       borderWidth="$px"
-      borderColor={disabled ? '$transparent' : look.borderColor}
-      bg={disabled ? '$bgDisabled' : look.bg}
+      borderColor={LOOK.borderColor}
+      bg={LOOK.bg}
       overflow="hidden"
-      cursor={disabled ? 'not-allowed' : 'pointer'}
+      cursor="pointer"
       transition="quick"
-      hoverStyle={disabled ? undefined : { bg: look.hoverBg }}
-      pressStyle={disabled ? undefined : { scale: 0.97 }}
+      hoverStyle={{ bg: LOOK.hoverBg }}
+      pressStyle={{ scale: 0.97 }}
       focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       onPress={handlePress}
@@ -222,7 +155,7 @@ export function SignGuardClickGate({
           style={[FILL_STYLE, fillStyle]}
           aria-hidden
         >
-          <YStack flex={1} bg={look.fill} />
+          <YStack flex={1} bg={LOOK.fill} />
         </Animated.View>
       ) : null}
       <YStack
@@ -234,16 +167,15 @@ export function SignGuardClickGate({
         <XStack alignItems="center" justifyContent="center">
           <SignGuardWords
             isEntering
-            rollFrom={rollFrom}
             words={{
               text,
-              color: disabled ? '$textDisabled' : look.color,
-              icon: icon ?? look.icon,
-              iconColor: disabled ? '$iconDisabled' : look.iconColor,
+              color: '$text',
+              icon,
+              iconColor: '$iconCaution',
             }}
           />
         </XStack>
-        {isWide && !startsOnItsOwn ? (
+        {isWide ? (
           <YStack h={0} overflow="hidden" pointerEvents="none">
             {[restText, readyText].map((words) => (
               <XStack key={words} gap="$2">

@@ -26,12 +26,7 @@ import {
   type IHostSecurity,
 } from '@onekeyhq/shared/types/discovery';
 
-import { getSignGuardKeyProps } from './SignatureConfirmRow';
-import {
-  SIGN_GUARD_EASE_OUT,
-  SIGN_GUARD_FOCUS_RING,
-  SIGN_GUARD_MOTION,
-} from './SignGuardWords';
+import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
 import type { ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -44,28 +39,27 @@ export const SIGNATURE_CONFIRM_LOADING_HEADER = {
 
 export type ISignatureConfirmSiteState =
   | 'none'
+  | 'unverified'
   | 'warning'
-  | 'critical'
-  | 'incomplete';
+  | 'critical';
 
 type IMarkState = Exclude<ISignatureConfirmSiteState, 'none'>;
 
+// The card's own two marks: a circled question mark for what isn't known, a triangle for what was found.
 const SITE_MARK: Record<
   IMarkState,
   { icon: IKeyOfIcons; color: IIconProps['color'] }
 > = {
-  warning: { icon: 'ShieldExclamationSolid', color: '$iconCaution' },
+  unverified: { icon: 'QuestionmarkSolid', color: '$iconSubdued' },
+  warning: { icon: 'ErrorSolid', color: '$iconCaution' },
   critical: { icon: 'ErrorSolid', color: '$iconCritical' },
-  incomplete: { icon: 'ShieldQuestionOutline', color: '$iconSubdued' },
 };
 
-// The shield is 14 pt with 4 pt before the site; centered, the site moves half of that to make room.
+// The mark is 14 pt with 4 pt before the site; centered, the site moves half of that to make room.
 const MARK_SIZE = 14;
 const MARK_GAP = 4;
 const MARK_SHIFT = (MARK_SIZE + MARK_GAP) / 2;
 
-// The site line is 16 pt; this makes it a 44 pt target.
-const SITE_HIT_SLOP = { top: 14, bottom: 14, left: 8, right: 8 };
 const SITE_ROW: ViewStyle = {
   flexDirection: 'row',
   alignItems: 'center',
@@ -94,25 +88,32 @@ type IMarkSlot = {
   id: number;
   state: IMarkState;
   role: 'shown' | 'entering' | 'leaving';
-  // A shield that replaces another waits for it to leave; one that arrives on its own comes at once.
+  // A mark that replaces another waits for it to leave; one that arrives on its own comes at once.
   delay: number;
 };
 
-// What the site's own check says, for the site line: a finding about the site, or a check that didn't finish.
+// What the site's own check says, for the site line, once it has ended: a finding about the site, or that it isn't
+// verified, a check that failed among them.
 export function getSignatureConfirmSiteState({
+  origin,
   urlSecurityInfo,
-  isCheckIncomplete,
 }: {
+  origin?: string;
   urlSecurityInfo?: IHostSecurity;
-  isCheckIncomplete: boolean;
 }): ISignatureConfirmSiteState {
-  if (urlSecurityInfo?.level === EHostSecurityLevel.High) {
-    return 'critical';
+  if (!origin) {
+    return 'none';
   }
-  if (urlSecurityInfo?.level === EHostSecurityLevel.Medium) {
-    return 'warning';
+  switch (urlSecurityInfo?.level) {
+    case EHostSecurityLevel.High:
+      return 'critical';
+    case EHostSecurityLevel.Medium:
+      return 'warning';
+    case EHostSecurityLevel.Unknown:
+      return 'unverified';
+    default:
+      return 'none';
   }
-  return isCheckIncomplete ? 'incomplete' : 'none';
 }
 
 // The site a request comes from, as the user knows it: a WalletConnect peer by the origin it shows.
@@ -136,7 +137,7 @@ export function getSignatureConfirmSiteHost({
   }
 }
 
-// A shield arrives from 0.9 with opacity, never from nothing, and leaves the same way in 120 ms.
+// A mark arrives from 0.9 with opacity, never from nothing, and leaves the same way in 120 ms.
 function MarkIcon({
   slot,
   onGone,
@@ -163,7 +164,7 @@ function MarkIcon({
       if (!reduceMotion) {
         scale.value = withDelay(
           wait,
-          withSpring(1, SIGN_GUARD_MOTION.shieldSpring),
+          withSpring(1, SIGN_GUARD_MOTION.markSpring),
         );
       }
       return undefined;
@@ -196,7 +197,7 @@ function MarkIcon({
   );
 }
 
-// The line is laid out with the shield's room at once; it starts where the site stood without it and eases over.
+// The line is laid out with the mark's room at once; it starts where the site stood without it and eases over.
 function SiteRow({ from, children }: { from: number; children: ReactNode }) {
   const reduceMotion = useReducedMotion();
   const shift = useSharedValue(reduceMotion ? 0 : from);
@@ -247,17 +248,15 @@ function SiteHost({
   );
 }
 
-// The request's header: its title centered, the site under it. Checking or nothing found, the site stands alone; a finding
-// about the site puts its shield before it (the site in red when malicious), and a check that didn't finish the outlined
-// one. A tap on a site with a finding opens why, as the button does. In the desktop modal, the title leans left as
-// the window's other titles, and the site follows it on the same line.
+// The request's header: its title centered, the site under it. Checking or nothing found, the site stands alone; what the
+// check says about it puts a mark before it (the site in red when malicious). In the desktop modal, the title leans left
+// as the window's other titles, and the site follows it on the same line.
 export function SignatureConfirmHeaderTitle({
   title,
   host,
   caption,
   siteState,
   isWide,
-  onPressSite,
 }: {
   title: string;
   host?: string;
@@ -265,7 +264,6 @@ export function SignatureConfirmHeaderTitle({
   caption?: string;
   siteState: ISignatureConfirmSiteState;
   isWide?: boolean;
-  onPressSite?: () => void;
 }) {
   const reduceMotion = useReducedMotion();
   const { width: windowWidth } = useWindowDimensions();
@@ -273,7 +271,7 @@ export function SignatureConfirmHeaderTitle({
     platformEnv.isNativeIOS && !isWide
       ? windowWidth - 2 * IOS_TITLE_SIDE
       : undefined;
-  // A new shield takes the place of the last: it leaves as the new one arrives, like the button's words.
+  // A new mark takes the place of the last: it leaves as the new one arrives, like the button's words.
   const [shownState, setShownState] = useState(siteState);
   const [slots, setSlots] = useState<IMarkSlot[]>(() =>
     siteState === 'none'
@@ -304,7 +302,7 @@ export function SignatureConfirmHeaderTitle({
     () => (id: number) =>
       setSlots((current) => current.filter((slot) => slot.id !== id)),
   );
-  // The shield's room comes and goes with the first shield and the last one gone; centered, the site moves half of it.
+  // The mark's room comes and goes with the first mark and the last one gone; centered, the site moves half of it.
   const hasMark = slots.length > 0;
   const markShift = isWide ? MARK_SIZE + MARK_GAP : MARK_SHIFT;
   const [row, setRow] = useState({ hasMark, key: 0, from: 0 });
@@ -337,9 +335,6 @@ export function SignatureConfirmHeaderTitle({
     );
   }, [isCritical, red, redDelay, reduceMotion]);
 
-  const canOpen =
-    Boolean(onPressSite) &&
-    (siteState === 'warning' || siteState === 'critical');
   const lineSize = isWide ? '$bodyMd' : '$bodySm';
   const Line = isWide ? XStack : YStack;
   // Centered on the title's 24-high line, the site's 20-high one would sit 1.5 above the title's baseline; 3 more above
@@ -365,22 +360,6 @@ export function SignatureConfirmHeaderTitle({
           minWidth={0}
           maxWidth={siteMaxWidth}
           {...besideTitle}
-          {...(canOpen
-            ? {
-                role: 'button' as const,
-                'aria-label': host,
-                hitSlop: SITE_HIT_SLOP,
-                cursor: 'pointer',
-                borderRadius: '$1',
-                hoverStyle: { opacity: 0.8 },
-                pressStyle: { opacity: 0.6 },
-                focusVisibleStyle: SIGN_GUARD_FOCUS_RING,
-                ...(platformEnv.isNative
-                  ? undefined
-                  : getSignGuardKeyProps(onPressSite)),
-                onPress: onPressSite,
-              }
-            : null)}
         >
           <SiteRow key={row.key} from={row.from}>
             {hasMark ? (

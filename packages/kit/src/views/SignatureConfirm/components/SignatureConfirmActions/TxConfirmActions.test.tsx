@@ -23,6 +23,7 @@ import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/p
 import TxConfirmActions from './TxConfirmActions';
 
 type IFooterActions = {
+  confirmButton?: { props: { onConfirm: () => void } };
   onConfirm?: () => Promise<void>;
   onCancel: (close: () => void, closePageStack: () => void) => void;
   confirmButtonProps?: { disabled: boolean };
@@ -45,6 +46,22 @@ let mockAfterSendEnabled = false;
 let mockPayer = 'gasAccount';
 let mockFeeOverflow = false;
 let mockAcceptFeeOverflow = true;
+let mockIsAccepted = true;
+// The new page's footer: nothing to wait for, nothing found.
+const mockGuardReady = {
+  isChecking: false,
+  isWaiting: false,
+  lines: [],
+  isCard: false,
+  isRed: false,
+  isTickNeeded: false,
+  isGrowing: false,
+  isGuarded: false,
+  hasFlaggedRow: false,
+  key: 'tx-1',
+  heard: [],
+};
+let mockGuard = mockGuardReady;
 const mockEventListeners = new Map<string, Set<(payload: unknown) => void>>();
 const mockCurrentRoute = jest.fn(() => ({ name: 'Confirm' }));
 type IMockRootState = {
@@ -177,7 +194,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useScopedAcknowledgement', () => ({
   useScopedAcknowledgement: () => ({
-    isAccepted: true,
+    isAccepted: mockIsAccepted,
     setAccepted: jest.fn(),
   }),
 }));
@@ -215,7 +232,6 @@ jest.mock('../../hooks/useGasAccountAnalyticsContext', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
-  useDeviceStageAtom: () => [undefined],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: { BatchSendTxBroadcasted: 'BatchSendTxBroadcasted' },
@@ -254,8 +270,23 @@ jest.mock('../CustomHexDataAlert', () => ({
   showCustomHexDataAlert: jest.fn(),
 }));
 jest.mock('../TxFee', () => ({ __esModule: true, default: () => null }));
-jest.mock('../SignatureConfirmPage/SignGuardButton', () => ({
-  SignGuardConfirmButton: () => null,
+jest.mock('../SignatureConfirmPage/SignGuardFooter', () => ({
+  SignGuardFooter: () => null,
+  useSignGuardFooter: () => mockGuard,
+}));
+jest.mock('../SignatureConfirmPage/HighFeeButtons', () => ({
+  HighFeeLookButton: () => null,
+  HighFeeGoAheadButton: () => null,
+}));
+jest.mock('../SignatureConfirmPage/signGuardCard', () => ({
+  getSignGuardCardTop: () => 0,
+}));
+jest.mock('../SignatureConfirmPage/SignGuardCardParts', () => ({
+  SignGuardHeard: () => null,
+}));
+jest.mock('../ConfirmSheet/ConfirmFooterRoom', () => ({
+  ConfirmFooterBox: () => null,
+  useConfirmFooterOverProps: () => undefined,
 }));
 jest.mock('../SignatureConfirmPage/SignGuardWords', () => ({
   useSignGuardPreviousSurface: (surface: string) => surface,
@@ -268,10 +299,6 @@ jest.mock('../SignatureConfirmPage/SignGuardPush', () => ({
     page: unknown;
     renderButton: (page: unknown) => unknown;
   }) => ({ button: renderButton(page), isClear: false }),
-}));
-jest.mock('../SignatureConfirmPage/SignGuardFindingFooter', () => ({
-  SIGN_GUARD_FINDING_SURFACE: {},
-  SignGuardFindingFooter: () => null,
 }));
 jest.mock('../ConfirmSheet/ConfirmSheetHeight', () => ({
   ConfirmSheetFooterCurtain: () => null,
@@ -1656,6 +1683,56 @@ describe('TxConfirmActions result-unknown latch', () => {
     renderScreen();
 
     expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
+  });
+});
+
+describe('TxConfirmActions on the new page', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockBatchSend.mockResolvedValue([
+      { signedTx: { txid: '0xsent' }, decodedTx: { actions: [] } },
+    ]);
+  });
+  afterEach(() => {
+    cleanup();
+    mockGuard = mockGuardReady;
+    mockIsAccepted = true;
+  });
+
+  const confirm = async (state: Partial<typeof mockGuardReady>) => {
+    mockGuard = { ...mockGuardReady, ...state };
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        isNewLayout
+      />,
+    );
+    await act(async () => {
+      getFooterActions().confirmButton?.props.onConfirm();
+    });
+  };
+
+  it('sends once the check has ended with nothing to accept', async () => {
+    await confirm({});
+    expect(mockBatchSend).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the check runs', { isChecking: true }],
+    ['the check runs again', { isWaiting: true }],
+    ['what was found isn’t accepted', { isCard: true, isTickNeeded: true }],
+  ])('sends nothing while %s, whatever asks it to', async (_name, state) => {
+    mockIsAccepted = false;
+    await confirm(state);
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('sends past a finding once it is accepted', async () => {
+    await confirm({ isCard: true, isTickNeeded: true });
+    expect(mockBatchSend).toHaveBeenCalledTimes(1);
   });
 });
 

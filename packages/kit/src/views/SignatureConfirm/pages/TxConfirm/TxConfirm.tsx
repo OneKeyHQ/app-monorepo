@@ -74,6 +74,10 @@ import {
   ApprovalAmountPanel,
 } from '../../components/ApproveEditor';
 import {
+  ConfirmFooterProvider,
+  ConfirmFooterRoom,
+} from '../../components/ConfirmSheet/ConfirmFooterRoom';
+import {
   ConfirmModalSizeProvider,
   useConfirmModalSize,
 } from '../../components/ConfirmSheet/ConfirmModalSize';
@@ -121,14 +125,13 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
-import { getSignGuardAllowance } from '../../components/SignatureConfirmPage/signGuardFinding';
 import {
   SignGuardNextRequest,
   SignGuardPush,
   useInPlacePageWithHeaderButton,
 } from '../../components/SignatureConfirmPage/SignGuardPush';
-import { useSignGuardCheckLimit } from '../../components/SignatureConfirmPage/signGuardTiming';
-import { useSignGuardDetails } from '../../components/SignatureConfirmPage/useSignGuardDetails';
+import { useInPlaceHeader } from '../../components/SignatureConfirmPage/useInPlaceHeader';
+import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import StakingInfo from '../../components/StakingInfo';
 import SwapInfo from '../../components/SwapInfo';
@@ -140,7 +143,6 @@ import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityC
 import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
-  getAddressRiskEvidence,
   getWalletSendPreview,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
@@ -211,12 +213,11 @@ function TxConfirm() {
     closeWindowAfterResolved: true,
   });
 
-  const { urlSecurityInfo, isRiskCheckPending, isRiskCheckFailed } =
-    useRiskDetection({
-      origin: sourceInfo?.origin ?? '',
-      walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
-      isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
-    });
+  const { urlSecurityInfo, isRiskCheckFailed, riskDetail } = useRiskDetection({
+    origin: sourceInfo?.origin ?? '',
+    walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
+    isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
+  });
 
   const { result: decodedTxs, isLoading: isBuildingDecodedTxs } =
     usePromiseResult(
@@ -650,10 +651,6 @@ function TxConfirm() {
     unsignedTxs: reactiveUnsignedTxs,
   });
 
-  const signGuardAllowance = useMemo(
-    () => getSignGuardAllowance({ kind: 'transaction', pageModel }),
-    [pageModel],
-  );
   const securityCheckModel = useMemo(
     () =>
       buildSecurityCheckModel({
@@ -667,8 +664,6 @@ function TxConfirm() {
         isTransactionSecurityPending,
         isTransactionSecurityApplicable,
         isPrimeUser,
-        isSiteCheckFailed: isRiskCheckFailed,
-        hasAllowance: Boolean(signGuardAllowance),
         intl,
       }),
     [
@@ -677,32 +672,43 @@ function TxConfirm() {
       intl,
       isBuildingDecodedTxs,
       isPrimeUser,
-      isRiskCheckFailed,
       isTransactionSecurityApplicable,
       isTransactionSecurityPending,
-      signGuardAllowance,
       sourceInfo?.origin,
       transactionSecurityRequestKey,
       transactionSecurityInfo,
       urlSecurityInfo,
     ],
   );
-  const isSignGuardPastLimit = useSignGuardCheckLimit({
-    isChecking: Boolean(pageModel) && securityCheckModel.isPending,
-    requestKey: securityCheckRequestKey,
-  });
-  // What the check left unchecked keeps a grey shield on the site line: still running past the limit, or failed.
-  const isSiteCheckIncomplete =
-    Boolean(pageModel) &&
-    ((isSignGuardPastLimit && isRiskCheckPending) || isRiskCheckFailed);
-  const siteState = getSignatureConfirmSiteState({
-    urlSecurityInfo,
-    isCheckIncomplete: isSiteCheckIncomplete,
-  });
   const siteHost = getSignatureConfirmSiteHost({
     sourceInfo,
     origin: sourceInfo?.origin,
   });
+  const displayComponents = useMemo(
+    () => decodedTxs?.flatMap(({ txDisplay }) => txDisplay?.components ?? []),
+    [decodedTxs],
+  );
+  const displayAlerts = useMemo(
+    () => decodedTxs?.flatMap(({ txDisplay }) => txDisplay?.alerts ?? []),
+    [decodedTxs],
+  );
+  const signGuardVerdict = useSignGuardVerdict({
+    isEnabled: Boolean(pageModel),
+    requestKey: securityCheckRequestKey,
+    model: securityCheckModel,
+    host: siteHost,
+    siteDetail: riskDetail,
+    isSiteCheckFailed: isRiskCheckFailed,
+    components: displayComponents,
+    alerts: displayAlerts,
+  });
+  // The site's mark arrives with what was found about it.
+  const siteState = signGuardVerdict
+    ? getSignatureConfirmSiteState({
+        origin: sourceInfo?.origin,
+        urlSecurityInfo,
+      })
+    : 'none';
   const queueCaption =
     queueUuids && queueIndex >= 0
       ? intl.formatMessage(
@@ -715,14 +721,13 @@ function TxConfirm() {
   );
   const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
-    (openDetails?: () => void) => (
+    () => (
       <SignatureConfirmHeaderTitle
         title={pageTitle ?? ''}
         host={siteHost}
         caption={queueCaption}
         siteState={siteState}
         isWide={isWide}
-        onPressSite={openDetails}
       />
     ),
     [isWide, pageTitle, queueCaption, siteHost, siteState],
@@ -889,28 +894,15 @@ function TxConfirm() {
       : { title: feeChoicesTitle, onBack: closeFeeChoices };
     inPlacePage = isFeeCustomOpen ? 'feeCustom' : 'feeChoices';
   }
-  const addressRisk = useMemo(
-    () => getAddressRiskEvidence(shownModel),
-    [shownModel],
-  );
-  const signGuardDetails = useSignGuardDetails({
-    model: securityCheckModel,
-    addressRisk,
+  const inPlaceHeaderProps = useInPlaceHeader({
     // From the wallet send's preview on, so the header is the same one before and after the request is read; the next
     // request in a row keeps it while it is read.
     isEnabled: Boolean(shownModel) || isNextRequestReading,
-    isPastCheckLimit: isSignGuardPastLimit,
-    allowance: signGuardAllowance,
-    origin: sourceInfo?.origin,
     renderRequestTitle,
     pushedPage,
-    requestKey: isQueueMode ? currentTxUuid : undefined,
     isWide,
   });
   const inPlaceDetails = useMemo(() => {
-    if (signGuardDetails.details) {
-      return signGuardDetails.details;
-    }
     if (isDataOpen) {
       return (
         <TxDataPage
@@ -979,7 +971,6 @@ function TxConfirm() {
     networkId,
     openApprovalCustom,
     openFeeCustom,
-    signGuardDetails.details,
     swapApprovalNeed,
     txDataGroup,
   ]);
@@ -1186,23 +1177,26 @@ function TxConfirm() {
         )}
       </YStack>
     );
-    // The new page: SignGuard's details push in over the request, in the same sheet.
+    // The new page: its data and the fee's choices open over the request, in the same sheet.
     return isNewLayoutPage ? (
-      <SignGuardPush
-        page={
-          isQueueMode ? (
-            <SignGuardNextRequest
-              position={queueIndex}
-              isReading={isNextRequestReading}
-            >
-              {content}
-            </SignGuardNextRequest>
-          ) : (
-            content
-          )
-        }
-        details={inPlaceDetails}
-      />
+      <>
+        <SignGuardPush
+          page={
+            isQueueMode ? (
+              <SignGuardNextRequest
+                position={queueIndex}
+                isReading={isNextRequestReading}
+              >
+                {content}
+              </SignGuardNextRequest>
+            ) : (
+              content
+            )
+          }
+          details={inPlaceDetails}
+        />
+        <ConfirmFooterRoom page={inPlacePage ?? 'request'} />
+      </>
     ) : (
       content
     );
@@ -1211,6 +1205,7 @@ function TxConfirm() {
     backupBlock.wallet,
     isQueueMode,
     queueIndex,
+    inPlacePage,
     isNextRequestReading,
     isNewLayoutPage,
     route.params.useFeeInTx,
@@ -1271,8 +1266,7 @@ function TxConfirm() {
   const isQueueSkipShown =
     isNewLayoutPage &&
     Boolean(isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) &&
-    !inPlacePage &&
-    !signGuardDetails.isDetailsOpen;
+    !inPlacePage;
   const renderQueueSkip = useCallback(
     () => (
       <Button
@@ -1316,7 +1310,6 @@ function TxConfirm() {
 
   // The data page's copy sits in the header, across from its ‹, as a message's does.
   const { copyText } = useClipboard();
-  const isDataCopyInHeader = isDataCopyShown && !signGuardDetails.isDetailsOpen;
   const renderDataCopy = useCallback(
     () => (
       <HeaderIconButton
@@ -1334,9 +1327,9 @@ function TxConfirm() {
     [copyText, intl, shownTxData],
   );
 
-  // The new page's header holds SignGuard's shield; MEV protection is a row there (T2.5), and one by one puts Skip there.
+  // The new page's header holds the site; MEV protection is a row there (T2.5), and one by one puts Skip there.
   let headerRight: typeof renderHeaderRight | undefined;
-  if (isDataCopyInHeader) {
+  if (isDataCopyShown) {
     headerRight = renderDataCopy;
   } else if (isQueueSkipShown) {
     headerRight = renderQueueSkip;
@@ -1344,53 +1337,57 @@ function TxConfirm() {
     headerRight = renderHeaderRight;
   }
 
-  const confirmSheetScrollProps = useConfirmSheetScrollProps();
+  const isHeaderLoading =
+    isNewLayoutPage && !shownModel && !isNextRequestReading;
+  const confirmSheetScrollProps = useConfirmSheetScrollProps({
+    isHeaderLoading,
+  });
   useConfirmSheetHardwareCap(accountId);
 
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
-      <Page
-        scrollEnabled
-        scrollProps={confirmSheetScrollProps}
-        // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
-        scrollFollowsKeyboard={!confirmSheetScrollProps}
-        onClose={handleOnClose}
-        safeAreaEnabled
-        testID={SignatureConfirmTestIDs.TxConfirmPage}
-      >
-        <Page.Header
-          title={pageTitle}
-          headerRight={headerRight}
-          unstable_headerRightItems={undefined}
-          {...(isNewLayoutPage && !shownModel && !isNextRequestReading
-            ? SIGNATURE_CONFIRM_LOADING_HEADER
-            : signGuardDetails.headerProps)}
-          {...confirmModal.headerProps}
-        />
-        <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
-          {renderTxQueueController()}
-          {renderTxConfirmContent()}
-        </Page.Body>
-        <TxConfirmActions
-          {...route.params}
-          accountId={accountId}
-          networkId={networkId}
-          isWalletNotBackedUp={backupBlock.isNotBackedUp}
-          securityCheckConfirmation={securityCheckModel.confirmation}
-          securityCheckAcknowledgementKey={
-            securityCheckModel.acknowledgementKey
-          }
-          isSecurityCheckNothingFound={securityCheckModel.isNothingFound}
-          isNewLayout={isNewLayoutPage}
-          inPlacePage={signGuardDetails.isDetailsOpen ? undefined : inPlacePage}
-          approvalCustomSave={approvalCustomSave}
-          isHighFeeReview={feeChoicesMode === 'highFee'}
-          onReviewHighFee={reviewHighFee}
-          signGuard={signGuardDetails.footer}
-          securityCheckRiskKey={securityCheckModel.riskKey}
-          isSignGuardPastLimit={isSignGuardPastLimit}
-        />
-      </Page>
+      <ConfirmFooterProvider isEnabled={isNewLayoutPage}>
+        <Page
+          scrollEnabled
+          scrollProps={confirmSheetScrollProps}
+          // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
+          scrollFollowsKeyboard={!confirmSheetScrollProps}
+          onClose={handleOnClose}
+          safeAreaEnabled
+          testID={SignatureConfirmTestIDs.TxConfirmPage}
+        >
+          <Page.Header
+            title={pageTitle}
+            headerRight={headerRight}
+            unstable_headerRightItems={undefined}
+            {...(isHeaderLoading
+              ? SIGNATURE_CONFIRM_LOADING_HEADER
+              : inPlaceHeaderProps)}
+            {...confirmModal.headerProps}
+          />
+          <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+            {renderTxQueueController()}
+            {renderTxConfirmContent()}
+          </Page.Body>
+          <TxConfirmActions
+            {...route.params}
+            accountId={accountId}
+            networkId={networkId}
+            isWalletNotBackedUp={backupBlock.isNotBackedUp}
+            securityCheckConfirmation={securityCheckModel.confirmation}
+            securityCheckAcknowledgementKey={
+              securityCheckModel.acknowledgementKey
+            }
+            isNewLayout={isNewLayoutPage}
+            inPlacePage={inPlacePage}
+            approvalCustomSave={approvalCustomSave}
+            isHighFeeReview={feeChoicesMode === 'highFee'}
+            onReviewHighFee={reviewHighFee}
+            signGuardVerdict={signGuardVerdict}
+            signGuardRequestKey={securityCheckRequestKey}
+          />
+        </Page>
+      </ConfirmFooterProvider>
     </ConfirmModalSizeProvider>
   );
 }

@@ -788,6 +788,8 @@ function BatchTxConfirm() {
             justifyContent="center"
             gap="$3"
             p="$5"
+            // Without a footer, the page keeps the footer's room at its end.
+            pb={confirmSheetFooterProps?.pb ?? '$5'}
           >
             <Icon name="ErrorOutline" size="$10" color="$iconCritical" />
             <SizableText size="$headingLg" textAlign="center">

@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+
+import { overlayStore } from '@onekeyfe/react-native-native-overlay';
+import { useNavigation } from '@react-navigation/core';
+import { useIntl } from 'react-intl';
+
+import {
+  SizableText,
+  glassBarItem,
+  useBackHandler,
+} from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { SignGuardHeaderLeftButton, SignGuardPushTitle } from './SignGuardPush';
+
+// The header's left button as each platform draws it: iOS 26 takes a modal's left button from its own items, not
+// headerLeft.
+export function getHeaderLeftProps(button: ReactElement) {
+  return platformEnv.isNativeIOS26Plus
+    ? { unstable_headerLeftItems: () => [glassBarItem(button)] }
+    : { headerLeft: () => button };
+}
+
+// A page pushed in place of the request goes back as its ‹ does. With a keyboard, Esc does; on the request it closes
+// and rejects, as the modal already does, and a dialog or menu over the page takes Esc first. Android's back, the
+// gesture or the key, does too (A2.1).
+export function useInPlaceBack({
+  isInPlace,
+  goBack,
+}: {
+  isInPlace: boolean;
+  goBack: () => void;
+}) {
+  useEffect(() => {
+    if (platformEnv.isNative || !isInPlace || typeof document === 'undefined') {
+      return undefined;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        overlayStore.resolveBack().kind !== 'pass'
+      ) {
+        return;
+      }
+      // Kept from the modal, whose own Esc would close the request.
+      event.stopPropagation();
+      if (event.type === 'keyup') {
+        goBack();
+      }
+    };
+    // On the document, ahead of the modal's own listener on the window: the window's listeners lose their capture flag
+    // to the app's resize wrapper, so a capture there would run after the modal's.
+    document.addEventListener('keydown', handleKey, true);
+    document.addEventListener('keyup', handleKey, true);
+    return () => {
+      document.removeEventListener('keydown', handleKey, true);
+      document.removeEventListener('keyup', handleKey, true);
+    };
+  }, [goBack, isInPlace]);
+  const handleBack = useCallback(() => {
+    goBack();
+    return true;
+  }, [goBack]);
+  useBackHandler(handleBack, platformEnv.isNativeAndroid && isInPlace);
+}
+
+// The header of a page whose other pages open in place of the request (the network fee's choices, its data…): the
+// request's own title, and, over a page pushed in its place, that page's with ‹ back to the request.
+export function useInPlaceHeader({
+  isEnabled,
+  renderRequestTitle,
+  pushedPage,
+  isWide,
+}: {
+  isEnabled: boolean;
+  renderRequestTitle: () => ReactNode;
+  // Depth 2 is a page pushed over another (the choices' custom fields).
+  pushedPage?: { title: string; onBack: () => void; depth?: number };
+  // In the desktop modal, the title leans left as the window's other titles.
+  isWide?: boolean;
+}) {
+  const intl = useIntl();
+  const navigation = useNavigation();
+  const isInPlace = Boolean(pushedPage);
+  const backRef = useRef(pushedPage?.onBack);
+  backRef.current = pushedPage?.onBack;
+  const goBack = useCallback(() => backRef.current?.(), []);
+  useInPlaceBack({ isInPlace, goBack });
+  // Header options stay set once given, so once a page has opened in place the left button is always stated: the close
+  // button comes back explicitly as that page closes.
+  const [hasOpened, setHasOpened] = useState(false);
+  if (isInPlace && !hasOpened) {
+    setHasOpened(true);
+  }
+  const pushedTitle = pushedPage?.title;
+  const depth = isInPlace ? (pushedPage?.depth ?? 1) : 0;
+  return useMemo(() => {
+    if (!isEnabled) {
+      return undefined;
+    }
+    // The title is always the same switch, so the site's mark and the change to a pushed page's title both animate. It
+    // sits centered over the site on the phone and in narrow windows (web headers lean left by default).
+    const titleProps = {
+      headerTitle: () => (
+        <SignGuardPushTitle
+          depth={depth}
+          request={renderRequestTitle()}
+          details={<SizableText size="$headingLg">{pushedTitle}</SizableText>}
+          isWide={isWide}
+        />
+      ),
+      headerTitleAlign: isWide ? ('left' as const) : ('center' as const),
+    };
+    if (!hasOpened) {
+      return titleProps;
+    }
+    return {
+      ...titleProps,
+      ...getHeaderLeftProps(
+        <SignGuardHeaderLeftButton
+          isBack={isInPlace}
+          backLabel={intl.formatMessage({ id: ETranslations.global_back })}
+          closeLabel={intl.formatMessage({ id: ETranslations.global_close })}
+          onBack={goBack}
+          onClose={() => navigation.goBack()}
+        />,
+      ),
+    };
+  }, [
+    depth,
+    goBack,
+    hasOpened,
+    intl,
+    isEnabled,
+    isInPlace,
+    isWide,
+    navigation,
+    pushedTitle,
+    renderRequestTitle,
+  ]);
+}

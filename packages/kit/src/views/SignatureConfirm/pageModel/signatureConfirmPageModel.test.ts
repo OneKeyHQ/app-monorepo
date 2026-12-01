@@ -18,7 +18,6 @@ import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
   findAddressTags,
-  getAddressRiskEvidence,
   getLeadLines,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
@@ -831,58 +830,30 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(
       page([addressComponent(OTHER, { tags })], { parseType: 'send' }).rows,
     ).toContain('recipient 0x7099… [Suspicious address?, Initial Transfer]');
-    expect(
-      getAddressRiskEvidence(
-        buildSignatureConfirmPageModel({
-          kind: 'transaction',
-          display: {
-            title: 'Send',
-            components: [addressComponent(OTHER, { tags })],
-            alerts: [],
-          },
-          parseType: 'send',
-          networkId: 'evm--1',
-          accountAddress: OWN,
-          toAddress: OTHER,
-          hasTxData: false,
-        }),
-      ),
-    ).toEqual({
-      title: 'Suspicious address',
-      address: OTHER,
-      tags: [{ text: 'Initial Transfer', tone: 'neutral' }],
-    });
   });
 
-  it('finds no flagged address in warning hints or a malicious tag', () => {
+  it('keeps a contract flagged amber on the page too', () => {
     expect(
-      getAddressRiskEvidence(
-        buildSignatureConfirmPageModel({
-          kind: 'transaction',
-          display: {
-            title: 'Send',
-            components: [
-              addressComponent(OTHER, {
-                tags: [
-                  { value: 'Initial interact', displayType: 'warning' },
-                  {
-                    value: 'Scam address',
-                    displayType: 'critical',
-                    isRiskReason: true,
-                  },
-                ],
-              }),
-            ],
-            alerts: [],
-          },
-          parseType: 'send',
-          networkId: 'evm--1',
-          accountAddress: OWN,
-          toAddress: OTHER,
-          hasTxData: false,
+      page([
+        addressComponent(CONTRACT, {
+          tags: [
+            {
+              value: 'Suspicious contract',
+              displayType: 'warning',
+              isRiskReason: true,
+            },
+          ],
         }),
-      ),
-    ).toBeUndefined();
+      ]),
+    ).toMatchObject({
+      rows: [
+        'network',
+        'fee',
+        'from',
+        'contract 0x3C44… [Suspicious contract?]',
+      ],
+      more: ['data'],
+    });
   });
 
   it('keeps a contract flagged red on the page instead of folding it', () => {
@@ -920,22 +891,19 @@ describe('buildSignatureConfirmPageModel', () => {
     });
   });
 
-  it('keeps folding a contract with no red tag', () => {
+  it('keeps folding a contract that isn’t flagged', () => {
     expect(
       page([
         addressComponent(CONTRACT, {
           tags: [
-            {
-              value: 'Suspicious address',
-              displayType: 'warning',
-              isRiskReason: true,
-            },
+            { value: 'OpenSea', displayType: 'default' },
+            { value: 'Initial interact', displayType: 'warning' },
           ],
         }),
       ]),
     ).toMatchObject({
       rows: ['network', 'fee', 'from'],
-      more: ['contract 0x3C44… [Suspicious address?]', 'data'],
+      more: ['contract 0x3C44… [OpenSea, Initial interact]', 'data'],
     });
   });
 

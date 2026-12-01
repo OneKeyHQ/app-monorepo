@@ -20,8 +20,6 @@ import {
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import {
-  PERMIT_FINDING_ID,
-  SITE_UNKNOWN_FINDING_ID,
   buildSecurityCheckModel,
   canRetryTransactionSecurityCheck,
   getCardSecurityFindings,
@@ -575,55 +573,6 @@ describe('securityCheckModel', () => {
       });
     },
   );
-
-  it("says the wallet's own request was checked once it is read and nothing turned up", () => {
-    const model = buildSecurityCheckModel({
-      kind: 'transaction',
-      decodedTxs: [buildDecodedTx()],
-      isPrimeUser: false,
-      isTransactionSecurityApplicable: false,
-      intl,
-    });
-    // The card keeps saying nothing; only SignGuard's button says Checked.
-    expect(model.status).toBeUndefined();
-    expect(model.isNothingFound).toBe(true);
-  });
-
-  it("keeps the wallet's own request unchecked while it is read, on a risky recipient, or after a local parse only", () => {
-    const build = (overrides: Partial<IDecodedTx>, isParserPending = false) =>
-      buildSecurityCheckModel({
-        kind: 'transaction',
-        decodedTxs: [buildDecodedTx(overrides)],
-        isParserPending,
-        isPrimeUser: false,
-        intl,
-      });
-    expect(build({}, true).isNothingFound).toBe(false);
-    expect(
-      build({
-        txDisplay: {
-          title: 'Send',
-          components: [buildAddressComponent({ displayType: 'critical' })],
-          alerts: [],
-        },
-      }).isNothingFound,
-    ).toBe(false);
-    expect(build({ isLocalParsed: true }).isNothingFound).toBe(false);
-  });
-
-  it('says a verified site was checked and leaves a site it could not place unsaid', () => {
-    const build = (level: EHostSecurityLevel) =>
-      buildSecurityCheckModel({
-        kind: 'transaction',
-        origin: 'https://app.example.com',
-        urlSecurityInfo: { level } as IHostSecurity,
-        decodedTxs: [buildDecodedTx()],
-        isPrimeUser: false,
-        intl,
-      });
-    expect(build(EHostSecurityLevel.Security).isNothingFound).toBe(true);
-    expect(build(EHostSecurityLevel.Unknown).isNothingFound).toBe(false);
-  });
 
   it('keeps an existing warning visible while Prime is still checking', () => {
     const model = buildSecurityCheckModel({
@@ -1337,106 +1286,6 @@ describe('securityCheckModel', () => {
       expect(model.confirmation).toBe('risk');
     },
   );
-
-  it('holds back a Permit parser alert while the site check runs, and lands it as a new risk when the site is unknown', () => {
-    const permitDisplay: ISignatureConfirmDisplay = {
-      ...parsedMessage,
-      alerts: [trustedArbitraryParserAlert],
-    };
-    const pending = buildSecurityCheckModel({
-      kind: 'message',
-      requestKey: 'permit-1',
-      origin: 'https://app.example.com',
-      messageDisplay: permitDisplay,
-      unsignedMessage: permitMessage,
-      intl,
-    });
-    expect(pending.confirmation).toBe('pending');
-    // A verified site would drop the alert, so it hasn't landed yet.
-    expect(pending.hasRisk).toBe(false);
-
-    const unknown = buildSecurityCheckModel({
-      kind: 'message',
-      requestKey: 'permit-1',
-      origin: 'https://app.example.com',
-      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
-      messageDisplay: permitDisplay,
-      unsignedMessage: permitMessage,
-      intl,
-    });
-    expect(unknown.hasRisk).toBe(true);
-    expect(unknown.riskKey).not.toBe(pending.riskKey);
-
-    const verified = buildSecurityCheckModel({
-      kind: 'message',
-      requestKey: 'permit-1',
-      origin: 'https://app.example.com',
-      urlSecurityInfo: verifiedSite,
-      messageDisplay: permitDisplay,
-      unsignedMessage: permitMessage,
-      intl,
-    });
-    expect(verified.hasRisk).toBe(false);
-    // Nothing new landed, so a request waiting on the check goes on.
-    expect(verified.riskKey).toBe(pending.riskKey);
-  });
-
-  it('keeps a Permit whose site check did not answer as unsettled as while the check runs (S2.15)', () => {
-    const permitDisplay: ISignatureConfirmDisplay = {
-      ...parsedMessage,
-      alerts: [trustedArbitraryParserAlert],
-    };
-    const base = {
-      kind: 'message' as const,
-      requestKey: 'permit-1',
-      origin: 'https://app.example.com',
-      messageDisplay: permitDisplay,
-      unsignedMessage: permitMessage,
-      isConfirmationRequired: true,
-      intl,
-    };
-    const pending = buildSecurityCheckModel({ ...base, hasAllowance: true });
-    // A failed check reads as an unknown site, which makes a Permit's sign method risky.
-    const failed = {
-      ...base,
-      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
-      isRiskSignMethod: true,
-      isSiteCheckFailed: true,
-    };
-
-    const unanswered = buildSecurityCheckModel({
-      ...failed,
-      hasAllowance: true,
-    });
-    expect(unanswered.isSiteUnanswered).toBe(true);
-    expect(unanswered.hasRisk).toBe(false);
-    expect(unanswered.riskKey).toBe(pending.riskKey);
-
-    // Without an allowance, the unknown site counts as it is.
-    const other = buildSecurityCheckModel(failed);
-    expect(other.isSiteUnanswered).toBe(false);
-    expect(other.hasRisk).toBe(true);
-  });
-
-  it('lands what does not hang on the site when the site check of a request with an allowance did not answer', () => {
-    const model = buildSecurityCheckModel({
-      kind: 'message',
-      requestKey: 'permit-1',
-      origin: 'https://app.example.com',
-      urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
-      messageDisplay: parsedMessage,
-      unsignedMessage: permitMessage,
-      isRiskSignMethod: true,
-      isSiteCheckFailed: true,
-      hasAllowance: true,
-      transactionSecurityInfo: buildTransactionSecurityResult(
-        EHostSecurityLevel.High,
-      ),
-      intl,
-    });
-    expect(model.isSiteUnanswered).toBe(true);
-    expect(model.hasRisk).toBe(true);
-  });
 
   it('keeps Security-site eth_sign gated by isRiskSignMethod', () => {
     // Intentional strengthening versus the historical Security short-circuit.
@@ -2283,103 +2132,6 @@ describe('getCardSecurityFindings presentation', () => {
   );
 });
 
-describe('securityCheckModel · a site that is not verified (S2.17)', () => {
-  const unknownSite = { level: EHostSecurityLevel.Unknown } as IHostSecurity;
-  const base = {
-    kind: 'message' as const,
-    origin: 'https://app.example.com',
-    urlSecurityInfo: unknownSite,
-    messageDisplay: { ...parsedMessage, alerts: [trustedGenericEnglishAlert] },
-    isRiskSignMethod: true,
-    accountAddress: '0xme',
-    intl,
-  };
-  const receiver = (address: string) =>
-    ({
-      ...buildAddressComponent({ address, tags: [] }),
-      label: 'Received address',
-      role: 'swapReceiver',
-    }) as unknown as ISignatureConfirmDisplay['components'][number];
-
-  it.each(['Permit', 'Order', 'OrderComponents'] as const)(
-    'names the site when nothing but the generic alert turned up on a %s',
-    (primaryType) => {
-      expect(
-        buildSecurityCheckModel({
-          ...base,
-          unsignedMessage: buildTypedDataMessage(primaryType),
-        }).isSiteUnverifiedOnly,
-      ).toBe(true);
-    },
-  );
-
-  it('keeps an order that pays out to the account itself', () => {
-    expect(
-      buildSecurityCheckModel({
-        ...base,
-        messageDisplay: {
-          ...base.messageDisplay,
-          components: [receiver('0xME')],
-        },
-        unsignedMessage: buildTypedDataMessage('Order'),
-      }).isSiteUnverifiedOnly,
-    ).toBe(true);
-  });
-
-  it.each([
-    [
-      'a flagged spender',
-      {
-        messageDisplay: {
-          ...parsedMessage,
-          alerts: [trustedGenericEnglishAlert],
-          components: [
-            buildAddressComponent({ displayType: 'critical', value: 'EOA' }),
-          ],
-        },
-      },
-    ],
-    ['a site check that failed', { isSiteCheckFailed: true }],
-    ['a verified site', { urlSecurityInfo: verifiedSite }],
-    [
-      'a suspicious site',
-      {
-        urlSecurityInfo: {
-          level: EHostSecurityLevel.Medium,
-        } as IHostSecurity,
-      },
-    ],
-    ['the wallet’s own request', { origin: undefined }],
-    [
-      'an order that pays out to another address',
-      {
-        messageDisplay: {
-          ...parsedMessage,
-          alerts: [trustedGenericEnglishAlert],
-          components: [receiver('0xsomeoneelse')],
-        },
-      },
-    ],
-  ])('keeps the usual state for %s', (_name, overrides) => {
-    expect(
-      buildSecurityCheckModel({
-        ...base,
-        unsignedMessage: permitMessage,
-        ...overrides,
-      }).isSiteUnverifiedOnly,
-    ).toBe(false);
-  });
-
-  it('leaves other typed data alone', () => {
-    expect(
-      buildSecurityCheckModel({
-        ...base,
-        unsignedMessage: buildTypedDataMessage('Login'),
-      }).isSiteUnverifiedOnly,
-    ).toBe(false);
-  });
-});
-
 describe('securityCheckModel · a revoke from a site that is not verified (6.10d)', () => {
   const revoke = {
     kind: 'message' as const,
@@ -2394,18 +2146,17 @@ describe('securityCheckModel · a revoke from a site that is not verified (6.10d
   const ids = (model: ReturnType<typeof buildSecurityCheckModel>) =>
     model.findings.map((finding) => finding.id);
 
-  it('confirms as usual, the site keeping its grey ?', () => {
+  it('confirms as usual, the site still unverified', () => {
     const model = buildSecurityCheckModel(revoke);
     expect(model.confirmation).toBe('none');
-    expect(model.isSiteUnverifiedOnly).toBe(false);
-    expect(ids(model)).toContain(SITE_UNKNOWN_FINDING_ID);
-    expect(ids(model)).not.toContain(PERMIT_FINDING_ID);
+    expect(ids(model)).toContain('site-unknown');
+    expect(ids(model)).not.toContain('message-permit');
   });
 
   it('keeps today’s warning where the page doesn’t read it as a revoke', () => {
     const model = buildSecurityCheckModel({ ...revoke, isRevoke: undefined });
     expect(model.confirmation).toBe('risk');
-    expect(ids(model)).toContain(PERMIT_FINDING_ID);
+    expect(ids(model)).toContain('message-permit');
   });
 
   it.each([

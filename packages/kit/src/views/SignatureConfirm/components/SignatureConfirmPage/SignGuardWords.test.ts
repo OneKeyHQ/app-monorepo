@@ -5,6 +5,10 @@ jest.mock('react-native-reanimated', () => ({
   Easing: { bezier: () => () => 0 },
 }));
 jest.mock('@onekeyhq/components', () => ({}));
+jest.mock('../SimilarAddressDialog/SignGuardIcon', () => ({
+  __esModule: true,
+  default: () => null,
+}));
 
 type ISlots = Parameters<typeof rollSignGuardSlots>[0];
 

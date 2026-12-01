@@ -17,67 +17,24 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type {
-  IIconProps,
-  IKeyOfIcons,
-  ISizableTextProps,
-} from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SIGN_GUARD_EASE_OUT, SignGuardWords } from './SignGuardWords';
 
-import type { ISignGuardWords } from './SignGuardWords';
 import type { AccessibilityActionEvent, LayoutChangeEvent } from 'react-native';
 
-type ITone = 'caution' | 'critical' | 'neutral';
-
-const LOOK: Record<
-  ITone,
-  {
-    bg: string;
-    borderColor: string;
-    color: ISizableTextProps['color'];
-    icon: IKeyOfIcons;
-    iconColor: IIconProps['color'];
-    fill: string;
-    fillColor: ISizableTextProps['color'];
-    fillIconColor: IIconProps['color'];
-  }
-> = {
-  // A warning sits on the pale caution surface, ringed so it holds against the sheet.
-  caution: {
-    bg: '$bgCautionSubdued',
-    borderColor: '$caution4',
-    color: '$text',
-    icon: 'ShieldExclamationSolid',
-    iconColor: '$iconCaution',
-    fill: '$bgPrimary',
-    fillColor: '$textInverse',
-    fillIconColor: '$iconInverse',
-  },
-  // Nothing was found, the check just isn't done: grey, with the shield's question.
-  neutral: {
-    bg: '$bgStrong',
-    borderColor: '$transparent',
-    color: '$text',
-    icon: 'ShieldQuestionOutline',
-    iconColor: '$iconSubdued',
-    fill: '$bgPrimary',
-    fillColor: '$textInverse',
-    fillIconColor: '$iconInverse',
-  },
-  critical: {
-    bg: '$bgCritical',
-    borderColor: '$transparent',
-    color: '$textCritical',
-    icon: 'ErrorSolid',
-    iconColor: '$iconCritical',
-    fill: '$bgCriticalStrong',
-    fillColor: '$textOnColor',
-    fillIconColor: '$iconOnColor',
-  },
-};
+// It sits on the pale caution surface, ringed so it holds against the sheet; the time fills in black.
+const LOOK = {
+  bg: '$bgCautionSubdued',
+  borderColor: '$caution4',
+  color: '$text',
+  iconColor: '$iconCaution',
+  fill: '$bgPrimary',
+  fillColor: '$textInverse',
+  fillIconColor: '$iconInverse',
+} as const;
 
 // Let go before full, the fill drains in 300 ms; held, the capsule sinks to 0.97, and light ticks mark a quarter, a half
 // and three quarters.
@@ -108,76 +65,46 @@ const FEEL = platformEnv.isNativeAndroid
 // again in the system's own dialog, which names the risk. iOS sends the double-tap as a tap of its own; Android as the
 // activate action.
 const CONFIRM_ANYWAY_ACTION = 'confirmAnyway';
-// Not available yet (the statement isn't ticked, the request is blocked): the disabled surface, as the confirm button's.
-const DISABLED_LOOK = {
-  bg: '$bgDisabled',
-  borderColor: '$transparent',
-  color: '$textDisabled',
-  iconColor: '$iconDisabled',
-} as const;
 
 function Words({
-  tone,
   text,
   icon,
   onFill,
-  disabled,
-  rollFrom,
 }: {
-  tone: ITone;
   text: string;
-  icon?: IKeyOfIcons;
+  icon: IKeyOfIcons;
   onFill?: boolean;
-  disabled?: boolean;
-  rollFrom?: ISignGuardWords;
 }) {
-  const look = LOOK[tone];
-  let color = onFill ? look.fillColor : look.color;
-  let iconColor = onFill ? look.fillIconColor : look.iconColor;
-  if (disabled) {
-    color = DISABLED_LOOK.color;
-    iconColor = DISABLED_LOOK.iconColor;
-  }
   return (
     <XStack h="$14" px="$4" alignItems="center" justifyContent="center">
       <SignGuardWords
         isEntering
-        rollFrom={rollFrom}
-        words={{ text, color, icon: icon ?? look.icon, iconColor }}
+        words={{
+          text,
+          color: onFill ? LOOK.fillColor : LOOK.color,
+          icon,
+          iconColor: onFill ? LOOK.fillIconColor : LOOK.iconColor,
+        }}
       />
     </XStack>
   );
 }
 
-// Going ahead past a finding takes a hold: the fill shows the time, and only lifting the finger once it is full confirms. A
-// slide off the button lets go.
+// Going ahead with what asks for a look first takes a hold: the fill shows the time, and only lifting the finger once it
+// is full confirms. A slide off the button lets go.
 export function SignGuardHoldButton({
-  tone,
   icon,
   holdMs,
-  disabled,
-  waitsForStatement,
-  rollFrom,
   reason,
   onHeld,
 }: {
-  tone: ITone;
-  // In place of the tone's shield, when what is held past is not SignGuard's (an unusually high fee).
-  icon?: IKeyOfIcons;
+  icon: IKeyOfIcons;
   holdMs: number;
-  disabled?: boolean;
-  // Only the statement in the details is left to tick: the hold keeps its own look, faded, instead of the disabled one.
-  waitsForStatement?: boolean;
-  // The words of the button this hold takes the place of, rolled out before its own roll in.
-  rollFrom?: ISignGuardWords;
   // What is gone past, for the dialog a screen reader goes ahead through.
-  reason?: string;
+  reason: string;
   onHeld: () => void;
 }) {
   const intl = useIntl();
-  const look = LOOK[tone];
-  const isFaded = Boolean(disabled && waitsForStatement);
-  const isDisabledLook = Boolean(disabled && !waitsForStatement);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isFull, setIsFull] = useState(false);
   const isOff = useRef(false);
@@ -217,7 +144,6 @@ export function SignGuardHoldButton({
   };
   const gesture = Gesture.LongPress()
     .runOnJS(true)
-    .enabled(!disabled)
     .minDuration(holdMs)
     .maxDistance(size.height || 56)
     .onBegin(() => {
@@ -275,9 +201,6 @@ export function SignGuardHoldButton({
     id: ETranslations.sign_guard_confirm_anyway__action,
   });
   const askConfirmAnyway = () => {
-    if (disabled) {
-      return;
-    }
     Alert.alert(confirmAnywayText, reason, [
       {
         text: intl.formatMessage({ id: ETranslations.global_cancel }),
@@ -314,15 +237,13 @@ export function SignGuardHoldButton({
           tabIndex={0}
           role="button"
           aria-label={text}
-          aria-disabled={disabled}
           accessibilityActions={accessibilityActions}
           onAccessibilityAction={handleAccessibilityAction}
           onAccessibilityTap={askConfirmAnyway}
           h="$14"
           borderRadius="$full"
           borderCurve="continuous"
-          bg={isDisabledLook ? DISABLED_LOOK.bg : look.bg}
-          opacity={isFaded ? 0.5 : 1}
+          bg={LOOK.bg}
           overflow="hidden"
           onLayout={handleLayout}
         >
@@ -336,18 +257,10 @@ export function SignGuardHoldButton({
             borderRadius="$full"
             borderCurve="continuous"
             borderWidth="$px"
-            borderColor={
-              isDisabledLook ? DISABLED_LOOK.borderColor : look.borderColor
-            }
+            borderColor={LOOK.borderColor}
             pointerEvents="none"
           />
-          <Words
-            tone={tone}
-            text={text}
-            icon={icon}
-            disabled={isDisabledLook}
-            rollFrom={rollFrom}
-          />
+          <Words text={text} icon={icon} />
           {/* The fill waits for the button's width: unmeasured, it would cover the whole button for a frame. */}
           {size.width > 0 ? (
             <Animated.View
@@ -376,10 +289,10 @@ export function SignGuardHoldButton({
                 bottom={0}
                 left={0}
                 right={0}
-                bg={look.fill}
+                bg={LOOK.fill}
               />
               <Animated.View style={fillWordsStyle}>
-                <Words tone={tone} text={text} icon={icon} onFill />
+                <Words text={text} icon={icon} onFill />
               </Animated.View>
             </Animated.View>
           ) : null}

@@ -25,6 +25,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
   CONFIRM_WIDE_LINE,
@@ -213,6 +214,10 @@ type IProps = {
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
 
+// Folded, Show more ends the page with a row's padding under it, so it keeps with the rows above rather than the button
+// under the page; open, its last row ends the page as any row does.
+const FOLDED_MORE_PB = 12;
+
 function MessageFields({
   fields,
 }: {
@@ -260,15 +265,12 @@ function MessageFields({
 }
 
 // A message reads as written, on a card: text in the page's type, typed data field by field under its type and app, and
-// bytes that aren't text in mono. Bytes SignGuard can't read say so under the card (T1.12); the button confirms as usual.
+// bytes that aren't text in mono; the footer's card says nobody could read them (T1.12).
 export function SignatureConfirmMessage({
   content,
-  isUnreadable,
 }: {
   content: ISignatureConfirmMessageContent;
-  isUnreadable?: boolean;
 }) {
-  const intl = useIntl();
   let body: ReactNode;
   if (content.kind === 'text') {
     body = (
@@ -301,25 +303,9 @@ export function SignatureConfirmMessage({
       </>
     );
   }
-  const card = (
+  return (
     <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$3" gap="$3">
       {body}
-    </YStack>
-  );
-  if (!isUnreadable) {
-    return card;
-  }
-  return (
-    <YStack gap="$2">
-      {card}
-      <XStack gap="$1.5" alignItems="center">
-        <Icon name="ShieldQuestionOutline" size="$3.5" color="$iconSubdued" />
-        <SizableText size="$bodySm" color="$textSubdued" flexShrink={1}>
-          {intl.formatMessage({
-            id: ETranslations.sign_guard_cannot_read_signature__title,
-          })}
-        </SizableText>
-      </XStack>
     </YStack>
   );
 }
@@ -394,6 +380,7 @@ function SignatureConfirmPageBody(props: IProps) {
   } = props;
   const intl = useIntl();
   const isWide = useIsConfirmWide();
+  const flaggedRowRef = useConfirmFlaggedRowRef();
   // Show more's line answers a tap at once; its rows can stay a moment longer, while the page scrolls back before they fold.
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isMoreShown, setIsMoreShown] = useState(false);
@@ -420,8 +407,10 @@ function SignatureConfirmPageBody(props: IProps) {
     if (isMoreOpen) {
       setIsMoreOpen(false);
       isRevealPendingRef.current = false;
-      fold(moreRowsRef.current as unknown as HostInstance | null, () =>
-        setIsMoreShown(false),
+      fold(
+        moreRowsRef.current as unknown as HostInstance | null,
+        () => setIsMoreShown(false),
+        FOLDED_MORE_PB,
       );
       return;
     }
@@ -798,13 +787,17 @@ function SignatureConfirmPageBody(props: IProps) {
             </SignatureConfirmValueText>
           </Row>
         );
-      case 'address':
+      case 'address': {
+        const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
         return (
-          <Row key={index} label={addressLabel(row)} alignTop>
-            <AddressText address={row.address} />
-            <SignatureConfirmTags tags={row.tags} />
-          </Row>
+          <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
+            <Row label={addressLabel(row)} alignTop>
+              <AddressText address={row.address} />
+              <SignatureConfirmTags tags={row.tags} />
+            </Row>
+          </YStack>
         );
+      }
       case 'time': {
         const time = row.role === 'other' ? undefined : TIME_ROWS[row.role];
         return (
@@ -955,9 +948,7 @@ function SignatureConfirmPageBody(props: IProps) {
   } else if (model?.more.length) {
     const moreRows = model.more.map(renderRow);
     more = (
-      // Folded, Show more ends the page with a row's padding under it, so it keeps with the rows above rather than the
-      // button under the page; open, its last row ends the page as any row does.
-      <YStack ref={moreRef} mt="$1" pb={isMoreShown ? '$0' : '$3'}>
+      <YStack ref={moreRef} mt="$1" pb={isMoreShown ? 0 : FOLDED_MORE_PB}>
         <SignatureConfirmMoreToggle
           isOpen={isMoreOpen}
           onPress={toggleMore}

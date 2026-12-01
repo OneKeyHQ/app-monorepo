@@ -17,7 +17,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAcknowledgement';
-import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
@@ -32,31 +31,30 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { useConfirmModalFooterProps } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  ConfirmFooterBox,
+  useConfirmFooterOverProps,
+} from '../ConfirmSheet/ConfirmFooterRoom';
+import {
+  useConfirmModalFooterProps,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
 import {
   ConfirmSheetFooterCurtain,
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
-import { SignGuardConfirmButton } from '../SignatureConfirmPage/SignGuardButton';
+import { getSignGuardCardTop } from '../SignatureConfirmPage/signGuardCard';
+import { SignGuardHeard } from '../SignatureConfirmPage/SignGuardCardParts';
 import {
-  SIGN_GUARD_FINDING_SURFACE,
-  SignGuardFindingFooter,
-} from '../SignatureConfirmPage/SignGuardFindingFooter';
-import {
-  showSignGuardNotSent,
-  useSignGuardHardwareCancel,
-  useSignGuardWait,
-} from '../SignatureConfirmPage/signGuardTiming';
-import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
+  SignGuardFooter,
+  useSignGuardFooter,
+} from '../SignatureConfirmPage/SignGuardFooter';
+import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
 
 import { useConfirmGlyph } from './useConfirmGlyph';
 
-import type {
-  ISecurityCheckConfirmation,
-  ISecurityCheckStatus,
-} from '../SecurityCheckCard';
-import type { ISignGuardSurface } from '../SignatureConfirmPage/SignGuardWords';
-import type { ISignGuardFooterState } from '../SignatureConfirmPage/useSignGuardDetails';
+import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict';
 
 type IProps = {
   accountId: string;
@@ -66,18 +64,14 @@ type IProps = {
   isWalletNotBackedUp?: boolean;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
-  securityCheckStatus?: ISecurityCheckStatus;
-  // The new confirm page: one button carries SignGuard's check.
+  // The new confirm page: one button carries SignGuard's check, and grows into a card when something was found.
   isNewLayout?: boolean;
   // The message is still being read: the button waits, so nothing is signed before it is on screen.
   isPageLoading?: boolean;
   // The message is open in place of the request (S7.3): the page has no button until ‹ brings the request back.
   isInPlacePageOpen?: boolean;
-  signGuard?: ISignGuardFooterState;
-  // What there is to accept so far, so a confirmed request still waiting for the check can tell a new finding.
-  securityCheckRiskKey?: string;
-  // The check ran past its limit: the button confirms as usual while it carries on.
-  isSignGuardPastLimit?: boolean;
+  // What SignGuard said about the message, once its check has ended.
+  signGuardVerdict?: ISignGuardVerdict;
   sourceInfo?: IDappSourceInfo;
   walletInternalSign?: boolean;
   skipBackupCheck?: boolean;
@@ -87,25 +81,22 @@ type IProps = {
 };
 
 function MessageConfirmActions(props: IProps) {
-  // In the confirm sheet, iOS keeps the bottom inset under the page; the footer only adds what that leaves short.
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   // In the desktop modal the footer's button sits at its right.
   const confirmModalFooterProps = useConfirmModalFooterProps(
     Boolean(props.isNewLayout),
   );
+  const isWide = useIsConfirmWide();
   const {
     accountId,
     networkId,
     unsignedMessage,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
-    securityCheckStatus,
     isNewLayout,
     isPageLoading,
     isInPlacePageOpen,
-    signGuard,
-    securityCheckRiskKey,
-    isSignGuardPastLimit,
+    signGuardVerdict,
     sourceInfo,
     walletInternalSign,
     skipBackupCheck,
@@ -380,133 +371,101 @@ function MessageConfirmActions(props: IProps) {
     }
   });
 
-  // A risk to accept goes through SignGuard's own footer; without its finding the page keeps today's buttons.
-  const isGuardButton =
-    Boolean(isNewLayout) && (!showTakeRiskAlert || Boolean(signGuard));
   const { pop } = usePageNavigation();
-
-  const waitForSignGuard = useSignGuardWait({
-    isEnabled: Boolean(isNewLayout),
-    isChecking: isSecurityCheckPending,
-    riskKey: securityCheckRiskKey ?? '',
-    findingKind: signGuard?.finding.kind,
+  const guard = useSignGuardFooter({
+    verdict: signGuardVerdict,
+    isPending: isSecurityCheckPending,
+    isLoading: Boolean(isPageLoading),
+    requestKey: String(sourceInfo?.id ?? ''),
+    isInFront: !isInPlacePageOpen,
   });
-  // The request waits for SignGuard behind the button's spinner; a stop leaves the button on the finding it names.
-  const [isAwaitingSignGuard, setIsAwaitingSignGuard] = useState(false);
-  // A hardware wallet's signature that went on with the check still running is cancelled on the device by a finding
-  // (S3.2).
-  const takeSignGuardCancel = useSignGuardHardwareCancel({
-    isEnabled:
-      Boolean(isNewLayout) &&
-      (accountUtils.isHwAccount({ accountId }) ||
-        accountUtils.isQrAccount({ accountId })),
-    isSigning: isLoading,
-    riskKey: securityCheckRiskKey ?? '',
-    // A site that turns out unverified while the device asks cancels it there too: an order has no look before the tap.
-    findingKind: signGuard?.finding.isSiteUnverified
-      ? 'warning'
-      : signGuard?.finding.kind,
-  });
-  const handleGuardedSign = useCallback(async () => {
-    setIsAwaitingSignGuard(true);
-    try {
-      // Confirmed while SignGuard's check still runs (past its limit): the signature waits for it, and a finding stops it.
-      const { isStopped, findingKind } = await waitForSignGuard();
-      if (isStopped) {
-        showSignGuardNotSent(intl, findingKind);
-        return;
-      }
-      if (cancelCalledRef.current) {
-        return;
-      }
-      try {
-        await handleSignMessage(pop);
-      } catch (error) {
-        // Cancelled on the device for a finding: not signed, and the request stays for it (S3.3).
-        const cancelledFor = takeSignGuardCancel();
-        if (!cancelledFor) {
-          throw error;
-        }
-        (error as IOneKeyError).autoToast = false;
-        showSignGuardNotSent(intl, cancelledFor);
-      }
-    } finally {
-      setIsAwaitingSignGuard(false);
+  const { isAccepted: isTicked, setAccepted: setTicked } =
+    useScopedAcknowledgement(guard.key);
+  const handleGuardedSign = () => {
+    // Whatever the button shows, nothing is signed before the check has ended and what it found is accepted.
+    if (
+      guard.isChecking ||
+      guard.isWaiting ||
+      (guard.isTickNeeded && !isTicked)
+    ) {
+      return;
     }
-  }, [handleSignMessage, intl, pop, takeSignGuardCancel, waitForSignGuard]);
-  const isGuardSending = isLoading || isAwaitingSignGuard;
-  // An unfinished check that ends with nothing found, its details still open, confirms as usual from there; one whose site
-  // check didn't answer never ends.
-  const isIncompleteDone =
-    signGuard?.finding.kind === 'incomplete' &&
-    !signGuard.finding.isSiteUnverified &&
-    !signGuard.finding.isSiteUnanswered &&
-    !isSecurityCheckPending;
-  const isFindingShown = Boolean(
-    signGuard && !isGuardSending && !isIncompleteDone,
-  );
-  // A finding takes over whatever button was on screen, and eases from its surface.
-  let guardSurface: ISignGuardSurface = 'waiting';
-  if (isFindingShown && signGuard) {
-    // A malicious finding's details put Reject, on the action's surface, where its light red button was.
-    guardSurface =
-      signGuard.finding.kind === 'critical' && signGuard.isDetailsOpen
-        ? 'action'
-        : SIGN_GUARD_FINDING_SURFACE[signGuard.finding.kind];
-  } else if (
-    isGuardSending ||
-    isSignGuardPastLimit ||
-    !isSecurityCheckPending
-  ) {
-    guardSurface = 'action';
-  }
-  const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
-
-  const renderGuardButton = () => {
-    if (isInPlacePageOpen) {
-      return undefined;
-    }
-    if (isFindingShown && signGuard) {
-      return (
-        <SignGuardFindingFooter
-          // Each new risk is a new button: it eases in afresh and ignores taps for a moment.
-          key={securityCheckRiskKey}
-          finding={signGuard.finding}
-          isDetailsOpen={signGuard.isDetailsOpen}
-          hasLooked={signGuard.hasLooked}
-          isStatementTicked={signGuard.isStatementTicked}
-          goAheadSlot={signGuard.goAheadSlot}
-          setGoAhead={signGuard.setGoAhead}
-          isBlocked={false}
-          enteredFrom={previousGuardSurface}
-          onOpenDetails={signGuard.onOpenDetails}
-          onConfirm={() => {
-            // The hold is the acceptance.
-            setSecurityCheckAccepted(true);
-            void handleGuardedSign();
-          }}
+    void handleSignMessage(pop);
+  };
+  const referral = shouldShowReferralCheckbox ? (
+    <Checkbox
+      testID={SignatureConfirmTestIDs.MessageConfirmReferralCheckbox}
+      label={intl.formatMessage({
+        id: ETranslations.wallet_use_onekey_hl_discount,
+      })}
+      value={isReferralChecked}
+      onChange={handleReferralCheckboxChange}
+    />
+  ) : null;
+  const shownPage = isInPlacePageOpen ? 'message' : 'request';
+  const guardFooter = useSignGuardPushFooter({
+    page: shownPage,
+    isWide: isWide && !guard.isCard,
+    renderButton: (page) =>
+      page === 'message' ? undefined : (
+        <SignGuardFooter
+          state={guard}
+          // A watch-only account can't sign; the button says so before the tap (S5.3).
+          label={confirmLabel}
+          glyph={confirmGlyph}
+          isInternalRequest={!sourceInfo?.origin}
+          isSending={isLoading}
+          isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
+          isTicked={isTicked}
+          tickTestID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
+          onTick={setTicked}
+          extra={guard.isCard ? referral : undefined}
+          onConfirm={handleGuardedSign}
           onReject={handleOnCancel}
         />
-      );
-    }
+      ),
+  });
+  const isCardShown = guard.isCard && !isInPlacePageOpen;
+  const confirmFooterOverProps = useConfirmFooterOverProps({
+    hasButton: guardFooter.hasButton,
+  });
+
+  if (isNewLayout) {
     return (
-      <SignGuardConfirmButton
-        // A watch-only account can't sign; the button says so before the tap (S5.3).
-        label={confirmLabel}
-        glyph={confirmGlyph}
-        isChecking={isSecurityCheckPending}
-        isLoading={Boolean(isPageLoading)}
-        isInternalRequest={!sourceInfo?.origin}
-        isPastCheckLimit={Boolean(isSignGuardPastLimit)}
-        isNothingFound={securityCheckStatus === 'success'}
-        isSending={isGuardSending}
-        isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
-        onConfirm={() => {
-          void handleGuardedSign();
-        }}
-      />
+      <Page.Footer
+        disableKeyboardAnimation
+        testID={SignatureConfirmTestIDs.MessageConfirmFooter}
+      >
+        <Page.FooterActions
+          testID={SignatureConfirmTestIDs.MessageConfirmActions}
+          {...confirmSheetFooterProps}
+          {...confirmModalFooterProps}
+          {...confirmFooterOverProps}
+          // A card stands over the page; the plain footer, and a page whose button waits for the sheet to fit it, don't.
+          {...(isCardShown || guardFooter.isClear
+            ? { bg: '$transparent' }
+            : null)}
+          // ✕ in the header rejects when the button stands alone.
+          confirmButton={guardFooter.button}
+        >
+          <ConfirmFooterBox
+            page={shownPage}
+            isCard={isCardShown}
+            isGrowing={guard.isGrowing}
+            cardTop={getSignGuardCardTop(isWide)}
+            isAboutRow={guard.hasFlaggedRow}
+          />
+          <SignGuardHeard words={guard.heard} isRed={guard.isRed} />
+          <ConfirmSheetFooterCurtain />
+          {guard.isCard ? null : (
+            <Stack gap="$3" flexShrink={1}>
+              {referral}
+            </Stack>
+          )}
+        </Page.FooterActions>
+      </Page.Footer>
     );
-  };
+  }
 
   return (
     <Page.Footer
@@ -515,32 +474,20 @@ function MessageConfirmActions(props: IProps) {
     >
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.MessageConfirmActions}
-        {...confirmSheetFooterProps}
-        {...confirmModalFooterProps}
         onConfirmText={intl.formatMessage({
           id: ETranslations.dapp_connect_confirm,
         })}
-        onConfirm={
-          isGuardButton ? undefined : (params) => handleSignMessage(params)
-        }
-        // ✕ in the header rejects when the button stands alone.
-        onCancel={isGuardButton ? undefined : handleOnCancel}
-        confirmButton={isGuardButton ? renderGuardButton() : undefined}
-        confirmButtonProps={
-          isGuardButton
-            ? undefined
-            : {
-                loading: isLoading,
-                disabled:
-                  isSecurityCheckPending ||
-                  (showTakeRiskAlert && !continueOperate),
-                variant: showTakeRiskAlert ? 'destructive' : 'primary',
-              }
-        }
+        onConfirm={(params) => handleSignMessage(params)}
+        onCancel={handleOnCancel}
+        confirmButtonProps={{
+          loading: isLoading,
+          disabled:
+            isSecurityCheckPending || (showTakeRiskAlert && !continueOperate),
+          variant: showTakeRiskAlert ? 'destructive' : 'primary',
+        }}
       >
-        <ConfirmSheetFooterCurtain />
         <Stack gap="$3" flexShrink={1}>
-          {showTakeRiskAlert && !isGuardButton ? (
+          {showTakeRiskAlert ? (
             <Checkbox
               testID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
               label={intl.formatMessage({
@@ -553,16 +500,7 @@ function MessageConfirmActions(props: IProps) {
               }}
             />
           ) : null}
-          {shouldShowReferralCheckbox ? (
-            <Checkbox
-              testID={SignatureConfirmTestIDs.MessageConfirmReferralCheckbox}
-              label={intl.formatMessage({
-                id: ETranslations.wallet_use_onekey_hl_discount,
-              })}
-              value={isReferralChecked}
-              onChange={handleReferralCheckboxChange}
-            />
-          ) : null}
+          {referral}
         </Stack>
       </Page.FooterActions>
     </Page.Footer>

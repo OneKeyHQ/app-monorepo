@@ -89,7 +89,7 @@ function useRiskDetection({
             );
           })
         : ({} as IHostSecurity);
-      return { origin, info, isFailed };
+      return { origin, info, isFailed: isFailed || info.isCheckFailed };
     },
     [origin],
     { undefinedResultIfReRun: true },
@@ -278,11 +278,16 @@ function useRiskDetection({
     urlSecurityInfo,
     riskLevel,
     isRiskSignMethod,
-    // The site check is still running, or didn't finish (timed out or failed).
-    isRiskCheckPending,
+    // The site check didn't finish (timed out or failed).
     isRiskCheckFailed: Boolean(
       isBackendSecurityResultCurrent && backendSecurityResult.isFailed,
     ),
+    // The server's sentence about the site, while the level is the one it was said for: WalletConnect's identity check
+    // can overrule the level, and the sentence would then be about another one.
+    riskDetail:
+      urlSecurityInfo && urlSecurityInfo.level === backendSecurityInfo?.level
+        ? urlSecurityInfo.detail?.content
+        : undefined,
   };
 }
 

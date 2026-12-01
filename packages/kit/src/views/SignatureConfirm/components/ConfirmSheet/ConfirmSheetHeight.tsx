@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,7 +27,8 @@ import type { HostInstance, LayoutChangeEvent, ViewStyle } from 'react-native';
 const MAX_SCREEN_SHARE = 0.85;
 const HARDWARE_MAX_SCREEN_SHARE = 0.81;
 // Before the page has measured itself, the sheet opens at about the height of the confirmation's skeleton on a phone
-// (S1.1): its body, the sheet's header and the footer's button. The skeleton has no Show more line.
+// (S1.1): its body, the sheet's header and the footer's button, without iOS's room under the button. The skeleton has no
+// Show more line.
 const OPENING_HEIGHT = 312;
 // The sheet's first page is laid out once before iOS adds its header; its first view waits this long at most for the
 // layout that follows. The header comes some 70 ms later, but a page that takes the sheet over while it is still rising
@@ -35,8 +37,9 @@ const FIRST_LAYOUT_HOLD_MS = 800;
 // iOS 26 floats a sheet 8 pt in from the screen's edges by drawing it smaller: the page keeps the screen's width and is
 // drawn at (width - 16) / width.
 const FLOAT_INSET = 8;
-// The least room under the footer's button: iOS keeps the screen's bottom inset of the sheet below the page, and the
-// footer adds what that leaves short.
+// The footer's button stays out of the screen's bottom inset, clear of the home indicator. This is the least room under it
+// where there is none: in a floating sheet as much as at its sides, in one attached to the screen's bottom a bit more.
+const FLOAT_FOOTER_MIN_BOTTOM = 20;
 const FOOTER_MIN_BOTTOM = 27;
 // With the keyboard up, iOS docks the sheet on it, edge to edge, and lifts it at most to the status bar; under the page
 // it keeps this strip above the keyboard.
@@ -55,6 +58,8 @@ type IConfirmSheet = {
   maxHeightRef: { current: number };
   // The sheet's height less the page's scroll view: its header and footer, as the last page measured them.
   chromeRef: { current: number | undefined };
+  // The room the page keeps at its end for the footer lying over it.
+  footerRoomRef: { current: number };
   // What waits for the page's scroll view to stop scrolling (a fold that scrolled back first).
   scrollEndRef: { current: (() => void) | undefined };
   footerBottom: number;
@@ -76,7 +81,8 @@ const LAYOUT_NOISE = 0.01;
 const ConfirmSheetContext = createContext<IConfirmSheet | undefined>(undefined);
 
 // The confirm sheet's height, set by the page inside it. The sheet fits the page; iOS keeps the screen's bottom inset
-// below it, so nothing inside keeps that inset itself.
+// below it, and the page reaches down over that to the sheet's own edge, so a card in the footer can stand as close to it
+// as to the sides. The footer keeps its button clear of the inset; nothing else inside keeps it.
 export function ConfirmSheetHeightProvider({
   children,
 }: {
@@ -141,7 +147,29 @@ export function ConfirmSheetHeightProvider({
       );
     }
   }
-  const openHeight = Math.min(contentHeight ?? OPENING_HEIGHT, maxHeight);
+  let footerBottom: number;
+  let openingHeight = OPENING_HEIGHT;
+  // How far the page reaches down over the inset below it.
+  let reach = 0;
+  if (platformEnv.isNativeAndroid) {
+    // The sheet reaches under the navigation bar, so the footer keeps its button above the bar itself.
+    footerBottom = insets.bottom + ANDROID_FOOTER_GAP;
+  } else {
+    // The floating sheet's edge is above the screen's, and the sheet is drawn smaller: less of the inset is inside it.
+    footerBottom = platformEnv.isNativeIOS26Plus
+      ? Math.max(
+          FLOAT_FOOTER_MIN_BOTTOM,
+          Math.ceil((insets.bottom - FLOAT_INSET) / drawnScale),
+        )
+      : Math.max(FOOTER_MIN_BOTTOM, insets.bottom);
+    openingHeight += footerBottom - insets.bottom;
+    // Over a keyboard the button keeps only the strip iOS leaves there.
+    reach =
+      keyboardTop === undefined
+        ? insets.bottom
+        : Math.min(insets.bottom, footerBottom);
+  }
+  const openHeight = Math.min(contentHeight ?? openingHeight, maxHeight);
   const height = Math.min(openHeight, foldHeight ?? openHeight);
   useEffect(() => {
     if (
@@ -151,10 +179,6 @@ export function ConfirmSheetHeightProvider({
       setFoldHeight(undefined);
     }
   }, [foldHeight, openHeight]);
-  // On Android the sheet reaches under the navigation bar, so the footer keeps its button above the bar itself.
-  const footerBottom = platformEnv.isNativeAndroid
-    ? insets.bottom + ANDROID_FOOTER_GAP
-    : Math.max(0, FOOTER_MIN_BOTTOM - insets.bottom);
   const hairlineScale = 1 / drawnScale;
   const heightRef = useRef(height);
   heightRef.current = height;
@@ -163,6 +187,7 @@ export function ConfirmSheetHeightProvider({
   const maxHeightRef = useRef(maxHeight);
   maxHeightRef.current = maxHeight;
   const chromeRef = useRef<number | undefined>(undefined);
+  const footerRoomRef = useRef(0);
   const scrollEndRef = useRef<(() => void) | undefined>(undefined);
   const value = useMemo(
     () => ({
@@ -170,6 +195,7 @@ export function ConfirmSheetHeightProvider({
       openHeightRef,
       maxHeightRef,
       chromeRef,
+      footerRoomRef,
       scrollEndRef,
       footerBottom,
       hairlineScale,
@@ -189,9 +215,10 @@ export function ConfirmSheetHeightProvider({
   );
   const theme = useTheme();
   const backgroundColor = theme.bgApp.val;
+  // The sheet takes the height left by the margin.
   const style = useMemo<ViewStyle>(
-    () => ({ height, backgroundColor }),
-    [backgroundColor, height],
+    () => ({ height: height + reach, marginBottom: -reach, backgroundColor }),
+    [backgroundColor, height, reach],
   );
   return (
     <ConfirmSheetContext.Provider value={value}>
@@ -214,6 +241,10 @@ export function useConfirmSheetHardwareCap(accountId: string) {
 // Whether the page is in the confirm sheet: iOS lifts the whole sheet above the keyboard there.
 export function useIsInConfirmSheet() {
   return Boolean(useContext(ConfirmSheetContext));
+}
+
+export function useConfirmSheetFooterRoomRef() {
+  return useContext(ConfirmSheetContext)?.footerRoomRef;
 }
 
 // The stretch that keeps a hairline showing wherever it falls in the confirm sheet; elsewhere, none.
@@ -240,9 +271,11 @@ export function useConfirmSheetReveal() {
       block.measureLayout(content, (_x, top, _width, height) => {
         content.measure((_contentX, _contentY, _contentWidth, length) => {
           const chrome = sheet.chromeRef.current ?? 0;
-          // The part in view once the sheet has taken the page's new height.
+          // The part in view once the sheet has taken the page's new height, above the footer lying over its foot.
           const viewport =
-            Math.min(chrome + length, sheet.maxHeightRef.current) - chrome;
+            Math.min(chrome + length, sheet.maxHeightRef.current) -
+            chrome -
+            sheet.footerRoomRef.current;
           const offset = pageOffsetRef.current.y;
           const bottom = top + height;
           if (bottom <= offset + viewport) {
@@ -288,7 +321,12 @@ export function useConfirmSheetFold() {
   }, [reset, sheet]);
   useEffect(() => cancel, [cancel]);
   const fold = useCallback(
-    (block: HostInstance | null, onFold: () => void) => {
+    (
+      block: HostInstance | null,
+      onFold: () => void,
+      // What the page is longer by at its end once the block is gone.
+      endPadding = 0,
+    ) => {
       cancel();
       const turn = turnRef.current;
       const scrollView = scrollViewRef.current;
@@ -303,7 +341,7 @@ export function useConfirmSheetFold() {
             return;
           }
           const chrome = sheet.chromeRef.current ?? 0;
-          const rest = length - blockHeight;
+          const rest = length - blockHeight + endPadding;
           // How far the page can still be scrolled once the block is gone and the sheet has taken its height.
           const viewport =
             Math.min(chrome + rest, sheet.maxHeightRef.current) - chrome;
@@ -361,7 +399,8 @@ export function ConfirmSheetFooterCurtain() {
   const style = useMemo<ViewStyle>(
     () => ({
       position: 'absolute',
-      top: '100%',
+      // From the footer's bottom edge: a percentage from its top would leave its padding out.
+      bottom: -height,
       left: 0,
       right: 0,
       height,
@@ -388,7 +427,14 @@ export function useConfirmSheetFooterProps() {
 
 // For a page in the confirm sheet: the scroll props that tell the sheet how tall the page would be uncapped, which is the
 // sheet's height less the part of the body in view, plus the body's whole content.
-export function useConfirmSheetScrollProps() {
+export function useConfirmSheetScrollProps({
+  isHeaderLoading = false,
+}: {
+  // The header is the skeleton's. It changes as the content arrives, and iOS lays it out within the next two frames: a
+  // sheet that starts easing to the content's height before that can jump there instead, and shows the title out of place
+  // on the way. So the page tells that height two frames late.
+  isHeaderLoading?: boolean;
+} = {}) {
   const sheet = useContext(ConfirmSheetContext);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
@@ -404,7 +450,24 @@ export function useConfirmSheetScrollProps() {
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  useEffect(() => () => clearTimeout(holdTimerRef.current), []);
+  const isHeaderComingRef = useRef(false);
+  const headerFrameRef = useRef<number | undefined>(undefined);
+  const wasHeaderLoadingRef = useRef(isHeaderLoading);
+  useLayoutEffect(() => {
+    if (wasHeaderLoadingRef.current && !isHeaderLoading) {
+      isHeaderComingRef.current = platformEnv.isNativeIOS === true;
+    }
+    wasHeaderLoadingRef.current = isHeaderLoading;
+  }, [isHeaderLoading]);
+  useEffect(
+    () => () => {
+      clearTimeout(holdTimerRef.current);
+      if (headerFrameRef.current !== undefined) {
+        cancelAnimationFrame(headerFrameRef.current);
+      }
+    },
+    [],
+  );
   const hasSheet = Boolean(sheet);
   return useMemo(() => {
     if (!hasSheet) {
@@ -417,6 +480,16 @@ export function useConfirmSheetScrollProps() {
         viewportRef.current === undefined ||
         contentRef.current === undefined
       ) {
+        return;
+      }
+      if (isHeaderComingRef.current) {
+        headerFrameRef.current ??= requestAnimationFrame(() => {
+          headerFrameRef.current = requestAnimationFrame(() => {
+            headerFrameRef.current = undefined;
+            isHeaderComingRef.current = false;
+            report();
+          });
+        });
         return;
       }
       const sheetHeight = current.heightRef.current;

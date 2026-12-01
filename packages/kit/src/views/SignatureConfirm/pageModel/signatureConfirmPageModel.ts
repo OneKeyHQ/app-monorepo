@@ -57,13 +57,6 @@ export type ISignatureConfirmPageTag = {
   tone: 'risk' | 'caution' | 'neutral';
 };
 
-// The address a request is flagged for, as its details show it: its tag's words, the address and its other tags.
-export type ISignatureConfirmAddressRisk = {
-  title: string;
-  address: string;
-  tags: ISignatureConfirmPageTag[];
-};
-
 export type ISignatureConfirmPageHero =
   | { kind: 'asset'; asset: ISignatureConfirmPageAsset }
   | {
@@ -327,28 +320,9 @@ function toTags(
     });
 }
 
-// The first address the request is flagged for, wherever it stands (a row, folded under Show more, or one of a bulk
-// send's recipients). A malicious address keeps its own red.
-export function getAddressRiskEvidence(
-  model: ISignatureConfirmPageModel | undefined,
-): ISignatureConfirmAddressRisk | undefined {
-  const addresses = [
-    ...(model?.rows ?? []).flatMap((row) =>
-      row.kind === 'address' ? [row] : [],
-    ),
-    ...(model?.recipients ?? []),
-  ];
-  for (const item of addresses) {
-    const flag = item.tags.find((tag) => tag.tone === 'caution');
-    if (flag) {
-      return {
-        title: flag.text,
-        address: item.address,
-        tags: item.tags.filter((tag) => tag !== flag),
-      };
-    }
-  }
-  return undefined;
+// An address the server flags, red or amber, is never folded under Show more.
+function isFlagged({ tags }: { tags: ISignatureConfirmPageTag[] }) {
+  return tags.some(({ tone }) => tone !== 'neutral');
 }
 
 // The tags a reading gives one address ("Sent before", a name), for a page that shows the address without the rest of
@@ -667,10 +641,10 @@ export function buildSignatureConfirmPageModel(
             tags: row.tags,
           });
         } else if (placed.place === 'contract') {
-          (row.tags.some((tag) => tag.tone === 'risk')
-            ? flaggedContracts
-            : contracts
-          ).push({ ...row, role: 'contract' });
+          (isFlagged(row) ? flaggedContracts : contracts).push({
+            ...row,
+            role: 'contract',
+          });
         } else if (placed.place === 'rows') {
           if (isBulkSend && placed.role === 'recipient') {
             recipients.push({
