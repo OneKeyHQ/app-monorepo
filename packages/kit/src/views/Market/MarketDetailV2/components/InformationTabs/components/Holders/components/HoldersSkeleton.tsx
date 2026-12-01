@@ -8,11 +8,11 @@ export function HoldersSkeleton({
   layout: ReturnType<typeof holderLayout>;
 }) {
   return (
-    <YStack px={layout.padding}>
+    <YStack px={layout.paddingRight}>
       {Array.from({ length: 10 }, (_, i) => (
         <XStack
           key={i}
-          height={layout.wide ? 40 : 52}
+          height={layout.rowHeight}
           alignItems="center"
           gap={layout.gap}
         >

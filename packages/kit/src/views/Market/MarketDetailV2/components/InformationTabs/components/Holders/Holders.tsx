@@ -47,8 +47,9 @@ function HoldersBase({
   const intl = useIntl();
   const theme = useNativeListTheme();
   const { copyText } = useClipboard();
-  const isTabFocused = useMarketDetailIsFocusedTab();
+  const isLegacyTabFocused = useMarketDetailIsFocusedTab();
   const pagerPage = useAppPagerPage();
+  const isTabFocused = pagerPage.key ? pagerPage.isFocused : isLegacyTabFocused;
   const { holders, isRefreshing, isInitialPending, isInitialError, onRefresh } =
     useMarketHolders({
       tokenAddress,
@@ -172,7 +173,7 @@ function HoldersBase({
     <AppPagerContent>
       <Stack
         flex={platformEnv.isNative ? 1 : undefined}
-        pl={layout.wide ? 8 : 0}
+        pl={layout.listInsetLeft}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         pointerEvents={scrollEnabled ? 'auto' : 'none'}
       >

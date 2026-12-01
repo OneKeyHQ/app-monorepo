@@ -19,8 +19,8 @@ export function HoldersTableHeader() {
     <XStack
       width={width > 0 ? width : undefined}
       alignItems="center"
-      pl={20}
-      pr={layout.padding}
+      pl={layout.paddingLeft}
+      pr={layout.paddingRight}
       gap={layout.gap}
     >
       {layout.wide ? (

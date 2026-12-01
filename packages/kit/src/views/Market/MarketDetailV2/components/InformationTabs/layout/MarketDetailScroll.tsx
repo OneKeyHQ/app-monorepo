@@ -2,7 +2,6 @@ import { Tabs } from '@onekeyhq/components';
 import { useFocusedTab } from '@onekeyhq/components/src/composite/Tabs/useFocusedTab';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 
-export const MarketDetailScrollView = Tabs.ScrollView;
 export const MarketDetailList = Tabs.FlatList;
 export { HeaderScrollGestureWrapper as MarketDetailHeaderGesture } from '@onekeyhq/components';
 export {

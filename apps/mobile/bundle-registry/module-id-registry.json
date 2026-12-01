@@ -25481,6 +25481,7 @@
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScroll.ios.tsx": 9406,
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScroll.native.tsx": 22722,
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScroll.tsx": 13571,
+    "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScrollView.native.tsx": 15243,
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MobileDetailOverviewPanels.tsx": 15215,
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MobileInformationTabs.tsx": 11692,
     "packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/StickyHeader.tsx": 152,

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { FlatList } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
@@ -18,38 +18,6 @@ export function MarketDetailHeaderGesture({
 }) {
   // The pager owns header gestures on native, including nested scroll views.
   return children;
-}
-
-export function MarketDetailScrollView(
-  props: Omit<
-    ComponentProps<typeof NativeScroller>,
-    'ref' | 'keyboardShouldPersistTaps'
-  > &
-    Pick<ScrollViewProps, 'keyboardShouldPersistTaps'>,
-) {
-  const page = useAppPagerPage();
-  if (!page.key) {
-    let keyboardShouldPersistTaps = props.keyboardShouldPersistTaps;
-    if (typeof keyboardShouldPersistTaps === 'boolean') {
-      keyboardShouldPersistTaps = keyboardShouldPersistTaps
-        ? 'always'
-        : 'never';
-    }
-    return (
-      <Tabs.ScrollView
-        {...props}
-        keyboardShouldPersistTaps={keyboardShouldPersistTaps}
-      />
-    );
-  }
-  return (
-    <NativeScroller
-      {...props}
-      testID={props.testID ?? `market-detail-scroll-${page.key}`}
-      pagerScrollKey={page.key}
-      style={[{ flex: 1 }, props.style]}
-    />
-  );
 }
 
 export function MarketDetailList<T>(props: FlatListProps<T>) {

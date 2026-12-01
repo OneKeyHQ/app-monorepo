@@ -18,13 +18,8 @@ const actions = [
 it.each([0, 511, 512, 513])(
   'uses the measured column budget at %i',
   (width) => {
-    const row = buildHolderRow(
-      account,
-      0,
-      'evm--1',
-      holderLayout(width),
-      actions,
-    );
+    const layout = holderLayout(width);
+    const row = buildHolderRow(account, 0, 'evm--1', layout, actions);
     const wide = width >= 512;
     expect(row.tableColumns?.map((col) => col.key)).toEqual(
       wide
@@ -37,6 +32,17 @@ it.each([0, 511, 512, 513])(
     });
     expect(row.tableColumns?.[2].text).toBe('<0.01%');
     expect(row.height).toBe(wide ? 40 : 52);
+    expect(row.style?.horizontalPadding).toBe(wide ? 12 : 20);
+    expect(layout.listInsetLeft + layout.paddingRight).toBe(layout.paddingLeft);
+    if (wide) {
+      const columnWidth = row.tableColumns?.reduce(
+        (total, column) => total + (column.width ?? 0),
+        0,
+      );
+      expect(columnWidth).toBe(
+        width - layout.paddingLeft - layout.paddingRight,
+      );
+    }
   },
 );
 

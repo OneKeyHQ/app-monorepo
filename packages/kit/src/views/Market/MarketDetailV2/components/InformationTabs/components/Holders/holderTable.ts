@@ -10,9 +10,12 @@ import type {
 } from '@onekeyfe/react-native-native-list';
 
 export function holderLayout(width: number) {
-  const contentWidth = width - 32;
+  const paddingLeft = 20;
+  const widePaddingRight = 12;
+  const contentWidth = width - paddingLeft - widePaddingRight;
   // Keep the existing rank and address minima and one value-width per metric.
   const wide = contentWidth >= 40 + 200 + 3 * 80;
+  const paddingRight = wide ? widePaddingRight : paddingLeft;
   const rankWidth = wide ? Math.max(40, Math.floor(contentWidth * 0.05)) : 28;
   const addressWidth = wide
     ? Math.max(200, Math.floor(contentWidth * 0.2))
@@ -30,7 +33,11 @@ export function holderLayout(width: number) {
       ? contentWidth - rankWidth - (addressWidth ?? 0) - 2 * metricWidth
       : 80,
     gap: wide ? 0 : 12,
-    padding: wide ? 12 : 20,
+    paddingLeft,
+    paddingRight,
+    // NativeList applies padding symmetrically, so the list wrapper supplies the difference.
+    listInsetLeft: paddingLeft - paddingRight,
+    rowHeight: wide ? 40 : 52,
   };
 }
 
@@ -89,7 +96,7 @@ export function buildHolderRow(
   return {
     type: 'dataRow',
     key: holderRowKey(networkId, accountAddress),
-    height: layout.wide ? 40 : 52,
+    height: layout.rowHeight,
     separator: false,
     backgroundColor: layout.wide && index % 2 ? alternateBackground : undefined,
     columns: [rank, address, share, fiat],
@@ -115,7 +122,7 @@ export function buildHolderRow(
       { ...fiat, width: layout.valueWidth },
     ],
     style: {
-      horizontalPadding: layout.padding,
+      horizontalPadding: layout.paddingRight,
       verticalPadding: 0,
       columnGap: layout.gap,
       columns: { fontSize: 14, lineHeight: 20, fontWeight: 'regular' },

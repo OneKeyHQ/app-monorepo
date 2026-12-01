@@ -2,7 +2,7 @@
 // cspell:ignore Financials
 
 import { useEffect } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -20,9 +20,14 @@ import type { useStockFinancials } from '../../StockFinancials/useStockFinancial
 const mockContainerProps = jest.fn();
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
+const mockRegisterScrollContent = jest.fn();
 let mockGtLg = false;
 let mockStockId: string | undefined;
 let mockFinancials: ReturnType<typeof useStockFinancials>;
+
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
 
 jest.mock('../../StockFinancials/useStockFinancials', () => ({
   useStockFinancials: () => mockFinancials,
@@ -57,7 +62,14 @@ jest.mock('@onekeyhq/components', () => {
       jest.requireActual<typeof import('react-freeze')>('react-freeze').Freeze,
     HeaderScrollGestureWrapper: Box,
     XStack: Box,
-    YStack: Box,
+    YStack: ({
+      children,
+      ref,
+    }: {
+      children?: ReactNode;
+      ref?: Ref<HTMLDivElement>;
+    }) => <div ref={ref}>{children}</div>,
+    useScrollContentRegistration: () => mockRegisterScrollContent,
     Stack: Box,
     Skeleton: Box,
     Empty: () => <div>No data</div>,
@@ -120,18 +132,19 @@ jest.mock('../../../hooks/useMarketDetailPositionTab', () => ({
 }));
 let mockNetworkId = 'evm--1';
 let mockTokenAddress = '0xabc';
+let mockIsNativeToken = true;
 jest.mock('../../../hooks/useTokenDetail', () => ({
   useTokenDetail: () => ({
     networkId: mockNetworkId,
     tokenAddress: mockTokenAddress,
-    isNative: true,
+    isNative: mockIsNativeToken,
   }),
 }));
 jest.mock('../hooks/useBottomTabAnalytics', () => ({
   useBottomTabAnalytics: () => ({ handleTabChange: jest.fn() }),
 }));
 jest.mock('../../TokenLiquidityPools', () => ({
-  TokenLiquidityPools: () => null,
+  TokenLiquidityPools: () => <div>Liquidity pools</div>,
 }));
 jest.mock('../components/Holders', () => ({ Holders: () => null }));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
@@ -176,12 +189,35 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockNetworkId = 'evm--1';
   mockTokenAddress = '0xabc';
+  mockIsNativeToken = true;
   mockStockId = undefined;
   mockFinancials = {
     result: undefined,
     isLoading: true,
     retry: jest.fn(),
   };
+});
+
+it('registers Liquidity content directly with the Web pager', () => {
+  mockIsNativeToken = false;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
+  try {
+    render(
+      <MobileInformationTabs
+        renderHeader={() => null}
+        onScrollEnd={jest.fn()}
+        portfolioData={[]}
+      />,
+    );
+
+    const liquidity = screen.getByText('Liquidity pools');
+    expect(mockRegisterScrollContent).toHaveBeenCalledWith(
+      liquidity.parentElement,
+    );
+  } finally {
+    platformEnv.isNative = wasNative;
+  }
 });
 
 describe('stock financials availability', () => {

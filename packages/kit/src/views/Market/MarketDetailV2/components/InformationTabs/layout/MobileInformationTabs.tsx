@@ -42,10 +42,8 @@ import {
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
 
 import { MarketDetailPager } from './MarketDetailPager';
-import {
-  MarketDetailHeaderGesture,
-  MarketDetailScrollView,
-} from './MarketDetailScroll';
+import { MarketDetailHeaderGesture } from './MarketDetailScroll';
+import { MarketDetailScrollView } from './MarketDetailScrollView';
 import {
   MobileStockFinancialsPanel,
   MobileStockOverviewPanel,
