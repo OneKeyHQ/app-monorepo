@@ -17,6 +17,7 @@ import {
   Tooltip,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import type { ISegmentControlLabelState } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -24,6 +25,7 @@ import { MultipleClickStack } from '@onekeyhq/kit/src/components/MultipleClickSt
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCurrencySections } from '@onekeyhq/kit/src/hooks/useCurrencySections';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { setPerpsChartLinesSetting } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { resetPerpDesktopLeftSplit } from '@onekeyhq/kit/src/views/Perp/layouts/perpLayoutUtils';
 import { useLanguageSelector } from '@onekeyhq/kit/src/views/Setting/hooks/useLanguageSelector';
 import {
@@ -298,6 +300,8 @@ function PerpsSwitchSection() {
   const [perpsCustomSettings, setPerpsCustomSettings] =
     usePerpsCustomSettingsAtom();
   const [, setPerpsLayoutState] = usePerpsLayoutStateAtom();
+  // The chart has its own display switches in the desktop layout only.
+  const { gtMd } = useMedia();
   const handleResetLayout = useCallback(() => {
     setPerpsLayoutState(resetPerpDesktopLeftSplit);
     Toast.success({
@@ -373,10 +377,11 @@ function PerpsSwitchSection() {
             size={ESwitchSize.small}
             value={perpsCustomSettings.showChartLines ?? true}
             onChange={(value) => {
-              setPerpsCustomSettings((prev) => ({
-                ...prev,
-                showChartLines: value,
-              }));
+              setPerpsCustomSettings((prev) =>
+                setPerpsChartLinesSetting(prev, value, {
+                  hasLiquidationLineSwitch: gtMd,
+                }),
+              );
             }}
           />
         }

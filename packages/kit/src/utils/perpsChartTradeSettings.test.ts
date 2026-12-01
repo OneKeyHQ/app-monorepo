@@ -3,6 +3,7 @@ import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingVi
 import {
   filterPerpsChartLines,
   getPerpsChartTradeSettings,
+  setPerpsChartLinesSetting,
   setPerpsChartTradeSetting,
 } from './perpsChartTradeSettings';
 
@@ -80,6 +81,44 @@ describe('Perps chart trade settings', () => {
       setPerpsChartTradeSetting(settings, 'showTradeMarks', false),
     ).toEqual({ ...settings, showTradeMarks: false });
   });
+
+  it.each([true, false])(
+    'leaves the liquidation line alone from a settings panel beside its own switch, turned %s',
+    (value) => {
+      const settings = { showChartLines: !value };
+      const next = setPerpsChartLinesSetting(settings, value, {
+        hasLiquidationLineSwitch: true,
+      });
+
+      expect(next).toEqual(
+        setPerpsChartTradeSetting(settings, 'showChartLines', value),
+      );
+      expect(getPerpsChartTradeSettings(next)).toMatchObject({
+        showChartLines: value,
+        showLiquidationLine: !value,
+      });
+    },
+  );
+
+  it.each([
+    [false, undefined],
+    [false, true],
+    [true, undefined],
+    [true, false],
+  ])(
+    'covers the liquidation line from a settings panel without that switch, turned %s from %s',
+    (value, showLiquidationLine) => {
+      expect(
+        getPerpsChartTradeSettings(
+          setPerpsChartLinesSetting(
+            { showChartLines: !value, showLiquidationLine },
+            value,
+            { hasLiquidationLineSwitch: false },
+          ),
+        ),
+      ).toMatchObject({ showChartLines: value, showLiquidationLine: value });
+    },
+  );
 
   it.each([
     [true, true, ['liquidation', 'position', 'order', 'tp', 'sl']],

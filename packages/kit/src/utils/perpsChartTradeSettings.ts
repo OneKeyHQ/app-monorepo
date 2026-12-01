@@ -43,6 +43,23 @@ export function setPerpsChartTradeSetting<
   };
 }
 
+/**
+ * The settings panels' switch for positions and orders. Where the chart has no
+ * liquidation line switch of its own, it is the only one and covers that line
+ * too.
+ */
+export function setPerpsChartLinesSetting<
+  T extends IStoredPerpsChartTradeSettings,
+>(
+  settings: T,
+  value: boolean,
+  { hasLiquidationLineSwitch }: { hasLiquidationLineSwitch: boolean },
+): T {
+  return hasLiquidationLineSwitch
+    ? setPerpsChartTradeSetting(settings, 'showChartLines', value)
+    : { ...settings, showChartLines: value, showLiquidationLine: undefined };
+}
+
 export function filterPerpsChartLines(
   lines: ITVLine[],
   {

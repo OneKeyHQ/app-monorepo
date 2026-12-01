@@ -12,6 +12,7 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import type { ITradingViewNativePriceSelection } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { getPerpsChartTradeSettings } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
@@ -26,7 +27,6 @@ import {
   getPerpsAccountKey,
   isPerpsAccountSelectionResolved,
 } from '../utils/accountScopedData';
-import { getPerpsChartTradeSettings } from '../utils/perpsChartTradeSettings';
 
 import { useActiveTradeDisplay } from './useActiveTradeDisplay';
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';

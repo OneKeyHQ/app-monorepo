@@ -10,16 +10,15 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
+import {
+  getPerpsChartTradeSettings,
+  setPerpsChartTradeSetting,
+} from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
+import type { IPerpsChartTradeSettingKey } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { PerpTestIDs } from '../testIDs';
-import {
-  getPerpsChartTradeSettings,
-  setPerpsChartTradeSetting,
-} from '../utils/perpsChartTradeSettings';
-
-import type { IPerpsChartTradeSettingKey } from '../utils/perpsChartTradeSettings';
 
 const SETTING_LABELS: Record<IPerpsChartTradeSettingKey, ETranslations> = {
   showTradeMarks: ETranslations.perps_chart_buys_sells__title,

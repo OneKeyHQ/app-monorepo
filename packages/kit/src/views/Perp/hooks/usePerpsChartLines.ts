@@ -5,16 +5,15 @@ import { useIntl } from 'react-intl';
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
 import { buildAllLinesForSymbol } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/utils/lineBuilder';
 import {
+  filterPerpsChartLines,
+  getPerpsChartTradeSettings,
+} from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
+import {
   usePerpsCustomSettingsAtom,
   useSpotActiveOpenOrdersAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SPOT_ASSET_ID_OFFSET } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-
-import {
-  filterPerpsChartLines,
-  getPerpsChartTradeSettings,
-} from '../utils/perpsChartTradeSettings';
 
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedOpenOrdersByCoin } from './usePerpsAccountScopedOpenOrdersByCoin';

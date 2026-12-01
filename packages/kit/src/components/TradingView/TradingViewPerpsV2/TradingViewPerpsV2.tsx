@@ -13,7 +13,6 @@ import {
 import { showSetTpslDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal';
 import { showLimitOrderDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/panels/LimitOrderForm';
 import { useEnsureTradingEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
-import { getPerpsChartTradeSettings } from '@onekeyhq/kit/src/views/Perp/utils/perpsChartTradeSettings';
 import {
   usePerpsCandlesWebviewMountedAtom,
   usePerpsCustomSettingsAtom,
@@ -27,6 +26,7 @@ import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useNetworkRestore } from '../../../hooks/useNetworkRestore';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
+import { getPerpsChartTradeSettings } from '../../../utils/perpsChartTradeSettings';
 import WebView from '../../WebView';
 import { TRADING_VIEW_DISABLED_FEATURES } from '../constants';
 import {
