@@ -185,6 +185,7 @@ export function useSubmitReviewedPerpsOrder(
       tradingUiMode?: IPerpsTradingUiMode;
     }) => {
       let price = order.price;
+      let priceForMinimum = order.price;
       if (
         order.tradingUiMode === 'simple' &&
         order.formData.type === 'market'
@@ -199,7 +200,12 @@ export function useSubmitReviewedPerpsOrder(
           });
           return false;
         }
-        price = quote;
+        priceForMinimum = quote;
+        price = (
+          order.formData.side === 'long'
+            ? BigNumber.min(quote, order.price)
+            : BigNumber.max(quote, order.price)
+        ).toFixed();
       }
       if (addPositionAccountAddress) {
         const positions = jotaiContextStore
@@ -234,7 +240,7 @@ export function useSubmitReviewedPerpsOrder(
         order.formData.orderMode === 'standard' &&
         !order.formData.reduceOnly
       ) {
-        const value = new BigNumber(order.formData.size).times(price);
+        const value = new BigNumber(order.formData.size).times(priceForMinimum);
         if (!value.isFinite() || isBelowMinimumOrderValue(value)) {
           Toast.error({
             title: intl.formatMessage(

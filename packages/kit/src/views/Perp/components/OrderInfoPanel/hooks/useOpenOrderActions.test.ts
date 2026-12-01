@@ -302,6 +302,35 @@ describe('Chase exchange deadline', () => {
     },
   );
 
+  it('rejects a REST book for another coin before modifying the order', async () => {
+    mockSkipOrderConfirm = true;
+    mockFetchBook.mockResolvedValueOnce({
+      coin: 'ETH',
+      levels: [[{ px: '102' }], [{ px: '103' }]],
+      time: exchangeTime,
+    });
+    await openChase();
+    expect(mockModify).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: 'current_best_price_unavailable__msg',
+    });
+  });
+
+  it('does not resend an exchange-expired quote after a failed refresh', async () => {
+    await openChase();
+    const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock
+      .calls[0];
+    render(renderContent);
+    mockModify.mockRejectedValueOnce(expiryError());
+    mockFetchBook.mockRejectedValueOnce(
+      new OneKeyLocalError('Book unavailable'),
+    );
+    await act(async () => onConfirm?.(dialogInstance));
+    expect(mockModify).toHaveBeenCalledTimes(1);
+    await act(async () => onConfirm?.(dialogInstance));
+    expect(mockModify).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])(
     'handles an exchange expiry once with skipOrderConfirm=%s',
     async (skip) => {

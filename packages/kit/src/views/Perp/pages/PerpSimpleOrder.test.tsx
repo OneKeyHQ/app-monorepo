@@ -85,10 +85,11 @@ function draftAtom() {
 function setManualAmount(
   inputAmount: string,
   inputUnit: 'usd' | 'margin' = 'usd',
+  side: 'long' | 'short' = 'long',
 ) {
   testStore.set(draftAtom(), {
     scope: `${accountA}:BTC`,
-    side: 'long',
+    side,
     source: 'manual',
     inputUnit,
     inputAmount,
@@ -1066,6 +1067,39 @@ describe('Easy orders at the exchange SDK', () => {
     );
   });
 
+  it('sizes the order at 5× after an acknowledged 2× write is superseded', async () => {
+    jest.useFakeTimers();
+    try {
+      const page = renderMarginOrder();
+      await applySelectedLeverage(openLeverageDialog(page));
+      expect(sdkUpdateLeverage).toHaveBeenCalledWith({
+        asset: 0,
+        leverage: 2,
+        isCross: true,
+      });
+      exchangeLeverage = 5;
+      getActiveAssetDataByCoin.mockResolvedValueOnce(buildAssetData());
+      await publishAssetFrame();
+      await act(async () => jest.advanceTimersByTimeAsync(11_999));
+      await expectWaiting(page);
+      expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
+
+      await act(async () => jest.advanceTimersByTimeAsync(1));
+      await submit(page);
+      expect(sdkOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [expect.objectContaining({ s: '5' })],
+        }),
+      );
+      expect(getActiveAssetDataByCoin).toHaveBeenCalledWith({
+        coin: 'BTC',
+        user: accountA,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each(['exchange rejection', 'signing failure'])(
     'restores the saved draft and prior leverage after %s',
     async (failure) => {
@@ -1207,14 +1241,16 @@ describe('Easy orders at the exchange SDK', () => {
   );
 
   it.each([
-    [false, '85'],
-    [true, '85'],
-    [true, undefined],
+    ['10', false, '85', 'long'],
+    ['10', true, '85', 'long'],
+    ['10', true, undefined, 'long'],
+    ['11', false, '85', 'short'],
   ] as const)(
-    'retries the $10 draft with skip confirmation %s after a BTC quote of %s',
-    async (direct, firstQuote) => {
+    'retries the $%s draft with skip confirmation %s after a BTC quote of %s (%s)',
+    async (amount, direct, firstQuote, side) => {
       midPrice = '100';
-      setManualAmount('10');
+      route.params.side = side;
+      setManualAmount(amount, 'usd', side);
       skipOrderConfirm = direct;
       const quotes = new Map([
         ['BTC', firstQuote],
@@ -1236,9 +1272,10 @@ describe('Easy orders at the exchange SDK', () => {
           ? `${ETranslations.perp_simple_minimum_order_value__msg} $10`
           : ETranslations.perp_offline,
       });
-      expect(page.getByText('10')).toBeTruthy();
+      expect(page.getByText(amount)).toBeTruthy();
 
-      quotes.set('BTC', '120');
+      const isBuy = side === 'long';
+      quotes.set('BTC', isBuy ? '120' : '95');
       await act(async () => fireEvent.click(button));
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(
@@ -1246,9 +1283,9 @@ describe('Easy orders at the exchange SDK', () => {
           orders: [
             {
               a: 0,
-              b: true,
-              p: '129.6',
-              s: '0.1',
+              b: isBuy,
+              p: isBuy ? '108' : '92',
+              s: isBuy ? '0.1' : '0.11',
               r: false,
               t: { limit: { tif: 'FrontendMarket' } },
             },
@@ -1258,6 +1295,19 @@ describe('Easy orders at the exchange SDK', () => {
       expect(navigation.replace).toHaveBeenCalled();
     },
   );
+
+  it('sends one opening order for two confirms while the market quote is pending', async () => {
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValue(quote.promise);
+    const { dialog } = await reviewWithDialog();
+    const confirm = dialog.getByTestId('perp-btn');
+    act(() => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+    await act(async () => quote.resolve(midPrice));
+    expect(sdkOrder).toHaveBeenCalledTimes(1);
+  });
 
   it.each([false, true])(
     'sends the typed limit to the SDK with skip confirmation %s',

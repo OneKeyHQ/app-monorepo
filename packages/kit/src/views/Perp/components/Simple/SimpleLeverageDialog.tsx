@@ -105,7 +105,36 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         settings.coin,
         settings.accountAddress,
       );
-      replacePending(request, { target, writing: false, frameAtAck });
+      const waiting = { target, writing: false, frameAtAck };
+      replacePending(request, waiting);
+      return waiting;
+    };
+    const reconcile = async (expected: IPerpsSimplePendingLeverage) => {
+      const actual = await backgroundApiProxy.serviceHyperliquid
+        .getActiveAssetDataByCoin({
+          coin: settings.coin,
+          user: settings.accountAddress,
+        })
+        .catch(() => undefined);
+      if (!actual) return false;
+      const frameAtAck = getLiveOrderAssetData(
+        settings.coin,
+        settings.accountAddress,
+      );
+      if (
+        sameLeverage(actual.leverage, frameAtAck?.leverage) &&
+        hasTradeCapacity(frameAtAck, 'long') &&
+        hasTradeCapacity(frameAtAck, 'short')
+      ) {
+        replacePending(expected);
+      } else {
+        replacePending(expected, {
+          target: actual.leverage,
+          writing: false,
+          frameAtAck,
+        });
+      }
+      return true;
     };
     const book = await backgroundApiProxy.serviceHyperliquid
       .fetchL2BookByCoin({ coin: settings.coin })
@@ -132,38 +161,18 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       if (expiresAfter !== undefined) {
         // The exchange can still apply the signed write until its deadline.
         await deadline;
-        const actual = await backgroundApiProxy.serviceHyperliquid
-          .getActiveAssetDataByCoin({
-            coin: settings.coin,
-            user: settings.accountAddress,
-          })
-          .catch(() => undefined);
-        if (actual) {
-          const frameAtAck = getLiveOrderAssetData(
-            settings.coin,
-            settings.accountAddress,
-          );
-          if (
-            sameLeverage(actual.leverage, frameAtAck?.leverage) &&
-            hasTradeCapacity(frameAtAck, 'long') &&
-            hasTradeCapacity(frameAtAck, 'short')
-          ) {
-            replacePending(request);
-          } else {
-            replacePending(request, {
-              target: actual.leverage,
-              writing: false,
-              frameAtAck,
-            });
-          }
-          return;
-        }
+        if (await reconcile(request)) return;
       }
       waitForTargetFrame();
       return;
     }
-    waitForTargetFrame();
+    const waiting = waitForTargetFrame();
     await dialog.close();
+    void deadline.then(async () => {
+      if (getSimpleLeverageRequests()?.[settings.scope] === waiting) {
+        await reconcile(waiting);
+      }
+    });
   };
   return (
     <YStack gap="$4">
