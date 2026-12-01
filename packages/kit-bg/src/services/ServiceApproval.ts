@@ -67,6 +67,22 @@ class ServiceApproval extends ServiceBase {
     });
   }
 
+  async canRevokeDelegation(accountId: string) {
+    if (
+      accountUtils.isHdAccount({ accountId }) ||
+      accountUtils.isImportedAccount({ accountId })
+    )
+      return true;
+    // Only the OneKey device keyring signs the authorization. A third-party
+    // keyring would sign the transaction without it.
+    return (
+      accountUtils.isHwAccount({ accountId }) &&
+      !(await this.backgroundApi.serviceAccount.isThirdPartyHwByWalletId({
+        walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+      }))
+    );
+  }
+
   @backgroundMethod()
   async buildRevokeDelegationTx({
     accountId,
@@ -75,10 +91,7 @@ class ServiceApproval extends ServiceBase {
   }: IEip7702Delegation): Promise<IUnsignedTxPro> {
     if (
       !networkUtils.isEvmNetwork({ networkId }) ||
-      !(
-        accountUtils.isHdAccount({ accountId }) ||
-        accountUtils.isImportedAccount({ accountId })
-      )
+      !(await this.canRevokeDelegation(accountId))
     ) {
       throw new OneKeyLocalError({
         message: 'EIP-7702 revocation is unavailable for this account',

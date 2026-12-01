@@ -465,9 +465,9 @@ export default class Vault extends VaultBase {
       if (
         params.signOnly ||
         !unsignedTx.revokeDelegation ||
-        !(
-          accountUtils.isHdAccount(this) || accountUtils.isImportedAccount(this)
-        )
+        !(await this.backgroundApi.serviceApproval.canRevokeDelegation(
+          this.accountId,
+        ))
       ) {
         throw new OneKeyLocalError({
           message: 'Unsupported EIP-7702 transaction',

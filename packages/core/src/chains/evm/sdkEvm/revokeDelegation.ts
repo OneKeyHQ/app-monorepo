@@ -111,6 +111,98 @@ export async function finishSignedRevocation(
   return { encodedTx: tx, rawTx, txid: keccak256(rawTx) };
 }
 
+// Mirrors hd-core's EVMTransactionEIP7702, defined here like the shapes in
+// hardwareTx.ts so core does not depend on the SDK's typings.
+export type IHardwareRevocationTransaction = {
+  to: string;
+  value: string;
+  data: string;
+  chainId: number;
+  nonce: string;
+  gasLimit: string;
+  maxFeePerGas: string;
+  maxPriorityFeePerGas: string;
+  authorizationList: {
+    chainId: number;
+    address: string;
+    nonce: string;
+    addressN: number[];
+  }[];
+};
+
+export type IHardwareRevocationSignature = {
+  v: string | number;
+  r: string;
+  s: string;
+  authorizationSignatures?: { yParity: number; r: string; s: string }[];
+};
+
+// The device signs the authorization with the same path as the transaction,
+// so one request returns both signatures.
+export async function buildHardwareRevocation(
+  tx: IEncodedTxEvm,
+  owner: string,
+  chainId: string,
+  addressN: number[],
+) {
+  const { auth, transaction } = await buildRevocationEnvelope(
+    tx,
+    owner,
+    chainId,
+  );
+  const toHex = (value: number | bigint) => `0x${value.toString(16)}`;
+  const hwTransaction: IHardwareRevocationTransaction = {
+    to: transaction.to,
+    value: '0x0',
+    data: '0x',
+    chainId: auth.chainId,
+    nonce: toHex(transaction.nonce),
+    gasLimit: toHex(transaction.gas),
+    maxFeePerGas: toHex(transaction.maxFeePerGas),
+    maxPriorityFeePerGas: toHex(transaction.maxPriorityFeePerGas),
+    authorizationList: [
+      {
+        chainId: auth.chainId,
+        address: auth.address,
+        nonce: toHex(auth.nonce),
+        addressN,
+      },
+    ],
+  };
+  return { auth, transaction, hwTransaction };
+}
+
+export async function finishHardwareRevocation(
+  tx: IEncodedTxEvm,
+  {
+    auth,
+    transaction,
+  }: Pick<
+    Awaited<ReturnType<typeof buildHardwareRevocation>>,
+    'auth' | 'transaction'
+  >,
+  signature: IHardwareRevocationSignature,
+) {
+  const signatures = signature.authorizationSignatures;
+  if (signatures?.length !== 1)
+    throw new OneKeyLocalError('Invalid EIP-7702 signature');
+  const authorization = {
+    ...auth,
+    ...parseRevocationSignature(
+      signatures[0].r,
+      signatures[0].s,
+      signatures[0].yParity,
+    ),
+  };
+  // Both signers are recovered from the final transaction before it is
+  // returned, so a signature the device made over anything else is rejected.
+  return finishSignedRevocation(
+    tx,
+    { ...transaction, authorizationList: [authorization] },
+    parseRevocationSignature(signature.r, signature.s, Number(signature.v)),
+  );
+}
+
 export async function signDelegationRevocation(
   tx: IEncodedTxEvm,
   owner: string,

@@ -1,10 +1,20 @@
 import { Wallet } from '@ethersproject/wallet';
-import { parseTransaction, recoverTransactionAddress } from 'viem';
-import { recoverAuthorizationAddress } from 'viem/utils';
+import {
+  keccak256,
+  parseTransaction,
+  recoverTransactionAddress,
+  serializeTransaction,
+} from 'viem';
+import { hashAuthorization, recoverAuthorizationAddress } from 'viem/utils';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import { ZERO_DELEGATE, signDelegationRevocation } from './revokeDelegation';
+import {
+  ZERO_DELEGATE,
+  buildHardwareRevocation,
+  finishHardwareRevocation,
+  signDelegationRevocation,
+} from './revokeDelegation';
 
 import type { IEncodedTxEvm } from '../types';
 
@@ -81,4 +91,120 @@ it.each([
     }),
   ).rejects.toThrow();
   expect(sign).not.toHaveBeenCalled();
+});
+
+describe('hardware revocation', () => {
+  const addressN = [0x80_00_00_2c, 0x80_00_00_3c, 0x80_00_00_00, 0, 0];
+  // Signs what a device that follows the request would sign, and returns it
+  // in the shape hd-core reports.
+  const signLikeDevice = async (
+    revocation: Awaited<ReturnType<typeof buildHardwareRevocation>>,
+    authSigner = wallet,
+  ) => {
+    const authSig = authSigner
+      ._signingKey()
+      .signDigest(hashAuthorization(revocation.auth));
+    const authorization = {
+      ...revocation.auth,
+      r: authSig.r as `0x${string}`,
+      s: authSig.s as `0x${string}`,
+      yParity: authSig.recoveryParam,
+    };
+    const txSig = wallet._signingKey().signDigest(
+      keccak256(
+        serializeTransaction({
+          ...revocation.transaction,
+          authorizationList: [authorization],
+        }),
+      ),
+    );
+    return {
+      v: `0x${txSig.recoveryParam.toString(16)}`,
+      r: txSig.r,
+      s: txSig.s,
+      authorizationSignatures: [
+        {
+          yParity: authSig.recoveryParam,
+          r: authSig.r.slice(2),
+          s: authSig.s.slice(2),
+        },
+      ],
+    };
+  };
+
+  it('asks the device to sign the authorization with the transaction path', async () => {
+    const { hwTransaction } = await buildHardwareRevocation(
+      tx,
+      wallet.address,
+      '1',
+      addressN,
+    );
+    expect(hwTransaction).toEqual({
+      to: wallet.address,
+      value: '0x0',
+      data: '0x',
+      chainId: 1,
+      nonce: '0x414',
+      gasLimit: '0x10000',
+      maxFeePerGas: '0x2',
+      maxPriorityFeePerGas: '0x1',
+      authorizationList: [
+        { chainId: 1, address: ZERO_DELEGATE, nonce: '0x415', addressN },
+      ],
+    });
+  });
+
+  it('assembles the device signatures into a type-4 transaction from the owner', async () => {
+    const revocation = await buildHardwareRevocation(
+      tx,
+      wallet.address,
+      '1',
+      addressN,
+    );
+    const { rawTx, txid } = await finishHardwareRevocation(
+      tx,
+      revocation,
+      await signLikeDevice(revocation),
+    );
+    const signed = parseTransaction(rawTx);
+    expect(signed).toMatchObject({
+      type: 'eip7702',
+      nonce: 1044,
+      authorizationList: [{ address: ZERO_DELEGATE, nonce: 1045, chainId: 1 }],
+    });
+    expect(txid).toEqual(keccak256(rawTx));
+    expect(
+      await recoverTransactionAddress({ serializedTransaction: rawTx }),
+    ).toEqual(wallet.address);
+  });
+
+  it('rejects an authorization signed by another key', async () => {
+    const revocation = await buildHardwareRevocation(
+      tx,
+      wallet.address,
+      '1',
+      addressN,
+    );
+    await expect(
+      finishHardwareRevocation(
+        tx,
+        revocation,
+        await signLikeDevice(revocation, Wallet.createRandom()),
+      ),
+    ).rejects.toThrow('EIP-7702 signature account mismatch');
+  });
+
+  it('rejects a response without the authorization signature', async () => {
+    const revocation = await buildHardwareRevocation(
+      tx,
+      wallet.address,
+      '1',
+      addressN,
+    );
+    const { authorizationSignatures, ...signature } =
+      await signLikeDevice(revocation);
+    await expect(
+      finishHardwareRevocation(tx, revocation, signature),
+    ).rejects.toThrow('Invalid EIP-7702 signature');
+  });
 });

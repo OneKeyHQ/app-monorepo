@@ -362,7 +362,8 @@ function Eip7702DelegationList({
             revokeDisabled ||
             !(
               accountUtils.isHdAccount(delegation) ||
-              accountUtils.isImportedAccount(delegation)
+              accountUtils.isImportedAccount(delegation) ||
+              accountUtils.isHwAccount(delegation)
             )
               ? undefined
               : handleRevoke

@@ -261,11 +261,13 @@ describe('EIP-7702 approval response and transaction preparation', () => {
       display: { title: 'Revoke delegation' },
     });
     const pending = jest.fn().mockResolvedValue([]);
+    const isThirdPartyHwByWalletId = jest.fn().mockResolvedValue(false);
     const service = new ServiceApproval({
       backgroundApi: {
         serviceAccountProfile: { _getWalletTypeHeader: jest.fn() },
         serviceAccount: {
           getAccountAddressForApi: jest.fn().mockResolvedValue(owner),
+          isThirdPartyHwByWalletId,
         },
         serviceAllNetwork: {
           buildAllNetworkAccountsForApiParam: jest.fn().mockResolvedValue({
@@ -293,7 +295,14 @@ describe('EIP-7702 approval response and transaction preparation', () => {
     });
     const get = jest.fn(post);
     service.getClient = jest.fn().mockResolvedValue({ post, get });
-    return { service, pending, parseTransaction, get, post };
+    return {
+      service,
+      pending,
+      parseTransaction,
+      get,
+      post,
+      isThirdPartyHwByWalletId,
+    };
   }
 
   it('reads a single-network delegation without token approvals and marks a matching pending revoke', async () => {
@@ -384,5 +393,23 @@ describe('EIP-7702 approval response and transaction preparation', () => {
       },
     });
     expect(parseTransaction).not.toHaveBeenCalled();
+  });
+
+  it('builds the revocation for a OneKey hardware account only', async () => {
+    const hwRow = { ...row, accountId: HD_ACCOUNT.replace(/^hd-/, 'hw-') };
+    const { service, isThirdPartyHwByWalletId } = setup({
+      erc7702Delegator: { address: delegateAddress },
+    });
+    await expect(service.buildRevokeDelegationTx(hwRow)).resolves.toMatchObject(
+      {
+        accountId: hwRow.accountId,
+        revokeDelegation: { delegateAddress },
+      },
+    );
+
+    isThirdPartyHwByWalletId.mockResolvedValue(true);
+    await expect(service.buildRevokeDelegationTx(hwRow)).rejects.toThrow(
+      'EIP-7702 revocation is unavailable for this account',
+    );
   });
 });
