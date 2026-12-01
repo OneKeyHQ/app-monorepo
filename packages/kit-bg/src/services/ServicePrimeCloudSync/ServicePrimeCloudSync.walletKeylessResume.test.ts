@@ -76,39 +76,43 @@ const walletFixture: IDBWallet = {
   nextIds: {},
   walletNo: 771,
 };
-let runningPrime: ServicePrimeCloudSync | undefined;
-const manualRecoveryFixtures: {
-  key: string;
-  wallet: string;
-  device: string;
-}[] = [];
+let runningSync:
+  | { prime: ServicePrimeCloudSync; keyless: ServiceKeylessCloudSync }
+  | undefined;
+const caseTimeouts = new Set<ReturnType<typeof setTimeout>>();
+
+beforeEach(() => {
+  const scheduleTimeout = globalThis.setTimeout;
+  const timers: {
+    setTimeout: (
+      ...args: Parameters<typeof scheduleTimeout>
+    ) => ReturnType<typeof scheduleTimeout>;
+  } = globalThis;
+  jest.spyOn(timers, 'setTimeout').mockImplementation((...args) => {
+    const timeout = scheduleTimeout(...args);
+    caseTimeouts.add(timeout);
+    return timeout;
+  });
+});
+
 afterEach(async () => {
-  await runningPrime?.cancelPublicAccountSnapshotImport();
-  runningPrime = undefined;
-  for (const { key, wallet, device } of manualRecoveryFixtures.splice(0)) {
-    await localDb.withTransaction(
-      EIndexedDBBucketNames.account,
-      async (tx) => {
-        await localDb.txRemoveRecords({
-          tx,
-          name: ELocalDBStoreNames.CloudSyncItem,
-          ids: [key],
-        });
-        await localDb.txRemoveRecords({
-          tx,
-          name: ELocalDBStoreNames.Wallet,
-          ids: [wallet],
-        });
-        await localDb.txRemoveRecords({
-          tx,
-          name: ELocalDBStoreNames.Device,
-          ids: [device],
-        });
-      },
-      { skipCloudCredentialWarmup: true },
-    );
+  const sync = runningSync;
+  runningSync = undefined;
+  jest.useRealTimers();
+  try {
+    await sync?.prime.cancelPublicAccountSnapshotImport();
+    // Reconciliation reads the whole fake IndexedDB sync pool.
+    await localDb.clearRecords({ name: ELocalDBStoreNames.CloudSyncItem });
+    await localDb.clearRecords({ name: ELocalDBStoreNames.Wallet });
+    await localDb.clearRecords({ name: ELocalDBStoreNames.Device });
+    await simpleDb.changeHistory.clearRawData();
+  } finally {
+    sync?.keyless.clearKeylessCloudSyncCredentialCache();
+    // Scene refresh notifications can outlive the sync operation.
+    caseTimeouts.forEach((timeout) => clearTimeout(timeout));
+    caseTimeouts.clear();
+    jest.restoreAllMocks();
   }
-  jest.restoreAllMocks();
 });
 
 it.each([
@@ -250,7 +254,7 @@ it.each([
     } as unknown as IBackgroundApi;
     const keyless = new ServiceKeylessCloudSync({ backgroundApi });
     const prime = new ServicePrimeCloudSync({ backgroundApi });
-    runningPrime = prime;
+    runningSync = { prime, keyless };
     const account = new ServiceAccount({ backgroundApi });
     backgroundApi.serviceKeylessCloudSync = keyless;
     backgroundApi.servicePrimeCloudSync = prime;
@@ -640,35 +644,38 @@ it.each([
           const unavailable = new OneKeyLocalError(
             'incremental segment unavailable',
           );
+          const incrementalModule = importCancelled
+            ? jest.requireActual<typeof import('./incrementalCloudSync')>(
+                './incrementalCloudSync',
+              )
+            : undefined;
           let cancellation: Promise<void> | undefined;
           const load = jest.fn(() => {
             if (importFailure) throw unavailable;
             cancellation = prime.cancelPublicAccountSnapshotImport();
-            return jest.requireActual<typeof import('./incrementalCloudSync')>(
-              './incrementalCloudSync',
-            );
+            return incrementalModule;
           });
-          jest.doMock('./incrementalCloudSync', load);
-          try {
-            if (importFailure)
-              await expect(startIncremental()).rejects.toBe(unavailable);
-            else
-              await expect(startIncremental()).rejects.toThrow(
-                'Cloud sync was cancelled',
-              );
-            await cancellation;
-            expect(load).toHaveBeenCalledTimes(1);
-            expect(check).not.toHaveBeenCalled();
-            expect(sent).not.toHaveBeenCalled();
-            expect(config.lastSyncTimeKeyless).toBeUndefined();
-            expect(await localDb.getSyncItem({ id: pending.id })).toMatchObject(
-              {
-                data: acknowledged.data,
-              },
-            );
-          } finally {
-            jest.dontMock('./incrementalCloudSync');
-          }
+          await jest.isolateModulesAsync(async () => {
+            jest.doMock('./incrementalCloudSync', load);
+            try {
+              if (importFailure)
+                await expect(startIncremental()).rejects.toBe(unavailable);
+              else
+                await expect(startIncremental()).rejects.toThrow(
+                  'Cloud sync was cancelled',
+                );
+              await cancellation;
+            } finally {
+              jest.dontMock('./incrementalCloudSync');
+            }
+          });
+          expect(load).toHaveBeenCalledTimes(1);
+          expect(check).not.toHaveBeenCalled();
+          expect(sent).not.toHaveBeenCalled();
+          expect(config.lastSyncTimeKeyless).toBeUndefined();
+          expect(await localDb.getSyncItem({ id: pending.id })).toMatchObject({
+            data: acknowledged.data,
+          });
         }
         // A later ordinary run still works after an unavailable or cancelled load.
         const work = startIncremental();
@@ -1008,7 +1015,13 @@ it.each([
           (value) => ({ value }),
           (error: unknown) => ({ error }),
         );
-        await canonicalReadReached;
+        if (timed || cancelled) {
+          const first = await Promise.race([
+            canonicalReadReached.then(() => ({ phase: 'read' })),
+            outcome.then((result) => ({ phase: 'settled', result })),
+          ]);
+          expect(first).toEqual({ phase: 'read' });
+        }
         if (timed) await jest.advanceTimersByTimeAsync(1500);
         if (cancelled) {
           await prime.cancelPublicAccountSnapshotImport();
@@ -1382,7 +1395,7 @@ it.each([
           'retainWalletName',
         );
         const nextPrime = new ServicePrimeCloudSync({ backgroundApi });
-        runningPrime = nextPrime;
+        runningSync = { prime: nextPrime, keyless };
         backgroundApi.servicePrimeCloudSync = nextPrime;
         jest
           .spyOn(nextPrime, 'getSyncCredentialSafe')
@@ -1635,7 +1648,7 @@ it.each([
     const keyless = new ServiceKeylessCloudSync({ backgroundApi });
     const prime = new ServicePrimeCloudSync({ backgroundApi });
     const account = new ServiceAccount({ backgroundApi });
-    runningPrime = prime;
+    runningSync = { prime, keyless };
     backgroundApi.serviceKeylessCloudSync = keyless;
     backgroundApi.servicePrimeCloudSync = prime;
     backgroundApi.serviceAccount = account;
@@ -1730,7 +1743,6 @@ it.each([
       { skipCloudCredentialWarmup: true },
     );
 
-    manualRecoveryFixtures.push({ key, wallet: wallet.id, device: device.id });
     const remoteTime = baseTime + 1000;
     const remote = await make(
       'Cloud canonical name',

@@ -258,12 +258,52 @@ jobs:
             set -- --refresh-dependencies --info
           done
 
+      - name: Add swap for Android build
+        run: |
+          # Keep the active swap file outside the runner-managed temp directory.
+          swap_file="$(sudo mktemp /var/tmp/onekey-android-dev-shell-swap.XXXXXX)"
+          sudo dd if=/dev/zero of="$swap_file" bs=1M count=5120 status=none
+          sudo mkswap "$swap_file"
+          sudo swapon "$swap_file"
+          swapon --show
+
       - name: Build arm64 APK
+        shell: bash
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
           df -h "$GITHUB_WORKSPACE"
           free -h
+
+          cgroup_path="$(awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup)"
+          memory_events="/sys/fs/cgroup${cgroup_path%/}/memory.events"
+          metrics_files=(/proc/meminfo)
+          if [[ -r "$memory_events" ]]; then
+            metrics_files+=("$memory_events")
+          fi
+
+          sample_memory() {
+            printf '[android-memory] %s' "$(date -u +%FT%TZ)"
+            awk '
+              /^(MemAvailable|SwapTotal|SwapFree):/ {
+                sub(/:$/, "", $1)
+                printf " %s_kib=%s", $1, $2
+              }
+              /^(oom|oom_kill) / { printf " %s=%s", $1, $2 }
+              END { print "" }
+            ' "${metrics_files[@]}"
+          }
+
+          # Log while the build runs because runner shutdown can skip later steps.
+          sample_memory
+          (
+            while sleep 5; do
+              sample_memory
+            done
+          ) &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
+
           node apps/mobile/scripts/build-mobile-dev-shell.js build \
             --platform android
 
