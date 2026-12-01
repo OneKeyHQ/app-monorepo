@@ -120,6 +120,10 @@ const settings: IVaultSettings = {
   withTxMessage: false,
   withMemo: true,
   memoMaxLength: 512,
+  memoAddressPolicy: {
+    supportedAddressPrefixes: ['u1'],
+    unsupportedMessageKey: ETranslations.privacy_memo_shielded_only__msg,
+  },
   // buildEncodedTx already converges max-send to spendable-fee; a confirm-page rewrite would differ from the signed amount.
   ignoreUpdateNativeAmount: true,
   // A fully authorized PCZT has a deterministic txid before broadcast; pending reconciliation depends on it.

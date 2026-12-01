@@ -14,6 +14,7 @@ import {
   EChangeHistoryEntityType,
 } from '@onekeyhq/shared/src/types/changeHistory';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
+import { getUnsupportedMemoAddressMessageKey } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
@@ -25,6 +26,7 @@ import type {
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { addressBookPersistAtom } from '../states/jotai/atoms/addressBooks';
+import { localWalletText } from '../vaults/localWallet/messages';
 
 import ServiceBase from './ServiceBase';
 
@@ -94,9 +96,33 @@ class ServiceAddressBook extends ServiceBase {
       if (!network) {
         return undefined;
       }
+      let isPortfolioSupported = false;
+      try {
+        const vaultSettings =
+          await this.backgroundApi.serviceNetwork.getVaultSettings({
+            networkId: item.networkId,
+          });
+        if (vaultSettings.watchingAccountEnabled) {
+          if (vaultSettings.localWallet) {
+            const watchingValidation =
+              await this.backgroundApi.serviceValidator.localValidateWatchingAddress(
+                {
+                  networkId: item.networkId,
+                  address: item.address,
+                },
+              );
+            isPortfolioSupported = watchingValidation.isValid;
+          } else {
+            isPortfolioSupported = true;
+          }
+        }
+      } catch {
+        isPortfolioSupported = false;
+      }
       return {
         ...item,
         network,
+        isPortfolioSupported,
       };
     });
     const items = (await Promise.all(promises)).filter(Boolean);
@@ -171,6 +197,28 @@ class ServiceAddressBook extends ServiceBase {
     });
     if (validStatus !== 'valid') {
       throw new OneKeyLocalError('Invalid address');
+    }
+    if (item.memo) {
+      const vaultSettings =
+        await this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: item.networkId,
+        });
+      const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+        vaultSettings,
+        address: item.address,
+        memo: item.memo,
+      });
+      if (unsupportedMemoKey) {
+        const existing = item.id
+          ? await this.findItemById({ id: item.id })
+          : undefined;
+        if (!existing || existing.memo !== item.memo) {
+          throw new OneKeyLocalError({
+            key: unsupportedMemoKey,
+            message: localWalletText(unsupportedMemoKey),
+          });
+        }
+      }
     }
   }
 

@@ -22,6 +22,7 @@ import type {
   ETranslations,
   ETranslationsMock,
 } from '@onekeyhq/shared/src/locale';
+import type { IMemoAddressPolicy } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import type { IPrivacyChainBlockTime } from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -351,6 +352,12 @@ export type IVaultSettings = {
   withMemo?: boolean;
   memoMaxLength?: number; // Fallback: character-based limit (legacy)
   numericOnlyMemo?: boolean;
+  /**
+   * When set, memos are only supported for recipient addresses matching this
+   * policy (e.g. Zcash shielded `u1` addresses). UI hides the memo input for
+   * unsupported addresses and validation rejects memos for them.
+   */
+  memoAddressPolicy?: IMemoAddressPolicy;
   /**
    * If true, Vault has implemented validateMemo() for precise validation
    * Form validation will call vault.validateMemo() instead of using memoMaxLength
