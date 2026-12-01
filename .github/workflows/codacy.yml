@@ -33,7 +33,7 @@ jobs:
       CODACY_CLI_SHA256: 3811e1240381a0414de43ecfea3fdbd660ef72f793019a1d2c0ee3a1b0fb980e
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Codacy CLI v2
         run: |
@@ -76,7 +76,7 @@ jobs:
           mv normalized-results.sarif results.sarif
 
       - name: Upload SARIF results
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif
           category: codacy-opengrep
