@@ -157,7 +157,9 @@ export default function PrimeGiftPage() {
     id: ETranslations.prime_gift_eligibility_pending__desc,
   });
   if (isAlreadyRedeemed) {
-    eligibilityStatus = intl.formatMessage({ id: ETranslations.earn_claimed });
+    eligibilityStatus = intl.formatMessage({
+      id: ETranslations.prime_gift_already_claimed__msg,
+    });
   } else if (verification) {
     eligibilityStatus = intl.formatMessage({
       id: isEligible
@@ -253,7 +255,8 @@ export default function PrimeGiftPage() {
               trackCode('copy');
             }}
             isPendingPaymentConfirm={claim.isPendingPaymentConfirm}
-            error={reasonMessage(claim.error)}
+            // The verify step already states the device has claimed.
+            error={isAlreadyRedeemed ? undefined : reasonMessage(claim.error)}
             onLogout={handleLogout}
             claimSource={{
               options: claimSource.options,

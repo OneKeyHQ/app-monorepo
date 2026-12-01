@@ -396,6 +396,8 @@ it('closes an already redeemed claim with Done and does not verify or redeem', (
     </IntlProvider>,
   );
   expect(screen.queryByText(zhTranslations.enter_wallet)).toBeNull();
+  // The verify step states the reason; no duplicate alert.
+  expect(screen.queryByTestId('prime-gift-error')).toBeNull();
   fireEvent.click(screen.getByText(zhTranslations['global.done']));
   expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
   expect(mockNavigation.switchTabAsync).not.toHaveBeenCalled();
