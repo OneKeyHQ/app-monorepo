@@ -51,7 +51,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ github.event.workflow_run.head_sha || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -170,14 +169,14 @@ jobs:
       - name: Upload Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-extension-rn-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.GITHUB_SHA }}
+          name: onekey-extension-rn-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA || github.sha }}
           path: |
             ./apps/ext/build/_dist/*.zip
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-extension-rn-development-build-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.GITHUB_SHA }}
+          name: onekey-extension-rn-development-build-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA || github.sha }}
           path: |
             ./apps/ext/build/_development_build_dist/*.zip
 

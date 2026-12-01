@@ -192,6 +192,7 @@ runs:
           github_sha="$WORKFLOW_GITHUB_SHA"
         fi
         echo '$github_sha='$github_sha
+        echo "WORKFLOW_GITHUB_SHA=$github_sha" >> $GITHUB_ENV
         echo "GITHUB_SHA=$github_sha" >> $GITHUB_ENV
         # Generate github sha ------- end
 
@@ -321,7 +322,7 @@ runs:
         SENTRY_DSN_WEB: ${{ inputs.sentry_dsn_web }}
 
       run: |
-        echo "GITHUB_SHA=${{ env.GITHUB_SHA }}" >> ${TARGET_ENV_FILE}
+        echo "GITHUB_SHA=${{ env.WORKFLOW_GITHUB_SHA || env.GITHUB_SHA }}" >> ${TARGET_ENV_FILE}
         echo "GITHUB_TAG=${{ env.GITHUB_TAG }}" >> ${TARGET_ENV_FILE}
         echo "CI_BUILD_APP_VERSION=${{ env.BUILD_APP_VERSION }}" >> ${TARGET_ENV_FILE}
         echo "CI_BUILD_NUMBER=${{ env.BUILD_NUMBER }}" >> ${TARGET_ENV_FILE}

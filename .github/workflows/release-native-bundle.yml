@@ -271,7 +271,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ inputs.checkout_ref || github.event.workflow_run.head_sha || '' }}
+          ref: ${{ inputs.checkout_ref || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
