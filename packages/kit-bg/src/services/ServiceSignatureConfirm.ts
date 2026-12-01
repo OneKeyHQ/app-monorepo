@@ -631,31 +631,39 @@ class ServiceSignatureConfirm extends ServiceBase {
         decodedTx.owner.toLowerCase(),
         delegateAddress.toLowerCase(),
       ]);
+      const serverComponents = parsedTx.display.components;
       decodedTx.txDisplay = {
         title,
         alerts: parsedTx.display.alerts,
-        components: mergeServerAddressRiskTagsIntoComponents({
-          localComponents: [
-            convertNetworkToSignatureConfirmNetwork({ networkId }),
-            convertAddressToSignatureConfirmAddress({
-              address: decodedTx.owner,
-            }),
-            {
-              type: EParseTxComponentType.Address,
-              label: appLocale.intl.formatMessage({
-                id: ETranslations.approval__eip7702_current_delegate__title,
+        components: [
+          ...mergeServerAddressRiskTagsIntoComponents({
+            localComponents: [
+              convertNetworkToSignatureConfirmNetwork({ networkId }),
+              convertAddressToSignatureConfirmAddress({
+                address: decodedTx.owner,
               }),
-              address: delegateAddress,
-              networkId,
-              tags: [],
-            },
-          ],
-          serverComponents: parsedTx.display.components.filter(
-            (component) =>
-              component.type === EParseTxComponentType.Address &&
-              addresses.has(component.address.toLowerCase()),
+              {
+                type: EParseTxComponentType.Address,
+                label: appLocale.intl.formatMessage({
+                  id: ETranslations.approval__eip7702_current_delegate__title,
+                }),
+                address: delegateAddress,
+                networkId,
+                tags: [],
+              },
+            ],
+            serverComponents: serverComponents.filter(
+              (component) =>
+                component.type === EParseTxComponentType.Address &&
+                addresses.has(component.address.toLowerCase()),
+            ),
+          }),
+          // Only plain-text server copy is appended. Network, owner and
+          // delegate stay local, so a wrong parse cannot restate what is signed.
+          ...serverComponents.filter(
+            (component) => component.type === EParseTxComponentType.Default,
           ),
-        }),
+        ],
       };
       decodedTx.hasServerSecurityAnalysis = true;
     } else if (

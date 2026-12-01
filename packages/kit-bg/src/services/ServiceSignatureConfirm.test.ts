@@ -239,6 +239,11 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
           label: 'Wrong owner',
           tags: [],
         },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
       ],
       alerts: ['Review risk'],
     });
@@ -267,6 +272,11 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
         { type: EParseTxComponentType.Network, networkId },
         { type: EParseTxComponentType.Address, address: accountAddress },
         { type: EParseTxComponentType.Address, address: contractAddress },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
       ],
     });
   });
