@@ -25,6 +25,7 @@ import type { IContractApproval } from '@onekeyhq/shared/types/approval';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import ApprovalListView from '../../../components/ApprovalListView';
 import Eip7702DelegationList from '../../../components/ApprovalListView/Eip7702DelegationList';
+import { usePollPendingDelegations } from '../../../components/ApprovalListView/useApprovalListRequest';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import {
@@ -77,6 +78,7 @@ function RevokeSuggestion() {
       { keepResultIfError: true },
     );
   const delegations = latestDelegations ?? initialDelegations;
+  usePollPendingDelegations({ delegations, refresh: refreshDelegations });
   useEffect(() => {
     const refresh = () => {
       void refreshDelegations({ alwaysSetState: true });

@@ -36,7 +36,10 @@ import Eip7702DelegationList, {
   EApprovalListType,
 } from '../../../components/ApprovalListView/Eip7702DelegationList';
 import RevokeSuggestionPill from '../../../components/ApprovalListView/RevokeSuggestionPill';
-import { useApprovalListRequest } from '../../../components/ApprovalListView/useApprovalListRequest';
+import {
+  useApprovalListRequest,
+  usePollPendingDelegations,
+} from '../../../components/ApprovalListView/useApprovalListRequest';
 import { useMarkApprovalsReviewed } from '../../../components/ApprovalListView/useMarkApprovalsReviewed';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import {
@@ -217,6 +220,13 @@ function ApprovalList() {
     updateTokenMap,
     updateContractMap,
   ]);
+
+  // Pending rows are only visible on the EIP-7702 tab.
+  usePollPendingDelegations({
+    delegations,
+    enabled: isEip7702List,
+    refresh: run,
+  });
 
   useEffect(() => {
     const refreshAnyway = () => {
