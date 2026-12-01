@@ -1253,10 +1253,12 @@ const TradingViewNativeContent = memo(
         storageNamespace,
       ],
     );
-    const chartSessionKey =
-      platformEnv.isNative && storageNamespace === 'perps'
-        ? dataProviderKey
-        : `${dataProviderKey}:${candleIntervalSeconds}`;
+    // A remounted Skia canvas paints an empty frame, then draws the price axis
+    // with a fallback typeface until its own resolves. The native chart swaps
+    // its runtime in place on an interval change, so only web keys on it.
+    const chartSessionKey = platformEnv.isNative
+      ? dataProviderKey
+      : `${dataProviderKey}:${candleIntervalSeconds}`;
     const [chartAvailability, setChartAvailability] = useState({
       key: chartSessionKey,
       unavailable: false,
