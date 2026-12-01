@@ -317,8 +317,8 @@ function validateReviewSummary() {
     'Missing review summary: review/summary.json',
   );
   assert(
-    fs.existsSync(reviewIndexFile),
-    'Missing review index: review/README.review.md',
+    !fs.existsSync(reviewIndexFile),
+    'Unexpected committed review index: review/README.review.md (render dynamically with split-policy-for-review.cjs --print-summary)',
   );
 
   const summary = readJson(summaryFile);

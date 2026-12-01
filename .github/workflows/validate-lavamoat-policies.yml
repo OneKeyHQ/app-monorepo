@@ -114,7 +114,7 @@ jobs:
         run: yarn lavamoat:validate-generated-scope
 
       - name: Summarize LavaMoat policy review
-        run: cat lavamoat/review/README.review.md >> "$GITHUB_STEP_SUMMARY"
+        run: node development/lavamoat/split-policy-for-review.cjs --print-summary >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check working tree
         id: check-working-tree

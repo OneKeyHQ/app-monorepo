@@ -90,21 +90,11 @@
         "fetch": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>zxing-wasm": {
       "globals": {
         "fetch": true,
         "navigator": true,
         "XMLHttpRequest": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera": {
-      "globals": {
-        "fetch": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": {
-      "globals": {
-        "navigator": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk": {
@@ -353,6 +343,11 @@
       }
     },
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
+      "globals": {
+        "navigator": true
+      }
+    },
+    "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": {
       "globals": {
         "navigator": true
       }

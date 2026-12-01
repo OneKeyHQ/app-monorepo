@@ -49,9 +49,9 @@
       "sourcePolicy": "lavamoat/webpack/desktop-main/policy.json",
       "sourceOverride": "lavamoat/webpack/desktop-main/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 271,
-      "generatedResources": 270,
-      "highRiskResources": 65,
+      "totalResources": 272,
+      "generatedResources": 271,
+      "highRiskResources": 66,
       "highRiskEntries": 306,
       "deniedOverrides": 1,
       "categoryCounts": {
@@ -65,7 +65,7 @@
         },
         "extension-desktop-bridge": {
           "resources": 11,
-          "entries": 34
+          "entries": 33
         },
         "hardware-device": {
           "resources": 5,
@@ -84,11 +84,11 @@
           "entries": 23
         },
         "node-system": {
-          "resources": 44,
-          "entries": 193
+          "resources": 45,
+          "entries": 194
         }
       },
-      "packageEdgesToRiskyResources": 128
+      "packageEdgesToRiskyResources": 129
     },
     {
       "sourcePolicy": "lavamoat/webpack/desktop-preload/policy.json",
@@ -364,15 +364,15 @@
       "sourcePolicy": "lavamoat/webpack/ext/mv3/pages/policy.json",
       "sourceOverride": "lavamoat/webpack/ext/mv3/pages/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 3344,
-      "generatedResources": 3340,
-      "highRiskResources": 236,
-      "highRiskEntries": 638,
+      "totalResources": 3359,
+      "generatedResources": 3355,
+      "highRiskResources": 239,
+      "highRiskEntries": 635,
       "deniedOverrides": 4,
       "categoryCounts": {
         "network": {
-          "resources": 78,
-          "entries": 95
+          "resources": 77,
+          "entries": 94
         },
         "storage-privacy": {
           "resources": 87,
@@ -392,36 +392,36 @@
         },
         "code-execution": {
           "resources": 12,
-          "entries": 21
+          "entries": 20
         },
         "dom-injection-navigation": {
           "resources": 121,
-          "entries": 211
+          "entries": 210
         },
         "node-system": {
           "resources": 0,
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 799
+      "packageEdgesToRiskyResources": 779
     },
     {
       "sourcePolicy": "lavamoat/webpack/ext/mv3/background/policy.json",
       "sourceOverride": "lavamoat/webpack/ext/mv3/background/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 3467,
-      "generatedResources": 3464,
-      "highRiskResources": 213,
-      "highRiskEntries": 540,
+      "totalResources": 3483,
+      "generatedResources": 3480,
+      "highRiskResources": 219,
+      "highRiskEntries": 553,
       "deniedOverrides": 2,
       "categoryCounts": {
         "network": {
-          "resources": 89,
-          "entries": 106
+          "resources": 90,
+          "entries": 108
         },
         "storage-privacy": {
-          "resources": 71,
-          "entries": 113
+          "resources": 73,
+          "entries": 116
         },
         "extension-desktop-bridge": {
           "resources": 8,
@@ -432,15 +432,15 @@
           "entries": 42
         },
         "crypto-random": {
-          "resources": 75,
-          "entries": 79
+          "resources": 77,
+          "entries": 87
         },
         "code-execution": {
           "resources": 15,
           "entries": 21
         },
         "dom-injection-navigation": {
-          "resources": 65,
+          "resources": 66,
           "entries": 111
         },
         "node-system": {
@@ -448,7 +448,7 @@
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 536
+      "packageEdgesToRiskyResources": 532
     },
     {
       "sourcePolicy": "lavamoat/webpack/ext/mv3/content-script/policy.json",
@@ -499,9 +499,9 @@
       "sourcePolicy": "lavamoat/webpack/web-embed/policy.json",
       "sourceOverride": "lavamoat/webpack/web-embed/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 450,
-      "generatedResources": 450,
-      "highRiskResources": 56,
+      "totalResources": 463,
+      "generatedResources": 463,
+      "highRiskResources": 58,
       "highRiskEntries": 134,
       "deniedOverrides": 0,
       "categoryCounts": {
@@ -530,7 +530,7 @@
           "entries": 6
         },
         "dom-injection-navigation": {
-          "resources": 27,
+          "resources": 28,
           "entries": 39
         },
         "node-system": {
@@ -538,16 +538,16 @@
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 110
+      "packageEdgesToRiskyResources": 103
     },
     {
       "sourcePolicy": "lavamoat/webpack/web/policy.json",
       "sourceOverride": "lavamoat/webpack/web/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 4672,
-      "generatedResources": 4668,
-      "highRiskResources": 300,
-      "highRiskEntries": 776,
+      "totalResources": 4704,
+      "generatedResources": 4700,
+      "highRiskResources": 311,
+      "highRiskEntries": 790,
       "deniedOverrides": 0,
       "categoryCounts": {
         "network": {
@@ -555,8 +555,8 @@
           "entries": 152
         },
         "storage-privacy": {
-          "resources": 117,
-          "entries": 182
+          "resources": 120,
+          "entries": 186
         },
         "extension-desktop-bridge": {
           "resources": 10,
@@ -567,41 +567,41 @@
           "entries": 59
         },
         "crypto-random": {
-          "resources": 81,
-          "entries": 86
+          "resources": 83,
+          "entries": 94
         },
         "code-execution": {
-          "resources": 23,
-          "entries": 35
+          "resources": 22,
+          "entries": 34
         },
         "dom-injection-navigation": {
-          "resources": 133,
-          "entries": 242
+          "resources": 137,
+          "entries": 245
         },
         "node-system": {
           "resources": 0,
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 1023
+      "packageEdgesToRiskyResources": 991
     },
     {
       "sourcePolicy": "lavamoat/webpack/desktop-renderer/policy.json",
       "sourceOverride": "lavamoat/webpack/desktop-renderer/policy-override.json",
       "reviewMode": "effective-policy",
-      "totalResources": 4370,
-      "generatedResources": 4366,
-      "highRiskResources": 302,
-      "highRiskEntries": 856,
+      "totalResources": 4403,
+      "generatedResources": 4399,
+      "highRiskResources": 313,
+      "highRiskEntries": 867,
       "deniedOverrides": 0,
       "categoryCounts": {
         "network": {
           "resources": 120,
-          "entries": 150
+          "entries": 151
         },
         "storage-privacy": {
-          "resources": 116,
-          "entries": 171
+          "resources": 118,
+          "entries": 172
         },
         "extension-desktop-bridge": {
           "resources": 11,
@@ -612,23 +612,23 @@
           "entries": 58
         },
         "crypto-random": {
-          "resources": 81,
-          "entries": 85
+          "resources": 83,
+          "entries": 93
         },
         "code-execution": {
-          "resources": 25,
-          "entries": 37
+          "resources": 24,
+          "entries": 36
         },
         "dom-injection-navigation": {
-          "resources": 135,
-          "entries": 240
+          "resources": 139,
+          "entries": 242
         },
         "node-system": {
           "resources": 0,
           "entries": 0
         }
       },
-      "packageEdgesToRiskyResources": 1038
+      "packageEdgesToRiskyResources": 1007
     }
   ],
   "totalPolicies": 14

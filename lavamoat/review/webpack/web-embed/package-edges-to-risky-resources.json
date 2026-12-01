@@ -9,9 +9,6 @@
     "@onekeyhq/shared": true,
     "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true
   },
-  "@onekeyhq/core>@alephium/web3>@noble/curves": {
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": true
-  },
   "@onekeyhq/core>@onekeyfe/cardano-coin-selection-asmjs": {
     "@onekeyhq/core>xrpl>bignumber.js": true
   },
@@ -42,6 +39,9 @@
   "@onekeyhq/core>elliptic": {
     "@onekeyhq/core>elliptic>brorand": true
   },
+  "@onekeyhq/core>starknet>@noble/curves": {
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": true
+  },
   "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each": {
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each>is-callable": true
   },
@@ -55,16 +55,9 @@
     "@onekeyhq/shared": true,
     "external:../../node_modules/jotai/esm/vanilla/utils.mjs": true
   },
-  "@onekeyhq/kit>expo-camera>expo>expo-file-system": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
-  },
-  "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
-  },
   "@onekeyhq/shared": {
+    "@onekeyhq/components>react-native-web": true,
     "@onekeyhq/core>@noble/secp256k1": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
     "@onekeyhq/shared>axios": true,
     "@onekeyhq/shared>localforage": true,
     "@onekeyhq/shared>react-native-uuid": true,
@@ -159,26 +152,20 @@
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each>is-callable": true
   },
   "external:../../node_modules/expo-device/build/Device.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true
   },
-  "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
-  "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": {
+    "@onekeyhq/components>react-native-web": true,
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": {
@@ -191,7 +178,6 @@
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": true,
@@ -200,14 +186,17 @@
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
-  "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-modules-core/build/Platform.js": {
+    "@onekeyhq/components>react-native-web": true,
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": true
   },
-  "external:../../node_modules/expo-localization/build/ExpoLocalization.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
+  },
+  "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": {
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": true
   },
   "external:../../node_modules/memoizee/ext/async.js": {
     "@onekeyhq/core>js-conflux-sdk>websocket>es5-ext>next-tick": true

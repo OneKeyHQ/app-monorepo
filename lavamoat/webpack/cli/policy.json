@@ -368,20 +368,6 @@
         "external:../../packages/kit-bg/src/webembeds/instance/webembedApiProxy.ts": true
       }
     },
-    "@onekeyhq/core>@alephium/web3>@noble/curves": {
-      "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": true
-      }
-    },
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": {
-      "builtin": {
-        "node:crypto": true
-      },
-      "globals": {
-        "TextDecoder": true,
-        "TextEncoder": true
-      }
-    },
     "@onekeyhq/core>@glif/filecoin-address>ethers>@ethersproject/abstract-provider": {
       "packages": {
         "@onekeyhq/core>@starcoin/starcoin>@ethersproject/bignumber": true,
@@ -712,7 +698,6 @@
       },
       "packages": {
         "@onekeyfe/hd-core>@noble/hashes": true,
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
         "@onekeyhq/core>@solana/web3.js>@solana/buffer-layout": true,
         "@onekeyhq/core>@solana/web3.js>@solana/codecs-numbers": true,
         "@onekeyhq/core>@solana/web3.js>bs58": true,
@@ -721,7 +706,8 @@
         "@onekeyhq/core>@solana/web3.js>superstruct": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>near-api-js>borsh": true,
-        "@onekeyhq/core>near-api-js>node-fetch": true
+        "@onekeyhq/core>near-api-js>node-fetch": true,
+        "@onekeyhq/core>starknet>@noble/curves": true
       }
     },
     "@onekeyhq/core>@solana/web3.js>@solana/buffer-layout": {
@@ -1457,6 +1443,20 @@
         "punycode.toUnicode": true
       }
     },
+    "@onekeyhq/core>starknet>@noble/curves": {
+      "packages": {
+        "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": true
+      }
+    },
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": {
+      "builtin": {
+        "node:crypto": true
+      },
+      "globals": {
+        "TextDecoder": true,
+        "TextEncoder": true
+      }
+    },
     "@onekeyhq/core>tonweb-mnemonic": {
       "builtin": {
         "crypto.webcrypto": true
@@ -1471,7 +1471,7 @@
         "TextDecoder": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "@onekeyhq/core>web3-utils>ethereum-cryptography>@noble/hashes": true
       }
     },

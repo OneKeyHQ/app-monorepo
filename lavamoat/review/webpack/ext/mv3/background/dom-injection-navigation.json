@@ -21,6 +21,13 @@
         "document": true
       }
     },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true,
+        "location": "write",
+        "open": true
+      }
+    },
     "@onekeyhq/core>@metaplex-foundation/mpl-token-metadata>debug": {
       "globals": {
         "document": true
@@ -67,19 +74,6 @@
       "globals": {
         "location.origin": true,
         "location.reload": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-      "globals": {
-        "document.createElement": true,
-        "location.reload": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true,
-        "location": "write",
-        "open": true
       }
     },
     "@onekeyhq/shared": {
@@ -347,6 +341,16 @@
     "external:../../node_modules/expo-linking/build/RNLinking.web.js": {
       "globals": {
         "location": "write"
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "document.createElement": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "location.reload": true
       }
     },
     "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": {

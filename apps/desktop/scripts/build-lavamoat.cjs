@@ -27,7 +27,8 @@ const nativeExternals = [
   'bufferutil',
   'utf-8-validate',
   '@onekeyfe/electron-mac-icloud',
-  // The packaged SDK loads its private N-API binary through its public entry.
+  // The packaged SDKs load their private N-API binaries through their public entries.
+  '@onekeyfe/electron-qr-scanner',
   '@onekeyfe/electron-windows-hello',
 ];
 

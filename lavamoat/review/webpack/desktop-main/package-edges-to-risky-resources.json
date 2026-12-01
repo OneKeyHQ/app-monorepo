@@ -1,5 +1,6 @@
 {
   "@onekeyhq/kit-bg": {
+    "@onekeyhq/kit-bg>@onekeyfe/react-native-sni-connect": true,
     "@onekeyhq/kit-bg>yauzl": true,
     "@onekeyhq/shared": true,
     "@sentry/electron": true,
@@ -193,10 +194,10 @@
   "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/walletProperty.js": {
     "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/loggerConsole.js": true
   },
-  "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-5b7f7420.js": {
-    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js": true
+  "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-a7c54fc5.js": {
+    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js": true
   },
-  "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js": {
+  "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js": {
     "electron-log": true
   },
   "external:../../node_modules/memoizee/ext/async.js": {

@@ -120,7 +120,6 @@ function parseMetroBaseUrl(value, platform) {
   return metroUrl.toString().replace(/\/$/u, '');
 }
 
-
 function parseMetroBindHost(value = '0.0.0.0') {
   if (!['0.0.0.0', '127.0.0.1'].includes(value)) {
     throw new Error(
@@ -593,6 +592,7 @@ function parseArgs(argv = process.argv.slice(2)) {
       ![
         'artifact',
         'device',
+        'expected-exact-tag',
         'metro-bind-host',
         'metro-port',
         'metro-url',
@@ -616,6 +616,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     command,
     artifact: values.artifact,
     device: values.device,
+    expectedExactTag: values['expected-exact-tag'],
     metroBindHost: parseMetroBindHost(values['metro-bind-host']),
     metroPort: values['metro-port'],
     // Validate before any shell or vendor work starts.
@@ -691,6 +692,7 @@ function getShellArtifactTag({ platform, shellArtifactKey }) {
 
 async function writeArtifactManifest({
   artifact,
+  expectedExactTag,
   expectedWebEmbedInputKey,
   output,
   platform,
@@ -726,10 +728,15 @@ async function writeArtifactManifest({
       '[nativeDevShell] Web-embed receipt does not match this checkout.',
     );
   }
-  const compatibility = getShellCompatibility({
-    platform: targetPlatform,
-    webEmbedInputKey: receipt.inputKey,
-  });
+  const compatibility = getShellCompatibility({ platform: targetPlatform });
+  if (
+    expectedExactTag !== undefined &&
+    compatibility.exactTag !== expectedExactTag
+  ) {
+    throw new Error(
+      `[nativeDevShell] Native shell inputs changed during the build. Expected ${expectedExactTag}, got ${compatibility.exactTag}.`,
+    );
+  }
   const stat = fs.statSync(artifactPath);
   if (!stat.isFile()) {
     throw new Error('[nativeDevShell] Artifact must be a regular file.');
@@ -2717,6 +2724,18 @@ async function buildLocalShell({ platform }) {
   }
 }
 
+function hasPrivateBrandFontManifest(repoRoot = REPO_ROOT) {
+  const manifestPath = path.join(
+    repoRoot,
+    'packages/components/src/hocs/Provider/fonts/brand/manifest.ts',
+  );
+  try {
+    return /source:\s*'private'/u.test(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 async function resolveAndInstallShell(
   { deviceId, platform, report, shell },
   {
@@ -2772,6 +2791,11 @@ async function resolveAndInstallShell(
       releaseCacheLease = restored.releaseCacheLease;
       report.shell.source = restored.source;
       report.shell.ociDigest = restored.ociDigest;
+      if (restored.source === 'remote' && hasPrivateBrandFontManifest()) {
+        console.log(
+          '[nativeDevShell] Using the public fallback-font shell with a private-font worktree; pass --shell local to preview licensed brand fonts.',
+        );
+      }
       if (restored.compatibilityFallback) {
         const reason =
           restored.fallbackReason ||

@@ -120,20 +120,6 @@
   },
   {
     "category": "extension-desktop-bridge",
-    "name": "electron.ipcMain",
-    "resource": "@onekeyhq/kit-bg",
-    "type": "builtin",
-    "value": true
-  },
-  {
-    "category": "node-system",
-    "name": "electron.ipcMain",
-    "resource": "@onekeyhq/kit-bg",
-    "type": "builtin",
-    "value": true
-  },
-  {
-    "category": "extension-desktop-bridge",
     "name": "electron.Menu",
     "resource": "@onekeyhq/kit-bg",
     "type": "builtin",
@@ -297,6 +283,20 @@
     "category": "node-system",
     "name": "node:fs.mkdirSync",
     "resource": "@onekeyhq/kit-bg",
+    "type": "builtin",
+    "value": true
+  },
+  {
+    "category": "node-system",
+    "name": "fs",
+    "resource": "@onekeyhq/kit-bg>@onekeyfe/react-native-sni-connect",
+    "type": "builtin",
+    "value": true
+  },
+  {
+    "category": "node-system",
+    "name": "https",
+    "resource": "@onekeyhq/kit-bg>@onekeyfe/react-native-sni-connect",
     "type": "builtin",
     "value": true
   },
@@ -1640,42 +1640,42 @@
   {
     "category": "extension-desktop-bridge",
     "name": "electron.ipcMain.handle",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },
   {
     "category": "node-system",
     "name": "electron.ipcMain.handle",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },
   {
     "category": "extension-desktop-bridge",
     "name": "electron.ipcMain.removeHandler",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },
   {
     "category": "node-system",
     "name": "electron.ipcMain.removeHandler",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },
   {
     "category": "extension-desktop-bridge",
     "name": "electron.webContents.getAllWebContents",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },
   {
     "category": "node-system",
     "name": "electron.webContents.getAllWebContents",
-    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js",
+    "resource": "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js",
     "type": "builtin",
     "value": true
   },

@@ -8,7 +8,6 @@
         "electron.BrowserWindow": true,
         "electron.dialog": true,
         "electron.inAppPurchase": true,
-        "electron.ipcMain": true,
         "electron.Menu": true,
         "electron.nativeImage": true,
         "electron.net": true,
@@ -69,7 +68,7 @@
         "electron.shell.openPath": true
       }
     },
-    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js": {
+    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js": {
       "builtins": {
         "electron.ipcMain.handle": true,
         "electron.ipcMain.removeHandler": true,

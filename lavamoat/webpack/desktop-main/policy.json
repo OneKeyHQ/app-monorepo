@@ -143,17 +143,18 @@
         "@onekeyfe/electron-mac-icloud.keychainIsICloudSyncEnabled": true,
         "@onekeyfe/electron-mac-icloud.keychainRemoveItem": true,
         "@onekeyfe/electron-mac-icloud.keychainSetItem": true,
+        "async_hooks.AsyncLocalStorage": true,
         "child_process.exec": true,
         "child_process.execFile": true,
         "child_process.execFileSync": true,
         "child_process.spawn": true,
         "crypto": true,
+        "diagnostics_channel.channel": true,
         "electron.app": true,
         "electron.autoUpdater": true,
         "electron.BrowserWindow": true,
         "electron.dialog": true,
         "electron.inAppPurchase": true,
-        "electron.ipcMain": true,
         "electron.Menu": true,
         "electron.nativeImage": true,
         "electron.net": true,
@@ -185,7 +186,6 @@
         "node:stream/promises.pipeline": true,
         "os": true,
         "path": true,
-        "url.fileURLToPath": true,
         "url.pathToFileURL": true,
         "util.promisify": true
       },
@@ -196,7 +196,6 @@
         "Buffer.byteLength": true,
         "Buffer.concat": true,
         "Buffer.from": true,
-        "Buffer.isBuffer": true,
         "clearTimeout": true,
         "fetch": true,
         "Notification": true,
@@ -223,6 +222,7 @@
       },
       "packages": {
         "@onekeyhq/components>lodash": true,
+        "@onekeyhq/kit-bg>@onekeyfe/react-native-sni-connect": true,
         "@onekeyhq/kit-bg>ipaddr.js": true,
         "@onekeyhq/kit-bg>yauzl": true,
         "@onekeyhq/shared": true,
@@ -231,11 +231,30 @@
         "adm-zip": true,
         "electron-is-dev": true,
         "electron-log": true,
-        "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/index.js": true,
         "external:../../node_modules/openpgp/dist/node/openpgp.min.js": true,
         "external:../../node_modules/systeminformation/lib/index.js": true,
         "external:../../node_modules/yaml/dist/index.js": true,
         "semver": true
+      }
+    },
+    "@onekeyhq/kit-bg>@onekeyfe/react-native-sni-connect": {
+      "builtin": {
+        "fs": true,
+        "fs/promises": true,
+        "https": true,
+        "path": true,
+        "url.fileURLToPath": true
+      },
+      "globals": {
+        "AbortController": true,
+        "Buffer.byteLength": true,
+        "Buffer.concat": true,
+        "Buffer.from": true,
+        "Buffer.isBuffer": true,
+        "clearTimeout": true,
+        "process": true,
+        "setTimeout": true,
+        "URL": true
       }
     },
     "@onekeyhq/kit-bg>yauzl": {
@@ -281,16 +300,6 @@
       },
       "packages": {
         "@onekeyhq/kit-bg>yauzl>fd-slicer>pend": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>@expo/cli>@expo/plist>@xmldom/xmldom": {
-      "globals": {
-        "java.lang.String": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>@expo/cli>@expo/plist>xmlbuilder": {
-      "globals": {
-        "children": true
       }
     },
     "@onekeyhq/kit>react-intl": {
@@ -1356,6 +1365,16 @@
         "setImmediate": true
       }
     },
+    "electron-builder>app-builder-lib>plist>@xmldom/xmldom": {
+      "globals": {
+        "java.lang.String": true
+      }
+    },
+    "electron-builder>app-builder-lib>plist>xmlbuilder": {
+      "globals": {
+        "children": true
+      }
+    },
     "electron-context-menu": {
       "builtin": {
         "electron": true,
@@ -1706,8 +1725,8 @@
         "Buffer.isBuffer": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo>@expo/cli>@expo/plist>xmlbuilder": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true,
+        "electron-builder>app-builder-lib>plist>xmlbuilder": true
       }
     },
     "external:../../node_modules/@expo/plist/build/index.js": {
@@ -1724,7 +1743,7 @@
         "Buffer.from": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo>@expo/cli>@expo/plist>@xmldom/xmldom": true
+        "electron-builder>app-builder-lib>plist>@xmldom/xmldom": true
       }
     },
     "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/CrossEventEmitter.js": {
@@ -1932,20 +1951,20 @@
         "SuppressedError": true
       }
     },
-    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-5b7f7420.js": {
+    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-a7c54fc5.js": {
       "globals": {
         "SuppressedError": true
       },
       "packages": {
-        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js": true
+        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js": true
       }
     },
     "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index.js": {
       "packages": {
-        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-5b7f7420.js": true
+        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-a7c54fc5.js": true
       }
     },
-    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-a420607d.js": {
+    "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/noble-ble-handler-b637befa.js": {
       "builtin": {
         "@stoprocent/noble": true,
         "electron.ipcMain.handle": true,
@@ -1963,7 +1982,7 @@
       "packages": {
         "electron-log": true,
         "external:../../node_modules/@onekeyfe/hd-shared/dist/index.js": true,
-        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-5b7f7420.js": true,
+        "external:../../node_modules/@onekeyfe/hd-transport-electron/dist/index-a7c54fc5.js": true,
         "external:../../node_modules/@onekeyfe/hd-transport-electron/node_modules/p-retry/index.js": true
       }
     },

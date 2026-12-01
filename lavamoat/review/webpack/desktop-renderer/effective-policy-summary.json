@@ -1,16 +1,16 @@
 {
   "categoryCounts": {
     "code-execution": {
-      "entries": 37,
-      "resources": 25
+      "entries": 36,
+      "resources": 24
     },
     "crypto-random": {
-      "entries": 85,
-      "resources": 81
+      "entries": 93,
+      "resources": 83
     },
     "dom-injection-navigation": {
-      "entries": 240,
-      "resources": 135
+      "entries": 242,
+      "resources": 139
     },
     "extension-desktop-bridge": {
       "entries": 115,
@@ -21,7 +21,7 @@
       "resources": 56
     },
     "network": {
-      "entries": 150,
+      "entries": 151,
       "resources": 120
     },
     "node-system": {
@@ -29,17 +29,17 @@
       "resources": 0
     },
     "storage-privacy": {
-      "entries": 171,
-      "resources": 116
+      "entries": 172,
+      "resources": 118
     }
   },
   "deniedOverrides": 0,
-  "generatedResources": 4366,
-  "highRiskEntries": 856,
-  "highRiskResources": 302,
-  "packageEdgesToRiskyResources": 1038,
+  "generatedResources": 4399,
+  "highRiskEntries": 867,
+  "highRiskResources": 313,
+  "packageEdgesToRiskyResources": 1007,
   "reviewMode": "effective-policy",
   "sourceOverride": "lavamoat/webpack/desktop-renderer/policy-override.json",
   "sourcePolicy": "lavamoat/webpack/desktop-renderer/policy.json",
-  "totalResources": 4370
+  "totalResources": 4403
 }

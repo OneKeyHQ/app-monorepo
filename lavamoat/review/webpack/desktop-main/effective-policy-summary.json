@@ -13,7 +13,7 @@
       "resources": 15
     },
     "extension-desktop-bridge": {
-      "entries": 34,
+      "entries": 33,
       "resources": 11
     },
     "hardware-device": {
@@ -25,8 +25,8 @@
       "resources": 8
     },
     "node-system": {
-      "entries": 193,
-      "resources": 44
+      "entries": 194,
+      "resources": 45
     },
     "storage-privacy": {
       "entries": 24,
@@ -34,12 +34,12 @@
     }
   },
   "deniedOverrides": 1,
-  "generatedResources": 270,
+  "generatedResources": 271,
   "highRiskEntries": 306,
-  "highRiskResources": 65,
-  "packageEdgesToRiskyResources": 128,
+  "highRiskResources": 66,
+  "packageEdgesToRiskyResources": 129,
   "reviewMode": "effective-policy",
   "sourceOverride": "lavamoat/webpack/desktop-main/policy-override.json",
   "sourcePolicy": "lavamoat/webpack/desktop-main/policy.json",
-  "totalResources": 271
+  "totalResources": 272
 }

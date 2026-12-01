@@ -16,11 +16,6 @@
         "document": true
       }
     },
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": {
-      "globals": {
-        "document": true
-      }
-    },
     "@onekeyhq/components>@react-navigation/native": {
       "globals": {
         "document": true,
@@ -101,6 +96,18 @@
         "document.createElementNS": true
       }
     },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true,
+        "location": "write",
+        "open": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>react-dom": {
+      "globals": {
+        "document": true
+      }
+    },
     "@onekeyhq/core>@metaplex-foundation/mpl-token-metadata>debug": {
       "globals": {
         "document": true
@@ -157,35 +164,9 @@
         "document": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": {
       "globals": {
         "document.createElement": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera": {
-      "globals": {
-        "document.createElement": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo": {
-      "globals": {
-        "document": true,
-        "location.href": true,
-        "location.origin": true,
-        "location.pathname": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-      "globals": {
-        "document": true,
-        "location.reload": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true,
-        "location": "write",
-        "open": true
       }
     },
     "@onekeyhq/kit>lightweight-charts": {
@@ -690,11 +671,49 @@
         "location": "write"
       }
     },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "document": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "location.reload": true
+      }
+    },
     "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": {
       "globals": {
         "location": true,
         "open": true,
         "parent": true
+      }
+    },
+    "external:../../node_modules/expo/build/async-require/buildAsyncRequire.js": {
+      "globals": {
+        "document": true
+      }
+    },
+    "external:../../node_modules/expo/build/async-require/fetchThenEval.web.js": {
+      "globals": {
+        "document": true,
+        "location.origin": true
+      }
+    },
+    "external:../../node_modules/expo/build/launch/registerRootComponent.web.js": {
+      "globals": {
+        "document.getElementById": true
+      }
+    },
+    "external:../../node_modules/expo/build/utils/getDevServer.js": {
+      "globals": {
+        "location.origin": true,
+        "location.pathname": true
+      }
+    },
+    "external:../../node_modules/expo/build/utils/getFullBundlerUrl.js": {
+      "globals": {
+        "document": true,
+        "location.href": true
       }
     },
     "external:../../node_modules/jpeg-js/lib/encoder.js": {

@@ -1,6 +1,5 @@
 import BigNumber from 'bignumber.js';
 
-import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
 import {
   backgroundClass,
   backgroundMethod,
@@ -9,6 +8,7 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { ONEKEY_REQUEST_TOKEN_HEADER } from '@onekeyhq/shared/src/request/requestAuthTokenErrorStash';
 import { parseRPCResponse } from '@onekeyhq/shared/src/request/utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { mergeCexSupportedInfo } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
@@ -19,6 +19,7 @@ import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
 import type {
   IAddressBadge,
+  IAddressQueryResult,
   ICexSupportedInfo,
   IFetchAccountDetailsParams,
   IFetchAccountDetailsResp,
@@ -38,6 +39,7 @@ import type {
   IProxyResponse,
   IRpcProxyResponse,
 } from '@onekeyhq/shared/types/proxy';
+import type { ITronIssuanceOwner } from '@onekeyhq/shared/types/subsidy';
 import type {
   ITronAccountResources,
   ITronAccountResourcesRaw,
@@ -549,6 +551,7 @@ class ServiceAccountProfile extends ServiceBase {
     enableAddressBook,
     enableWalletName,
     enableAddressInteractionStatus,
+    recipientOnlyBadges,
     enableAddressContract,
     enableVerifySendFundToSelf,
     enableAllowListValidation,
@@ -598,11 +601,13 @@ class ServiceAccountProfile extends ServiceBase {
       return result;
     }
 
-    const shouldCheckBadges = Boolean(
-      enableAddressContract || (enableAddressInteractionStatus && accountId),
-    );
+    // Private transfers may check receiver risks without linking the sender or its xpubs.
+    const badgeAccountId = recipientOnlyBadges ? undefined : accountId;
     const checkInteractionStatus = Boolean(
-      enableAddressInteractionStatus && accountId,
+      enableAddressInteractionStatus && badgeAccountId,
+    );
+    const shouldCheckBadges = Boolean(
+      enableAddressContract || checkInteractionStatus,
     );
 
     // Server validation and /badges are independent round trips (~0.5 s each).
@@ -617,7 +622,7 @@ class ServiceAccountProfile extends ServiceBase {
     if (isLocalValid && shouldCheckBadges) {
       const promise = this.fetchBadgesDeduped({
         networkId,
-        accountId,
+        accountId: badgeAccountId,
         toAddress: address,
         checkInteractionStatus,
         tokenAddress,
@@ -785,11 +790,11 @@ class ServiceAccountProfile extends ServiceBase {
     }
     if (resolveAddress && shouldCheckBadges) {
       let senderAddress: string | undefined;
-      if (accountId) {
+      if (badgeAccountId) {
         try {
           const acc = await this.backgroundApi.serviceAccount.getAccount({
             networkId,
-            accountId,
+            accountId: badgeAccountId,
           });
           senderAddress = acc.address;
         } catch {
@@ -798,7 +803,7 @@ class ServiceAccountProfile extends ServiceBase {
       }
       await this.checkAccountBadges({
         networkId,
-        accountId,
+        accountId: badgeAccountId,
         toAddress: resolveAddress,
         fromAddress: senderAddress,
         checkAddressContract: enableAddressContract,
@@ -817,7 +822,7 @@ class ServiceAccountProfile extends ServiceBase {
       // so that cross-chain transfers are recognized as "previously transferred"
       // Skip if badges API already confirmed interaction
       if (
-        enableAddressInteractionStatus &&
+        checkInteractionStatus &&
         accountId &&
         networkUtils.isEvmNetwork({ networkId }) &&
         result.addressInteractionStatus !== EAddressInteractionStatus.INTERACTED
@@ -1015,24 +1020,71 @@ class ServiceAccountProfile extends ServiceBase {
     return data.map((item) => item.data);
   }
 
+  // The OneKey ID header of one TRON resource proxy request. TRON energy
+  // issuance is bound to the signed-in OneKey ID: the Wallet BFF resolves the
+  // member from the login token.
+  //
+  // An issuance the user starts by hand (free claim, code redemption) names
+  // the member it was started for in `issuedTo`, and is sent only with that
+  // member's session, pinned by ServicePrime. A session that is gone, belongs
+  // to another member or has a token that cannot be read fails the request
+  // before anything is sent, so an issuance is never accepted anonymously or
+  // for someone else while the UI reports it to the member who asked. The
+  // response is not checked against the session again: the server has bound
+  // the issuance to the token it was sent with, and failing a delivered claim
+  // would invite a second attempt.
+  //
+  // Every other request (inventory and activation reads, the automatic claim
+  // and the rental order before a TRON transfer) has no member to answer to.
+  // Its header is read per request, so a signed-out user sends none and stays
+  // anonymous.
+  private async getTrxResAuthHeaders(
+    issuedTo: ITronIssuanceOwner | undefined,
+  ): Promise<Record<string, string>> {
+    if (!issuedTo) {
+      return this.getOneKeyIdAuthHeaders();
+    }
+    const { requestConfig } =
+      await this.backgroundApi.servicePrime.captureOneKeyIdAuthRequestConfig({
+        expectedOneKeyUserId: issuedTo.onekeyUserId ?? '',
+        createStateChangedError: () =>
+          new OneKeyLocalError({
+            key: ETranslations.id_login_expired_description,
+          }),
+      });
+    return requestConfig.headers;
+  }
+
   @backgroundMethod()
   @toastIfError()
   async sendProxyRequestWithTrxRes<T>({
     networkId,
     body,
     returnRawData,
+    issuedTo,
   }: {
     networkId: string;
     body: IProxyRequestParam;
     returnRawData?: boolean;
+    issuedTo?: ITronIssuanceOwner;
   }): Promise<T> {
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
     const request: {
       networkId: string;
     } & IProxyRequestParam = { networkId, ...body };
+    // Only this request is authenticated, never the shared client.
+    //
+    // A transport failure (a timeout, for one) rejects with an AxiosError that
+    // carries this request's config. `redact` keeps the token out of every
+    // serialized copy of that error, so a caller that logs it cannot leak the
+    // session.
     const resp = await client.post<IProxyResponse<T> | IRpcProxyResponse<T>>(
       '/wallet/v1/proxy/trxres',
       request,
+      {
+        headers: await this.getTrxResAuthHeaders(issuedTo),
+        redact: [ONEKEY_REQUEST_TOKEN_HEADER],
+      },
     );
 
     if (returnRawData) {

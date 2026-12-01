@@ -17,7 +17,6 @@
     },
     "@onekeyhq/kit": {
       "globals": {
-        "WebAssembly.instantiate": true,
         "Worker": true
       }
     },
@@ -26,7 +25,7 @@
         "Worker": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>zxing-wasm": {
       "globals": {
         "WebAssembly.instantiate": true,
         "WebAssembly.instantiateStreaming": true,

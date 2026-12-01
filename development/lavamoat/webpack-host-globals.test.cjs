@@ -81,7 +81,7 @@ test('Dimensions reads reviewed scalar getters on initialization and every viewp
   const directory = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-lavamoat-dimensions-')),
   );
-  const resourceName = '@onekeyhq/kit>expo-camera>react-native-web';
+  const resourceName = '@onekeyhq/components>react-native-web';
   try {
     const reactNativeWebManifest =
       require.resolve('react-native-web/package.json');
@@ -387,7 +387,7 @@ test('worker-loader uses reviewed capabilities to exchange a real worker message
         .map(([name]) => name);
       assert.deepEqual(
         callers,
-        ['@onekeyhq/core', '@onekeyhq/kit'],
+        ['@onekeyhq/kit'],
         'new callers of this code-execution helper require review',
       );
     }

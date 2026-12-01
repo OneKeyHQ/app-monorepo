@@ -1,7 +1,12 @@
 {
   "description": "DOM 注入、HTML 解析、顶层跳转、opener/parent/top 等导航能力",
   "resources": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": {
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>react-dom": {
       "globals": {
         "document": true
       }
@@ -35,17 +40,6 @@
     "@onekeyhq/kit-bg": {
       "globals": {
         "location.href": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-      "globals": {
-        "document": true,
-        "location.reload": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true
       }
     },
     "@onekeyhq/shared": {
@@ -141,6 +135,16 @@
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": {
       "globals": {
         "document.createElement": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "document": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "location.reload": true
       }
     },
     "external:../../node_modules/react-native-mmkv/lib/web/getLocalStorage.js": {

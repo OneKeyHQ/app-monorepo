@@ -6,11 +6,6 @@
         "crypto.subtle": true
       }
     },
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": {
-      "globals": {
-        "crypto": true
-      }
-    },
     "@onekeyhq/core>@alephium/web3>@noble/secp256k1": {
       "globals": {
         "crypto": true
@@ -145,6 +140,11 @@
         "crypto": true
       }
     },
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": {
+      "globals": {
+        "crypto": true
+      }
+    },
     "@onekeyhq/core>tonweb-mnemonic": {
       "globals": {
         "crypto": true
@@ -195,14 +195,25 @@
         "crypto": true
       }
     },
+    "@onekeyhq/kit-bg>hpke": {
+      "globals": {
+        "crypto.getRandomValues": true,
+        "crypto.subtle": true,
+        "CryptoKey": true
+      }
+    },
     "@onekeyhq/kit-bg>miscreant": {
       "globals": {
         "crypto": true
       }
     },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
+    "@onekeyhq/kit-bg>ohttp-ts": {
       "globals": {
-        "crypto": true
+        "crypto.getRandomValues": true,
+        "crypto.subtle.decrypt": true,
+        "crypto.subtle.encrypt": true,
+        "crypto.subtle.importKey": true,
+        "crypto.subtle.sign": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-btc>uuid": {
@@ -366,6 +377,11 @@
       }
     },
     "external:../../node_modules/decimal.js/decimal.mjs": {
+      "globals": {
+        "crypto": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": {
       "globals": {
         "crypto": true
       }

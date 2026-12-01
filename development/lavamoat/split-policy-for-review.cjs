@@ -175,11 +175,6 @@ function writeJson(file, value) {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function writeText(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${value.trimEnd()}\n`);
-}
-
 function toPosixPath(file) {
   return file.split(path.sep).join('/');
 }
@@ -495,7 +490,7 @@ function createReviewIndex(summaries) {
   const lines = [
     '# LavaMoat Policy Review Index',
     '',
-    '本文件由 `yarn lavamoat:review` 生成，用于 PR review 时快速定位高风险权限分类。不要手工编辑。',
+    '本摘要由 `node development/lavamoat/split-policy-for-review.cjs --print-summary` 基于 `lavamoat/review/summary.json` 动态渲染，用于 PR review 时快速定位高风险权限分类。',
     '',
     '`review/` 目录中的高风险分类文件基于 `policy.json` 与同目录 `policy-override.json` merge 后的有效 policy 生成；显式 deny 的 override 会从有效权限视图中移除，并单独写入 `denied-overrides.json`。',
     '',
@@ -634,19 +629,33 @@ function createReviewIndex(summaries) {
   return lines.join('\n');
 }
 
-fs.rmSync(reviewRoot, { recursive: true, force: true });
-const policyFiles = getPolicyFiles();
-const summaries = policyFiles.map(analyzePolicy);
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '--print-summary') {
+  const summaryFile = path.join(reviewRoot, 'summary.json');
+  if (!fs.existsSync(summaryFile)) {
+    throw new LavaMoatError(
+      'Missing lavamoat/review/summary.json. Run yarn lavamoat:review first.',
+    );
+  }
+  const summary = readJson(summaryFile);
+  process.stdout.write(
+    `${createReviewIndex(summary.policies || []).trimEnd()}\n`,
+  );
+} else if (args.length === 0) {
+  fs.rmSync(reviewRoot, { recursive: true, force: true });
+  const policyFiles = getPolicyFiles();
+  const summaries = policyFiles.map(analyzePolicy);
 
-writeJson(path.join(reviewRoot, 'summary.json'), {
-  policies: summaries,
-  totalPolicies: summaries.length,
-});
-writeText(
-  path.join(reviewRoot, 'README.review.md'),
-  createReviewIndex(summaries),
-);
+  writeJson(path.join(reviewRoot, 'summary.json'), {
+    policies: summaries,
+    totalPolicies: summaries.length,
+  });
 
-console.log(
-  `Generated LavaMoat review files for ${summaries.length} policies.`,
-);
+  console.log(
+    `Generated LavaMoat review files for ${summaries.length} policies.`,
+  );
+} else {
+  throw new LavaMoatError(
+    `Unknown arguments: ${args.join(' ')}. Usage: split-policy-for-review.cjs [--print-summary]`,
+  );
+}

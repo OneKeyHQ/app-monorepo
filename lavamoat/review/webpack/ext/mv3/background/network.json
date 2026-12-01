@@ -93,6 +93,12 @@
         "fetch": true
       }
     },
+    "@onekeyhq/core>starknet": {
+      "globals": {
+        "fetch": true,
+        "WebSocket": true
+      }
+    },
     "@onekeyhq/core>xrpl": {
       "globals": {
         "WebSocket": true

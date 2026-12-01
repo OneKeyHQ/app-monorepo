@@ -62,16 +62,17 @@ function write(directory, file, content = '{}\n') {
 const rejectedFiles = [
   'lavamoat/supply-chain/install-scripts.json',
   ...enabledTargets.map(({ override }) => `lavamoat/${override}`),
+  'lavamoat/review/README.review.md',
   'lavamoat/review/payload.js',
 ];
 const cases = [
   {
-    name: 'enabled policies and regular review JSON/README are allowed',
+    name: 'enabled policies and regular review JSON files are allowed',
     allowed: true,
     change(directory) {
       for (const file of [
         ...enabledTargets.map(({ policy }) => `lavamoat/${policy}`),
-        'lavamoat/review/README.review.md',
+        'lavamoat/review/summary.json',
         'lavamoat/review/webpack/web/new-report.json',
         'lavamoat/review/literal[1].json',
         'lavamoat/review/line\nbreak.json',
@@ -133,7 +134,7 @@ for (const scenario of cases) {
       for (const file of [
         'src/input.js',
         ...enabledTargets.map(({ policy }) => `lavamoat/${policy}`),
-        'lavamoat/review/README.review.md',
+        'lavamoat/review/summary.json',
         'lavamoat/review/obsolete.json',
       ]) {
         write(checkout, file, '{"base":true}\n');

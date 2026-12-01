@@ -7,7 +7,6 @@
   },
   "@onekeyhq/components": {
     "@onekeyhq/components>@onekeyfe/react-native-native-overlay": true,
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
     "@onekeyhq/components>@react-navigation/native": true,
     "@onekeyhq/components>@react-navigation/native>@react-navigation/core": true,
     "@onekeyhq/components>@react-navigation/stack": true,
@@ -18,8 +17,9 @@
     "@onekeyhq/components>qrcode": true,
     "@onekeyhq/components>react-hook-form": true,
     "@onekeyhq/components>react-native-svg": true,
+    "@onekeyhq/components>react-native-web": true,
+    "@onekeyhq/components>react-native-web>react-dom": true,
     "@onekeyhq/core>xrpl>bignumber.js": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
     "@onekeyhq/shared": true,
     "external:../../node_modules/@onekeyfe/react-native-image-crop-picker/lib/module/index.web.js": true,
     "external:../../node_modules/@tamagui/focus-scope/dist/esm/FocusScope.mjs": true,
@@ -30,28 +30,28 @@
     "@onekeyhq/components>@floating-ui/dom>@floating-ui/utils": true
   },
   "@onekeyhq/components>@onekeyfe/react-native-image": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/components>react-native-web": true,
     "external:../../development/generated/onekey-icons/web/assetUrls.ts": true
   },
   "@onekeyhq/components>@onekeyfe/react-native-native-overlay": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true,
+    "@onekeyhq/components>react-native-web>react-dom": true
   },
   "@onekeyhq/components>@react-navigation/bottom-tabs": {
     "@onekeyhq/components>@react-navigation/native": true,
     "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@react-navigation/elements": {
     "@onekeyhq/components>@react-navigation/native": true,
     "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
     "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@react-navigation/native": {
     "@onekeyhq/components>@react-navigation/native>@react-navigation/core": true,
     "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@react-navigation/native>@react-navigation/core": {
     "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true
@@ -60,15 +60,15 @@
     "@onekeyhq/components>@react-navigation/native": true,
     "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
     "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": {
     "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler>@egjs/hammerjs": true,
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>@tamagui/spacer>@tamagui/web": {
     "@onekeyhq/components>@tamagui/spacer>@tamagui/web>@tamagui/constants": true
@@ -79,13 +79,13 @@
   "@onekeyhq/components>moti": {
     "@onekeyhq/components>moti>framer-motion": true,
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>moti>react-native-reanimated": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/components>react-native-svg": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "@onekeyhq/core": {
     "@onekeyhq/core>@aptos-labs/siwa": true,
@@ -102,6 +102,7 @@
     "@onekeyhq/core>algosdk>tweetnacl": true,
     "@onekeyhq/core>cardano-crypto.js": true,
     "@onekeyhq/core>js-conflux-sdk": true,
+    "@onekeyhq/core>starknet": true,
     "@onekeyhq/core>tonweb-mnemonic": true,
     "@onekeyhq/core>xrpl": true,
     "@onekeyhq/core>xrpl>bignumber.js": true,
@@ -112,9 +113,6 @@
   },
   "@onekeyhq/core>@alephium/web3": {
     "@onekeyhq/core>@alephium/web3>@noble/secp256k1": true
-  },
-  "@onekeyhq/core>@alephium/web3>@noble/curves": {
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": true
   },
   "@onekeyhq/core>@aptos-labs/siwa": {
     "@onekeyhq/core>@aptos-labs/ts-sdk": true
@@ -316,6 +314,9 @@
   "@onekeyhq/core>ripple-keypairs": {
     "@onekeyhq/core>elliptic>brorand": true
   },
+  "@onekeyhq/core>starknet>@noble/curves": {
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": true
+  },
   "@onekeyhq/core>tronweb": {
     "@onekeyhq/core>xrpl>bignumber.js": true,
     "@onekeyhq/shared>axios": true
@@ -342,7 +343,6 @@
   "@onekeyhq/kit": {
     "@onekeyhq/components": true,
     "@onekeyhq/components>@onekeyfe/react-native-native-overlay": true,
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
     "@onekeyhq/components>@react-navigation/native": true,
     "@onekeyhq/components>@react-navigation/native>@react-navigation/core": true,
     "@onekeyhq/components>@react-navigation/stack": true,
@@ -353,17 +353,16 @@
     "@onekeyhq/components>moti>react-native-reanimated": true,
     "@onekeyhq/components>react-hook-form": true,
     "@onekeyhq/components>react-native-svg": true,
+    "@onekeyhq/components>react-native-web": true,
+    "@onekeyhq/components>react-native-web>react-dom": true,
     "@onekeyhq/core": true,
     "@onekeyhq/core>@noble/hashes": true,
     "@onekeyhq/core>xrpl>bignumber.js": true,
     "@onekeyhq/kit-bg": true,
     "@onekeyhq/kit>@onekeyfe/react-native-native-list": true,
-    "@onekeyhq/kit>barcode-detector": true,
-    "@onekeyhq/kit>expo-camera": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": true,
     "@onekeyhq/kit>lightweight-charts": true,
+    "@onekeyhq/kit>zxing-wasm": true,
     "@onekeyhq/shared": true,
     "@onekeyhq/shared>axios": true,
     "external:../../node_modules/@nktkas/hyperliquid/esm/transport/http/mod.js": true,
@@ -376,6 +375,7 @@
     "external:../../node_modules/worker-loader/dist/runtime/inline.js": true
   },
   "@onekeyhq/kit-bg": {
+    "@onekeyhq/components>react-native-web": true,
     "@onekeyhq/core": true,
     "@onekeyhq/core>@alephium/web3": true,
     "@onekeyhq/core>@aptos-labs/siwa": true,
@@ -385,15 +385,17 @@
     "@onekeyhq/core>@solana/web3.js": true,
     "@onekeyhq/core>algosdk": true,
     "@onekeyhq/core>js-conflux-sdk": true,
+    "@onekeyhq/core>starknet": true,
     "@onekeyhq/core>xrpl": true,
     "@onekeyhq/core>xrpl>bignumber.js": true,
     "@onekeyhq/kit": true,
     "@onekeyhq/kit-bg>@zip.js/zip.js": true,
     "@onekeyhq/kit-bg>eth-url-parser": true,
     "@onekeyhq/kit-bg>fflate": true,
+    "@onekeyhq/kit-bg>hpke": true,
     "@onekeyhq/kit-bg>idb": true,
     "@onekeyhq/kit-bg>miscreant": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/kit-bg>ohttp-ts": true,
     "@onekeyhq/shared": true,
     "@onekeyhq/shared>axios": true,
     "external:../../node_modules/@cityofzion/neon-core/dist/browser.js": true,
@@ -407,27 +409,13 @@
     "external:../../node_modules/jotai/esm/vanilla/utils.mjs": true
   },
   "@onekeyhq/kit>@onekeyfe/react-native-native-list": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
-  "@onekeyhq/kit>expo-camera": {
-    "@onekeyhq/kit>barcode-detector": true,
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+  "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": {
+    "@onekeyhq/kit>zxing-wasm": true
   },
-  "@onekeyhq/kit>expo-camera>expo": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
-  },
-  "@onekeyhq/kit>expo-camera>expo>expo-file-system": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
-  },
-  "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
-  "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+  "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": {
+    "@onekeyhq/core>xrpl>bignumber.js": true
   },
   "@onekeyhq/kit>lightweight-charts": {
     "@onekeyhq/kit>lightweight-charts>fancy-canvas": true
@@ -458,16 +446,12 @@
   "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-sol": {
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-sol>uuid": true
   },
-  "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": {
-    "@onekeyhq/core>xrpl>bignumber.js": true
-  },
   "@onekeyhq/shared": {
     "@onekeyhq/components>@react-navigation/native": true,
+    "@onekeyhq/components>react-native-web": true,
     "@onekeyhq/core>@noble/hashes": true,
     "@onekeyhq/core>@noble/secp256k1": true,
     "@onekeyhq/core>xrpl>bignumber.js": true,
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
     "@onekeyhq/shared>axios": true,
     "@onekeyhq/shared>localforage": true,
     "@onekeyhq/shared>posthog-js": true,
@@ -477,6 +461,7 @@
     "external:../../node_modules/@onekeyfe/hd-web-sdk/build/onekey-js-sdk.js": true,
     "external:../../node_modules/@onekeyfe/hwk-keystone-connector-usb/dist/webusb.mjs": true,
     "external:../../node_modules/@onekeyfe/hwk-trezor-connector-webusb/dist/index.mjs": true,
+    "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js": true,
     "external:../../node_modules/@sentry/browser/build/npm/esm/prod/integrations/browserapierrors.js": true,
     "external:../../node_modules/@sentry/browser/build/npm/esm/prod/transports/offline.js": true,
     "external:../../node_modules/decimal.js/decimal.mjs": true,
@@ -1222,7 +1207,7 @@
     "external:../../node_modules/@reown/appkit-controllers/dist/esm/src/controllers/TelemetryController.js": true
   },
   "external:../../node_modules/@reown/appkit-core-react-native/lib/module/controllers/ApiController.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/components>react-native-web": true,
     "external:../../node_modules/@reown/appkit-core-react-native/lib/module/utils/FetchUtil.js": true
   },
   "external:../../node_modules/@reown/appkit-core-react-native/lib/module/controllers/BlockchainApiController.js": {
@@ -1232,10 +1217,10 @@
     "external:../../node_modules/@reown/appkit-core-react-native/lib/module/utils/FetchUtil.js": true
   },
   "external:../../node_modules/@reown/appkit-core-react-native/lib/module/utils/ApiUtil.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@reown/appkit-core-react-native/lib/module/utils/CoreHelperUtil.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@reown/appkit-scaffold-ui/dist/esm/exports/w3m-modal.js": {
     "external:../../node_modules/@reown/appkit-scaffold-ui/dist/esm/src/modal/w3m-modal/index.js": true,
@@ -1486,25 +1471,25 @@
     "external:../../node_modules/@sentry/core/build/esm/utils/normalize.js": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/AnimatedFlashList.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/isNewArch.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatScroller.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useSecondaryProps.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/react-native-skia/lib/module/external/reanimated/ReanimatedProxy.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true
@@ -1513,7 +1498,7 @@
     "@onekeyhq/components>moti>react-native-reanimated": true
   },
   "external:../../node_modules/@shopify/react-native-skia/lib/module/Platform/Platform.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/react-native-skia/lib/module/skia/core/index.js": {
     "external:../../node_modules/@shopify/react-native-skia/lib/module/skia/core/SVG.web.js": true
@@ -1524,7 +1509,7 @@
     "external:../../node_modules/@shopify/react-native-skia/lib/module/skia/web/JsiVideo.js": true
   },
   "external:../../node_modules/@shopify/react-native-skia/lib/module/views/formats.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/@shopify/react-native-skia/lib/module/web/LoadSkiaWeb.js": {
     "external:../../node_modules/canvaskit-wasm/bin/full/canvaskit.js": true
@@ -1942,52 +1927,29 @@
     "external:../../node_modules/engine.io-parser/build/esm/encodePacket.browser.js": true
   },
   "external:../../node_modules/expo-blur/build/BlurView.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
-  },
-  "external:../../node_modules/expo-clipboard/build/Clipboard.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-clipboard/build/ExpoClipboard.web.js": {
     "external:../../node_modules/expo-clipboard/build/web/ClipboardModule.js": true
   },
-  "external:../../node_modules/expo-clipboard/build/utils/options.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
   "external:../../node_modules/expo-clipboard/build/web/ClipboardModule.js": {
     "external:../../node_modules/expo-clipboard/build/web/Utils.js": true
   },
-  "external:../../node_modules/expo-clipboard/build/web/Exceptions.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
   "external:../../node_modules/expo-device/build/Device.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true
   },
-  "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
-  "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": {
+    "@onekeyhq/components>react-native-web": true,
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": {
@@ -2000,8 +1962,6 @@
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": true,
     "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": true,
@@ -2010,65 +1970,67 @@
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
   "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
   },
-  "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-keep-awake/build/index.js": {
+    "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": true
   },
   "external:../../node_modules/expo-linear-gradient/build/LinearGradient.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-linear-gradient/build/NativeLinearGradient.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-linear-gradient/build/normalizeColor.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-linking/build/Linking.js": {
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/components>react-native-web": true,
     "external:../../node_modules/expo-linking/build/createURL.web.js": true,
     "external:../../node_modules/expo-linking/build/ExpoLinking.web.js": true,
     "external:../../node_modules/expo-linking/build/RNLinking.web.js": true
   },
-  "external:../../node_modules/expo-local-authentication/build/LocalAuthentication.types.js": {
-    "@onekeyhq/kit>expo-camera>expo": true
+  "external:../../node_modules/expo-modules-core/build/Platform.js": {
+    "@onekeyhq/components>react-native-web": true,
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": true
   },
-  "external:../../node_modules/expo-localization/build/ExpoLocalization.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
   },
-  "external:../../node_modules/expo-screen-orientation/build/ExpoScreenOrientation.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+  "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": {
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": true
   },
   "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-sharing/build/Sharing.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
     "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": true
   },
-  "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
-  },
   "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/expo-web-browser/build/WebBrowser.js": {
-    "@onekeyhq/kit>expo-camera>expo": true,
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true,
+    "@onekeyhq/components>react-native-web": true,
     "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": true
+  },
+  "external:../../node_modules/expo/build/async-require/buildUrlForBundle.js": {
+    "external:../../node_modules/expo/build/utils/getDevServer.js": true
+  },
+  "external:../../node_modules/expo/build/async-require/fetchThenEvalJs.js": {
+    "external:../../node_modules/expo/build/async-require/fetchAsync.js": true
+  },
+  "external:../../node_modules/expo/build/async-require/index.js": {
+    "external:../../node_modules/expo/build/async-require/buildAsyncRequire.js": true
+  },
+  "external:../../node_modules/expo/build/async-require/loadBundle.js": {
+    "external:../../node_modules/expo/build/async-require/fetchThenEval.web.js": true
+  },
+  "external:../../node_modules/expo/build/launch/AppRegistry.web.js": {
+    "@onekeyhq/components>react-native-web": true,
+    "@onekeyhq/components>react-native-web>react-dom": true
+  },
+  "external:../../node_modules/expo/build/utils/getDevServer.js": {
+    "external:../../node_modules/expo/build/utils/getFullBundlerUrl.js": true
   },
   "external:../../node_modules/inversify/lib/esm/index.js": {
     "external:../../node_modules/reflect-metadata/Reflect.js": true
@@ -2159,21 +2121,21 @@
     "@onekeyhq/core>ecpair>randombytes": true
   },
   "external:../../node_modules/react-beautiful-dnd/dist/react-beautiful-dnd.esm.js": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true
+    "@onekeyhq/components>react-native-web>react-dom": true
   },
   "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.styles.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellDecorators.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellRendererComponent.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/DraggableFlatList.js": {
     "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
@@ -2181,7 +2143,7 @@
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableDraggableFlatList.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableScrollContainer.js": {
     "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
@@ -2189,14 +2151,14 @@
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/PlaceholderItem.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/ScrollOffsetListener.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": {
     "@onekeyhq/components>moti>react-native-reanimated": true,
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": {
     "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
@@ -2221,7 +2183,7 @@
     "@onekeyhq/components>moti>react-native-reanimated": true
   },
   "external:../../node_modules/react-native-image-colors/build/index.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-mmkv/lib/createMMKV/createMMKV.web.js": {
     "external:../../node_modules/react-native-mmkv/lib/web/getLocalStorage.js": true
@@ -2233,22 +2195,22 @@
     "external:../../node_modules/react-native-mmkv/lib/web/getLocalStorage.js": true
   },
   "external:../../node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-pager-view/lib/module/index.web.js": {
     "external:../../node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js": true
   },
   "external:../../node_modules/react-native-pager-view/lib/module/NativeScroller.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-pager-view/lib/module/PagerView.web.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-pager-view/lib/module/usePagerView.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-native-webview-cleaner/lib/module/index.js": {
-    "@onekeyhq/kit>expo-camera>react-native-web": true
+    "@onekeyhq/components>react-native-web": true
   },
   "external:../../node_modules/react-redux/es/components/connectAdvanced.js": {
     "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": true
@@ -2260,7 +2222,7 @@
     "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": true
   },
   "external:../../node_modules/react-redux/es/utils/reactBatchedUpdates.js": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true
+    "@onekeyhq/components>react-native-web>react-dom": true
   },
   "external:../../node_modules/react-virtualized/dist/es/AutoSizer/AutoSizer.js": {
     "external:../../node_modules/react-virtualized/dist/es/vendor/detectElementResize.js": true

@@ -1,22 +1,36 @@
 [
   {
     "category": "storage-privacy",
-    "name": "clipboardData",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
     "name": "document",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
+    "resource": "@onekeyhq/components>react-native-web",
     "type": "global",
     "value": true
   },
   {
     "category": "dom-injection-navigation",
     "name": "document",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "clipboardData",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
     "type": "global",
     "value": true
   },
@@ -45,13 +59,6 @@
     "category": "code-execution",
     "name": "Worker",
     "resource": "@onekeyhq/core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes",
     "type": "global",
     "value": true
   },
@@ -226,6 +233,13 @@
   {
     "category": "crypto-random",
     "name": "crypto",
+    "resource": "@onekeyhq/core>starknet>@noble/curves>@noble/hashes",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
     "resource": "@onekeyhq/core>tonweb-mnemonic",
     "type": "global",
     "value": true
@@ -276,48 +290,6 @@
     "category": "dom-injection-navigation",
     "name": "location.href",
     "resource": "@onekeyhq/kit-bg",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location.reload",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
     "type": "global",
     "value": true
   },
@@ -878,6 +850,34 @@
     "category": "storage-privacy",
     "name": "FileReader",
     "resource": "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "external:../../node_modules/expo-modules-core/build/environment/browser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "external:../../node_modules/expo-modules-core/build/environment/browser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.reload",
+    "resource": "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
+    "resource": "external:../../node_modules/expo-modules-core/build/uuid/index.web.js",
     "type": "global",
     "value": true
   },

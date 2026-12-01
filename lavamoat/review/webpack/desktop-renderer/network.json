@@ -119,6 +119,12 @@
         "fetch": true
       }
     },
+    "@onekeyhq/core>starknet": {
+      "globals": {
+        "fetch": true,
+        "WebSocket": true
+      }
+    },
     "@onekeyhq/core>xrpl": {
       "globals": {
         "WebSocket": true
@@ -152,26 +158,11 @@
         "fetch": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>zxing-wasm": {
       "globals": {
         "fetch": true,
         "navigator": true,
         "XMLHttpRequest": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera": {
-      "globals": {
-        "fetch": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo": {
-      "globals": {
-        "fetch": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": {
-      "globals": {
-        "navigator": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk": {
@@ -570,9 +561,19 @@
         "navigator": true
       }
     },
+    "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": {
+      "globals": {
+        "navigator": true
+      }
+    },
     "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": {
       "globals": {
         "navigator": true
+      }
+    },
+    "external:../../node_modules/expo/build/async-require/fetchAsync.js": {
+      "globals": {
+        "fetch": true
       }
     },
     "external:../../node_modules/iceberg-js/dist/index.mjs": {

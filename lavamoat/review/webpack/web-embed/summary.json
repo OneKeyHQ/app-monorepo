@@ -10,7 +10,7 @@
     },
     "dom-injection-navigation": {
       "entries": 39,
-      "resources": 27
+      "resources": 28
     },
     "extension-desktop-bridge": {
       "entries": 6,
@@ -34,12 +34,12 @@
     }
   },
   "deniedOverrides": 0,
-  "generatedResources": 450,
+  "generatedResources": 463,
   "highRiskEntries": 134,
-  "highRiskResources": 56,
-  "packageEdgesToRiskyResources": 110,
+  "highRiskResources": 58,
+  "packageEdgesToRiskyResources": 103,
   "reviewMode": "effective-policy",
   "sourceOverride": "lavamoat/webpack/web-embed/policy-override.json",
   "sourcePolicy": "lavamoat/webpack/web-embed/policy.json",
-  "totalResources": 450
+  "totalResources": 463
 }

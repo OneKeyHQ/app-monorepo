@@ -350,6 +350,26 @@ function testPolicyReview(tempRoot) {
     0,
     'policy review generates reports from effective permissions',
   );
+  assert.equal(
+    fs.existsSync(path.join(repo, 'lavamoat/review/README.review.md')),
+    false,
+    'policy review should not commit README.review.md to the repository',
+  );
+  const summaryOutput = runScript(
+    path.join(repo, 'development/lavamoat/split-policy-for-review.cjs'),
+    repo,
+    ['--print-summary'],
+  );
+  expectStatus(
+    summaryOutput,
+    0,
+    'policy review renders markdown summary on demand',
+  );
+  assert.ok(
+    summaryOutput.stdout.includes('# LavaMoat Policy Review Index') &&
+      summaryOutput.stdout.includes('## Policy 摘要'),
+    'policy review --print-summary outputs markdown summary',
+  );
 
   const expectedCategories = {
     navigator: ['hardware-device', 'network', 'storage-privacy'],
@@ -491,7 +511,6 @@ function copyLavamoatValidationFixture(targetRepo) {
     'development/webpack/lavamoat-kaspa-compatibility.cjs',
     'development/webpack/lavamoat-wasm-loader.cjs',
     'package.json',
-    'lavamoat/review/README.review.md',
     'lavamoat/review/summary.json',
     ...enabledTargets.flatMap(({ policy, override }) => [
       `lavamoat/${policy}`,

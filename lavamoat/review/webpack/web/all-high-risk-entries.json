@@ -57,27 +57,6 @@
   },
   {
     "category": "storage-privacy",
-    "name": "clipboardData",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
     "name": "document",
     "resource": "@onekeyhq/components>@react-navigation/native",
     "type": "global",
@@ -413,6 +392,55 @@
     "value": true
   },
   {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": "write"
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "open",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "clipboardData",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web>react-dom",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "crypto-random",
     "name": "crypto",
     "resource": "@onekeyhq/core",
@@ -444,13 +472,6 @@
     "category": "network",
     "name": "fetch",
     "resource": "@onekeyhq/core>@alephium/web3",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes",
     "type": "global",
     "value": true
   },
@@ -1057,6 +1078,34 @@
     "value": true
   },
   {
+    "category": "network",
+    "name": "fetch",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "FileReader",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "WebSocket",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
+    "resource": "@onekeyhq/core>starknet>@noble/curves>@noble/hashes",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "crypto-random",
     "name": "crypto",
     "resource": "@onekeyhq/core>tonweb-mnemonic",
@@ -1246,16 +1295,16 @@
     "value": true
   },
   {
-    "category": "code-execution",
-    "name": "WebAssembly.instantiate",
+    "category": "network",
+    "name": "XMLHttpRequest",
     "resource": "@onekeyhq/kit",
     "type": "global",
     "value": true
   },
   {
-    "category": "network",
-    "name": "XMLHttpRequest",
-    "resource": "@onekeyhq/kit",
+    "category": "storage-privacy",
+    "name": "caches",
+    "resource": "@onekeyhq/kit-bg",
     "type": "global",
     "value": true
   },
@@ -1435,6 +1484,27 @@
     "value": true
   },
   {
+    "category": "crypto-random",
+    "name": "crypto.getRandomValues",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "CryptoKey",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "storage-privacy",
     "name": "indexedDB.deleteDatabase",
     "resource": "@onekeyhq/kit-bg>idb",
@@ -1452,6 +1522,41 @@
     "category": "crypto-random",
     "name": "crypto",
     "resource": "@onekeyhq/kit-bg>miscreant",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.getRandomValues",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle.decrypt",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle.encrypt",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle.importKey",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle.sign",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
@@ -1486,217 +1591,14 @@
   {
     "category": "dom-injection-navigation",
     "name": "document.createElement",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "fetch",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>barcode-detector",
+    "resource": "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner",
     "type": "global",
     "value": true
   },
   {
     "category": "hardware-device",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "code-execution",
-    "name": "WebAssembly.instantiate",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "code-execution",
-    "name": "WebAssembly.instantiateStreaming",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "code-execution",
-    "name": "WebAssembly.RuntimeError",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "XMLHttpRequest",
-    "resource": "@onekeyhq/kit>barcode-detector",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document.createElement",
-    "resource": "@onekeyhq/kit>expo-camera",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "fetch",
-    "resource": "@onekeyhq/kit>expo-camera",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "hardware-device",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "fetch",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location.href",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location.origin",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location.pathname",
-    "resource": "@onekeyhq/kit>expo-camera>expo",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "network",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-keep-awake",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-keep-awake",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "hardware-device",
-    "name": "navigator",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-keep-awake",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location.reload",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": "write"
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "open",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
+    "name": "navigator.mediaDevices",
+    "resource": "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner",
     "type": "global",
     "value": true
   },
@@ -1753,6 +1655,62 @@
     "category": "dom-injection-navigation",
     "name": "document.body",
     "resource": "@onekeyhq/kit>lightweight-charts>fancy-canvas",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "fetch",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "navigator",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "navigator",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "hardware-device",
+    "name": "navigator",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "code-execution",
+    "name": "WebAssembly.instantiate",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "code-execution",
+    "name": "WebAssembly.instantiateStreaming",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "code-execution",
+    "name": "WebAssembly.RuntimeError",
+    "resource": "@onekeyhq/kit>zxing-wasm",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "XMLHttpRequest",
+    "resource": "@onekeyhq/kit>zxing-wasm",
     "type": "global",
     "value": true
   },
@@ -2887,6 +2845,13 @@
     "category": "crypto-random",
     "name": "crypto",
     "resource": "external:../../node_modules/@onekeyfe/hwk-trezor-core/dist/index.mjs",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "localStorage",
+    "resource": "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js",
     "type": "global",
     "value": true
   },
@@ -4872,6 +4837,27 @@
     "value": true
   },
   {
+    "category": "network",
+    "name": "navigator",
+    "resource": "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "navigator",
+    "resource": "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "hardware-device",
+    "name": "navigator",
+    "resource": "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "dom-injection-navigation",
     "name": "location.origin",
     "resource": "external:../../node_modules/expo-linking/build/createURL.web.js",
@@ -4891,6 +4877,34 @@
     "resource": "external:../../node_modules/expo-linking/build/RNLinking.web.js",
     "type": "global",
     "value": "write"
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "external:../../node_modules/expo-modules-core/build/environment/browser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "external:../../node_modules/expo-modules-core/build/environment/browser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.reload",
+    "resource": "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
+    "resource": "external:../../node_modules/expo-modules-core/build/uuid/index.web.js",
+    "type": "global",
+    "value": true
   },
   {
     "category": "network",
@@ -4966,6 +4980,90 @@
     "category": "dom-injection-navigation",
     "name": "parent",
     "resource": "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/async-require/buildAsyncRequire.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/async-require/buildAsyncRequire.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "fetch",
+    "resource": "external:../../node_modules/expo/build/async-require/fetchAsync.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/async-require/fetchThenEval.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/async-require/fetchThenEval.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.origin",
+    "resource": "external:../../node_modules/expo/build/async-require/fetchThenEval.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document.getElementById",
+    "resource": "external:../../node_modules/expo/build/launch/registerRootComponent.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.origin",
+    "resource": "external:../../node_modules/expo/build/utils/getDevServer.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.pathname",
+    "resource": "external:../../node_modules/expo/build/utils/getDevServer.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/utils/getFullBundlerUrl.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "external:../../node_modules/expo/build/utils/getFullBundlerUrl.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.href",
+    "resource": "external:../../node_modules/expo/build/utils/getFullBundlerUrl.js",
     "type": "global",
     "value": true
   },

@@ -15,14 +15,16 @@
         "location.pathname.startsWith": true,
         "navigator": true,
         "opr": true,
+        "process.env.CI": true,
         "process.env.E2E_MODE": true,
+        "process.env.EAS_BUILD": true,
         "require": true,
         "serviceWorker": true,
         "ServiceWorker": true,
         "URL": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/@onekeyfe/cross-inpage-provider-core/dist/CrossEventEmitter.js": {

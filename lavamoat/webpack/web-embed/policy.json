@@ -1,6 +1,19 @@
 {
   "resources": {
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": {
+    "@onekeyhq/components>lodash": {
+      "globals": {
+        "clearTimeout": true,
+        "define": true,
+        "setTimeout": true
+      }
+    },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true,
+        "matchMedia": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>react-dom": {
       "globals": {
         "__REACT_DEVTOOLS_GLOBAL_HOOK__": true,
         "AbortController": true,
@@ -42,15 +55,8 @@
         "setTimeout": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native>scheduler": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>scheduler": true,
         "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/components>lodash": {
-      "globals": {
-        "clearTimeout": true,
-        "define": true,
-        "setTimeout": true
       }
     },
     "@onekeyhq/core": {
@@ -71,7 +77,6 @@
         "Worker": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
         "@onekeyhq/core>@emurgo/cardano-serialization-lib-asmjs": true,
         "@onekeyhq/core>@noble/hashes": true,
         "@onekeyhq/core>@noble/secp256k1": true,
@@ -82,23 +87,12 @@
         "@onekeyhq/core>bip39": true,
         "@onekeyhq/core>cardano-crypto.js": true,
         "@onekeyhq/core>elliptic": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "@onekeyhq/core>tonweb-mnemonic": true,
         "@onekeyhq/core>xrpl>bignumber.js": true,
         "@onekeyhq/shared": true,
         "external:../../node_modules/@onekeyfe/hd-transport/dist/index.js": true,
         "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true
-      }
-    },
-    "@onekeyhq/core>@alephium/web3>@noble/curves": {
-      "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": true
-      }
-    },
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": {
-      "globals": {
-        "crypto": true,
-        "TextDecoder": true,
-        "TextEncoder": true
       }
     },
     "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": {
@@ -326,7 +320,7 @@
         "@onekeyhq/core>algosdk>buffer": true,
         "@onekeyhq/core>elliptic": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/shared": true
       }
     },
@@ -480,7 +474,7 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer>ieee754": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true
       }
     },
     "@onekeyhq/core>algosdk>js-sha3": {
@@ -576,7 +570,7 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer>ieee754": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>borc>iso-url": {
@@ -712,8 +706,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>get-intrinsic>hasown": {
@@ -752,8 +746,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>es-define-property>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>es-define-property>get-intrinsic>hasown": {
@@ -763,7 +757,7 @@
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>gopd": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic": {
@@ -776,8 +770,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": {
@@ -799,8 +793,8 @@
       "packages": {
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>has-property-descriptors": {
@@ -846,7 +840,7 @@
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>has-tostringtag": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cip-23>keccak>readable-stream": {
@@ -1065,6 +1059,18 @@
         "@onekeyhq/core>algosdk>buffer": true
       }
     },
+    "@onekeyhq/core>starknet>@noble/curves": {
+      "packages": {
+        "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": true
+      }
+    },
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": {
+      "globals": {
+        "crypto": true,
+        "TextDecoder": true,
+        "TextEncoder": true
+      }
+    },
     "@onekeyhq/core>tonweb-mnemonic": {
       "globals": {
         "crypto": true,
@@ -1091,12 +1097,12 @@
     "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments": {
       "packages": {
         "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments>has-tostringtag": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments>has-tostringtag": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>is-generator-function": {
@@ -1115,7 +1121,7 @@
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>available-typed-arrays": true,
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each": true,
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each": {
@@ -1130,7 +1136,7 @@
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>gopd": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "@onekeyhq/core>xrpl>bignumber.js": {
@@ -1142,108 +1148,6 @@
     "@onekeyhq/core>xrpl>ripple-address-codec>base-x": {
       "packages": {
         "@onekeyhq/core>ecpair>randombytes>safe-buffer": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert": {
-      "globals": {
-        "console": true,
-        "process.emitWarning": true,
-        "process.stderr": true
-      },
-      "packages": {
-        "@onekeyhq/core>web3-utils>web3-validator>util": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object-is": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": {
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": {
-      "globals": {
-        "AggregateError": true,
-        "FinalizationRegistry": true,
-        "WeakRef": true
-      },
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>hasown": {
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>define-data-property": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>define-data-property": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>object-keys": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property>gopd": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object-is": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>object-keys": true
       }
     },
     "@onekeyhq/kit": {
@@ -1438,42 +1342,109 @@
         "@onekeyhq/kit-bg>eth-url-parser>qs>side-channel>side-channel-weakmap>get-intrinsic>has-symbols": true
       }
     },
-    "@onekeyhq/kit>date-fns": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": {
       "globals": {
-        "console": true
+        "console": true,
+        "process.emitWarning": true,
+        "process.stderr": true
       },
       "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true
+        "@onekeyhq/core>web3-utils>web3-validator>util": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object-is": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign": true
       }
     },
-    "@onekeyhq/kit>expo-camera>expo>expo-file-system": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length": true
       }
     },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": {
       "globals": {
-        "addEventListener": true,
-        "attachEvent": true,
-        "crypto": true,
-        "document": true,
-        "expo": "write",
-        "ExpoDomWebView": true,
-        "location.reload": true,
-        "screen": true
+        "AggregateError": true,
+        "FinalizationRegistry": true,
+        "WeakRef": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>hasown": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true,
-        "matchMedia": true
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>hasown": {
+      "packages": {
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true
       }
     },
-    "@onekeyhq/kit>expo-camera>react-native>scheduler": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>define-data-property": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>define-data-property": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>object-keys": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property>gopd": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object-is": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>object-keys": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>scheduler": {
       "globals": {
         "clearTimeout": true,
         "console.error": true,
@@ -1482,6 +1453,14 @@
         "process.env.NODE_ENV": true,
         "setImmediate": true,
         "setTimeout": true
+      }
+    },
+    "@onekeyhq/kit>date-fns": {
+      "globals": {
+        "console": true
+      },
+      "packages": {
+        "@onekeyhq/kit>date-fns>@babel/runtime": true
       }
     },
     "@onekeyhq/kit>react-intl": {
@@ -1690,6 +1669,7 @@
       "packages": {
         "@onekeyhq/components>iso-639-1": true,
         "@onekeyhq/components>lodash": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/core>@glif/filecoin-address>ethers>@ethersproject/wallet": true,
         "@onekeyhq/core>@noble/ciphers": true,
         "@onekeyhq/core>@noble/hashes": true,
@@ -1701,12 +1681,9 @@
         "@onekeyhq/core>ethereumjs-util>ethereum-cryptography>setimmediate": true,
         "@onekeyhq/core>js-conflux-sdk>superagent>semver": true,
         "@onekeyhq/core>tronweb>validator": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/kit>date-fns": true,
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-file-system": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
         "@onekeyhq/kit>react-intl": true,
         "@onekeyhq/kit>react-intl>@formatjs/intl": true,
         "@onekeyhq/shared>axios": true,
@@ -1735,10 +1712,13 @@
         "external:../../node_modules/date-fns-tz/esm/formatInTimeZone/index.js": true,
         "external:../../node_modules/date-fns-tz/esm/index.js": true,
         "external:../../node_modules/expo-device/build/Device.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/index.js": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
         "external:../../node_modules/expo-image-manipulator/build/index.js": true,
         "external:../../node_modules/expo-localization/build/Localization.js": true,
+        "external:../../node_modules/expo/build/winter/fetch/index.js": true,
         "external:../../node_modules/fast-json-stable-stringify/index.js": true,
         "external:../../node_modules/memoizee/index.js": true,
         "external:../../node_modules/natsort/lib/index.js": true,
@@ -3064,8 +3044,8 @@
     },
     "external:../../node_modules/array.prototype.flatmap/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/array.prototype.flatmap/implementation.js": true,
         "external:../../node_modules/array.prototype.flatmap/polyfill.js": true,
         "external:../../node_modules/array.prototype.flatmap/shim.js": true
@@ -3078,7 +3058,7 @@
     },
     "external:../../node_modules/array.prototype.flatmap/shim.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/array.prototype.flatmap/polyfill.js": true,
         "external:../../node_modules/es-shim-unscopables/index.js": true
       }
@@ -3095,8 +3075,8 @@
     },
     "external:../../node_modules/array.prototype.toreversed/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/array.prototype.toreversed/implementation.js": true,
         "external:../../node_modules/array.prototype.toreversed/polyfill.js": true,
         "external:../../node_modules/array.prototype.toreversed/shim.js": true
@@ -3109,7 +3089,7 @@
     },
     "external:../../node_modules/array.prototype.toreversed/shim.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/array.prototype.toreversed/polyfill.js": true,
         "external:../../node_modules/es-shim-unscopables/index.js": true
       }
@@ -3350,14 +3330,14 @@
     },
     "external:../../node_modules/es-abstract/2023/ArrayCreate.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
         "external:../../node_modules/es-abstract/helpers/isInteger.js": true
       }
     },
     "external:../../node_modules/es-abstract/2023/ArraySpeciesCreate.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/ArrayCreate.js": true,
         "external:../../node_modules/es-abstract/2023/Get.js": true,
         "external:../../node_modules/es-abstract/2023/IsArray.js": true,
@@ -3368,14 +3348,14 @@
     },
     "external:../../node_modules/es-abstract/2023/Call.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsArray.js": true
       }
     },
     "external:../../node_modules/es-abstract/2023/CreateDataProperty.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsPropertyKey.js": true,
         "external:../../node_modules/es-abstract/2023/OrdinaryDefineOwnProperty.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true
@@ -3383,7 +3363,7 @@
     },
     "external:../../node_modules/es-abstract/2023/CreateDataPropertyOrThrow.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/CreateDataProperty.js": true,
         "external:../../node_modules/es-abstract/2023/IsPropertyKey.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true
@@ -3391,7 +3371,7 @@
     },
     "external:../../node_modules/es-abstract/2023/DefinePropertyOrThrow.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/FromPropertyDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsAccessorDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsDataDescriptor.js": true,
@@ -3405,7 +3385,7 @@
     },
     "external:../../node_modules/es-abstract/2023/FlattenIntoArray.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/Call.js": true,
         "external:../../node_modules/es-abstract/2023/CreateDataPropertyOrThrow.js": true,
         "external:../../node_modules/es-abstract/2023/Get.js": true,
@@ -3430,7 +3410,7 @@
     },
     "external:../../node_modules/es-abstract/2023/Get.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsPropertyKey.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true,
         "external:../../node_modules/es-abstract/node_modules/object-inspect/index.js": true
@@ -3438,7 +3418,7 @@
     },
     "external:../../node_modules/es-abstract/2023/HasProperty.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsPropertyKey.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true
       }
@@ -3475,7 +3455,7 @@
     },
     "external:../../node_modules/es-abstract/2023/IsExtensible.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/helpers/isPrimitive.js": true
       }
     },
@@ -3489,7 +3469,7 @@
     },
     "external:../../node_modules/es-abstract/2023/LengthOfArrayLike.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/Get.js": true,
         "external:../../node_modules/es-abstract/2023/ToLength.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true
@@ -3497,7 +3477,7 @@
     },
     "external:../../node_modules/es-abstract/2023/OrdinaryDefineOwnProperty.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsAccessorDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsDataDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsExtensible.js": true,
@@ -3522,8 +3502,8 @@
     },
     "external:../../node_modules/es-abstract/2023/StringToNumber.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true,
         "external:../../node_modules/es-abstract/node_modules/safe-regex-test/index.js": true,
         "external:../../node_modules/string.prototype.trim/index.js": true
@@ -3545,7 +3525,7 @@
     },
     "external:../../node_modules/es-abstract/2023/ToNumber.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/StringToNumber.js": true,
         "external:../../node_modules/es-abstract/2023/ToPrimitive.js": true,
         "external:../../node_modules/es-abstract/helpers/isPrimitive.js": true
@@ -3553,7 +3533,7 @@
     },
     "external:../../node_modules/es-abstract/2023/ToObject.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/RequireObjectCoercible.js": true
       }
     },
@@ -3564,7 +3544,7 @@
     },
     "external:../../node_modules/es-abstract/2023/ToPropertyDescriptor.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/IsCallable.js": true,
         "external:../../node_modules/es-abstract/2023/ToBoolean.js": true,
         "external:../../node_modules/es-abstract/2023/Type.js": true,
@@ -3573,12 +3553,12 @@
     },
     "external:../../node_modules/es-abstract/2023/ToString.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "external:../../node_modules/es-abstract/2023/truncate.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/floor.js": true
       }
     },
@@ -3589,7 +3569,7 @@
     },
     "external:../../node_modules/es-abstract/2023/ValidateAndApplyPropertyDescriptor.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/2023/FromPropertyDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsAccessorDescriptor.js": true,
         "external:../../node_modules/es-abstract/2023/IsDataDescriptor.js": true,
@@ -3604,17 +3584,17 @@
     },
     "external:../../node_modules/es-abstract/5/CheckObjectCoercible.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "external:../../node_modules/es-abstract/GetIntrinsic.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "external:../../node_modules/es-abstract/helpers/assertRecord.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/helpers/isInteger.js": true,
         "external:../../node_modules/es-abstract/helpers/isMatchRecord.js": true,
         "external:../../node_modules/es-abstract/node_modules/hasown/index.js": true
@@ -3622,16 +3602,16 @@
     },
     "external:../../node_modules/es-abstract/helpers/DefineOwnProperty.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true,
         "external:../../node_modules/es-abstract/helpers/IsArray.js": true
       }
     },
     "external:../../node_modules/es-abstract/helpers/IsArray.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "external:../../node_modules/es-abstract/helpers/isFinite.js": {
@@ -3641,7 +3621,7 @@
     },
     "external:../../node_modules/es-abstract/helpers/isInteger.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/helpers/isFinite.js": true,
         "external:../../node_modules/es-abstract/helpers/isNaN.js": true
       }
@@ -3653,13 +3633,13 @@
     },
     "external:../../node_modules/es-abstract/helpers/isPropertyDescriptor.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/es-abstract/node_modules/hasown/index.js": true
       }
     },
     "external:../../node_modules/es-abstract/node_modules/gopd/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "external:../../node_modules/es-abstract/node_modules/hasown/index.js": {
@@ -3675,8 +3655,8 @@
     },
     "external:../../node_modules/es-abstract/node_modules/safe-regex-test/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
         "external:../../node_modules/is-regex/index.js": true
       }
     },
@@ -3701,14 +3681,14 @@
     "external:../../node_modules/expo-device/build/Device.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-device/build/Device.types.js": true,
-        "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true
+        "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
@@ -3717,14 +3697,14 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/Platform.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-device/build/Device.types.js": true,
-        "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": true
+        "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": {
@@ -3732,32 +3712,61 @@
         "define": true
       }
     },
-    "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
+    "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystem.web.js": {
+      "packages": {
+        "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystemShim.js": true
+      }
+    },
+    "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystemShim.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/index.js": true,
+        "external:../../node_modules/expo-modules-core/build/NativeModule.js": true
+      }
+    },
+    "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/uuid/index.web.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystem.web.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/FileSystem.types.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo-modules-core/build/index.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/hooks/useReleasingSharedObject.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
         "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/validators.js": true
+        "external:../../node_modules/expo-image-manipulator/build/validators.js": true,
+        "external:../../node_modules/expo-modules-core/build/hooks/useReleasingSharedObject.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/NativeModule.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/registerWebModule.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/NativeModule.js": true,
+        "external:../../node_modules/expo-modules-core/build/registerWebModule.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/validators.js": {
@@ -3771,13 +3780,13 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": {
@@ -3786,13 +3795,13 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": {
@@ -3827,12 +3836,11 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/SharedObject.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": true,
@@ -3840,7 +3848,10 @@
         "external:../../node_modules/expo-image-manipulator/build/web/actions/ResizeAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/RotateAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/SharedObject.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": {
@@ -3850,14 +3861,16 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/SharedRef.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/SharedRef.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": {
@@ -3868,12 +3881,12 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-localization/build/ExpoLocalization.js": {
@@ -3886,12 +3899,12 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/Platform.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-localization/build/Localization.js": {
@@ -3899,6 +3912,98 @@
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-localization/build/ExpoLocalization.js": true,
         "external:../../node_modules/expo-localization/build/Localization.types.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "addEventListener": true,
+        "attachEvent": true,
+        "document": true,
+        "screen": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/NativeModule.js": {
+      "globals": {
+        "expo.NativeModule": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/Platform.js": {
+      "globals": {
+        "expo": true
+      },
+      "packages": {
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "expo": "write",
+        "ExpoDomWebView": true,
+        "location.reload": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/CoreModule.js": true,
+        "external:../../node_modules/expo-modules-core/build/ts-declarations/global.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/registerWebModule.js": {
+      "globals": {
+        "expo": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/SharedObject.js": {
+      "globals": {
+        "expo.SharedObject": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/SharedRef.js": {
+      "globals": {
+        "expo.SharedRef": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": {
+      "globals": {
+        "crypto": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/sha1.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/v35.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/uuid.types.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/lib/v35.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/bytesToUuid.js": true
       }
     },
     "external:../../node_modules/is-date-object/index.js": {
@@ -3909,12 +4014,12 @@
     "external:../../node_modules/is-regex/index.js": {
       "packages": {
         "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments>has-tostringtag": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true
       }
     },
     "external:../../node_modules/is-symbol/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "external:../../node_modules/jotai/esm/react.mjs": {
@@ -4296,15 +4401,15 @@
     },
     "external:../../node_modules/string.prototype.trim/implementation.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
         "external:../../node_modules/es-abstract/2023/RequireObjectCoercible.js": true,
         "external:../../node_modules/es-abstract/2023/ToString.js": true
       }
     },
     "external:../../node_modules/string.prototype.trim/index.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/es-abstract/2023/RequireObjectCoercible.js": true,
         "external:../../node_modules/string.prototype.trim/implementation.js": true,
         "external:../../node_modules/string.prototype.trim/polyfill.js": true,
@@ -4318,7 +4423,7 @@
     },
     "external:../../node_modules/string.prototype.trim/shim.js": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true,
         "external:../../node_modules/string.prototype.trim/polyfill.js": true
       }
     },

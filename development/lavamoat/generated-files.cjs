@@ -8,7 +8,6 @@ const generatedPolicyPaths = [...policyFiles, 'lavamoat/review'];
 function isGeneratedPolicyFile(file) {
   return (
     policyFiles.includes(file) ||
-    file === 'lavamoat/review/README.review.md' ||
     (file.startsWith('lavamoat/review/') && file.endsWith('.json'))
   );
 }

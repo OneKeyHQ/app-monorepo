@@ -18,6 +18,11 @@
         "navigator": true
       }
     },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true
+      }
+    },
     "@onekeyhq/core": {
       "globals": {
         "navigator.storage.persist": true
@@ -77,6 +82,11 @@
         "localStorage.setItem": true
       }
     },
+    "@onekeyhq/core>starknet": {
+      "globals": {
+        "FileReader": true
+      }
+    },
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each>is-callable": {
       "globals": {
         "document": true
@@ -84,6 +94,7 @@
     },
     "@onekeyhq/kit-bg": {
       "globals": {
+        "caches": true,
         "indexedDB": true,
         "localStorage.clear": true,
         "localStorage.getItem": true,
@@ -101,11 +112,6 @@
       "globals": {
         "indexedDB.deleteDatabase": true,
         "indexedDB.open": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true
       }
     },
     "@onekeyhq/shared": {
@@ -187,6 +193,11 @@
     "external:../../node_modules/@onekeyfe/hwk-trezor-connector-webusb/dist/index.mjs": {
       "globals": {
         "navigator": true
+      }
+    },
+    "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js": {
+      "globals": {
+        "localStorage": true
       }
     },
     "external:../../node_modules/@polkadot/api-augment/packageInfo.js": {

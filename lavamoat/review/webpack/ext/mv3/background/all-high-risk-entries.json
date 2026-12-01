@@ -119,6 +119,34 @@
     "value": true
   },
   {
+    "category": "storage-privacy",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": "write"
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "open",
+    "resource": "@onekeyhq/components>react-native-web",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "crypto-random",
     "name": "crypto.subtle",
     "resource": "@onekeyhq/core",
@@ -143,13 +171,6 @@
     "category": "network",
     "name": "fetch",
     "resource": "@onekeyhq/core>@alephium/web3",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes",
     "type": "global",
     "value": true
   },
@@ -700,6 +721,34 @@
     "value": true
   },
   {
+    "category": "network",
+    "name": "fetch",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "FileReader",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "network",
+    "name": "WebSocket",
+    "resource": "@onekeyhq/core>starknet",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
+    "resource": "@onekeyhq/core>starknet>@noble/curves>@noble/hashes",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "crypto-random",
     "name": "crypto",
     "resource": "@onekeyhq/core>tonweb-mnemonic",
@@ -766,6 +815,13 @@
     "category": "dom-injection-navigation",
     "name": "location",
     "resource": "@onekeyhq/kit",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "caches",
+    "resource": "@onekeyhq/kit-bg",
     "type": "global",
     "value": true
   },
@@ -1225,6 +1281,27 @@
     "value": true
   },
   {
+    "category": "crypto-random",
+    "name": "crypto.getRandomValues",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto.subtle",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "CryptoKey",
+    "resource": "@onekeyhq/kit-bg>hpke",
+    "type": "global",
+    "value": true
+  },
+  {
     "category": "storage-privacy",
     "name": "indexedDB.deleteDatabase",
     "resource": "@onekeyhq/kit-bg>idb",
@@ -1247,50 +1324,36 @@
   },
   {
     "category": "crypto-random",
-    "name": "crypto",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
+    "name": "crypto.getRandomValues",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
   {
-    "category": "dom-injection-navigation",
-    "name": "document.createElement",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
+    "category": "crypto-random",
+    "name": "crypto.subtle.decrypt",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
   {
-    "category": "dom-injection-navigation",
-    "name": "location.reload",
-    "resource": "@onekeyhq/kit>expo-camera>expo>expo-modules-core",
+    "category": "crypto-random",
+    "name": "crypto.subtle.encrypt",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
   {
-    "category": "storage-privacy",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
+    "category": "crypto-random",
+    "name": "crypto.subtle.importKey",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
   {
-    "category": "dom-injection-navigation",
-    "name": "document",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": true
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "location",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
-    "type": "global",
-    "value": "write"
-  },
-  {
-    "category": "dom-injection-navigation",
-    "name": "open",
-    "resource": "@onekeyhq/kit>expo-camera>react-native-web",
+    "category": "crypto-random",
+    "name": "crypto.subtle.sign",
+    "resource": "@onekeyhq/kit-bg>ohttp-ts",
     "type": "global",
     "value": true
   },
@@ -2215,6 +2278,13 @@
     "category": "crypto-random",
     "name": "crypto",
     "resource": "external:../../node_modules/@onekeyfe/hwk-trezor-core/dist/index.mjs",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "storage-privacy",
+    "name": "localStorage",
+    "resource": "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js",
     "type": "global",
     "value": true
   },
@@ -3491,6 +3561,27 @@
     "resource": "external:../../node_modules/expo-linking/build/RNLinking.web.js",
     "type": "global",
     "value": "write"
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "document.createElement",
+    "resource": "external:../../node_modules/expo-modules-core/build/environment/browser.web.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "dom-injection-navigation",
+    "name": "location.reload",
+    "resource": "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js",
+    "type": "global",
+    "value": true
+  },
+  {
+    "category": "crypto-random",
+    "name": "crypto",
+    "resource": "external:../../node_modules/expo-modules-core/build/uuid/index.web.js",
+    "type": "global",
+    "value": true
   },
   {
     "category": "crypto-random",

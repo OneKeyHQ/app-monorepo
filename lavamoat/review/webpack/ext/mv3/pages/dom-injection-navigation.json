@@ -16,11 +16,6 @@
         "document": true
       }
     },
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": {
-      "globals": {
-        "document": true
-      }
-    },
     "@onekeyhq/components>@react-navigation/native": {
       "globals": {
         "document": true,
@@ -101,6 +96,18 @@
         "document.createElementNS": true
       }
     },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "document": true,
+        "location": "write",
+        "open": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>react-dom": {
+      "globals": {
+        "document": true
+      }
+    },
     "@onekeyhq/core>@onekeyfe/kaspa-wasm": {
       "globals": {
         "location.protocol": true
@@ -140,27 +147,9 @@
         "document": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": {
       "globals": {
         "document.createElement": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera": {
-      "globals": {
-        "document.createElement": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-      "globals": {
-        "document.createElement": true,
-        "location.reload": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "document": true,
-        "location": "write",
-        "open": true
       }
     },
     "@onekeyhq/kit>lightweight-charts": {
@@ -609,6 +598,16 @@
     "external:../../node_modules/expo-linking/build/RNLinking.web.js": {
       "globals": {
         "location": "write"
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "document.createElement": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "location.reload": true
       }
     },
     "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": {

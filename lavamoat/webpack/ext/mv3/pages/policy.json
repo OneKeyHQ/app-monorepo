@@ -17,6 +17,7 @@
         "desktopApiProxy.system.getApplicationMenu": true,
         "desktopApiProxy.system.getMenuItemIcon": true,
         "document": true,
+        "DOMException": true,
         "getComputedStyle": true,
         "HTMLElement": true,
         "innerHeight": true,
@@ -49,7 +50,6 @@
         "@onekeyhq/components>@floating-ui/dom": true,
         "@onekeyhq/components>@onekeyfe/react-native-image": true,
         "@onekeyhq/components>@onekeyfe/react-native-native-overlay": true,
-        "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
         "@onekeyhq/components>@onekeyfe/react-native-segment-slider": true,
         "@onekeyhq/components>@react-navigation/bottom-tabs": true,
         "@onekeyhq/components>@react-navigation/elements": true,
@@ -68,8 +68,9 @@
         "@onekeyhq/components>react-hook-form": true,
         "@onekeyhq/components>react-native-root-siblings": true,
         "@onekeyhq/components>react-native-svg": true,
+        "@onekeyhq/components>react-native-web": true,
+        "@onekeyhq/components>react-native-web>react-dom": true,
         "@onekeyhq/core>xrpl>bignumber.js": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
         "@onekeyhq/kit>react-freeze": true,
         "@onekeyhq/kit>react-intl": true,
         "@onekeyhq/kit>react-intl>react": true,
@@ -182,7 +183,7 @@
     },
     "@onekeyhq/components>@onekeyfe/react-native-image": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../development/generated/onekey-icons/web/assetUrls.ts": true
       }
@@ -202,63 +203,20 @@
         "removeEventListener": true,
         "requestAnimationFrame": true,
         "setTimeout": true,
+        "SVGElement": true,
         "visualViewport": true
       },
       "packages": {
-        "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": {
-      "globals": {
-        "__REACT_DEVTOOLS_GLOBAL_HOOK__": true,
-        "AbortController": true,
-        "AbortSignal": true,
-        "addEventListener": true,
-        "btoa": true,
-        "clearTimeout": true,
-        "clipboardData": true,
-        "console.error": true,
-        "CSS.escape": true,
-        "devicePixelRatio": true,
-        "dispatchEvent": true,
-        "document": true,
-        "DOMRect": true,
-        "ErrorEvent": true,
-        "event": true,
-        "FormData": true,
-        "getComputedStyle": true,
-        "HTMLElement.prototype.focus": true,
-        "innerHeight": true,
-        "matchMedia": true,
-        "navigation": true,
-        "navigator.connection": true,
-        "Node.DOCUMENT_POSITION_CONTAINED_BY": true,
-        "Node.DOCUMENT_POSITION_CONTAINS": true,
-        "Node.DOCUMENT_POSITION_DISCONNECTED": true,
-        "Node.DOCUMENT_POSITION_FOLLOWING": true,
-        "Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC": true,
-        "Node.DOCUMENT_POSITION_PRECEDING": true,
-        "performance.getEntriesByType": true,
-        "process": true,
-        "queueMicrotask": true,
-        "removeEventListener": true,
-        "reportError": true,
-        "requestAnimationFrame": true,
-        "scrollTo": true,
-        "scrollX": true,
-        "scrollY": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/kit>expo-camera>react-native>scheduler": true,
+        "@onekeyhq/components>react-native-web": true,
+        "@onekeyhq/components>react-native-web>react-dom": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
     "@onekeyhq/components>@onekeyfe/react-native-segment-slider": {
       "globals": {
-        "Element": true
+        "clearTimeout": true,
+        "Element": true,
+        "setTimeout": true
       },
       "packages": {
         "@onekeyhq/kit>react-intl>react": true
@@ -273,7 +231,7 @@
         "@onekeyhq/components>@react-navigation/native": true,
         "@onekeyhq/components>@react-navigation/stack>color": true,
         "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -292,7 +250,7 @@
         "@onekeyhq/components>@react-navigation/stack>color": true,
         "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
         "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -324,7 +282,7 @@
         "@onekeyhq/components>@react-navigation/native>fast-deep-equal": true,
         "@onekeyhq/components>@react-navigation/native>nanoid": true,
         "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -377,7 +335,7 @@
         "@onekeyhq/components>@react-navigation/stack>color": true,
         "@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context": true,
         "@onekeyhq/components>@react-navigation/stack>use-latest-callback": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -422,8 +380,8 @@
       "packages": {
         "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler>@egjs/hammerjs": true,
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
-        "@onekeyhq/kit>expo-camera>react-native>invariant": true,
+        "@onekeyhq/components>react-native-web": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": true,
         "@onekeyhq/kit>react-intl>hoist-non-react-statics": true,
         "@onekeyhq/kit>react-intl>react": true
       }
@@ -449,7 +407,7 @@
         "ResizeObserver": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -599,7 +557,7 @@
       "packages": {
         "@onekeyhq/components>moti>framer-motion": true,
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -661,8 +619,8 @@
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated>react-native-is-edge-to-edge": true,
         "@onekeyhq/components>moti>react-native-reanimated>react-native-worklets": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
@@ -726,8 +684,122 @@
         "XMLSerializer": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
+      }
+    },
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "__REACT_DEVTOOLS_GLOBAL_HOOK__": true,
+        "__reactResponderSystemActive": "write",
+        "addEventListener": true,
+        "cancelAnimationFrame": true,
+        "cancelIdleCallback": true,
+        "clearImmediate": true,
+        "clearInterval": true,
+        "clearTimeout": true,
+        "CSS": true,
+        "document": true,
+        "getSelection": true,
+        "Image": true,
+        "Intl.Locale": true,
+        "location": "write",
+        "matchMedia": true,
+        "navigator.share": true,
+        "Node.TEXT_NODE": true,
+        "open": true,
+        "performance.now": true,
+        "PointerEvent": true,
+        "removeEventListener": true,
+        "requestAnimationFrame": true,
+        "requestIdleCallback": true,
+        "ResizeObserver": true,
+        "RN$Bridgeless": true,
+        "scrollX": true,
+        "scrollY": true,
+        "setImmediate": true,
+        "setInterval": true,
+        "setTimeout": true,
+        "ShadowRoot": true,
+        "URL": true,
+        "visualViewport": true
+      },
+      "packages": {
+        "@onekeyhq/components>react-native-web>@react-native/normalize-colors": true,
+        "@onekeyhq/components>react-native-web>fbjs": true,
+        "@onekeyhq/components>react-native-web>inline-style-prefixer": true,
+        "@onekeyhq/components>react-native-web>memoize-one": true,
+        "@onekeyhq/components>react-native-web>nullthrows": true,
+        "@onekeyhq/components>react-native-web>styleq": true,
+        "@onekeyhq/kit>date-fns>@babel/runtime": true,
+        "@onekeyhq/kit>react-intl>react": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>fbjs": {
+      "globals": {
+        "console": true,
+        "process.env.NODE_ENV": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>inline-style-prefixer": {
+      "packages": {
+        "@onekeyhq/components>react-native-web>inline-style-prefixer>css-in-js-utils": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>inline-style-prefixer>css-in-js-utils": {
+      "packages": {
+        "@onekeyhq/components>react-native-web>inline-style-prefixer>css-in-js-utils>hyphenate-style-name": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>react-dom": {
+      "globals": {
+        "__REACT_DEVTOOLS_GLOBAL_HOOK__": true,
+        "AbortController": true,
+        "AbortSignal": true,
+        "addEventListener": true,
+        "btoa": true,
+        "clearTimeout": true,
+        "clipboardData": true,
+        "console.error": true,
+        "CSS.escape": true,
+        "devicePixelRatio": true,
+        "dispatchEvent": true,
+        "document": true,
+        "DOMRect": true,
+        "ErrorEvent": true,
+        "event": true,
+        "FormData": true,
+        "getComputedStyle": true,
+        "HTMLElement.prototype.focus": true,
+        "innerHeight": true,
+        "matchMedia": true,
+        "navigation": true,
+        "navigator.connection": true,
+        "Node.DOCUMENT_POSITION_CONTAINED_BY": true,
+        "Node.DOCUMENT_POSITION_CONTAINS": true,
+        "Node.DOCUMENT_POSITION_DISCONNECTED": true,
+        "Node.DOCUMENT_POSITION_FOLLOWING": true,
+        "Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC": true,
+        "Node.DOCUMENT_POSITION_PRECEDING": true,
+        "performance.getEntriesByType": true,
+        "process": true,
+        "queueMicrotask": true,
+        "removeEventListener": true,
+        "reportError": true,
+        "requestAnimationFrame": true,
+        "scrollTo": true,
+        "scrollX": true,
+        "scrollY": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>scheduler": true,
+        "@onekeyhq/kit>react-intl>react": true
+      }
+    },
+    "@onekeyhq/components>react-native-web>styleq": {
+      "globals": {
+        "console.error": true
       }
     },
     "@onekeyhq/core": {
@@ -745,7 +817,6 @@
         "Worker": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
         "@onekeyhq/core>@emurgo/cardano-serialization-lib-asmjs": true,
         "@onekeyhq/core>@noble/hashes": true,
         "@onekeyhq/core>@noble/secp256k1": true,
@@ -756,23 +827,12 @@
         "@onekeyhq/core>bip39": true,
         "@onekeyhq/core>cardano-crypto.js": true,
         "@onekeyhq/core>elliptic": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "@onekeyhq/core>tonweb-mnemonic": true,
         "@onekeyhq/core>xrpl>bignumber.js": true,
         "@onekeyhq/shared": true,
         "external:../../node_modules/@onekeyfe/hd-transport/dist/index.js": true,
         "external:../../node_modules/asmcrypto.js/asmcrypto.all.es8.js": true
-      }
-    },
-    "@onekeyhq/core>@alephium/web3>@noble/curves": {
-      "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": true
-      }
-    },
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": {
-      "globals": {
-        "crypto": true,
-        "TextDecoder": true,
-        "TextEncoder": true
       }
     },
     "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": {
@@ -1175,7 +1235,7 @@
         "@onekeyhq/core>algosdk>buffer": true,
         "@onekeyhq/core>elliptic": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/shared": true
       }
     },
@@ -1254,7 +1314,6 @@
         "setTimeout": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
         "@onekeyhq/core>@noble/hashes": true,
         "@onekeyhq/core>@solana/web3.js>@solana/buffer-layout": true,
         "@onekeyhq/core>@solana/web3.js>@solana/codecs-numbers": true,
@@ -1264,7 +1323,8 @@
         "@onekeyhq/core>@solana/web3.js>superstruct": true,
         "@onekeyhq/core>algosdk>buffer": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>near-api-js>borsh": true
+        "@onekeyhq/core>near-api-js>borsh": true,
+        "@onekeyhq/core>starknet>@noble/curves": true
       }
     },
     "@onekeyhq/core>@solana/web3.js>@solana/buffer-layout": {
@@ -1432,7 +1492,7 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer>ieee754": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true
       }
     },
     "@onekeyhq/core>algosdk>js-sha3": {
@@ -1593,7 +1653,7 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer>ieee754": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>borc>iso-url": {
@@ -1729,8 +1789,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>get-intrinsic>hasown": {
@@ -1769,8 +1829,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>es-define-property>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>es-define-property>get-intrinsic>hasown": {
@@ -1780,7 +1840,7 @@
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>define-data-property>gopd": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic": {
@@ -1793,8 +1853,8 @@
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>es-set-tostringtag>es-errors": true,
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": {
@@ -1816,8 +1876,8 @@
       "packages": {
         "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
         "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>call-bind>set-function-length>has-property-descriptors": {
@@ -1863,7 +1923,7 @@
     },
     "@onekeyhq/core>cardano-crypto.js>pbkdf2>to-buffer>typed-array-buffer>is-typed-array>which-typed-array>has-tostringtag": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>cip-23>keccak": {
@@ -1984,7 +2044,7 @@
         "@onekeyhq/core>eth-sig-util>ethereumjs-util>ethjs-util": true,
         "@onekeyhq/core>ethereumjs-util>create-hash": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true
       }
     },
     "@onekeyhq/core>eth-sig-util>ethereumjs-abi>ethereumjs-util>ethereum-cryptography": {
@@ -2022,7 +2082,7 @@
         "@onekeyhq/core>eth-sig-util>ethereumjs-util>rlp": true,
         "@onekeyhq/core>ethereumjs-util>create-hash": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true
       }
     },
     "@onekeyhq/core>eth-sig-util>ethereumjs-util>ethereum-cryptography": {
@@ -2079,7 +2139,7 @@
         "@onekeyhq/core>ethereumjs-util>ethereum-cryptography": true,
         "@onekeyhq/core>ethereumjs-util>rlp": true,
         "@onekeyhq/core>near-api-js>bn.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true
       }
     },
     "@onekeyhq/core>ethereumjs-util>create-hash": {
@@ -2268,6 +2328,24 @@
         "@onekeyhq/core>algosdk>buffer": true
       }
     },
+    "@onekeyhq/core>starknet>@noble/curves": {
+      "packages": {
+        "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": true
+      }
+    },
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": {
+      "globals": {
+        "crypto": true,
+        "TextDecoder": true,
+        "TextEncoder": true
+      }
+    },
+    "@onekeyhq/core>starknet>@scure/base": {
+      "globals": {
+        "TextDecoder": true,
+        "TextEncoder": true
+      }
+    },
     "@onekeyhq/core>tonweb-mnemonic": {
       "globals": {
         "crypto": true,
@@ -2282,7 +2360,7 @@
         "TextDecoder": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "@onekeyhq/core>web3-utils>ethereum-cryptography>@noble/hashes": true
       }
     },
@@ -2310,12 +2388,12 @@
     "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments": {
       "packages": {
         "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments>has-tostringtag": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>is-arguments>has-tostringtag": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>is-generator-function": {
@@ -2334,7 +2412,7 @@
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>available-typed-arrays": true,
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each": true,
         "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true
       }
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>for-each": {
@@ -2349,7 +2427,7 @@
     },
     "@onekeyhq/core>web3-utils>web3-validator>util>which-typed-array>gopd": {
       "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
       }
     },
     "@onekeyhq/core>xrpl>bignumber.js": {
@@ -2361,108 +2439,6 @@
     "@onekeyhq/core>xrpl>ripple-address-codec>base-x": {
       "packages": {
         "@onekeyhq/core>ecpair>randombytes>safe-buffer": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert": {
-      "globals": {
-        "console": true,
-        "process.emitWarning": true,
-        "process.stderr": true
-      },
-      "packages": {
-        "@onekeyhq/core>web3-utils>web3-validator>util": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object-is": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": {
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": {
-      "globals": {
-        "AggregateError": true,
-        "FinalizationRegistry": true,
-        "WeakRef": true
-      },
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>has-proto": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>hasown": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic>hasown": {
-      "packages": {
-        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>define-data-property": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>define-data-property": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>set-function-length>gopd": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>object-keys": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property>gopd": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>define-data-property>gopd": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties>has-property-descriptors": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind>get-intrinsic": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object-is": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>is-nan>define-properties": true
-      }
-    },
-    "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign": {
-      "packages": {
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>call-bind": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>has-symbols": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert>object.assign>object-keys": true
       }
     },
     "@onekeyhq/kit": {
@@ -2488,11 +2464,11 @@
         "$$onekeyUIVisibleAt": "write",
         "$$webviewRefs": "write",
         "$onekey": true,
+        "$onekeyPerfMonitor.hide": true,
         "AbortController": true,
         "addEventListener": true,
         "alert": true,
         "atob": true,
-        "BarcodeDetector": true,
         "Blob": true,
         "Buffer.alloc": true,
         "Buffer.byteLength": true,
@@ -2582,6 +2558,7 @@
         "HTMLInputElement": true,
         "HTMLTextAreaElement": true,
         "Image": true,
+        "ImageData": true,
         "innerHeight": true,
         "innerWidth": true,
         "IntersectionObserver": true,
@@ -2592,6 +2569,8 @@
         "localStorage.setItem": true,
         "location": true,
         "matchMedia": true,
+        "MediaStream": true,
+        "MouseEvent": true,
         "MutationObserver": true,
         "navigator": true,
         "Node": true,
@@ -2623,7 +2602,9 @@
         "URL": true,
         "URLSearchParams": true,
         "visualViewport": true,
-        "WebAssembly.instantiate": true,
+        "WEB_EMBED_ONEKEY_APP_SETTINGS.enableTestEndpoint": true,
+        "WheelEvent.DOM_DELTA_LINE": true,
+        "WheelEvent.DOM_DELTA_PAGE": true,
         "window": true,
         "Worker": true,
         "XMLHttpRequest": true
@@ -2635,7 +2616,7 @@
           "Dependency '@onekeyhq/components' reexports from '@onekeyhq/components>@react-navigation/stack>react-native-safe-area-context' and webpack collapsed that to a direct import.",
           "Dependency '@onekeyhq/components' reexports from '@onekeyhq/components>@tamagui/spacer>@tamagui/web' and webpack collapsed that to a direct import.",
           "Dependency '@onekeyhq/components' reexports from '@onekeyhq/components>react-hook-form' and webpack collapsed that to a direct import.",
-          "Dependency '@onekeyhq/components' reexports from '@onekeyhq/kit>expo-camera>react-native-web' and webpack collapsed that to a direct import.",
+          "Dependency '@onekeyhq/components' reexports from '@onekeyhq/components>react-native-web' and webpack collapsed that to a direct import.",
           "Dependency '@onekeyhq/components' reexports from '@onekeyhq/shared' and webpack collapsed that to a direct import.",
           "Dependency '@onekeyhq/components' reexports from 'external:../../node_modules/@onekeyfe/react-native-text-input/src/enum.ts' and webpack collapsed that to a direct import.",
           "Dependency '@onekeyhq/components' reexports from 'external:../../node_modules/@tamagui/accordion/dist/esm/Accordion.mjs' and webpack collapsed that to a direct import.",
@@ -2655,7 +2636,6 @@
       "packages": {
         "@onekeyhq/components": true,
         "@onekeyhq/components>@onekeyfe/react-native-native-overlay": true,
-        "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
         "@onekeyhq/components>@react-navigation/bottom-tabs": true,
         "@onekeyhq/components>@react-navigation/elements": true,
         "@onekeyhq/components>@react-navigation/native": true,
@@ -2674,6 +2654,8 @@
         "@onekeyhq/components>react-hook-form": true,
         "@onekeyhq/components>react-native-root-siblings": true,
         "@onekeyhq/components>react-native-svg": true,
+        "@onekeyhq/components>react-native-web": true,
+        "@onekeyhq/components>react-native-web>react-dom": true,
         "@onekeyhq/core": true,
         "@onekeyhq/core>@glif/filecoin-address>ethers": true,
         "@onekeyhq/core>@noble/hashes": true,
@@ -2685,21 +2667,16 @@
         "@onekeyhq/core>xrpl>bignumber.js": true,
         "@onekeyhq/kit-bg": true,
         "@onekeyhq/kit>@onekeyfe/react-native-native-list": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "@onekeyhq/kit>@onekeyfe/react-native-text": true,
-        "@onekeyhq/kit>barcode-detector": true,
         "@onekeyhq/kit>date-fns": true,
-        "@onekeyhq/kit>expo-camera": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-file-system": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
         "@onekeyhq/kit>lightweight-charts": true,
         "@onekeyhq/kit>react-intl": true,
         "@onekeyhq/kit>react-intl>react": true,
         "@onekeyhq/kit>use-debounce": true,
         "@onekeyhq/kit>zxing-wasm": true,
         "@onekeyhq/qr-wallet-sdk": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": true,
         "@onekeyhq/shared": true,
         "@onekeyhq/shared>async-mutex": true,
         "@onekeyhq/shared>axios": true,
@@ -2742,7 +2719,10 @@
         "external:../../node_modules/emoji-regex/index.js": true,
         "external:../../node_modules/expo-clipboard/build/Clipboard.js": true,
         "external:../../node_modules/expo-device/build/Device.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/index.js": true,
         "external:../../node_modules/expo-haptics/build/Haptics.types.js": true,
+        "external:../../node_modules/expo-keep-awake/build/index.js": true,
         "external:../../node_modules/expo-linking/build/Linking.js": true,
         "external:../../node_modules/expo-local-authentication/build/LocalAuthentication.js": true,
         "external:../../node_modules/expo-local-authentication/build/LocalAuthentication.types.js": true,
@@ -2753,7 +2733,6 @@
         "external:../../node_modules/jotai/esm/utils.mjs": true,
         "external:../../node_modules/jotai/esm/vanilla.mjs": true,
         "external:../../node_modules/jotai/esm/vanilla/utils.mjs": true,
-        "external:../../node_modules/js-md5/src/md5.js": true,
         "external:../../node_modules/memoizee/index.js": true,
         "external:../../node_modules/natsort/lib/index.js": true,
         "external:../../node_modules/p-limit/index.js": true,
@@ -2975,185 +2954,186 @@
       },
       "packages": {
         "@onekeyhq/components>@onekeyfe/react-native-image": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": {
       "globals": {
+        "atob": true,
+        "BarcodeDetector": true,
         "Blob": true,
-        "Bun": true,
+        "Buffer.alloc": true,
+        "clearTimeout": true,
         "createImageBitmap": true,
         "document.createElement": true,
-        "DOMException": true,
-        "DOMRectReadOnly": true,
-        "fetch": true,
-        "FinalizationRegistry": true,
-        "Image": true,
-        "ImageBitmap": true,
         "ImageData": true,
-        "navigator": true,
+        "navigator.mediaDevices": true,
         "OffscreenCanvas": true,
-        "OffscreenCanvasRenderingContext2D": true,
-        "process": true,
-        "setTimeout": true,
-        "TextDecoder": true,
-        "URL": true,
-        "VideoFrame": true,
-        "WebAssembly.instantiate": true,
-        "WebAssembly.instantiateStreaming": true,
-        "WebAssembly.RuntimeError": true,
-        "window": true,
-        "WorkerGlobalScope": true,
-        "XMLHttpRequest": true
+        "performance.now": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "@onekeyhq/core>algosdk>buffer": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
+        "@onekeyhq/kit>zxing-wasm": true
       }
     },
-    "@onekeyhq/kit>date-fns": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": {
+      "globals": {
+        "Buffer.alloc": true,
+        "Buffer.allocUnsafe": true,
+        "Buffer.concat": true,
+        "Buffer.from": true,
+        "Buffer.isBuffer": true
+      },
+      "packages": {
+        "@onekeyhq/core>@conflux-dev/conflux-address-js>jsbi": true,
+        "@onekeyhq/core>@stellar/stellar-base>sha.js": true,
+        "@onekeyhq/core>algosdk>buffer": true,
+        "@onekeyhq/core>xrpl>bignumber.js": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>@keystonehq/alias-sampling": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>cbor-sync": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>crc": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": {
+      "globals": {
+        "console": true,
+        "process.emitWarning": true,
+        "process.stderr": true
+      },
+      "packages": {
+        "@onekeyhq/core>web3-utils>web3-validator>util": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object-is": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": {
+      "packages": {
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": {
+      "globals": {
+        "AggregateError": true,
+        "FinalizationRegistry": true,
+        "WeakRef": true
+      },
+      "packages": {
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>has-proto": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>hasown": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic>hasown": {
+      "packages": {
+        "@onekeyhq/core>@aptos-labs/ts-sdk>form-data>hasown>function-bind": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>define-data-property": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>define-data-property": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>set-function-length>gopd": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>object-keys": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property>gopd": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>define-data-property>gopd": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties>has-property-descriptors": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind>get-intrinsic": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object-is": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>is-nan>define-properties": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>call-bind": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>has-symbols": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert>object.assign>object-keys": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>cbor-sync": {
+      "globals": {
+        "Buffer": true,
+        "define": true
+      },
+      "packages": {
+        "@onekeyhq/core>algosdk>buffer": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>crc": {
+      "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>crc>buffer": true
+      }
+    },
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>crc>buffer": {
       "globals": {
         "console": true
       },
       "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true
+        "@onekeyhq/core>algosdk>buffer>ieee754": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>base64-js": true
       }
     },
-    "@onekeyhq/kit>expo-camera": {
-      "globals": {
-        "BarcodeDetector": true,
-        "clearTimeout": true,
-        "createImageBitmap": true,
-        "document.createElement": true,
-        "fetch": true,
-        "MediaStream": true,
-        "navigator.mediaDevices": true,
-        "navigator.permissions.query": true,
-        "navigator.userAgent": true,
-        "OverconstrainedError": true,
-        "requestAnimationFrame": true,
-        "setTimeout": true
-      },
-      "meta": {
-        "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
-        ]
-      },
-      "packages": {
-        "@onekeyhq/kit>barcode-detector": true,
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-file-system": {
-      "packages": {
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": {
-      "globals": {
-        "navigator": true
-      },
-      "packages": {
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
-      "globals": {
-        "addEventListener": true,
-        "attachEvent": true,
-        "crypto": true,
-        "document.createElement": true,
-        "expo": "write",
-        "ExpoDomWebView.expoModulesProxy": true,
-        "location.reload": true,
-        "screen": true
-      },
-      "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "__REACT_DEVTOOLS_GLOBAL_HOOK__": true,
-        "__reactResponderSystemActive": "write",
-        "addEventListener": true,
-        "cancelAnimationFrame": true,
-        "cancelIdleCallback": true,
-        "clearImmediate": true,
-        "clearInterval": true,
-        "clearTimeout": true,
-        "CSS": true,
-        "document": true,
-        "getSelection": true,
-        "Image": true,
-        "Intl.Locale": true,
-        "location": "write",
-        "matchMedia": true,
-        "navigator.share": true,
-        "Node.TEXT_NODE": true,
-        "open": true,
-        "performance.now": true,
-        "PointerEvent": true,
-        "removeEventListener": true,
-        "requestAnimationFrame": true,
-        "requestIdleCallback": true,
-        "ResizeObserver": true,
-        "RN$Bridgeless": true,
-        "scrollX": true,
-        "scrollY": true,
-        "setImmediate": true,
-        "setInterval": true,
-        "setTimeout": true,
-        "ShadowRoot": true,
-        "URL": true,
-        "visualViewport": true
-      },
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>expo-camera>react-native-web>@react-native/normalize-colors": true,
-        "@onekeyhq/kit>expo-camera>react-native-web>fbjs": true,
-        "@onekeyhq/kit>expo-camera>react-native-web>inline-style-prefixer": true,
-        "@onekeyhq/kit>expo-camera>react-native-web>memoize-one": true,
-        "@onekeyhq/kit>expo-camera>react-native-web>styleq": true,
-        "@onekeyhq/kit>expo-camera>react-native>nullthrows": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web>fbjs": {
-      "globals": {
-        "console": true,
-        "process.env.NODE_ENV": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web>inline-style-prefixer": {
-      "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web>inline-style-prefixer>css-in-js-utils": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web>inline-style-prefixer>css-in-js-utils": {
-      "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web>inline-style-prefixer>css-in-js-utils>hyphenate-style-name": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web>styleq": {
-      "globals": {
-        "console.error": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": {
+    "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": {
       "globals": {
         "process.env.NODE_ENV": true
       }
     },
-    "@onekeyhq/kit>expo-camera>react-native>invariant": {
+    "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": {
       "globals": {
         "process.env.NODE_ENV": true
       }
     },
-    "@onekeyhq/kit>expo-camera>react-native>scheduler": {
+    "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>scheduler": {
       "globals": {
         "clearTimeout": true,
         "console.error": true,
@@ -3162,6 +3142,14 @@
         "process.env.NODE_ENV": true,
         "setImmediate": true,
         "setTimeout": true
+      }
+    },
+    "@onekeyhq/kit>date-fns": {
+      "globals": {
+        "console": true
+      },
+      "packages": {
+        "@onekeyhq/kit>date-fns>@babel/runtime": true
       }
     },
     "@onekeyhq/kit>lightweight-charts": {
@@ -3307,6 +3295,26 @@
         "@onekeyhq/kit>react-intl>react": true
       }
     },
+    "@onekeyhq/kit>zxing-wasm": {
+      "globals": {
+        "Blob": true,
+        "Bun": true,
+        "console": true,
+        "fetch": true,
+        "FinalizationRegistry": true,
+        "navigator": true,
+        "process": true,
+        "setTimeout": true,
+        "TextDecoder": true,
+        "URL": true,
+        "WebAssembly.instantiate": true,
+        "WebAssembly.instantiateStreaming": true,
+        "WebAssembly.RuntimeError": true,
+        "window": true,
+        "WorkerGlobalScope": true,
+        "XMLHttpRequest": true
+      }
+    },
     "@onekeyhq/qr-wallet-sdk": {
       "globals": {
         "Buffer.from": true
@@ -3314,10 +3322,10 @@
       "packages": {
         "@onekeyhq/components>lodash": true,
         "@onekeyhq/core>algosdk>buffer": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-eth": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": true,
         "@onekeyhq/shared": true,
         "external:../../node_modules/uuid/index.js": true
       }
@@ -3329,11 +3337,11 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-btc": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-eth": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-sol": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>uuid": true
       }
     },
@@ -3344,9 +3352,9 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "@onekeyhq/kit>react-intl>tslib": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry>bs58check": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": true
+        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry>bs58check": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-btc": {
@@ -3401,8 +3409,8 @@
         "TextDecoder": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
-        "@onekeyhq/core>@noble/hashes": true
+        "@onekeyhq/core>@noble/hashes": true,
+        "@onekeyhq/core>starknet>@noble/curves": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-eth>hdkey": {
@@ -3410,7 +3418,7 @@
         "@onekeyhq/core>ecpair>randombytes>safe-buffer": true,
         "@onekeyhq/core>ethereumjs-util>create-hash>ripemd160": true,
         "@onekeyhq/core>ethereumjs-util>ethereum-cryptography>secp256k1": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@keystonehq/bc-ur-registry-eth>hdkey>bs58check": true,
         "@onekeyhq/shared": true
       }
@@ -3450,48 +3458,6 @@
         "@onekeyhq/core>@solana/web3.js>bs58": true,
         "@onekeyhq/core>ecpair>randombytes>safe-buffer": true,
         "@onekeyhq/core>ethereumjs-util>create-hash": true
-      }
-    },
-    "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": {
-      "globals": {
-        "Buffer.alloc": true,
-        "Buffer.allocUnsafe": true,
-        "Buffer.concat": true,
-        "Buffer.from": true,
-        "Buffer.isBuffer": true
-      },
-      "packages": {
-        "@onekeyhq/core>@conflux-dev/conflux-address-js>jsbi": true,
-        "@onekeyhq/core>@stellar/stellar-base>sha.js": true,
-        "@onekeyhq/core>algosdk>buffer": true,
-        "@onekeyhq/core>xrpl>bignumber.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>@keystonehq/alias-sampling": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>cbor-sync": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>crc": true
-      }
-    },
-    "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>cbor-sync": {
-      "globals": {
-        "Buffer": true,
-        "define": true
-      },
-      "packages": {
-        "@onekeyhq/core>algosdk>buffer": true
-      }
-    },
-    "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>crc": {
-      "packages": {
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>crc>buffer": true
-      }
-    },
-    "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur>crc>buffer": {
-      "globals": {
-        "console": true
-      },
-      "packages": {
-        "@onekeyhq/core>algosdk>buffer>ieee754": true,
-        "@onekeyhq/kit>expo-camera>react-native>base64-js": true
       }
     },
     "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>uuid": {
@@ -3666,6 +3632,7 @@
         "@onekeyhq/components>@react-navigation/native": true,
         "@onekeyhq/components>iso-639-1": true,
         "@onekeyhq/components>lodash": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/core>@conflux-dev/conflux-address-js": true,
         "@onekeyhq/core>@glif/filecoin-address>ethers>@ethersproject/wallet": true,
         "@onekeyhq/core>@noble/ciphers": true,
@@ -3683,12 +3650,10 @@
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>tronweb>validator": true,
         "@onekeyhq/core>xrpl>bignumber.js": true,
-        "@onekeyhq/core>xrpl>ripple-binary-codec>assert": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/kit>date-fns": true,
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-file-system": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
         "@onekeyhq/kit>fuse.js": true,
         "@onekeyhq/kit>react-intl": true,
         "@onekeyhq/kit>react-intl>@formatjs/intl": true,
@@ -3714,6 +3679,7 @@
         "external:../../node_modules/@onekeyfe/hd-core/package.json": true,
         "external:../../node_modules/@onekeyfe/hd-shared/dist/index.js": true,
         "external:../../node_modules/@onekeyfe/hwk-adapter-core/dist/index.mjs": true,
+        "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js": true,
         "external:../../node_modules/@sentry/react/build/esm/errorboundary.js": true,
         "external:../../node_modules/@sentry/react/build/esm/index.js": true,
         "external:../../node_modules/@sentry/react/build/esm/profiler.js": true,
@@ -3727,6 +3693,8 @@
         "external:../../node_modules/date-fns-tz/esm/index.js": true,
         "external:../../node_modules/decimal.js/decimal.mjs": true,
         "external:../../node_modules/expo-device/build/Device.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/index.js": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
         "external:../../node_modules/expo-image-manipulator/build/index.js": true,
@@ -3735,6 +3703,7 @@
         "external:../../node_modules/expo-sharing/build/index.js": true,
         "external:../../node_modules/expo-sharing/build/Sharing.js": true,
         "external:../../node_modules/expo-web-browser/build/WebBrowser.js": true,
+        "external:../../node_modules/expo/build/winter/fetch/index.js": true,
         "external:../../node_modules/fast-json-stable-stringify/index.js": true,
         "external:../../node_modules/inversify/lib/esm/index.js": true,
         "external:../../node_modules/js-md5/src/md5.js": true,
@@ -3844,6 +3813,7 @@
         "DOMParser": true,
         "fetch": true,
         "location": true,
+        "process.env.ONEKEY_PLATFORM": true,
         "URL": true
       },
       "packages": {
@@ -10524,7 +10494,7 @@
     },
     "external:../../node_modules/@ledgerhq/device-signer-kit-ethereum/node_modules/ethers/lib.esm/crypto/signing-key.js": {
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/@ledgerhq/device-signer-kit-ethereum/node_modules/ethers/lib.esm/crypto/signature.js": true,
         "external:../../node_modules/@ledgerhq/device-signer-kit-ethereum/node_modules/ethers/lib.esm/utils/data.js": true,
         "external:../../node_modules/@ledgerhq/device-signer-kit-ethereum/node_modules/ethers/lib.esm/utils/errors.js": true,
@@ -14102,7 +14072,7 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true,
-        "@onekeyhq/qr-wallet-sdk>@keystonehq/keystone-sdk>@ngraveio/bc-ur": true,
+        "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "external:../../node_modules/@keystonehq/hw-transport-error/lib/index.js": true,
         "external:../../node_modules/@keystonehq/hw-transport-usb/lib/index.js": true,
         "external:../../node_modules/@onekeyfe/hwk-adapter-core/dist/index.mjs": true
@@ -14240,6 +14210,11 @@
     "external:../../node_modules/@onekeyfe/onekey-cross-webview/dist/useWebViewBridge.js": {
       "packages": {
         "@onekeyhq/kit>react-intl>react": true
+      }
+    },
+    "external:../../node_modules/@onekeyfe/react-native-device-utils/lib/module/firstLaunch.web.js": {
+      "globals": {
+        "localStorage": true
       }
     },
     "external:../../node_modules/@onekeyfe/react-native-image-crop-picker/lib/module/index.web.js": {
@@ -20925,7 +20900,7 @@
     },
     "external:../../node_modules/@shopify/flash-list/dist/AnimatedFlashList.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "external:../../node_modules/@shopify/flash-list/dist/FlashList.js": true
       }
     },
@@ -20994,17 +20969,17 @@
         "nativeFabricUIManager": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatScroller.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/ScrollAnchor.js": {
@@ -21068,7 +21043,7 @@
         "console.warn": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/@shopify/flash-list/dist/errors/WarningMessages.js": true,
         "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true,
@@ -21092,7 +21067,7 @@
     },
     "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useSecondaryProps.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatScroller.js": true,
         "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
@@ -21152,7 +21127,7 @@
         "console.warn": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true,
         "external:../../node_modules/@shopify/flash-list/dist/errors/WarningMessages.js": true,
@@ -21428,7 +21403,7 @@
         "require": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/@shopify/react-native-skia/lib/module/skia/types/index.js": true
       }
@@ -22804,7 +22779,7 @@
     },
     "external:../../node_modules/@shopify/react-native-skia/lib/module/views/formats.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/@shopify/react-native-skia/lib/module/views/index.js": {
@@ -24577,10 +24552,11 @@
         ]
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
         "@onekeyhq/core>@glif/filecoin-message>uint8arrays": true,
         "@onekeyhq/core>@noble/ciphers": true,
         "@onekeyhq/core>@onekeyfe/coinselect>blakejs": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
+        "@onekeyhq/core>starknet>@scure/base": true,
         "external:../../node_modules/@msgpack/msgpack/dist.esm/decode.mjs": true,
         "external:../../node_modules/@msgpack/msgpack/dist.esm/encode.mjs": true,
         "external:../../node_modules/@msgpack/msgpack/dist.esm/index.mjs": true,
@@ -24594,7 +24570,6 @@
         "external:../../node_modules/@walletconnect/utils/node_modules/@noble/hashes/esm/sha256.js": true,
         "external:../../node_modules/@walletconnect/utils/node_modules/@noble/hashes/esm/sha3.js": true,
         "external:../../node_modules/@walletconnect/utils/node_modules/@noble/hashes/esm/utils.js": true,
-        "external:../../node_modules/@walletconnect/utils/node_modules/@scure/base/lib/esm/index.js": true,
         "external:../../node_modules/@walletconnect/window-getters/dist/cjs/index.js": true,
         "external:../../node_modules/@walletconnect/window-metadata/dist/cjs/index.js": true,
         "external:../../node_modules/detect-browser/es/index.js": true,
@@ -24664,94 +24639,9 @@
         "external:../../node_modules/@walletconnect/utils/node_modules/@noble/hashes/esm/crypto.js": true
       }
     },
-    "external:../../node_modules/@walletconnect/utils/node_modules/@scure/base/lib/esm/index.js": {
-      "globals": {
-        "TextDecoder": true,
-        "TextEncoder": true
-      }
-    },
     "external:../../node_modules/@walletconnect/window-metadata/dist/cjs/index.js": {
       "packages": {
         "external:../../node_modules/@walletconnect/window-getters/dist/cjs/index.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/errors.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/version.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/errors.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/errors.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/errors/signature.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/errors.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/errors.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/errors/struct.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/errors.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiItem.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiParameters.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiParameter.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/regex.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiParameters.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiParameter.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/parseAbi.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/structs.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/utils.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/regex.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/runtime/structs.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/struct.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/utils.js": true,
-        "external:../../node_modules/abitype/dist/esm/regex.js": true
-      }
-    },
-    "external:../../node_modules/abitype/dist/esm/human-readable/runtime/utils.js": {
-      "packages": {
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/cache.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
-        "external:../../node_modules/abitype/dist/esm/regex.js": true
       }
     },
     "external:../../node_modules/allotment/dist/modern.mjs": {
@@ -25570,7 +25460,7 @@
     },
     "external:../../node_modules/expo-blur/build/BlurView.web.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-blur/build/getBackgroundColor.js": true
       }
@@ -25578,16 +25468,16 @@
     "external:../../node_modules/expo-clipboard/build/Clipboard.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-clipboard/build/Clipboard.types.js": true,
         "external:../../node_modules/expo-clipboard/build/ClipboardPasteButton.js": true,
         "external:../../node_modules/expo-clipboard/build/ExpoClipboard.web.js": true,
-        "external:../../node_modules/expo-clipboard/build/utils/options.js": true
+        "external:../../node_modules/expo-clipboard/build/utils/options.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-clipboard/build/ClipboardPasteButton.js": {
@@ -25603,7 +25493,7 @@
     },
     "external:../../node_modules/expo-clipboard/build/utils/options.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/index.js": true
       }
     },
     "external:../../node_modules/expo-clipboard/build/web/ClipboardModule.js": {
@@ -25627,12 +25517,12 @@
     "external:../../node_modules/expo-clipboard/build/web/Exceptions.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-clipboard/build/web/Utils.js": {
@@ -25648,14 +25538,14 @@
     "external:../../node_modules/expo-device/build/Device.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-device/build/Device.types.js": true,
-        "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true
+        "external:../../node_modules/expo-device/build/ExpoDevice.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
@@ -25664,14 +25554,14 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/Platform.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-device/build/Device.types.js": true,
-        "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": true
+        "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-device/node_modules/ua-parser-js/src/ua-parser.js": {
@@ -25679,32 +25569,61 @@
         "define": true
       }
     },
-    "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
+    "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystem.web.js": {
+      "packages": {
+        "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystemShim.js": true
+      }
+    },
+    "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystemShim.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/index.js": true,
+        "external:../../node_modules/expo-modules-core/build/NativeModule.js": true
+      }
+    },
+    "external:../../node_modules/expo-file-system/build/legacy/FileSystem.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/uuid/index.web.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-file-system/build/legacy/ExponentFileSystem.web.js": true,
+        "external:../../node_modules/expo-file-system/build/legacy/FileSystem.types.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo-modules-core/build/index.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/hooks/useReleasingSharedObject.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
         "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/validators.js": true
+        "external:../../node_modules/expo-image-manipulator/build/validators.js": true,
+        "external:../../node_modules/expo-modules-core/build/hooks/useReleasingSharedObject.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/NativeImageManipulatorModule.web.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/NativeModule.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/registerWebModule.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorContext.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/NativeModule.js": true,
+        "external:../../node_modules/expo-modules-core/build/registerWebModule.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/validators.js": {
@@ -25718,13 +25637,13 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": {
@@ -25733,13 +25652,13 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": {
@@ -25774,12 +25693,11 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/SharedObject.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/CropAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/ExtentAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/FlipAction.web.js": true,
@@ -25787,7 +25705,10 @@
         "external:../../node_modules/expo-image-manipulator/build/web/actions/ResizeAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/actions/RotateAction.web.js": true,
         "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/SharedObject.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/ImageManipulatorImageRef.web.js": {
@@ -25797,14 +25718,16 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/SharedRef.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
         "external:../../node_modules/expo-image-manipulator/build/ImageManipulator.types.js": true,
-        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true
+        "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/SharedRef.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-image-manipulator/build/web/utils.web.js": {
@@ -25815,31 +25738,61 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
+      }
+    },
+    "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": {
+      "globals": {
+        "navigator": true
+      },
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
+        "external:../../node_modules/expo-keep-awake/build/KeepAwake.types.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/index.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true
+      }
+    },
+    "external:../../node_modules/expo-keep-awake/build/index.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
+        "@onekeyhq/kit>react-intl>react": true,
+        "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": true,
+        "external:../../node_modules/expo-keep-awake/build/KeepAwake.types.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo-modules-core/build/index.js": true
       }
     },
     "external:../../node_modules/expo-linear-gradient/build/LinearGradient.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-linear-gradient/build/NativeLinearGradient.web.js": true
       }
     },
     "external:../../node_modules/expo-linear-gradient/build/NativeLinearGradient.web.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-linear-gradient/build/normalizeColor.js": true
       }
     },
     "external:../../node_modules/expo-linear-gradient/build/normalizeColor.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/expo-linking/build/createURL.web.js": {
@@ -25855,13 +25808,17 @@
         "removeEventListener": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native>invariant": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": true
       }
     },
     "external:../../node_modules/expo-linking/build/Linking.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/expo-modules-core/build/index.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
+        ]
+      },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-linking/build/createURL.web.js": true,
         "external:../../node_modules/expo-linking/build/devLaunchURL.js": true,
@@ -25869,7 +25826,9 @@
         "external:../../node_modules/expo-linking/build/Linking.types.js": true,
         "external:../../node_modules/expo-linking/build/RNLinking.web.js": true,
         "external:../../node_modules/expo-linking/build/Schemes.web.js": true,
-        "external:../../node_modules/expo-linking/build/validateURL.js": true
+        "external:../../node_modules/expo-linking/build/validateURL.js": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo-modules-core/build/index.js": true
       }
     },
     "external:../../node_modules/expo-linking/build/RNLinking.web.js": {
@@ -25880,17 +25839,17 @@
         "URL": true
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native>invariant": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": true
       }
     },
     "external:../../node_modules/expo-linking/build/validateURL.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native>invariant": true
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": true
       }
     },
     "external:../../node_modules/expo-local-authentication/build/LocalAuthentication.types.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-localization/build/ExpoLocalization.js": {
@@ -25903,12 +25862,12 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/Platform.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-localization/build/Localization.js": {
@@ -25916,6 +25875,98 @@
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/expo-localization/build/ExpoLocalization.js": true,
         "external:../../node_modules/expo-localization/build/Localization.types.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": {
+      "globals": {
+        "addEventListener": true,
+        "attachEvent": true,
+        "document.createElement": true,
+        "screen": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/NativeModule.js": {
+      "globals": {
+        "expo.NativeModule": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/Platform.js": {
+      "globals": {
+        "expo.isRunningOnQuest": true
+      },
+      "packages": {
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-modules-core/build/environment/browser.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": {
+      "globals": {
+        "expo": "write",
+        "ExpoDomWebView.expoModulesProxy": true,
+        "location.reload": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/CoreModule.js": true,
+        "external:../../node_modules/expo-modules-core/build/ts-declarations/global.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/polyfill/index.web.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/polyfill/dangerous-internal.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/registerWebModule.js": {
+      "globals": {
+        "expo.modules": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/SharedObject.js": {
+      "globals": {
+        "expo.SharedObject": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/SharedRef.js": {
+      "globals": {
+        "expo.SharedRef": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/ensureNativeModulesAreInstalled.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": {
+      "globals": {
+        "crypto": true
+      },
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/sha1.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/v35.js": true,
+        "external:../../node_modules/expo-modules-core/build/uuid/uuid.types.js": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/lib/v35.js": {
+      "packages": {
+        "external:../../node_modules/expo-modules-core/build/uuid/lib/bytesToUuid.js": true
       }
     },
     "external:../../node_modules/expo-screen-orientation/build/ExpoScreenOrientation.web.js": {
@@ -25926,40 +25977,44 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/NativeModule.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/Platform.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/registerWebModule.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
+        "external:../../node_modules/expo-modules-core/build/NativeModule.js": true,
+        "external:../../node_modules/expo-modules-core/build/Platform.js": true,
+        "external:../../node_modules/expo-modules-core/build/registerWebModule.js": true,
         "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.js": true,
-        "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.types.js": true
+        "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.types.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
         "external:../../node_modules/expo-screen-orientation/build/ExpoScreenOrientation.web.js": true,
-        "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.types.js": true
+        "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.types.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-sharing/build/Sharing.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": true
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-sharing/build/SharingNativeModule.web.js": {
@@ -25968,12 +26023,12 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": {
@@ -25998,28 +26053,28 @@
       },
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/CodedError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
-        "external:../../node_modules/expo-web-browser/build/WebBrowser.types.js": true
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-modules-core/build/errors/CodedError.js": true,
+        "external:../../node_modules/expo-web-browser/build/WebBrowser.types.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/expo-web-browser/build/WebBrowser.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency '@onekeyhq/kit>expo-camera>expo' reexports from '@onekeyhq/kit>expo-camera>expo>expo-modules-core' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/expo/build/Expo.js' reexports from 'external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "@onekeyhq/kit>expo-camera>expo": true,
-        "@onekeyhq/kit>expo-camera>expo>expo-modules-core": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
+        "external:../../node_modules/expo-modules-core/build/errors/UnavailabilityError.js": true,
         "external:../../node_modules/expo-web-browser/build/ExpoWebBrowser.web.js": true,
-        "external:../../node_modules/expo-web-browser/build/WebBrowser.types.js": true
+        "external:../../node_modules/expo-web-browser/build/WebBrowser.types.js": true,
+        "external:../../node_modules/expo/build/Expo.js": true
       }
     },
     "external:../../node_modules/iceberg-js/dist/index.mjs": {
@@ -30564,7 +30619,7 @@
         "TextEncoder": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/ox/_esm/core/Errors.js": true,
         "external:../../node_modules/ox/_esm/core/Hex.js": true,
         "external:../../node_modules/ox/_esm/core/internal/bytes.js": true,
@@ -30597,7 +30652,7 @@
         "TextEncoder": true
       },
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/ox/_esm/core/Bytes.js": true,
         "external:../../node_modules/ox/_esm/core/Errors.js": true,
         "external:../../node_modules/ox/_esm/core/internal/bytes.js": true,
@@ -30651,7 +30706,7 @@
     },
     "external:../../node_modules/ox/_esm/core/Secp256k1.js": {
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/ox/_esm/core/Address.js": true,
         "external:../../node_modules/ox/_esm/core/Bytes.js": true,
         "external:../../node_modules/ox/_esm/core/Hex.js": true,
@@ -30661,7 +30716,7 @@
     },
     "external:../../node_modules/ox/_esm/core/Signature.js": {
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/ox/_esm/core/Bytes.js": true,
         "external:../../node_modules/ox/_esm/core/Errors.js": true,
         "external:../../node_modules/ox/_esm/core/Hex.js": true,
@@ -30976,7 +31031,7 @@
         "setTimeout": true
       },
       "packages": {
-        "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true,
+        "@onekeyhq/components>react-native-web>react-dom": true,
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
         "@onekeyhq/kit>react-intl>react": true,
         "@onekeyhq/kit>redux-persist>redux": true,
@@ -30989,7 +31044,7 @@
     },
     "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.styles.web.js": true,
         "external:../../node_modules/react-native-confirmation-code-field/esm/useFocusState.js": true,
@@ -30998,7 +31053,7 @@
     },
     "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.styles.web.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/react-native-confirmation-code-field/esm/Cursor.js": {
@@ -31058,7 +31113,7 @@
     "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellDecorators.js": {
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useOnCellActiveAnimation.js": true
@@ -31074,7 +31129,7 @@
       },
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
@@ -31114,7 +31169,7 @@
       },
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/DraggableFlatList.js": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/nestableScrollContainerContext.js": true,
@@ -31134,7 +31189,7 @@
     "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/PlaceholderItem.js": {
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
         "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
@@ -31160,7 +31215,7 @@
     "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": {
       "packages": {
         "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true
+        "@onekeyhq/components>react-native-web": true
       }
     },
     "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": {
@@ -31255,7 +31310,7 @@
     },
     "external:../../node_modules/react-native-image-colors/build/index.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "external:../../node_modules/react-native-image-colors/build/cache.js": true,
         "external:../../node_modules/react-native-image-colors/build/module.web.js": true
       }
@@ -31374,7 +31429,7 @@
       },
       "packages": {
         "@onekeyhq/components>@onekeyfe/react-native-image": true,
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-pager-view/lib/module/WebCollapsiblePagerPage.js": true
       }
@@ -31391,19 +31446,19 @@
     },
     "external:../../node_modules/react-native-pager-view/lib/module/NativeScroller.web.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
     "external:../../node_modules/react-native-pager-view/lib/module/PagerView.web.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
     "external:../../node_modules/react-native-pager-view/lib/module/usePagerView.js": {
       "packages": {
-        "@onekeyhq/kit>expo-camera>react-native-web": true,
+        "@onekeyhq/components>react-native-web": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-native-pager-view/lib/module/PagerView.web.js": true
       }
@@ -31424,8 +31479,8 @@
         "process.env.NODE_ENV": true
       },
       "packages": {
+        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": true,
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>expo-camera>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": true,
         "@onekeyhq/kit>react-intl>hoist-non-react-statics": true,
         "@onekeyhq/kit>react-intl>react": true,
         "external:../../node_modules/react-redux/es/components/Context.js": true,
@@ -31556,7 +31611,7 @@
     },
     "external:../../node_modules/react-redux/es/utils/reactBatchedUpdates.js": {
       "packages": {
-        "@onekeyhq/components>@onekeyfe/react-native-native-overlay>react-dom": true
+        "@onekeyhq/components>react-native-web>react-dom": true
       }
     },
     "external:../../node_modules/react-redux/es/utils/Subscription.js": {
@@ -32609,12 +32664,10 @@
     "external:../../node_modules/viem/_esm/actions/public/call.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "external:../../node_modules/abitype/dist/esm/exports/index.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/parseAbi.js": true,
         "external:../../node_modules/ox/_esm/core/BlockOverrides.js": true,
         "external:../../node_modules/viem/_esm/accounts/utils/parseAccount.js": true,
         "external:../../node_modules/viem/_esm/constants/abis.js": true,
@@ -32634,7 +32687,9 @@
         "external:../../node_modules/viem/_esm/utils/formatters/transactionRequest.js": true,
         "external:../../node_modules/viem/_esm/utils/promise/createBatchScheduler.js": true,
         "external:../../node_modules/viem/_esm/utils/stateOverride.js": true,
-        "external:../../node_modules/viem/_esm/utils/transaction/assertRequest.js": true
+        "external:../../node_modules/viem/_esm/utils/transaction/assertRequest.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js": true
       }
     },
     "external:../../node_modules/viem/_esm/actions/public/createAccessList.js": {
@@ -33913,28 +33968,18 @@
     "external:../../node_modules/viem/_esm/index.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/errors/abiItem.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/errors/signature.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/errors/struct.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/parseAbiItem.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "external:../../node_modules/abitype/dist/esm/exports/index.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/errors/struct.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/parseAbi.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/parseAbiItem.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js": true,
         "external:../../node_modules/viem/_esm/actions/getContract.js": true,
         "external:../../node_modules/viem/_esm/actions/wallet/waitForCallsStatus.js": true,
         "external:../../node_modules/viem/_esm/clients/createClient.js": true,
@@ -34088,7 +34133,17 @@
         "external:../../node_modules/viem/_esm/utils/unit/formatUnits.js": true,
         "external:../../node_modules/viem/_esm/utils/unit/parseEther.js": true,
         "external:../../node_modules/viem/_esm/utils/unit/parseGwei.js": true,
-        "external:../../node_modules/viem/_esm/utils/unit/parseUnits.js": true
+        "external:../../node_modules/viem/_esm/utils/unit/parseUnits.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js": true
       }
     },
     "external:../../node_modules/viem/_esm/utils/abi/decodeAbiParameters.js": {
@@ -34598,13 +34653,13 @@
     "external:../../node_modules/viem/_esm/utils/hash/toSignature.js": {
       "meta": {
         "webpack-optimization": [
-          "Dependency 'external:../../node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/abitype/dist/esm/human-readable/formatAbiItem.js' and webpack collapsed that to a direct import."
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiItem.js' and webpack collapsed that to a direct import."
         ]
       },
       "packages": {
-        "external:../../node_modules/abitype/dist/esm/exports/index.js": true,
-        "external:../../node_modules/abitype/dist/esm/human-readable/formatAbiItem.js": true,
-        "external:../../node_modules/viem/_esm/utils/hash/normalizeSignature.js": true
+        "external:../../node_modules/viem/_esm/utils/hash/normalizeSignature.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiItem.js": true
       }
     },
     "external:../../node_modules/viem/_esm/utils/hash/toSignatureHash.js": {
@@ -34678,7 +34733,7 @@
     },
     "external:../../node_modules/viem/_esm/utils/signature/recoverPublicKey.js": {
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
         "external:../../node_modules/viem/_esm/utils/data/size.js": true,
         "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
@@ -34687,7 +34742,7 @@
     },
     "external:../../node_modules/viem/_esm/utils/signature/serializeSignature.js": {
       "packages": {
-        "@onekeyhq/core>@alephium/web3>@noble/curves": true,
+        "@onekeyhq/core>starknet>@noble/curves": true,
         "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
         "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true
       }
@@ -34790,6 +34845,85 @@
       },
       "packages": {
         "external:../../node_modules/viem/node_modules/@noble/hashes/esm/crypto.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/version.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/errors.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiItem.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiParameters.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiParameter.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/regex.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiParameters.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/formatAbiParameter.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/structs.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/utils.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/regex.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/structs.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/utils.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/regex.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/utils.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/cache.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/runtime/signatures.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/regex.js": true
       }
     },
     "external:../../node_modules/xstate/actors/dist/xstate-actors.esm.js": {

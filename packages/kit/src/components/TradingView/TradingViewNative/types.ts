@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import type { ITradingViewNativeStorageNamespace } from '@onekeyhq/shared/src/routes/market';
 import type {
   ITradingViewNativeChartLineStyle,
   ITradingViewNativeChartType,
@@ -16,7 +17,7 @@ export type {
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 export type ITradingViewNativeChartDisplayMode = 'default' | 'compact';
-export type ITradingViewNativeStorageNamespace = 'market' | 'perps' | 'swap';
+export type { ITradingViewNativeStorageNamespace };
 export type ITradingViewNativePriceScaleMode = 'linear' | 'logarithmic';
 export type ITradingViewNativeCandleTimeMode = 'calendar' | 'fixed';
 
@@ -210,19 +211,15 @@ export interface ITradingViewNativeProps {
   onChartSwitch?: () => void;
   onDataStateChange?: (state: ITradingViewNativeDataState) => void;
   onIntervalChange?: (data: ITradingViewNativeIntervalChangeData) => void;
+  // Only an interval the user picks in the chart controls, never a synced,
+  // restored or calendar-driven change.
+  onIntervalSelect?: (interval: ITradingViewNativeChartInterval) => void;
   onNativeChartClose?: () => void;
   onNativeSubIndicatorCountChange?: (count: number | null) => void;
   onNativeIndicatorQuickBarChange?: (
     state: ITradingViewNativeIndicatorQuickBarState,
   ) => void;
   onNativeChartFullscreenChange?: (isFullscreen: boolean) => void;
-  /**
-   * Android: set while a fullscreen session rotates the window, from the
-   * session's start until the window has settled in portrait again. Only then
-   * is a landscape page layout transient; a window can also be landscape on
-   * its own, e.g. in split screen.
-   */
-  onNativeChartWindowRotationChange?: (isRotating: boolean) => void;
   onPriceUpdate?: (data: ITradingViewNativePriceUpdateData) => void;
 }
 

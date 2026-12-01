@@ -1,5 +1,12 @@
 {
   "resources": {
+    "@onekeyhq/components>react-native-web": {
+      "globals": {
+        "devicePixelRatio": true,
+        "screen.height": true,
+        "screen.width": true
+      }
+    },
     "@onekeyhq/core>@onekeyfe/kaspa-wasm": {
       "globals": {
         "crypto.getRandomValues": true,
@@ -12,13 +19,6 @@
         "Headers": true,
         "Request": true,
         "Response": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>react-native-web": {
-      "globals": {
-        "devicePixelRatio": true,
-        "screen.height": true,
-        "screen.width": true
       }
     },
     "@onekeyhq/kit>lightweight-charts": {

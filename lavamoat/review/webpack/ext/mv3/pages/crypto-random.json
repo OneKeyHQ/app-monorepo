@@ -6,11 +6,6 @@
         "crypto.subtle": true
       }
     },
-    "@onekeyhq/core>@alephium/web3>@noble/curves>@noble/hashes": {
-      "globals": {
-        "crypto": true
-      }
-    },
     "@onekeyhq/core>@glif/filecoin-message>multiformats": {
       "globals": {
         "crypto.subtle.digest": true
@@ -77,6 +72,11 @@
         "crypto": true
       }
     },
+    "@onekeyhq/core>starknet>@noble/curves>@noble/hashes": {
+      "globals": {
+        "crypto": true
+      }
+    },
     "@onekeyhq/core>tonweb-mnemonic": {
       "globals": {
         "crypto": true
@@ -98,11 +98,6 @@
       }
     },
     "@onekeyhq/kit": {
-      "globals": {
-        "crypto": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera>expo>expo-modules-core": {
       "globals": {
         "crypto": true
       }
@@ -238,6 +233,11 @@
       }
     },
     "external:../../node_modules/decimal.js/decimal.mjs": {
+      "globals": {
+        "crypto": true
+      }
+    },
+    "external:../../node_modules/expo-modules-core/build/uuid/index.web.js": {
       "globals": {
         "crypto": true
       }

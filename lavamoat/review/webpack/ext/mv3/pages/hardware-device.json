@@ -26,17 +26,12 @@
         "navigator": true
       }
     },
-    "@onekeyhq/kit>barcode-detector": {
-      "globals": {
-        "navigator": true
-      }
-    },
-    "@onekeyhq/kit>expo-camera": {
+    "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner": {
       "globals": {
         "navigator.mediaDevices": true
       }
     },
-    "@onekeyhq/kit>expo-camera>expo>expo-keep-awake": {
+    "@onekeyhq/kit>zxing-wasm": {
       "globals": {
         "navigator": true
       }
@@ -133,6 +128,11 @@
       }
     },
     "external:../../node_modules/expo-device/build/ExpoDevice.web.js": {
+      "globals": {
+        "navigator": true
+      }
+    },
+    "external:../../node_modules/expo-keep-awake/build/ExpoKeepAwake.web.js": {
       "globals": {
         "navigator": true
       }
