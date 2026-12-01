@@ -2,7 +2,13 @@
 /* eslint-disable jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions, react-perf/jsx-no-new-function-as-prop */
 import type { ReactNode } from 'react';
 
-import { Toast, ToastContent, setToastsSuppressed } from '.';
+import {
+  Toast,
+  ToastContent,
+  areToastsSuppressed,
+  setToastsSuppressed,
+  subscribeToastsSuppressed,
+} from '.';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -867,6 +873,31 @@ it('clears toasts when the app locks and drops new ones until it unlocks', async
     setToastsSuppressed(false);
   }
   expect(Toast.success({ title: 'After unlocking' })).toBeDefined();
+});
+
+it('tells subscribers when the lock starts and stops dropping toasts', () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeToastsSuppressed(listener);
+  try {
+    expect(areToastsSuppressed()).toBe(false);
+    setToastsSuppressed(true);
+    // Repeating the same state is not a change.
+    setToastsSuppressed(true);
+    expect(areToastsSuppressed()).toBe(true);
+    // A listener can show its held toast as soon as it hears `false`.
+    listener.mockImplementation((suppressed: boolean) => {
+      if (!suppressed) Toast.success({ title: 'Deposit received' });
+    });
+    setToastsSuppressed(false);
+    expect(listener.mock.calls).toEqual([[true], [false]]);
+    expect(textOf(latest().spec.title)).toBe('Deposit received');
+  } finally {
+    unsubscribe();
+    setToastsSuppressed(false);
+  }
+  setToastsSuppressed(true);
+  setToastsSuppressed(false);
+  expect(listener).toHaveBeenCalledTimes(2);
 });
 
 it('makes the appended repair the primary action next to a caller action', () => {

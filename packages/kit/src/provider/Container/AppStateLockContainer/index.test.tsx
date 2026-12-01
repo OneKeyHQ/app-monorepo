@@ -3,6 +3,7 @@
  * @jest-environment-options {"customExportConditions": ["node", "node-addons"]}
  */
 import type { ReactNode, Ref } from 'react';
+import { useEffect } from 'react';
 
 import { AppStateLockContainer } from '.';
 
@@ -10,12 +11,15 @@ import { act, render } from '@testing-library/react';
 let mockLocked = true;
 let mockMountLock: () => void;
 let mockLayer: HTMLDivElement;
+let mockToastsSuppressed = false;
 jest.mock('@onekeyhq/components', () => ({
   AnimatePresence: ({ children }: { children?: ReactNode }) => children,
   Spinner: () => null,
   YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   // `@onekeyhq/components/src/actions/Toast` maps to this same mock.
-  setToastsSuppressed: () => {},
+  setToastsSuppressed: (suppressed: boolean) => {
+    mockToastsSuppressed = suppressed;
+  },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -99,4 +103,29 @@ it('protects body portals when the lock node mounts a commit late and restores i
   latePortal.remove();
   alreadyInert.remove();
   jest.useRealTimers();
+});
+
+it('lifts toast suppression before a tree that mounts with the unlock runs its effects', () => {
+  mockLocked = true;
+  mockLayer = document.createElement('div');
+  document.body.appendChild(mockLayer);
+  const seenInEffect: boolean[] = [];
+  function Probe() {
+    useEffect(() => {
+      seenInEffect.push(mockToastsSuppressed);
+    }, []);
+    return null;
+  }
+  const view = render(<AppStateLockContainer>{null}</AppStateLockContainer>);
+  expect(mockToastsSuppressed).toBe(true);
+  mockLocked = false;
+  // The low-memory cold start mounts the app tree only once unlocked.
+  view.rerender(
+    <AppStateLockContainer>
+      <Probe />
+    </AppStateLockContainer>,
+  );
+  expect(seenInEffect).toEqual([false]);
+  view.unmount();
+  mockLayer.remove();
 });

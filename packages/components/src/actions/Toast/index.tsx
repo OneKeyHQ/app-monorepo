@@ -415,23 +415,47 @@ function retireToastCard(id: string) {
 }
 
 let toastsSuppressed = false;
+const toastsSuppressedListeners = new Set<(suppressed: boolean) => void>();
+
+/** True while the app lock is up and new toasts are dropped. */
+export function areToastsSuppressed() {
+  return toastsSuppressed;
+}
+
+/**
+ * A caller whose result must reach the user (a deposit outcome, a standing
+ * warning) holds it while toasts are suppressed and shows it once this
+ * reports `false`.
+ */
+export function subscribeToastsSuppressed(
+  listener: (suppressed: boolean) => void,
+) {
+  toastsSuppressedListeners.add(listener);
+  return () => {
+    toastsSuppressedListeners.delete(listener);
+  };
+}
 
 /**
  * While the app lock is up: the toasts on screen leave at once and new ones
  * are dropped, not queued, so nothing lingers around the lock screen and no
  * stale pile appears after unlocking. The lock screen reports its own errors
- * in place.
+ * in place. Callers that must not lose a result check `areToastsSuppressed()`
+ * and retry from `subscribeToastsSuppressed()`.
  */
 export function setToastsSuppressed(suppressed: boolean) {
+  if (toastsSuppressed === suppressed) return;
   toastsSuppressed = suppressed;
-  if (!suppressed) return;
-  recentMessages.clear();
-  [...activeToasts.entries()].forEach(([id, toast]) => {
-    if (toast.shown) {
-      retireToastCard(toast.renderId);
-    }
-    finishToast(id, toast);
-  });
+  if (suppressed) {
+    recentMessages.clear();
+    [...activeToasts.entries()].forEach(([id, toast]) => {
+      if (toast.shown) {
+        retireToastCard(toast.renderId);
+      }
+      finishToast(id, toast);
+    });
+  }
+  [...toastsSuppressedListeners].forEach((listener) => listener(suppressed));
 }
 
 function showToast(id: string, toast: IActiveToast) {

@@ -1,5 +1,11 @@
 import type { PropsWithChildren } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { AnimatePresence, Spinner, YStack } from '@onekeyhq/components';
 import { setToastsSuppressed } from '@onekeyhq/components/src/actions/Toast';
@@ -106,8 +112,10 @@ export function AppStateLockContainer({
 }: PropsWithChildren<unknown>) {
   const [isLocked] = useAppIsLockedAtom();
 
-  // Toasts leave when the app locks and are dropped until it unlocks.
-  useEffect(() => {
+  // Toasts leave when the app locks and are dropped until it unlocks. A
+  // layout effect lifts the suppression before the passive effects of a tree
+  // that mounts with the unlock (the low-memory cold start) show anything.
+  useLayoutEffect(() => {
     setToastsSuppressed(isLocked);
   }, [isLocked]);
 
