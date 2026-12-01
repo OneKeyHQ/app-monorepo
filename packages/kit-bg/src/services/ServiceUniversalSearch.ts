@@ -806,19 +806,18 @@ class ServiceUniversalSearch extends ServiceBase {
             await serviceAccount.getAccountsInSameIndexedAccountId({
               indexedAccountId: accountItem.accountId,
             });
+          const compatibles = allDbAccounts.filter((a) =>
+            accountUtils.isAccountCompatibleWithNetwork({
+              account: a,
+              networkId: networkId || '',
+            }),
+          );
           const normalizedAddress = address.toLowerCase();
-          let matchedDbAccount = allDbAccounts.find(
+          let matchedDbAccount = compatibles.find(
             (a) => a.address?.toLowerCase() === normalizedAddress,
           );
 
           if (!matchedDbAccount) {
-            const compatibles = allDbAccounts.filter((a) =>
-              accountUtils.isAccountCompatibleWithNetwork({
-                account: a,
-                networkId: networkId || '',
-              }),
-            );
-
             // BTC fresh-address mode registers non-0/0 receive addresses
             // against the indexedAccountId, but `dbAccount.address` stays at
             // the derive type's 0/0 master — so the exact match above misses.
@@ -856,7 +855,7 @@ class ServiceUniversalSearch extends ServiceBase {
                 networkId: networkId || '',
               });
             } catch {
-              // Fall through with no account — accountsValue stays undefined.
+              // Incompatible or unresolvable account is skipped below.
             }
           }
 
@@ -875,6 +874,14 @@ class ServiceUniversalSearch extends ServiceBase {
                 },
               );
           }
+        }
+
+        if (!account?.id) {
+          // UniversalSearchAddressItem treats items without `account` (and not
+          // searched by account name) as external watch-only addresses. Skip if
+          // no concrete account resolved on this network.
+          // eslint-disable-next-line no-continue
+          continue;
         }
 
         accountsDeFiOverview = (
