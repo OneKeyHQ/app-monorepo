@@ -271,7 +271,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ inputs.checkout_ref || '' }}
+          ref: ${{ inputs.checkout_ref || github.event.workflow_run.head_sha || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -362,10 +362,15 @@ jobs:
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_COMMIT: ${{ inputs.commit }}
+          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
+          elif [ -n "$WR_COMMIT" ]; then
+            BRANCH="$WR_BRANCH"
+            COMMIT="$WR_COMMIT"
           else
             BRANCH="${{ github.ref_name }}"
             COMMIT="${{ github.sha }}"
@@ -502,7 +507,7 @@ jobs:
         # rerun-failed-jobs only reruns qa-upload, never recreating the
         # bundle artifact.
         with:
-          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle-zip
             !**/.DS_Store
@@ -511,7 +516,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
-          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle/${{ matrix.platform }}
             !**/.DS_Store
@@ -525,7 +530,7 @@ jobs:
         run: |
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${{ github.sha }}" \
+            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \

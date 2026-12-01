@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ''
+      checkout_ref:
+        description: "Commit SHA to pin checkout and metadata to an upstream CI commit."
+        required: false
+        type: string
+        default: ''
     outputs:
       build_number:
         description: "Build number generated during renderer build"
@@ -99,6 +104,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ inputs.checkout_ref || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -142,6 +148,9 @@ jobs:
         with:
           env_file_name: '.env'
           source_ref_name: ${{ inputs.source_ref_name }}
+          source_sha: ${{ inputs.checkout_ref || '' }}
+          build_number: ${{ inputs.build_number }}
+          build_bundle_version: ${{ inputs.build_bundle_version }}
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
           sentry_token: ${{ secrets.SENTRY_TOKEN }}
@@ -152,18 +161,6 @@ jobs:
           sentry_dsn_snap: ${{ secrets.SENTRY_DSN_SNAP }}
           sentry_dsn_winms: ${{ secrets.SENTRY_DSN_WINMS }}
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
-
-      - name: Override build_number from caller
-        if: ${{ inputs.build_number != '' }}
-        run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
-
-      - name: Override build_bundle_version from caller
-        if: ${{ inputs.build_bundle_version != '' }}
-        run: |
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -255,7 +252,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: desktop-sourcemaps-${{ github.sha }}
+          name: desktop-sourcemaps-${{ env.GITHUB_SHA }}
           path: |
             ./apps/desktop/web-build/**/*.js.map
             ./apps/desktop/web-build/**/*.css.map
@@ -281,7 +278,7 @@ jobs:
       - name: Upload Renderer Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: desktop-renderer-${{ github.sha }}
+          name: desktop-renderer-${{ env.GITHUB_SHA }}
           path: |
             ./apps/desktop/app/build/
           retention-days: 1

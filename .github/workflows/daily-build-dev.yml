@@ -103,6 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SOURCE_REF_NAME: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
           BUILD_NUMBER: ${{ env.BUILD_NUMBER }}
           BUILD_BUNDLE_VERSION: ${{ env.BUILD_BUNDLE_VERSION }}
           ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
@@ -112,6 +113,7 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/release-desktop-all.yml/dispatches" \
             -f "ref=${SOURCE_REF_NAME}" \
             -f "inputs[source_ref_name]=${SOURCE_REF_NAME}" \
+            -f "inputs[checkout_ref]=${SOURCE_SHA}" \
             -f "inputs[build_number]=${BUILD_NUMBER}" \
             -f "inputs[build_bundle_version]=${BUILD_BUNDLE_VERSION}" \
             -f "inputs[ONEKEY_ALLOW_SKIP_GPG_VERIFICATION]=${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION}" \

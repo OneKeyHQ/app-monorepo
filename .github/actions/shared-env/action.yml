@@ -10,6 +10,18 @@ inputs:
     required: false
     default: ''
     description: "Source ref name to use for release metadata when checkout uses a temporary CI ref."
+  source_sha:
+    required: false
+    default: ''
+    description: "Pinned source commit SHA to use for release metadata when checkout uses an upstream commit."
+  build_number:
+    required: false
+    default: ''
+    description: "Build number from upstream CI (e.g. daily-build). Overrides default 1 when provided."
+  build_bundle_version:
+    required: false
+    default: ''
+    description: "Bundle version from upstream CI (e.g. daily-build). Overrides generated timestamp when provided."
   additional_env:
     required: false
     description: "Additional environment variables to inject"
@@ -53,24 +65,23 @@ runs:
   using: "composite"
   steps:
     - name: Download workflow parameters
-      if: ${{ github.event.workflow_run }}
+      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
       uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-      continue-on-error: true
       with:
-        workflow: daily-build-dev
         name: workflow-params
         run_id: ${{ github.event.workflow_run.id }}
         path: ${{ runner.temp }}/workflow-params
 
     - name: Load workflow parameters
-      if: ${{ github.event.workflow_run }}
+      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
       shell: bash
       run: |
         set -euo pipefail
 
         PARAMS_FILE="${{ runner.temp }}/workflow-params/params.env"
         if [ ! -f "$PARAMS_FILE" ]; then
-          exit 0
+          echo "::error::Missing workflow-params artifact from upstream workflow_run ${{ github.event.workflow_run.id }}"
+          exit 1
         fi
 
         while IFS='=' read -r key value || [ -n "${key:-}" ]; do
@@ -141,7 +152,11 @@ runs:
       shell: bash
       env:
         SOURCE_REF_NAME: ${{ inputs.source_ref_name }}
+        SOURCE_SHA: ${{ inputs.source_sha }}
+        INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
       run: |
+        set -euo pipefail
+
         # Generate app version ------- start
         app_version=${{ steps.dotenv.outputs.version }}
         echo '$app_version='$app_version
@@ -150,7 +165,13 @@ runs:
 
         # Generate app bundle version ------- start
         # Seconds since 2026-01-01T00:00:00Z epoch
-        if [ ! -z "${WORKFLOW_BUNDLE_VERSION:-}" ]; then
+        if [ -n "${INPUT_BUILD_BUNDLE_VERSION:-}" ]; then
+          if [[ ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version input: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+          app_bundle_version="$INPUT_BUILD_BUNDLE_VERSION"
+        elif [ -n "${WORKFLOW_BUNDLE_VERSION:-}" ]; then
           app_bundle_version="$WORKFLOW_BUNDLE_VERSION"
         else
           app_bundle_version=$(( $(date -u +%s) - $(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s) ))
@@ -161,7 +182,13 @@ runs:
 
         # Generate github sha ------- start
         github_sha="${GITHUB_SHA:-${{ github.sha }}}"
-        if [ ! -z "${WORKFLOW_GITHUB_SHA:-}" ]; then
+        if [ -n "${SOURCE_SHA:-}" ]; then
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid source_sha input: $SOURCE_SHA"
+            exit 1
+          fi
+          github_sha="$SOURCE_SHA"
+        elif [ -n "${WORKFLOW_GITHUB_SHA:-}" ]; then
           github_sha="$WORKFLOW_GITHUB_SHA"
         fi
         echo '$github_sha='$github_sha
@@ -188,9 +215,20 @@ runs:
     - name: Setup ENV BUILD_NUMBER to 1
       if: ${{ !github.event.workflow_run }}
       shell: bash
+      env:
+        INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
       run: |
+        set -euo pipefail
         # Generate build number ------- start
-        echo "BUILD_NUMBER=1" >> $GITHUB_ENV
+        if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_number input: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          echo "BUILD_NUMBER=$INPUT_BUILD_NUMBER" >> $GITHUB_ENV
+        else
+          echo "BUILD_NUMBER=1" >> $GITHUB_ENV
+        fi
         # Generate build number ------- end
 
 

@@ -107,7 +107,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ inputs.checkout_ref || '' }}
+          ref: ${{ inputs.checkout_ref || github.event.workflow_run.head_sha || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -400,7 +400,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ inputs.checkout_ref || '' }}
+          ref: ${{ inputs.checkout_ref || github.event.workflow_run.head_sha || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -699,10 +699,18 @@ jobs:
     needs: [test-web, build-production]
     if: ${{ always() && (github.event.workflow_run || inputs.build_number) }}
     steps:
+      - name: Validate workflow_run source
+        if: github.event_name == 'workflow_run'
+        run: |
+          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
+            echo "::error::Rejecting workflow_run from fork repository"
+            exit 1
+          fi
+
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.checkout_ref || '' }}
+          ref: ${{ inputs.checkout_ref || github.event.workflow_run.head_sha || '' }}
 
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env
