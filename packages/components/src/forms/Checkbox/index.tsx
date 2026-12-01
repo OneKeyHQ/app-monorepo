@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { withStaticProperties } from '@onekeyhq/components/src/shared/tamagui';
 import type {
@@ -20,6 +21,8 @@ export type ICheckedState = CheckedState;
 
 const focusVisibleStyle = {
   outlineOffset: 2,
+  outlineWidth: 2,
+  outlineStyle: 'solid',
   outlineColor: '$focusRing',
 } as any;
 
@@ -59,39 +62,67 @@ function RawCheckbox({
 }: ICheckboxProps) {
   const [innerValue, setInnerValue] = useState(defaultChecked);
   const usedValue = isUncontrolled ? innerValue : value;
+  const { disabled } = checkboxProps;
+  const toggle = useCallback(() => {
+    if (disabled) {
+      onChangeForDisabled?.(!usedValue);
+      return;
+    }
+    if (isUncontrolled) {
+      setInnerValue(!usedValue);
+    }
+    onChange?.(!usedValue);
+  }, [disabled, isUncontrolled, onChange, usedValue, onChangeForDisabled]);
   const onPress = useCallback(
     (event: GestureResponderEvent) => {
       if (shouldStopPropagation) {
         event.stopPropagation();
         event.preventDefault();
       }
-      if (checkboxProps.disabled) {
-        onChangeForDisabled?.(!usedValue);
+      toggle();
+    },
+    [shouldStopPropagation, toggle],
+  );
+  // Space toggles it without scrolling the page or reaching a row around it, which would toggle it back.
+  const onKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== ' ') {
         return;
       }
-      if (isUncontrolled) {
-        setInnerValue(!usedValue);
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        toggle();
       }
-      onChange?.(!usedValue);
     },
-    [
-      shouldStopPropagation,
-      checkboxProps.disabled,
-      isUncontrolled,
-      onChange,
-      usedValue,
-      onChangeForDisabled,
-    ],
+    [toggle],
   );
+  // Not a control of its own where it only shows its row's state, or where the caller made the container the control.
+  const isControl =
+    Boolean(onChange || onChangeForDisabled || isUncontrolled) &&
+    !containerProps?.role &&
+    containerProps?.pointerEvents !== 'none';
+  const checkedState =
+    usedValue === 'indeterminate' ? ('mixed' as const) : Boolean(usedValue);
   return (
     <XStack
       py="$2"
-      opacity={checkboxProps.disabled ? 0.5 : 1}
+      opacity={disabled ? 0.5 : 1}
       userSelect="none"
       onPress={onPress}
       ai="flex-start"
       flexShrink={1}
       testID={testID}
+      {...(isControl && platformEnv.isNative
+        ? {
+            accessible: true,
+            accessibilityRole: 'checkbox' as const,
+            accessibilityState: {
+              checked: checkedState,
+              disabled: Boolean(disabled),
+            },
+          }
+        : undefined)}
       {...containerProps}
     >
       <YStack
@@ -102,13 +133,25 @@ function RawCheckbox({
         my="$0.5"
         bg={usedValue ? '$bgPrimary' : '$iconInverse'}
         borderWidth="$0.5"
-        borderColor={usedValue ? '$transparent' : '$borderStrong'}
+        // The border colors stay under the 3:1 a control's edge needs.
+        borderColor={usedValue ? '$transparent' : '$iconSubdued'}
         borderRadius="$1"
         alignItems="center"
         justifyContent="center"
         focusVisibleStyle={focusVisibleStyle}
         hitSlop={NATIVE_HIT_SLOP}
         maxHeight="$5"
+        {...(isControl && !platformEnv.isNative
+          ? {
+              role: 'checkbox' as const,
+              'aria-checked': checkedState,
+              'aria-disabled': disabled ? true : undefined,
+              'aria-label':
+                label ?? description ?? checkboxProps.accessibilityLabel,
+              tabIndex: disabled && !onChangeForDisabled ? -1 : 0,
+              onKeyDown,
+            }
+          : undefined)}
         {...(checkboxProps as IYStackProps)}
         // Form.Field injects focus events. On native they make this decorative
         // square claim the responder and swallow the outer toggle press.
@@ -138,7 +181,7 @@ function RawCheckbox({
               pointerEvents="none"
               variant="$bodyLgMedium"
               onPress={platformEnv.isNativeAndroid ? onPress : undefined}
-              color={checkboxProps.disabled ? '$textDisabled' : '$text'}
+              color={disabled ? '$textDisabled' : '$text'}
               userSelect="none"
               {...labelProps}
             >
@@ -148,7 +191,7 @@ function RawCheckbox({
           {description ? (
             <SizableText
               size="$bodyMd"
-              color={checkboxProps.disabled ? '$textDisabled' : '$textSubdued'}
+              color={disabled ? '$textDisabled' : '$textSubdued'}
               pt="$0.5"
             >
               {description}
