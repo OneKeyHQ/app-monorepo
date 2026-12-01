@@ -14,6 +14,8 @@ import {
   EBinanceDepositLocalErrorCode,
 } from '@onekeyhq/shared/src/consts/binanceDepositConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import secureStorageInstance from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
@@ -48,6 +50,7 @@ import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { devSettingsPersistAtom } from '../../states/jotai/atoms';
+import { vaultFactory } from '../../vaults/factory';
 import ServiceBase from '../ServiceBase';
 
 import {
@@ -105,6 +108,19 @@ class ServiceBinanceDeposit extends ServiceBase {
 
   // A bind is running or about to start; further returns are dropped.
   private bindPending = false;
+
+  // The transfer that passed the check before signing, under the uuid of its
+  // transaction, for the signing step to hold the final payload against.
+  // Memory only; the next check replaces it.
+  private signGuard:
+    | {
+        localId: string;
+        networkId: string;
+        accountId: string;
+        uuid: string;
+        transfer: IBinanceDepositTransfer;
+      }
+    | undefined;
 
   private lastQueryAt = 0;
 
@@ -478,6 +494,10 @@ class ServiceBinanceDeposit extends ServiceBase {
     // What a native Max send carries once the confirm page took the fee out.
     nativeMaxSendAmount?: string;
   }): Promise<void> {
+    // A new check stands in for the one before it.
+    if (this.signGuard?.localId === localId) {
+      this.signGuard = undefined;
+    }
     const session = await this.getSession(localId);
     const shown = session?.destination;
     if (!session || !shown) {
@@ -500,10 +520,15 @@ class ServiceBinanceDeposit extends ServiceBase {
     }
     let transfer: IBinanceDepositTransfer | undefined;
     if (isPreSign || (accountId && unsignedTx)) {
-      transfer =
-        accountId && unsignedTx
-          ? await this.readPreparedTransfer({ session, accountId, unsignedTx })
-          : undefined;
+      // Before signing, the transaction also needs the uuid the signing step
+      // knows it by: that step holds the payload it signs against this check.
+      if (accountId && unsignedTx && (!isPreSign || unsignedTx.uuid)) {
+        transfer = await this.readPreparedTransfer({
+          session,
+          accountId,
+          unsignedTx,
+        });
+      }
       if (!transfer) {
         // Not read is not signed: the user confirms again.
         throw this.buildError(EBinanceDepositLocalErrorCode.VerifyUnavailable);
@@ -523,6 +548,15 @@ class ServiceBinanceDeposit extends ServiceBase {
         amount,
         nativeMaxSendAmount,
       });
+      if (isPreSign && transfer && accountId && unsignedTx?.uuid) {
+        this.signGuard = {
+          localId,
+          networkId: session.networkId,
+          accountId,
+          uuid: unsignedTx.uuid,
+          transfer,
+        };
+      }
       return;
     }
     if (!check.failReason) {
@@ -539,6 +573,49 @@ class ServiceBinanceDeposit extends ServiceBase {
         ? EBinanceDepositLocalErrorCode.VerifyFailed
         : EBinanceDepositLocalErrorCode.DestinationInvalid,
     );
+  }
+
+  // Called by the send service with the transaction as it goes to the
+  // signer, after every step that may still rewrite it. A transaction that
+  // passed the check before signing is signed as that check read it, or not
+  // at all: the same recipient, asset, tag and amount, for a session that
+  // still holds its address. Any other transaction is left alone.
+  async assertSigningPayload({
+    networkId,
+    accountId,
+    unsignedTx,
+  }: {
+    networkId: string;
+    accountId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<void> {
+    const guard = this.signGuard;
+    if (!guard || !unsignedTx.uuid || unsignedTx.uuid !== guard.uuid) {
+      return;
+    }
+    const session = await this.getSession(guard.localId);
+    const transfer =
+      session?.destination &&
+      guard.networkId === networkId &&
+      guard.accountId === accountId
+        ? await this.readPreparedTransfer({ session, accountId, unsignedTx })
+        : undefined;
+    if (
+      !transfer ||
+      transfer.to !== guard.transfer.to ||
+      transfer.contractAddress !== guard.transfer.contractAddress ||
+      transfer.tag !== guard.transfer.tag ||
+      !transfer.amount.eq(guard.transfer.amount)
+    ) {
+      // Thrown inside the send, past the confirm page's own check: it has to
+      // say what happened by itself.
+      throw new OneKeyLocalError({
+        code: EBinanceDepositLocalErrorCode.VerifyFailed,
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.binance_deposit_verify_failed__title,
+        }),
+      });
+    }
   }
 
   // The amount page holds the amount against Binance's minimum, and two
@@ -612,6 +689,12 @@ class ServiceBinanceDeposit extends ServiceBase {
   }): Promise<IBinanceDepositTransfer | undefined> {
     const { networkId } = session;
     try {
+      // The decode reads the transaction's fields. Where the signer signs a
+      // digest the transaction carries, that digest has to cover them.
+      const vault = await vaultFactory.getVault({ networkId, accountId });
+      if (!(await vault.verifyUnsignedTxDigest(unsignedTx))) {
+        return undefined;
+      }
       const decodedTx = await this.backgroundApi.serviceSend.buildDecodedTx({
         networkId,
         accountId,

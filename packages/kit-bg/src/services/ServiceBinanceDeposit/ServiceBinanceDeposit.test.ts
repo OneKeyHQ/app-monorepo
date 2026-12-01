@@ -59,6 +59,21 @@ jest.mock('../../states/jotai/atoms', () => ({
   devSettingsPersistAtom: { get: async () => ({ enabled: false }) },
 }));
 
+// Whether the digest the signer signs covers the fields the decode reads, as
+// the vault of the network says.
+const mockVerifyUnsignedTxDigest = jest.fn(
+  async (_unsignedTx: unknown) => true,
+);
+
+jest.mock('../../vaults/factory', () => ({
+  vaultFactory: {
+    getVault: async () => ({
+      verifyUnsignedTxDigest: (unsignedTx: unknown) =>
+        mockVerifyUnsignedTxDigest(unsignedTx),
+    }),
+  },
+}));
+
 // The waits between retries and between looks at a pending transfer end at
 // once.
 jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => {
@@ -78,6 +93,7 @@ const SESSION_KEY_STORAGE_KEY = `onekey_bcd_sk.${LOCAL_ID}`;
 const ADDRESS = '0x1111111111111111111111111111111111111111';
 const SENDER = '0x9999999999999999999999999999999999999999';
 const ACCOUNT_ID = 'hd-1--0';
+const TX_UUID = 'tx-uuid-1';
 
 // A decoded transaction that makes one transfer, as a vault describes it.
 function transferAction({
@@ -777,7 +793,7 @@ describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
       toAddress: XRP_ADDRESS,
       memo: '123456',
       accountId: ACCOUNT_ID,
-      unsignedTx: { encodedTx } as never,
+      unsignedTx: { uuid: TX_UUID, encodedTx } as never,
       isPreSign: true,
     });
   const verifyEvm = (service: ServiceBinanceDeposit) =>
@@ -785,13 +801,14 @@ describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
       localId: LOCAL_ID,
       toAddress: ADDRESS,
       accountId: ACCOUNT_ID,
-      unsignedTx: { encodedTx: {} } as never,
+      unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
       isPreSign: true,
     });
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockClient.post.mockReset();
+    mockVerifyUnsignedTxDigest.mockResolvedValue(true);
     mockSecureItems.clear();
     mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
     mockClient.post.mockResolvedValue(
@@ -973,6 +990,45 @@ describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
     expect(getStored()?.failReason).toBeUndefined();
   });
 
+  it('does not pass a transaction whose signed digest does not cover the decoded fields', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    mockVerifyUnsignedTxDigest.mockResolvedValue(false);
+    const buildDecodedTx = decoded(transferAction({ amount: '1' }));
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      buildDecodedTx,
+    });
+
+    // The fields read as a transfer to the released address; what the
+    // signer would sign is something else.
+    await expect(verifyEvm(service)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+
+    expect(buildDecodedTx).not.toHaveBeenCalled();
+    expect(mockClient.post).not.toHaveBeenCalled();
+    expect(getStored()?.failReason).toBeUndefined();
+  });
+
+  it('does not pass the check before signing for a transaction without a uuid', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    const { service } = createService(buildAuthorizedSession(), {
+      buildDecodedTx: decoded(transferAction({ amount: '1' })),
+    });
+
+    // The signing step could not tell which payload this check was for.
+    await expect(
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: ADDRESS,
+        accountId: ACCOUNT_ID,
+        unsignedTx: { encodedTx: {} } as never,
+        isPreSign: true,
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+  });
+
   it('does not pass a tag it cannot read back from the transaction', async () => {
     const destination = { ...DESTINATION, addressTag: '77' };
     const { service, getStored } = createService(
@@ -986,7 +1042,7 @@ describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
         toAddress: ADDRESS,
         memo: '77',
         accountId: ACCOUNT_ID,
-        unsignedTx: { encodedTx: {} } as never,
+        unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
         isPreSign: true,
       }),
     ).rejects.toMatchObject({
@@ -1836,5 +1892,191 @@ describe('ServiceBinanceDeposit.reportDeposit', () => {
     });
     // The new deposit's session is left alone.
     expect(getStored()?.localId).toBe(next.localId);
+  });
+});
+
+describe('ServiceBinanceDeposit.assertSigningPayload', () => {
+  const XRP_ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+  const XRP_DESTINATION: IBinanceDepositAuthorizedDestination = {
+    networkId: 'xrp--0',
+    binanceNetwork: 'XRP',
+    cryptoCurrency: 'XRP',
+    address: XRP_ADDRESS,
+    addressTag: '123456',
+    authorizedAt: 1,
+  };
+  const payload = (patch: Record<string, unknown> = {}) =>
+    ({
+      uuid: TX_UUID,
+      encodedTx: {
+        Destination: XRP_ADDRESS,
+        DestinationTag: 123_456,
+        Amount: '20000000',
+        ...patch,
+      },
+    }) as never;
+  // The decode follows the payload it is given, as a vault's does.
+  const decodeXrp = jest.fn(
+    async (params: unknown): Promise<{ actions: unknown[] }> => {
+      const { encodedTx } = (
+        params as { unsignedTx: { encodedTx: Record<string, string> } }
+      ).unsignedTx;
+      return {
+        actions: [
+          transferAction({
+            to: encodedTx.Destination,
+            amount: String(Number(encodedTx.Amount) / 1_000_000),
+          }),
+        ],
+      };
+    },
+  );
+  // A service whose check before signing passed for `payload()`.
+  const checkedService = async () => {
+    const created = createService(
+      buildAuthorizedSession({
+        networkId: 'xrp--0',
+        cryptoCurrency: 'XRP',
+        requiresAddressTag: true,
+        destination: XRP_DESTINATION,
+      }),
+      { buildDecodedTx: decodeXrp },
+    );
+    await created.service.verifyBeforeSign({
+      localId: LOCAL_ID,
+      toAddress: XRP_ADDRESS,
+      memo: '123456',
+      accountId: ACCOUNT_ID,
+      unsignedTx: payload(),
+      isPreSign: true,
+    });
+    return created;
+  };
+  const sign = (service: ServiceBinanceDeposit, unsignedTx: unknown) =>
+    service.assertSigningPayload({
+      networkId: 'xrp--0',
+      accountId: ACCOUNT_ID,
+      unsignedTx: unsignedTx as never,
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClient.post.mockReset();
+    mockVerifyUnsignedTxDigest.mockResolvedValue(true);
+    mockSecureItems.clear();
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    mockClient.post.mockResolvedValue(
+      answer(
+        buildView({
+          networkId: 'xrp--0',
+          cryptoCurrency: 'XRP',
+          authorizedDestination: XRP_DESTINATION,
+        }),
+      ),
+    );
+  });
+
+  it('lets the payload that passed the check go to the signer', async () => {
+    const { service } = await checkedService();
+
+    await expect(sign(service, payload())).resolves.toBeUndefined();
+    // Fields a refresh may re-stamp are not part of the transfer.
+    await expect(
+      sign(service, payload({ LastLedgerSequence: 99 })),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['another tag', { DestinationTag: 123_457 }],
+    ['no tag', { DestinationTag: undefined }],
+    ['another recipient', { Destination: 'rAnotherRecipientAddress' }],
+    ['another amount', { Amount: '19000000' }],
+  ])(
+    'refuses a payload that reached the signer with %s',
+    async (_name, patch) => {
+      const { service } = await checkedService();
+
+      await expect(sign(service, payload(patch))).rejects.toMatchObject({
+        code: EBinanceDepositLocalErrorCode.VerifyFailed,
+      });
+    },
+  );
+
+  it('refuses the payload when its digest no longer covers its fields', async () => {
+    const { service } = await checkedService();
+    mockVerifyUnsignedTxDigest.mockResolvedValue(false);
+
+    await expect(sign(service, payload())).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+  });
+
+  it('refuses the payload once the session no longer holds its address', async () => {
+    const { service } = await checkedService();
+    await service.discardSession(LOCAL_ID);
+
+    await expect(sign(service, payload())).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+  });
+
+  it('refuses the payload for another account or network than the one checked', async () => {
+    const { service } = await checkedService();
+
+    await expect(
+      service.assertSigningPayload({
+        networkId: 'xrp--0',
+        accountId: 'hd-2--0',
+        unsignedTx: payload(),
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+  });
+
+  it('leaves every other transaction alone', async () => {
+    const { service } = await checkedService();
+    decodeXrp.mockClear();
+
+    // Another transaction of the same account, and one without a uuid.
+    await expect(
+      sign(service, {
+        uuid: 'another-tx',
+        encodedTx: { Destination: 'rSomeoneElse', Amount: '1' },
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      sign(service, { encodedTx: { Destination: 'rSomeoneElse' } }),
+    ).resolves.toBeUndefined();
+    // And any transaction when no deposit was checked.
+    const idle = createService(undefined, { buildDecodedTx: decodeXrp });
+    await expect(sign(idle.service, payload())).resolves.toBeUndefined();
+
+    expect(decodeXrp).not.toHaveBeenCalled();
+  });
+
+  it('holds the signer to the latest check only', async () => {
+    const { service } = await checkedService();
+    mockClient.post.mockRejectedValue(new Error('offline'));
+
+    // The next check did not pass: the earlier one no longer stands for it.
+    await expect(
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: XRP_ADDRESS,
+        memo: '123456',
+        accountId: ACCOUNT_ID,
+        unsignedTx: payload(),
+        isPreSign: true,
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+    decodeXrp.mockClear();
+
+    await expect(
+      sign(service, payload({ DestinationTag: 1 })),
+    ).resolves.toBeUndefined();
+    expect(decodeXrp).not.toHaveBeenCalled();
   });
 });
