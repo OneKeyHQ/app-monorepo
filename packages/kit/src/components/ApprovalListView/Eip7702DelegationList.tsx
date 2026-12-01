@@ -24,7 +24,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IEip7702Delegation } from '@onekeyhq/shared/types/approval';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
@@ -266,12 +265,9 @@ function HeaderLabel({ label }: { label: string }) {
 function Eip7702DelegationList({
   delegations,
   tableLayout,
-  revokeDisabled,
 }: {
   delegations: IEip7702Delegation[];
   tableLayout?: boolean;
-  // Watch-only wallets can see delegations but cannot revoke them.
-  revokeDisabled?: boolean;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -358,16 +354,9 @@ function Eip7702DelegationList({
           key={`${delegation.networkId}_${delegation.delegateAddress}`}
           delegation={delegation}
           tableLayout={tableLayout}
-          onRevoke={
-            revokeDisabled ||
-            !(
-              accountUtils.isHdAccount(delegation) ||
-              accountUtils.isImportedAccount(delegation) ||
-              accountUtils.isHwAccount(delegation)
-            )
-              ? undefined
-              : handleRevoke
-          }
+          // Watch-only and third-party hardware accounts can see delegations
+          // but cannot sign the revocation.
+          onRevoke={delegation.canRevoke ? handleRevoke : undefined}
         />
       ))}
     </YStack>

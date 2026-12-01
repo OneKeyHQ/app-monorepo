@@ -322,7 +322,13 @@ describe('EIP-7702 approval response and transaction preparation', () => {
     const { delegations, contractApprovals } =
       await service.fetchAccountApprovals(params);
     expect(delegations).toEqual([
-      { ...row, label: 'Delegate', riskReason: 'flagged', isPending: true },
+      {
+        ...row,
+        label: 'Delegate',
+        riskReason: 'flagged',
+        isPending: true,
+        canRevoke: true,
+      },
     ]);
     expect(contractApprovals).toEqual([]);
     expect(get).toHaveBeenCalledWith(
@@ -348,7 +354,13 @@ describe('EIP-7702 approval response and transaction preparation', () => {
       networkId: ALL_NETWORK_ID,
     });
     expect(delegations).toEqual([
-      { ...row, accountId: HD_BSC_ACCOUNT, networkId: BSC, isPending: false },
+      {
+        ...row,
+        accountId: HD_BSC_ACCOUNT,
+        networkId: BSC,
+        isPending: false,
+        canRevoke: true,
+      },
     ]);
   });
 
@@ -407,9 +419,18 @@ describe('EIP-7702 approval response and transaction preparation', () => {
       },
     );
 
+    const hwParams = { ...params, accountId: hwRow.accountId };
+    await expect(
+      service.fetchAccountApprovals(hwParams),
+    ).resolves.toMatchObject({ delegations: [{ canRevoke: true }] });
+
     isThirdPartyHwByWalletId.mockResolvedValue(true);
     await expect(service.buildRevokeDelegationTx(hwRow)).rejects.toThrow(
       'EIP-7702 revocation is unavailable for this account',
     );
+    // Lists hide Revoke for the accounts preparation rejects.
+    await expect(
+      service.fetchAccountApprovals(hwParams),
+    ).resolves.toMatchObject({ delegations: [{ canRevoke: false }] });
   });
 });

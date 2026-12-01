@@ -453,7 +453,6 @@ function ApprovalListPageContent() {
                 key={`${accountId}:${networkId}`}
                 delegations={delegations}
                 tableLayout={tableLayout}
-                revokeDisabled={isWatchingWallet}
               />
             </ScrollView>
           ) : null}

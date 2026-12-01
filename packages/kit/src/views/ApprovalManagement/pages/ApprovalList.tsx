@@ -563,7 +563,6 @@ function ApprovalList() {
             <Eip7702DelegationList
               key={`${accountId}:${networkId}`}
               delegations={delegations}
-              revokeDisabled={accountUtils.isWatchingWallet({ walletId })}
             />
           </ScrollView>
         ) : (

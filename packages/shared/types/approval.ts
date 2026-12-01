@@ -80,6 +80,9 @@ export type IEip7702Delegation = {
   accountId: string;
   owner: string;
   delegateAddress: string;
+  // Set by ServiceApproval: whether this account's keyring can sign the
+  // revocation, so lists only offer Revoke where preparation would accept it.
+  canRevoke?: boolean;
   isPending?: boolean;
   label?: string;
   logoURI?: string;

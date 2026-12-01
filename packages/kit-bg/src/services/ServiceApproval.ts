@@ -292,6 +292,13 @@ class ServiceApproval extends ServiceBase {
     });
 
     if (delegations.length) {
+      await Promise.all(
+        delegations.map(async (delegation) => {
+          delegation.canRevoke = await this.canRevokeDelegation(
+            delegation.accountId,
+          );
+        }),
+      );
       const pending =
         await this.backgroundApi.simpleDb.localHistory.getAccountsLocalHistoryPendingTxs(
           delegations.map(({ owner, networkId: id }) => ({
