@@ -33,8 +33,7 @@ const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
 const CENTER_CARD_STYLE = { outlineStyle: 'solid' } as const;
 const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
-// Matches the overlay's default sheet cap; passed explicitly so dialog content
-// can size itself against the same limit.
+// The overlay's default sheet cap, passed explicitly so content can fit it.
 const NATIVE_SHEET_MAX_HEIGHT_RATIO = 0.92;
 
 export function getNativeDialogSheetMaxHeight(windowHeight: number) {

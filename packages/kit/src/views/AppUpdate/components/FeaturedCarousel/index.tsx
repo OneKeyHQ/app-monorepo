@@ -64,8 +64,7 @@ export interface IFeaturedCarouselProps {
   /** Size the content region to the tallest slide so swiping never resizes
    * the container (native overlay sheets cannot follow per-frame changes). */
   lockHeightToTallest?: boolean;
-  /** Cap for the whole carousel (media + content) while the height is locked;
-   * slides taller than the remaining content space scroll vertically. */
+  /** Locked mode: cap for media + content; taller slides scroll. */
   maxHeight?: number;
 }
 
@@ -585,8 +584,7 @@ export const FeaturedCarousel = forwardRef<
           contentRegionStyle,
         ]}
       >
-        {/* Locked mode needs every slide's height up front, not only the
-            rendered window, so the tallest one is known before swiping. */}
+        {/* Locked mode measures every slide up front to find the tallest. */}
         {lockHeightToTallest && containerWidth > 0
           ? features.map((feature, i) => (
               <Stack
@@ -619,12 +617,9 @@ export const FeaturedCarousel = forwardRef<
                 onContentLayout={handleContentLayout}
               />
             );
-            // The locked region may be shorter than this slide when it is
-            // capped to the sheet, so let the slide scroll inside it. Only the
-            // active slide gets a scroll view: Android's BottomSheetBehavior
-            // binds to the first nested-scrolling child it finds on layout, so
-            // an offscreen neighbour's scroll view would hijack vertical drags.
-            // Swapping the view type on activation also forces that re-layout.
+            // A capped region may be shorter than the slide. Only the active
+            // slide scrolls: Android's BottomSheetBehavior binds the first
+            // nested-scrolling child it finds, which could be offscreen.
             return lockHeightToTallest && i === activeIndex ? (
               <ScrollView
                 flex={1}
