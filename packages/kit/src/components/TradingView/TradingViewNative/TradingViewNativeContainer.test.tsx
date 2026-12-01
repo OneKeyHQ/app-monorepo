@@ -98,6 +98,14 @@ let mockChartAreaOnLayout:
 const mockTradingViewNativeChartControlsContainer = jest.fn<null, [unknown]>(
   () => null,
 );
+interface IMockIntervalDropdownProps {
+  intervalConfig: { activeInterval: string } | null;
+  onIntervalChange: (interval: string) => void;
+}
+const mockTradingViewNativeIntervalDropdown = jest.fn<
+  null,
+  [IMockIntervalDropdownProps]
+>(() => null);
 const mockTradingViewNativeChart = jest.fn<null, [unknown]>(() => null);
 const mockTradingViewNativeChartSettingsButton = jest.fn<
   null,
@@ -417,6 +425,14 @@ jest.mock('./TradingViewNativeChartControlsContainer', () => ({
     mockTradingViewNativeChartControlsContainer(props),
 }));
 
+jest.mock(
+  '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown',
+  () => ({
+    TradingViewNativeIntervalDropdown: (props: IMockIntervalDropdownProps) =>
+      mockTradingViewNativeIntervalDropdown(props),
+  }),
+);
+
 jest.mock('./TradingViewNativeChartSettingsButton', () => ({
   TradingViewNativeChartSettingsButton: (props: {
     priceAxisWidth: number;
@@ -462,11 +478,19 @@ const mockShownControlsSlot: ITradingViewNativeMultiChartControlsSlot = {
     mockPlacedControls.push(controls);
     return controls;
   },
+  renderIntervalControl: () => null,
   drawingTools: mockDrawingTools,
 };
 const mockHiddenControlsSlot: ITradingViewNativeMultiChartControlsSlot = {
   renderControls: () => null,
+  renderIntervalControl: () => null,
   drawingTools: mockDrawingTools,
+};
+// A panel that is not selected, whose host shows its interval, e.g. in a
+// header: the controls row is the selected panel's.
+const mockIntervalOnlySlot: ITradingViewNativeMultiChartControlsSlot = {
+  ...mockHiddenControlsSlot,
+  renderIntervalControl: (control) => control,
 };
 
 describe('TradingViewNativeContainer', () => {
@@ -750,6 +774,47 @@ describe('TradingViewNativeContainer', () => {
     );
     expect(mockPlacedControls.length).toBeGreaterThan(0);
     expect(mockTradingViewNativeChartControlsContainer).toHaveBeenCalled();
+  });
+
+  it('hands its own interval picker to the split view, selected or not', () => {
+    const handleIntervalChange = jest.fn();
+    const handleIntervalSelect = jest.fn();
+    render(
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={mockIntervalOnlySlot}
+      >
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          storageNamespace="perps"
+          onIntervalChange={handleIntervalChange}
+          onIntervalSelect={handleIntervalSelect}
+        />
+      </TradingViewNativeMultiChartControlsContext.Provider>,
+    );
+    expect(mockTradingViewNativeChartControlsContainer).not.toHaveBeenCalled();
+    const picker = mockTradingViewNativeIntervalDropdown.mock.calls.at(-1)?.[0];
+    expect(picker?.intervalConfig?.activeInterval).toBe('60');
+
+    // A pick there is the chart's own, as one in its controls row.
+    act(() => picker?.onIntervalChange('15'));
+    expect(mockHandleIntervalChange).toHaveBeenCalledWith('15', undefined);
+    expect(handleIntervalChange).toHaveBeenCalledWith({
+      fromInterval: '60',
+      toInterval: '15',
+    });
+    expect(handleIntervalSelect).toHaveBeenCalledWith('15');
+  });
+
+  it('keeps its interval in its controls row outside a split view', () => {
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+      />,
+    );
+
+    expect(mockTradingViewNativeChartControlsContainer).toHaveBeenCalled();
+    expect(mockTradingViewNativeIntervalDropdown).not.toHaveBeenCalled();
   });
 
   it('passes account trade marks to the renderer alongside custom chart components', async () => {
@@ -2438,27 +2503,50 @@ describe('TradingViewNativeContainer', () => {
     expect(getRuntimeRef()).not.toBe(inlineRuntimeRef);
   });
 
-  it.each([true, false])(
-    'preserves the perps canvas on interval changes only for native=%s',
-    (isNative) => {
+  it.each([
+    { isNative: true, storageNamespace: 'perps' as const },
+    { isNative: true, storageNamespace: 'swap' as const },
+    { isNative: true, storageNamespace: undefined },
+    { isNative: false, storageNamespace: 'perps' as const },
+    { isNative: false, storageNamespace: 'swap' as const },
+    { isNative: false, storageNamespace: undefined },
+  ])(
+    'preserves the canvas on interval changes only on native (native=$isNative, namespace=$storageNamespace)',
+    ({ isNative, storageNamespace }) => {
       const platform = jest.replaceProperty(platformEnv, 'isNative', isNative);
       const mounted = jest.fn(() => null);
       mockTradingViewNativeChart.mockImplementation(function Chart() {
         useState(mounted);
         return null;
       });
+      const getRuntimeRef = () =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).runtimeRef;
       const chart = () => (
         <TradingViewNativeContainer
           source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
-          storageNamespace="perps"
+          storageNamespace={storageNamespace}
         />
       );
       try {
         const { rerender } = render(chart());
         expect(mounted).toHaveBeenCalledTimes(1);
+        const runtimeRef = getRuntimeRef();
         mockCandleIntervalSeconds = 60;
         rerender(chart());
         expect(mounted).toHaveBeenCalledTimes(isNative ? 1 : 2);
+        expect(getRuntimeRef() === runtimeRef).toBe(isNative);
+
+        // Another symbol always owns a fresh canvas and viewport.
+        const mountCount = mounted.mock.calls.length;
+        const intervalRuntimeRef = getRuntimeRef();
+        mockDataProviderKey = 'hyperliquid:ETH:mainnet';
+        rerender(chart());
+        expect(mounted).toHaveBeenCalledTimes(mountCount + 1);
+        expect(getRuntimeRef()).not.toBe(intervalRuntimeRef);
       } finally {
         platform.restore();
         mockTradingViewNativeChart.mockImplementation(() => null);

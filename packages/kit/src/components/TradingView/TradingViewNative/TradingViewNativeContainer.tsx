@@ -47,6 +47,7 @@ import {
   TradingViewIndicatorQuickBar,
 } from '../TradingViewChartControls/indicatorSelector/NativeIndicatorQuickBar';
 import { resolveTradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
+import { TradingViewNativeIntervalDropdown } from '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown';
 import { TradingViewChartLoadingMask } from '../TradingViewChartLoadingMask';
 
 import {
@@ -1225,10 +1226,12 @@ const TradingViewNativeContent = memo(
         storageNamespace,
       ],
     );
-    const chartSessionKey =
-      platformEnv.isNative && storageNamespace === 'perps'
-        ? dataProviderKey
-        : `${dataProviderKey}:${candleIntervalSeconds}`;
+    // A remounted Skia canvas paints an empty frame, then draws the price axis
+    // with a fallback typeface until its own resolves. The native chart swaps
+    // its runtime in place on an interval change, so only web keys on it.
+    const chartSessionKey = platformEnv.isNative
+      ? dataProviderKey
+      : `${dataProviderKey}:${candleIntervalSeconds}`;
     const [chartAvailability, setChartAvailability] = useState({
       key: chartSessionKey,
       unavailable: false,
@@ -1444,6 +1447,16 @@ const TradingViewNativeContent = memo(
       >
         <Stack flex={1} w="100%" h="100%" bg="$transparent">
           {controlsSlot ? controlsSlot.renderControls(controls) : controls}
+          {/* A split view shows every panel's interval, e.g. in its header,
+              where a pick is this chart's own, as in its controls row. */}
+          {controlsSlot
+            ? controlsSlot.renderIntervalControl(
+                <TradingViewNativeIntervalDropdown
+                  intervalConfig={intervalConfig}
+                  onIntervalChange={handleChartIntervalChange}
+                />,
+              )
+            : null}
           {showFullscreenIndicatorRail ? (
             <XStack flex={1} minHeight={0}>
               {chartArea}
