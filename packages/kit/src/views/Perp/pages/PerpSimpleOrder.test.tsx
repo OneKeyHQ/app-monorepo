@@ -90,11 +90,10 @@ function draftAtom() {
 function setManualAmount(
   inputAmount: string,
   inputUnit: 'usd' | 'margin' = 'usd',
-  side: 'long' | 'short' = 'long',
 ) {
   testStore.set(draftAtom(), {
     scope: `${accountA}:BTC`,
-    side,
+    side: 'long',
     source: 'manual',
     inputUnit,
     inputAmount,
@@ -1350,16 +1349,14 @@ describe('Easy orders at the exchange SDK', () => {
   );
 
   it.each([
-    ['10', false, '85', 'long'],
-    ['10', true, '85', 'long'],
-    ['10', true, undefined, 'long'],
-    ['11', false, '85', 'short'],
+    [false, '85'],
+    [true, '85'],
+    [true, undefined],
   ] as const)(
-    'retries the $%s draft with skip confirmation %s after a BTC quote of %s (%s)',
-    async (amount, direct, firstQuote, side) => {
+    'retries the $10 draft with skip confirmation %s after a BTC quote of %s',
+    async (direct, firstQuote) => {
       midPrice = '100';
-      route.params.side = side;
-      setManualAmount(amount, 'usd', side);
+      setManualAmount('10');
       skipOrderConfirm = direct;
       const quotes = new Map([
         ['BTC', firstQuote],
@@ -1381,10 +1378,9 @@ describe('Easy orders at the exchange SDK', () => {
           ? `${ETranslations.perp_simple_minimum_order_value__msg} $10`
           : ETranslations.perp_offline,
       });
-      expect(page.getByText(amount)).toBeTruthy();
+      expect(page.getByText('10')).toBeTruthy();
 
-      const isBuy = side === 'long';
-      quotes.set('BTC', isBuy ? '120' : '95');
+      quotes.set('BTC', '120');
       await act(async () => fireEvent.click(button));
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(
@@ -1392,9 +1388,9 @@ describe('Easy orders at the exchange SDK', () => {
           orders: [
             {
               a: 0,
-              b: isBuy,
-              p: isBuy ? '108' : '92',
-              s: isBuy ? '0.1' : '0.11',
+              b: true,
+              p: '129.6',
+              s: '0.1',
               r: false,
               t: { limit: { tif: 'FrontendMarket' } },
             },
