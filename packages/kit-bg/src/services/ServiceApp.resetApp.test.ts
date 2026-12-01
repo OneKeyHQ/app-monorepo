@@ -992,6 +992,9 @@ describe('ServiceApp.resetApp', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn(async () => []),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
     jest
@@ -1038,6 +1041,9 @@ describe('ServiceApp.resetApp', () => {
           serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
           servicePrivacyChain: {
             dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+          },
+          serviceBinanceDeposit: {
+            eraseForReset: jest.fn().mockResolvedValue(undefined),
           },
           serviceKeylessWallet: { eraseKeylessStorageForAppReset },
           serviceV4Migration: { checkIfV4DbExist },
@@ -1095,6 +1101,9 @@ describe('ServiceApp.resetApp', () => {
         serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
         serviceKeylessWallet: { eraseKeylessStorageForAppReset },
         serviceLogger: {
@@ -1416,6 +1425,9 @@ describe('ServiceApp privacy database reset ordering', () => {
             stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
           },
           servicePrivacyChain: { dropAllLocalWalletData },
+          serviceBinanceDeposit: {
+            eraseForReset: jest.fn().mockResolvedValue(undefined),
+          },
         },
       });
 
@@ -1442,6 +1454,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: { stopPersistenceForReset: jest.fn() },
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue(['xmr--0']),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
@@ -1834,6 +1849,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
     jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
@@ -1864,6 +1882,9 @@ describe('ServiceApp privacy database reset ordering', () => {
       backgroundApi: {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
@@ -1900,7 +1921,7 @@ describe('ServiceApp Binance deposit reset', () => {
     jest.restoreAllMocks();
   });
 
-  function createService(discardSession: jest.Mock) {
+  function createService(eraseForReset: jest.Mock) {
     return new ServiceApp({
       backgroundApi: {
         serviceLogger: {
@@ -1909,7 +1930,7 @@ describe('ServiceApp Binance deposit reset', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
-        serviceBinanceDeposit: { discardSession },
+        serviceBinanceDeposit: { eraseForReset },
       },
     });
   }
@@ -1923,32 +1944,55 @@ describe('ServiceApp Binance deposit reset', () => {
     return clear;
   }
 
-  it('discards the deposit session before app storage is cleared', async () => {
+  const resetData = (service: ServiceApp) =>
+    (service as unknown as { resetData: () => Promise<void> }).resetData();
+
+  it('erases the deposit session key before app storage is cleared', async () => {
     const clear = mockStorageClears();
-    const discardSession = jest.fn().mockResolvedValue(undefined);
-    const service = createService(discardSession);
+    const eraseForReset = jest.fn().mockResolvedValue(undefined);
+    const service = createService(eraseForReset);
 
-    await (service as unknown as { resetData: () => Promise<void> })
-      .resetData()
-      .catch(() => undefined);
+    await resetData(service).catch(() => undefined);
 
-    expect(discardSession).toHaveBeenCalledTimes(1);
-    expect(discardSession.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(eraseForReset).toHaveBeenCalledTimes(1);
+    expect(eraseForReset.mock.invocationCallOrder[0]).toBeLessThan(
       clear.mock.invocationCallOrder[0],
     );
   });
 
-  it('still clears app storage when the discard fails', async () => {
+  it('still clears app storage when the erasure fails, and does not pass the reset', async () => {
     const clear = mockStorageClears();
-    const discardSession = jest
+    const eraseForReset = jest
       .fn()
-      .mockRejectedValue(new Error('secure storage unavailable'));
-    const service = createService(discardSession);
+      .mockRejectedValue(
+        new Error('Binance deposit session key erasure failed'),
+      );
+    const service = createService(eraseForReset);
 
-    await (service as unknown as { resetData: () => Promise<void> })
-      .resetData()
-      .catch(() => undefined);
+    // Wallet erasure goes on; the reset is reported as failed so that it is
+    // run again.
+    await expect(resetData(service)).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
 
     expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('erases again on a retry, and not once it has passed', async () => {
+    mockStorageClears();
+    const eraseForReset = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Binance deposit session key erasure failed'),
+      )
+      .mockResolvedValue(undefined);
+    const service = createService(eraseForReset);
+
+    await resetData(service).catch(() => undefined);
+    await resetData(service).catch(() => undefined);
+    await resetData(service).catch(() => undefined);
+
+    // Failed, retried and passed: a stage that passed is not run again.
+    expect(eraseForReset).toHaveBeenCalledTimes(2);
   });
 });

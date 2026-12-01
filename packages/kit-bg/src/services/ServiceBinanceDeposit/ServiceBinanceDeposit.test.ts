@@ -1,4 +1,5 @@
 import { EBinanceDepositLocalErrorCode } from '@onekeyhq/shared/src/consts/binanceDepositConsts';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   EBinanceDepositErrorCode,
@@ -38,6 +39,8 @@ jest.mock('../ServiceBase', () => ({
 }));
 
 const mockSecureItems = new Map<string, string>();
+// Storage keys whose erasure fails, as a native keychain error would.
+const mockStuckKeys = new Set<string>();
 
 jest.mock(
   '@onekeyhq/shared/src/storage/instance/secureStorageInstance',
@@ -49,6 +52,10 @@ jest.mock(
         mockSecureItems.set(key, value);
       },
       removeSecureItem: async (key: string) => {
+        if (mockStuckKeys.has(key)) {
+          // eslint-disable-next-line onekey/no-raw-error
+          throw new Error('keychain error');
+        }
         mockSecureItems.delete(key);
       },
     },
@@ -2095,5 +2102,139 @@ describe('ServiceBinanceDeposit.assertSigningPayload', () => {
       sign(service, payload({ DestinationTag: 1 })),
     ).resolves.toBeUndefined();
     expect(decodeXrp).not.toHaveBeenCalled();
+  });
+});
+
+describe('ServiceBinanceDeposit.eraseForReset', () => {
+  const KEY_INDEX_STORAGE_KEY = 'onekey_bcd_sk_index';
+  const indexOf = () =>
+    JSON.parse(mockSecureItems.get(KEY_INDEX_STORAGE_KEY) ?? '[]') as string[];
+  const sessionKeyNames = () =>
+    [...mockSecureItems.keys()].filter((key) =>
+      key.startsWith('onekey_bcd_sk.'),
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClient.post.mockReset();
+    mockSecureItems.clear();
+    mockStuckKeys.clear();
+    jest.replaceProperty(platformEnv, 'isNative', true);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('names a session key in secure storage before it stores the key', async () => {
+    const { service, getStored } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    const snapshot = await service.startSession(ASSET);
+
+    expect(indexOf()).toEqual([snapshot.localId]);
+    expect(sessionKeyNames()).toEqual([`onekey_bcd_sk.${snapshot.localId}`]);
+
+    // A key that is erased leaves the index with it.
+    await service.discardSession(snapshot.localId);
+    expect(getStored()).toBeUndefined();
+    expect(sessionKeyNames()).toEqual([]);
+    expect(mockSecureItems.has(KEY_INDEX_STORAGE_KEY)).toBe(false);
+  });
+
+  it('erases the key of the current session and drops the session', async () => {
+    const { service, getStored } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+    await service.startSession(ASSET);
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+
+    expect(getStored()).toBeUndefined();
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('erases a key stored before the index existed', async () => {
+    // Found through the session alone.
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    const { service, getStored } = createService(buildAuthorizedSession());
+
+    await service.eraseForReset();
+
+    expect(getStored()).toBeUndefined();
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('fails the reset while a key is left, and erases it on the retry', async () => {
+    const { service, getStored } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+    const { localId } = await service.startSession(ASSET);
+    const keyName = `onekey_bcd_sk.${localId}`;
+    mockStuckKeys.add(keyName);
+
+    await expect(service.eraseForReset()).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
+
+    // The session is gone, as app storage will be; the key is still named.
+    expect(getStored()).toBeUndefined();
+    expect(mockSecureItems.has(keyName)).toBe(true);
+    expect(indexOf()).toEqual([localId]);
+
+    // Reset App again: nothing but the index leads to the key now.
+    mockStuckKeys.clear();
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('keeps the name of a key whose erasure failed outside a reset', async () => {
+    const { service } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+    const { localId } = await service.startSession(ASSET);
+    const keyName = `onekey_bcd_sk.${localId}`;
+    mockStuckKeys.add(keyName);
+
+    // The session ends; its key could not be erased with it.
+    await service.discardSession(localId);
+    expect(mockSecureItems.has(keyName)).toBe(true);
+    expect(indexOf()).toEqual([localId]);
+
+    // A later session adds its own name next to it.
+    const next = await service.startSession(ASSET);
+    expect(indexOf()).toEqual([localId, next.localId]);
+
+    mockStuckKeys.clear();
+    await service.eraseForReset();
+    expect(mockSecureItems.size).toBe(0);
+  });
+
+  it('stores no key it could not name', async () => {
+    const { service, getStored } = createService(undefined);
+    // The index cannot be written: nothing would lead a reset to the key.
+    const set = mockSecureItems.set.bind(mockSecureItems);
+    jest
+      .spyOn(mockSecureItems, 'set')
+      .mockImplementation((key: string, value: string) =>
+        key === KEY_INDEX_STORAGE_KEY ? mockSecureItems : set(key, value),
+      );
+
+    await expect(service.startSession(ASSET)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.StorageUnavailable,
+    });
+
+    expect(sessionKeyNames()).toEqual([]);
+    expect(getStored()).toBeUndefined();
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it('only drops the session where no key is ever stored', async () => {
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    mockStuckKeys.add(SESSION_KEY_STORAGE_KEY);
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    const { service, getStored } = createService(buildAuthorizedSession());
+
+    await expect(service.eraseForReset()).resolves.toBeUndefined();
+
+    expect(getStored()).toBeUndefined();
   });
 });

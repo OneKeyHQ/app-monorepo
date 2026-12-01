@@ -16,6 +16,7 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import secureStorageInstance from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
@@ -68,6 +69,12 @@ import type { IBinanceDepositTransfer } from './binanceDepositPreparedTransfer';
 
 // expo-secure-store only accepts keys matching ^[\w.-]+$.
 const SESSION_KEY_STORAGE_PREFIX = 'onekey_bcd_sk.';
+// The local ids of the session keys held in secure storage, kept in secure
+// storage too. It outlives the clearing of app storage, so a key whose
+// erasure failed is still found by the next App Reset.
+const SESSION_KEY_INDEX_STORAGE_KEY = 'onekey_bcd_sk_index';
+// A local id becomes part of a storage key name.
+const SESSION_KEY_LOCAL_ID_REGEX = /^[\w-]{1,64}$/;
 // Create may wait on two upstream calls of 30 seconds each.
 const CREATE_TIMEOUT_MS = 75_000;
 const REPORT_RETRY_DELAYS_MS = [0, 5000, 15_000, 45_000, 120_000, 300_000];
@@ -127,6 +134,9 @@ class ServiceBinanceDeposit extends ServiceBase {
   // Starts and retries run one after another, so a tap after a cancel can't
   // race a create that is still running.
   private createLock = new Semaphore(1);
+
+  // The session key index is read, changed and written back as one step.
+  private keyIndexLock = new Semaphore(1);
 
   // The start running for an asset. A start that arrives while it runs is
   // the same tap twice, or a tap after a cancel: it gets the same answer.
@@ -1018,6 +1028,58 @@ class ServiceBinanceDeposit extends ServiceBase {
     await this.removeSessionKey(removed.localId);
   }
 
+  // App Reset. Erases every session key secure storage still holds, those
+  // whose earlier erasure failed included, and throws while one is left: the
+  // reset then fails and is retried until the key is gone. The session is
+  // dropped either way.
+  async eraseForReset(): Promise<void> {
+    // Only a phone ever stores a session key.
+    if (!platformEnv.isNative) {
+      await this.discardSession();
+      return;
+    }
+    const session =
+      await this.backgroundApi.simpleDb.binanceDeposit.getSession();
+    try {
+      await this.keyIndexLock.runExclusive(async () => {
+        const index = await this.readKeyIndex();
+        const localIds = [...index];
+        if (
+          session &&
+          SESSION_KEY_LOCAL_ID_REGEX.test(session.localId) &&
+          !localIds.includes(session.localId)
+        ) {
+          // Named in the index before anything is erased: app storage, and
+          // the session with it, is cleared after this stage either way.
+          localIds.push(session.localId);
+          await this.writeKeyIndex(localIds);
+        }
+        const left: string[] = [];
+        for (const localId of localIds) {
+          try {
+            await secureStorageInstance.removeSecureItem(
+              `${SESSION_KEY_STORAGE_PREFIX}${localId}`,
+            );
+          } catch {
+            // Not logged: a native storage error may quote what it was given.
+            left.push(localId);
+          }
+        }
+        await this.writeKeyIndex(left);
+        if (left.length) {
+          throw new OneKeyLocalError({
+            message: 'Binance deposit session key erasure failed',
+            autoToast: false,
+          });
+        }
+      });
+    } finally {
+      this.memoryLink = undefined;
+      this.signGuard = undefined;
+      await this.backgroundApi.simpleDb.binanceDeposit.clearSession();
+    }
+  }
+
   // ---- internals ----
 
   // Asks the server whether it still releases the address the session holds,
@@ -1281,9 +1343,21 @@ class ServiceBinanceDeposit extends ServiceBase {
     sessionKey: string,
   ): Promise<boolean> {
     try {
+      // The name goes into the index first: a stop between the two writes
+      // leaves a name without a key, never a key nothing names.
+      const isIndexed = await this.keyIndexLock.runExclusive(async () => {
+        const index = await this.readKeyIndex();
+        if (!index.includes(localId)) {
+          await this.writeKeyIndex([...index, localId]);
+        }
+        // setSecureItem is skipped silently in Travel Mode.
+        return (await this.readKeyIndex()).includes(localId);
+      });
+      if (!isIndexed) {
+        return false;
+      }
       const storageKey = `${SESSION_KEY_STORAGE_PREFIX}${localId}`;
       await secureStorageInstance.setSecureItem(storageKey, sessionKey);
-      // setSecureItem is skipped silently in Travel Mode.
       return (
         (await secureStorageInstance.getSecureItem(storageKey)) === sessionKey
       );
@@ -1291,6 +1365,41 @@ class ServiceBinanceDeposit extends ServiceBase {
       // Not logged: a native storage error may quote what it was given.
       return false;
     }
+  }
+
+  // Throws when secure storage could not be read. An index that cannot be
+  // parsed names nothing.
+  private async readKeyIndex(): Promise<string[]> {
+    const raw = await secureStorageInstance.getSecureItem(
+      SESSION_KEY_INDEX_STORAGE_KEY,
+    );
+    if (typeof raw !== 'string' || !raw) {
+      return [];
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (item): item is string =>
+              typeof item === 'string' && SESSION_KEY_LOCAL_ID_REGEX.test(item),
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async writeKeyIndex(localIds: string[]): Promise<void> {
+    if (!localIds.length) {
+      await secureStorageInstance.removeSecureItem(
+        SESSION_KEY_INDEX_STORAGE_KEY,
+      );
+      return;
+    }
+    await secureStorageInstance.setSecureItem(
+      SESSION_KEY_INDEX_STORAGE_KEY,
+      JSON.stringify(localIds),
+    );
   }
 
   private async readSessionKey(localId: string): Promise<string | undefined> {
@@ -1313,7 +1422,20 @@ class ServiceBinanceDeposit extends ServiceBase {
         `${SESSION_KEY_STORAGE_PREFIX}${localId}`,
       );
     } catch {
-      // Nothing else to do; the key is unusable without its session.
+      // The key is unusable without its session, and its name stays in the
+      // index: App Reset finds it there and erases it.
+      return;
+    }
+    try {
+      await this.keyIndexLock.runExclusive(async () => {
+        const index = await this.readKeyIndex();
+        if (index.includes(localId)) {
+          await this.writeKeyIndex(index.filter((item) => item !== localId));
+        }
+      });
+    } catch {
+      // A name left in the index for a key already gone costs the reset one
+      // erasure that finds nothing.
     }
   }
 }

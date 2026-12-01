@@ -262,16 +262,14 @@ class ServiceApp extends ServiceBase {
     await this.markPrivacyResetFailures(log, privacyChainDropFailed);
 
     // The Binance deposit session key sits in secure storage, which no stage
-    // below clears. It is found through the session in simpleDb, so it goes
-    // before app storage. Wallet erasure must still continue if this fails:
-    // the key is unusable without that session.
-    try {
-      await this.runResetStage(log, 'binanceDeposit', () =>
-        this.backgroundApi.serviceBinanceDeposit.discardSession(),
-      );
-    } catch {
-      defaultLogger.app.error.log('Binance deposit session reset failed');
-    }
+    // below clears, under a name kept in secure storage as well. It goes
+    // before app storage, which holds the session that names the current
+    // key. Wallet erasure continues if this fails, but the reset does not
+    // pass: a retry finds the key through the name that was kept and erases
+    // it.
+    await runCleanup('binanceDeposit', () =>
+      this.backgroundApi.serviceBinanceDeposit.eraseForReset(),
+    );
 
     if (platformEnv.isNative) {
       try {
