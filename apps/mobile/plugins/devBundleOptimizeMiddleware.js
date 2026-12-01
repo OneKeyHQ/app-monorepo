@@ -216,17 +216,31 @@ function createDevBundleOptimizeMiddleware({
       return next();
     }
     const acceptHeader = String(req.headers.accept || '');
-    // Preserve Metro's multipart progress streaming when explicitly requested.
-    if (acceptHeader.includes('multipart/mixed')) {
-      return next();
-    }
-
     const acceptEncoding = String(req.headers['accept-encoding'] || '');
     const clientAcceptsGzip = enableGzip && /\bgzip\b/i.test(acceptEncoding);
     const shouldCompileHbc = Boolean(hermescPath);
 
     if (!shouldCompileHbc && !clientAcceptsGzip) {
       return next();
+    }
+
+    // iOS RCTJavaScriptLoader sends `Accept: multipart/mixed` by default, which
+    // causes Metro to wrap the bundle in a multipart stream. Strip multipart so
+    // Metro returns a plain 200 JS payload that we can compile to .hbc / gzip;
+    // RCTJavaScriptLoader natively handles plain 200 application/javascript.
+    if (acceptHeader.includes('multipart/mixed')) {
+      if (shouldCompileHbc) {
+        req.headers.accept = acceptHeader
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => !part.toLowerCase().startsWith('multipart/mixed'))
+          .join(', ');
+        if (!req.headers.accept) {
+          req.headers.accept = 'application/javascript, */*';
+        }
+      } else {
+        return next();
+      }
     }
 
     const originalWriteHead = res.writeHead.bind(res);
@@ -397,7 +411,9 @@ function createDevBundleOptimizeMiddleware({
           }
         }
         if (isHbc) {
-          res.setHeader('Content-Type', 'application/octet-stream');
+          // Keep application/javascript so iOS RCTJavaScriptLoader's MIME check
+          // accepts the response; Hermes auto-detects the HBC magic header.
+          res.setHeader('Content-Type', 'application/javascript');
           res.setHeader('X-OneKey-Hermes-Bytecode', '1');
         }
         if (isGzipped) {
