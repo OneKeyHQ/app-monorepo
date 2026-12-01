@@ -141,8 +141,9 @@ function ClaimSourceOption({
       borderWidth={1}
       borderColor={selected ? '$borderActive' : '$borderSubdued'}
       bg={selected ? '$bgActive' : '$transparent'}
+      hoverStyle={selected ? undefined : { bg: '$bgHover' }}
       pressStyle={selected ? undefined : { bg: '$bgActive' }}
-      cursor="pointer"
+      cursor="default"
       userSelect="none"
       onPress={() => onSelect(channel)}
     >
