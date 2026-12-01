@@ -15,6 +15,7 @@ import {
 } from '@onekeyhq/components';
 import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
 import { AccountSelectorCreateAddressButton } from '@onekeyhq/kit/src/components/AccountSelector/AccountSelectorCreateAddressButton';
+import { WalletLocalSecretEnvelopeStatus } from '@onekeyhq/kit/src/components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import type { IListItemTextProps } from '@onekeyhq/kit/src/components/ListItem';
 import {
@@ -477,6 +478,9 @@ export function AccountSelectorAccountListItem({
 
   return (
     <Stack>
+      {isOthersUniversal ? (
+        <WalletLocalSecretEnvelopeStatus credentialId={item.id} />
+      ) : null}
       <ListItem
         height={compact ? 48 : undefined}
         py={compact ? '$1.5' : '$2'}

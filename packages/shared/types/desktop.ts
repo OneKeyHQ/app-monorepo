@@ -1,4 +1,5 @@
 import type { IDesktopApiGlobal } from './desktopApiPlatformInfo';
+import type { IDesktopQrScanner } from './desktopQrScanner';
 import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
 import type { ITrayAction, ITrayData } from '../src/types/desktop/tray';
@@ -66,6 +67,7 @@ export type INobleBleApi = {
 };
 
 export type IDesktopApiLegacy = IDesktopApiGlobal & {
+  qrScanner?: IDesktopQrScanner;
   // Older binaries omit this capability and cannot consume UA bridge headers.
   supportsCustomUserAgent?: boolean;
   on: (
@@ -113,7 +115,7 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   ) => void;
   stopServer: () => void;
   setSystemIdleTime: (idleTime: number, cb?: () => void) => void;
-  testCrash: () => void;
+  testCrash?: () => void;
   nobleBle: INobleBleApi;
   /** Privacy-chain node requests from the main process (no renderer CORS). */
   fetchStream: IFetchStreamRequester;

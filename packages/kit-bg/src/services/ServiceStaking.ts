@@ -133,6 +133,18 @@ import type {
 } from '../dbs/simple/entity/SimpleDbEntityEarnOrders';
 import type { IAccountDeriveTypes } from '../vaults/types';
 
+type IProtocolDetailsParams = {
+  accountId?: string;
+  indexedAccountId?: string;
+  expectedAccountAddress?: string;
+  // A holding may be visible only in its owner's catalog even when reading public detail.
+  accountForValidationOnly?: boolean;
+  networkId: string;
+  symbol: string;
+  provider: string;
+  vault?: string;
+};
+
 interface ICheckAmountResponse {
   code: number;
   message: string;
@@ -928,16 +940,18 @@ class ServiceStaking extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getProtocolDetails(params: {
-    accountId?: string;
-    indexedAccountId?: string;
-    networkId: string;
-    symbol: string;
-    provider: string;
-    vault?: string;
-    isV2?: boolean;
-  }) {
-    const { networkId, accountId, indexedAccountId, isV2, ...rest } = params;
+  async getProtocolDetails(
+    params: IProtocolDetailsParams & { isV2?: boolean },
+  ) {
+    const {
+      networkId,
+      accountId,
+      indexedAccountId,
+      expectedAccountAddress,
+      accountForValidationOnly,
+      isV2,
+      ...rest
+    } = params;
     const client = await this.getClient(EServiceEndpointEnum.Earn);
     const requestParams: {
       accountAddress?: string;
@@ -957,13 +971,21 @@ class ServiceStaking extends ServiceBase {
       requestParams.vault = registeredProtocol.provider.vault;
 
     const isNoAccount = !accountId && !indexedAccountId;
-    if (!isNoAccount) {
-      const account = await this.getEarnAccount({
-        accountId: accountId ?? '',
-        networkId,
-        indexedAccountId,
-        btcOnlyTaproot: true,
-      });
+    const account = isNoAccount
+      ? null
+      : await this.getEarnAccount({
+          accountId: accountId ?? '',
+          networkId,
+          indexedAccountId,
+          btcOnlyTaproot: true,
+        });
+    if (
+      expectedAccountAddress !== undefined &&
+      account?.accountAddress !== expectedAccountAddress
+    ) {
+      throw new axios.CanceledError('Earn detail account changed');
+    }
+    if (!isNoAccount && !accountForValidationOnly) {
       if (account?.accountAddress) {
         requestParams.accountAddress = account.accountAddress;
       }
@@ -992,7 +1014,7 @@ class ServiceStaking extends ServiceBase {
         params: requestParams,
         headers:
           await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
-            accountId,
+            accountId: accountForValidationOnly ? undefined : accountId,
           }),
       },
     );
@@ -1001,14 +1023,7 @@ class ServiceStaking extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getProtocolDetailsV2(params: {
-    accountId?: string;
-    indexedAccountId?: string;
-    networkId: string;
-    symbol: string;
-    provider: string;
-    vault?: string;
-  }) {
+  async getProtocolDetailsV2(params: IProtocolDetailsParams) {
     const result = await this.getProtocolDetails({
       ...params,
       isV2: true,

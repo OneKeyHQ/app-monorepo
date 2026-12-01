@@ -47,6 +47,7 @@ import {
   TradingViewIndicatorQuickBar,
 } from '../TradingViewChartControls/indicatorSelector/NativeIndicatorQuickBar';
 import { resolveTradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
+import { TradingViewNativeIntervalDropdown } from '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown';
 import { TradingViewChartLoadingMask } from '../TradingViewChartLoadingMask';
 
 import {
@@ -299,6 +300,7 @@ const TradingViewNativeContent = memo(
     onChartSwitch,
     onDataStateChange,
     onIntervalChange,
+    onIntervalSelect,
     onNativeChartClose,
     onNativeSubIndicatorCountChange,
     onNativeIndicatorQuickBarChange,
@@ -777,6 +779,7 @@ const TradingViewNativeContent = memo(
       ) => {
         const appliedInterval = applyChartInterval(interval, options);
         if (appliedInterval) publishSyncedInterval(appliedInterval);
+        return appliedInterval;
       },
       [applyChartInterval, publishSyncedInterval],
     );
@@ -784,9 +787,10 @@ const TradingViewNativeContent = memo(
     const handleChartIntervalChange = useCallback(
       (interval: string) => {
         pendingCalendarViewportTargetRef.current = null;
-        changeChartInterval(interval);
+        const appliedInterval = changeChartInterval(interval);
+        if (appliedInterval) onIntervalSelect?.(appliedInterval);
       },
-      [changeChartInterval],
+      [changeChartInterval, onIntervalSelect],
     );
 
     const handleChartTypeChange = useCallback(
@@ -1222,10 +1226,26 @@ const TradingViewNativeContent = memo(
         storageNamespace,
       ],
     );
-    const chartSessionKey =
-      platformEnv.isNative && storageNamespace === 'perps'
-        ? dataProviderKey
-        : `${dataProviderKey}:${candleIntervalSeconds}`;
+    // A remounted Skia canvas paints an empty frame, then draws the price axis
+    // with a fallback typeface until its own resolves. The native chart swaps
+    // its runtime in place on an interval change, so only web keys on it.
+    const chartSessionKey = platformEnv.isNative
+      ? dataProviderKey
+      : `${dataProviderKey}:${candleIntervalSeconds}`;
+    const [chartAvailability, setChartAvailability] = useState({
+      key: chartSessionKey,
+      unavailable: false,
+    });
+    if (chartAvailability.key !== chartSessionKey) {
+      setChartAvailability({ key: chartSessionKey, unavailable: false });
+    }
+    const isChartUnavailable =
+      chartAvailability.key === chartSessionKey &&
+      chartAvailability.unavailable;
+    const handleChartUnavailable = useCallback(
+      () => setChartAvailability({ key: chartSessionKey, unavailable: true }),
+      [chartSessionKey],
+    );
     const chartRuntimeRef = useMemo<ITradingViewNativeChartProps['runtimeRef']>(
       () => ({ current: null }),
       // Native interval changes reset the viewport without remounting the canvas.
@@ -1310,6 +1330,7 @@ const TradingViewNativeContent = memo(
           timeAxisHeight={timeAxisHeight}
           timeAxisBorderWidth={isCompactDisplayMode ? 0.5 : undefined}
           onChartWidthChange={setChartWidth}
+          onChartUnavailable={handleChartUnavailable}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
@@ -1319,12 +1340,14 @@ const TradingViewNativeContent = memo(
           testID={testID}
           viewportRequest={viewportRequest}
         />
-        {showChartLoadingMask ? (
+        {!isChartUnavailable && showChartLoadingMask ? (
           <TradingViewChartLoadingMask
             testID={testID ? `${testID}-loading` : undefined}
           />
         ) : null}
-        {dataState.status === 'error' && points.length === 0 ? (
+        {!isChartUnavailable &&
+        dataState.status === 'error' &&
+        points.length === 0 ? (
           <YStack
             position="absolute"
             top={0}
@@ -1350,7 +1373,8 @@ const TradingViewNativeContent = memo(
             </Button>
           </YStack>
         ) : null}
-        {isMobileControlsLayout &&
+        {!isChartUnavailable &&
+        isMobileControlsLayout &&
         enableNativeChartSettings &&
         !nativeChartSettingsInToolbar &&
         !isNativeChartFullscreen ? (
@@ -1363,7 +1387,8 @@ const TradingViewNativeContent = memo(
             onChartSwitch={onChartSwitch}
           />
         ) : null}
-        {!showChartLoadingMask &&
+        {!isChartUnavailable &&
+        !showChartLoadingMask &&
         isMobileControlsLayout &&
         !isNativeChartFullscreen &&
         onNativeChartFullscreenChange ? (
@@ -1422,6 +1447,16 @@ const TradingViewNativeContent = memo(
       >
         <Stack flex={1} w="100%" h="100%" bg="$transparent">
           {controlsSlot ? controlsSlot.renderControls(controls) : controls}
+          {/* A split view shows every panel's interval, e.g. in its header,
+              where a pick is this chart's own, as in its controls row. */}
+          {controlsSlot
+            ? controlsSlot.renderIntervalControl(
+                <TradingViewNativeIntervalDropdown
+                  intervalConfig={intervalConfig}
+                  onIntervalChange={handleChartIntervalChange}
+                />,
+              )
+            : null}
           {showFullscreenIndicatorRail ? (
             <XStack flex={1} minHeight={0}>
               {chartArea}

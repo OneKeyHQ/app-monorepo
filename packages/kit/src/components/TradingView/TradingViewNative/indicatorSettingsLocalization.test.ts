@@ -1,8 +1,9 @@
-// cspell:ignore donchian macd trix
+// cspell:ignore donchian macd MAEMV MAMTM MAROC supertrend trix
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { createTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
+import { TRADING_VIEW_NATIVE_ALL_INDICATORS } from './utils/chartIndicators';
 
 import type { IIndicatorSettingsIntl } from './indicatorSettingsLocalization';
 
@@ -42,15 +43,46 @@ const EXPECTED_TRANSLATION_IDS = [
   ETranslations.market_chart_indicator_zero__label,
   ETranslations.market_chart_indicator_zero_line__label,
   ETranslations.market_chart_settings__background,
+  ETranslations.market_chart_indicator_atr_length__title,
+  ETranslations.market_chart_indicator_bandwidth__title,
+  ETranslations.market_chart_indicator_basis__title,
+  ETranslations.market_chart_indicator_bb_length__title,
+  ETranslations.market_chart_indicator_bb_multiplier__title,
+  ETranslations.market_chart_indicator_down_trend__title,
+  ETranslations.market_chart_indicator_fast_factor__title,
+  ETranslations.market_chart_indicator_fast_line__title,
+  ETranslations.market_chart_indicator_first_length__title,
+  ETranslations.market_chart_indicator_kc_length__title,
+  ETranslations.market_chart_indicator_kc_multiplier__title,
+  ETranslations.market_chart_indicator_long_length__title,
+  ETranslations.market_chart_indicator_long_line__title,
+  ETranslations.market_chart_indicator_lookback__title,
+  ETranslations.market_chart_indicator_lower_band__title,
+  ETranslations.market_chart_indicator_middle_length__title,
+  ETranslations.market_chart_indicator_middle_line__title,
+  ETranslations.market_chart_indicator_momentum_length__title,
+  ETranslations.market_chart_indicator_multiplier__title,
+  ETranslations.market_chart_indicator_second_length__title,
+  ETranslations.market_chart_indicator_short_length__title,
+  ETranslations.market_chart_indicator_short_line__title,
+  ETranslations.market_chart_indicator_slow_factor__title,
+  ETranslations.market_chart_indicator_slow_line__title,
+  ETranslations.market_chart_indicator_up_trend__title,
+  ETranslations.market_chart_indicator_upper_band__title,
 ] as const;
 
-function getLocalizedValue() {
-  const intl: IIndicatorSettingsIntl = {
-    formatMessage: ({ id }) => id,
-  };
+const TRANSLATION_IDS = new Set<string>(Object.values(ETranslations));
+
+// Line and series names such as MA1, DIF, %K, +DI or KST's ROC 1 read the same
+// in every language.
+const TECHNICAL_LABEL_PATTERN = /^(?:[%+-]?[A-Z]+\d*|[A-Z]+ \d)$/;
+
+function getLocalizedValue(
+  formatMessage: IIndicatorSettingsIntl['formatMessage'] = ({ id }) => id,
+) {
   return localizeTradingViewNativeIndicatorSettingsValue(
     createTradingViewNativeIndicatorSettingsValue(),
-    intl,
+    { formatMessage },
   );
 }
 
@@ -60,6 +92,7 @@ describe('indicatorSettingsLocalization', () => {
     const renderedTexts = new Set(
       value.indicators.flatMap((indicator) => [
         indicator.description,
+        indicator.name,
         indicator.title,
         ...(indicator.parameters?.map((parameter) => parameter.label) ?? []),
         ...indicator.lines.map((line) => line.label),
@@ -82,14 +115,14 @@ describe('indicatorSettingsLocalization', () => {
     const trix = value.indicators.find((indicator) => indicator.id === 'TRIX');
 
     expect(volume).toMatchObject({
-      description: ETranslations.market_chart_indicator_vol__title,
       label: 'VOL',
+      name: ETranslations.market_chart_indicator_vol__title,
       title: `VOL (${ETranslations.market_chart_indicator_vol__title})`,
     });
     expect(macd).toMatchObject({
-      description: ETranslations.market_chart_indicator_macd__desc,
       label: 'MACD',
-      title: 'MACD',
+      name: ETranslations.market_chart_indicator_macd__desc,
+      title: `MACD (${ETranslations.market_chart_indicator_macd__desc})`,
     });
     expect(macd?.lines.map((line) => line.label)).toEqual([
       'DIF',
@@ -100,43 +133,173 @@ describe('indicatorSettingsLocalization', () => {
       obv?.lines.find((line) => line.id === 'plot:movingAverage'),
     ).toMatchObject({ enabled: true, label: 'MAOBV' });
     expect(rsi).toMatchObject({
-      description: ETranslations.market_chart_indicator_rsi__title,
       label: 'RSI',
+      name: ETranslations.market_chart_indicator_rsi__title,
       title: `RSI (${ETranslations.market_chart_indicator_rsi__title})`,
     });
     expect(trix).toMatchObject({
-      description: 'TRIX',
       label: 'TRIX',
-      title: 'TRIX',
+      name: ETranslations.market_chart_indicator_trix__title,
+      title: `TRIX (${ETranslations.market_chart_indicator_trix__title})`,
     });
   });
 
-  it('keeps the English name of an added indicator and localizes its shared labels', () => {
+  it('names every indicator after its abbreviation with its own localized name', () => {
     const value = getLocalizedValue();
-    const kdj = value.indicators.find((indicator) => indicator.id === 'KDJ');
-    const pmo = value.indicators.find((indicator) => indicator.id === 'PMO');
-    const donchian = value.indicators.find(
-      (indicator) => indicator.id === 'DC',
+    const names = value.indicators.map((indicator) => indicator.name);
+
+    expect(names).toHaveLength(TRADING_VIEW_NATIVE_ALL_INDICATORS.length);
+    expect(names.every((name) => name && TRANSLATION_IDS.has(name))).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+    for (const indicator of value.indicators) {
+      expect(indicator.title).toBe(`${indicator.label} (${indicator.name})`);
+    }
+
+    const nameOf = (id: string) =>
+      value.indicators.find((indicator) => indicator.id === id)?.name;
+    expect(nameOf('MA')).toBe(ETranslations.market_chart_indicator_ma__title);
+    expect(nameOf('SUPERTREND')).toBe(
+      ETranslations.market_chart_indicator_supertrend__title,
+    );
+    expect(nameOf('WMA')).toBe(ETranslations.market_chart_indicator_wma__title);
+    expect(nameOf('KDJ')).toBe(ETranslations.market_chart_indicator_kdj__title);
+    expect(nameOf('SLOPE')).toBe(
+      ETranslations.market_chart_indicator_slope__title,
+    );
+  });
+
+  it('keeps only the abbreviation when the localized name repeats it', () => {
+    const value = getLocalizedValue(({ id }) =>
+      id === ETranslations.market_chart_indicator_supertrend__title
+        ? 'Supertrend'
+        : id,
+    );
+    const supertrend = value.indicators.find(
+      (indicator) => indicator.id === 'SUPERTREND',
+    );
+    const kst = value.indicators.find((indicator) => indicator.id === 'KST');
+
+    expect(supertrend?.title).toBe('SUPERTREND');
+    expect(supertrend?.name).toBeUndefined();
+    expect(kst).toMatchObject({
+      name: ETranslations.market_chart_indicator_kst__title,
+      title: `KST (${ETranslations.market_chart_indicator_kst__title})`,
+    });
+  });
+
+  it('translates every settings label that is not a technical name', () => {
+    const value = getLocalizedValue();
+    const englishLabels = value.indicators.flatMap((indicator) =>
+      [...(indicator.parameters ?? []), ...indicator.lines]
+        .map((item) => item.label)
+        .filter(
+          (label) =>
+            !TRANSLATION_IDS.has(label) && !TECHNICAL_LABEL_PATTERN.test(label),
+        )
+        .map((label) => `${indicator.id}: ${label}`),
     );
 
-    expect(kdj).toMatchObject({
-      description: 'Stochastic Oscillator',
+    expect(englishLabels).toEqual([]);
+  });
+
+  it('keeps the moving average line names and localizes their length', () => {
+    const value = getLocalizedValue();
+    const lineNames = {
+      EMV: 'MAEMV',
+      MTM: 'MAMTM',
+      ROC: 'MAROC',
+      TRIX: 'MATRIX',
+    };
+
+    for (const [id, label] of Object.entries(lineNames)) {
+      const indicator = value.indicators.find((item) => item.id === id);
+
+      expect(
+        indicator?.lines.find((line) => line.id === 'plot:movingAverage'),
+      ).toMatchObject({ enabled: true, label });
+      expect(
+        indicator?.parameters?.find(
+          (parameter) => parameter.id === 'movingAveragePeriod',
+        )?.label,
+      ).toBe(ETranslations.market_chart_indicator_ma_length__label);
+    }
+  });
+
+  it('localizes the settings of the added indicators and keeps their technical names', () => {
+    const value = getLocalizedValue();
+    const find = (id: string) =>
+      value.indicators.find((indicator) => indicator.id === id);
+    const labelsOf = (items: { label: string }[] | undefined) =>
+      items?.map((item) => item.label);
+
+    expect(find('KDJ')).toMatchObject({
       label: 'KDJ',
-      title: 'KDJ (Stochastic Oscillator)',
+      title: `KDJ (${ETranslations.market_chart_indicator_kdj__title})`,
     });
-    expect(kdj?.parameters?.map((parameter) => parameter.label)).toEqual([
+    expect(labelsOf(find('KDJ')?.parameters)).toEqual([
       ETranslations.market_chart_indicator_length__label,
       'K',
       'D',
     ]);
-    expect(pmo?.lines.map((line) => line.label)).toEqual([
+    expect(labelsOf(find('PMO')?.parameters)).toEqual([
+      ETranslations.market_chart_indicator_first_length__title,
+      ETranslations.market_chart_indicator_second_length__title,
+      ETranslations.market_chart_indicator_signal_length__label,
+      ETranslations.market_chart_indicator_zero__label,
+    ]);
+    expect(labelsOf(find('PMO')?.lines)).toEqual([
       'PMO',
       ETranslations.market_chart_indicator_signal__label,
       ETranslations.market_chart_indicator_zero__label,
     ]);
-    expect(donchian).toMatchObject({ title: 'DC (Donchian Channels)' });
-    expect(donchian?.lines.at(-1)?.label).toBe(
+    expect(find('DC')?.title).toBe(
+      `DC (${ETranslations.market_chart_indicator_dc__title})`,
+    );
+    expect(labelsOf(find('DC')?.lines)).toEqual([
+      ETranslations.market_chart_indicator_basis__title,
+      ETranslations.market_chart_indicator_upper_band__title,
+      ETranslations.market_chart_indicator_lower_band__title,
       ETranslations.market_chart_settings__background,
+    ]);
+    expect(labelsOf(find('SUPERTREND')?.lines)).toEqual([
+      ETranslations.market_chart_indicator_up_trend__title,
+      ETranslations.market_chart_indicator_down_trend__title,
+    ]);
+    expect(labelsOf(find('RCI')?.lines)).toEqual([
+      ETranslations.market_chart_indicator_short_line__title,
+      ETranslations.market_chart_indicator_middle_line__title,
+      ETranslations.market_chart_indicator_long_line__title,
+      ETranslations.market_chart_indicator_zero__label,
+    ]);
+    expect(labelsOf(find('KST')?.parameters)?.slice(0, 2)).toEqual([
+      'ROC 1',
+      'ROC 2',
+    ]);
+  });
+
+  it('explains every indicator with its own text', () => {
+    const value = getLocalizedValue();
+    const descriptions = value.indicators.map(
+      (indicator) => indicator.description,
+    );
+
+    expect(descriptions).toHaveLength(
+      TRADING_VIEW_NATIVE_ALL_INDICATORS.length,
+    );
+    expect(descriptions.every(Boolean)).toBe(true);
+    expect(new Set(descriptions).size).toBe(descriptions.length);
+
+    const descriptionOf = (id: string) =>
+      value.indicators.find((indicator) => indicator.id === id)?.description;
+    expect(descriptionOf('MA')).toBe(
+      ETranslations.market_chart_indicator_ma_intro__desc,
+    );
+    expect(descriptionOf('StochRSI')).toBe(
+      ETranslations.market_chart_indicator_stoch_rsi_intro__desc,
+    );
+    // MACD's older `__desc` key is its full name, not this explanation.
+    expect(descriptionOf('MACD')).toBe(
+      ETranslations.market_chart_indicator_macd_intro__desc,
     );
   });
 
