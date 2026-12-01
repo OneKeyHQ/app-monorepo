@@ -7,6 +7,7 @@ import {
   Dialog,
   Icon,
   SizableText,
+  Toast,
   XStack,
   YStack,
   useDialogInstance,
@@ -92,6 +93,13 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       previous,
       request,
     );
+    const restorePrevious = () =>
+      replaceSimplePendingLeverage(
+        setPendingLeverage,
+        settings.scope,
+        request,
+        previous,
+      );
     const waitForTargetFrame = () => {
       const frameAtAck = getLiveOrderAssetData(
         settings.coin,
@@ -111,39 +119,35 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     const book = await backgroundApiProxy.serviceHyperliquid
       .fetchL2BookByCoin({ coin: settings.coin })
       .catch(() => undefined);
+    if (!book || !Number.isSafeInteger(book.time) || book.time <= 0) {
+      restorePrevious();
+      Toast.error({
+        title: intl.formatMessage({ id: ETranslations.perp_offline }),
+      });
+      return;
+    }
     const deadline = timerUtils.wait(LEVERAGE_RECONCILE_INTERVAL_MS);
-    const expiresAfter =
-      book && Number.isSafeInteger(book.time) && book.time > 0
-        ? book.time + LEVERAGE_WRITE_TTL_MS
-        : undefined;
     try {
       await actions.current.updateLeverage({
         tradingUiMode: 'simple',
         asset: settings.assetId,
         expectedAccountAddress: settings.accountAddress,
-        expiresAfter,
+        expiresAfter: book.time + LEVERAGE_WRITE_TTL_MS,
         leverage: value,
         isCross: mode === 'cross',
       });
     } catch (error) {
       if (isLeverageUpdateNotApplied(error)) {
-        replaceSimplePendingLeverage(
-          setPendingLeverage,
-          settings.scope,
-          request,
-          previous,
-        );
+        restorePrevious();
         return;
       }
-      if (expiresAfter !== undefined) {
-        // The exchange can still apply the signed write until its deadline.
-        await deadline;
-        if (
-          await reconcileSimpleLeverage(settings, request, setPendingLeverage)
-        )
-          return;
+      // The exchange can still apply the signed write until its deadline.
+      await deadline;
+      if (
+        !(await reconcileSimpleLeverage(settings, request, setPendingLeverage))
+      ) {
+        waitForTargetFrame();
       }
-      waitForTargetFrame();
       return;
     }
     waitForTargetFrame();

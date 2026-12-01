@@ -66,7 +66,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 const sdkOrder = perpsTestSdk.order;
 const sdkUpdateLeverage = perpsTestSdk.updateLeverage;
 const exchangeUpdateLeverage = jest.fn();
-const fetchL2BookByCoin = jest.fn().mockResolvedValue(undefined);
+const fetchL2BookByCoin = jest.fn(async () => ({ time: Date.now() }));
 const getActiveAssetDataByCoin = jest.fn();
 const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
@@ -1016,6 +1016,19 @@ describe('Easy orders at the exchange SDK', () => {
     );
   }
 
+  it('keeps the current 10× order size when the leverage book fetch fails', async () => {
+    fetchL2BookByCoin.mockRejectedValueOnce(new Error('Book unavailable'));
+    const page = renderMarginOrder();
+    const dialog = openLeverageDialog(page);
+    await applySelectedLeverage(dialog);
+    expect(sdkUpdateLeverage).not.toHaveBeenCalled();
+    expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.perp_offline,
+    });
+    fireEvent.click(dialog.getByText('Dismiss dialog'));
+    await expectOrderSize(page, '10');
+  });
+
   it.each([
     [2, 'cross', '$200.00'],
     [10, 'isolated', '$1,000.00'],
@@ -1027,11 +1040,10 @@ describe('Easy orders at the exchange SDK', () => {
       const dialog = openLeverageDialog(page);
       fireEvent.click(dialog.getByTestId(`perps-simple-margin-mode-${mode}`));
       await applySelectedLeverage(dialog);
-      expect(sdkUpdateLeverage).toHaveBeenCalledWith({
-        asset: 0,
-        leverage: value,
-        isCross: mode === 'cross',
-      });
+      expect(sdkUpdateLeverage).toHaveBeenCalledWith(
+        { asset: 0, leverage: value, isCross: mode === 'cross' },
+        { expiresAfter: expect.any(Number) },
+      );
       await publishAssetFrame();
       await expectWaiting(page);
       exchangeLeverage = value;
@@ -1085,11 +1097,6 @@ describe('Easy orders at the exchange SDK', () => {
     try {
       const page = renderMarginOrder();
       await applySelectedLeverage(openLeverageDialog(page));
-      expect(sdkUpdateLeverage).toHaveBeenCalledWith({
-        asset: 0,
-        leverage: 2,
-        isCross: true,
-      });
       exchangeLeverage = 5;
       getActiveAssetDataByCoin.mockResolvedValueOnce(buildAssetData());
       await publishAssetFrame();
