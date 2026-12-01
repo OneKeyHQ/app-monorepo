@@ -48,7 +48,7 @@ const mockStuckKeys = new Set<string>();
 const mockUnreadableKeys = new Set<string>();
 // Stored items that read as null, as on Android while the Keystore alias is
 // unavailable.
-const mockUndecryptableKeys = new Set<string>();
+const mockNullReadKeys = new Set<string>();
 const mockSecureStorageState = { isPersistenceAvailable: true };
 
 jest.mock(
@@ -61,7 +61,7 @@ jest.mock(
           // eslint-disable-next-line onekey/no-raw-error
           throw new Error('keychain error');
         }
-        if (mockUndecryptableKeys.has(key)) {
+        if (mockNullReadKeys.has(key)) {
           return null;
         }
         return mockSecureItems.get(key) ?? null;
@@ -2247,7 +2247,7 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     mockSecureItems.clear();
     mockStuckKeys.clear();
     mockUnreadableKeys.clear();
-    mockUndecryptableKeys.clear();
+    mockNullReadKeys.clear();
     mockSecureStorageState.isPersistenceAvailable = true;
     jest.replaceProperty(platformEnv, 'isNative', true);
   });
@@ -2325,7 +2325,7 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     // saved.
     mockSecureItems.set('onekey_bcd_sk.orphan', SESSION_KEY);
     mockSecureItems.set(KEY_INDEX_STORAGE_KEY, JSON.stringify(['orphan']));
-    mockUndecryptableKeys.add(KEY_INDEX_STORAGE_KEY);
+    mockNullReadKeys.add(KEY_INDEX_STORAGE_KEY);
     const { service } = createService(undefined);
     mockClient.post.mockResolvedValue(answer(initView()));
 
@@ -2344,7 +2344,7 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
     expect(mockSecureItems.has('onekey_bcd_sk.orphan')).toBe(true);
 
     // Readable again: the retry erases the key the index names.
-    mockUndecryptableKeys.clear();
+    mockNullReadKeys.clear();
     await expect(service.eraseForReset()).resolves.toBeUndefined();
     expect(mockSecureItems.size).toBe(0);
   });
@@ -2363,7 +2363,7 @@ describe('ServiceBinanceDeposit.eraseForReset', () => {
   it('passes the reset where secure storage is out of reach in Travel Mode', async () => {
     jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
     mockSecureStorageState.isPersistenceAvailable = false;
-    mockUndecryptableKeys.add(KEY_INDEX_STORAGE_KEY);
+    mockNullReadKeys.add(KEY_INDEX_STORAGE_KEY);
     const { service } = createService(undefined);
 
     await expect(service.eraseForReset()).resolves.toBeUndefined();
