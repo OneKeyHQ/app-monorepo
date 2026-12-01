@@ -85,11 +85,13 @@ import {
   getStarknetPrivacyAmountError,
   getStarknetPrivateBalanceParsed,
 } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
+import { PrivacyRegionNotice } from '@onekeyhq/kit/src/views/Swap/components/PrivacyRegionNotice';
 import SwapProviderInfoItem, {
   SwapProviderInfoItemTitleContentMemo,
 } from '@onekeyhq/kit/src/views/Swap/components/SwapProviderInfoItem';
 import SwapQuoteResultRate from '@onekeyhq/kit/src/views/Swap/components/SwapQuoteResultRate';
 import { SwapRefreshButtonBase } from '@onekeyhq/kit/src/views/Swap/components/SwapRefreshButton';
+import { usePrivacyRegionCheck } from '@onekeyhq/kit/src/views/Swap/hooks/usePrivacyRegionCheck';
 import {
   getSwapQuoteLimitMessage,
   isSwapQuoteAvailable,
@@ -1329,6 +1331,18 @@ function SendAmountInputContainer({
 
   const showPrivateSendModeSwitch =
     isPrivateSendSupported && !isNFT && !starknetPrivacyKind;
+  const privateSendRegion = usePrivacyRegionCheck(
+    showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE,
+  );
+  const {
+    allowedCheckId: privateSendAllowedRegionCheckId,
+    isBlocked: isPrivateSendRegionBlocked,
+    status: privateSendRegionStatus,
+  } = privateSendRegion;
+  const privateSendAllowedRegionCheckIdRef = useRef(
+    privateSendAllowedRegionCheckId,
+  );
+  privateSendAllowedRegionCheckIdRef.current = privateSendAllowedRegionCheckId;
 
   useEffect(() => {
     if (!showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE) {
@@ -1753,6 +1767,7 @@ function SendAmountInputContainer({
   );
   const canFetchPrivateSendQuote =
     hasPrivateSendQuoteRequestInput &&
+    !isPrivateSendRegionBlocked &&
     !isPrivateSendRecipientResolving &&
     !!privateSendQuoteRecipientAddress;
   const [privateSendQuoteRefreshNonce, setPrivateSendQuoteRefreshNonce] =
@@ -1777,8 +1792,13 @@ function SendAmountInputContainer({
     ],
   );
   const privateSendQuoteRequestKey = useMemo(
-    () => `${privateSendQuoteScopeKey}:${privateSendQuoteRefreshNonce}`,
-    [privateSendQuoteRefreshNonce, privateSendQuoteScopeKey],
+    () =>
+      `${privateSendQuoteScopeKey}:${privateSendAllowedRegionCheckId ?? ''}:${privateSendQuoteRefreshNonce}`,
+    [
+      privateSendAllowedRegionCheckId,
+      privateSendQuoteRefreshNonce,
+      privateSendQuoteScopeKey,
+    ],
   );
 
   const {
@@ -1788,6 +1808,7 @@ function SendAmountInputContainer({
     async () => {
       if (
         sendMode !== ESendMode.PRIVATE ||
+        isPrivateSendRegionBlocked ||
         !isPrivateSendSupported ||
         !privateSendQuoteToken ||
         !account?.address ||
@@ -1846,6 +1867,7 @@ function SendAmountInputContainer({
     [
       account?.address,
       currentAccountId,
+      isPrivateSendRegionBlocked,
       isPrivateSendSupported,
       privateSendAmount,
       privateSendQuoteToken,
@@ -1865,12 +1887,14 @@ function SendAmountInputContainer({
     };
   }, [canFetchPrivateSendQuote]);
   const isPrivateSendQuoteScopeMatched =
+    !isPrivateSendRegionBlocked &&
     !!privateSendQuoteResult &&
     privateSendQuoteResult.scopeKey === privateSendQuoteRequestKey;
   const scopedPrivateSendQuoteResult = isPrivateSendQuoteScopeMatched
     ? privateSendQuoteResult
     : undefined;
   const isPrivateSendQuoteRefreshing =
+    !isPrivateSendRegionBlocked &&
     hasPrivateSendQuoteRequestInput &&
     (isPrivateSendRecipientResolving ||
       isPrivateSendQuoteLoading ||
@@ -3462,6 +3486,12 @@ function SendAmountInputContainer({
           }
 
           if (!isNFT && sendMode === ESendMode.PRIVATE) {
+            const isRegionCheckCurrent = () =>
+              isCurrent() &&
+              privateSendAllowedRegionCheckId !== undefined &&
+              privateSendAllowedRegionCheckIdRef.current ===
+                privateSendAllowedRegionCheckId;
+            if (!isRegionCheckCurrent()) return;
             if (
               !privateSendToken ||
               !isPrivateSendQuoteScopeMatched ||
@@ -3628,7 +3658,7 @@ function SendAmountInputContainer({
             const confirmedValueDrop = await confirmPrivateSendValueDrop(
               normalizedBuildSwapRes.result,
             );
-            if (!confirmedValueDrop) {
+            if (!confirmedValueDrop || !isRegionCheckCurrent()) {
               return;
             }
             const privateSendOrderSendAmount =
@@ -3948,6 +3978,7 @@ function SendAmountInputContainer({
       onFail,
       onSuccess,
       isPrivateSendQuoteScopeMatched,
+      privateSendAllowedRegionCheckId,
       privateSendAmount,
       privateSendQuote,
       privateSendQuoteScopeKey,
@@ -4008,6 +4039,7 @@ function SendAmountInputContainer({
       return true;
     }
     if (sendMode === ESendMode.PRIVATE) {
+      if (isPrivateSendRegionBlocked) return true;
       if (isPrivateSendQuoteRefreshing) return true;
       if (privateSendQuoteError) return true;
       if (isPrivateSendAmountBelowMin) return true;
@@ -4035,6 +4067,7 @@ function SendAmountInputContainer({
     vaultSettings?.transferZeroNativeTokenEnabled,
     amount,
     sendMode,
+    isPrivateSendRegionBlocked,
     isPrivateSendQuoteRefreshing,
     privateSendQuoteError,
     isPrivateSendAmountBelowMin,
@@ -4050,15 +4083,26 @@ function SendAmountInputContainer({
   // shortcut below. Keep a synchronous lock so the gesture builds the tx once.
   const confirmLockRef = useRef(false);
   const handleConfirm = useCallback(async () => {
-    if (confirmLockRef.current) return;
-    confirmLockRef.current = true;
     const shouldLockPrivateSend = sendMode === ESendMode.PRIVATE;
+    if (
+      confirmLockRef.current ||
+      (shouldLockPrivateSend && privateSendAllowedRegionCheckId === undefined)
+    ) {
+      return;
+    }
+    confirmLockRef.current = true;
     if (shouldLockPrivateSend) {
       setIsSubmitting(true);
     }
     try {
       const isValid = await form.trigger();
-      if (!isValid) {
+      if (
+        !isValid ||
+        (shouldLockPrivateSend &&
+          (!mounted.current ||
+            privateSendAllowedRegionCheckIdRef.current !==
+              privateSendAllowedRegionCheckId))
+      ) {
         if (shouldLockPrivateSend) {
           setIsSubmitting(false);
         }
@@ -4069,7 +4113,7 @@ function SendAmountInputContainer({
     } finally {
       confirmLockRef.current = false;
     }
-  }, [form, sendMode]);
+  }, [form, mounted, privateSendAllowedRegionCheckId, sendMode]);
 
   // Keyboard shortcuts for desktop (when input is not focused)
   // M = Max, Enter = confirm
@@ -5935,6 +5979,18 @@ function SendAmountInputContainer({
       />
 
       {renderPrivateSendModeBand()}
+
+      {privateSendRegionStatus === 'restricted' ||
+      privateSendRegionStatus === 'failed' ? (
+        <Stack px="$5" py="$2">
+          <PrivacyRegionNotice
+            feature="send"
+            status={privateSendRegionStatus}
+            isChecking={privateSendRegion.isChecking}
+            onRedetect={privateSendRegion.redetect}
+          />
+        </Stack>
+      ) : null}
 
       {renderPageBody}
 

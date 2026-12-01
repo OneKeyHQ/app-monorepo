@@ -87,6 +87,8 @@ import {
   SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { PrivacyRegionNotice } from '../../components/PrivacyRegionNotice';
+import { usePrivacyRegionCheck } from '../../hooks/usePrivacyRegionCheck';
 import { useSettledSwapRecipientRequired } from '../../hooks/useSettledSwapRecipientRequired';
 import {
   useSwapAddressInfo,
@@ -507,6 +509,11 @@ const SwapActionsState = ({
     },
     setSettings,
   ] = useSettingsAtom();
+  const isPrivacyModeActive =
+    swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
+  const privacyRegion = usePrivacyRegionCheck(isPrivacyModeActive);
+  const { isBlocked: isPrivacyRegionBlocked, status: privacyRegionStatus } =
+    privacyRegion;
   const [settingsPersistAtom] = useSettingsPersistAtom();
   const { quoteLoading, quoteEventFetching } = useSwapQuoteProgressState();
   const swapRecipientAddressInfo = useSwapRecipientAddressInfo(
@@ -840,15 +847,18 @@ const SwapActionsState = ({
     });
   const shouldShowQuoteActionLoading =
     !noConnectWallet &&
-    (shouldShowMultiplierLoading ||
-      (multiplierStatus === 'ready' &&
-        !swapActionState.isRefreshQuote &&
-        !swapActionState.shouldDepositToTrade &&
-        (swapActionState.isQuoteActionLoading ||
-          Boolean(forceQuoteActionLoading))));
+    (privacyRegion.isChecking ||
+      (!isPrivacyRegionBlocked &&
+        (shouldShowMultiplierLoading ||
+          (multiplierStatus === 'ready' &&
+            !swapActionState.isRefreshQuote &&
+            !swapActionState.shouldDepositToTrade &&
+            (swapActionState.isQuoteActionLoading ||
+              Boolean(forceQuoteActionLoading))))));
   const isActionDisabled = noConnectWallet
     ? shouldRedirectOnboardingToTravelMode()
     : Boolean(disabled) ||
+      isPrivacyRegionBlocked ||
       (!shouldRetryTokenDetails &&
         (swapActionState.disabled || swapActionState.isLoading)) ||
       isWaitingForMultiplier ||
@@ -870,6 +880,9 @@ const SwapActionsState = ({
           },
         });
       }
+      return;
+    }
+    if (isPrivacyRegionBlocked) {
       return;
     }
     if (shouldRetryTokenDetails) {
@@ -912,6 +925,7 @@ const SwapActionsState = ({
     onPreSwap();
   }, [
     currentQuoteRes?.kind,
+    isPrivacyRegionBlocked,
     isWaitingForMultiplier,
     onDepositToTrade,
     navigation,
@@ -990,7 +1004,9 @@ const SwapActionsState = ({
       );
 
       setSettings((settings) =>
-        buildSwapIncognitoSettingsUpdate(settings, value),
+        settings.swapIncognitoMode === value
+          ? settings
+          : buildSwapIncognitoSettingsUpdate(settings, value),
       );
 
       cleanQuoteInterval();
@@ -1036,6 +1052,29 @@ const SwapActionsState = ({
       swapToAddressInfo.address,
     ],
   );
+
+  const shouldRefreshAfterRegionCheck = useRef(false);
+  useLayoutEffect(() => {
+    if (!isPrivacyModeActive) {
+      shouldRefreshAfterRegionCheck.current = false;
+    } else if (
+      privacyRegionStatus === 'restricted' ||
+      privacyRegionStatus === 'failed'
+    ) {
+      shouldRefreshAfterRegionCheck.current = true;
+    } else if (
+      !isPrivacyRegionBlocked &&
+      shouldRefreshAfterRegionCheck.current
+    ) {
+      shouldRefreshAfterRegionCheck.current = false;
+      applyIncognitoModeChange(true);
+    }
+  }, [
+    applyIncognitoModeChange,
+    isPrivacyModeActive,
+    isPrivacyRegionBlocked,
+    privacyRegionStatus,
+  ]);
 
   const onIncognitoModeChange = useCallback(
     (value: boolean) => {
@@ -1725,6 +1764,15 @@ const SwapActionsState = ({
 
   return (
     <>
+      {privacyRegionStatus === 'restricted' ||
+      privacyRegionStatus === 'failed' ? (
+        <PrivacyRegionNotice
+          feature="swap"
+          status={privacyRegionStatus}
+          isChecking={privacyRegion.isChecking}
+          onRedetect={privacyRegion.redetect}
+        />
+      ) : null}
       {shouldShowXmrPrivacyNotice && xmrNetworkId && xmrAccountId ? (
         <SwapXmrPrivacyNotice
           accountId={xmrAccountId}
