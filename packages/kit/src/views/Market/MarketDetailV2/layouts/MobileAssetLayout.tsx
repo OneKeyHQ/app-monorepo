@@ -70,6 +70,7 @@ import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/pe
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isTransientWindowRotationActive } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -77,6 +78,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { usePerpsNavigation } from '../../hooks/usePerpsNavigation';
 import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../../testIDs';
+import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
 import { STOCK_MOBILE_PRICE_HEADER_HEIGHT } from '../components/InformationPanel/StockMobilePriceHeader';
 import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
@@ -437,6 +439,8 @@ export function MobileLayout({
   }, [navigateToPerps, perpsInfo?.hlTicker]);
   const [{ mode: chartDisplayMode }] =
     useMarketDetailChartDisplayModePersistAtom();
+  const onNativeChartIntervalSelect =
+    useMarketDetailChartAnalytics()?.onNativeChartIntervalSelect;
   const isSimpleChart = shouldShowMobileSimpleChart({
     mode: chartDisplayMode,
     isChartFullscreen,
@@ -746,21 +750,16 @@ export function MobileLayout({
   const preserveInlineViewport =
     preservesPortraitLayout &&
     (isChartFullscreen || windowWidth > windowHeight);
-  // Android: set while the native chart fullscreen rotates the window. Keep the
-  // page's portrait measurements through those rotations only; the window can
-  // also be landscape on its own, e.g. in split screen.
-  const isChartRotatingWindowRef = useRef(false);
-  const handleChartWindowRotationChange = useCallback((isRotating: boolean) => {
-    isChartRotatingWindowRef.current = isRotating;
-  }, []);
 
   const handleContainerLayout = useCallback(
     (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
       if (
         preserveInlineViewport ||
         isTransientLandscapePageLayout({
+          // Android only turns landscape under the page for the fullscreen
+          // chart, unless the window is landscape on its own.
           keepsPortraitLayout:
-            preservesPortraitLayout || isChartRotatingWindowRef.current,
+            preservesPortraitLayout || isTransientWindowRotationActive(),
           layoutWidth: event.nativeEvent.layout.width,
           windowHeight,
           windowWidth,
@@ -799,7 +798,7 @@ export function MobileLayout({
         // A queued landscape layout can arrive after Dimensions is portrait.
         isTransientLandscapePageLayout({
           keepsPortraitLayout:
-            preservesPortraitLayout || isChartRotatingWindowRef.current,
+            preservesPortraitLayout || isTransientWindowRotationActive(),
           layoutWidth: event.nativeEvent.layout.width,
           windowHeight,
           windowWidth,
@@ -1089,10 +1088,8 @@ export function MobileLayout({
                           priceMode === 'share' || !marketTradingViewParams
                         }
                         onChartSwitch={onChartSwitch}
+                        onIntervalSelect={onNativeChartIntervalSelect}
                         onNativeChartFullscreenChange={onChartFullscreenChange}
-                        onNativeChartWindowRotationChange={
-                          handleChartWindowRotationChange
-                        }
                       />
                     ) : (
                       // Same controls row + masked canvas the chart mounts with.
@@ -1187,7 +1184,6 @@ export function MobileLayout({
     chartHeaderLogoUrl,
     chartHeaderSymbol,
     detailKind,
-    handleChartWindowRotationChange,
     handleIndicatorsDialogOpenChange,
     handleInteractionOverlayOpenChange,
     handleNativeChartPriceUpdate,
@@ -1211,6 +1207,7 @@ export function MobileLayout({
     networkId,
     onChartFullscreenChange,
     onChartSwitch,
+    onNativeChartIntervalSelect,
     stockPreviousClose,
     stableChartHeaderLogoUrls,
     priceMode,
