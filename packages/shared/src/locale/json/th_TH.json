@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "ราคาลิมิตของคุณสูงกว่าราคาเสนอขายที่ดีที่สุดในปัจจุบันที่ {referencePrice} อยู่ {percentage}% คำสั่งอาจได้รับการดำเนินการทันทีที่ราคาตลาด โปรดยืนยันราคาลิมิตของคุณ",
   "perp_aggressive_limit_sell_warning__msg": "ราคาลิมิตของคุณต่ำกว่าราคาเสนอซื้อที่ดีที่สุดในปัจจุบันที่ {referencePrice} อยู่ {percentage}% คำสั่งอาจได้รับการดำเนินการทันทีที่ราคาตลาด โปรดยืนยันราคาลิมิตของคุณ",
   "perp_all_agents__title": "กระเป๋าตัวแทนทั้งหมด",
+  "perp_animate_new_order_book_levels__title": "แสดงภาพเคลื่อนไหวที่ระดับราคาใหม่ในสมุดคำสั่งซื้อขาย",
   "perp_authorize_replace_agent__action": "อนุญาตและเปลี่ยน",
   "perp_authorized_agents__desc": "กระเป๋าตัวแทนทั้งหมดที่ได้รับอนุญาตบน Hyperliquid",
   "perp_average_price__title": "ราคาเฉลี่ย",

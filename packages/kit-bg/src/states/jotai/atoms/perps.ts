@@ -1230,6 +1230,7 @@ export interface IPerpsCustomSettings {
   >;
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
+  animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
   // Unset follows `showChartLines`, which covered the liquidation line before
   // it had a switch of its own.
@@ -1252,6 +1253,7 @@ export const {
   initialValue: {
     skipOrderConfirm: false,
     showTradeMarks: true,
+    animateNewOrderBookLevels: true,
     showChartLines: true,
     chartPosition: 'bottom',
     chartMode: 'native',

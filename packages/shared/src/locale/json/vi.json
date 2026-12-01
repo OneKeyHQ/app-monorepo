@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Giá giới hạn của bạn cao hơn {percentage}% so với giá bán tốt nhất hiện tại là {referencePrice}. Lệnh có thể được khớp ngay lập tức theo giá thị trường. Vui lòng xác nhận giá giới hạn của bạn.",
   "perp_aggressive_limit_sell_warning__msg": "Giá giới hạn của bạn thấp hơn {percentage}% so với giá mua tốt nhất hiện tại là {referencePrice}. Lệnh có thể được khớp ngay lập tức theo giá thị trường. Vui lòng xác nhận giá giới hạn của bạn.",
   "perp_all_agents__title": "Tất cả ví đại diện",
+  "perp_animate_new_order_book_levels__title": "Hiệu ứng cho mức giá mới trong sổ lệnh",
   "perp_authorize_replace_agent__action": "Cấp quyền và thay thế",
   "perp_authorized_agents__desc": "Tất cả ví đại diện được cấp quyền trên Hyperliquid",
   "perp_average_price__title": "Giá trung bình",

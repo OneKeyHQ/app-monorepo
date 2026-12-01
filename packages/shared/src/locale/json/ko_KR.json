@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "지정가가 현재 최우선 매도 호가인 {referencePrice}보다 {percentage}% 높습니다. 주문이 시장가로 즉시 체결될 수 있습니다. 지정가를 확인해 주세요.",
   "perp_aggressive_limit_sell_warning__msg": "지정가가 현재 최우선 매수 호가인 {referencePrice}보다 {percentage}% 낮습니다. 주문이 시장가로 즉시 체결될 수 있습니다. 지정가를 확인해 주세요.",
   "perp_all_agents__title": "모든 에이전트 지갑",
+  "perp_animate_new_order_book_levels__title": "호가창의 새 가격대에 애니메이션 표시",
   "perp_authorize_replace_agent__action": "승인 및 교체",
   "perp_authorized_agents__desc": "Hyperliquid에서 승인된 모든 에이전트 지갑",
   "perp_average_price__title": "평균 가격",

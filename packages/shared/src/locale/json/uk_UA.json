@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Ваша лімітна ціна на {percentage}% вища за поточну найкращу ціну продажу {referencePrice}. Ордер може бути негайно виконаний за ринковою ціною. Будь ласка, підтвердьте лімітну ціну.",
   "perp_aggressive_limit_sell_warning__msg": "Ваша лімітна ціна на {percentage}% нижча за поточну найкращу ціну купівлі {referencePrice}. Ордер може бути негайно виконаний за ринковою ціною. Будь ласка, підтвердьте лімітну ціну.",
   "perp_all_agents__title": "Усі агентські гаманці",
+  "perp_animate_new_order_book_levels__title": "Анімація нових цінових рівнів у книзі ордерів",
   "perp_authorize_replace_agent__action": "Авторизувати й замінити",
   "perp_authorized_agents__desc": "Усі агентські гаманці, авторизовані в Hyperliquid",
   "perp_average_price__title": "Середня ціна",

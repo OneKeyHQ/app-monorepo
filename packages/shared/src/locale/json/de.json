@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Ihr Limitpreis liegt {percentage} % über dem aktuellen besten Briefkurs von {referencePrice}. Die Order kann sofort zum Marktpreis ausgeführt werden. Bitte bestätigen Sie Ihren Limitpreis.",
   "perp_aggressive_limit_sell_warning__msg": "Ihr Limitpreis liegt {percentage} % unter dem aktuellen besten Geldkurs von {referencePrice}. Die Order kann sofort zum Marktpreis ausgeführt werden. Bitte bestätigen Sie Ihren Limitpreis.",
   "perp_all_agents__title": "Alle Agenten-Wallets",
+  "perp_animate_new_order_book_levels__title": "Neue Preisstufen im Orderbuch animieren",
   "perp_authorize_replace_agent__action": "Autorisieren und ersetzen",
   "perp_authorized_agents__desc": "Alle auf Hyperliquid autorisierten Agenten-Wallets",
   "perp_average_price__title": "Durchschnittspreis",

@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "你的限價比目前賣一價 {referencePrice} 高 {percentage}%。訂單可能立即以市價成交，請確認限價是否正確。",
   "perp_aggressive_limit_sell_warning__msg": "你的限價比目前買一價 {referencePrice} 低 {percentage}%。訂單可能立即以市價成交，請確認限價是否正確。",
   "perp_all_agents__title": "所有代理錢包",
+  "perp_animate_new_order_book_levels__title": "訂單簿新價位動態效果",
   "perp_authorize_replace_agent__action": "授權並更換",
   "perp_authorized_agents__desc": "已在 Hyperliquid 鏈上授權的所有代理錢包",
   "perp_average_price__title": "平均價格",

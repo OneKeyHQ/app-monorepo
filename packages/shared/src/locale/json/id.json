@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Harga limit Anda {percentage}% lebih tinggi dari harga jual terbaik saat ini sebesar {referencePrice}. Order dapat langsung dieksekusi pada harga pasar. Harap konfirmasi harga limit Anda.",
   "perp_aggressive_limit_sell_warning__msg": "Harga limit Anda {percentage}% lebih rendah dari harga beli terbaik saat ini sebesar {referencePrice}. Order dapat langsung dieksekusi pada harga pasar. Harap konfirmasi harga limit Anda.",
   "perp_all_agents__title": "Semua dompet agen",
+  "perp_animate_new_order_book_levels__title": "Animasikan level harga baru di buku order",
   "perp_authorize_replace_agent__action": "Otorisasi dan ganti",
   "perp_authorized_agents__desc": "Semua dompet agen yang diotorisasi di Hyperliquid",
   "perp_average_price__title": "Harga rata-rata",

@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Ваша лимитная цена на {percentage}% выше текущей лучшей цены продажи {referencePrice}. Ордер может быть немедленно исполнен по рыночной цене. Пожалуйста, подтвердите лимитную цену.",
   "perp_aggressive_limit_sell_warning__msg": "Ваша лимитная цена на {percentage}% ниже текущей лучшей цены покупки {referencePrice}. Ордер может быть немедленно исполнен по рыночной цене. Пожалуйста, подтвердите лимитную цену.",
   "perp_all_agents__title": "Все агентские кошельки",
+  "perp_animate_new_order_book_levels__title": "Анимация новых ценовых уровней в стакане",
   "perp_authorize_replace_agent__action": "Авторизовать и заменить",
   "perp_authorized_agents__desc": "Все агентские кошельки, авторизованные в Hyperliquid",
   "perp_average_price__title": "Средняя цена",

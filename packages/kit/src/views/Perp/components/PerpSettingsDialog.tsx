@@ -442,6 +442,30 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
+      {isDesktopLayout ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          titleProps={{ size: '$bodyMdMedium' }}
+          title={intl.formatMessage({
+            id: ETranslations.perp_animate_new_order_book_levels__title,
+          })}
+          cursor="default"
+        >
+          <Switch
+            testID="perp-order-book-flash-switch"
+            size={ESwitchSize.small}
+            value={perpsCustomSettings.animateNewOrderBookLevels ?? true}
+            onChange={(value) => {
+              setPerpsCustomSettings((prev) => ({
+                ...prev,
+                animateNewOrderBookLevels: value,
+              }));
+            }}
+          />
+        </ListItem>
+      ) : null}
+
       {showChartPositionSetting && onOpenLayoutSettings ? (
         <PerpLayoutSettingsEntry
           onPress={onOpenLayoutSettings}

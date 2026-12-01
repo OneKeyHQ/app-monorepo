@@ -296,12 +296,11 @@ function CurrencyRow() {
 }
 
 function PerpsSwitchSection() {
+  const { gtMd } = useMedia();
   const intl = useIntl();
   const [perpsCustomSettings, setPerpsCustomSettings] =
     usePerpsCustomSettingsAtom();
   const [, setPerpsLayoutState] = usePerpsLayoutStateAtom();
-  // The chart has its own display switches in the desktop layout only.
-  const { gtMd } = useMedia();
   const handleResetLayout = useCallback(() => {
     setPerpsLayoutState(resetPerpDesktopLeftSplit);
     Toast.success({
@@ -379,6 +378,7 @@ function PerpsSwitchSection() {
             onChange={(value) => {
               setPerpsCustomSettings((prev) =>
                 setPerpsChartLinesSetting(prev, value, {
+                  // The chart has its own switches in the desktop layout.
                   hasLiquidationLineSwitch: gtMd,
                 }),
               );
@@ -386,6 +386,26 @@ function PerpsSwitchSection() {
           />
         }
       />
+      {gtMd ? (
+        <WebAccountPanelListItem
+          renderLeft={intl.formatMessage({
+            id: ETranslations.perp_animate_new_order_book_levels__title,
+          })}
+          renderRight={
+            <Switch
+              testID="web-account-panel-settings-animate-new-order-book-levels"
+              size={ESwitchSize.small}
+              value={perpsCustomSettings.animateNewOrderBookLevels ?? true}
+              onChange={(value) => {
+                setPerpsCustomSettings((prev) => ({
+                  ...prev,
+                  animateNewOrderBookLevels: value,
+                }));
+              }}
+            />
+          }
+        />
+      ) : null}
       {/* eslint-disable-next-line @typescript-eslint/no-use-before-define */}
       <WebPerpsSpotDustingSetting />
       <WebAccountPanelListItem

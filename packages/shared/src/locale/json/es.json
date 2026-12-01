@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Tu precio límite está un {percentage}% por encima del mejor precio de venta actual de {referencePrice}. La orden puede ejecutarse inmediatamente al precio de mercado. Confirma tu precio límite.",
   "perp_aggressive_limit_sell_warning__msg": "Tu precio límite está un {percentage}% por debajo del mejor precio de compra actual de {referencePrice}. La orden puede ejecutarse inmediatamente al precio de mercado. Confirma tu precio límite.",
   "perp_all_agents__title": "Todas las billeteras de agente",
+  "perp_animate_new_order_book_levels__title": "Animar los nuevos niveles de precio del libro de órdenes",
   "perp_authorize_replace_agent__action": "Autorizar y reemplazar",
   "perp_authorized_agents__desc": "Todas las billeteras de agente autorizadas en Hyperliquid",
   "perp_average_price__title": "Precio promedio",

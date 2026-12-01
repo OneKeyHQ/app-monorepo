@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "আপনার লিমিট মূল্য বর্তমান সেরা বিক্রয়মূল্য {referencePrice}-এর চেয়ে {percentage}% বেশি। অর্ডারটি বাজারমূল্যে অবিলম্বে কার্যকর হতে পারে। অনুগ্রহ করে আপনার লিমিট মূল্য নিশ্চিত করুন।",
   "perp_aggressive_limit_sell_warning__msg": "আপনার লিমিট মূল্য বর্তমান সেরা ক্রয়মূল্য {referencePrice}-এর চেয়ে {percentage}% কম। অর্ডারটি বাজারমূল্যে অবিলম্বে কার্যকর হতে পারে। অনুগ্রহ করে আপনার লিমিট মূল্য নিশ্চিত করুন।",
   "perp_all_agents__title": "সব এজেন্ট ওয়ালেট",
+  "perp_animate_new_order_book_levels__title": "অর্ডার বুকে নতুন মূল্যস্তরে অ্যানিমেশন দেখান",
   "perp_authorize_replace_agent__action": "অনুমোদন দিয়ে বদলান",
   "perp_authorized_agents__desc": "Hyperliquid-এ অনুমোদিত সব এজেন্ট ওয়ালেট",
   "perp_average_price__title": "গড় মূল্য",

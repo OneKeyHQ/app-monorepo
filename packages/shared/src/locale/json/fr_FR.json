@@ -4099,6 +4099,7 @@
   "perp_aggressive_limit_buy_price_warning__msg": "Votre prix limite est supérieur de {percentage} % au meilleur prix de vente actuel de {referencePrice}. L’ordre peut être exécuté immédiatement au prix du marché. Veuillez confirmer votre prix limite.",
   "perp_aggressive_limit_sell_warning__msg": "Votre prix limite est inférieur de {percentage} % au meilleur prix d’achat actuel de {referencePrice}. L’ordre peut être exécuté immédiatement au prix du marché. Veuillez confirmer votre prix limite.",
   "perp_all_agents__title": "Tous les portefeuilles mandataires",
+  "perp_animate_new_order_book_levels__title": "Animer les nouveaux niveaux de prix du carnet d’ordres",
   "perp_authorize_replace_agent__action": "Autoriser et remplacer",
   "perp_authorized_agents__desc": "Tous les portefeuilles mandataires autorisés sur Hyperliquid",
   "perp_average_price__title": "Prix moyen",
