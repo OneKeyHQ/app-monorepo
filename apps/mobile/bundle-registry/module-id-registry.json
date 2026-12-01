@@ -27440,6 +27440,8 @@
     "packages/kit/src/views/Swap/components/PreSwapTipInfo.tsx": 462,
     "packages/kit/src/views/Swap/components/PreSwapTokenItem.tsx": 7439,
     "packages/kit/src/views/Swap/components/ProviderManageComponent.tsx": 19898,
+    "packages/kit/src/views/Swap/components/SwapAmountKeyboardBar.ios.tsx": 13453,
+    "packages/kit/src/views/Swap/components/SwapAmountKeyboardBar.tsx": 17923,
     "packages/kit/src/views/Swap/components/SwapApproveAllowanceSelect.tsx": 4905,
     "packages/kit/src/views/Swap/components/SwapApprovingItem.tsx": 11235,
     "packages/kit/src/views/Swap/components/SwapCommonInfoItem.tsx": 13646,

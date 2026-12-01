@@ -3,7 +3,8 @@
 // not when an amount is on screen, including one that arrives just after
 // mount (init params, the approving-success fill). The token selector names
 // the token's network for screen readers. The pay side hands the XMR balance
-// details entry to the amount input.
+// details entry to the amount input. On phones the percentage stages sit on
+// the pay amount's keyboard, not in the card.
 
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
@@ -45,6 +46,18 @@ type IMockBalanceDetailsParams = {
   networkId?: string;
   balance?: string;
 };
+type IMockInputProps = {
+  ref?: { current: unknown };
+  inputAccessoryViewID?: string;
+  onFocus?: () => void;
+  onBlur?: () => void;
+};
+let mockLastInputProps: IMockInputProps | undefined;
+type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
+const mockSetInAppNotification = jest.fn<
+  void,
+  [(value: IMockNotification) => IMockNotification]
+>();
 const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
   params.enabled ? { onPress: mockBalanceDetailsPress } : undefined,
 );
@@ -71,12 +84,13 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       value,
     }: {
       balanceHelperProps?: { onPress?: () => void };
-      inputProps?: { ref?: { current: unknown } };
+      inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: { 'aria-label'?: string };
       value?: string;
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
+      mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
         if (inputProps?.ref) {
           inputProps.ref.current = { focus: mockFocus };
@@ -89,6 +103,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
           'div',
           {
             'data-testid': 'amount',
+            'data-accessory-id': inputProps?.inputAccessoryViewID,
             'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
           },
           value,
@@ -132,7 +147,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
-  useInAppNotificationAtom: () => [{}, jest.fn()],
+  useInAppNotificationAtom: () => [{}, mockSetInAppNotification],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
 }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
@@ -162,6 +177,36 @@ jest.mock('../../components/SwapRateDifferenceText', () => ({
 jest.mock('../../components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
 }));
+// The iPhone keyboard bar has its own suite; here it shows what the pay card
+// hands it.
+jest.mock('../../components/SwapAmountKeyboardBar', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useSwapAmountKeyboardBarID: (enabled: boolean) =>
+      enabled ? 'pay-amount-bar' : undefined,
+    SwapAmountKeyboardBar: ({
+      nativeID,
+      disabled,
+      onSelectPercentageStage,
+      stageList,
+    }: {
+      nativeID?: string;
+      disabled?: boolean;
+      onSelectPercentageStage?: (stage: number) => void;
+      stageList?: number[];
+    }) =>
+      nativeID
+        ? createElement('button', {
+            type: 'button',
+            'data-testid': 'keyboard-stages',
+            'data-native-id': nativeID,
+            'data-stages': stageList ? stageList.join(',') : 'default',
+            'data-disabled': String(!!disabled),
+            onClick: () => onSelectPercentageStage?.(50),
+          })
+        : null,
+  };
+});
 jest.mock('../../hooks/swapStockChannelUtils', () => ({
   getTokenIdentityKey: () => '',
 }));
@@ -207,7 +252,6 @@ jest.mock('./SwapAccountAddressContainer', () => ({
 jest.mock('./SwapInputActions', () => ({
   __esModule: true,
   default: () => null,
-  SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE: false,
 }));
 
 // Mirrors the real page: the amount lives above the card and is filled by an
@@ -247,6 +291,8 @@ beforeEach(() => {
   mockVerifiedBalance = undefined;
   mockBalanceDetailsPress.mockClear();
   mockUseXmrBalanceDetails.mockClear();
+  mockLastInputProps = undefined;
+  mockSetInAppNotification.mockClear();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -431,6 +477,67 @@ it('the receive side and other networks get no balance details', () => {
   expect(otherNetwork.queryByTestId('balance-helper')).toBeNull();
 });
 
+function renderAmount(direction: ESwapDirectionType) {
+  const onSelectPercentageStage = jest.fn();
+  const view = render(
+    <SwapInputContainer
+      direction={direction}
+      amountValue=""
+      balance=""
+      onSelectToken={jest.fn()}
+      onSelectPercentageStage={onSelectPercentageStage}
+    />,
+  );
+  return { view, onSelectPercentageStage };
+}
+
+it('the pay amount keyboard carries the percentage bar', () => {
+  const { view, onSelectPercentageStage } = renderAmount(
+    ESwapDirectionType.FROM,
+  );
+
+  expect(view.getByTestId('amount').getAttribute('data-accessory-id')).toBe(
+    'pay-amount-bar',
+  );
+  const stages = view.getByTestId('keyboard-stages');
+  expect(stages.getAttribute('data-native-id')).toBe('pay-amount-bar');
+  stages.click();
+  expect(onSelectPercentageStage).toHaveBeenCalledWith(50);
+});
+
+it('the receive amount gets no keyboard bar', () => {
+  const { view } = renderAmount(ESwapDirectionType.TO);
+
+  expect(view.queryByTestId('keyboard-stages')).toBeNull();
+  expect(
+    view.getByTestId('amount').getAttribute('data-accessory-id'),
+  ).toBeNull();
+});
+
+it('the XMR keyboard bar leaves out the 100% stage', () => {
+  mockAddressInfo = xmrAddressInfo;
+  const view = renderBalanceRow();
+
+  const stages = view
+    .getByTestId('keyboard-stages')
+    .getAttribute('data-stages')
+    ?.split(',');
+  expect(stages).toContain('50');
+  expect(stages).not.toContain('100');
+});
+
+it('focusing the pay amount raises the Android percentage bar and blur lowers it', () => {
+  renderAmount(ESwapDirectionType.FROM);
+  const lastFlag = () =>
+    mockSetInAppNotification.mock.calls.at(-1)?.[0]({})
+      .swapPercentageInputStageShowForNative;
+
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(lastFlag()).toBe(true);
+  act(() => mockLastInputProps?.onBlur?.());
+  expect(lastFlag()).toBe(false);
+});
+
 it('the XMR balance details wait for the account lookup to settle', () => {
   mockAddressInfo = { ...xmrAddressInfo, isAddressInfoReady: false };
   mockVerifiedBalance = '0.2354';
@@ -440,4 +547,25 @@ it('the XMR balance details wait for the account lookup to settle', () => {
     expect.objectContaining({ enabled: false }),
   );
   expect(view.queryByTestId('balance-helper')).toBeNull();
+});
+
+it('a pay amount that unmounts while focused lowers the Android percentage bar', () => {
+  const { view } = renderAmount(ESwapDirectionType.FROM);
+  act(() => mockLastInputProps?.onFocus?.());
+  mockSetInAppNotification.mockClear();
+
+  view.unmount();
+
+  expect(
+    mockSetInAppNotification.mock.calls.at(-1)?.[0]({})
+      .swapPercentageInputStageShowForNative,
+  ).toBe(false);
+});
+
+it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', () => {
+  const { view } = renderAmount(ESwapDirectionType.FROM);
+
+  view.unmount();
+
+  expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
