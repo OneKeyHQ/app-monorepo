@@ -23,6 +23,8 @@ interface IUseHeightSpringParams {
    * moved yet; a constant height keeps the sheet still while swiping.
    */
   lockToTallest?: boolean;
+  /** Upper bound for the locked height; taller slides scroll inside it. */
+  lockedMaxHeight?: number;
 }
 
 /**
@@ -47,6 +49,7 @@ export function useHeightSpring({
   progress,
   measuredHeights,
   lockToTallest = false,
+  lockedMaxHeight,
 }: IUseHeightSpringParams) {
   const heightSpring = useSharedValue(ESTIMATED_FALLBACK_HEIGHT);
   const lastSnappedRounded = useSharedValue(0);
@@ -61,14 +64,17 @@ export function useHeightSpring({
       for (const height of measuredHeights.value) {
         if (height > tallest) tallest = height;
       }
-      return tallest || ESTIMATED_FALLBACK_HEIGHT;
+      const height = tallest || ESTIMATED_FALLBACK_HEIGHT;
+      return lockedMaxHeight === undefined
+        ? height
+        : Math.max(0, Math.min(height, lockedMaxHeight));
     },
     (tallest) => {
       if (lockToTallest && heightSpring.value !== tallest) {
         heightSpring.value = tallest;
       }
     },
-    [lockToTallest],
+    [lockToTallest, lockedMaxHeight],
   );
 
   useAnimatedReaction(

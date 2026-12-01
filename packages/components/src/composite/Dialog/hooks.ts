@@ -6,6 +6,10 @@ import type { IDialogInstance } from './type';
 
 /** Whether the enclosing dialog is presented as a bottom sheet. */
 export const useIsDialogSheetPresentation = () =>
+  useContext(DialogSheetPresentationContext).isSheet;
+
+/** Height cap and measured content height of the enclosing dialog sheet. */
+export const useDialogSheetLayout = () =>
   useContext(DialogSheetPresentationContext);
 
 export const useDialogInstance: () => IDialogInstance = () => {

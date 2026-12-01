@@ -65,7 +65,7 @@ import { assertOverlayProps } from '../../shared/assertOverlayProps';
 import { getDialogKeyboardPaddingBottom } from './boundedDialogLayout';
 import { BoundedDialogScrollLayout } from './BoundedDialogScrollLayout';
 import { Content } from './Content';
-import { DialogContext, DialogSheetPresentationContext } from './context';
+import { DialogContext } from './context';
 import { addDialogInstance, removeDialogInstance } from './dialogInstances';
 import { DialogScrollView } from './DialogScrollView';
 import { Footer, FooterAction } from './Footer';
@@ -101,6 +101,7 @@ import type { UseFormReturn } from '../../hooks';
 import type { IYStackProps } from '../../primitives';
 import type { IColorTokens } from '../../types';
 import type { IOverlayLevel } from '@onekeyfe/react-native-native-overlay';
+import type { LayoutChangeEvent } from 'react-native';
 
 type IDialogFormModule = typeof import('./DialogForm');
 type IDialogFormFieldProps = ComponentProps<
@@ -391,6 +392,11 @@ function DialogFrame({
     overlayWidthClass !== 'expanded' && !isNativeCentered,
   );
   const centeredInset = Math.max(safeAreaTop, safeAreaBottom, 16);
+  const [sheetBodyHeight, setSheetBodyHeight] = useState(0);
+  const measuresSheetBody = useSheetPresentation && platformEnv.isNative;
+  const handleSheetBodyLayout = useCallback((e: LayoutChangeEvent) => {
+    setSheetBodyHeight(e.nativeEvent.layout.height);
+  }, []);
 
   // Native OneKey login opt-in (OK-63232): cap + scroll inside the overlay
   // sheet.
@@ -619,6 +625,7 @@ function DialogFrame({
       borderTopLeftRadius={isHeaderDragOnly ? '$6' : undefined}
       borderTopRightRadius={isHeaderDragOnly ? '$6' : undefined}
       borderCurve={isHeaderDragOnly ? 'continuous' : undefined}
+      onLayout={measuresSheetBody ? handleSheetBodyLayout : undefined}
     >
       {useSheetPresentation && !disableDrag && !isHeaderDragOnly ? (
         <SheetGrabber />
@@ -650,6 +657,7 @@ function DialogFrame({
       open={Boolean(open)}
       level={overlayLevel}
       isSheet={useSheetPresentation}
+      sheetBodyHeight={measuresSheetBody ? sheetBodyHeight : 0}
       bg={contentContainerBg}
       dismissOnOverlayPress={dismissOnOverlayPress}
       dismissOnBackPress={!disableSystemClose}
@@ -662,9 +670,7 @@ function DialogFrame({
       cardProps={cardProps}
       testID={testID}
     >
-      <DialogSheetPresentationContext.Provider value={useSheetPresentation}>
-        {dialogBody}
-      </DialogSheetPresentationContext.Provider>
+      {dialogBody}
     </OverlayDialogPresentation>
   );
 }

@@ -21,7 +21,7 @@ import {
   Dialog,
   DialogContainer,
   Toast,
-  useIsDialogSheetPresentation,
+  useDialogSheetLayout,
 } from '@onekeyhq/components';
 import type {
   IDialogContainerProps,
@@ -312,8 +312,8 @@ function FeaturedChangelogContent({
   // The native overlay sheet resizes only after its content settles, so a
   // per-frame content height spring moves the footer inside a sheet frame that
   // has not followed yet (footer jumps, bottom gap). Keep its height constant.
-  const isSheet = useIsDialogSheetPresentation();
-  const lockHeightToTallest = platformEnv.isNative && isSheet;
+  const sheetLayout = useDialogSheetLayout();
+  const lockHeightToTallest = platformEnv.isNative && sheetLayout.isSheet;
   const {
     updateInfo,
     isForceUpdate: isLiveLocked,
@@ -380,6 +380,20 @@ function FeaturedChangelogContent({
   // smoothly animates per frame, and the frame's natural height tracks it.
   const totalCarouselHeight = useSharedValue(0);
   const [footerHeight, setFooterHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  // The sheet clips (never scrolls) content past its cap, so a locked carousel
+  // must fit beside the footer and the dialog chrome or the CTA goes offscreen.
+  let carouselMaxHeight: number | undefined;
+  if (
+    lockHeightToTallest &&
+    sheetLayout.maxHeight !== undefined &&
+    sheetLayout.bodyHeight > 0 &&
+    contentHeight > 0 &&
+    footerHeight > 0
+  ) {
+    const chromeHeight = Math.max(0, sheetLayout.bodyHeight - contentHeight);
+    carouselMaxHeight = sheetLayout.maxHeight - chromeHeight - footerHeight;
+  }
   const dialogHeightStyle = useAnimatedStyle(() => {
     const carousel = totalCarouselHeight.value;
     if (carousel === 0 || footerHeight === 0) {
@@ -411,6 +425,7 @@ function FeaturedChangelogContent({
         },
         dialogHeightStyle,
       ]}
+      onLayout={(e) => setContentHeight(e.nativeEvent.layout.height)}
     >
       <FeaturedCarousel
         ref={carouselRef}
@@ -421,6 +436,7 @@ function FeaturedChangelogContent({
         onActiveFeatureChange={onActiveFeatureChange}
         totalHeight={totalCarouselHeight}
         lockHeightToTallest={lockHeightToTallest}
+        maxHeight={carouselMaxHeight}
       />
       <FeaturedFooter
         ctaText={ctaText}
