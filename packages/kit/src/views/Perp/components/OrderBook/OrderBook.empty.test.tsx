@@ -660,10 +660,15 @@ describe('OrderBook Android horizontal layout', () => {
 describe('OrderBook desktop row flash', () => {
   it('flashes only prices new to the complete book and resets on a market switch', () => {
     jest.useFakeTimers();
-    const animate = jest.fn();
+    const flashing = new Set<HTMLSpanElement>();
+    const animate = jest.fn(function (this: HTMLSpanElement) {
+      flashing.add(this);
+    });
     Object.assign(HTMLSpanElement.prototype, {
       animate,
-      getAnimations: () => [],
+      getAnimations(this: HTMLSpanElement) {
+        return flashing.has(this) ? [{}] : [];
+      },
     });
 
     const levels = (prices: number[], size = '1') =>
@@ -701,19 +706,25 @@ describe('OrderBook desktop row flash', () => {
         duration: 800,
         delay: 400,
       });
-      update({ symbol: 'ETH', bids: levels([55]), asks: levels([56]) });
+      // 79 replaces 104 in the same row while the delayed flash is pending.
+      update({ bids: levels([105, 79]), asks: levels([106, 108]) });
       expect(animate).toHaveBeenCalledTimes(2);
+      expect([...flashing].filter((node) => node.isConnected)).toHaveLength(1);
+      update({ bids: levels([105, 103, 79]), asks: levels([106, 108]) });
+      expect(animate).toHaveBeenCalledTimes(3);
+      update({ symbol: 'ETH', bids: levels([55]), asks: levels([56]) });
+      expect(animate).toHaveBeenCalledTimes(3);
       mockAnimateNewOrderBookLevels = false;
       update({ symbol: 'ETH', bids: levels([54]), asks: levels([57]) });
-      expect(animate).toHaveBeenCalledTimes(2);
+      expect(animate).toHaveBeenCalledTimes(3);
       mockAnimateNewOrderBookLevels = true;
       update({ symbol: 'ETH', bids: levels([53]), asks: levels([58]) });
-      expect(animate).toHaveBeenCalledTimes(2);
+      expect(animate).toHaveBeenCalledTimes(3);
       update({ symbol: 'ETH', bids: levels([52]), asks: levels([59]) });
-      expect(animate).toHaveBeenCalledTimes(4);
+      expect(animate).toHaveBeenCalledTimes(5);
       mockReducedMotion = true;
       update({ symbol: 'ETH', bids: levels([51]), asks: levels([60]) });
-      expect(animate).toHaveBeenCalledTimes(4);
+      expect(animate).toHaveBeenCalledTimes(5);
     } finally {
       Reflect.deleteProperty(HTMLSpanElement.prototype, 'animate');
       Reflect.deleteProperty(HTMLSpanElement.prototype, 'getAnimations');

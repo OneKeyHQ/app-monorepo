@@ -215,7 +215,7 @@ export function DepthBarColumn({
             />
             {flash && flashRefs[index] ? (
               <span
-                key={epoch}
+                key={`${epoch}:${flash.levels[index].price}`}
                 ref={flashRefs[index]}
                 aria-hidden
                 style={{
