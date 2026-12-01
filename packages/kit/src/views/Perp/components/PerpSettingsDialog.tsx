@@ -49,6 +49,7 @@ import {
 } from './PerpLayoutSettings';
 import { PerpMenu } from './PerpMenu';
 import { PerpsActivityCenterContent } from './PerpsActivityCenterAction';
+import { showPerpSigningManagementDialog } from './PerpSigningManagement';
 
 const SETTINGS_PANEL_WIDTH = 360;
 
@@ -336,13 +337,17 @@ function PerpSettingsMainContent({
   showActivityCenterEntry = false,
   showChartPositionSetting = false,
   showGuideEntry = false,
+  showSigningManagementEntry = false,
   onOpenActivityCenter,
   onOpenLayoutSettings,
+  onOpenSigningManagement,
   referralContent,
   showDevSettings = true,
   onOpenGuide,
 }: Omit<IPerpSettingsPopoverContentProps, 'closePopover'> & {
+  showSigningManagementEntry?: boolean;
   onOpenLayoutSettings?: () => void;
+  onOpenSigningManagement?: () => void;
   referralContent?: ReactNode;
   showDevSettings?: boolean;
 }) {
@@ -390,6 +395,21 @@ function PerpSettingsMainContent({
           }}
         />
       </ListItem>
+
+      {showSigningManagementEntry && onOpenSigningManagement ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          title={intl.formatMessage({
+            id: ETranslations.perp_trade_signing__title,
+          })}
+          titleProps={{ size: '$bodyMdMedium' }}
+          onPress={onOpenSigningManagement}
+          testID="perp-signing-management"
+        >
+          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
+        </ListItem>
+      ) : null}
 
       <SpotDustingOptOutSetting />
 
@@ -530,13 +550,18 @@ function PerpSettingsMenuContent({
     });
   };
 
+  const openSigningManagement = () =>
+    closeThenOpen(() => showPerpSigningManagementDialog(intl));
+
   const renderSettingsContent = (referralContent?: ReactNode) => (
     <PerpSettingsMainContent
       referralContent={referralContent}
       showDevSettings={!isPopover}
       showGuideEntry={isPopover && showGuideEntry}
       showChartPositionSetting={isPopover && showChartPositionSetting}
+      showSigningManagementEntry={isPopover && platformEnv.isDev}
       onOpenGuide={() => closeThenOpen(onOpenGuide ?? showGuide)}
+      onOpenSigningManagement={openSigningManagement}
       onOpenLayoutSettings={() =>
         closeThenOpen(() => {
           showPerpLayoutSettingsDialog({
@@ -606,6 +631,9 @@ function PerpSettingsMenuContent({
       popoverFooter={showActivityCenterEntry ? undefined : devSettingsFooter}
       onOpenPortfolio={
         onOpenPortfolio ? () => closeThenOpen(onOpenPortfolio) : undefined
+      }
+      onOpenSigningManagement={
+        platformEnv.isDev && !isPopover ? openSigningManagement : undefined
       }
       renderActivityCenter={
         showActivityCenterEntry
