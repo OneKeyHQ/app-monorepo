@@ -71,19 +71,6 @@ env:
   SOURCE_REF_NAME: ${{ github.event.inputs.source_ref_name || github.ref_name }}
 
 jobs:
-  # Scan the same github.sha used by the verified nightly desktop release.
-  nightly-codacy:
-    needs: windows-signing-source
-    if: github.ref == 'refs/heads/x' && needs.windows-signing-source.outputs.upstream_event == 'schedule'
-    uses: ./.github/workflows/codacy.yml
-    with:
-      nightly: true
-    permissions:
-      contents: read
-      issues: write
-      actions: read
-      security-events: write
-
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
@@ -502,7 +489,6 @@ jobs:
       actions: read
     outputs:
       upstream_verified: ${{ steps.verify.outputs.upstream_verified }}
-      upstream_event: ${{ steps.verify.outputs.upstream_event }}
     steps:
       - name: Verify upstream daily-build run
         id: verify
@@ -553,7 +539,6 @@ jobs:
           fi
 
           echo "upstream_verified=true" >> "$GITHUB_OUTPUT"
-          echo "upstream_event=$(jq -r '.event' <<<"$run")" >> "$GITHUB_OUTPUT"
           echo "Verified daily-build run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME}."
 
   # ═══════════════════════════════════════════════════
