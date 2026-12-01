@@ -10,13 +10,16 @@ on:
   push:
     branches:
       - onekey
-  schedule:
-    - cron: '17 17 * * *'
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: 01-lint-${{ inputs.nightly && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -191,7 +194,7 @@ jobs:
 
   notify-failure:
     needs: lint
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && inputs.nightly
     permissions:
       contents: read
       issues: write

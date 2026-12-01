@@ -5,12 +5,15 @@ on:
     branches: [ "hotfix/*", "release/*" ]
   pull_request:
     branches: [ "x", "hotfix/*", "release/*" ]
-  schedule:
-    - cron: "47 18 * * *"
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: codacy-security-scan-${{ github.event_name }}-${{ inputs.nightly && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -80,7 +83,7 @@ jobs:
 
   notify-failure:
     needs: codacy-security-scan
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && inputs.nightly
     permissions:
       contents: read
       issues: write

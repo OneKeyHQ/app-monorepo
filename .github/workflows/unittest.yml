@@ -24,18 +24,22 @@ on:
   push:
     branches:
       - onekey
-  schedule:
-    - cron: '47 17 * * *'
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
+  group: 02-unittest-${{ inputs.nightly && github.run_id || github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
   cancel-in-progress: true
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
   JEST_SHARD_TOTAL: 3
+  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'push' || inputs.nightly }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -116,7 +120,7 @@ jobs:
           # Branch runs collect coverage for the merged threshold check; PR runs
           # skip the instrumentation cost.
           coverage_args=()
-          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == schedule ]]; then
+          if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
             coverage_args=(
               --coverage
               --coverageDirectory=coverage/shard-${{ matrix.shard }}
@@ -156,7 +160,7 @@ jobs:
 
       - name: Upload Coverage Shard
         uses: actions/upload-artifact@v4
-        if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
+        if: always() && env.COLLECT_JEST_COVERAGE == 'true'
         with:
           name: coverage-report-${{ github.sha }}-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}
           path: coverage/shard-${{ matrix.shard }}/
@@ -208,34 +212,34 @@ jobs:
       # PR runs gate on the shard results only; branch runs also merge coverage
       # and check its thresholds.
       - name: Use Node.js 24.x
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: 24.x
           check-latest: true
 
       - name: Download Coverage Shards
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-report-${{ github.sha }}-shard-*
           path: coverage-shards
 
       - name: Merge Coverage Reports
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         run: |
           node development/scripts/merge-jest-coverage.js coverage-shards coverage "${JEST_SHARD_TOTAL}"
 
       - name: Upload Coverage Report
         uses: actions/upload-artifact@v4
-        if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
+        if: always() && env.COLLECT_JEST_COVERAGE == 'true'
         with:
           name: coverage-report-${{ github.sha }}
           path: coverage/
 
   notify-failure:
     needs: coverage
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && inputs.nightly
     permissions:
       contents: read
       issues: write
