@@ -30,6 +30,7 @@ import {
   LEVERAGE_WRITE_TTL_MS,
   getLiveOrderAssetData,
   getSimpleLeverageRequests,
+  reconcileSimpleLeverage,
   replaceSimplePendingLeverage,
   sameLeverage,
 } from '../../hooks/useLiquidationPrice';
@@ -60,7 +61,8 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     settings.onlyIsolated ? 'isolated' : settings.mode,
   );
   const [pending, setPendingLeverage] = usePerpsSimplePendingLeverageAtom();
-  const loading = pending[settings.scope]?.writing ?? false;
+  const scopedPending = pending[settings.scope];
+  const loading = scopedPending?.writing ?? false;
   const [account] = usePerpsActiveAccountAtom();
   const [asset] = usePerpsActiveAssetAtom();
   const [data] = usePerpsActiveAssetDataAtom();
@@ -79,7 +81,14 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     const live = getLiveOrderAssetData(settings.coin, settings.accountAddress);
     const requests = getSimpleLeverageRequests();
     const previous = requests?.[settings.scope];
-    if (!current || !live || !requests || previous?.writing) return;
+    if (
+      !current ||
+      !live ||
+      !requests ||
+      previous?.writing ||
+      previous?.expiresAfter !== undefined
+    )
+      return;
     const target = { value, type: mode };
     if (!previous && sameLeverage(target, live.leverage)) {
       await dialog.close();
@@ -99,22 +108,23 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         request,
         previous,
       );
-    const waitForTargetFrame = (unsettled?: true) => {
-      const frameAtAck = getLiveOrderAssetData(
-        settings.coin,
-        settings.accountAddress,
-      );
+    const waitForTargetFrame = (expiresAfter?: number) => {
+      const next = {
+        target,
+        writing: false,
+        frameAtAck: getLiveOrderAssetData(
+          settings.coin,
+          settings.accountAddress,
+        ),
+        expiresAfter,
+      };
       replaceSimplePendingLeverage(
         setPendingLeverage,
         settings.scope,
         request,
-        {
-          target,
-          writing: false,
-          frameAtAck,
-          unsettled,
-        },
+        next,
       );
+      return next;
     };
     const book = await backgroundApiProxy.serviceHyperliquid
       .fetchL2BookByCoin({ coin: settings.coin })
@@ -127,12 +137,13 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       return;
     }
     const deadline = timerUtils.wait(LEVERAGE_RECONCILE_INTERVAL_MS);
+    const expiresAfter = book.time + LEVERAGE_WRITE_TTL_MS;
     try {
       await actions.current.updateLeverage({
         tradingUiMode: 'simple',
         asset: settings.assetId,
         expectedAccountAddress: settings.accountAddress,
-        expiresAfter: book.time + LEVERAGE_WRITE_TTL_MS,
+        expiresAfter,
         leverage: value,
         isCross: mode === 'cross',
       });
@@ -141,9 +152,9 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         restorePrevious();
         return;
       }
-      // Allow a retry after the deadline, but keep orders blocked until a target frame.
       await deadline;
-      waitForTargetFrame(true);
+      const next = waitForTargetFrame(expiresAfter);
+      await reconcileSimpleLeverage(settings, next, setPendingLeverage);
       return;
     }
     waitForTargetFrame();
@@ -248,7 +259,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
             testID="perps-simple-leverage-confirm"
             variant="primary"
             size="large"
-            disabled={disabled}
+            disabled={disabled || scopedPending?.expiresAfter !== undefined}
             loading={loading}
             onPress={confirm}
           >

@@ -65,7 +65,12 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 const sdkOrder = perpsTestSdk.order;
 const sdkUpdateLeverage = perpsTestSdk.updateLeverage;
+const sdkNoop = jest.fn().mockResolvedValue({
+  status: 'ok',
+  response: { type: 'default' },
+});
 const exchangeUpdateLeverage = jest.fn();
+const isActionDeadlinePassed = jest.fn();
 const fetchL2BookByCoin = jest.fn(async () => ({ time: Date.now() }));
 const getActiveAssetDataByCoin = jest.fn();
 const orderOpen = jest.fn();
@@ -286,7 +291,10 @@ const mocks = {
       getLocale: () => 'en',
     },
   },
-  '@nktkas/hyperliquid': perpsTestSdkModule,
+  '@nktkas/hyperliquid': {
+    ...perpsTestSdkModule,
+    ExchangeClient: jest.fn(() => ({ ...perpsTestSdk, noop: sdkNoop })),
+  },
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
     hyperLiquidApiClients: {},
   },
@@ -395,6 +403,7 @@ const mocks = {
       serviceHyperliquidExchange: {
         orderOpen,
         updateLeverage: exchangeUpdateLeverage,
+        isActionDeadlinePassed,
       },
       serviceHyperliquidSubscription: {
         getSubscriptionsHandlerDisabledCount: async () => 0,
@@ -856,6 +865,9 @@ describe('Easy orders at the exchange SDK', () => {
       userAccountId: 'wallet-a',
     });
     orderOpen.mockImplementation(exchange.orderOpen.bind(exchange));
+    isActionDeadlinePassed.mockImplementation(
+      exchange.isActionDeadlinePassed.bind(exchange),
+    );
     exchangeUpdateLeverage.mockImplementation(
       async (...args: Parameters<typeof exchange.updateLeverage>) => {
         try {
@@ -1222,67 +1234,82 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it.each(['a target frame', 'a retry followed by a target frame'])(
-    'keeps an interrupted leverage write pending until %s',
-    async (recovery) => {
+  describe('an interrupted leverage write', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function reachFirstUnexpiredProbe() {
       jest.useFakeTimers();
-      try {
-        const bookTime = Date.now() - 3000;
-        fetchL2BookByCoin.mockResolvedValueOnce({ time: bookTime });
-        const page = renderMarginOrder();
-        const dialog = openLeverageDialog(page);
-        const ack = Promise.withResolvers<unknown>();
-        sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
-        await applySelectedLeverage(dialog);
-        await act(async () => {
-          await jest.advanceTimersByTimeAsync(200);
-          jest.setSystemTime(Date.now() + 60_000);
-          ack.reject(
-            Object.assign(new TypeError('Response body interrupted'), {
-              name: 'HttpRequestError',
-            }),
-          );
-        });
-        getActiveAssetDataByCoin.mockImplementation(async () =>
-          buildAssetData(),
+      const bookTime = Date.now() - 3000;
+      fetchL2BookByCoin.mockResolvedValueOnce({ time: bookTime });
+      const page = renderMarginOrder();
+      const dialog = openLeverageDialog(page);
+      const confirm = dialog.getByTestId('perps-simple-leverage-confirm');
+      const ack = Promise.withResolvers<unknown>();
+      sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
+      await applySelectedLeverage(dialog);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(200);
+        jest.setSystemTime(Date.now() + 60_000);
+        ack.reject(
+          Object.assign(new TypeError('Response body interrupted'), {
+            name: 'HttpRequestError',
+          }),
         );
-        await act(async () => jest.advanceTimersByTimeAsync(11_799));
-        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
-        expect(
-          dialog
-            .getByTestId('perps-simple-leverage-confirm')
-            .hasAttribute('disabled'),
-        ).toBe(true);
-        fireEvent.click(dialog.getByTestId('perps-simple-leverage-confirm'));
-        fireEvent.click(dialog.getByText('Dismiss dialog'));
-        await expectWaiting(page);
-        await act(async () => jest.advanceTimersByTimeAsync(1));
-        expect(sdkUpdateLeverage.mock.calls).toEqual([
-          [
-            { asset: 0, leverage: 2, isCross: true },
-            { expiresAfter: bookTime + 10_000 },
-          ],
-        ]);
-        if (recovery === 'a retry followed by a target frame') {
-          await act(async () => jest.advanceTimersByTimeAsync(12_000));
-          await expectWaiting(page);
-          exchangeLeverage = 5;
-          await publishAssetFrame();
-          await act(async () => jest.advanceTimersByTimeAsync(24_000));
-          await expectWaiting(page);
-          await applySelectedLeverage(openLeverageDialog(page));
-          expect(sdkUpdateLeverage).toHaveBeenCalledTimes(2);
-          await expectWaiting(page);
-        }
-        exchangeLeverage = 2;
-        await publishAssetFrame();
-        await expectOrderSize(page, '2');
-        expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
-      } finally {
-        jest.useRealTimers();
-      }
-    },
-  );
+      });
+      getActiveAssetDataByCoin.mockImplementation(async () => buildAssetData());
+      await act(async () => jest.advanceTimersByTimeAsync(11_799));
+      expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+      await expectWaiting(page);
+      await act(async () => jest.advanceTimersByTimeAsync(1));
+      expect(sdkNoop).toHaveBeenCalledWith(
+        { nonce: expect.any(Number) },
+        { expiresAfter: bookTime + 10_000 },
+      );
+      expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
+      await expectWaiting(page);
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(dialog.getByText('Dismiss dialog'));
+      expect(sdkUpdateLeverage.mock.calls).toEqual([
+        [
+          { asset: 0, leverage: 2, isCross: true },
+          { expiresAfter: bookTime + 10_000 },
+        ],
+      ]);
+      return page;
+    }
+
+    async function confirmExpiryOnNextProbe() {
+      sdkNoop.mockRejectedValueOnce(
+        Object.assign(new Error('Action already expired'), {
+          name: 'ApiRequestError',
+          response: { status: 'err', response: 'Action already expired' },
+        }),
+      );
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      expect(getActiveAssetDataByCoin).toHaveBeenCalledWith({
+        coin: 'BTC',
+        user: accountA,
+      });
+    }
+
+    it('keeps orders blocked on a 2× frame and sizes at 2× after confirmed expiry', async () => {
+      const page = await reachFirstUnexpiredProbe();
+      exchangeLeverage = 2;
+      await publishAssetFrame();
+      await expectWaiting(page);
+      await confirmExpiryOnNextProbe();
+      await expectOrderSize(page, '2');
+    });
+
+    it('sizes at the original 10× after confirmed expiry when the write did not apply', async () => {
+      const page = await reachFirstUnexpiredProbe();
+      await confirmExpiryOnNextProbe();
+      await expectOrderSize(page, '10');
+    });
+  });
 
   it.each([true, false])(
     'keeps a reviewed size out of the SDK after leverage changes during the quote (skip confirmation: %s)',

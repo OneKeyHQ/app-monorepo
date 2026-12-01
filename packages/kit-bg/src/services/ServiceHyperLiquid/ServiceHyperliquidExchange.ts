@@ -713,6 +713,35 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
+  async isActionDeadlinePassed(
+    { expiresAfter }: { expiresAfter: number },
+    options: IOrderAccountGuardOptions,
+  ): Promise<boolean> {
+    const expectedAccountAddress =
+      await this._resolveExpectedAccountAddress(options);
+    await this.checkAccountCanTrade();
+    const client = await this.getExchangeClientForTrading({
+      expectedAccountAddress,
+    });
+    this._assertExchangeUserAddress(expectedAccountAddress);
+    this._assertSelectedAccountAddress(expectedAccountAddress);
+    try {
+      await client.noop({ nonce: Date.now() }, { expiresAfter });
+      return false;
+    } catch (error) {
+      const sdkError = error as IApiErrorResponse | undefined;
+      if (
+        sdkError?.name === 'ApiRequestError' &&
+        isHyperLiquidErrorResult(sdkError.response) &&
+        sdkError.response.response === 'Action already expired'
+      ) {
+        return true;
+      }
+      throw error;
+    }
+  }
+
+  @backgroundMethod()
   async updateIsolatedMargin(
     params: IUpdateIsolatedMarginRequest,
     options: IOrderAccountGuardOptions = {},

@@ -458,6 +458,7 @@ function SimpleOrderContent() {
   const targetConfirmed =
     pending &&
     !pending.writing &&
+    pending.expiresAfter === undefined &&
     assetData !== pending.frameAtAck &&
     scopeReady &&
     liveCapacityReady &&
@@ -467,8 +468,7 @@ function SimpleOrderContent() {
     replaceSimplePendingLeverage(setPendingLeverage, leverageScope, pending);
   }, [leverageScope, pending, setPendingLeverage, targetConfirmed]);
   useEffect(() => {
-    if (!pending || pending.writing || pending.unsettled || !accountAddress)
-      return;
+    if (!pending || pending.writing || !accountAddress) return;
     const timer = setInterval(() => {
       if (getSimpleLeverageRequests()?.[leverageScope] === pending) {
         void reconcileSimpleLeverage(

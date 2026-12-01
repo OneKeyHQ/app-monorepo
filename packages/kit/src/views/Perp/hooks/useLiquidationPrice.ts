@@ -121,6 +121,15 @@ export async function reconcileSimpleLeverage(
   expected: IPerpsSimplePendingLeverage,
   setRequests: ISetLeverageRequests,
 ) {
+  if (expected.expiresAfter !== undefined) {
+    const expired = await backgroundApiProxy.serviceHyperliquidExchange
+      .isActionDeadlinePassed(
+        { expiresAfter: expected.expiresAfter },
+        { expectedAccountAddress: accountAddress },
+      )
+      .catch(() => false);
+    if (expired !== true) return false;
+  }
   const actual = await backgroundApiProxy.serviceHyperliquid
     .getActiveAssetDataByCoin({ coin, user: accountAddress })
     .catch(() => undefined);

@@ -31,6 +31,7 @@ interface IMockExchangeClient {
   order: jest.Mock<Promise<IOrderResponse>, [IOrderRequest]>;
   modify: jest.Mock;
   updateLeverage: jest.Mock;
+  noop: jest.Mock;
   updateIsolatedMargin: jest.Mock;
   userSetAbstraction: jest.Mock<
     Promise<unknown>,
@@ -95,6 +96,7 @@ jest.mock('@nktkas/hyperliquid', () => ({
         updateLeverage: jest
           .fn()
           .mockResolvedValue({ status: 'ok', response: { type: 'default' } }),
+        noop: jest.fn().mockResolvedValue({ status: 'ok' }),
         updateIsolatedMargin: jest
           .fn()
           .mockResolvedValue({ status: 'ok', response: { type: 'default' } }),
@@ -602,6 +604,17 @@ describe('ServiceHyperliquidExchange account guard', () => {
       () => service.updateLeverage({ asset: 0, isCross: true, leverage: 5 }),
     ],
     [
+      'deadline probe',
+      () => {
+        const probe = service.isActionDeadlinePassed(
+          { expiresAfter: Date.now() + 10_000 },
+          { expectedAccountAddress: ADDRESS_A },
+        );
+        selectAccount(ADDRESS_B);
+        return probe;
+      },
+    ],
+    [
       'margin',
       () =>
         service.updateIsolatedMargin(margin, {
@@ -626,7 +639,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
         orderCalls(),
         client.updateLeverage.mock.calls.length,
         client.updateIsolatedMargin.mock.calls.length,
-      ]).toEqual([0, 0, 0]);
+        client.noop.mock.calls.length,
+      ]).toEqual([0, 0, 0, 0]);
       expect(result).toMatchObject({
         message: expect.stringContaining(accountChangedMessage),
       });
