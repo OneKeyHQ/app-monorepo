@@ -106,12 +106,18 @@ jobs:
 
       - name: 'Setup ENV'
         run: |
+          set -euo pipefail
           eval "$(node -e 'const v=require("./apps/ext/package.json").version; console.log("pkg_version="+v)')"
           echo '$pkg_version='$pkg_version
-          echo "PKG_VERSION=$pkg_version" >> $GITHUB_ENV
+          echo "PKG_VERSION=$pkg_version" >> "$GITHUB_ENV"
+
+          checked_out_sha="$(git rev-parse HEAD)"
+          echo "CHECKED_OUT_SHA=$checked_out_sha" >> "$GITHUB_ENV"
+          echo "WORKFLOW_GITHUB_SHA=$checked_out_sha" >> "$GITHUB_ENV"
+          sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=${checked_out_sha}/" .env
 
           artifacts_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          echo "ARTIFACTS_URL=$artifacts_url" >> $GITHUB_ENV
+          echo "ARTIFACTS_URL=$artifacts_url" >> "$GITHUB_ENV"
 
 
       - name: Setup Node
@@ -169,14 +175,14 @@ jobs:
       - name: Upload Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-extension-rn-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA || github.sha }}
+          name: onekey-extension-rn-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.CHECKED_OUT_SHA }}
           path: |
             ./apps/ext/build/_dist/*.zip
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-extension-rn-development-build-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA || github.sha }}
+          name: onekey-extension-rn-development-build-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.CHECKED_OUT_SHA }}
           path: |
             ./apps/ext/build/_development_build_dist/*.zip
 

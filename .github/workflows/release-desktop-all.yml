@@ -514,31 +514,33 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_RUN_ID: ${{ github.event.inputs.upstream_run_id }}
           CHECKOUT_REF: ${{ github.event.inputs.checkout_ref }}
+          INPUT_BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ github.event.inputs.build_bundle_version }}
+          INPUT_ALLOW_SKIP_GPG: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
+          INPUT_UPLOAD_MAS: ${{ github.event.inputs.upload_mas_to_testflight || 'true' }}
+          INPUT_UPLOAD_SNAP: ${{ github.event.inputs.upload_snap_to_store || 'false' }}
         run: |
           set -euo pipefail
 
-          target_sha="$GITHUB_SHA"
-          if [[ -n "$CHECKOUT_REF" ]]; then
-            if [[ ! "$CHECKOUT_REF" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::checkout_ref must be a 40-character lowercase hex commit SHA (${CHECKOUT_REF})"
-              exit 1
-            fi
-            if [[ "$CHECKOUT_REF" != "$GITHUB_SHA" ]]; then
-              compare=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${CHECKOUT_REF}...${GITHUB_SHA}" --jq '.status')
-              if [[ "$compare" != "ahead" && "$compare" != "identical" ]]; then
-                echo "::error::checkout_ref ${CHECKOUT_REF} is not an ancestor of ${GITHUB_SHA} (${compare})"
-                exit 1
-              fi
-            fi
-            target_sha="$CHECKOUT_REF"
+          if [[ -n "$CHECKOUT_REF" && ! "$CHECKOUT_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::checkout_ref must be a 40-character lowercase hex commit SHA (${CHECKOUT_REF})"
+            exit 1
           fi
 
+          # Manual dispatches (no upstream_run_id) may only package the
+          # dispatch SHA itself, so Windows/macOS signing and MAS/Snap
+          # publishing can never be directed at a historical ancestor.
           if [[ -z "$UPSTREAM_RUN_ID" ]]; then
+            if [[ -n "$CHECKOUT_REF" && "$CHECKOUT_REF" != "$GITHUB_SHA" ]]; then
+              echo "::error::Manual dispatch cannot override checkout_ref (${CHECKOUT_REF}) to differ from dispatch SHA (${GITHUB_SHA}) without a verified upstream_run_id"
+              exit 1
+            fi
             echo "upstream_verified=false" >> "$GITHUB_OUTPUT"
-            echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
-            echo "No upstream_run_id input; Windows signing stays limited to release refs. Using commit ${target_sha}."
+            echo "checkout_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "No upstream_run_id input; packaging dispatch SHA ${GITHUB_SHA}."
             exit 0
           fi
+
           if [[ ! "$UPSTREAM_RUN_ID" =~ ^[0-9]+$ ]]; then
             echo "::error::upstream_run_id must be numeric"
             exit 1
@@ -551,8 +553,16 @@ jobs:
           head_sha=$(jq -r '.head_sha' <<<"$run")
           upstream_created_at=$(jq -r '.created_at // ""' <<<"$run")
 
-          if [[ "$workflow_path" != ".github/workflows/daily-build.yml" ]]; then
-            echo "::error::Run ${UPSTREAM_RUN_ID} is not a daily-build run (${workflow_path})"
+          is_daily_build="false"
+          if [[ "$workflow_path" == ".github/workflows/daily-build.yml" ]]; then
+            is_daily_build="true"
+          elif [[ "$workflow_path" == ".github/workflows/daily-build-dev.yml" ]]; then
+            if [[ "$INPUT_UPLOAD_MAS" == "true" || "$INPUT_UPLOAD_SNAP" == "true" ]]; then
+              echo "::error::daily-build-dev run ${UPSTREAM_RUN_ID} cannot enable TestFlight or Snap Store uploads"
+              exit 1
+            fi
+          else
+            echo "::error::Run ${UPSTREAM_RUN_ID} is not a daily-build or daily-build-dev run (${workflow_path})"
             exit 1
           fi
           if [[ "$head_repo" != "$GITHUB_REPOSITORY" ]]; then
@@ -564,8 +574,9 @@ jobs:
             exit 1
           fi
 
-          # Bind upstream_run_id to this dispatch so a historical daily-build
-          # run ID cannot be replayed to authorize signing an old snapshot.
+          # Bind upstream_run_id to this dispatch via timestamp proximity and
+          # the upstream run's immutable workflow-params artifact so a caller
+          # cannot replay an unrelated run ID to authorize an old snapshot.
           # Using this run's created_at keeps reruns of the same dispatch valid.
           this_created_at=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq '.created_at // ""')
           if [[ -z "$upstream_created_at" || -z "$this_created_at" ]]; then
@@ -579,12 +590,45 @@ jobs:
             echo "::error::Run ${UPSTREAM_RUN_ID} (${upstream_created_at}) is not bound to this dispatch (${this_created_at}, delta=${age_seconds}s)"
             exit 1
           fi
-          if [[ -n "$CHECKOUT_REF" ]]; then
-            if [[ "$head_sha" != "$CHECKOUT_REF" ]]; then
-              echo "::error::Run ${UPSTREAM_RUN_ID} built ${head_sha}, which does not match checkout_ref ${CHECKOUT_REF}"
-              exit 1
-            fi
-          elif [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "workflow-params" and (.expired | not)) | .id' | head -n 1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Upstream run ${UPSTREAM_RUN_ID} has no active workflow-params artifact to bind build parameters"
+            exit 1
+          fi
+          params_zip="${RUNNER_TEMP}/upstream-workflow-params.zip"
+          params_dir="${RUNNER_TEMP}/upstream-workflow-params"
+          rm -rf "$params_zip" "$params_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+          unzip -qo "$params_zip" -d "$params_dir"
+          params_file="${params_dir}/params.env"
+          if [[ ! -f "$params_file" ]]; then
+            echo "::error::Upstream workflow-params artifact for run ${UPSTREAM_RUN_ID} is missing params.env"
+            exit 1
+          fi
+          upstream_build_number=""
+          upstream_bundle_version=""
+          upstream_allow_skip_gpg=""
+          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
+            case "$key" in
+              WORKFLOW_BUILD_NUMBER) upstream_build_number="$value" ;;
+              WORKFLOW_BUNDLE_VERSION) upstream_bundle_version="$value" ;;
+              ONEKEY_ALLOW_SKIP_GPG_VERIFICATION) upstream_allow_skip_gpg="$value" ;;
+            esac
+          done < "$params_file"
+          rm -rf "$params_zip" "$params_dir"
+
+          if [[ "$INPUT_BUILD_NUMBER" != "$upstream_build_number" || "$INPUT_BUILD_BUNDLE_VERSION" != "$upstream_bundle_version" || "$INPUT_ALLOW_SKIP_GPG" != "$upstream_allow_skip_gpg" ]]; then
+            echo "::error::Dispatch inputs do not match upstream run ${UPSTREAM_RUN_ID} workflow-params"
+            exit 1
+          fi
+
+          if [[ -n "$CHECKOUT_REF" && "$head_sha" != "$CHECKOUT_REF" ]]; then
+            echo "::error::Run ${UPSTREAM_RUN_ID} built ${head_sha}, which does not match checkout_ref ${CHECKOUT_REF}"
+            exit 1
+          fi
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
             # Accept the verified run's commit as an ancestor of the packaged
             # commit, so a push during the daily-build run cannot silently
             # downgrade the artifacts to unsigned.
@@ -596,9 +640,9 @@ jobs:
           fi
           target_sha="$head_sha"
 
-          echo "upstream_verified=true" >> "$GITHUB_OUTPUT"
+          echo "upstream_verified=${is_daily_build}" >> "$GITHUB_OUTPUT"
           echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
-          echo "Verified daily-build run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME} at ${target_sha}."
+          echo "Verified ${workflow_path} run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME} at ${target_sha} (upstream_verified=${is_daily_build})."
 
   # ═══════════════════════════════════════════════════
   # Windows runner: Win NSIS + WinMS (Microsoft Store)

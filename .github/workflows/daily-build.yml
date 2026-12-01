@@ -134,7 +134,7 @@ jobs:
         with:
           name: workflow-params
           path: workflow-data/params.env
-          retention-days: 1
+          retention-days: 7
 
       - name: Dispatch desktop release
         env:
