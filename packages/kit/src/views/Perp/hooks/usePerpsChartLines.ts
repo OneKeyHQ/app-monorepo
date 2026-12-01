@@ -11,6 +11,11 @@ import {
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SPOT_ASSET_ID_OFFSET } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
+import {
+  filterPerpsChartLines,
+  getPerpsChartTradeSettings,
+} from '../utils/perpsChartTradeSettings';
+
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedOpenOrdersByCoin } from './usePerpsAccountScopedOpenOrdersByCoin';
 import { useActivePerpsChartInstrument } from './usePerpsChartInstrument';
@@ -38,7 +43,9 @@ export function usePerpsChartLines({
   const [
     { openOrders: spotOpenOrders, accountAddress: spotOrdersAccountAddress },
   ] = useSpotActiveOpenOrdersAtom();
-  const [{ showChartLines }] = usePerpsCustomSettingsAtom();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const { showChartLines, showLiquidationLine } =
+    getPerpsChartTradeSettings(customSettings);
   const normalizedUserAddress = normalizePerpsAccountAddress(userAddress);
 
   const currentOrders = useMemo(() => {
@@ -83,15 +90,18 @@ export function usePerpsChartLines({
   ]);
 
   return useMemo(() => {
-    if (!normalizedUserAddress || showChartLines === false) {
+    if (!normalizedUserAddress || (!showChartLines && !showLiquidationLine)) {
       return [];
     }
-    return buildAllLinesForSymbol(
-      perpsPositions,
-      currentOrders,
-      symbol,
-      szDecimals,
-      intl,
+    return filterPerpsChartLines(
+      buildAllLinesForSymbol(
+        perpsPositions,
+        currentOrders,
+        symbol,
+        szDecimals,
+        intl,
+      ),
+      { showChartLines, showLiquidationLine },
     );
   }, [
     perpsPositions,
@@ -100,6 +110,7 @@ export function usePerpsChartLines({
     symbol,
     szDecimals,
     showChartLines,
+    showLiquidationLine,
     intl,
   ]);
 }

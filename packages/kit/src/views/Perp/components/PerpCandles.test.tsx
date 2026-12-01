@@ -1,4 +1,4 @@
-import type { ContextType, ReactNode } from 'react';
+import type { ContextType, ReactElement, ReactNode } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react-native';
 
@@ -31,8 +31,11 @@ import {
   PerpMarketWorkspacePanel,
 } from './MarketDetail/PerpMarketWorkspacePanel';
 import { PerpCandles } from './PerpCandles';
+import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
+// What the page adds to the chart tools of the desktop controls row.
+let mockChartTools: ReactNode;
 let mockAccountAddress: string | undefined;
 let mockCoin = 'ETH';
 let mockInstrumentMode: 'perp' | 'spot' = 'perp';
@@ -235,6 +238,13 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
         TradingViewChartModeSelectContext: typeof TradingViewChartModeSelectContext;
       }>('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls');
     mockWorkspaceSelect = useContext(SelectContext);
+    const { TradingViewDesktopChartToolsContext: ToolsContext } =
+      jest.requireActual<
+        typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext')
+      >(
+        '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext',
+      );
+    mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
   },
   // The grid itself is covered beside the component; here it only has to hand
@@ -365,6 +375,13 @@ jest.mock(
             '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls',
           );
         mockWorkspaceSelect = useContext(SelectContext);
+        const { TradingViewDesktopChartToolsContext: ToolsContext } =
+          jest.requireActual<
+            typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext')
+          >(
+            '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext',
+          );
+        mockChartTools = useContext(ToolsContext);
 
         mockTradingViewChart(props);
         mockChartUserAddress(props.userAddress);
@@ -399,6 +416,7 @@ beforeEach(() => {
   mockPendingActiveSource = undefined;
   mockLatestTrades = {};
   mockStreamedTrades = [];
+  mockChartTools = undefined;
 });
 
 function getChartProps(coin: string) {
@@ -420,6 +438,39 @@ function getPanelPrices(view: ReturnType<typeof render>) {
     return [children, color];
   });
 }
+
+describe('chart trade settings', () => {
+  it.each(['native', 'tradingView'] as const)(
+    'adds them to the desktop controls row of the %s chart',
+    (chartMode) => {
+      const native = jest.replaceProperty(platformEnv, 'isNative', false);
+      try {
+        mockCustomSettings = { chartMode, showChartLines: false };
+        render(<PerpCandles />);
+
+        const tools = mockChartTools as ReactElement<{
+          showQuickOrder: boolean;
+        }>;
+        expect(tools.type).toBe(PerpChartTradeSettingsPopover);
+        expect(tools.props.showQuickOrder).toBe(true);
+      } finally {
+        native.restore();
+      }
+    },
+  );
+
+  it('leaves them out of native layouts, whose charts take no orders', () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(<PerpCandles />);
+
+      expect(mockNativeChart).toHaveBeenCalled();
+      expect(mockChartTools).toBeNull();
+    } finally {
+      native.restore();
+    }
+  });
+});
 
 describe('split view', () => {
   const ethSource: ITradingViewNativeSource = {

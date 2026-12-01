@@ -13,7 +13,11 @@ import {
 import { showSetTpslDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal';
 import { showLimitOrderDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/panels/LimitOrderForm';
 import { useEnsureTradingEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
-import { usePerpsCandlesWebviewMountedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getPerpsChartTradeSettings } from '@onekeyhq/kit/src/views/Perp/utils/perpsChartTradeSettings';
+import {
+  usePerpsCandlesWebviewMountedAtom,
+  usePerpsCustomSettingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -307,6 +311,10 @@ export function TradingViewPerpsV2(
     ...stackStyle
   } = props;
   const [, setMounted] = usePerpsCandlesWebviewMountedAtom();
+  const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
+  const isQuickOrderEnabled =
+    enablePerpsTradingUi &&
+    getPerpsChartTradeSettings(perpsCustomSettings).enableChartQuickOrder;
   const webRef = useRef<IWebViewRef | null>(null);
   const {
     initialInterval,
@@ -520,6 +528,23 @@ export function TradingViewPerpsV2(
     syncOnReady: !reloadOnSymbolChange || isSpotDisplayNameSyncRequired,
   });
 
+  // The chart offers its order entries until told otherwise, so every chart
+  // that becomes ready gets the setting, as does every change of it. It is
+  // sent again once the lines are ready: the chart starts listening between
+  // its two ready reports.
+  useEffect(() => {
+    if (!enablePerpsTradingUi || !isChartContentReady) return;
+    webRef.current?.sendMessageViaInjectedScript({
+      type: MESSAGE_TYPES.PERPS_TV_QUICK_ORDER_SYNC,
+      payload: { enabled: isQuickOrderEnabled },
+    });
+  }, [
+    enablePerpsTradingUi,
+    isChartContentReady,
+    isChartLinesReady,
+    isQuickOrderEnabled,
+  ]);
+
   const processedCollapseChartExpandSignalRef = useRef(0);
 
   useEffect(() => {
@@ -644,7 +669,9 @@ export function TradingViewPerpsV2(
 
   const onChartOrderIntent = useCallback(
     async (payload: ITVChartOrderIntentPayload) => {
-      if (!enablePerpsTradingUi) return;
+      // Also covers a chart that has not applied the quick order sync yet, or
+      // is too old to know it.
+      if (!isQuickOrderEnabled) return;
 
       const generation = chartOrderGenerationRef.current;
       // Fire-and-forget handler: self-own errors to avoid unhandled rejections.
@@ -690,8 +717,8 @@ export function TradingViewPerpsV2(
       closeChartOrderDialog,
       displayCoin,
       displayPair,
-      enablePerpsTradingUi,
       intl,
+      isQuickOrderEnabled,
       sourcePage,
     ],
   );

@@ -15,6 +15,7 @@ import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/con
 import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
+  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -25,13 +26,20 @@ import {
   getPerpsAccountKey,
   isPerpsAccountSelectionResolved,
 } from '../utils/accountScopedData';
+import { getPerpsChartTradeSettings } from '../utils/perpsChartTradeSettings';
 
 import { useActiveTradeDisplay } from './useActiveTradeDisplay';
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { usePerpsMidPrice } from './usePerpsMidPrice';
 
-export function usePerpsChartOrderMenu(enabled: boolean) {
+// `canTrade` is whether this chart may place orders at all; the quick order
+// setting then decides whether its price menu is offered.
+export function usePerpsChartOrderMenu(canTrade: boolean) {
   const intl = useIntl();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const enabled =
+    canTrade &&
+    getPerpsChartTradeSettings(customSettings).enableChartQuickOrder;
   const sourcePage = useOverlayPageScope();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [account] = usePerpsActiveAccountAtom();
