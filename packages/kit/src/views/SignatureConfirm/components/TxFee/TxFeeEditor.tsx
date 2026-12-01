@@ -54,7 +54,10 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  CONFIRM_HAIRLINE,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmFieldRow,
   getSignatureConfirmPressProps,
@@ -2519,8 +2522,7 @@ function TxFeeEditor(props: IProps) {
             top={0}
             left={0}
             right={0}
-            height={StyleSheet.hairlineWidth}
-            bg="$borderSubdued"
+            {...CONFIRM_HAIRLINE}
             pointerEvents="none"
           />
           {[...feeDetailsItems, ...(isMultiTxs ? [] : feeOverviewItems)].map(

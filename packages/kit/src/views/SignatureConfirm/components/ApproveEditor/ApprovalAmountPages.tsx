@@ -3,7 +3,6 @@ import type { MutableRefObject, ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
   Icon,
@@ -31,6 +30,7 @@ import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureC
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { CONFIRM_HAIRLINE_WIDTH } from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmMenu,
   SignatureConfirmMenuSave,
@@ -509,7 +509,7 @@ export function ApprovalAmountCustom({
       )}
       <YStack
         pt="$1"
-        borderTopWidth={StyleSheet.hairlineWidth}
+        borderTopWidth={CONFIRM_HAIRLINE_WIDTH}
         borderTopColor="$borderSubdued"
       >
         <XStack

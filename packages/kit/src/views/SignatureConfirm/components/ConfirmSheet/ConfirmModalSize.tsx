@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
+import { StyleSheet } from 'react-native';
+
 import { useMedia } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -22,6 +24,21 @@ export const CONFIRM_WIDE_LINE = {
   borderTopWidth: 0.5,
   borderTopColor: '$neutral5',
 } as const;
+
+// On a small screen the page's lines are the thinnest the screen draws. On the web StyleSheet's hairline is 1 px, two
+// device pixels on most screens, so there they are as thin as the modal's.
+export const CONFIRM_HAIRLINE_WIDTH = platformEnv.isNative
+  ? StyleSheet.hairlineWidth
+  : CONFIRM_WIDE_LINE.borderTopWidth;
+
+// The same line standing on its own: a bar on native, where iOS can drop a one-sided hairline border, and a border on the
+// web, where a bar that thin can fall between two pixels.
+export const CONFIRM_HAIRLINE = platformEnv.isNative
+  ? ({ height: CONFIRM_HAIRLINE_WIDTH, bg: '$borderSubdued' } as const)
+  : ({
+      borderTopWidth: CONFIRM_HAIRLINE_WIDTH,
+      borderTopColor: '$borderSubdued',
+    } as const);
 
 const MODAL_HEADER_PROPS = {
   // A click outside does nothing: leaving is ✕ or Reject.

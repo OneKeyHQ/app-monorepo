@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import {
@@ -27,6 +26,7 @@ import {
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
 import {
+  CONFIRM_HAIRLINE_WIDTH,
   CONFIRM_WIDE_LINE,
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
@@ -1060,7 +1060,7 @@ function SignatureConfirmPageBody(props: IProps) {
           {...(isWide
             ? CONFIRM_WIDE_LINE
             : ({
-                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopWidth: CONFIRM_HAIRLINE_WIDTH,
                 borderTopColor: '$borderSubdued',
               } as const))}
           pt={rowsPt}

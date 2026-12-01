@@ -11,7 +11,6 @@ import type { KeyboardEvent, ReactNode, Ref } from 'react';
 
 import { useController } from 'react-hook-form';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
   DashText,
@@ -34,6 +33,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
+  CONFIRM_HAIRLINE,
   CONFIRM_WIDE_LINE,
   useConfirmValueSize,
   useIsConfirmWide,
@@ -369,11 +369,7 @@ export function SignatureConfirmMoreToggle({
   const isWide = useIsConfirmWide();
   const lineProps = isWide
     ? CONFIRM_WIDE_LINE
-    : ({
-        height: StyleSheet.hairlineWidth,
-        scaleY: lineScale,
-        bg: '$borderSubdued',
-      } as const);
+    : { ...CONFIRM_HAIRLINE, scaleY: lineScale };
   return (
     <XStack
       aria-expanded={isOpen}
