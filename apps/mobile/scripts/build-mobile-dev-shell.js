@@ -270,21 +270,59 @@ function hasSpecRepoChecksumChange(iosDirectory, output) {
   return changedPods.some((name) => specRepoPods.has(name));
 }
 
+function normalizePrivacyAccessedApis(plist) {
+  const apis = plist?.NSPrivacyAccessedAPITypes;
+  if (
+    !Array.isArray(apis) ||
+    !apis.every((api) => typeof api?.NSPrivacyAccessedAPIType === 'string')
+  ) {
+    return plist;
+  }
+
+  // React Native aggregates these categories and reason codes in pod traversal order.
+  const sortedApis = apis
+    .map((api) => {
+      const reasons = api.NSPrivacyAccessedAPITypeReasons;
+      if (
+        !Array.isArray(reasons) ||
+        !reasons.every((reason) => typeof reason === 'string')
+      ) {
+        return api;
+      }
+      return { ...api, NSPrivacyAccessedAPITypeReasons: reasons.toSorted() };
+    })
+    .toSorted((first, second) => {
+      const left = first.NSPrivacyAccessedAPIType;
+      const right = second.NSPrivacyAccessedAPIType;
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return 0;
+    });
+  return { ...plist, NSPrivacyAccessedAPITypes: sortedApis };
+}
+
 function restoreUnchangedPlistFiles(snapshots) {
-  const parsePlist = (input) =>
-    JSON.parse(
+  const parsePlist = (filePath, input) => {
+    const plist = JSON.parse(
       runForOutput('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], {
         input,
       }),
     );
+    return path.basename(filePath) === 'PrivacyInfo.xcprivacy'
+      ? normalizePrivacyAccessedApis(plist)
+      : plist;
+  };
   for (const [filePath, originalBytes] of snapshots) {
     if (fs.existsSync(filePath)) {
       const installedBytes = fs.readFileSync(filePath);
       if (
         !installedBytes.equals(originalBytes) &&
-        isDeepStrictEqual(parsePlist(originalBytes), parsePlist(installedBytes))
+        isDeepStrictEqual(
+          parsePlist(filePath, originalBytes),
+          parsePlist(filePath, installedBytes),
+        )
       ) {
-        // CocoaPods can rewrite plist files without changing build settings.
+        // Preserve the checkout bytes when CocoaPods makes an equivalent rewrite.
         fs.writeFileSync(filePath, originalBytes);
       }
     }
