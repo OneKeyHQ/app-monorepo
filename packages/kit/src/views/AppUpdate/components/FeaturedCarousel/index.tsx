@@ -620,8 +620,12 @@ export const FeaturedCarousel = forwardRef<
               />
             );
             // The locked region may be shorter than this slide when it is
-            // capped to the sheet, so let the slide scroll inside it.
-            return lockHeightToTallest ? (
+            // capped to the sheet, so let the slide scroll inside it. Only the
+            // active slide gets a scroll view: Android's BottomSheetBehavior
+            // binds to the first nested-scrolling child it finds on layout, so
+            // an offscreen neighbour's scroll view would hijack vertical drags.
+            // Swapping the view type on activation also forces that re-layout.
+            return lockHeightToTallest && i === activeIndex ? (
               <ScrollView
                 flex={1}
                 bounces={false}
