@@ -997,6 +997,101 @@ describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
     expect(getStored()?.failReason).toBeUndefined();
   });
 
+  it.each([
+    ['more', '7'],
+    ['less', '5.5'],
+  ])(
+    'stops signing when the prepared transaction sends %s than the amount approved',
+    async (_name, sentAmount) => {
+      const destination = {
+        ...DESTINATION,
+        contractAddress: TOKEN,
+        minAmount: '5',
+      };
+      mockClient.post.mockResolvedValue(
+        answer(
+          buildView({
+            contractAddress: TOKEN,
+            authorizedDestination: destination,
+          }),
+        ),
+      );
+      const { service, getStored } = createService(
+        buildAuthorizedSession({ contractAddress: TOKEN, destination }),
+        {
+          buildDecodedTx: decoded(
+            transferAction({ amount: sentAmount, contractAddress: TOKEN }),
+          ),
+        },
+      );
+      const verifyAmount = (amount: string) =>
+        service.verifyBeforeSign({
+          localId: LOCAL_ID,
+          toAddress: ADDRESS,
+          accountId: ACCOUNT_ID,
+          unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
+          isPreSign: true,
+          amount,
+        });
+
+      // Rebuilt after the user approved 6: the recipient is right and the
+      // amount clears the minimum, but it is not the amount approved.
+      await expect(verifyAmount('6')).rejects.toMatchObject({
+        code: EBinanceDepositLocalErrorCode.VerifyFailed,
+      });
+      expect(mockClient.post).not.toHaveBeenCalled();
+      // Nothing is wrong with the address: the session stays.
+      expect(getStored()?.failReason).toBeUndefined();
+      expect(getStored()?.destination).toBeDefined();
+
+      // And the signing step does not sign what the check refused.
+      await expect(
+        service.assertSigningPayload({
+          networkId: ASSET.networkId,
+          accountId: ACCOUNT_ID,
+          unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
+        }),
+      ).rejects.toMatchObject({
+        code: EBinanceDepositLocalErrorCode.VerifyFailed,
+      });
+
+      await expect(verifyAmount(sentAmount)).resolves.toBeUndefined();
+      await expect(
+        service.assertSigningPayload({
+          networkId: ASSET.networkId,
+          accountId: ACCOUNT_ID,
+          unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
+
+  it('holds a native Max send to what the confirm page left of it', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      buildDecodedTx: decoded(transferAction({ amount: '0.98' })),
+    });
+    const verifyMax = (nativeMaxSendAmount: string) =>
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: ADDRESS,
+        accountId: ACCOUNT_ID,
+        unsignedTx: { uuid: TX_UUID, encodedTx: {} } as never,
+        isPreSign: true,
+        // The whole balance, as the amount page held it before the fee.
+        amount: '1',
+        nativeMaxSendAmount,
+      });
+
+    await expect(verifyMax('0.99')).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+    expect(getStored()?.failReason).toBeUndefined();
+
+    await expect(verifyMax('0.98')).resolves.toBeUndefined();
+    await expect(verifyMax('0.980')).resolves.toBeUndefined();
+  });
+
   it('does not pass a transaction whose signed digest does not cover the decoded fields', async () => {
     mockClient.post.mockResolvedValue(answer(buildView()));
     mockVerifyUnsignedTxDigest.mockResolvedValue(false);
@@ -2079,11 +2174,12 @@ describe('ServiceBinanceDeposit.assertSigningPayload', () => {
     expect(decodeXrp).not.toHaveBeenCalled();
   });
 
-  it('holds the signer to the latest check only', async () => {
+  it('does not sign a transaction whose latest check did not pass', async () => {
     const { service } = await checkedService();
     mockClient.post.mockRejectedValue(new Error('offline'));
 
-    // The next check did not pass: the earlier one no longer stands for it.
+    // Checked again, and this time not passed: the earlier pass no longer
+    // stands for the transaction.
     await expect(
       service.verifyBeforeSign({
         localId: LOCAL_ID,
@@ -2096,12 +2192,14 @@ describe('ServiceBinanceDeposit.assertSigningPayload', () => {
     ).rejects.toMatchObject({
       code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
     });
-    decodeXrp.mockClear();
 
+    await expect(sign(service, payload())).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+    // Another transaction is still none of this check's business.
     await expect(
-      sign(service, payload({ DestinationTag: 1 })),
+      sign(service, { uuid: 'another-tx', encodedTx: {} }),
     ).resolves.toBeUndefined();
-    expect(decodeXrp).not.toHaveBeenCalled();
   });
 });
 

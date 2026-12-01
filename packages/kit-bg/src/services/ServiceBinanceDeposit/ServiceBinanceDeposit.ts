@@ -116,16 +116,17 @@ class ServiceBinanceDeposit extends ServiceBase {
   // A bind is running or about to start; further returns are dropped.
   private bindPending = false;
 
-  // The transfer that passed the check before signing, under the uuid of its
-  // transaction, for the signing step to hold the final payload against.
-  // Memory only; the next check replaces it.
+  // The transaction the latest check before signing was for, by its uuid,
+  // and the transfer that check passed, for the signing step to hold the
+  // final payload against. Without a transfer the check has not passed, and
+  // the transaction is not signed. Memory only; the next check replaces it.
   private signGuard:
     | {
         localId: string;
-        networkId: string;
         accountId: string;
         uuid: string;
-        transfer: IBinanceDepositTransfer;
+        networkId?: string;
+        transfer?: IBinanceDepositTransfer;
       }
     | undefined;
 
@@ -509,7 +510,8 @@ class ServiceBinanceDeposit extends ServiceBase {
   // an address that is simply gone (DestinationInvalid), from a pause or the
   // rate limit (the server's code) and from no answer or a transaction that
   // could not be read (VerifyUnavailable); the last two leave the session as
-  // it is.
+  // it is, and so does a transaction that sends another amount than the one
+  // approved.
   @backgroundMethod()
   async verifyBeforeSign({
     localId,
@@ -536,9 +538,13 @@ class ServiceBinanceDeposit extends ServiceBase {
     // What a native Max send carries once the confirm page took the fee out.
     nativeMaxSendAmount?: string;
   }): Promise<void> {
-    // A new check stands in for the one before it.
+    // A new check stands in for the one before it. Until this one passes,
+    // the transaction it is for is not signed.
     if (this.signGuard?.localId === localId) {
       this.signGuard = undefined;
+    }
+    if (isPreSign && accountId && unsignedTx?.uuid) {
+      this.signGuard = { localId, accountId, uuid: unsignedTx.uuid };
     }
     const session = await this.getSession(localId);
     const shown = session?.destination;
@@ -579,6 +585,23 @@ class ServiceBinanceDeposit extends ServiceBase {
         await this.failSession(localId, 'conflict');
         throw this.buildError(EBinanceDepositLocalErrorCode.VerifyFailed);
       }
+      // The transaction may have been rebuilt by a remote service after the
+      // user approved the send: a TRON transfer is, once energy was rented
+      // for it or its Max amount was set. It has to send the amount the
+      // user approved: what the confirm page left of a native Max send, or
+      // else what the amount page put in the transfer. Nothing is wrong
+      // with the address, so the session stays.
+      const approvedAmount =
+        !session.contractAddress && nativeMaxSendAmount !== undefined
+          ? nativeMaxSendAmount
+          : amount;
+      if (
+        isPreSign &&
+        approvedAmount !== undefined &&
+        !transfer.amount.eq(approvedAmount)
+      ) {
+        throw this.buildError(EBinanceDepositLocalErrorCode.VerifyFailed);
+      }
     }
     const check = await this.checkReleasedAddress(session);
     if (check.stands) {
@@ -593,9 +616,9 @@ class ServiceBinanceDeposit extends ServiceBase {
       if (isPreSign && transfer && accountId && unsignedTx?.uuid) {
         this.signGuard = {
           localId,
-          networkId: session.networkId,
           accountId,
           uuid: unsignedTx.uuid,
+          networkId: session.networkId,
           transfer,
         };
       }
@@ -618,10 +641,11 @@ class ServiceBinanceDeposit extends ServiceBase {
   }
 
   // Called by the send service with the transaction as it goes to the
-  // signer, after every step that may still rewrite it. A transaction that
-  // passed the check before signing is signed as that check read it, or not
-  // at all: the same recipient, asset, tag and amount, for a session that
-  // still holds its address. Any other transaction is left alone.
+  // signer, after every step that may still rewrite it. A transaction the
+  // check before signing was asked about is signed as that check read it, or
+  // not at all: the check passed, and the payload has the same recipient,
+  // asset, tag and amount, for a session that still holds its address. Any
+  // other transaction is left alone.
   async assertSigningPayload({
     networkId,
     accountId,
@@ -635,7 +659,8 @@ class ServiceBinanceDeposit extends ServiceBase {
     if (!guard || !unsignedTx.uuid || unsignedTx.uuid !== guard.uuid) {
       return;
     }
-    const session = await this.getSession(guard.localId);
+    const checked = guard.transfer;
+    const session = checked ? await this.getSession(guard.localId) : undefined;
     const transfer =
       session?.destination &&
       guard.networkId === networkId &&
@@ -643,11 +668,12 @@ class ServiceBinanceDeposit extends ServiceBase {
         ? await this.readPreparedTransfer({ session, accountId, unsignedTx })
         : undefined;
     if (
+      !checked ||
       !transfer ||
-      transfer.to !== guard.transfer.to ||
-      transfer.contractAddress !== guard.transfer.contractAddress ||
-      transfer.tag !== guard.transfer.tag ||
-      !transfer.amount.eq(guard.transfer.amount)
+      transfer.to !== checked.to ||
+      transfer.contractAddress !== checked.contractAddress ||
+      transfer.tag !== checked.tag ||
+      !transfer.amount.eq(checked.amount)
     ) {
       // Thrown inside the send, past the confirm page's own check: it has to
       // say what happened by itself.
