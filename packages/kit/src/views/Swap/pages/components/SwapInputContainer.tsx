@@ -42,7 +42,6 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useCurrencyPersistAtom,
-  useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -73,6 +72,7 @@ import {
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   useSwapColdStartDisplayTokens,
 } from '../../hooks/useSwapColdStartDisplayTokens';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import { useSwapSelectedTokenInfo } from '../../hooks/useSwapTokens';
 import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
@@ -244,7 +244,6 @@ const SwapInputContainer = ({
     : undefined;
   const balanceDisplayToken = token?.symbol ? token : tokenSelectorDisplayToken;
   const isXmrBalance = isXmrSwapNetwork(balanceDisplayToken?.networkId);
-  const [, setInAppNotification] = useInAppNotificationAtom();
   const [balanceDisplayCache] = useSwapBalanceDisplayCacheAtom();
   const currentBalanceDisplayAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount ?? accountInfo);
@@ -549,41 +548,19 @@ const SwapInputContainer = ({
     return () => clearTimeout(timer);
   }, [autoFocusOnPageFocus, isRouteFocused]);
 
-  // An input that unmounts while focused never blurs, so the flag it raised
-  // is lowered here; otherwise the bar would rise for the next keyboard.
-  const raisedPercentageBarRef = useRef(false);
-  useEffect(
-    () => () => {
-      if (raisedPercentageBarRef.current) {
-        setInAppNotification((v) => ({
-          ...v,
-          swapPercentageInputStageShowForNative: false,
-        }));
-      }
-    },
-    [setInAppNotification],
-  );
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
 
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard.
     if (direction === ESwapDirectionType.FROM) {
-      raisedPercentageBarRef.current = true;
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: true,
-      }));
+      raisePercentageBar();
     }
   };
 
   const onFromInputBlur = () => {
     // delay to avoid blur when select percentage stage
     if (direction === ESwapDirectionType.FROM) {
-      raisedPercentageBarRef.current = false;
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: false,
-      }));
+      lowerPercentageBar();
     }
     setTimeout(() => {
       setPercentageInputStageShow(false);

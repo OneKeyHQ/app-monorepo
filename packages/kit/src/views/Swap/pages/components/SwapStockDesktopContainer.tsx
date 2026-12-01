@@ -91,6 +91,7 @@ import { useRefreshQuoteWhenStockMarketReopens } from '../../hooks/useRefreshQuo
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccount.utils';
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
   ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
@@ -870,7 +871,6 @@ export function StockAmountInput({
 }) {
   const height = useSwapStockSelection() ? 114 : 124;
   const intl = useIntl();
-  const [, setInAppNotification] = useInAppNotificationAtom();
   const {
     amountFiatValue,
     balanceActionsReady,
@@ -902,39 +902,17 @@ export function StockAmountInput({
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
-  // An input that unmounts while focused never blurs, so the flag it raised
-  // is lowered here; otherwise the bar would rise for the next keyboard.
-  const raisedPercentageBarRef = useRef(false);
-  useEffect(
-    () => () => {
-      if (raisedPercentageBarRef.current) {
-        setInAppNotification((value) => ({
-          ...value,
-          swapPercentageInputStageShowForNative: false,
-        }));
-      }
-    },
-    [setInAppNotification],
-  );
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
   const handleAmountInputFocus = useCallback(() => {
     setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard.
-    raisedPercentageBarRef.current = true;
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: true,
-    }));
-  }, [setInAppNotification]);
+    raisePercentageBar();
+  }, [raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
-    raisedPercentageBarRef.current = false;
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: false,
-    }));
+    lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [setInAppNotification]);
+  }, [lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],

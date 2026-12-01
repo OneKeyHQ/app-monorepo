@@ -27508,6 +27508,7 @@
     "packages/kit/src/views/Swap/hooks/useSwapModalAutoCloseOnBroadcast.ts": 6020,
     "packages/kit/src/views/Swap/hooks/useSwapNavigation.ts": 6869,
     "packages/kit/src/views/Swap/hooks/useSwapNetworks.ts": 3391,
+    "packages/kit/src/views/Swap/hooks/useSwapPercentageBarFlag.ts": 19607,
     "packages/kit/src/views/Swap/hooks/useSwapPro.ts": 23942,
     "packages/kit/src/views/Swap/hooks/useSwapProAmountSlider.ts": 22912,
     "packages/kit/src/views/Swap/hooks/useSwapProMarketData.ts": 6687,

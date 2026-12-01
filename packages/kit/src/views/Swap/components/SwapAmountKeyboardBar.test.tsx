@@ -74,7 +74,6 @@ it('an iPhone mounts the stages under the ID its text field carries', () => {
   const view = render(
     <SwapAmountKeyboardBar
       nativeID={nativeID}
-      disabled
       stageList={[25, 50]}
       onSelectPercentageStage={onSelectPercentageStage}
     />,
@@ -85,9 +84,21 @@ it('an iPhone mounts the stages under the ID its text field carries', () => {
   );
   const stages = view.getByTestId('stages');
   expect(stages.getAttribute('data-stages')).toBe('25,50');
-  expect(stages.getAttribute('data-disabled')).toBe('true');
+  expect(stages.getAttribute('data-disabled')).toBe('false');
   stages.click();
   expect(onSelectPercentageStage).toHaveBeenCalledWith(50);
+});
+
+// The stages refuse a press while disabled (covered with PercentageStageRow);
+// the bar only has to hand the state on.
+it('a host that is not ready hands the stages their disabled state', () => {
+  const { result } = renderHook(() => useSwapAmountKeyboardBarID(true));
+
+  const view = render(
+    <SwapAmountKeyboardBar nativeID={result.current} disabled />,
+  );
+
+  expect(view.getByTestId('stages').getAttribute('data-disabled')).toBe('true');
 });
 
 it('two amount inputs never share a bar', () => {
