@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IIconButtonProps } from '@onekeyhq/components';
+import type { ITradingViewNativeStorageNamespace } from '@onekeyhq/shared/src/routes/market';
 import type {
   ITradingViewNativeChartLineStyle,
   ITradingViewNativeChartType,
@@ -43,7 +44,7 @@ export type ITradingViewNativeChartDisplayMode =
   | 'default'
   | 'compact'
   | 'marketDetail';
-export type ITradingViewNativeStorageNamespace = 'market' | 'perps' | 'swap';
+export type { ITradingViewNativeStorageNamespace };
 export type ITradingViewNativePriceScaleMode = 'linear' | 'logarithmic';
 export type ITradingViewNativeCandleTimeMode = 'calendar' | 'fixed';
 

@@ -1,8 +1,21 @@
-import type { ISetTpslParams } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal';
-import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
+import type {
+  IPerpsTradeAnalyticsContext,
+  IPerpsTradingUiMode,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 import type { IFill } from '../../types/hyperliquid/sdk';
 import type { TPerpDepositEntrySource } from '../logger/scopes/perp/type';
+
+export interface ISetTpslParams extends IPerpsTradeAnalyticsContext {
+  coin: string;
+  szDecimals: number;
+  assetId: number;
+  expectedAccountAddress: string;
+  isMobile?: boolean;
+  // Seed a single trigger field when opened from a chart position context.
+  presetTriggerPrice?: string;
+  presetTpsl?: 'tp' | 'sl';
+}
 
 export enum EModalPerpRoutes {
   PerpTradeHistoryDetails = 'PerpTradeHistoryDetails',

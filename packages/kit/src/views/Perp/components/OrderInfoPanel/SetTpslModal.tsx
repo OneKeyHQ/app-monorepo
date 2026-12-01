@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type EModalPerpRoutes,
   type IModalPerpParamList,
+  type ISetTpslParams,
 } from '@onekeyhq/shared/src/routes/perp';
 import {
   calculateProfitLoss,
@@ -35,7 +36,6 @@ import {
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
-import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
@@ -65,16 +65,7 @@ import {
 import type { RouteProp } from '@react-navigation/core';
 import type { IntlShape } from 'react-intl';
 
-export interface ISetTpslParams extends IPerpsTradeAnalyticsContext {
-  coin: string;
-  szDecimals: number;
-  assetId: number;
-  expectedAccountAddress: string;
-  isMobile?: boolean;
-  // Seed a single trigger field when opened from a chart position context.
-  presetTriggerPrice?: string;
-  presetTpsl?: 'tp' | 'sl';
-}
+export type { ISetTpslParams };
 
 interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
   inPage?: boolean;
