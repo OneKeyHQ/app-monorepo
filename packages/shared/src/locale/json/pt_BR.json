@@ -4079,6 +4079,7 @@
   "perp_account_mode_updating__msg": "Atualizando modo da conta…",
   "perp_aggressive_limit_buy_price_warning__msg": "Seu preço limite está {percentage}% acima do melhor preço de venda atual de {referencePrice}. A ordem pode ser executada imediatamente ao preço de mercado. Confirme seu preço limite.",
   "perp_aggressive_limit_sell_warning__msg": "Seu preço limite está {percentage}% abaixo do melhor preço de compra atual de {referencePrice}. A ordem pode ser executada imediatamente ao preço de mercado. Confirme seu preço limite.",
+  "perp_animate_new_order_book_levels__title": "Animar novos níveis de preço no livro de ofertas",
   "perp_average_price__title": "Preço médio",
   "perp_backstop_liquidation__title": "Liquidacao backstop",
   "perp_basic_order__title": "Ordem Básica",

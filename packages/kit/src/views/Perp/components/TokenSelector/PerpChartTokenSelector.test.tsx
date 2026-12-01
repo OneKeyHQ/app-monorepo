@@ -37,6 +37,7 @@ const mockPickerUniverse = {
     })),
   ],
   spot: [],
+  spotAssetCtxs: {},
 };
 const mockPickerCtxs = [
   Array.from({ length: 60 }, (_, index) => ({ dayNtlVlm: String(60 - index) })),
@@ -168,6 +169,7 @@ const universe: IPerpChartTokenUniverse = {
     ],
   ],
   spot: [spot('@1', 'SOLV'), spot('PURR/USDC', 'PURR')],
+  spotAssetCtxs: {},
   aliases: { BTC: { aliases: ['bitcoin'] } },
 };
 
@@ -179,16 +181,18 @@ function labels({
   perpFavorites = [],
   spotFavorites = [],
   ctxs = assetCtxsByDex,
+  spotAssetCtxs = universe.spotAssetCtxs,
   favoritesOrder = [],
 }: {
   query?: string;
   perpFavorites?: string[];
   spotFavorites?: string[];
   ctxs?: IPerpsAssetCtx[][];
+  spotAssetCtxs?: IPerpChartTokenUniverse['spotAssetCtxs'];
   favoritesOrder?: { mode: 'perp' | 'spot'; coinName: string }[];
 }) {
   return getPerpChartTokenItems({
-    universe,
+    universe: { ...universe, spotAssetCtxs },
     assetCtxsByDex: ctxs,
     query,
     perpFavorites,
@@ -272,6 +276,26 @@ it.each([
   ['old', []],
 ])('matches %j', (query, expected) => {
   expect(labels({ query, perpFavorites: ['SOL'] })).toEqual(expected);
+});
+
+it('finds the spot pairs the token selector offers', () => {
+  // The first pair trades under the selector's minimum, the second at it.
+  const spotAssetCtxs = {
+    '@1': { markPx: '1', dayNtlVlm: '999.99' },
+    'PURR/USDC': { markPx: '1', dayNtlVlm: '1000' },
+  };
+  expect(labels({ query: 'solv', spotAssetCtxs })).toEqual([]);
+  expect(labels({ query: 'purr', spotAssetCtxs })).toEqual(['PURR/USDC']);
+  // The selector lists a favorite whatever it trades.
+  expect(
+    labels({ query: 'solv', spotAssetCtxs, spotFavorites: ['@1'] }),
+  ).toEqual(['SOLV/USDC']);
+});
+
+it('finds every spot pair while no spot volume has arrived', () => {
+  // Mids alone carry prices only.
+  const spotAssetCtxs = { '@1': { markPx: '1' } };
+  expect(labels({ query: 'solv', spotAssetCtxs })).toEqual(['SOLV/USDC']);
 });
 
 it('stops at 50 rows', () => {

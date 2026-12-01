@@ -10,6 +10,11 @@ const path = require('path');
 
 const { getMobileShellCacheRoot } = require('./dev-cache-paths');
 const {
+  IosSimulatorEntitlementsError,
+  assertIosSimulatorEntitlements,
+  signAndVerifyIosSimulatorApp,
+} = require('./ios-simulator-signing');
+const {
   cacheLocalShellBuild,
   getBuildDigest,
   getIosSigningCacheOptions,
@@ -356,48 +361,56 @@ async function resolveOciShell({ compatibility, fetchImpl, locator, tag }) {
   };
 }
 
-async function resolveExactMobileDevShell({
-  compatibility: inputCompatibility,
+async function resolveOciShellWithRetry({
+  compatibility,
   fetchImpl,
+  locator,
   maxAttempts = SHELL_DOWNLOAD_MAX_ATTEMPTS,
   retryDelayMs = 250,
+  tag,
   wait = (durationMs) =>
     new Promise((resolve) => setTimeout(resolve, durationMs)),
 }) {
-  const compatibility = assertCompatibility(inputCompatibility);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const resolved = await resolveOciShell({
-        compatibility,
-        fetchImpl,
-        locator: 'exact',
-        tag: compatibility.exactTag,
-      });
-      return {
-        exists: true,
-        ociDigest: resolved.ociDigest,
-        sourceCommit: resolved.sourceCommit,
-        tag: compatibility.exactTag,
-      };
+      return await resolveOciShell({ compatibility, fetchImpl, locator, tag });
     } catch (error) {
-      if (error?.code === 'SHELL_LOCATOR_NOT_FOUND') {
-        return {
-          exists: false,
-          ociDigest: null,
-          sourceCommit: null,
-          tag: compatibility.exactTag,
-        };
-      }
       if (attempt === maxAttempts || !isRetryableOciError(error)) {
         throw error;
       }
       console.error(
-        `[mobileDevShellResource] Retrying exact shell lookup after a transient failure (${String(attempt)}/${String(maxAttempts)}): ${error instanceof Error ? error.message : String(error)}`,
+        `[mobileDevShellResource] Retrying ${locator} shell lookup after a transient failure (${String(attempt)}/${String(maxAttempts)}): ${error instanceof Error ? error.message : String(error)}`,
       );
       await wait(retryDelayMs * attempt);
     }
   }
-  throw new Error('[mobileDevShellResource] Exact shell lookup exhausted.');
+  throw new Error('[mobileDevShellResource] Shell lookup exhausted.');
+}
+
+async function resolveExactMobileDevShell({
+  compatibility: inputCompatibility,
+  fetchImpl,
+  maxAttempts,
+  retryDelayMs,
+  wait,
+}) {
+  const compatibility = assertCompatibility(inputCompatibility);
+  const tag = compatibility.exactTag;
+  try {
+    const { ociDigest, sourceCommit } = await resolveOciShellWithRetry({
+      compatibility,
+      fetchImpl,
+      locator: 'exact',
+      maxAttempts,
+      retryDelayMs,
+      tag,
+      wait,
+    });
+    return { exists: true, ociDigest, sourceCommit, tag };
+  } catch (error) {
+    if (error?.code !== 'SHELL_LOCATOR_NOT_FOUND') throw error;
+    return { exists: false, ociDigest: null, sourceCommit: null, tag };
+  }
 }
 
 function isRetryableOciError(error) {
@@ -931,7 +944,7 @@ async function restoreLocator({
       path.join(cacheRoot, `${tag}.download-`),
     );
     try {
-      const resolved = await resolveOciShell({
+      const resolved = await resolveOciShellWithRetry({
         compatibility,
         fetchImpl,
         locator,
@@ -1089,78 +1102,6 @@ function assertDeviceId(deviceId) {
     );
   }
   return deviceId;
-}
-
-class IosSimulatorEntitlementsError extends Error {
-  constructor() {
-    super(
-      '[mobileDevShellResource] iOS Simulator shell is missing embedded entitlements; rebuild it with Xcode simulator signing enabled.',
-    );
-    this.name = 'IosSimulatorEntitlementsError';
-  }
-}
-
-function assertIosSimulatorEntitlements(
-  appDirectory,
-  spawnCommand = spawnSync,
-) {
-  const args = ['otool', '-l', path.join(appDirectory, 'OneKeyWallet')];
-  const result = spawnCommand('xcrun', args, { encoding: 'utf8' });
-  assertCommandSucceeded('xcrun', args, result);
-  // Simulator permissions live in Mach-O sections, not the ad-hoc signature.
-  if (
-    !/sectname __entitlements\s+segname __TEXT\b/u.test(result.stdout || '')
-  ) {
-    throw new IosSimulatorEntitlementsError();
-  }
-}
-
-function signAndVerifyIosSimulatorApp(appDirectory, spawnCommand = spawnSync) {
-  assertIosSimulatorEntitlements(appDirectory, spawnCommand);
-  const hasValidSignature = (target) => {
-    const args = ['--verify', '--deep', '--strict', target];
-    const result = spawnCommand('codesign', args, { encoding: 'utf8' });
-    if (result.error || result.signal)
-      assertCommandSucceeded('codesign', args, result);
-    return result.status === 0;
-  };
-  const signAndVerify = (target) => {
-    runChecked(
-      'codesign',
-      ['--force', '--deep', '--sign', '-', target],
-      {},
-      spawnCommand,
-    );
-    runChecked(
-      'codesign',
-      ['--verify', '--deep', '--strict', target],
-      {},
-      spawnCommand,
-    );
-  };
-  let resigned = false;
-  // Repair vendor frameworks explicitly: deep signing can skip unsigned embedded code.
-  const frameworksDirectory = path.join(appDirectory, 'Frameworks');
-  if (fs.existsSync(frameworksDirectory)) {
-    const frameworks = fs
-      .readdirSync(frameworksDirectory)
-      .filter(
-        (framework) =>
-          framework.endsWith('.framework') || framework.endsWith('.dylib'),
-      );
-    for (const framework of frameworks) {
-      const frameworkPath = path.join(frameworksDirectory, framework);
-      if (!hasValidSignature(frameworkPath)) {
-        signAndVerify(frameworkPath);
-        resigned = true;
-      }
-    }
-  }
-  if (resigned || !hasValidSignature(appDirectory)) {
-    signAndVerify(appDirectory);
-    resigned = true;
-  }
-  return { resigned };
 }
 
 async function installMobileDevShell({
