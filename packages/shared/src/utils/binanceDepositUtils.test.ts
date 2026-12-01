@@ -137,6 +137,34 @@ describe('isBinanceDepositNetwork', () => {
       expect(isBinanceDepositNetwork(networkId)).toBe(false);
     }
   });
+
+  it('takes any EVM network: which of them are open is the server list', () => {
+    // Not one of the EVM networks the server lists today. The client gates
+    // by implementation, so the server opening it is enough.
+    expect(isBinanceDepositNetwork('evm--999999')).toBe(true);
+    expect(
+      findBinanceDepositAsset({
+        assets: {
+          'evm--999999': { ETH: { depositEnable: true } },
+        } as never,
+        networkId: 'evm--999999',
+        symbol: 'ETH',
+        isNative: true,
+      }),
+    ).toMatchObject({ networkId: 'evm--999999', cryptoCurrency: 'ETH' });
+    // An implementation the client has not been checked on stays closed
+    // whatever the server lists.
+    expect(
+      findBinanceDepositAsset({
+        assets: {
+          'sui--mainnet': { SUI: { depositEnable: true } },
+        } as never,
+        networkId: 'sui--mainnet',
+        symbol: 'SUI',
+        isNative: true,
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe('findBinanceDepositAsset', () => {
@@ -316,6 +344,20 @@ describe('isBinanceDepositResumable', () => {
         Number.MAX_SAFE_INTEGER,
       ),
     ).toBe(true);
+  });
+
+  it('authorizes again for a released address a Send page already followed', () => {
+    expect(
+      isBinanceDepositResumable(
+        buildSession({
+          status: EBinanceDepositSessionStatus.AUTHORIZED,
+          destination: DESTINATION,
+          destinationSeenAt: 1500,
+        }),
+        asset,
+        2000,
+      ),
+    ).toBe(false);
   });
 
   it('starts over for another asset, a failed or an expired session', () => {

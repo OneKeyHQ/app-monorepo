@@ -21953,6 +21953,7 @@
     "packages/kit-bg/src/services/ServiceBatchCreateAccount/thirdPartyAllNetworkParams.ts": 15401,
     "packages/kit-bg/src/services/ServiceBatchTxSign.ts": 8678,
     "packages/kit-bg/src/services/ServiceBinanceDeposit/ServiceBinanceDeposit.ts": 622,
+    "packages/kit-bg/src/services/ServiceBinanceDeposit/binanceDepositPreparedTransfer.ts": 10675,
     "packages/kit-bg/src/services/ServiceBinanceDeposit/binanceDepositSessionView.ts": 4399,
     "packages/kit-bg/src/services/ServiceBinanceDeposit/index.ts": 21827,
     "packages/kit-bg/src/services/ServiceBootstrap.ts": 9682,

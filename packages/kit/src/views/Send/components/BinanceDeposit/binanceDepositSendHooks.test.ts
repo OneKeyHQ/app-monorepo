@@ -99,8 +99,22 @@ describe('buildBinanceDepositSendHooks onBeforeSend', () => {
       memo: undefined,
       accountId: 'hd-1--0',
       unsignedTx: undefined,
+      isPreSign: true,
     });
     expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it('hands no transaction to the check when the send is a batch', async () => {
+    mockVerifyBeforeSign.mockResolvedValue(undefined);
+    const unsignedTx = { encodedTx: {} } as never;
+
+    await buildHooks().onBeforeSend({ unsignedTxs: [unsignedTx, unsignedTx] });
+
+    // A deposit is one transaction: the check before signing does not pass
+    // without one to read.
+    expect(mockVerifyBeforeSign).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTx: undefined, isPreSign: true }),
+    );
   });
 
   it('stops the signing on a conflict and reports it without the address', async () => {
@@ -154,6 +168,7 @@ describe('buildBinanceDepositSendHooks onBeforeSend', () => {
       memo: undefined,
       accountId: 'hd-1--0',
       unsignedTx,
+      isPreSign: true,
     });
     expect(mockToastError).toHaveBeenCalledWith({
       title: ETranslations.send_error_minimum_amount,
@@ -238,6 +253,12 @@ describe('buildBinanceDepositSendHooks onBeforeSend', () => {
     });
     await hooks.onBeforeSend();
     expect(mockVerifyBeforeSign).toHaveBeenCalledTimes(2);
+    // Only the check before signing has to read the prepared transaction.
+    expect(
+      mockVerifyBeforeSign.mock.calls.map(
+        ([params]) => (params as { isPreSign?: boolean }).isPreSign,
+      ),
+    ).toEqual([undefined, true]);
   });
 
   it('stops the send before the pre-send actions when the check refuses it', async () => {
@@ -286,6 +307,7 @@ describe('buildBinanceDepositSendHooks onSuccess', () => {
       localId: 'local-1',
       txid: 'tx-1',
       senderAddress: '0xowner',
+      accountId: 'hd-1--0',
     });
     expect(onSuccess).toHaveBeenCalledWith(txs);
   });

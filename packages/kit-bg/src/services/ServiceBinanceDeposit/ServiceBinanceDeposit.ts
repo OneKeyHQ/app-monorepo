@@ -15,6 +15,7 @@ import {
 } from '@onekeyhq/shared/src/consts/binanceDepositConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import secureStorageInstance from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   findBinanceDepositAsset,
   generateBinanceDepositSessionKey,
@@ -30,7 +31,6 @@ import {
 } from '@onekeyhq/shared/src/utils/binanceDepositUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { calculateNativeAmountInActions } from '@onekeyhq/shared/src/utils/txActionUtils';
 import {
   EBinanceDepositErrorCode,
   EBinanceDepositSessionStatus,
@@ -44,11 +44,16 @@ import type {
   IBinanceDepositSnapshot,
 } from '@onekeyhq/shared/types/binanceDeposit';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
-import { EDecodedTxActionType } from '@onekeyhq/shared/types/tx';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
+import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { devSettingsPersistAtom } from '../../states/jotai/atoms';
 import ServiceBase from '../ServiceBase';
 
+import {
+  isBinanceDepositTransferFor,
+  readBinanceDepositTransfer,
+} from './binanceDepositPreparedTransfer';
 import {
   PENDING_VIEW_STATUSES,
   isRecord,
@@ -56,11 +61,23 @@ import {
   parseSessionView,
 } from './binanceDepositSessionView';
 
+import type { IBinanceDepositTransfer } from './binanceDepositPreparedTransfer';
+
 // expo-secure-store only accepts keys matching ^[\w.-]+$.
 const SESSION_KEY_STORAGE_PREFIX = 'onekey_bcd_sk.';
 // Create may wait on two upstream calls of 30 seconds each.
 const CREATE_TIMEOUT_MS = 75_000;
 const REPORT_RETRY_DELAYS_MS = [0, 5000, 15_000, 45_000, 120_000, 300_000];
+// How long a transfer that can still be replaced is followed to the hash it
+// confirms under, and how often it is looked at: closely at first, as most
+// confirm within a minute.
+const REPORT_CONFIRM_WINDOW_MS = 30 * 60 * 1000;
+const REPORT_CONFIRM_DELAYS_MS = [
+  5000, 5000, 10_000, 10_000, 15_000, 15_000, 30_000, 30_000, 60_000,
+];
+// A transfer is replaced a few times at most; the chain is never followed
+// further than this.
+const REPORT_REPLACEMENT_CHAIN_MAX = 16;
 
 type IRequestResult =
   | { ok: true; data: unknown }
@@ -76,6 +93,10 @@ type IReleaseCheck =
   // Nothing was decided about the address: no answer, or a refusal that says
   // nothing about it (a pause, the rate limit, a service error).
   | { stands: false; failReason?: undefined; code?: number };
+
+// What became of a broadcast deposit: still open, confirmed under `txid`, or
+// over without a deposit to report (`txid` absent).
+type IDepositTxOutcome = { settled: false } | { settled: true; txid?: string };
 
 @backgroundClass()
 class ServiceBinanceDeposit extends ServiceBase {
@@ -110,7 +131,8 @@ class ServiceBinanceDeposit extends ServiceBase {
   }
 
   // Local read: a start for this asset would pick up an address already
-  // released, after asking the server whether it still stands.
+  // released that no Send page has followed yet, after asking the server
+  // whether it still stands.
   @backgroundMethod()
   async hasResumableAddress(asset: IBinanceDepositAsset): Promise<boolean> {
     const existing =
@@ -128,8 +150,11 @@ class ServiceBinanceDeposit extends ServiceBase {
     return this.createLock.runExclusive(() => this.startSessionNow(asset));
   }
 
-  // A new session gets a new key. An unfinished one for the same asset is
-  // picked up instead: the server would refuse a second one until it expires.
+  // A new session gets a new key. One still waiting for its authorization
+  // is picked up for the same asset instead, and so is a released address no
+  // Send page has followed yet. An address that was on a page is not: the
+  // entry authorizes again, as the user may mean another Binance account by
+  // now.
   private async startSessionNow(
     asset: IBinanceDepositAsset,
   ): Promise<IBinanceDepositSnapshot> {
@@ -361,7 +386,12 @@ class ServiceBinanceDeposit extends ServiceBase {
           }
         }
       } else if (result?.code === EBinanceDepositErrorCode.BindProofInvalid) {
-        await this.failSession(localId, 'bind_invalid');
+        // The server holds no such nonce for this session: it came with an
+        // older return, or the session is over. Only the session's own
+        // status tells the two apart, so the key stays until the server
+        // says the session ended. One still waiting takes the return that
+        // belongs to it; this nonce is not tried again.
+        await this.querySession(session);
         return;
       } else if (
         result?.code !== undefined &&
@@ -395,15 +425,33 @@ class ServiceBinanceDeposit extends ServiceBase {
         session = await this.querySession(session);
       }
     }
+    if (
+      session?.status === EBinanceDepositSessionStatus.AUTHORIZED &&
+      session.destination &&
+      !session.failReason &&
+      !session.destinationSeenAt
+    ) {
+      // Only a Send page following the session asks for it: the address is
+      // on that page from here on, and a later entry authorizes again.
+      session =
+        (await this.updateSession(localId, (s) => ({
+          ...s,
+          destinationSeenAt: s.destinationSeenAt ?? Date.now(),
+        }))) ?? session;
+    }
     return session ? this.toSnapshot(session) : undefined;
   }
 
   // Runs on the confirm page right before signing: the transfer has to go to
   // the destination the user saw, and the server has to still release it.
-  // The error code tells a conflict (VerifyFailed) from an address that is
-  // simply gone (DestinationInvalid), from a pause or the rate limit (the
-  // server's code) and from no answer (VerifyUnavailable); the last two
-  // leave the session as it is.
+  // What the amount page handed over says what the user saw; what is signed
+  // is the prepared transaction, so the recipient, the tag, the asset and
+  // the amount are read from that transaction and held against the
+  // destination as well. The error code tells a conflict (VerifyFailed) from
+  // an address that is simply gone (DestinationInvalid), from a pause or the
+  // rate limit (the server's code) and from no answer or a transaction that
+  // could not be read (VerifyUnavailable); the last two leave the session as
+  // it is.
   @backgroundMethod()
   async verifyBeforeSign({
     localId,
@@ -411,6 +459,7 @@ class ServiceBinanceDeposit extends ServiceBase {
     memo,
     accountId,
     unsignedTx,
+    isPreSign,
     amount,
     nativeMaxSendAmount,
   }: {
@@ -420,6 +469,10 @@ class ServiceBinanceDeposit extends ServiceBase {
     // The transaction as the confirm page is about to sign it.
     accountId?: string;
     unsignedTx?: IUnsignedTxPro;
+    // The last check before the signature: it does not pass without that
+    // transaction. An earlier check, such as the one before a paid TRON
+    // energy rental, has none yet.
+    isPreSign?: boolean;
     // The amount the amount page put in the transfer.
     amount?: string;
     // What a native Max send carries once the confirm page took the fee out.
@@ -445,14 +498,28 @@ class ServiceBinanceDeposit extends ServiceBase {
       await this.failSession(localId, 'conflict');
       throw this.buildError(EBinanceDepositLocalErrorCode.VerifyFailed);
     }
+    let transfer: IBinanceDepositTransfer | undefined;
+    if (isPreSign || (accountId && unsignedTx)) {
+      transfer =
+        accountId && unsignedTx
+          ? await this.readPreparedTransfer({ session, accountId, unsignedTx })
+          : undefined;
+      if (!transfer) {
+        // Not read is not signed: the user confirms again.
+        throw this.buildError(EBinanceDepositLocalErrorCode.VerifyUnavailable);
+      }
+      if (!(await this.isTransferToDestination(session, transfer))) {
+        await this.failSession(localId, 'conflict');
+        throw this.buildError(EBinanceDepositLocalErrorCode.VerifyFailed);
+      }
+    }
     const check = await this.checkReleasedAddress(session);
     if (check.stands) {
       // After the server's answer: it carries the minimum that holds now.
-      await this.assertMinimum({
+      this.assertMinimum({
         session,
         minAmount: check.minAmount,
-        accountId,
-        unsignedTx,
+        transfer,
         amount,
         nativeMaxSendAmount,
       });
@@ -476,37 +543,38 @@ class ServiceBinanceDeposit extends ServiceBase {
 
   // The amount page holds the amount against Binance's minimum, and two
   // things can change after it. The minimum itself may have been raised: the
-  // one the server names at this check is the one that counts. And a native
-  // transfer can shrink: the confirm page takes the fee out of a Max send,
-  // and a vault may do so on its own, so a native amount is read from the
-  // transaction as prepared. A token amount is not rewritten after the
-  // amount page, so the amount that page put in the transfer is the one sent.
-  private async assertMinimum({
+  // one the server names at this check is the one that counts. And the
+  // amount can differ from the one that page put in the transfer: the confirm
+  // page takes the fee out of a native Max send, a vault may do so on its
+  // own, and a token amount is only what the form says until it is read back
+  // from the prepared transaction. So the amount that transaction sends is
+  // the one held against the minimum. A token amount the form also named
+  // counts for no more than the smaller of the two; before there is a
+  // transaction, the form's amount is all there is.
+  private assertMinimum({
     session,
     minAmount,
-    accountId,
-    unsignedTx,
+    transfer,
     amount,
     nativeMaxSendAmount,
   }: {
     session: IBinanceDepositLocalSession;
     minAmount?: string;
-    accountId?: string;
-    unsignedTx?: IUnsignedTxPro;
+    transfer?: IBinanceDepositTransfer;
     amount?: string;
     nativeMaxSendAmount?: string;
-  }): Promise<void> {
+  }): void {
     const minimum = new BigNumber(minAmount ?? 0);
     if (!minimum.isFinite() || !minimum.gt(0)) {
       return;
     }
+    const isNative = !session.contractAddress;
     let sent: BigNumber | undefined;
-    if (!session.contractAddress && accountId && unsignedTx) {
-      sent = await this.readNativeAmount({
-        networkId: session.networkId,
-        accountId,
-        unsignedTx,
-      });
+    if (transfer) {
+      sent =
+        isNative || amount === undefined
+          ? transfer.amount
+          : BigNumber.min(transfer.amount, amount);
     } else if (amount !== undefined) {
       sent = new BigNumber(amount);
     } else {
@@ -515,10 +583,10 @@ class ServiceBinanceDeposit extends ServiceBase {
     }
     // No more than what the confirm page left of a Max send is sent,
     // whatever a vault's decode made of the transaction.
-    if (sent && !session.contractAddress && nativeMaxSendAmount !== undefined) {
+    if (isNative && nativeMaxSendAmount !== undefined) {
       sent = BigNumber.min(sent, nativeMaxSendAmount);
     }
-    if (!sent?.isFinite()) {
+    if (!sent.isFinite()) {
       // Not read is not checked: the user confirms again.
       throw this.buildError(EBinanceDepositLocalErrorCode.VerifyUnavailable);
     }
@@ -531,109 +599,293 @@ class ServiceBinanceDeposit extends ServiceBase {
     }
   }
 
-  // The native amount the prepared transaction sends, or nothing when it
-  // could not be read.
-  private async readNativeAmount({
-    networkId,
+  // The one transfer the prepared transaction makes, as the network it is
+  // signed on decodes it, or nothing when it could not be read as one.
+  private async readPreparedTransfer({
+    session,
     accountId,
     unsignedTx,
   }: {
-    networkId: string;
+    session: IBinanceDepositLocalSession;
     accountId: string;
     unsignedTx: IUnsignedTxPro;
-  }): Promise<BigNumber | undefined> {
+  }): Promise<IBinanceDepositTransfer | undefined> {
+    const { networkId } = session;
     try {
       const decodedTx = await this.backgroundApi.serviceSend.buildDecodedTx({
         networkId,
         accountId,
         unsignedTx,
       });
-      // A vault that could not describe the transfer returns an unknown
-      // action, which would add up to zero: that is an amount not read, not
-      // an amount below the minimum.
-      const transfers = decodedTx.actions.filter(
-        (action) =>
-          action.type === EDecodedTxActionType.ASSET_TRANSFER &&
-          !!action.assetTransfer,
-      );
-      if (decodedTx.nativeAmount !== undefined) {
-        return new BigNumber(decodedTx.nativeAmount);
-      }
-      if (transfers.length) {
-        return new BigNumber(
-          calculateNativeAmountInActions(transfers).nativeAmount,
-        );
-      }
-      return undefined;
+      return readBinanceDepositTransfer({
+        networkId,
+        decodedTx,
+        unsignedTx,
+        expectsTag: !!session.destination?.addressTag,
+      });
     } catch {
       return undefined;
     }
   }
 
-  // Best effort, after the broadcast. Retried in the background while the
-  // app runs; the transaction itself is never sent again.
+  // The transfer sends the session's asset to the address the session
+  // holds, with the tag that address was released with.
+  private async isTransferToDestination(
+    session: IBinanceDepositLocalSession,
+    transfer: IBinanceDepositTransfer,
+  ): Promise<boolean> {
+    const { networkId, destination } = session;
+    return (
+      !!destination &&
+      isBinanceDepositTransferFor({
+        transfer,
+        networkId,
+        contractAddress: session.contractAddress,
+        addressTag: destination.addressTag,
+      }) &&
+      this.isSameTargetAddress(networkId, transfer.to, destination.address)
+    );
+  }
+
+  // Best effort, after the broadcast, while the app runs; the transaction
+  // itself is never sent again. The server keeps only the first hash it is
+  // given, so the hash reported is the one the deposit confirmed under.
   @backgroundMethod()
   async reportDeposit({
     localId,
     txid,
     senderAddress,
+    accountId,
   }: {
     localId: string;
     txid: string;
     senderAddress: string;
+    // The account that signed, for following the transfer in its history.
+    accountId?: string;
   }): Promise<void> {
     const session = await this.getSession(localId);
     const sessionKey = await this.readSessionKey(localId);
     if (!session?.sessionId || !session.destination || !sessionKey || !txid) {
       return;
     }
-    // A sign-only transaction id is not on chain, and the server keeps only
-    // the first hash it is given.
+    // A sign-only transaction id is not on chain.
     const devSettings = await devSettingsPersistAtom.get();
     if (devSettings.enabled && devSettings.settings?.alwaysSignOnlySendTx) {
       return;
     }
+    // Everything the report needs is taken now: by the time the transfer
+    // confirms, a new deposit may have replaced this session and its key.
     void this.runReport({
       localId,
       sessionId: session.sessionId,
-      body: {
-        sessionKey,
-        txHash: normalizeBinanceDepositTxHash({
-          networkId: session.networkId,
-          txid,
-        }),
-        senderAddress,
-      },
-    });
+      sessionKey,
+      destination: session.destination,
+      senderAddress,
+      accountId,
+      txid,
+    }).catch(() => undefined);
   }
 
   private async runReport({
     localId,
     sessionId,
-    body,
+    sessionKey,
+    destination,
+    senderAddress,
+    accountId,
+    txid,
   }: {
     localId: string;
     sessionId: string;
-    body: Record<string, string>;
+    sessionKey: string;
+    destination: IBinanceDepositAuthorizedDestination;
+    senderAddress: string;
+    accountId?: string;
+    txid: string;
   }) {
-    for (const delayMs of REPORT_RETRY_DELAYS_MS) {
-      if (delayMs) {
-        await timerUtils.wait(delayMs);
-      }
-      const result = await this.request(
-        `/deposit/sessions/${sessionId}/report`,
-        body,
-      );
-      const isRetryable =
-        !result.ok &&
-        (result.code === undefined ||
-          result.code === EBinanceDepositErrorCode.ServiceError);
-      // Accepted, or a final verdict such as 14005.
-      if (!isRetryable) {
-        break;
+    const confirmedTxid = await this.resolveConfirmedTxid({
+      destination,
+      accountId,
+      txid,
+    }).catch(() => undefined);
+    if (confirmedTxid) {
+      const body = {
+        sessionKey,
+        txHash: normalizeBinanceDepositTxHash({
+          networkId: destination.networkId,
+          txid: confirmedTxid,
+        }),
+        senderAddress,
+      };
+      for (const delayMs of REPORT_RETRY_DELAYS_MS) {
+        if (delayMs) {
+          await timerUtils.wait(delayMs);
+        }
+        const result = await this.request(
+          `/deposit/sessions/${sessionId}/report`,
+          body,
+        );
+        const isRetryable =
+          !result.ok &&
+          (result.code === undefined ||
+            result.code === EBinanceDepositErrorCode.ServiceError);
+        // Accepted, or a final verdict such as 14005.
+        if (!isRetryable) {
+          break;
+        }
       }
     }
     await this.discardSession(localId);
+  }
+
+  // The hash the deposit confirmed under, or nothing when there is no
+  // deposit to report. On a network whose transactions cannot be replaced
+  // that is the broadcast hash, at once. Where a speed-up or a cancel can
+  // replace the transfer under another hash, the transfer and the
+  // replacements this app made of it are followed until one of them
+  // confirms.
+  private async resolveConfirmedTxid({
+    destination,
+    accountId,
+    txid,
+  }: {
+    destination: IBinanceDepositAuthorizedDestination;
+    accountId?: string;
+    txid: string;
+  }): Promise<string | undefined> {
+    const { networkId } = destination;
+    const vaultSettings =
+      await this.backgroundApi.serviceNetwork.getVaultSettings({ networkId });
+    if (!vaultSettings.replaceTxEnabled) {
+      return txid;
+    }
+    if (!accountId) {
+      return undefined;
+    }
+    const deadline = Date.now() + REPORT_CONFIRM_WINDOW_MS;
+    for (let round = 0; ; round += 1) {
+      // A look that failed is a look that saw nothing: the next one may.
+      const outcome = await this.readDepositTxOutcome({
+        destination,
+        accountId,
+        txid,
+      }).catch((): IDepositTxOutcome => ({ settled: false }));
+      if (outcome.settled) {
+        return outcome.txid;
+      }
+      // Looked at once more after a pause that outlasted the window, as when
+      // the system suspended the app.
+      if (Date.now() >= deadline) {
+        return undefined;
+      }
+      await timerUtils.wait(
+        REPORT_CONFIRM_DELAYS_MS[
+          Math.min(round, REPORT_CONFIRM_DELAYS_MS.length - 1)
+        ],
+      );
+    }
+  }
+
+  // Local history links a speed-up or a cancel to the transaction it
+  // replaced. Any of them may be the one that lands, the first included, so
+  // each is asked about until one is final.
+  private async readDepositTxOutcome({
+    destination,
+    accountId,
+    txid,
+  }: {
+    destination: IBinanceDepositAuthorizedDestination;
+    accountId: string;
+    txid: string;
+  }): Promise<IDepositTxOutcome> {
+    const { networkId } = destination;
+    const [accountAddress, xpub] = await Promise.all([
+      this.backgroundApi.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      }),
+      this.backgroundApi.serviceAccount.getAccountXpub({
+        accountId,
+        networkId,
+      }),
+    ]);
+    const scope = { networkId, accountAddress, xpub };
+    let historyId: string | undefined = accountUtils.buildLocalHistoryId({
+      ...scope,
+      txid,
+    });
+    const seen = new Set<string>();
+    while (
+      historyId &&
+      !seen.has(historyId) &&
+      seen.size < REPORT_REPLACEMENT_CHAIN_MAX
+    ) {
+      seen.add(historyId);
+      const isBroadcast = seen.size === 1;
+      const row =
+        await this.backgroundApi.simpleDb.localHistory.getLocalHistoryTxById({
+          ...scope,
+          historyId,
+        });
+      // The row of the broadcast may not be saved yet, or may be gone.
+      const candidateTxid = row?.decodedTx.txid ?? (isBroadcast ? txid : '');
+      if (!candidateTxid) {
+        break;
+      }
+      let status = row?.decodedTx.status;
+      if (
+        status !== EDecodedTxStatus.Confirmed &&
+        status !== EDecodedTxStatus.Failed
+      ) {
+        // Not final in local history, which only moves while a page reads
+        // it. `Dropped` there means replaced here, not that it cannot land.
+        const details =
+          await this.backgroundApi.serviceHistory.fetchHistoryTxDetails({
+            accountId,
+            networkId,
+            txid: candidateTxid,
+          });
+        if (details?.data.status === EOnChainHistoryTxStatus.Success) {
+          status = EDecodedTxStatus.Confirmed;
+        } else if (details?.data.status === EOnChainHistoryTxStatus.Failed) {
+          status = EDecodedTxStatus.Failed;
+        }
+      }
+      if (status === EDecodedTxStatus.Failed) {
+        // Landed without moving anything, and its nonce is spent.
+        return { settled: true };
+      }
+      if (status === EDecodedTxStatus.Confirmed) {
+        // A replacement is reported only as the deposit it replaced: a
+        // speed-up that still sends the asset to the deposit address. A
+        // cancel moved nothing there.
+        if (isBroadcast) {
+          return { settled: true, txid: candidateTxid };
+        }
+        const transfer =
+          row && row.replacedType === EReplaceTxType.SpeedUp
+            ? readBinanceDepositTransfer({
+                networkId,
+                decodedTx: row.decodedTx,
+              })
+            : undefined;
+        const isDeposit =
+          !!transfer &&
+          isBinanceDepositTransferFor({
+            transfer,
+            networkId,
+            contractAddress: destination.contractAddress,
+          }) &&
+          (await this.isSameTargetAddress(
+            networkId,
+            transfer.to,
+            destination.address,
+          ));
+        return { settled: true, txid: isDeposit ? candidateTxid : undefined };
+      }
+      historyId = row?.replacedNextId;
+    }
+    return { settled: false };
   }
 
   @backgroundMethod()

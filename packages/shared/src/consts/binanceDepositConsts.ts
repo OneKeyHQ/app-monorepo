@@ -9,10 +9,18 @@ import { ONEKEY_APP_DEEP_LINK_NAME } from './deeplinkConsts';
 
 export { EBinanceDepositLocalErrorCode } from '../../types/binanceDeposit';
 
-// The networks the deposit is offered on, whatever the server lists: the ones
-// where the amount reaching the Binance address was verified end to end. A
-// network joins once that is done for it, so a server config change alone
-// cannot expose one the client has not been checked on.
+// The network implementations the deposit is offered on, whatever the server
+// lists: the ones where the recipient, the tag and the amount of the prepared
+// transaction were verified end to end. An implementation joins with a client
+// release once that is done for it, so a server config change alone cannot
+// expose one the client has not been checked on.
+//
+// Within an implementation the server's supported-assets list decides. Every
+// EVM network builds, decodes and signs a transfer the same way, so an EVM
+// network the server adds is offered by the clients already installed. That
+// makes client compatibility part of the server rollout: a network whose
+// transfers differ from that shared path has to stay off the server list
+// until a client release handles it.
 export const BINANCE_DEPOSIT_NETWORK_IMPLS: readonly string[] = [
   IMPL_EVM,
   IMPL_SOL,

@@ -167,6 +167,8 @@ export function isSameBinanceDepositDestination(
   );
 }
 
+// By implementation, not by network id: see BINANCE_DEPOSIT_NETWORK_IMPLS for
+// who decides which networks of an implementation are open.
 export function isBinanceDepositNetwork(networkId: string): boolean {
   return BINANCE_DEPOSIT_NETWORK_IMPLS.includes(
     networkUtils.getNetworkImpl({ networkId }),
@@ -276,8 +278,12 @@ export function isBinanceDepositAwaitingReturn(
 }
 
 // The server keeps one in-progress session per asset and has no cancel
-// call, so a session still usable for the same asset is picked up again: a
-// new one would be refused until the old one expires.
+// call, so a session still waiting for its authorization is picked up again
+// for the same asset. A released address is picked up only until a Send page
+// has followed it: that is a return whose page was gone, as when the return
+// link relaunched the app. Once it was on a page, the Binance account behind
+// it may no longer be the one the user means, and the card names no account,
+// so a new entry authorizes again.
 export function isBinanceDepositResumable(
   session: IBinanceDepositLocalSession,
   asset: IBinanceDepositAsset,
@@ -292,7 +298,7 @@ export function isBinanceDepositResumable(
     return false;
   }
   if (session.status === EBinanceDepositSessionStatus.AUTHORIZED) {
-    return !!session.destination;
+    return !!session.destination && !session.destinationSeenAt;
   }
   return now < getBinanceDepositReturnDeadline(session);
 }

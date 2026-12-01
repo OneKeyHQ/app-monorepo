@@ -1,4 +1,5 @@
 import { EBinanceDepositLocalErrorCode } from '@onekeyhq/shared/src/consts/binanceDepositConsts';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   EBinanceDepositErrorCode,
   EBinanceDepositSessionStatus,
@@ -58,11 +59,56 @@ jest.mock('../../states/jotai/atoms', () => ({
   devSettingsPersistAtom: { get: async () => ({ enabled: false }) },
 }));
 
+// The waits between retries and between looks at a pending transfer end at
+// once.
+jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => {
+  const actual = jest.requireActual<{ default: Record<string, unknown> }>(
+    '@onekeyhq/shared/src/utils/timerUtils',
+  );
+  return {
+    __esModule: true,
+    default: { ...actual.default, wait: async () => undefined },
+  };
+});
+
 const LOCAL_ID = 'local-1';
 const SESSION_ID = 'a'.repeat(64);
 const SESSION_KEY = 'k'.repeat(43);
 const SESSION_KEY_STORAGE_KEY = `onekey_bcd_sk.${LOCAL_ID}`;
 const ADDRESS = '0x1111111111111111111111111111111111111111';
+const SENDER = '0x9999999999999999999999999999999999999999';
+const ACCOUNT_ID = 'hd-1--0';
+
+// A decoded transaction that makes one transfer, as a vault describes it.
+function transferAction({
+  to = ADDRESS,
+  amount,
+  contractAddress,
+}: {
+  to?: string;
+  amount: string;
+  contractAddress?: string;
+}) {
+  const isNative = !contractAddress;
+  return {
+    type: 'ASSET_TRANSFER',
+    assetTransfer: {
+      from: SENDER,
+      to,
+      sends: [
+        {
+          from: SENDER,
+          to,
+          amount,
+          tokenIdOnNetwork: contractAddress ?? '',
+          isNative,
+        },
+      ],
+      receives: [],
+      nativeAmount: isNative ? amount : '0',
+    },
+  };
+}
 
 const ASSET: IBinanceDepositAsset = {
   networkId: 'evm--42161',
@@ -146,6 +192,13 @@ function createService(
       Promise<{ nativeAmount?: string; actions: unknown[] }>,
       [unknown]
     >(),
+    replaceTxEnabled = false,
+    getLocalHistoryTxById = jest.fn(
+      async (_params: { historyId: string }): Promise<unknown> => undefined,
+    ),
+    fetchHistoryTxDetails = jest.fn(
+      async (_params: { txid: string }): Promise<unknown> => null,
+    ),
   } = {},
 ) {
   let stored = session;
@@ -175,7 +228,13 @@ function createService(
   };
   const service = new ServiceBinanceDeposit({
     backgroundApi: {
-      simpleDb: { binanceDeposit },
+      simpleDb: { binanceDeposit, localHistory: { getLocalHistoryTxById } },
+      serviceNetwork: { getVaultSettings: async () => ({ replaceTxEnabled }) },
+      serviceAccount: {
+        getAccountAddressForApi: async () => SENDER,
+        getAccountXpub: async () => '',
+      },
+      serviceHistory: { fetchHistoryTxDetails },
       serviceToken: {
         _getBinanceSupportedAssetsMemo: { clear: jest.fn() },
         getBinanceSupportedAssets,
@@ -338,12 +397,22 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
   const decodedAs = (nativeAmount: string) =>
     jest
       .fn<Promise<{ nativeAmount?: string; actions: unknown[] }>, [unknown]>()
-      .mockResolvedValue({ nativeAmount, actions: [] });
+      .mockResolvedValue({
+        nativeAmount,
+        actions: [transferAction({ amount: nativeAmount })],
+      });
+  // The prepared transaction transfers this much of the token.
+  const decodedToken = (amount: string) =>
+    jest
+      .fn<Promise<{ nativeAmount?: string; actions: unknown[] }>, [unknown]>()
+      .mockResolvedValue({
+        actions: [transferAction({ amount, contractAddress: TOKEN })],
+      });
   const verifyTx = (service: ServiceBinanceDeposit, amount?: string) =>
     service.verifyBeforeSign({
       localId: LOCAL_ID,
       toAddress: ADDRESS,
-      accountId: 'hd-1--0',
+      accountId: ACCOUNT_ID,
       unsignedTx: UNSIGNED_TX,
       amount,
     });
@@ -370,7 +439,7 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
 
     expect(buildDecodedTx).toHaveBeenCalledWith({
       networkId: ASSET.networkId,
-      accountId: 'hd-1--0',
+      accountId: ACCOUNT_ID,
       unsignedTx: UNSIGNED_TX,
     });
     // Nothing is wrong with the address: the session stays.
@@ -403,30 +472,41 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
     expect(getStored()?.failReason).toBeUndefined();
   });
 
-  it('reads the amount from the transfer actions when the decode names no total', async () => {
-    const transfer = (nativeAmount: string) => ({
-      type: 'ASSET_TRANSFER',
-      assetTransfer: { from: 'a', to: ADDRESS, sends: [], nativeAmount },
-    });
-    const below = createService(withMinimum(), {
-      buildDecodedTx: jest
+  it('reads the amount from the transfer action when the decode names no total', async () => {
+    const decodedWithoutTotal = (amount: string) =>
+      jest
         .fn<Promise<{ nativeAmount?: string; actions: unknown[] }>, [unknown]>()
-        .mockResolvedValue({
-          actions: [transfer('0.0004'), transfer('0.0005')],
-        }),
+        .mockResolvedValue({ actions: [transferAction({ amount })] });
+    const below = createService(withMinimum(), {
+      buildDecodedTx: decodedWithoutTotal('0.0009'),
     });
     await expect(verifyTx(below.service)).rejects.toMatchObject({
       code: EBinanceDepositLocalErrorCode.BelowMinimum,
     });
 
     const enough = createService(withMinimum(), {
+      buildDecodedTx: decodedWithoutTotal('0.0011'),
+    });
+    await expect(verifyTx(enough.service)).resolves.toBeUndefined();
+  });
+
+  it('asks to confirm again when the transaction makes more than one transfer', async () => {
+    const { service, getStored } = createService(withMinimum(), {
       buildDecodedTx: jest
         .fn<Promise<{ nativeAmount?: string; actions: unknown[] }>, [unknown]>()
         .mockResolvedValue({
-          actions: [transfer('0.0006'), transfer('0.0005')],
+          actions: [
+            transferAction({ amount: '0.0006' }),
+            transferAction({ amount: '0.0005' }),
+          ],
         }),
     });
-    await expect(verifyTx(enough.service)).resolves.toBeUndefined();
+
+    await expect(verifyTx(service)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+
+    expect(getStored()?.failReason).toBeUndefined();
   });
 
   it('asks to confirm again when the decode could not describe the transfer', async () => {
@@ -443,24 +523,59 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
     expect(getStored()?.failReason).toBeUndefined();
   });
 
-  it('holds a token amount against the minimum without reading the transaction', async () => {
-    const buildDecodedTx = decodedAs('0');
-    const { service, getStored } = createService(tokenSession('5'), {
-      buildDecodedTx,
-    });
+  it('holds the token amount the prepared transaction transfers against the minimum', async () => {
     mockClient.post.mockResolvedValue(answer(tokenView('5')));
+    // The amount page put 5 in the transfer; the transaction sends less.
+    const below = createService(tokenSession('5'), {
+      buildDecodedTx: decodedToken('4.99'),
+    });
+    await expect(verifyTx(below.service, '5')).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.BelowMinimum,
+    });
+    // Nothing is wrong with the address: the session stays.
+    expect(below.getStored()?.failReason).toBeUndefined();
+
+    const enough = createService(tokenSession('5'), {
+      buildDecodedTx: decodedToken('5'),
+    });
+    await expect(verifyTx(enough.service, '5')).resolves.toBeUndefined();
+    await expect(verifyTx(enough.service)).resolves.toBeUndefined();
+  });
+
+  it('counts no more of a token amount than the amount page put in the transfer', async () => {
+    mockClient.post.mockResolvedValue(answer(tokenView('5')));
+    const { service } = createService(tokenSession('5'), {
+      buildDecodedTx: decodedToken('6'),
+    });
 
     await expect(verifyTx(service, '4.99')).rejects.toMatchObject({
       code: EBinanceDepositLocalErrorCode.BelowMinimum,
     });
-    await expect(verifyTx(service, '5')).resolves.toBeUndefined();
+  });
+
+  it('holds a token amount without its transaction against the minimum', async () => {
+    mockClient.post.mockResolvedValue(answer(tokenView('5')));
+    const buildDecodedTx = decodedToken('5');
+    const { service } = createService(tokenSession('5'), { buildDecodedTx });
+    const verifyEarly = (amount: string) =>
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: ADDRESS,
+        amount,
+      });
+
+    await expect(verifyEarly('4.99')).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.BelowMinimum,
+    });
+    await expect(verifyEarly('5')).resolves.toBeUndefined();
 
     expect(buildDecodedTx).not.toHaveBeenCalled();
-    expect(getStored()?.failReason).toBeUndefined();
   });
 
   it('holds a token amount against a minimum the server raised, and keeps it', async () => {
-    const { service, getStored } = createService(tokenSession('5'));
+    const { service, getStored } = createService(tokenSession('5'), {
+      buildDecodedTx: decodedToken('8'),
+    });
     mockClient.post.mockResolvedValue(answer(tokenView('8')));
 
     // The refusal names the minimum the amount was held against.
@@ -497,7 +612,9 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
   });
 
   it('holds the amount against a minimum the session did not have before', async () => {
-    const { service, getStored } = createService(tokenSession());
+    const { service, getStored } = createService(tokenSession(), {
+      buildDecodedTx: decodedToken('6'),
+    });
     mockClient.post.mockResolvedValue(answer(tokenView('8')));
 
     await expect(verifyTx(service, '6')).rejects.toMatchObject({
@@ -510,7 +627,9 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
   it.each([undefined, 0])(
     'keeps the stored minimum when the query returns %p for minAmount',
     async (minAmount) => {
-      const { service, getStored } = createService(tokenSession('5'));
+      const { service, getStored } = createService(tokenSession('5'), {
+        buildDecodedTx: decodedToken('4'),
+      });
       mockClient.post.mockResolvedValue(answer(tokenView(minAmount)));
 
       await expect(verifyTx(service, '4')).rejects.toMatchObject({
@@ -523,7 +642,9 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
   );
 
   it('drops the minimum it holds when the answer names a zero', async () => {
-    const { service, getStored } = createService(tokenSession('5'));
+    const { service, getStored } = createService(tokenSession('5'), {
+      buildDecodedTx: decodedToken('4'),
+    });
     mockClient.post.mockResolvedValue(answer(tokenView('0')));
 
     await expect(verifyTx(service, '4')).resolves.toBeUndefined();
@@ -539,7 +660,7 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
       service.verifyBeforeSign({
         localId: LOCAL_ID,
         toAddress: ADDRESS,
-        accountId: 'hd-1--0',
+        accountId: ACCOUNT_ID,
         unsignedTx: UNSIGNED_TX,
         nativeMaxSendAmount,
       });
@@ -576,7 +697,7 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
       service.verifyBeforeSign({
         localId: LOCAL_ID,
         toAddress: ADDRESS,
-        accountId: 'hd-1--0',
+        accountId: ACCOUNT_ID,
         unsignedTx: UNSIGNED_TX,
         nativeMaxSendAmount: '0.0099',
       }),
@@ -600,30 +721,277 @@ describe('ServiceBinanceDeposit.verifyBeforeSign minimum', () => {
   });
 
   it('checks no amount without a minimum, or with nothing to hold against it', async () => {
-    const buildDecodedTx = decodedAs('0');
     const noMinimum = createService(buildAuthorizedSession(), {
-      buildDecodedTx,
+      buildDecodedTx: decodedAs('0'),
     });
-
     await expect(verifyTx(noMinimum.service, '0')).resolves.toBeUndefined();
+
+    const buildDecodedTx = decodedAs('0');
     const nothingHanded = createService(withMinimum(), { buildDecodedTx });
     await expect(verify(nothingHanded.service)).resolves.toBeUndefined();
-
     expect(buildDecodedTx).not.toHaveBeenCalled();
   });
 
-  it('does not read the amount when the server gives no verdict on the address', async () => {
-    const buildDecodedTx = decodedAs('0.0009');
+  it('judges no amount when the server gives no verdict on the address', async () => {
     const { service, getStored } = createService(withMinimum(), {
-      buildDecodedTx,
+      buildDecodedTx: decodedAs('0.0009'),
     });
     mockClient.post.mockRejectedValue(new Error('offline'));
 
+    // Not a refusal for the amount: the address itself got no answer.
     await expect(verifyTx(service)).rejects.toMatchObject({
       code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
     });
 
+    expect(getStored()?.failReason).toBeUndefined();
+  });
+});
+
+describe('ServiceBinanceDeposit.verifyBeforeSign prepared transaction', () => {
+  const XRP_ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+  const XRP_DESTINATION: IBinanceDepositAuthorizedDestination = {
+    networkId: 'xrp--0',
+    binanceNetwork: 'XRP',
+    cryptoCurrency: 'XRP',
+    address: XRP_ADDRESS,
+    addressTag: '123456',
+    authorizedAt: 1,
+  };
+  const TOKEN = '0x3333333333333333333333333333333333333333';
+  const xrpSession = () =>
+    buildAuthorizedSession({
+      networkId: 'xrp--0',
+      cryptoCurrency: 'XRP',
+      requiresAddressTag: true,
+      destination: XRP_DESTINATION,
+    });
+  const decoded = (action: unknown) =>
+    jest
+      .fn<Promise<{ nativeAmount?: string; actions: unknown[] }>, [unknown]>()
+      .mockResolvedValue({ actions: [action] });
+  // The amount page hands over the right recipient and the right tag every
+  // time; only the transaction about to be signed differs.
+  const verifyXrp = (service: ServiceBinanceDeposit, encodedTx: unknown) =>
+    service.verifyBeforeSign({
+      localId: LOCAL_ID,
+      toAddress: XRP_ADDRESS,
+      memo: '123456',
+      accountId: ACCOUNT_ID,
+      unsignedTx: { encodedTx } as never,
+      isPreSign: true,
+    });
+  const verifyEvm = (service: ServiceBinanceDeposit) =>
+    service.verifyBeforeSign({
+      localId: LOCAL_ID,
+      toAddress: ADDRESS,
+      accountId: ACCOUNT_ID,
+      unsignedTx: { encodedTx: {} } as never,
+      isPreSign: true,
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClient.post.mockReset();
+    mockSecureItems.clear();
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    mockClient.post.mockResolvedValue(
+      answer(
+        buildView({
+          networkId: 'xrp--0',
+          cryptoCurrency: 'XRP',
+          authorizedDestination: XRP_DESTINATION,
+        }),
+      ),
+    );
+  });
+
+  it('stops signing when only the tag in the prepared XRP transaction differs', async () => {
+    const { service, getStored } = createService(xrpSession(), {
+      buildDecodedTx: decoded(
+        transferAction({ to: XRP_ADDRESS, amount: '20' }),
+      ),
+    });
+
+    await expect(
+      verifyXrp(service, {
+        TransactionType: 'Payment',
+        Destination: XRP_ADDRESS,
+        DestinationTag: 123_457,
+        Amount: '20000000',
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+
+    // Stopped before the server is asked, and the address is not offered
+    // again.
+    expect(mockClient.post).not.toHaveBeenCalled();
+    expect(getStored()?.failReason).toBe('conflict');
+    expect(getStored()?.destination).toBeUndefined();
+  });
+
+  it('stops signing when the prepared XRP transaction carries no tag', async () => {
+    const { service, getStored } = createService(xrpSession(), {
+      buildDecodedTx: decoded(
+        transferAction({ to: XRP_ADDRESS, amount: '20' }),
+      ),
+    });
+
+    await expect(
+      verifyXrp(service, { Destination: XRP_ADDRESS, Amount: '20000000' }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+    expect(getStored()?.failReason).toBe('conflict');
+  });
+
+  it.each([123_456, '123456', '0123456'])(
+    'passes a prepared XRP transaction that carries the released tag as %p',
+    async (DestinationTag) => {
+      const { service, getStored } = createService(xrpSession(), {
+        buildDecodedTx: decoded(
+          transferAction({ to: XRP_ADDRESS, amount: '20' }),
+        ),
+      });
+
+      await expect(
+        verifyXrp(service, { Destination: XRP_ADDRESS, DestinationTag }),
+      ).resolves.toBeUndefined();
+      expect(getStored()?.failReason).toBeUndefined();
+    },
+  );
+
+  it('stops signing when the prepared transaction pays another recipient', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      buildDecodedTx: decoded(
+        transferAction({
+          to: '0x2222222222222222222222222222222222222222',
+          amount: '1',
+        }),
+      ),
+    });
+
+    await expect(verifyEvm(service)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyFailed,
+    });
+    expect(mockClient.post).not.toHaveBeenCalled();
+    expect(getStored()?.failReason).toBe('conflict');
+  });
+
+  it.each([
+    ['the native token', transferAction({ amount: '1' })],
+    [
+      'another token',
+      transferAction({
+        amount: '1',
+        contractAddress: '0x4444444444444444444444444444444444444444',
+      }),
+    ],
+  ])(
+    'stops signing when the prepared transaction sends %s instead of the asset',
+    async (_name, action) => {
+      const { service, getStored } = createService(
+        buildAuthorizedSession({
+          contractAddress: TOKEN,
+          destination: { ...DESTINATION, contractAddress: TOKEN },
+        }),
+        { buildDecodedTx: decoded(action) },
+      );
+
+      await expect(verifyEvm(service)).rejects.toMatchObject({
+        code: EBinanceDepositLocalErrorCode.VerifyFailed,
+      });
+      // Stopped by the transaction itself, before the server is asked.
+      expect(mockClient.post).not.toHaveBeenCalled();
+      expect(getStored()?.failReason).toBe('conflict');
+    },
+  );
+
+  it('passes a prepared transfer of the asset to the released address', async () => {
+    mockClient.post.mockResolvedValue(
+      answer(
+        buildView({
+          contractAddress: TOKEN,
+          authorizedDestination: { ...DESTINATION, contractAddress: TOKEN },
+        }),
+      ),
+    );
+    const { service } = createService(
+      buildAuthorizedSession({
+        contractAddress: TOKEN,
+        destination: { ...DESTINATION, contractAddress: TOKEN },
+      }),
+      {
+        buildDecodedTx: decoded(
+          // EVM addresses compare without regard to case.
+          transferAction({
+            to: ADDRESS.toUpperCase().replace('0X', '0x'),
+            amount: '1',
+            contractAddress: TOKEN.toUpperCase().replace('0X', '0x'),
+          }),
+        ),
+      },
+    );
+
+    await expect(verifyEvm(service)).resolves.toBeUndefined();
+  });
+
+  it('does not pass the check before signing without the prepared transaction', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    const buildDecodedTx = decoded(transferAction({ amount: '1' }));
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      buildDecodedTx,
+    });
+
+    await expect(
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: ADDRESS,
+        accountId: ACCOUNT_ID,
+        isPreSign: true,
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+
     expect(buildDecodedTx).not.toHaveBeenCalled();
+    expect(mockClient.post).not.toHaveBeenCalled();
+    // Nothing is known to be wrong: the user confirms again.
+    expect(getStored()?.failReason).toBeUndefined();
+  });
+
+  it('does not pass a transaction the vault could not describe, minimum or not', async () => {
+    mockClient.post.mockResolvedValue(answer(buildView()));
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      buildDecodedTx: decoded({ type: 'UNKNOWN' }),
+    });
+
+    await expect(verifyEvm(service)).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
+    expect(getStored()?.failReason).toBeUndefined();
+  });
+
+  it('does not pass a tag it cannot read back from the transaction', async () => {
+    const destination = { ...DESTINATION, addressTag: '77' };
+    const { service, getStored } = createService(
+      buildAuthorizedSession({ destination }),
+      { buildDecodedTx: decoded(transferAction({ amount: '1' })) },
+    );
+
+    await expect(
+      service.verifyBeforeSign({
+        localId: LOCAL_ID,
+        toAddress: ADDRESS,
+        memo: '77',
+        accountId: ACCOUNT_ID,
+        unsignedTx: { encodedTx: {} } as never,
+        isPreSign: true,
+      }),
+    ).rejects.toMatchObject({
+      code: EBinanceDepositLocalErrorCode.VerifyUnavailable,
+    });
     expect(getStored()?.failReason).toBeUndefined();
   });
 });
@@ -843,7 +1211,60 @@ describe('ServiceBinanceDeposit.startSession with a released address', () => {
         cryptoCurrency: 'USDC',
       }),
     ).resolves.toBe(false);
+    // An address a Send page already followed is not picked up again.
+    await expect(
+      createService(
+        buildAuthorizedSession({ destinationSeenAt: Date.now() }),
+      ).service.hasResumableAddress(ASSET),
+    ).resolves.toBe(false);
     expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it('authorizes again once a Send page has followed the released address', async () => {
+    const { service, getStored } = createService(buildAuthorizedSession());
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    // The page that shows the address follows the session.
+    const followed = await service.getSnapshot(LOCAL_ID);
+    expect(followed?.phase).toBe('authorized');
+    expect(getStored()?.destinationSeenAt).toEqual(expect.any(Number));
+    expect(mockClient.post).not.toHaveBeenCalled();
+
+    // The user left without sending and taps the entry again: the address
+    // may belong to a Binance account they no longer mean.
+    const snapshot = await service.startSession(ASSET);
+
+    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    expect(mockClient.post.mock.calls[0][0]).toMatch(/\/deposit\/sessions$/);
+    expect(snapshot.localId).not.toBe(LOCAL_ID);
+    expect(snapshot.phase).toBe('awaiting');
+    expect(snapshot.destination).toBeUndefined();
+    expect(getStored()?.destination).toBeUndefined();
+    expect(mockSecureItems.has(SESSION_KEY_STORAGE_KEY)).toBe(false);
+  });
+
+  it('picks up an address released while no page was there, once', async () => {
+    // The return link relaunched the app: the bind ran with no Send page.
+    const { service, getStored } = createService(buildAuthorizedSession());
+    mockClient.post
+      .mockResolvedValueOnce(answer(buildView()))
+      .mockResolvedValueOnce(answer(buildView()))
+      .mockResolvedValue(answer(initView()));
+
+    // Two taps in a row get the same address, not a second authorization.
+    const [first, second] = await Promise.all([
+      service.startSession(ASSET),
+      service.startSession(ASSET),
+    ]);
+    expect(first.phase).toBe('authorized');
+    expect(second.localId).toBe(LOCAL_ID);
+    expect(getStored()?.destinationSeenAt).toBeUndefined();
+
+    await service.getSnapshot(LOCAL_ID);
+    const next = await service.startSession(ASSET);
+
+    expect(next.localId).not.toBe(LOCAL_ID);
+    expect(next.phase).toBe('awaiting');
   });
 
   it('picks the address up while the server still stands by it', async () => {
@@ -1046,5 +1467,374 @@ describe('ServiceBinanceDeposit creates', () => {
       code: EBinanceDepositLocalErrorCode.RequestFailed,
       autoToast: false,
     });
+  });
+});
+
+describe('ServiceBinanceDeposit returns', () => {
+  const RETURN_NONCE = 'n'.repeat(43);
+  const awaitingSession = (
+    patch: Partial<IBinanceDepositLocalSession> = {},
+  ): IBinanceDepositLocalSession =>
+    buildAuthorizedSession({
+      status: EBinanceDepositSessionStatus.INIT,
+      destination: undefined,
+      linkOpenedAt: Date.now(),
+      ...patch,
+    });
+  const unboundView = () =>
+    buildView({
+      status: EBinanceDepositSessionStatus.AUTHORIZED_UNBOUND,
+      authorizedDestination: undefined,
+      bindDeadline: Date.now() + 10 * 60 * 1000,
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClient.post.mockReset();
+    mockSecureItems.clear();
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+  });
+
+  it('keeps the session after a stale return, and binds the return that belongs to it', async () => {
+    const { service, getStored } = createService(awaitingSession());
+    mockClient.post
+      // The nonce of an older return is refused...
+      .mockResolvedValueOnce(refuse(EBinanceDepositErrorCode.BindProofInvalid))
+      // ...while the session itself still waits for its own return.
+      .mockResolvedValueOnce(answer(unboundView()))
+      .mockResolvedValueOnce(answer(buildView()));
+
+    await service.handleDepositReturn({ returnNonce: 'o'.repeat(43) });
+    await flushAsync();
+
+    expect(mockClient.post.mock.calls[0][0]).toContain('/bind');
+    expect(mockClient.post.mock.calls[1][0]).toContain('/query');
+    expect(getStored()?.failReason).toBeUndefined();
+    expect(getStored()?.status).toBe(
+      EBinanceDepositSessionStatus.AUTHORIZED_UNBOUND,
+    );
+    expect(mockSecureItems.get(SESSION_KEY_STORAGE_KEY)).toBe(SESSION_KEY);
+
+    const taken = await service.handleDepositReturn({
+      returnNonce: RETURN_NONCE,
+    });
+    await flushAsync();
+
+    expect(taken).toEqual({
+      networkId: ASSET.networkId,
+      cryptoCurrency: ASSET.cryptoCurrency,
+    });
+    expect(mockClient.post.mock.calls[2][0]).toContain('/bind');
+    expect(mockClient.post.mock.calls[2][1]).toMatchObject({
+      sessionKey: SESSION_KEY,
+      returnNonce: RETURN_NONCE,
+    });
+    expect(getStored()?.destination).toEqual(DESTINATION);
+    expect(getStored()?.failReason).toBeUndefined();
+  });
+
+  it('closes the session when the server says it ended', async () => {
+    const { service, getStored } = createService(awaitingSession());
+    mockClient.post
+      .mockResolvedValueOnce(refuse(EBinanceDepositErrorCode.BindProofInvalid))
+      .mockResolvedValueOnce(
+        answer(
+          buildView({
+            status: EBinanceDepositSessionStatus.EXPIRED,
+            authorizedDestination: undefined,
+          }),
+        ),
+      );
+
+    await service.handleDepositReturn({ returnNonce: RETURN_NONCE });
+    await flushAsync();
+
+    expect(getStored()?.failReason).toBe('expired');
+    expect(mockSecureItems.has(SESSION_KEY_STORAGE_KEY)).toBe(false);
+    expect(mockClient.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the session when the status could not be asked after a refused nonce', async () => {
+    const { service, getStored } = createService(awaitingSession());
+    mockClient.post
+      .mockResolvedValueOnce(refuse(EBinanceDepositErrorCode.BindProofInvalid))
+      .mockRejectedValueOnce(new Error('offline'));
+
+    await service.handleDepositReturn({ returnNonce: RETURN_NONCE });
+    await flushAsync();
+
+    expect(getStored()?.failReason).toBeUndefined();
+    expect(mockSecureItems.get(SESSION_KEY_STORAGE_KEY)).toBe(SESSION_KEY);
+    // The refused nonce is not sent again.
+    expect(mockClient.post).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ServiceBinanceDeposit.reportDeposit', () => {
+  const TXID = `0x${'1'.repeat(64)}`;
+  const SPEED_UP_TXID = `0x${'2'.repeat(64)}`;
+  const CANCEL_TXID = `0x${'3'.repeat(64)}`;
+  const historyId = (txid: string) =>
+    accountUtils.buildLocalHistoryId({
+      networkId: ASSET.networkId,
+      accountAddress: SENDER,
+      txid,
+    });
+  const row = (
+    txid: string,
+    patch: {
+      status?: string;
+      replacedNextId?: string;
+      replacedType?: string;
+      to?: string;
+      actions?: unknown[];
+    } = {},
+  ) => ({
+    id: historyId(txid),
+    replacedNextId: patch.replacedNextId,
+    replacedType: patch.replacedType,
+    decodedTx: {
+      txid,
+      status: patch.status ?? 'Pending',
+      actions: patch.actions ?? [
+        transferAction({ to: patch.to ?? ADDRESS, amount: '1' }),
+      ],
+    },
+  });
+  // Local history as the confirm page and the speed-up flow left it.
+  const historyOf = (rows: ReturnType<typeof row>[]) =>
+    jest.fn(async ({ historyId: id }: { historyId: string }) =>
+      rows.find((item) => item.id === id),
+    );
+  // The chain's answer about each hash.
+  const chainSays = (statusByTxid: Record<string, '0' | '1' | '2'>) =>
+    jest.fn(async ({ txid }: { txid: string }) =>
+      statusByTxid[txid] ? { data: { status: statusByTxid[txid] } } : null,
+    );
+  const report = (service: ServiceBinanceDeposit) =>
+    service.reportDeposit({
+      localId: LOCAL_ID,
+      txid: TXID,
+      senderAddress: SENDER,
+      accountId: ACCOUNT_ID,
+    });
+  const reportCalls = (): [string, Record<string, string>][] =>
+    (mockClient.post.mock.calls as [string, Record<string, string>][]).filter(
+      ([path]) => path.endsWith('/report'),
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClient.post.mockReset();
+    mockSecureItems.clear();
+    mockSecureItems.set(SESSION_KEY_STORAGE_KEY, SESSION_KEY);
+    mockClient.post.mockResolvedValue(answer({}));
+  });
+
+  it('reports the broadcast hash at once where a transaction cannot be replaced', async () => {
+    const fetchHistoryTxDetails = chainSays({});
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      fetchHistoryTxDetails,
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(reportCalls()).toHaveLength(1);
+    expect(reportCalls()[0][1]).toEqual({
+      sessionKey: SESSION_KEY,
+      txHash: TXID,
+      senderAddress: SENDER,
+    });
+    expect(fetchHistoryTxDetails).not.toHaveBeenCalled();
+    expect(getStored()).toBeUndefined();
+  });
+
+  it('waits for the transfer to confirm where it can still be replaced', async () => {
+    const fetchHistoryTxDetails = jest
+      .fn<Promise<unknown>, [{ txid: string }]>()
+      .mockResolvedValueOnce({ data: { status: '2' } })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ data: { status: '1' } });
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      replaceTxEnabled: true,
+      getLocalHistoryTxById: historyOf([row(TXID)]),
+      fetchHistoryTxDetails,
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(fetchHistoryTxDetails).toHaveBeenCalledTimes(3);
+    expect(fetchHistoryTxDetails).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      networkId: ASSET.networkId,
+      txid: TXID,
+    });
+    expect(reportCalls()).toHaveLength(1);
+    expect(reportCalls()[0][1]).toMatchObject({ txHash: TXID });
+    expect(getStored()).toBeUndefined();
+  });
+
+  it('reports the hash of the speed-up that confirmed, not the first broadcast', async () => {
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      replaceTxEnabled: true,
+      getLocalHistoryTxById: historyOf([
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(SPEED_UP_TXID),
+        }),
+        row(SPEED_UP_TXID, { replacedType: 'SpeedUp' }),
+      ]),
+      fetchHistoryTxDetails: chainSays({ [SPEED_UP_TXID]: '1' }),
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(reportCalls()).toHaveLength(1);
+    expect(reportCalls()[0][1]).toEqual({
+      sessionKey: SESSION_KEY,
+      txHash: SPEED_UP_TXID,
+      senderAddress: SENDER,
+    });
+    expect(getStored()).toBeUndefined();
+  });
+
+  it('reports the first broadcast when it lands although a speed-up was sent', async () => {
+    const { service } = createService(buildAuthorizedSession(), {
+      replaceTxEnabled: true,
+      getLocalHistoryTxById: historyOf([
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(SPEED_UP_TXID),
+        }),
+        row(SPEED_UP_TXID, { replacedType: 'SpeedUp' }),
+      ]),
+      fetchHistoryTxDetails: chainSays({ [TXID]: '1' }),
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(reportCalls()).toHaveLength(1);
+    expect(reportCalls()[0][1]).toMatchObject({ txHash: TXID });
+  });
+
+  it('takes a confirmation local history already recorded', async () => {
+    const fetchHistoryTxDetails = chainSays({});
+    const { service } = createService(buildAuthorizedSession(), {
+      replaceTxEnabled: true,
+      getLocalHistoryTxById: historyOf([
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(SPEED_UP_TXID),
+        }),
+        row(SPEED_UP_TXID, { status: 'Confirmed', replacedType: 'SpeedUp' }),
+      ]),
+      fetchHistoryTxDetails,
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(reportCalls()[0][1]).toMatchObject({ txHash: SPEED_UP_TXID });
+    // Only the hash still open was asked about.
+    expect(fetchHistoryTxDetails).toHaveBeenCalledTimes(1);
+    expect(fetchHistoryTxDetails.mock.calls[0][0]).toMatchObject({
+      txid: TXID,
+    });
+  });
+
+  it.each([
+    [
+      'a cancel confirmed',
+      [
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(CANCEL_TXID),
+        }),
+        row(CANCEL_TXID, { replacedType: 'Cancel' }),
+      ],
+      { [CANCEL_TXID]: '1' as const },
+    ],
+    [
+      'the replacement pays another recipient',
+      [
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(SPEED_UP_TXID),
+        }),
+        row(SPEED_UP_TXID, {
+          replacedType: 'SpeedUp',
+          to: '0x2222222222222222222222222222222222222222',
+        }),
+      ],
+      { [SPEED_UP_TXID]: '1' as const },
+    ],
+    [
+      'the replacement is not a transfer',
+      [
+        row(TXID, {
+          status: 'Dropped',
+          replacedNextId: historyId(SPEED_UP_TXID),
+        }),
+        row(SPEED_UP_TXID, {
+          replacedType: 'SpeedUp',
+          actions: [{ type: 'UNKNOWN' }],
+        }),
+      ],
+      { [SPEED_UP_TXID]: '1' as const },
+    ],
+    ['the transfer failed on chain', [row(TXID)], { [TXID]: '0' as const }],
+  ])('reports nothing when %s', async (_name, rows, statusByTxid) => {
+    const { service, getStored } = createService(buildAuthorizedSession(), {
+      replaceTxEnabled: true,
+      getLocalHistoryTxById: historyOf(rows),
+      fetchHistoryTxDetails: chainSays(statusByTxid),
+    });
+
+    await report(service);
+    await flushAsync();
+
+    expect(reportCalls()).toHaveLength(0);
+    // The deposit is over either way.
+    expect(getStored()).toBeUndefined();
+  });
+
+  it('reports with the key it took at the broadcast after a new deposit replaced the session', async () => {
+    let confirm: (value: unknown) => void = () => undefined;
+    const fetchHistoryTxDetails = jest.fn(
+      (_params: { txid: string }) =>
+        new Promise<unknown>((resolve) => {
+          confirm = resolve;
+        }),
+    );
+    const { service, getStored } = createService(
+      buildAuthorizedSession({ destinationSeenAt: Date.now() }),
+      {
+        replaceTxEnabled: true,
+        getLocalHistoryTxById: historyOf([row(TXID)]),
+        fetchHistoryTxDetails,
+      },
+    );
+    mockClient.post.mockResolvedValueOnce(answer(initView()));
+
+    await report(service);
+    await flushAsync();
+    const next = await service.startSession(ASSET);
+    expect(next.localId).not.toBe(LOCAL_ID);
+
+    confirm({ data: { status: '1' } });
+    await flushAsync();
+
+    expect(reportCalls()).toHaveLength(1);
+    expect(reportCalls()[0][0]).toContain(`/deposit/sessions/${SESSION_ID}/`);
+    expect(reportCalls()[0][1]).toMatchObject({
+      sessionKey: SESSION_KEY,
+      txHash: TXID,
+    });
+    // The new deposit's session is left alone.
+    expect(getStored()?.localId).toBe(next.localId);
   });
 });
