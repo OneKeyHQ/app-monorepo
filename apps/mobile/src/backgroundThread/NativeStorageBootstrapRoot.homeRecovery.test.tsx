@@ -122,7 +122,6 @@ const mockToastError = jest.fn(
     setToastStyleContext({
       colors,
       fonts,
-      isWide: false,
       isRTL: false,
       intl: {
         formatMessage: ({ defaultMessage }: { defaultMessage?: string }) =>
@@ -266,6 +265,7 @@ jest.mock('@onekeyhq/components', () => ({
     success: jest.fn(),
     warning: jest.fn(),
   },
+  subscribeToastsSuppressed: () => () => {},
   globalNetInfo: { currentState: () => ({ isInternetReachable: true }) },
 }));
 jest.mock('react-intl', () => ({
