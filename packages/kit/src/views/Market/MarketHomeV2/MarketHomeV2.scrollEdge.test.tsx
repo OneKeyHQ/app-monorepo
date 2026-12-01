@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, isInaccessible, render } from '@testing-library/react';
 
@@ -16,8 +16,13 @@ let mockIsFocused = true;
 let mockRootRoutersLength = 1;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
+let mockWindowControlsOffset = 0;
 let mockLayoutProps:
-  | { externalTopOverlayTag?: number; externalTopOverlayHeight?: number }
+  | {
+      externalTopOverlayTag?: number;
+      externalTopOverlayHeight?: number;
+      searchHeader?: ReactNode;
+    }
   | undefined;
 let mockSearchInputProps: Record<string, unknown> | undefined;
 
@@ -56,12 +61,13 @@ jest.mock('@onekeyhq/components', () => {
       PropsWithChildren<{
         pt?: number;
         bg?: string;
+        height?: number;
         position?: string;
         onLayout?: (event: {
           nativeEvent: { target: number; layout: { height: number } };
         }) => void;
       }>
-    >(({ children, pt, bg, position, onLayout }, ref) => {
+    >(({ children, pt, bg, height, position, onLayout }, ref) => {
       React.useLayoutEffect(() => {
         onLayout?.({
           nativeEvent: { target: 123, layout: { height: 108 } },
@@ -72,14 +78,19 @@ jest.mock('@onekeyhq/components', () => {
           ref={ref}
           data-padding-top={pt}
           data-background={bg}
+          data-height={height}
           data-position={position}
         >
           {children}
         </div>
       );
     }),
+    s: (size: number) => size,
   };
 });
+jest.mock('@onekeyhq/shared/src/modules/WindowControlsInsets', () => ({
+  useWindowControlsLeadingOffset: () => mockWindowControlsOffset,
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   isDesktop: false,
   get isNative() {
@@ -185,7 +196,7 @@ jest.mock('./layouts/DesktopLayout', () => ({
 jest.mock('./layouts/MobileLayout', () => ({
   MobileLayout: (props: typeof mockLayoutProps) => {
     mockLayoutProps = props;
-    return <span data-testid="pager" />;
+    return <span data-testid="pager">{props?.searchHeader}</span>;
   },
 }));
 jest.mock('./utils', () => ({
@@ -201,6 +212,7 @@ beforeEach(() => {
   mockRootRoutersLength = 1;
   mockIsSplitView = false;
   mockSplitViewType = undefined;
+  mockWindowControlsOffset = 0;
 });
 
 it.each([false, true])(
@@ -259,32 +271,34 @@ it('still freezes desktop Market when navigating away and restores it on return'
 });
 
 it.each(['banner', 'category'])(
-  'keeps the native search header in flow during %s loading',
+  'keeps the native search row above the %s loading fallback',
   (kind) => {
     mockBannerLoading = kind === 'banner';
     mockCategoryLoading = kind === 'category';
     const screen = render(<MarketHomeV2 />);
-    const header = screen.getByTestId('market-search-input').parentElement
-      ?.parentElement;
+    const loading = screen.getByTestId('loading');
+    const header = screen.getByTestId('market-search-input').parentElement;
     expect(header?.getAttribute('data-background')).toBe('$bgApp');
+    expect(header?.getAttribute('data-height')).toBe('48');
     expect(header?.getAttribute('data-position')).toBeNull();
-    expect(
-      screen
-        .getByTestId('loading')
-        .parentElement?.getAttribute('data-padding-top'),
-    ).toBeNull();
+    expect(header?.nextElementSibling).toBe(loading);
+    expect(loading.parentElement?.getAttribute('data-padding-top')).toBeNull();
 
     mockBannerLoading = false;
     mockCategoryLoading = false;
     screen.rerender(<MarketHomeV2 />);
     expect(screen.queryByTestId('loading')).toBeNull();
-    expect(screen.getByTestId('pager')).toBeTruthy();
+    expect(
+      screen
+        .getByTestId('pager')
+        .contains(screen.getByTestId('market-search-input')),
+    ).toBe(true);
     expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
     expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
   },
 );
 
-it('keeps the native Market search header opaque and in normal layout', () => {
+it('hands the opaque native search row to the collapsible Market header', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
   mockLayoutProps = undefined;
@@ -296,12 +310,37 @@ it('keeps the native Market search header opaque and in normal layout', () => {
     tabRoute: 'Market',
   });
   expect(mockSearchInputProps).not.toHaveProperty('glass');
-  const header = screen.getByTestId('market-search-input').parentElement
-    ?.parentElement;
+  const pager = screen.getByTestId('pager');
+  const header = screen.getByTestId('market-search-input').parentElement;
+  expect(pager.contains(header)).toBe(true);
   expect(header?.getAttribute('data-background')).toBe('$bgApp');
+  expect(header?.getAttribute('data-height')).toBe('48');
   expect(header?.getAttribute('data-position')).toBeNull();
+  // Only the status bar gap stays fixed above the pager.
+  const fixedGap = screen.container.querySelector(
+    '[data-background="$bgApp"][data-height="44"]',
+  );
+  expect(fixedGap).toBeTruthy();
+  expect(fixedGap?.childElementCount).toBe(0);
+  expect(pager.contains(fixedGap)).toBe(false);
   expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
   expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
+});
+
+it('keeps the native search row pinned beside the window controls', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockWindowControlsOffset = 58;
+
+  const screen = render(<MarketHomeV2 />);
+  const pager = screen.getByTestId('pager');
+  const header = screen.getByTestId('market-search-input').parentElement
+    ?.parentElement;
+  expect(pager.contains(header ?? null)).toBe(false);
+  expect(header?.getAttribute('data-background')).toBe('$bgApp');
+  expect(header?.getAttribute('data-padding-top')).toBe('44');
+  expect(header?.getAttribute('data-position')).toBeNull();
+  expect(mockLayoutProps?.searchHeader).toBeUndefined();
 });
 
 it('controls tablet split-view panes across landscape entry, detail back return, and portrait/landscape rotation', () => {

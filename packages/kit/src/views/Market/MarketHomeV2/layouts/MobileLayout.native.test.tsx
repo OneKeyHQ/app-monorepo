@@ -154,7 +154,7 @@ jest.mock('react-native-pager-view', () => {
         }));
         return (
           <div>
-            {props.header}
+            <div data-testid="pager-header">{props.header}</div>
             {props.stickyHeader}
             {props.children}
           </div>
@@ -741,6 +741,21 @@ it('keeps the header height stable while the first hotspot loads', () => {
   expect(queryByText(title)).toBeNull();
   expect(queryByText('Loading market hotspot')).toBeNull();
   expect(mockPagerProps?.headerHeight).toBe(1);
+});
+
+it('scrolls the search row away with the collapsible header', () => {
+  const { getByTestId } = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      searchHeader={<div data-testid="search-header" />}
+    />,
+  );
+  expect(
+    getByTestId('pager-header').contains(getByTestId('search-header')),
+  ).toBe(true);
+  expect(mockPagerProps?.headerHeight).toBe(48);
 });
 
 const mockPresentation: IMarketNativeListPresentation = {

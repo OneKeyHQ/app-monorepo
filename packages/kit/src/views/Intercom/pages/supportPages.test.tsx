@@ -13,6 +13,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -21,6 +22,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { createMessengerApi } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerApi';
+import { parseIntercomPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
 import type {
   IIntercomImage,
   IIntercomMessengerSession,
@@ -217,13 +219,26 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     onPress,
-  }: PropsWithChildren<{ testID?: string; onPress?: () => void }>) =>
+    numberOfLines,
+    color,
+  }: PropsWithChildren<{
+    testID?: string;
+    onPress?: () => void;
+    numberOfLines?: number;
+    color?: string;
+  }>) =>
     onPress ? (
       <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div
+        data-testid={testID}
+        data-number-of-lines={numberOfLines}
+        data-color={color}
+      >
+        {children}
+      </div>
     );
   const Button = ({
     children,
@@ -481,6 +496,98 @@ it.each([true, false])(
       success ? 'draft@example.com' : 'Draft@example.com',
     );
     await act(async () => finish());
+  },
+);
+
+it('keeps each link label in a message on one line', () => {
+  const url = 'https://www.youtube.com/shorts/lqFEoAhMQys';
+  render(
+    <MessagePart
+      part={{
+        id: 'links',
+        createdAt: 0,
+        isAdmin: true,
+        author: 'Support',
+        blocks: [
+          { type: 'paragraph', text: url, links: [{ text: url, url }] },
+          { type: 'link', title: 'Unboxing walkthrough', url },
+          {
+            type: 'attachmentList',
+            attachments: [{ name: 'setup_checklist_v2.pdf', url }],
+          },
+        ],
+        replies: [],
+        hasUnsupportedContent: false,
+      }}
+    />,
+  );
+  for (const [testID, label] of [
+    ['support-inline-link-links', url],
+    ['support-link-links-1', 'Unboxing walkthrough'],
+    ['support-attachment-links', 'setup_checklist_v2.pdf'],
+  ]) {
+    expect(
+      within(screen.getByTestId(testID)).getByText(label).dataset.numberOfLines,
+    ).toBe('1');
+  }
+  fireEvent.click(screen.getByTestId('support-inline-link-links'));
+  expect(openUrlExternal).toHaveBeenLastCalledWith(url);
+});
+
+it('turns line breaks in a link label into spaces', () => {
+  const url = 'https://help.onekey.so/articles/1';
+  render(
+    <MessagePart
+      part={parseIntercomPart({
+        id: 'breaks',
+        body: [
+          {
+            type: 'paragraph',
+            text: `<a href="${url}">Guide<br>Device recovery</a>`,
+          },
+          { type: 'link', title: 'Guide<br>Device recovery', url },
+        ],
+        attachments: [{ name: 'setup\r\nchecklist.pdf', url }],
+      })}
+    />,
+  );
+  for (const [testID, label] of [
+    ['support-inline-link-breaks', 'Guide Device recovery'],
+    ['support-link-breaks-1', 'Guide Device recovery'],
+    ['support-attachment-breaks', 'setup checklist.pdf'],
+  ]) {
+    // Text queries ignore line breaks; `textContent` keeps them.
+    expect(screen.getByTestId(testID).textContent).toBe(label);
+  }
+});
+
+it.each([
+  [true, '$textSubdued'],
+  // `$textInverseSubdued` is too faint on the hover and press fill.
+  [false, '$textInverse'],
+])(
+  'keeps inline link text readable in a message from support=%s',
+  (isAdmin, color) => {
+    const url = 'https://onekey.so/';
+    render(
+      <MessagePart
+        part={{
+          id: 'inline',
+          createdAt: 0,
+          isAdmin,
+          author: '',
+          blocks: [
+            { type: 'paragraph', text: url, links: [{ text: url, url }] },
+          ],
+          replies: [],
+          hasUnsupportedContent: false,
+        }}
+      />,
+    );
+    expect(
+      within(screen.getByTestId('support-inline-link-inline')).getByText(url)
+        .dataset.color,
+    ).toBe(color);
   },
 );
 
