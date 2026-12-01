@@ -46,8 +46,7 @@ type ISetLeverageRequests = ReturnType<
   typeof usePerpsSimplePendingLeverageAtom
 >[1];
 
-export const LEVERAGE_WRITE_TTL_MS = 10_000;
-export const LEVERAGE_RECONCILE_INTERVAL_MS = LEVERAGE_WRITE_TTL_MS + 2000;
+export const LEVERAGE_RECONCILE_INTERVAL_MS = 12_000;
 
 export function sameLeverage(
   setting: ILeverageSetting,
@@ -121,19 +120,10 @@ export async function reconcileSimpleLeverage(
   expected: IPerpsSimplePendingLeverage,
   setRequests: ISetLeverageRequests,
 ) {
-  if (expected.expiresAfter !== undefined) {
-    const expired = await backgroundApiProxy.serviceHyperliquidExchange
-      .isActionDeadlinePassed(
-        { expiresAfter: expected.expiresAfter },
-        { expectedAccountAddress: accountAddress },
-      )
-      .catch(() => false);
-    if (expired !== true) return false;
-  }
   const actual = await backgroundApiProxy.serviceHyperliquid
     .getActiveAssetDataByCoin({ coin, user: accountAddress })
     .catch(() => undefined);
-  if (!actual) return false;
+  if (!actual) return;
   const frameAtAck = getLiveOrderAssetData(coin, accountAddress);
   const confirmed =
     sameLeverage(actual.leverage, frameAtAck?.leverage) &&
@@ -147,7 +137,6 @@ export async function reconcileSimpleLeverage(
       ? undefined
       : { target: actual.leverage, writing: false, frameAtAck },
   );
-  return true;
 }
 
 export function getCurrentSimpleOrderCapacity(

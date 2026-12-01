@@ -7,12 +7,10 @@ import {
   Dialog,
   Icon,
   SizableText,
-  Toast,
   XStack,
   YStack,
   useDialogInstance,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimplePendingLeverageAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
@@ -22,15 +20,11 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isLeverageUpdateNotApplied } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
-  LEVERAGE_RECONCILE_INTERVAL_MS,
-  LEVERAGE_WRITE_TTL_MS,
   getLiveOrderAssetData,
   getSimpleLeverageRequests,
-  reconcileSimpleLeverage,
   replaceSimplePendingLeverage,
   sameLeverage,
 } from '../../hooks/useLiquidationPrice';
@@ -61,8 +55,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     settings.onlyIsolated ? 'isolated' : settings.mode,
   );
   const [pending, setPendingLeverage] = usePerpsSimplePendingLeverageAtom();
-  const scopedPending = pending[settings.scope];
-  const loading = scopedPending?.writing ?? false;
+  const loading = pending[settings.scope]?.writing ?? false;
   const [account] = usePerpsActiveAccountAtom();
   const [asset] = usePerpsActiveAssetAtom();
   const [data] = usePerpsActiveAssetDataAtom();
@@ -81,14 +74,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
     const live = getLiveOrderAssetData(settings.coin, settings.accountAddress);
     const requests = getSimpleLeverageRequests();
     const previous = requests?.[settings.scope];
-    if (
-      !current ||
-      !live ||
-      !requests ||
-      previous?.writing ||
-      previous?.expiresAfter !== undefined
-    )
-      return;
+    if (!current || !live || !requests || previous?.writing) return;
     const target = { value, type: mode };
     if (!previous && sameLeverage(target, live.leverage)) {
       await dialog.close();
@@ -108,42 +94,25 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         request,
         previous,
       );
-    const waitForTargetFrame = (expiresAfter?: number) => {
-      const next = {
-        target,
-        writing: false,
-        frameAtAck: getLiveOrderAssetData(
-          settings.coin,
-          settings.accountAddress,
-        ),
-        expiresAfter,
-      };
+    const waitForTargetFrame = () =>
       replaceSimplePendingLeverage(
         setPendingLeverage,
         settings.scope,
         request,
-        next,
+        {
+          target,
+          writing: false,
+          frameAtAck: getLiveOrderAssetData(
+            settings.coin,
+            settings.accountAddress,
+          ),
+        },
       );
-      return next;
-    };
-    const book = await backgroundApiProxy.serviceHyperliquid
-      .fetchL2BookByCoin({ coin: settings.coin })
-      .catch(() => undefined);
-    if (!book || !Number.isSafeInteger(book.time) || book.time <= 0) {
-      restorePrevious();
-      Toast.error({
-        title: intl.formatMessage({ id: ETranslations.perp_offline }),
-      });
-      return;
-    }
-    const deadline = timerUtils.wait(LEVERAGE_RECONCILE_INTERVAL_MS);
-    const expiresAfter = book.time + LEVERAGE_WRITE_TTL_MS;
     try {
       await actions.current.updateLeverage({
         tradingUiMode: 'simple',
         asset: settings.assetId,
         expectedAccountAddress: settings.accountAddress,
-        expiresAfter,
         leverage: value,
         isCross: mode === 'cross',
       });
@@ -152,9 +121,11 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
         restorePrevious();
         return;
       }
-      await deadline;
-      const next = waitForTargetFrame(expiresAfter);
-      await reconcileSimpleLeverage(settings, next, setPendingLeverage);
+      // An unknown outcome waits for a matching WS frame, like an acknowledgement.
+      // If the write never lands, the order page's 12s reconcile adopts the
+      // exchange leverage once REST and the live frame agree. A write that lands
+      // after that updates sizing on its next frame, as in Pro.
+      waitForTargetFrame();
       return;
     }
     waitForTargetFrame();
@@ -259,7 +230,7 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
             testID="perps-simple-leverage-confirm"
             variant="primary"
             size="large"
-            disabled={disabled || scopedPending?.expiresAfter !== undefined}
+            disabled={disabled}
             loading={loading}
             onPress={confirm}
           >

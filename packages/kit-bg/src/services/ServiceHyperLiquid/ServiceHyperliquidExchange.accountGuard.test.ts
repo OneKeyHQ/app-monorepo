@@ -31,7 +31,6 @@ interface IMockExchangeClient {
   order: jest.Mock<Promise<IOrderResponse>, [IOrderRequest]>;
   modify: jest.Mock;
   updateLeverage: jest.Mock;
-  noop: jest.Mock;
   updateIsolatedMargin: jest.Mock;
   userSetAbstraction: jest.Mock<
     Promise<unknown>,
@@ -47,7 +46,6 @@ interface IMockExchangeClient {
 }
 
 const mockExchangeClients: IMockExchangeClient[] = [];
-const mockApiRequestFailure = jest.fn();
 const mockAgentApprovalResponse = jest.fn<
   Promise<{ status: string; response: { type: string } }>,
   [{ agentAddress: string }]
@@ -97,7 +95,6 @@ jest.mock('@nktkas/hyperliquid', () => ({
         updateLeverage: jest
           .fn()
           .mockResolvedValue({ status: 'ok', response: { type: 'default' } }),
-        noop: jest.fn().mockResolvedValue({ status: 'ok' }),
         updateIsolatedMargin: jest
           .fn()
           .mockResolvedValue({ status: 'ok', response: { type: 'default' } }),
@@ -151,15 +148,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     perp: {
       agentLifeCycle: { trackReason: jest.fn() },
-      hyperliquid: new Proxy(
-        {},
-        {
-          get: (_, action) =>
-            action === 'apiRequestFailure'
-              ? mockApiRequestFailure
-              : () => undefined,
-        },
-      ),
+      hyperliquid: new Proxy({}, { get: () => () => undefined }),
     },
   },
 }));
@@ -596,22 +585,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
     }
   });
 
-  it('recognizes an expired deadline probe without logging the API failure', async () => {
-    mockExchangeClients[0].noop.mockRejectedValueOnce(
-      Object.assign(new Error('Action already expired'), {
-        name: 'ApiRequestError',
-        response: { status: 'err', response: 'Action already expired' },
-      }),
-    );
-    await expect(
-      service.isActionDeadlinePassed(
-        { expiresAfter: Date.now() + 10_000 },
-        { expectedAccountAddress: ADDRESS_A },
-      ),
-    ).resolves.toBe(true);
-    expect(mockApiRequestFailure).not.toHaveBeenCalled();
-  });
-
   const margin = { asset: 0, isBuy: true, ntli: 100 };
 
   it.each([
@@ -627,17 +600,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
     [
       'leverage',
       () => service.updateLeverage({ asset: 0, isCross: true, leverage: 5 }),
-    ],
-    [
-      'deadline probe',
-      () => {
-        const probe = service.isActionDeadlinePassed(
-          { expiresAfter: Date.now() + 10_000 },
-          { expectedAccountAddress: ADDRESS_A },
-        );
-        selectAccount(ADDRESS_B);
-        return probe;
-      },
     ],
     [
       'margin',
@@ -664,8 +626,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
         orderCalls(),
         client.updateLeverage.mock.calls.length,
         client.updateIsolatedMargin.mock.calls.length,
-        client.noop.mock.calls.length,
-      ]).toEqual([0, 0, 0, 0]);
+      ]).toEqual([0, 0, 0]);
       expect(result).toMatchObject({
         message: expect.stringContaining(accountChangedMessage),
       });

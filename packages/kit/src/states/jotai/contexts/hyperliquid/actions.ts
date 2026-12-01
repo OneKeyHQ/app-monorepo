@@ -4157,7 +4157,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         tradingUiMode?: IPerpsTradingUiMode;
         asset: number;
         expectedAccountAddress?: string;
-        expiresAfter?: number;
         leverage: number;
         isCross: boolean;
       },
@@ -4172,7 +4171,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             },
             {
               expectedAccountAddress: params.expectedAccountAddress,
-              expiresAfter: params.expiresAfter,
               tradingUiMode: params.tradingUiMode,
             },
           );

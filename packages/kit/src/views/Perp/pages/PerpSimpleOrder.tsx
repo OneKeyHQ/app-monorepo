@@ -458,7 +458,6 @@ function SimpleOrderContent() {
   const targetConfirmed =
     pending &&
     !pending.writing &&
-    pending.expiresAfter === undefined &&
     assetData !== pending.frameAtAck &&
     scopeReady &&
     liveCapacityReady &&

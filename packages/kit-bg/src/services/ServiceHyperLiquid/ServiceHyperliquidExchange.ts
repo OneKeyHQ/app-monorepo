@@ -251,7 +251,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       context: () => this._buildLogContext(),
       extra: { source: 'ServiceHyperliquidExchange' },
       shouldLogFailure: ({ action, error }) =>
-        action !== 'noop' &&
         !(action === 'setReferrer' && isReferrerAlreadySetError(error)),
     });
   }
@@ -654,7 +653,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async updateLeverage(
     params: ILeverageUpdateRequest,
-    options: IOrderAccountGuardOptions & { expiresAfter?: number } = {},
+    options: IOrderAccountGuardOptions = {},
   ): Promise<void> {
     let notApplied = true;
     try {
@@ -672,13 +671,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           this._assertExchangeUserAddress(expectedAccountAddress);
           this._assertSelectedAccountAddress(expectedAccountAddress);
           notApplied = false;
-          const write =
-            options.expiresAfter === undefined
-              ? client.updateLeverage(params)
-              : client.updateLeverage(params, {
-                  expiresAfter: options.expiresAfter,
-                });
-          return write.catch((error: unknown) => {
+          return client.updateLeverage(params).catch((error: unknown) => {
             // Classify before convertHyperLiquidResponse unwraps signing errors.
             const sdkError = error as IApiErrorResponse | undefined;
             notApplied =
@@ -709,35 +702,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       }
     } catch (error) {
       if (notApplied) markLeverageUpdateNotApplied(error);
-      throw error;
-    }
-  }
-
-  @backgroundMethod()
-  async isActionDeadlinePassed(
-    { expiresAfter }: { expiresAfter: number },
-    options: IOrderAccountGuardOptions,
-  ): Promise<boolean> {
-    const expectedAccountAddress =
-      await this._resolveExpectedAccountAddress(options);
-    await this.checkAccountCanTrade();
-    const client = await this.getExchangeClientForTrading({
-      expectedAccountAddress,
-    });
-    this._assertExchangeUserAddress(expectedAccountAddress);
-    this._assertSelectedAccountAddress(expectedAccountAddress);
-    try {
-      await client.noop({ nonce: Date.now() }, { expiresAfter });
-      return false;
-    } catch (error) {
-      const sdkError = error as IApiErrorResponse | undefined;
-      if (
-        sdkError?.name === 'ApiRequestError' &&
-        isHyperLiquidErrorResult(sdkError.response) &&
-        sdkError.response.response === 'Action already expired'
-      ) {
-        return true;
-      }
       throw error;
     }
   }

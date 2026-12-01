@@ -1066,8 +1066,6 @@ export type IPerpsSimplePendingLeverage = {
   target: Pick<HL.IActiveAssetData['leverage'], 'type' | 'value'>;
   writing: boolean;
   frameAtAck?: HL.IPerpsActiveAssetData;
-  // Unknown writes retain their signed deadline until reconciliation after exchange-confirmed expiry.
-  expiresAfter?: number;
 };
 export const {
   atom: perpsSimplePendingLeverageAtom,
