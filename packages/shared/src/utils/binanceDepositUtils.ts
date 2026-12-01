@@ -279,11 +279,11 @@ export function isBinanceDepositAwaitingReturn(
 
 // The server keeps one in-progress session per asset and has no cancel
 // call, so a session still waiting for its authorization is picked up again
-// for the same asset. A released address is picked up only until a Send page
-// has followed it: that is a return whose page was gone, as when the return
-// link relaunched the app. Once it was on a page, the Binance account behind
-// it may no longer be the one the user means, and the card names no account,
-// so a new entry authorizes again.
+// for the same asset. A released address is picked up only until it was
+// handed to a Send page: that is a return whose page was gone, as when the
+// return link relaunched the app. Once it was on a page, the Binance account
+// behind it may no longer be the one the user means, and the card names no
+// account, so a new entry authorizes again.
 export function isBinanceDepositResumable(
   session: IBinanceDepositLocalSession,
   asset: IBinanceDepositAsset,

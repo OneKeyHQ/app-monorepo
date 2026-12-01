@@ -105,8 +105,8 @@ export interface IBinanceDepositLocalSession {
   bindDeadline?: number;
   linkOpenedAt?: number;
   destination?: IBinanceDepositAuthorizedDestination;
-  // Set once a Send page followed the session while its address was
-  // released. From then on a new entry authorizes again.
+  // Set once the released address was handed to a Send page. From then on
+  // a new entry authorizes again.
   destinationSeenAt?: number;
   failReason?: IBinanceDepositFailReason;
   createdAt: number;

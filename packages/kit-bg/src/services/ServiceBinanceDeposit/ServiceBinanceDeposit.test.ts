@@ -1304,23 +1304,40 @@ describe('ServiceBinanceDeposit.startSession with a released address', () => {
     const { service, getStored } = createService(buildAuthorizedSession());
     mockClient.post
       .mockResolvedValueOnce(answer(buildView()))
-      .mockResolvedValueOnce(answer(buildView()))
       .mockResolvedValue(answer(initView()));
 
-    // Two taps in a row get the same address, not a second authorization.
+    // The same tap twice gets the same address, not a second authorization.
     const [first, second] = await Promise.all([
       service.startSession(ASSET),
       service.startSession(ASSET),
     ]);
     expect(first.phase).toBe('authorized');
-    expect(second.localId).toBe(LOCAL_ID);
-    expect(getStored()?.destinationSeenAt).toBeUndefined();
+    expect(second).toEqual(first);
+    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    expect(getStored()?.destinationSeenAt).toEqual(expect.any(Number));
 
-    await service.getSnapshot(LOCAL_ID);
+    // The page left before it ever followed the session; the next entry
+    // still authorizes again.
     const next = await service.startSession(ASSET);
 
+    expect(mockClient.post.mock.calls[1][0]).toMatch(/\/deposit\/sessions$/);
     expect(next.localId).not.toBe(LOCAL_ID);
     expect(next.phase).toBe('awaiting');
+    expect(next.destination).toBeUndefined();
+  });
+
+  it('keeps a start for another asset apart from one that is running', async () => {
+    const { service } = createService(undefined);
+    mockClient.post.mockResolvedValue(answer(initView()));
+
+    const [first, other] = await Promise.all([
+      service.startSession(ASSET),
+      service.startSession({ ...ASSET, cryptoCurrency: 'USDC' }),
+    ]);
+
+    // One after the other, each with its own create.
+    expect(mockClient.post).toHaveBeenCalledTimes(2);
+    expect(other.localId).not.toBe(first.localId);
   });
 
   it('picks the address up while the server still stands by it', async () => {

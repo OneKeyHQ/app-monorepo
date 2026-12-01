@@ -128,6 +128,10 @@ class ServiceBinanceDeposit extends ServiceBase {
   // race a create that is still running.
   private createLock = new Semaphore(1);
 
+  // The start running for an asset. A start that arrives while it runs is
+  // the same tap twice, or a tap after a cancel: it gets the same answer.
+  private runningStarts = new Map<string, Promise<IBinanceDepositSnapshot>>();
+
   // Throws when the list can't be fetched, so the caller can keep what it
   // has; undefined means Binance doesn't accept the token. The list is
   // fetched on its own whenever Send opens, so the error carries no toast.
@@ -147,7 +151,7 @@ class ServiceBinanceDeposit extends ServiceBase {
   }
 
   // Local read: a start for this asset would pick up an address already
-  // released that no Send page has followed yet, after asking the server
+  // released that no Send page has been handed yet, after asking the server
   // whether it still stands.
   @backgroundMethod()
   async hasResumableAddress(asset: IBinanceDepositAsset): Promise<boolean> {
@@ -163,12 +167,29 @@ class ServiceBinanceDeposit extends ServiceBase {
   async startSession(
     asset: IBinanceDepositAsset,
   ): Promise<IBinanceDepositSnapshot> {
-    return this.createLock.runExclusive(() => this.startSessionNow(asset));
+    const key = [
+      asset.networkId,
+      asset.cryptoCurrency,
+      asset.contractAddress ?? '',
+    ].join(':');
+    const running = this.runningStarts.get(key);
+    if (running) {
+      return running;
+    }
+    const start = this.createLock
+      .runExclusive(() => this.startSessionNow(asset))
+      .finally(() => {
+        if (this.runningStarts.get(key) === start) {
+          this.runningStarts.delete(key);
+        }
+      });
+    this.runningStarts.set(key, start);
+    return start;
   }
 
   // A new session gets a new key. One still waiting for its authorization
   // is picked up for the same asset instead, and so is a released address no
-  // Send page has followed yet. An address that was on a page is not: the
+  // Send page has been handed yet. An address that was on a page is not: the
   // entry authorizes again, as the user may mean another Binance account by
   // now.
   private async startSessionNow(
@@ -202,7 +223,8 @@ class ServiceBinanceDeposit extends ServiceBase {
           !check.failReason ||
           check.failReason === 'conflict'
         ) {
-          return this.toSnapshot(await this.getSession(existing.localId));
+          // Handed to the page that started this: picked up once.
+          return this.toSnapshot(await this.markDestinationSeen(existing));
         }
       } else {
         return this.toSnapshot(existing);
@@ -441,21 +463,31 @@ class ServiceBinanceDeposit extends ServiceBase {
         session = await this.querySession(session);
       }
     }
+    // Only a Send page following the session asks for it: the address is on
+    // that page from here on.
+    return session
+      ? this.toSnapshot(await this.markDestinationSeen(session))
+      : undefined;
+  }
+
+  // Records that a released address was handed to a Send page. From then on
+  // a new entry authorizes again instead of picking the address up.
+  private async markDestinationSeen(
+    session: IBinanceDepositLocalSession,
+  ): Promise<IBinanceDepositLocalSession | undefined> {
+    const current = await this.getSession(session.localId);
     if (
-      session?.status === EBinanceDepositSessionStatus.AUTHORIZED &&
-      session.destination &&
-      !session.failReason &&
-      !session.destinationSeenAt
+      current?.status !== EBinanceDepositSessionStatus.AUTHORIZED ||
+      !current.destination ||
+      current.failReason ||
+      current.destinationSeenAt
     ) {
-      // Only a Send page following the session asks for it: the address is
-      // on that page from here on, and a later entry authorizes again.
-      session =
-        (await this.updateSession(localId, (s) => ({
-          ...s,
-          destinationSeenAt: s.destinationSeenAt ?? Date.now(),
-        }))) ?? session;
+      return current;
     }
-    return session ? this.toSnapshot(session) : undefined;
+    return this.updateSession(session.localId, (s) => ({
+      ...s,
+      destinationSeenAt: s.destinationSeenAt ?? Date.now(),
+    }));
   }
 
   // Runs on the confirm page right before signing: the transfer has to go to
