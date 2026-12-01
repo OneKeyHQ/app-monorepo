@@ -8138,7 +8138,32 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     ];
     const combinedNewSyncItems = [...newSyncItems, ...qrNewSyncItems];
 
+    // The wallet may not be persisted yet. Prepare its first indexed account from
+    // the snapshot outside the transaction so Cloud credentials and WebCrypto never
+    // suspend an active Chromium IDBTransaction.
+    const firstIndexedAccountPrepared = isMockedStandardHwWallet
+      ? undefined
+      : await this.prepareIndexedAccountsCreationData({
+          walletId: dbWalletId,
+          indexes: [firstAccountIndex],
+          skipIfExists: false,
+          walletSnapshot: {
+            wallet: {
+              ...existingWallet,
+              ...walletToAdd,
+              avatarInfo: effectiveAvatar,
+              xfp: fullXfp || existingWallet?.xfp,
+            },
+            device: deviceToAdd,
+          },
+        });
+
+    const committedSyncItems: IDBCloudSyncItem[] = [];
+
     await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
+      tx.deferCloudSyncUntilCommit = (items) => {
+        committedSyncItems.push(...items);
+      };
       await syncManager.txWithSyncFlowOfDBRecordCreating({
         tx,
         newSyncItems: combinedNewSyncItems,
@@ -8236,6 +8261,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               walletId: dbWalletId,
               onlyAddFirst: true,
               skipServerSyncFlow: false,
+              expectedIndex: firstAccountIndex,
+              prepared: firstIndexedAccountPrepared,
             });
             addedHdAccountIndex = nextIndex;
           }
@@ -8252,6 +8279,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         },
       });
     });
+
+    if (committedSyncItems.length) {
+      void this.backgroundApi.servicePrimeCloudSync
+        .startServerSyncFlowForItems({
+          localItems: committedSyncItems,
+        })
+        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    }
 
     if (didReviveQrWallet) {
       this.markQrWalletRecentlyRevived(dbWalletId);

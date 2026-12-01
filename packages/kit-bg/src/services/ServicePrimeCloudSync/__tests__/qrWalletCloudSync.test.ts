@@ -276,12 +276,16 @@ class InMemoryQrCloudSyncDb extends LocalDbBase {
     return this.currentClock;
   }
 
+  inActiveTransaction = false;
+
   override async withTransaction<T>(
     _bucket: EIndexedDBBucketNames,
     fn: (tx: ILocalDBTransaction) => Promise<T>,
     _options?: ILocalDBWithTransactionOptions,
   ): Promise<T> {
     const snapshot = cloneDeep(this.stores);
+    const prevInTx = this.inActiveTransaction;
+    this.inActiveTransaction = true;
     try {
       const result = await fn({} as ILocalDBTransaction);
       this.dbAllRecordsCache.clear();
@@ -290,6 +294,8 @@ class InMemoryQrCloudSyncDb extends LocalDbBase {
       this.stores = snapshot;
       this.dbAllRecordsCache.clear();
       throw error;
+    } finally {
+      this.inActiveTransaction = prevInTx;
     }
   }
 
@@ -1528,5 +1534,79 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       isCurrent: () => true,
     });
     expect(rejectedQaImport.added).toBe(0);
+  });
+
+  test('createQrWallet pre-builds firstIndexedAccountPrepared and performs zero non-IDB sync preparation inside active transactions (regression for IndexedDB TransactionInactiveError)', async () => {
+    const harness = createHarness();
+    const txAddSpy = jest.spyOn(harness.db, 'txAddHDNextIndexedAccount');
+    const origIndexedBuild =
+      harness.indexedAccountManager.buildExistingSyncItemsInfo.bind(
+        harness.indexedAccountManager,
+      );
+    const indexedBuildDuringTx = jest.fn();
+    jest
+      .spyOn(harness.indexedAccountManager, 'buildExistingSyncItemsInfo')
+      .mockImplementation(async (params) => {
+        if (harness.db.inActiveTransaction) {
+          indexedBuildDuringTx();
+          throw new OneKeyLocalError(
+            'TransactionInactiveError: buildExistingSyncItemsInfo called inside active IDBTransaction',
+          );
+        }
+        return origIndexedBuild(params);
+      });
+    const origEncrypt =
+      cloudSyncItemBuilder.encryptSyncItem.bind(cloudSyncItemBuilder);
+    jest
+      .spyOn(cloudSyncItemBuilder, 'encryptSyncItem')
+      .mockImplementation(async (params) => {
+        if (harness.db.inActiveTransaction) {
+          throw new OneKeyLocalError(
+            'TransactionInactiveError: encryptSyncItem WebCrypto called inside active IDBTransaction',
+          );
+        }
+        return origEncrypt(params);
+      });
+
+    try {
+      // 1. First-time createQrWallet with Cloud Sync active.
+      const created = await harness.db.createQrWallet({
+        qrDevice: makeQrDeviceInput({
+          name: 'OneKey Pro-9090',
+          deviceId: 'PRO_IDB_TX_SAFE_RAW',
+          deviceType: EDeviceType.Pro,
+          xfp: 'd5b86988',
+        }),
+        fullXfp: FULL_XFP_STANDARD,
+        airGapAccounts: [SAMPLE_EVM_AIRGAP],
+      });
+      expect(created.wallet.id).toBeTruthy();
+      expect(indexedBuildDuringTx).not.toHaveBeenCalled();
+      expect(txAddSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expectedIndex: 0,
+          prepared: expect.objectContaining({
+            indexedAccounts: expect.any(Array),
+          }),
+        }),
+      );
+
+      // 2. Re-scanning existing QR wallet to merge additional air-gap accounts (e.g. BTC/SOL).
+      await harness.db.createQrWallet({
+        qrDevice: makeQrDeviceInput({
+          name: 'OneKey Pro-9090',
+          deviceId: 'PRO_IDB_TX_SAFE_RAW',
+          deviceType: EDeviceType.Pro,
+          xfp: 'd5b86988',
+        }),
+        fullXfp: FULL_XFP_STANDARD,
+        airGapAccounts: [SAMPLE_BTC_AIRGAP, SAMPLE_SOL_AIRGAP],
+      });
+      expect(indexedBuildDuringTx).not.toHaveBeenCalled();
+      // Server sync dispatch was deferred until after transaction commit.
+      expect(harness.db.uploadedItems.length).toBeGreaterThan(0);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 });
