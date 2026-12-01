@@ -32,11 +32,18 @@ import {
 } from '../../../hooks/useModalNavigatorContext';
 import { Stack, XStack, YStack } from '../../../primitives/Stack';
 
+import {
+  WEB_MODAL_SIZE_TRANSITION,
+  canMorphFromWebModal,
+  syncWebModalNavigationStyles,
+} from './webModalAnimation';
+
 import type {
   IModalNavigationConfig,
   IModalNavigationEventMap,
   IModalNavigationOptions,
 } from './types';
+import type { IWebModalAnimatedElement } from './webModalAnimation';
 import type {
   DefaultNavigatorOptions,
   ParamListBase,
@@ -54,6 +61,9 @@ const MODAL_ANIMATED_VIEW_REF_LIST: TamaguiElement[] = [];
 const MODAL_DISABLE_SCALE_LIST: boolean[] = [];
 let MODAL_ANIMATED_BACKDROP_VIEW_REF: TamaguiElement | null;
 let ROOT_NAVIGATION_INDEX_LISTENER: (() => void) | undefined;
+let ROOT_NAVIGATION_LISTENER_TARGET: unknown;
+let LATEST_IS_GT_MD = false;
+let LATEST_SCREEN_HEIGHT = 0;
 
 type IProps = DefaultNavigatorOptions<
   ParamListBase,
@@ -105,28 +115,8 @@ const dragRegionStyle = {
   WebkitAppRegion: 'drag',
 } as any;
 
-// Routes inside one modal stack can declare different
-// `modalContentMaxWidth/Height` (e.g. Swap main 640 -> token selector 880x700).
-// They share a single container, so animating max-width/max-height morphs the
-// card between sizes instead of snapping. Must be appended to every transition
-// string assigned to the container, since each assignment replaces the whole
-// `transition` value.
-const modalSizeTransition =
-  'max-width .25s cubic-bezier(0.4, 0, 0.2, 1), max-height .25s cubic-bezier(0.4, 0, 0.2, 1)';
-
-// MODAL_ANIMATED_VIEW_REF_LIST is indexed by root route and never cleared on
-// unmount, and the root route below may not be a modal at all (FullScreenPush,
-// onboarding, ...). Only morph from a slot that is still mounted and laid out,
-// otherwise the size would animate from / to 0x0.
-const canMorphFrom = (
-  element: TamaguiElement | undefined,
-): element is TamaguiElement => {
-  const el = element as unknown as HTMLElement | undefined;
-  return !!el && el.isConnected && el.offsetWidth > 0 && el.offsetHeight > 0;
-};
-
 const modalStyleGtMd = {
-  transition: `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${modalSizeTransition}`,
+  transition: `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${WEB_MODAL_SIZE_TRANSITION}`,
   willChange: 'opacity, transform',
 };
 
@@ -264,77 +254,63 @@ function WebModalNavigator({
     );
   }, [rootNavigation]);
 
+  // Keep module-level viewport state current so the singleton root-navigation
+  // state listener never reads stale `media.gtMd` / `screenHeight` after a
+  // narrow <-> wide resize (e.g. Chrome extension side panel).
+  LATEST_IS_GT_MD = Boolean(media.gtMd);
+  LATEST_SCREEN_HEIGHT = screenHeight;
+
   useEffect(() => {
-    if (ROOT_NAVIGATION_INDEX_LISTENER) {
+    if (!rootNavigation) {
       return;
     }
+    if (
+      ROOT_NAVIGATION_INDEX_LISTENER &&
+      ROOT_NAVIGATION_LISTENER_TARGET === rootNavigation
+    ) {
+      return;
+    }
+    ROOT_NAVIGATION_INDEX_LISTENER?.();
+    ROOT_NAVIGATION_LISTENER_TARGET = rootNavigation;
 
     // @ts-expect-error
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-    ROOT_NAVIGATION_INDEX_LISTENER = rootNavigation?.addListener(
-      'state',
-      () => {
-        const newIndex = rootNavigation?.getState?.().index ?? 0;
-        if (media.gtMd && MODAL_ANIMATED_BACKDROP_VIEW_REF) {
-          // @ts-expect-error
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-          MODAL_ANIMATED_BACKDROP_VIEW_REF.style.opacity =
-            newIndex >= 1 ? 1 : 0;
-        }
+    ROOT_NAVIGATION_INDEX_LISTENER = rootNavigation.addListener('state', () => {
+      const newIndex = rootNavigation?.getState?.().index ?? 0;
+      syncWebModalNavigationStyles({
+        newIndex,
+        isGtMd: LATEST_IS_GT_MD,
+        screenHeight: LATEST_SCREEN_HEIGHT,
+        backdrop:
+          MODAL_ANIMATED_BACKDROP_VIEW_REF as unknown as IWebModalAnimatedElement | null,
+        views: MODAL_ANIMATED_VIEW_REF_LIST as unknown as Array<
+          IWebModalAnimatedElement | undefined
+        >,
+        disableScaleList: MODAL_DISABLE_SCALE_LIST,
+      });
+    });
+  }, [rootNavigation]);
 
-        const bounceIn = `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${modalSizeTransition}`;
-        const easeOut = `opacity .2s cubic-bezier(0, 0, 0.2, 1), transform .2s cubic-bezier(0, 0, 0.2, 1), ${modalSizeTransition}`;
-
-        MODAL_ANIMATED_VIEW_REF_LIST.forEach((element, index) => {
-          const isHidden = newIndex < index;
-          const noScale = MODAL_DISABLE_SCALE_LIST[index];
-          if (media.gtMd) {
-            // @ts-expect-error
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            element.style.transition = isHidden ? easeOut : bounceIn;
-            // @ts-expect-error
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            element.style.opacity = isHidden ? '0' : '1';
-            const depth = newIndex - index;
-            const peekTransform = `translateY(${-30 * depth}px) scale(${1 - 0.05 * depth})`;
-            let nextTransform: string;
-            if (noScale) {
-              // `disableEnterScaleAnimation` only suppresses THIS modal's own
-              // enter/exit scale bounce (depth 0). Once it is pushed into the
-              // background (depth > 0) it must still shrink with the standard
-              // peek scale, otherwise the stacked card looks inconsistent with
-              // every other modal (full-width flush peek instead of an inset
-              // card).
-              nextTransform = isHidden || depth === 0 ? '' : peekTransform;
-            } else {
-              nextTransform = isHidden ? 'scale(0.95)' : peekTransform;
-            }
-            // @ts-expect-error
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            element.style.transform = nextTransform;
-            // Mirror of the enter morph: a dismissed modal shrinks back to the
-            // size of the modal it was stacked on. Same-size stacks are a no-op.
-            // Clear the override when the modal is visible again (pop back).
-            const underlying = MODAL_ANIMATED_VIEW_REF_LIST[index - 1];
-            const htmlElement = element as unknown as HTMLElement;
-            if (isHidden && canMorphFrom(underlying)) {
-              const underlyingEl = underlying as unknown as HTMLElement;
-              htmlElement.style.maxWidth = `${underlyingEl.offsetWidth}px`;
-              htmlElement.style.maxHeight = `${underlyingEl.offsetHeight}px`;
-            } else {
-              htmlElement.style.maxWidth = '';
-              htmlElement.style.maxHeight = '';
-            }
-          } else {
-            // @ts-expect-error
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            element.style.transform = `translateY(${isHidden ? screenHeight : 0}px)`;
-          }
-        });
-      },
-    );
-    return () => {};
-  }, [rootNavigation, media, screenHeight]);
+  const prevIsGtMdRef = useRef(Boolean(media.gtMd));
+  useEffect(() => {
+    const currentIsGtMd = Boolean(media.gtMd);
+    if (prevIsGtMdRef.current === currentIsGtMd) {
+      return;
+    }
+    prevIsGtMdRef.current = currentIsGtMd;
+    const newIndex = rootNavigation?.getState?.().index ?? 0;
+    syncWebModalNavigationStyles({
+      newIndex,
+      isGtMd: currentIsGtMd,
+      screenHeight,
+      backdrop:
+        MODAL_ANIMATED_BACKDROP_VIEW_REF as unknown as IWebModalAnimatedElement | null,
+      views: MODAL_ANIMATED_VIEW_REF_LIST as unknown as Array<
+        IWebModalAnimatedElement | undefined
+      >,
+      disableScaleList: MODAL_DISABLE_SCALE_LIST,
+    });
+  }, [media.gtMd, rootNavigation, screenHeight]);
 
   const stackChildrenRefList = useRef<TamaguiElement[]>([]);
 
@@ -383,7 +359,9 @@ function WebModalNavigator({
     const morphFromUnderlying =
       media.gtMd &&
       hasCustomContentSize &&
-      canMorphFrom(underlying) &&
+      canMorphFromWebModal(
+        underlying as unknown as IWebModalAnimatedElement | undefined,
+      ) &&
       underlying !== element;
     if (media.gtMd) {
       el.style.opacity = '0';
