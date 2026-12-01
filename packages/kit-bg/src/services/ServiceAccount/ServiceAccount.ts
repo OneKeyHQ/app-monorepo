@@ -55,6 +55,7 @@ import {
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ALL_NETWORK_ACCOUNT_MOCK_ADDRESS } from '@onekeyhq/shared/src/consts/addresses';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
 import {
@@ -2554,18 +2555,7 @@ class ServiceAccount extends ServiceBase {
 
   @backgroundMethod()
   @toastIfError()
-  async addWatchingAccount({
-    input,
-    networkId,
-    deriveType,
-    name,
-    fallbackName,
-    shouldCheckDuplicateName,
-    isUrlAccount,
-    skipAddIfNotEqualToAddress,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-  }: {
+  async addWatchingAccount(params: {
     input: string;
     networkId: string;
     name?: string;
@@ -2576,7 +2566,25 @@ class ServiceAccount extends ServiceBase {
     skipAddIfNotEqualToAddress?: string;
     skipEventEmit?: boolean;
     applyRestoreSyncPolicy?: boolean;
-  }): Promise<{
+  }) {
+    return this.addWatchingAccountBase(params);
+  }
+
+  async addWatchingAccountBase(
+    {
+      input,
+      networkId,
+      deriveType,
+      name,
+      fallbackName,
+      shouldCheckDuplicateName,
+      isUrlAccount,
+      skipAddIfNotEqualToAddress,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+    }: Parameters<ServiceAccount['addWatchingAccount']>[0],
+    { allowRetiredNetwork }: { allowRetiredNetwork?: boolean } = {},
+  ): Promise<{
     networkId: string;
     walletId: string;
     accounts: IDBAccount[];
@@ -2611,9 +2619,12 @@ class ServiceAccount extends ServiceBase {
         networkId = getNetworkIdsMap().eth;
       }
 
-      const network = await this.backgroundApi.serviceNetwork.getNetwork({
-        networkId,
-      });
+      const retiredNetwork = allowRetiredNetwork
+        ? getRetiredPresetNetwork(networkId)
+        : undefined;
+      const network =
+        retiredNetwork ??
+        (await this.backgroundApi.serviceNetwork.getNetwork({ networkId }));
       if (!network) {
         throw new OneKeyLocalError(
           'addWatchingAccount ERROR: network not found',
@@ -8917,17 +8928,24 @@ class ServiceAccount extends ServiceBase {
       deriveTypes.length > 1 ? watchingAccount.address : undefined;
     for (const deriveType of deriveTypes) {
       try {
-        const { accounts } = await serviceAccount.addWatchingAccount({
-          skipEventEmit,
-          input,
-          fallbackName: watchingAccount.name,
-          networkId: networkId || '',
-          name: watchingAccount.name,
-          deriveType,
-          isUrlAccount: false,
-          skipAddIfNotEqualToAddress,
-          applyRestoreSyncPolicy,
-        });
+        const { accounts } = await serviceAccount.addWatchingAccountBase(
+          {
+            skipEventEmit,
+            input,
+            fallbackName: watchingAccount.name,
+            networkId: networkId || '',
+            name: watchingAccount.name,
+            deriveType,
+            isUrlAccount: false,
+            skipAddIfNotEqualToAddress,
+            applyRestoreSyncPolicy,
+          },
+          {
+            allowRetiredNetwork:
+              (watchingAccount.createAtNetwork ||
+                watchingAccount.networks?.[0]) === networkId,
+          },
+        );
         addedAccounts.push(...(accounts || []));
       } catch (e) {
         onError({ stage: 'addWatchingAccount', error: e });
