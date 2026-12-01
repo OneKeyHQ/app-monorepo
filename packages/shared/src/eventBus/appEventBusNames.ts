@@ -62,7 +62,6 @@ export enum EAppEventBusNames {
   HardwareVerifyAfterDeviceConfirm = 'HardwareVerifyAfterDeviceConfirm',
   DeviceStageAuthAction = 'DeviceStageAuthAction',
   DeviceStagePassphraseIntroContinue = 'DeviceStagePassphraseIntroContinue',
-  DeviceStageCancelRequest = 'DeviceStageCancelRequest',
   DeviceStageWalletTypeSelected = 'DeviceStageWalletTypeSelected',
   DeviceStageOff = 'DeviceStageOff',
   SwitchMarketHomeTab = 'SwitchMarketHomeTab',
