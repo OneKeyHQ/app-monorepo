@@ -229,6 +229,7 @@ describe('useMarketHolders request ownership', () => {
       expect(mockFetchHolders).toHaveBeenCalledTimes(1);
       expect(result.current.holders).toEqual([]);
       expect(result.current.isInitialPending).toBe(false);
+      expect(result.current.isInitialError).toBe(true);
       expect(result.current.isRefreshing).toBe(false);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(5000);
@@ -330,26 +331,32 @@ describe('useMarketHolders request ownership', () => {
     { amount: '999', fiatValue: holderA.fiatValue, reverse: true },
     { amount: holderA.amount, fiatValue: '1998', reverse: false },
     { amount: holderA.amount, fiatValue: '1998', reverse: true },
-  ])('does not publish conflicting holder balances: %j', async (conflict) => {
-    const list = [
-      holderA,
-      holderB,
-      { ...holderA, amount: conflict.amount, fiatValue: conflict.fiatValue },
-    ];
-    mockFetchHolders.mockResolvedValue({
-      list: conflict.reverse ? list.toReversed() : list,
-    });
-    const { result } = renderHook(() => useMarketHolders(initialScope));
-    await act(async () => {
-      jest.advanceTimersByTime(0);
-    });
-    await act(async () => {
-      await result.current.fetchHolders({ alwaysSetState: true });
-    });
-    expect(result.current.holders).toEqual([]);
-    expect(result.current.isInitialPending).toBe(false);
-    expect(result.current.isRefreshing).toBe(false);
-  });
+  ])(
+    'keeps other holders when one address has conflicting balances: %j',
+    async (conflict) => {
+      const list = [
+        holderA,
+        holderB,
+        { ...holderA, amount: conflict.amount, fiatValue: conflict.fiatValue },
+        holderA,
+      ];
+      mockFetchHolders.mockResolvedValue({
+        list: conflict.reverse ? list.toReversed() : list,
+      });
+      const { result } = renderHook(() =>
+        useMarketHolders({ ...initialScope, isTabFocused: true }),
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.holders).toEqual([
+        { ...holderB, percentage: '2.00', listRank: 2 },
+      ]);
+      expect(result.current.isInitialPending).toBe(false);
+      expect(result.current.isInitialError).toBe(false);
+      expect(result.current.isRefreshing).toBe(false);
+    },
+  );
 
   it('retains the last valid holders on conflict and accepts a later valid refresh', async () => {
     mockFetchHolders.mockResolvedValueOnce({ list: [holderA] });

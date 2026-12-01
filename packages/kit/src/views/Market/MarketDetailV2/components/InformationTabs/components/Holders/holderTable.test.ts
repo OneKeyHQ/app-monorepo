@@ -50,13 +50,14 @@ it('keeps the same account identity when rank and balances change', () => {
   const layout = holderLayout(768);
   const row = buildHolderRow(account, 1, 'evm--1', layout, actions);
   const next = buildHolderRow(
-    { ...account, percentage: undefined, fiatValue: '19' },
+    { ...account, percentage: undefined, fiatValue: '19', listRank: 7 },
     3,
     'evm--1',
     layout,
     actions,
   );
   expect(next.key).toBe(row.key);
+  expect(next.tableColumns?.[0].text).toBe('#7');
   expect(next.tableColumns?.[2].text).toBe('-');
   expect(next.tableColumns?.[4].text).toContain('19');
   expect(buildHolderRow(account, 1, 'evm--10', layout, actions).key).not.toBe(

@@ -1,7 +1,7 @@
 import { toNativeListText } from '@onekeyhq/kit/src/utils/nativeListText';
+import type { IMarketHolderListItem } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useMarketHolders.utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
-import type { IMarketTokenHolder } from '@onekeyhq/shared/types/marketV2';
 
 import type {
   DataColumn,
@@ -62,7 +62,7 @@ export function holderRowKey(networkId: string, address: string) {
 }
 
 export function buildHolderRow(
-  holder: IMarketTokenHolder,
+  holder: IMarketHolderListItem,
   index: number,
   networkId: string,
   layout: ReturnType<typeof holderLayout>,
@@ -72,7 +72,7 @@ export function buildHolderRow(
   const { accountAddress, percentage } = holder;
   const rank: DataColumn = {
     key: 'rank',
-    text: `${layout.wide ? '#' : ''}${index + 1}`,
+    text: `${layout.wide ? '#' : ''}${holder.listRank ?? index + 1}`,
     tone: 'secondary',
   };
   const address: DataColumn = {
