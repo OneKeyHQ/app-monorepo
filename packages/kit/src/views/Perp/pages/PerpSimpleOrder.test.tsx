@@ -613,6 +613,7 @@ beforeEach(() => {
   });
   route.params.addPositionAccountAddress = undefined;
   jest.clearAllMocks();
+  getActiveAssetDataByCoin.mockReset();
   getMarketOrderReferencePrice.mockImplementation(async (coin) =>
     coin === 'BTC' ? midPrice : undefined,
   );
@@ -1003,6 +1004,18 @@ describe('Easy orders at the exchange SDK', () => {
     expect(await attemptOrder(page)).toEqual(['--', 0]);
   }
 
+  async function expectOrderSize(
+    page: ReturnType<typeof render>,
+    size: string,
+  ) {
+    await submit(page);
+    expect(sdkOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orders: [expect.objectContaining({ s: size })],
+      }),
+    );
+  }
+
   it.each([
     [2, 'cross', '$200.00'],
     [10, 'isolated', '$1,000.00'],
@@ -1085,16 +1098,84 @@ describe('Easy orders at the exchange SDK', () => {
       expect(getActiveAssetDataByCoin).not.toHaveBeenCalled();
 
       await act(async () => jest.advanceTimersByTimeAsync(1));
-      await submit(page);
-      expect(sdkOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orders: [expect.objectContaining({ s: '5' })],
-        }),
-      );
+      await expectOrderSize(page, '5');
       expect(getActiveAssetDataByCoin).toHaveBeenCalledWith({
         coin: 'BTC',
         user: accountA,
       });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('retries a failed leverage reconciliation and sizes the order at 5×', async () => {
+    jest.useFakeTimers();
+    try {
+      const page = renderMarginOrder();
+      await applySelectedLeverage(openLeverageDialog(page));
+      exchangeLeverage = 5;
+      await publishAssetFrame();
+      getActiveAssetDataByCoin
+        .mockRejectedValueOnce(new Error('REST unavailable'))
+        .mockResolvedValue(buildAssetData());
+
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      await expectWaiting(page);
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      await expectOrderSize(page, '5');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reconciles a changed REST target after an external write to 5×', async () => {
+    jest.useFakeTimers();
+    try {
+      const page = renderMarginOrder();
+      selectedLeverage = 3;
+      await applySelectedLeverage(openLeverageDialog(page));
+      exchangeLeverage = 2;
+      getActiveAssetDataByCoin.mockResolvedValue(buildAssetData());
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      expect(page.getByTestId('perps-simple-leverage').textContent).toContain(
+        '2×',
+      );
+      exchangeLeverage = 5;
+      await publishAssetFrame();
+      getActiveAssetDataByCoin.mockResolvedValue(buildAssetData());
+      await expectWaiting(page);
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      await expectOrderSize(page, '5');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reconciles a restored pending leverage after the second write is rejected', async () => {
+    jest.useFakeTimers();
+    try {
+      const page = renderMarginOrder();
+      await applySelectedLeverage(openLeverageDialog(page));
+      await act(async () => jest.advanceTimersByTimeAsync(11_900));
+      selectedLeverage = 3;
+      const ack = Promise.withResolvers<unknown>();
+      sdkUpdateLeverage.mockReturnValueOnce(ack.promise);
+      await applySelectedLeverage(openLeverageDialog(page));
+      exchangeLeverage = 5;
+      await publishAssetFrame();
+      getActiveAssetDataByCoin.mockResolvedValue(buildAssetData());
+      await act(async () => jest.advanceTimersByTimeAsync(100));
+      await act(async () =>
+        ack.reject(
+          Object.assign(new Error('exchange rejection'), {
+            name: 'ApiRequestError',
+            response: { status: 'err', response: 'exchange rejection' },
+          }),
+        ),
+      );
+      await expectWaiting(page);
+      await act(async () => jest.advanceTimersByTimeAsync(12_000));
+      await expectOrderSize(page, '5');
     } finally {
       jest.useRealTimers();
     }

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { ITradingFormData } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   useActiveTradeInstrumentAtom,
@@ -26,7 +27,10 @@ import {
   estimateLiquidationPrice,
   getValidPerpsPrice,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IPerpsActiveAssetData } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type {
+  IHex,
+  IPerpsActiveAssetData,
+} from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { isPerpsAccountScopedDataReady } from '../utils/accountScopedData';
@@ -38,6 +42,12 @@ import { usePerpsCrossAvailableAfterMaintenance } from './usePerpsCrossAvailable
 import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
 
 type ILeverageSetting = IPerpsSimplePendingLeverage['target'];
+type ISetLeverageRequests = ReturnType<
+  typeof usePerpsSimplePendingLeverageAtom
+>[1];
+
+export const LEVERAGE_WRITE_TTL_MS = 10_000;
+export const LEVERAGE_RECONCILE_INTERVAL_MS = LEVERAGE_WRITE_TTL_MS + 2000;
 
 export function sameLeverage(
   setting: ILeverageSetting,
@@ -85,6 +95,50 @@ export function getSimpleLeverageRequests() {
   return jotaiContextStore
     .getStore({ storeName: EJotaiContextStoreNames.perps })
     ?.get(perpsSimplePendingLeverageAtom());
+}
+
+export function replaceSimplePendingLeverage(
+  setRequests: ISetLeverageRequests,
+  scope: string,
+  expected: IPerpsSimplePendingLeverage | undefined,
+  next?: IPerpsSimplePendingLeverage,
+) {
+  setRequests((scopes) => {
+    if (scopes[scope] !== expected) return scopes;
+    if (next) return { ...scopes, [scope]: next };
+    const remaining = { ...scopes };
+    delete remaining[scope];
+    return remaining;
+  });
+}
+
+export async function reconcileSimpleLeverage(
+  {
+    scope,
+    coin,
+    accountAddress,
+  }: { scope: string; coin: string; accountAddress: IHex },
+  expected: IPerpsSimplePendingLeverage,
+  setRequests: ISetLeverageRequests,
+) {
+  const actual = await backgroundApiProxy.serviceHyperliquid
+    .getActiveAssetDataByCoin({ coin, user: accountAddress })
+    .catch(() => undefined);
+  if (!actual) return false;
+  const frameAtAck = getLiveOrderAssetData(coin, accountAddress);
+  const confirmed =
+    sameLeverage(actual.leverage, frameAtAck?.leverage) &&
+    hasTradeCapacity(frameAtAck, 'long') &&
+    hasTradeCapacity(frameAtAck, 'short');
+  replaceSimplePendingLeverage(
+    setRequests,
+    scope,
+    expected,
+    confirmed
+      ? undefined
+      : { target: actual.leverage, writing: false, frameAtAck },
+  );
+  return true;
 }
 
 export function getCurrentSimpleOrderCapacity(

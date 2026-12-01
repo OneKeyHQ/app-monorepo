@@ -94,7 +94,11 @@ import {
 } from '../components/TradingPanel/modals/OrderConfirmModal';
 import { useGetAggressiveLimitPriceWarning } from '../hooks/useAggressiveLimitPriceWarning';
 import {
+  LEVERAGE_RECONCILE_INTERVAL_MS,
+  getSimpleLeverageRequests,
   hasTradeCapacity,
+  reconcileSimpleLeverage,
+  replaceSimplePendingLeverage,
   sameLeverage,
   useLiquidationPrice,
   usePerpsOrderAssetData,
@@ -460,13 +464,27 @@ function SimpleOrderContent() {
     sameLeverage(pending.target, assetData?.leverage);
   useLayoutEffect(() => {
     if (!targetConfirmed) return;
-    setPendingLeverage((scopes) => {
-      if (scopes[leverageScope] !== pending) return scopes;
-      const remaining = { ...scopes };
-      delete remaining[leverageScope];
-      return remaining;
-    });
+    replaceSimplePendingLeverage(setPendingLeverage, leverageScope, pending);
   }, [leverageScope, pending, setPendingLeverage, targetConfirmed]);
+  useEffect(() => {
+    if (!pending || pending.writing || !accountAddress) return;
+    const timer = setInterval(() => {
+      if (getSimpleLeverageRequests()?.[leverageScope] === pending) {
+        void reconcileSimpleLeverage(
+          { scope: leverageScope, coin: route.params.coin, accountAddress },
+          pending,
+          setPendingLeverage,
+        );
+      }
+    }, LEVERAGE_RECONCILE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [
+    accountAddress,
+    leverageScope,
+    pending,
+    route.params.coin,
+    setPendingLeverage,
+  ]);
   const sideCapacity = new BigNumber(
     capacity?.maxTradeSzs?.[side === 'long' ? 0 : 1] ?? '',
   );

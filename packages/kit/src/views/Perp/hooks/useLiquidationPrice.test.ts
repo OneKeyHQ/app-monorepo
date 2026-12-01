@@ -88,6 +88,11 @@ jest.mock('./usePerpsTradingUiMode', () => ({
   usePerpsTradingUiMode: () => 'pro',
 }));
 
+jest.mock(
+  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  () => ({}),
+);
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   usePerpsSimplePendingLeverageAtom: () => [{}],
   useTradingFormAtom: () => [mockFormData],

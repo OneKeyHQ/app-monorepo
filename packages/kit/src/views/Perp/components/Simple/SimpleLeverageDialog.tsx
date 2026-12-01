@@ -13,10 +13,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import {
-  type IPerpsSimplePendingLeverage,
-  usePerpsSimplePendingLeverageAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { usePerpsSimplePendingLeverageAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAssetAtom,
@@ -28,9 +25,12 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
+  LEVERAGE_RECONCILE_INTERVAL_MS,
+  LEVERAGE_WRITE_TTL_MS,
   getLiveOrderAssetData,
   getSimpleLeverageRequests,
-  hasTradeCapacity,
+  reconcileSimpleLeverage,
+  replaceSimplePendingLeverage,
   sameLeverage,
 } from '../../hooks/useLiquidationPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
@@ -41,8 +41,6 @@ import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { LeverageRuler } from './LeverageRuler';
 
 import type { IntlShape } from 'react-intl';
-
-const LEVERAGE_WRITE_TTL_MS = 10_000;
 
 type ISettings = {
   scope: string;
@@ -88,58 +86,32 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       return;
     }
     const request = { target, writing: true };
-    const replacePending = (
-      expected: IPerpsSimplePendingLeverage | undefined,
-      next?: IPerpsSimplePendingLeverage,
-    ) =>
-      setPendingLeverage((scopes) => {
-        if (scopes[settings.scope] !== expected) return scopes;
-        if (next) return { ...scopes, [settings.scope]: next };
-        const remaining = { ...scopes };
-        delete remaining[settings.scope];
-        return remaining;
-      });
-    replacePending(previous, request);
+    replaceSimplePendingLeverage(
+      setPendingLeverage,
+      settings.scope,
+      previous,
+      request,
+    );
     const waitForTargetFrame = () => {
       const frameAtAck = getLiveOrderAssetData(
         settings.coin,
         settings.accountAddress,
       );
-      const waiting = { target, writing: false, frameAtAck };
-      replacePending(request, waiting);
-      return waiting;
-    };
-    const reconcile = async (expected: IPerpsSimplePendingLeverage) => {
-      const actual = await backgroundApiProxy.serviceHyperliquid
-        .getActiveAssetDataByCoin({
-          coin: settings.coin,
-          user: settings.accountAddress,
-        })
-        .catch(() => undefined);
-      if (!actual) return false;
-      const frameAtAck = getLiveOrderAssetData(
-        settings.coin,
-        settings.accountAddress,
-      );
-      if (
-        sameLeverage(actual.leverage, frameAtAck?.leverage) &&
-        hasTradeCapacity(frameAtAck, 'long') &&
-        hasTradeCapacity(frameAtAck, 'short')
-      ) {
-        replacePending(expected);
-      } else {
-        replacePending(expected, {
-          target: actual.leverage,
+      replaceSimplePendingLeverage(
+        setPendingLeverage,
+        settings.scope,
+        request,
+        {
+          target,
           writing: false,
           frameAtAck,
-        });
-      }
-      return true;
+        },
+      );
     };
     const book = await backgroundApiProxy.serviceHyperliquid
       .fetchL2BookByCoin({ coin: settings.coin })
       .catch(() => undefined);
-    const deadline = timerUtils.wait(LEVERAGE_WRITE_TTL_MS + 2000);
+    const deadline = timerUtils.wait(LEVERAGE_RECONCILE_INTERVAL_MS);
     const expiresAfter =
       book && Number.isSafeInteger(book.time) && book.time > 0
         ? book.time + LEVERAGE_WRITE_TTL_MS
@@ -155,24 +127,27 @@ function SimpleLeverageContent({ settings }: { settings: ISettings }) {
       });
     } catch (error) {
       if (isLeverageUpdateNotApplied(error)) {
-        replacePending(request, previous);
+        replaceSimplePendingLeverage(
+          setPendingLeverage,
+          settings.scope,
+          request,
+          previous,
+        );
         return;
       }
       if (expiresAfter !== undefined) {
         // The exchange can still apply the signed write until its deadline.
         await deadline;
-        if (await reconcile(request)) return;
+        if (
+          await reconcileSimpleLeverage(settings, request, setPendingLeverage)
+        )
+          return;
       }
       waitForTargetFrame();
       return;
     }
-    const waiting = waitForTargetFrame();
+    waitForTargetFrame();
     await dialog.close();
-    void deadline.then(async () => {
-      if (getSimpleLeverageRequests()?.[settings.scope] === waiting) {
-        await reconcile(waiting);
-      }
-    });
   };
   return (
     <YStack gap="$4">
