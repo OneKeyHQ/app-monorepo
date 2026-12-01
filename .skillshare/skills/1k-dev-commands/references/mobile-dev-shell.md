@@ -114,6 +114,47 @@ OneKey shell/vendor caches at the default and configured locations, including
 serve other worktrees. The next launch after dependency installation must restore
 or build fresh artifacts.
 
+## Android physical-device and hardware BLE workflow
+
+Use `yarn app:android:device` when running on a physical Android device (especially
+for hardware wallet / Bluetooth debugging) instead of raw `expo run:android`:
+
+- **Avoid OOM from dual on-device JS compilation**: Raw Debug and default DevShell
+  deltas send uncompiled JS text to both `main` and `bg` Hermes runtimes, which
+  spikes Native Heap above 1.2 GB and can trigger OOM/LMKD kills during BLE
+  initialization. `ONEKEY_DEV_HERMES_BYTECODE=true` compiles `.bundle` deltas to
+  `.hbc` on the host via `hermesc -emit-binary -O0` (with memory and disk hash
+  caches in `apps/mobile/node_modules/.cache/metro-hermes-delta/`) so Hermes
+  `mmap`s clean bytecode pages on the device.
+- **Avoid slow WiFi transfers**: Physical Android devices automatically use USB
+  `adb reverse` (`http://127.0.0.1:<port>`). Metro's
+  `apps/mobile/plugins/devBundleOptimizeMiddleware.js` also gzips `.bundle`
+  responses whenever the client sends `Accept-Encoding: gzip` (disable with
+  `ONEKEY_DEV_BUNDLE_GZIP=false`). `NODE_USE_ENV_PROXY=1` ensures Node 24's
+  built-in `fetch` honors `HTTP_PROXY`/`HTTPS_PROXY` when restoring remote
+  shell/vendor artifacts.
+- **Trim dev-only bloat (`ONEKEY_DEV_LEAN=true`)**: Strips `Developer/Gallery`
+  routes and stubs locale JSONs outside `en_US,zh_CN` (override with
+  `ONEKEY_DEV_LOCALES`, e.g. `en_US,zh_CN,ja_JP`).
+- **Hot-reloading hardware code**:
+  - UI edits (`packages/kit/*`, `packages/components/*`) Fast Refresh immediately
+    over HMR WebSocket.
+  - Hardware SDK edits (`node_modules/@onekeyfe/hd-*`, `node_modules/@onekeyfe/hwk-*`)
+    require `ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true` (enabled by
+    `yarn app:android:device`) so those packages stay in the Metro delta instead
+    of frozen inside `common.hbc`.
+  - Because published DevShell APKs build with `ONEKEY_DEV_BG_HMR=false`, edits
+    to `packages/kit-bg` (`ServiceHardware`), `packages/shared/src/hardware`, or
+    `@onekeyfe/hd-*` take effect after restarting the app via
+    `yarn app:android:reload` (reloads both `main` and `bg` `.hbc` deltas over
+    USB in a few seconds without rebuilding the APK).
+- **Standalone offline BLE testing**: When testing firmware/BLE without editing
+  App JS, run `yarn app:android:ble-apk` to build and install a `UNION_BUILD=true`
+  `ProdRelease` APK signed with `debug.keystore` (no Metro or USB tether needed).
+- **Local shell cache resilience**: Local shell builds are cached before
+  `adb install`, so a canceled OEM USB-install prompt (such as Xiaomi HyperOS
+  `INSTALL_FAILED_USER_RESTRICTED`) does not force a Gradle rebuild on retry.
+
 ## Completion and reporting
 
 Do not treat process startup or artifact existence as success. Wait for

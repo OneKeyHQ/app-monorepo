@@ -2792,6 +2792,14 @@ async function resolveAndInstallShell(
       artifactPath = await build({ platform });
     }
   }
+  const cacheLocalShellIfBuilt = async () => {
+    if (report.shell.source === 'local-build') {
+      await cacheBuild({ artifactPath, compatibility, buildDigest });
+    }
+  };
+  // Persist the newly built local shell before installing so a canceled
+  // device install prompt does not discard the build and force a rebuild.
+  await cacheLocalShellIfBuilt();
   const installArtifact = async () => {
     report.shell.status = 'installing';
     await writeRunReport(report);
@@ -2820,10 +2828,8 @@ async function resolveAndInstallShell(
     delete report.shell.ociDigest;
     await writeRunReport(report);
     artifactPath = await build({ platform });
+    await cacheLocalShellIfBuilt();
     await installArtifact();
-  }
-  if (report.shell.source === 'local-build') {
-    await cacheBuild({ artifactPath, compatibility, buildDigest });
   }
   if (usedFallback) printFallbackDone(report, 'shell');
   report.shell.artifactPath = artifactPath;

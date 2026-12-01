@@ -28,6 +28,9 @@ const buildTimeEnv = require('@onekeyhq/shared/src/buildTimeEnv');
 
 const splitCodePlugin = require('./plugins');
 const {
+  createDevBundleOptimizeMiddleware,
+} = require('./plugins/devBundleOptimizeMiddleware');
+const {
   applyDevVendorConfig,
   isDevVendorEnabled,
 } = require('./plugins/devVendor');
@@ -327,11 +330,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       // noop
     }
   }
-  // Strip Developer/Gallery from all production builds.
+  // Strip Developer/Gallery from production builds and lean device dev mode.
   if (
     (process.env.NODE_ENV === 'production' ||
       process.env.UNION_BUILD === 'true' ||
-      process.env.SPLIT_BUNDLE_SEGMENTS === 'true') &&
+      process.env.SPLIT_BUNDLE_SEGMENTS === 'true' ||
+      process.env.ONEKEY_DEV_LEAN === 'true') &&
     context.originModulePath &&
     (moduleName.includes('/Developer/router') ||
       moduleName.includes('/Developer/pages/Gallery'))
@@ -340,6 +344,29 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       type: 'sourceFile',
       filePath: devRouterStub,
     };
+  }
+  // In lean device dev mode, stub unused locale JSONs (keep en_US and zh_CN
+  // by default, or locales listed in ONEKEY_DEV_LOCALES) to trim ~18 MB across
+  // main and background bundles.
+  if (
+    process.env.ONEKEY_DEV_LEAN === 'true' &&
+    context.originModulePath &&
+    context.originModulePath.includes('/packages/shared/src/locale/') &&
+    /^\.\/json\/[a-zA-Z0-9_-]+\.json$/u.test(moduleName)
+  ) {
+    const allowedLocales = new Set(
+      (process.env.ONEKEY_DEV_LOCALES || 'en_US,zh_CN')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    );
+    const localeName = path.basename(moduleName, '.json');
+    if (!allowedLocales.has(localeName)) {
+      return {
+        type: 'sourceFile',
+        filePath: path.resolve(projectRoot, 'shims/emptyLocale.json'),
+      };
+    }
   }
   // Deduplicate lodash: redirect lodash-es → lodash (CJS).
   // Both versions co-exist in common (640 + 241 = 881 modules).
@@ -787,9 +814,16 @@ config.server.enhanceMiddleware = (metroMiddleware, _metroServer) => {
   const sesMiddleware = createSesRuntimeCheckMiddleware(
     process.env.ONEKEY_DEV_SESSION_ID,
   );
+  const bundleOptimizeMiddleware = createDevBundleOptimizeMiddleware({
+    projectRoot,
+  });
   return (req, res, next) =>
     sesMiddleware(req, res, () =>
-      serveDevSessionWebEmbed(req, res, () => assetMiddleware(req, res, next)),
+      serveDevSessionWebEmbed(req, res, () =>
+        bundleOptimizeMiddleware(req, res, () =>
+          assetMiddleware(req, res, next),
+        ),
+      ),
     );
 };
 
@@ -800,6 +834,12 @@ config.server.enhanceMiddleware = (metroMiddleware, _metroServer) => {
 config.cacheVersion = [
   config.cacheVersion,
   process.env.STORYBOOK_ENABLED === 'true' ? 'storybook' : 'app',
+  process.env.ONEKEY_DEV_LEAN === 'true'
+    ? `lean-${process.env.ONEKEY_DEV_LOCALES || 'en_US,zh_CN'}`
+    : null,
+  process.env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true'
+    ? 'no-hw-vendor'
+    : null,
 ]
   .filter(Boolean)
   .join('-');
