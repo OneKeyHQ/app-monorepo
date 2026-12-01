@@ -2,7 +2,10 @@ import {
   DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_TYPE_QR,
 } from '@onekeyhq/shared/src/consts/dbConsts';
-import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import {
+  EPrimeCloudSyncDataType,
+  PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+} from '@onekeyhq/shared/src/consts/primeConsts';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { HwWalletAvatarImages } from '@onekeyhq/shared/src/utils/avatarUtils';
@@ -184,6 +187,7 @@ export type IQrWalletSceneApplyOutcome = {
   removedWalletIds: string[];
   previousWalletName?: string;
   updatedWalletId?: string;
+  mergedExtraAirGapAccounts?: boolean;
 };
 
 export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
@@ -198,6 +202,13 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   private sceneMaterializedCallback: (() => void) | undefined;
 
   private sceneChangedCallback: (() => void) | undefined;
+
+  private currentSceneSyncContext:
+    | {
+        syncCredential: ICloudSyncCredential | undefined;
+        localOnly: boolean | undefined;
+      }
+    | undefined;
 
   override async isSupportSync(
     target: ICloudSyncTargetQrWallet,
@@ -290,6 +301,75 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     };
   }
 
+  override async buildSyncItem(
+    params: Parameters<
+      CloudSyncFlowManagerBase<
+        EPrimeCloudSyncDataType.QrWallet,
+        IDBWallet
+      >['buildSyncItem']
+    >[0],
+  ): Promise<IDBCloudSyncItem | undefined> {
+    if (!params.isDeleted) {
+      return super.buildSyncItem({
+        ...params,
+        ...(params.dataTime === PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME
+          ? { allowHistoricalTime: true }
+          : {}),
+      });
+    }
+    if (!(await this.isSupportSync(params.target))) {
+      return undefined;
+    }
+    try {
+      const { key, rawKey, dataType, payload } =
+        await this.buildSyncKeyAndPayload({
+          target: params.target,
+          callerName: 'buildSyncItem',
+        });
+      const finalDataTime =
+        params.preserveUndefinedDataTime && params.dataTime === undefined
+          ? undefined
+          : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime(
+              {
+                syncItemKey: params.dataTimeScope
+                  ? `${params.dataTimeScope}:${key}`
+                  : key,
+                existingDataTime: params.existingDataTime,
+                explicitHistoricalTime: params.dataTime,
+                allowHistoricalTime: params.allowHistoricalTime,
+              },
+            );
+      // Bind deletion intent and version inside the authenticated GCM payload.
+      const tombstonePayload: ICloudSyncPayloadQrWallet = {
+        ...payload,
+        isDeleted: true,
+        ...(typeof finalDataTime === 'number'
+          ? { deletedAt: finalDataTime }
+          : {}),
+      };
+      const item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+        key,
+        rawDataJson: {
+          rawKey,
+          payload: tombstonePayload,
+          dataType,
+        },
+        syncCredential: params.syncCredential,
+        dataTime: finalDataTime,
+      });
+      item.localSceneUpdated = true;
+      item.serverUploaded = false;
+      item.isDeleted = true;
+      if (item.data) {
+        item.rawData = '';
+      }
+      return item;
+    } catch (error) {
+      console.error('buildSyncItem error', error);
+      return undefined;
+    }
+  }
+
   override async syncToScene({
     syncCredential,
     items,
@@ -311,8 +391,10 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   }) {
     const prevMaterialized = this.sceneMaterializedCallback;
     const prevChanged = this.sceneChangedCallback;
+    const prevContext = this.currentSceneSyncContext;
     this.sceneMaterializedCallback = onQrWalletsMaterialized;
     this.sceneChangedCallback = onQrWalletsChanged;
+    this.currentSceneSyncContext = { syncCredential, localOnly };
     try {
       await super.syncToScene({
         syncCredential,
@@ -325,6 +407,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     } finally {
       this.sceneMaterializedCallback = prevMaterialized;
       this.sceneChangedCallback = prevChanged;
+      this.currentSceneSyncContext = prevContext;
     }
   }
 
@@ -369,6 +452,61 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         ),
         1500,
       ).catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    }
+
+    if (
+      !item.isDeleted &&
+      outcome.mergedExtraAirGapAccounts &&
+      outcome.updatedWalletId &&
+      this.currentSceneSyncContext?.syncCredential &&
+      !this.currentSceneSyncContext.localOnly
+    ) {
+      if (isCurrent && !isCurrent()) {
+        return false;
+      }
+      const activeCredential = this.currentSceneSyncContext.syncCredential;
+      const mergedWallet = await this.backgroundApi.localDb.getWalletSafe({
+        walletId: outcome.updatedWalletId,
+      });
+      if (
+        mergedWallet &&
+        !mergedWallet.isMocked &&
+        (!isCurrent || isCurrent())
+      ) {
+        const mergedTarget = await this.buildSyncTargetByDBQuery({
+          dbRecord: mergedWallet,
+        });
+        const baseTime = item.dataTime ?? 0;
+        let reuploadItem = await this.buildSyncItem({
+          target: mergedTarget,
+          syncCredential: activeCredential,
+          isDeleted: false,
+          dataTime: undefined,
+          existingDataTime: baseTime || undefined,
+        });
+        if (reuploadItem && (reuploadItem.dataTime ?? 0) <= baseTime) {
+          reuploadItem = await this.buildSyncItem({
+            target: mergedTarget,
+            syncCredential: activeCredential,
+            isDeleted: false,
+            dataTime: baseTime + 1,
+            allowHistoricalTime: true,
+            existingDataTime: baseTime,
+          });
+        }
+        if (
+          reuploadItem?.data &&
+          (reuploadItem.dataTime ?? 0) > baseTime &&
+          (!isCurrent || isCurrent())
+        ) {
+          reuploadItem.localSceneUpdated = true;
+          reuploadItem.serverUploaded = false;
+          await this.backgroundApi.localDb.addAndUpdateSyncItems({
+            items: [reuploadItem],
+            skipUploadToServer: false,
+          });
+        }
+      }
     }
 
     if (outcome.removedWalletIds.length) {

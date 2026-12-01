@@ -1,3 +1,4 @@
+import { secp256k1 } from '@noble/curves/secp256k1';
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import { payments } from 'bitcoinjs-lib';
 import bs58 from 'bs58';
@@ -19,6 +20,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IQrWalletAirGapAccount } from '@onekeyhq/shared/types/account';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type {
   ICloudSyncCredential,
@@ -55,6 +57,7 @@ import {
   normalizePublicAccountSnapshot as normalizeV1Only,
 } from '../publicAccountSnapshotV1.test-utils';
 import { normalizePublicAccountSnapshotV2 } from '../publicAccountSnapshotV2';
+import ServicePrimeCloudSync from '../ServicePrimeCloudSync';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
 import type { LocalDbBase } from '../../../dbs/local/LocalDbBase';
@@ -67,6 +70,37 @@ import type {
 import type { VaultBase } from '../../../vaults/base/VaultBase';
 
 let mockPersistState: Record<string, unknown> = {};
+jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
+  const passthroughDecorator =
+    () =>
+    (...args: unknown[]) =>
+      args.length === 1 ? args[0] : args[2];
+
+  return {
+    backgroundClass: passthroughDecorator,
+    backgroundMethod: passthroughDecorator,
+    backgroundMethodForDev: passthroughDecorator,
+    toastIfError: passthroughDecorator,
+  };
+});
+jest.mock('../../ServiceBase', () => {
+  function ServiceBaseMock(
+    this: {
+      backgroundApi: unknown;
+      showDialogLoading: jest.Mock;
+      hideDialogLoading: jest.Mock;
+    },
+    { backgroundApi }: { backgroundApi: unknown },
+  ) {
+    this.backgroundApi = backgroundApi;
+    this.showDialogLoading = jest.fn(async () => undefined);
+    this.hideDialogLoading = jest.fn(async () => undefined);
+  }
+  return {
+    __esModule: true,
+    default: ServiceBaseMock,
+  };
+});
 jest.mock('../../../states/jotai/atoms', () => ({
   primeCloudSyncPersistAtom: {
     set: jest.fn(
@@ -340,6 +374,42 @@ function createQrSyncHarness(
         wallets.find((item) => item.id === walletId),
       ),
       getDeviceSafe: jest.fn(async (id: string) => devices.get(id)),
+      getDeviceByQuery: jest.fn(
+        async ({ featuresDeviceId }: { featuresDeviceId?: string }) =>
+          Array.from(devices.values()).find(
+            (device) => device.deviceId === featuresDeviceId,
+          ),
+      ),
+      applyCloudSyncQrWalletItem: jest.fn(
+        async ({
+          payload,
+        }: Parameters<LocalDbBase['applyCloudSyncQrWalletItem']>[0]) => {
+          const dbDevice = makeQrDevice({
+            id: `db-device-${payload.qrDevice.deviceId}`,
+            deviceId: payload.qrDevice.deviceId,
+            deviceType: payload.qrDevice.deviceType ?? EDeviceType.Pro,
+            name: payload.qrDevice.name || 'OneKey Pro',
+          });
+          devices.set(dbDevice.id, dbDevice);
+          const createdWallet = makeQrWallet({
+            id: 'qr-wallet-1',
+            name: payload.wallet.name,
+            xfp: payload.wallet.xfp,
+            passphraseState: payload.wallet.passphraseState,
+            associatedDevice: dbDevice.id,
+            airGapAccountsInfo: { accounts: payload.wallet.airGapAccounts },
+            airGapAccountsInfoRaw: JSON.stringify({
+              accounts: payload.wallet.airGapAccounts,
+            }),
+          });
+          wallets.push(createdWallet);
+          return {
+            changed: true,
+            materializedWalletIds: [createdWallet.id],
+            removedWalletIds: [],
+          };
+        },
+      ),
       getCredentialSafe: forbidden,
       getAccountSafe: jest.fn(async ({ accountId }: { accountId: string }) =>
         storedAccounts.get(accountId),
@@ -1070,7 +1140,7 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
     ).toBe(false);
   });
 
-  test('keeps out-of-order QR account snapshots unacknowledged when local QR wallet is missing, then replays when wallet materializes', async () => {
+  test('keeps out-of-order QR account snapshots unacknowledged when local QR wallet is missing, then replays through ServicePrimeCloudSync._syncToSceneWithLocalSyncItems when QrWallet materializes', async () => {
     const fixtures = await publicAccountAllChainFixtures();
     const solBase = checkIsDefined(
       fixtures.find((item) => item.impl === 'sol'),
@@ -1082,67 +1152,125 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
       buildPublicAccountSnapshot({ wallet: qrWallet, account: qrSolAccount }),
     );
 
-    // Start with NO local QR wallet (Account sync item arrived before QrWallet item)
+    // Start with NO local QR wallet (Account sync item arrives before QrWallet item)
     const harness = createQrSyncHarness([], []);
-    const manager = new CloudSyncFlowManagerAccount({
+    const service = new ServicePrimeCloudSync({
       backgroundApi: harness.backgroundApi,
     });
+    try {
+      (
+        harness.backgroundApi as unknown as {
+          servicePrimeCloudSync: ServicePrimeCloudSync;
+        }
+      ).servicePrimeCloudSync = service;
+      jest
+        .spyOn(service, 'getSyncCredentialSafe')
+        .mockResolvedValue(TEST_CREDENTIAL);
+      jest
+        .spyOn(service, 'getAllLocalSyncItems')
+        .mockImplementation(async () => ({
+          items: Array.from(harness.syncPool.values()).map((item) => ({
+            ...item,
+          })),
+        }));
+      const publishSpy = jest
+        .spyOn(service, 'publishPublicAccountSnapshotStatus')
+        .mockResolvedValue(undefined);
 
-    const snapshotId = getPublicAccountSnapshotId(snapshot);
-    const rawKey = `Account >> ${snapshotId}`;
-    const incoming = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-      key: manager.rawKeyToHashKey(rawKey),
-      dataTime: 1_750_000_005_000,
-      syncCredential: TEST_CREDENTIAL,
-      rawDataJson: {
-        dataType: EPrimeCloudSyncDataType.Account,
-        rawKey,
-        payload: {
-          accountId: snapshotId,
-          name: snapshot.account.name,
-          publicAccountSnapshot: snapshot,
+      const snapshotId = getPublicAccountSnapshotId(snapshot);
+      const rawKey = `Account >> ${snapshotId}`;
+      const incoming = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+        key: service.syncManagers.account.rawKeyToHashKey(rawKey),
+        dataTime: 1_750_000_005_000,
+        syncCredential: TEST_CREDENTIAL,
+        rawDataJson: {
+          dataType: EPrimeCloudSyncDataType.Account,
+          rawKey,
+          payload: {
+            accountId: snapshotId,
+            name: snapshot.account.name,
+            publicAccountSnapshot: snapshot,
+          },
         },
-      },
-    });
-    incoming.rawData = '';
-    incoming.localSceneUpdated = false;
-    incoming.serverUploaded = true;
-    harness.syncPool.set(incoming.id, incoming);
+      });
+      incoming.rawData = '';
+      incoming.localSceneUpdated = false;
+      incoming.serverUploaded = true;
+      harness.syncPool.set(incoming.id, incoming);
 
-    const onAccountsChanged = jest.fn();
-    await manager.syncToScene({
-      syncCredential: TEST_CREDENTIAL,
-      items: [{ ...incoming }],
-      onAccountsChanged,
-    });
+      await service._syncToSceneWithLocalSyncItems({
+        syncCredential: TEST_CREDENTIAL,
+        items: [{ ...incoming }],
+      });
 
-    // Must remain unacknowledged (localSceneUpdated: false) and NOT marked rejected
-    expect(harness.storedAccounts.size).toBe(0);
-    expect(harness.syncPool.get(incoming.id)?.localSceneUpdated).toBe(false);
-    expect(onAccountsChanged).not.toHaveBeenCalled();
-    expect(harness.publishPublicAccountSnapshotStatus).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        counts: expect.objectContaining({
-          rejected: 0,
-          needsUpdate: 0,
+      // Must remain unacknowledged (localSceneUpdated: false) and NOT marked rejected
+      expect(harness.storedAccounts.size).toBe(0);
+      expect(harness.syncPool.get(incoming.id)?.localSceneUpdated).toBe(false);
+      expect(publishSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          counts: expect.objectContaining({
+            added: 0,
+            rejected: 0,
+            needsUpdate: 0,
+          }),
         }),
-      }),
-    );
+      );
 
-    // Now QrWallet sync materializes the QR wallet and device locally
-    harness.wallets.push(qrWallet);
-    harness.devices.set(qrDevice.id, qrDevice);
+      // Batch 2: ONLY QrWallet sync item arrives -> ServicePrimeCloudSync materializes
+      // the QR wallet and automatically queues pending Account items in the same batch!
+      const qrKeyInfo = cloudSyncItemBuilder.buildQrWalletSyncKey({
+        deviceType: qrDevice.deviceType,
+        rawDeviceId: qrDevice.deviceId,
+        passphraseState: qrWallet.passphraseState,
+      });
+      const incomingQrWallet =
+        await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+          key: qrKeyInfo.key,
+          dataTime: 1_750_000_006_000,
+          syncCredential: TEST_CREDENTIAL,
+          rawDataJson: {
+            dataType: EPrimeCloudSyncDataType.QrWallet,
+            rawKey: qrKeyInfo.rawKey,
+            payload: {
+              qrDevice: {
+                deviceId: qrDevice.deviceId,
+                deviceType: qrDevice.deviceType,
+                name: qrDevice.name,
+              },
+              wallet: {
+                name: qrWallet.name,
+                xfp: checkIsDefined(qrWallet.xfp),
+                airGapAccounts: [],
+              },
+            },
+          },
+        });
+      incomingQrWallet.rawData = '';
+      incomingQrWallet.localSceneUpdated = false;
+      incomingQrWallet.serverUploaded = true;
+      harness.syncPool.set(incomingQrWallet.id, incomingQrWallet);
 
-    await manager.replayPendingAccountSnapshots({
-      syncCredential: TEST_CREDENTIAL,
-      onAccountsChanged,
-    });
+      await service._syncToSceneWithLocalSyncItems({
+        syncCredential: TEST_CREDENTIAL,
+        items: [{ ...incomingQrWallet }],
+      });
 
-    expect(harness.storedAccounts.get(qrSolAccount.id)?.address).toBe(
-      qrSolAccount.address,
-    );
-    expect(harness.syncPool.get(incoming.id)?.localSceneUpdated).toBe(true);
-    expect(onAccountsChanged).toHaveBeenCalledTimes(1);
+      expect(harness.storedAccounts.get(qrSolAccount.id)?.address).toBe(
+        qrSolAccount.address,
+      );
+      expect(harness.syncPool.get(incoming.id)?.localSceneUpdated).toBe(true);
+      expect(publishSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          counts: expect.objectContaining({
+            added: 1,
+            rejected: 0,
+            needsUpdate: 0,
+          }),
+        }),
+      );
+    } finally {
+      service._startServerSyncFlowForItemsDebounced?.cancel?.();
+    }
   });
 
   test('supports full QR Account CRUD in CloudSyncFlowManagerAccount: create, rename update, sticky tombstone delete, and explicit re-creation revival', async () => {
@@ -1321,5 +1449,385 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
     expect(
       receiverHarness.storedAccounts.get(expectedReceiverAccountId)?.name,
     ).toBe('TRON Cold Treasury');
+  });
+
+  test('exports mobile Realm-persisted QR accounts (SIMPLE addresses: {}, BTC xpubSegwit: "", relPath: null) while keeping incoming v3 validation strict', async () => {
+    const fixtures = await publicAccountAllChainFixtures();
+    const btcBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'btc'),
+    );
+    const evmBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'evm'),
+    );
+    const solBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'sol'),
+    );
+    const tronBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'tron'),
+    );
+
+    const qrWallet = makeQrWallet();
+    const btcNetwork = getBtcForkNetwork('btc');
+    const baseBtcXpub = checkIsDefined(
+      'xpub' in btcBase.account ? btcBase.account.xpub : undefined,
+    );
+    const segwitXpub84 = convertBtcForkXpub({
+      btcForkNetwork: btcNetwork,
+      addressEncoding: EAddressEncodings.P2WPKH,
+      xpub: baseBtcXpub,
+    });
+    const child84 = getBip32FromBase58({
+      network: btcNetwork,
+      key: segwitXpub84,
+    }).derivePath('0/0');
+    const address84 = checkIsDefined(
+      payments.p2wpkh({ network: btcNetwork, pubkey: child84.publicKey })
+        .address,
+    );
+
+    // Simulate RealmSchemaAccount.record outputs on iOS/Android
+    const realmEvm = {
+      ...rebindAccountToWallet(evmBase.account, qrWallet.id),
+      addresses: {},
+      relPath: null as unknown as undefined,
+      createAtNetwork: null as unknown as undefined,
+    } satisfies IDBAccount;
+    const realmSol = {
+      ...rebindAccountToWallet(solBase.account, qrWallet.id),
+      addresses: {},
+      relPath: null as unknown as undefined,
+    } satisfies IDBAccount;
+    const realmTron = {
+      ...rebindAccountToWallet(tronBase.account, qrWallet.id),
+      addresses: {},
+      relPath: null as unknown as undefined,
+    } satisfies IDBAccount;
+    const realmBtc84: IDBAccount = {
+      id: accountUtils.buildHDAccountId({
+        walletId: qrWallet.id,
+        path: "m/84'/0'/0'",
+        isUtxo: true,
+      }),
+      indexedAccountId: accountUtils.buildIndexedAccountId({
+        walletId: qrWallet.id,
+        index: 0,
+      }),
+      name: 'BTC 84 Realm',
+      impl: 'btc',
+      type: EDBAccountType.UTXO,
+      coinType: '0',
+      path: "m/84'/0'/0'",
+      pathIndex: 0,
+      template: "m/84'/0'/$$INDEX$$'/0/0",
+      relPath: '0/0',
+      pub: child84.publicKey.toString('hex'),
+      xpub: segwitXpub84,
+      xpubSegwit: '',
+      address: address84,
+      addresses: { '0/0': address84 },
+      customAddresses: {},
+      findAddresses: {},
+      createAtNetwork: 'btc--0',
+      networks: ['btc--0'],
+    };
+
+    const exportedEvm = checkIsDefined(
+      buildPublicAccountSnapshot({ wallet: qrWallet, account: realmEvm }),
+    );
+    const exportedSol = checkIsDefined(
+      buildPublicAccountSnapshot({ wallet: qrWallet, account: realmSol }),
+    );
+    const exportedTron = checkIsDefined(
+      buildPublicAccountSnapshot({ wallet: qrWallet, account: realmTron }),
+    );
+    const exportedBtc84 = checkIsDefined(
+      buildPublicAccountSnapshot({ wallet: qrWallet, account: realmBtc84 }),
+    );
+
+    expect(exportedEvm.account.addresses).toBeUndefined();
+    expect(exportedSol.account.addresses).toBeUndefined();
+    expect(exportedTron.account.addresses).toBeUndefined();
+    expect(exportedBtc84.account.xpubSegwit).toBeUndefined();
+    expect(exportedBtc84.account.addresses).toEqual({ '0/0': address84 });
+
+    // Incoming wire decoder must STILL reject raw SIMPLE `addresses: {}` and empty `xpubSegwit: ""`
+    expect(() =>
+      normalizePublicAccountSnapshot({
+        ...exportedEvm,
+        account: { ...exportedEvm.account, addresses: {} },
+      }),
+    ).toThrow(OneKeyLocalError);
+    expect(() =>
+      normalizePublicAccountSnapshot({
+        ...exportedBtc84,
+        account: { ...exportedBtc84.account, xpubSegwit: '' },
+      }),
+    ).toThrow(OneKeyLocalError);
+  });
+
+  test('verifies QR snapshots against local wallet airGapAccountsInfo trust anchors while allowing uncovered paths', async () => {
+    const fixtures = await publicAccountAllChainFixtures();
+    const btcBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'btc'),
+    );
+    const solBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'sol'),
+    );
+    const tronBase = checkIsDefined(
+      fixtures.find((item) => item.impl === 'tron'),
+    );
+
+    const btcNetwork = getBtcForkNetwork('btc');
+    const baseBtcXpub = checkIsDefined(
+      'xpub' in btcBase.account ? btcBase.account.xpub : undefined,
+    );
+    const standardBtcXpub = convertBtcForkXpub({
+      btcForkNetwork: btcNetwork,
+      addressEncoding: EAddressEncodings.P2PKH,
+      xpub: baseBtcXpub,
+    });
+    const segwitXpub = convertBtcForkXpub({
+      btcForkNetwork: btcNetwork,
+      addressEncoding: EAddressEncodings.P2WPKH,
+      xpub: baseBtcXpub,
+    });
+    const btcChild0 = getBip32FromBase58({
+      network: btcNetwork,
+      key: segwitXpub,
+    }).derivePath('0/0');
+    const btcAddress0 = checkIsDefined(
+      payments.p2wpkh({ network: btcNetwork, pubkey: btcChild0.publicKey })
+        .address,
+    );
+
+    // Use standardBtcXpub as an EVM account-level xpub at m/44'/60'/0' to test child derivation 0/2
+    const evmParentXpub = standardBtcXpub;
+    const evmChild2 = getBip32FromBase58({
+      network: btcNetwork,
+      key: evmParentXpub,
+    }).derivePath('0/2');
+    const evmChild2PubHex = Buffer.from(evmChild2.publicKey).toString('hex');
+    const evmNetworkInfo = {
+      ...(await getVaultSettingsNetworkInfo({ networkId: 'evm--1' })),
+      networkId: 'evm--1',
+      networkImpl: 'evm',
+      networkChainCode: 'eth',
+      chainId: '1',
+      isTestnet: false,
+    };
+    const evmDerived2 = await coreChainApi.evm.hd.getAddressFromPublic({
+      networkInfo: evmNetworkInfo,
+      publicKey: evmChild2PubHex,
+    });
+
+    const localAirGapAccounts: IQrWalletAirGapAccount[] = [
+      {
+        chain: 'BTC',
+        note: 'Native SegWit',
+        path: "m/84'/0'/0'",
+        publicKey: Buffer.from(
+          getBip32FromBase58({ network: btcNetwork, key: standardBtcXpub })
+            .publicKey,
+        ).toString('hex'),
+        // Device exports standard xpub prefix while snapshot carries SLIP-132 SegWit xpub
+        extendedPublicKey: standardBtcXpub,
+        xfp: '12345678',
+        chainCode: '',
+        extra: { okx: { chainId: 0 } },
+      },
+      {
+        chain: 'ETH',
+        note: 'Standard',
+        path: "m/44'/60'/0'",
+        publicKey: Buffer.from(
+          getBip32FromBase58({ network: btcNetwork, key: evmParentXpub })
+            .publicKey,
+        ).toString('hex'),
+        extendedPublicKey: evmParentXpub,
+        xfp: '12345678',
+        chainCode: '',
+        extra: { okx: { chainId: 0 } },
+      },
+      {
+        chain: 'SOL',
+        note: 'BIP44Root',
+        path: "m/44'/501'/0'/0'",
+        publicKey: checkIsDefined(solBase.account.pub),
+        xfp: '12345678',
+        chainCode: '',
+        extra: { okx: { chainId: 0 } },
+      },
+    ];
+
+    const qrDevice = makeQrDevice();
+    const anchoredWallet = makeQrWallet({
+      airGapAccountsInfoRaw: JSON.stringify({ accounts: localAirGapAccounts }),
+    });
+
+    const matchingBtcSnapshot = checkIsDefined(
+      buildPublicAccountSnapshot({
+        wallet: anchoredWallet,
+        account: {
+          id: accountUtils.buildHDAccountId({
+            walletId: anchoredWallet.id,
+            path: "m/84'/0'/0'",
+            isUtxo: true,
+          }),
+          indexedAccountId: accountUtils.buildIndexedAccountId({
+            walletId: anchoredWallet.id,
+            index: 0,
+          }),
+          name: 'BTC Anchored',
+          impl: 'btc',
+          type: EDBAccountType.UTXO,
+          coinType: '0',
+          path: "m/84'/0'/0'",
+          pathIndex: 0,
+          template: "m/84'/0'/$$INDEX$$'/0/0",
+          relPath: '0/0',
+          pub: btcChild0.publicKey.toString('hex'),
+          xpub: segwitXpub,
+          address: btcAddress0,
+          addresses: { '0/0': btcAddress0 },
+          createAtNetwork: 'btc--0',
+          networks: ['btc--0'],
+        },
+      }),
+    );
+
+    const matchingEvmChild2Snapshot = checkIsDefined(
+      buildPublicAccountSnapshot({
+        wallet: anchoredWallet,
+        account: {
+          id: accountUtils.buildHDAccountId({
+            walletId: anchoredWallet.id,
+            path: "m/44'/60'/0'/0/2",
+          }),
+          indexedAccountId: accountUtils.buildIndexedAccountId({
+            walletId: anchoredWallet.id,
+            index: 2,
+          }),
+          name: 'EVM #3',
+          impl: 'evm',
+          type: EDBAccountType.SIMPLE,
+          coinType: '60',
+          path: "m/44'/60'/0'/0/2",
+          pathIndex: 2,
+          template: "m/44'/60'/0'/0/$$INDEX$$",
+          pub: evmChild2PubHex,
+          address: evmDerived2.address,
+          createAtNetwork: 'evm--1',
+          networks: ['evm--1'],
+        },
+      }),
+    );
+
+    const matchingSolSnapshot = checkIsDefined(
+      buildPublicAccountSnapshot({
+        wallet: anchoredWallet,
+        account: rebindAccountToWallet(solBase.account, anchoredWallet.id),
+      }),
+    );
+
+    // Uncovered path (TRON is not in localAirGapAccounts yet) must continue to import cleanly
+    const uncoveredTronSnapshot = checkIsDefined(
+      buildPublicAccountSnapshot({
+        wallet: anchoredWallet,
+        account: rebindAccountToWallet(tronBase.account, anchoredWallet.id),
+      }),
+    );
+
+    const positiveHarness = createQrSyncHarness([anchoredWallet], [qrDevice]);
+    const positiveResult = await importPublicAccountSnapshots({
+      backgroundApi: positiveHarness.backgroundApi,
+      snapshots: [
+        matchingBtcSnapshot,
+        matchingEvmChild2Snapshot,
+        matchingSolSnapshot,
+        uncoveredTronSnapshot,
+      ],
+      isCurrent: () => true,
+      syncCredential: TEST_CREDENTIAL,
+    });
+    expect(positiveResult.added).toBe(4);
+    expect(positiveResult.rejected).toBe(0);
+
+    // Build self-consistent attacker key pairs (valid pubkey -> address match,
+    // but NOT derived from the local hardware wallet's airGapAccountsInfo!)
+    const attackerSecpPubHex = Buffer.from(
+      secp256k1.getPublicKey('22'.repeat(32), true),
+    ).toString('hex');
+    const attackerEvmDerived = await coreChainApi.evm.hd.getAddressFromPublic({
+      networkInfo: evmNetworkInfo,
+      publicKey: attackerSecpPubHex,
+    });
+    const forgedEvmChild2Snapshot: ICloudPublicAccountSnapshot =
+      normalizePublicAccountSnapshot({
+        ...matchingEvmChild2Snapshot,
+        account: {
+          ...matchingEvmChild2Snapshot.account,
+          pub: attackerSecpPubHex,
+          address: attackerEvmDerived.address,
+        },
+      });
+
+    // Different valid BIP32 depth-3 index-0 xpub (PUBLIC_ACCOUNT_TEST_XFP suffix)
+    const attackerXpub = PUBLIC_ACCOUNT_TEST_XFP.split('--')[1];
+    const attackerSegwitXpub = convertBtcForkXpub({
+      btcForkNetwork: btcNetwork,
+      addressEncoding: EAddressEncodings.P2WPKH,
+      xpub: attackerXpub,
+    });
+    const attackerBtcChild0 = getBip32FromBase58({
+      network: btcNetwork,
+      key: attackerSegwitXpub,
+    }).derivePath('0/0');
+    const attackerBtcAddress0 = checkIsDefined(
+      payments.p2wpkh({
+        network: btcNetwork,
+        pubkey: attackerBtcChild0.publicKey,
+      }).address,
+    );
+    const forgedBtcSnapshot: ICloudPublicAccountSnapshot =
+      normalizePublicAccountSnapshot({
+        ...matchingBtcSnapshot,
+        account: {
+          ...matchingBtcSnapshot.account,
+          xpub: attackerSegwitXpub,
+          pub: attackerBtcChild0.publicKey.toString('hex'),
+          address: attackerBtcAddress0,
+          addresses: { '0/0': attackerBtcAddress0 },
+        },
+      });
+
+    // Different valid Ed25519 Solana key pair (RFC8032 public vector)
+    const attackerSolPubHex =
+      '3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29';
+    const attackerSolAddress = bs58.encode(
+      Buffer.from(attackerSolPubHex, 'hex'),
+    );
+    const forgedSolSnapshot: ICloudPublicAccountSnapshot =
+      normalizePublicAccountSnapshot({
+        ...matchingSolSnapshot,
+        account: {
+          ...matchingSolSnapshot.account,
+          pub: attackerSolAddress,
+          address: attackerSolAddress,
+        },
+      });
+
+    const negativeHarness = createQrSyncHarness([anchoredWallet], [qrDevice]);
+    const negativeResult = await importPublicAccountSnapshots({
+      backgroundApi: negativeHarness.backgroundApi,
+      snapshots: [
+        forgedEvmChild2Snapshot,
+        forgedBtcSnapshot,
+        forgedSolSnapshot,
+      ],
+      isCurrent: () => true,
+      syncCredential: TEST_CREDENTIAL,
+    });
+    expect(negativeResult.added).toBe(0);
+    expect(negativeResult.rejected).toBe(3);
   });
 });

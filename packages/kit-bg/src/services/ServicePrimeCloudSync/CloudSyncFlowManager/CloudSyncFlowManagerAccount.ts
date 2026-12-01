@@ -564,48 +564,6 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     return isCurrent() ? built : [];
   }
 
-  async replayPendingAccountSnapshots({
-    syncCredential,
-    forceSync,
-    isCurrent,
-    localOnly = false,
-    onAccountsChanged,
-    foreignAccountsByWireId,
-  }: {
-    syncCredential: ICloudSyncCredential | undefined;
-    forceSync?: boolean;
-    isCurrent?: () => boolean;
-    localOnly?: boolean;
-    onAccountsChanged?: () => void;
-    foreignAccountsByWireId?: ReadonlyMap<string, IDBCloudSyncItem>;
-  }) {
-    if (!syncCredential || (isCurrent && !isCurrent())) return;
-    const { items } =
-      await this.backgroundApi.servicePrimeCloudSync.getAllLocalSyncItems();
-    if (isCurrent && !isCurrent()) return;
-    const pendingItems = items.filter(
-      (item) =>
-        item.dataType === EPrimeCloudSyncDataType.Account &&
-        !item.localSceneUpdated &&
-        !item.pendingPublicAccountDeletionAt &&
-        cloudSyncItemBuilder.canLocalItemSyncToScene({
-          item,
-          syncCredential,
-          forceSync,
-        }),
-    );
-    if (!pendingItems.length) return;
-    await this.syncToScene({
-      syncCredential,
-      items: pendingItems,
-      forceSync,
-      isCurrent,
-      localOnly,
-      onAccountsChanged,
-      foreignAccountsByWireId,
-    });
-  }
-
   override async syncToScene({
     syncCredential,
     items,

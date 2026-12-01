@@ -4,7 +4,6 @@ import {
   getBip32FromBase58,
   getBtcForkNetwork,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
@@ -16,7 +15,10 @@ import type {
 import { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
 import {
   PUBLIC_ACCOUNT_CHAIN_POLICIES,
+  invalidPublicAccountSnapshot as invalid,
   isPublicAccountNetwork,
+  parsePublicAccountSnapshotObject as object,
+  parsePublicAccountSnapshotStrictText as text,
 } from './publicAccountSnapshotV2';
 
 export const PUBLIC_ACCOUNT_QR_IMPLS: readonly ICloudPublicAccountQrImpl[] = [
@@ -27,38 +29,6 @@ export const PUBLIC_ACCOUNT_QR_IMPLS: readonly ICloudPublicAccountQrImpl[] = [
 ];
 
 const PUBLIC_ACCOUNT_SNAPSHOT_V3_MAX_BYTES = 16 * 1024;
-
-function invalid(): never {
-  throw new OneKeyLocalError('Invalid public account snapshot');
-}
-
-function object(value: unknown, keys?: string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return invalid();
-  const result = value as Record<string, unknown>;
-  let count = 0;
-  for (const key in result) {
-    if (Object.prototype.hasOwnProperty.call(result, key)) {
-      count += 1;
-      if (count > 64 || (keys && !keys.includes(key))) return invalid();
-    }
-  }
-  return result;
-}
-
-function text(value: unknown, max = 256, empty = false): string {
-  if (
-    typeof value !== 'string' ||
-    value.length > max ||
-    (!empty && !value) ||
-    Array.from(value).some(
-      (character) =>
-        character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
-    )
-  )
-    return invalid();
-  return value;
-}
 
 export function isQrPublicAccountSnapshotImpl(
   value: string,

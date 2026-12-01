@@ -7,7 +7,6 @@ import {
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
@@ -18,8 +17,10 @@ import { EDBAccountType } from '../../dbs/local/consts';
 
 import { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
 import {
+  invalidPublicAccountSnapshot as invalid,
   isPublicAccountSnapshotImpl,
   normalizePublicAccountSnapshotV2,
+  parsePublicAccountSnapshotObject as object,
 } from './publicAccountSnapshotV2';
 import {
   PUBLIC_ACCOUNT_QR_IMPLS,
@@ -115,24 +116,6 @@ export function getPublicAccountSnapshotTaprootDescriptor({
 }): string {
   const fingerprint = normalizePublicAccountWalletXfp(walletXfp).split('--')[0];
   return `tr([${fingerprint}${path.substring(1)}]${xpub}/<0;1>/*)`;
-}
-
-function invalid(): never {
-  throw new OneKeyLocalError('Invalid public account snapshot');
-}
-
-function object(value: unknown, keys?: string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return invalid();
-  const result = value as Record<string, unknown>;
-  let count = 0;
-  for (const key in result) {
-    if (Object.prototype.hasOwnProperty.call(result, key)) {
-      count += 1;
-      if (count > 64 || (keys && !keys.includes(key))) return invalid();
-    }
-  }
-  return result;
 }
 
 function text(value: unknown, max: number, allowEmpty = false): string {
@@ -667,14 +650,24 @@ export function buildPublicAccountSnapshot({
     },
   };
   if (kind === 'qr') {
+    // Mobile Realm exposes default `{}` on SIMPLE `addresses` and `''` on absent
+    // UTXO `xpubSegwit`; strip those empty placeholders before strict v3 encoding.
+    const qrIsUtxo = account.type === EDBAccountType.UTXO;
+    const qrAddresses =
+      qrIsUtxo && 'addresses' in account ? account.addresses : undefined;
+    const qrXpubSegwit =
+      qrIsUtxo && 'xpub' in account && account.xpubSegwit
+        ? account.xpubSegwit
+        : undefined;
     return normalizePublicAccountSnapshot({
       ...raw,
       version: 3,
       capabilities: ['account-copy-v3'],
       account: {
         ...raw.account,
-        relPath,
-        addresses: 'addresses' in account ? account.addresses : undefined,
+        ...(qrIsUtxo && 'xpub' in account ? { xpubSegwit: qrXpubSegwit } : {}),
+        relPath: qrIsUtxo ? relPath || undefined : undefined,
+        addresses: qrAddresses,
       },
     });
   }

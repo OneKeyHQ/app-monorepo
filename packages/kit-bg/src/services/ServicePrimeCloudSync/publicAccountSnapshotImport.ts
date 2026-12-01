@@ -69,17 +69,25 @@ async function validatePublicAccount({
   snapshot,
   vault,
   deriveInfo,
+  wallet,
   isCurrent,
 }: {
   snapshot: ICloudPublicAccountSnapshot;
   vault: VaultBase;
   deriveInfo: IAccountDeriveInfo;
+  wallet: IDBWallet;
   isCurrent: () => boolean;
 }): Promise<boolean> {
   if (snapshot.version === 2 || snapshot.version === 3) {
     const { validatePublicAccount: validateV2PublicAccount } =
       await import('./publicAccountSnapshotValidation');
-    return validateV2PublicAccount({ snapshot, vault, deriveInfo, isCurrent });
+    return validateV2PublicAccount({
+      snapshot,
+      vault,
+      deriveInfo,
+      wallet,
+      isCurrent,
+    });
   }
   const account = snapshot.account;
   const address = await vault.validateAddress(account.address);
@@ -402,6 +410,7 @@ export async function importPublicAccountSnapshots({
                 snapshot,
                 vault,
                 deriveInfo,
+                wallet,
                 isCurrent,
               }))
             ) {

@@ -71,6 +71,7 @@ import type {
   ICloudSyncDBRecords,
   ICloudSyncDownloadPostData,
   ICloudSyncDownloadResult,
+  ICloudSyncPayloadQrWallet,
   ICloudSyncRawDataJson,
   ICloudSyncServerDiffItem,
   ICloudSyncServerItem,
@@ -2603,7 +2604,8 @@ class ServicePrimeCloudSync extends ServiceBase {
         syncCredential,
         items: qrWalletItems,
         forceSync,
-        ...hardwareReadScope,
+        isCurrent,
+        ...(localOnly ? { localOnly } : {}),
         onQrWalletsMaterialized: () => {
           qrWalletsMaterialized = true;
         },
@@ -3804,27 +3806,151 @@ class ServicePrimeCloudSync extends ServiceBase {
   private async backfillHardwareAccountSnapshots({
     syncCredential,
     isCurrent,
+    onlyMissingQrWallets = false,
   }: {
     syncCredential: ICloudSyncCredential;
     isCurrent: () => boolean;
+    onlyMissingQrWallets?: boolean;
   }) {
-    const { accounts } = await localDb.getAllAccounts();
-    const hardwareAccounts = accounts.filter(({ id }) =>
-      accountUtils.isHwAccount({ accountId: id }),
-    );
-    if (!hardwareAccounts.length || !isCurrent()) return;
-
-    const { devices } = await localDb.getAllDevices();
+    const db = this.backgroundApi?.localDb ?? localDb;
+    const walletsResult = this.syncManagers.qrWallet
+      ? await db.getAllWallets?.()
+      : undefined;
     if (!isCurrent()) return;
-    const items = await this.syncManagers.account.buildInitSyncDBItems({
-      dbRecords: hardwareAccounts,
-      lookupIndexedAccountsById: true,
-      allDevices: devices,
-      // A snapshot rebuilt from local data must lose to an existing Cloud edit.
-      initDataTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
-      syncCredential,
-      isCurrent,
-    });
+    const candidateQrWallets = (walletsResult?.wallets ?? []).filter(
+      (wallet) =>
+        accountUtils.isQrWallet({ walletId: wallet.id }) &&
+        !wallet.isMocked &&
+        !wallet.isTemp &&
+        Boolean(
+          wallet.xfp && accountUtils.isValidWalletXfp({ xfp: wallet.xfp }),
+        ),
+    );
+
+    if (onlyMissingQrWallets && !candidateQrWallets.length) return;
+
+    const accountsResult = await db.getAllAccounts?.();
+    const accounts = accountsResult?.accounts ?? [];
+    if (!isCurrent()) return;
+
+    const hardwareAccounts = onlyMissingQrWallets
+      ? []
+      : accounts.filter(({ id }) =>
+          accountUtils.isHwAccount({ accountId: id }),
+        );
+
+    if (!hardwareAccounts.length && !candidateQrWallets.length) return;
+
+    const devicesResult = await db.getAllDevices?.();
+    const devices = devicesResult?.devices ?? [];
+    if (!isCurrent()) return;
+
+    const activePwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
+    const qrWalletsToBackfill: typeof candidateQrWallets = [];
+    const backfillQrWalletIds = new Set<string>();
+
+    if (candidateQrWallets.length && this.syncManagers.qrWallet) {
+      for (const wallet of candidateQrWallets) {
+        if (!isCurrent()) return;
+        const dbDevice = devices.find((d) => d.id === wallet.associatedDevice);
+        if (!dbDevice?.deviceId) continue;
+        const target = {
+          targetId: wallet.id,
+          dataType: EPrimeCloudSyncDataType.QrWallet as const,
+          wallet: {
+            ...wallet,
+            name: wallet.name,
+            avatarInfo: wallet.avatarInfo,
+          },
+          dbDevice,
+        };
+        if (!(await this.syncManagers.qrWallet.isSupportSync(target))) continue;
+        const keyInfo = await this.syncManagers.qrWallet.buildSyncKeyInfo({
+          target,
+        });
+        if (!keyInfo?.key) continue;
+        const existing = await db.getSyncItemSafe?.({ id: keyInfo.key });
+        if (existing?.isDeleted || existing?.pendingPublicAccountDeletionAt) {
+          continue;
+        }
+        if (
+          onlyMissingQrWallets &&
+          existing &&
+          existing.pwdHash === activePwdHash &&
+          (existing.data || existing.rawData)
+        ) {
+          continue;
+        }
+        qrWalletsToBackfill.push(wallet);
+        backfillQrWalletIds.add(wallet.id);
+      }
+    }
+
+    const qrAccounts = backfillQrWalletIds.size
+      ? accounts.filter((acc) =>
+          backfillQrWalletIds.has(
+            accountUtils.getWalletIdFromAccountId({ accountId: acc.id }),
+          ),
+        )
+      : [];
+    const accountsToBackfill = [...hardwareAccounts, ...qrAccounts];
+    if (!accountsToBackfill.length && !qrWalletsToBackfill.length) return;
+
+    const items: IDBCloudSyncItem[] = [];
+
+    if (qrWalletsToBackfill.length && this.syncManagers.qrWallet) {
+      items.push(
+        ...(await this.syncManagers.qrWallet.buildInitSyncDBItems({
+          dbRecords: qrWalletsToBackfill,
+          allDevices: devices,
+          initDataTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+          syncCredential,
+        })),
+      );
+      if (this.syncManagers.wallet?.buildInitSyncDBItems) {
+        items.push(
+          ...(await this.syncManagers.wallet.buildInitSyncDBItems({
+            dbRecords: qrWalletsToBackfill,
+            allDevices: devices,
+            initDataTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+            syncCredential,
+          })),
+        );
+      }
+      if (this.syncManagers.indexedAccount?.buildInitSyncDBItems) {
+        const indexedResult = await db.getAllIndexedAccounts?.();
+        const qrIndexedAccounts = (indexedResult?.indexedAccounts ?? []).filter(
+          (ia) => backfillQrWalletIds.has(ia.walletId),
+        );
+        if (qrIndexedAccounts.length) {
+          items.push(
+            ...(await this.syncManagers.indexedAccount.buildInitSyncDBItems({
+              dbRecords: qrIndexedAccounts,
+              allDevices: devices,
+              initDataTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+              syncCredential,
+            })),
+          );
+        }
+      }
+    }
+
+    if (accountsToBackfill.length && this.syncManagers.account) {
+      items.push(
+        ...(await this.syncManagers.account.buildInitSyncDBItems({
+          dbRecords: accountsToBackfill,
+          lookupIndexedAccountsById: true,
+          allDevices: devices,
+          // A snapshot rebuilt from local data must lose to an existing Cloud edit.
+          initDataTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+          syncCredential,
+          isCurrent,
+        })),
+      );
+    }
+
+    if (!items.length || !isCurrent()) return;
+
     await this.writeCloudSyncPoolInBatches({
       items,
       skipUpdate: true,
@@ -4077,10 +4203,11 @@ class ServicePrimeCloudSync extends ServiceBase {
       await this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
         async () => {
           await this.assertSyncCredentialUnchanged(credential);
-          if (forceSceneReplay && isCurrent()) {
+          if (isCurrent()) {
             await this.backfillHardwareAccountSnapshots({
               syncCredential: credential,
               isCurrent,
+              onlyMissingQrWallets: !forceSceneReplay,
             });
           }
           await this.fillingSyncItemsMissingDataFromRawData({
@@ -5180,12 +5307,69 @@ class ServicePrimeCloudSync extends ServiceBase {
       throw new OneKeyError('Failed to get accountSalt');
     }
 
-    return {
+    const credential: ICloudSyncCredential = {
       primeAccountSalt: accountSalt,
       securityPasswordR1,
       masterPasswordUUID,
       keylessCredential: undefined,
     };
+    this.cachedOneKeyIdSyncCredential = credential;
+    return credential;
+  }
+
+  private cachedOneKeyIdSyncCredential: ICloudSyncCredential | undefined;
+
+  async getActiveOneKeyIdSyncPwdHash(): Promise<string | undefined> {
+    try {
+      const config = await resolveBeforeTimeout(
+        primeCloudSyncPersistAtom.get(),
+        100,
+      );
+      if (!config?.isCloudSyncEnabled || config.isCloudSyncEnabledKeyless) {
+        return undefined;
+      }
+      const master = await resolveBeforeTimeout(
+        primeMasterPasswordPersistAtom.get(),
+        100,
+      );
+      return master?.masterPasswordUUID || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async getLocalMutationOneKeyIdSyncCredential(): Promise<
+    ICloudSyncCredential | undefined
+  > {
+    try {
+      const masterPasswordUUID = await this.getActiveOneKeyIdSyncPwdHash();
+      if (!masterPasswordUUID) {
+        return undefined;
+      }
+      if (await this.backgroundApi.serviceApp?.isAppLocked?.()) {
+        return undefined;
+      }
+      const cached = this.cachedOneKeyIdSyncCredential;
+      if (
+        cached &&
+        !cached.keylessCredential &&
+        cached.masterPasswordUUID === masterPasswordUUID &&
+        cached.securityPasswordR1 &&
+        cached.primeAccountSalt
+      ) {
+        return { ...cached };
+      }
+      const cachedPassword =
+        await this.backgroundApi.servicePassword?.getCachedPassword?.();
+      if (!cachedPassword) {
+        return undefined;
+      }
+      return await this.buildSyncCredentialForOneKeyId({
+        password: cachedPassword,
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   async buildSyncCredentialForKeyless(): Promise<ICloudSyncCredential> {
@@ -5233,6 +5417,7 @@ class ServicePrimeCloudSync extends ServiceBase {
   );
 
   invalidateSyncCredentialMemo() {
+    this.cachedOneKeyIdSyncCredential = undefined;
     this.getSyncCredentialWithCache.clear();
   }
 
@@ -6216,12 +6401,35 @@ class ServicePrimeCloudSync extends ServiceBase {
       item.dataType !== EPrimeCloudSyncDataType.QrWallet ||
       rawDataJson?.dataType !== EPrimeCloudSyncDataType.QrWallet ||
       typeof rawDataJson.rawKey !== 'string' ||
-      this.syncManagers.qrWallet.rawKeyToHashKey(rawDataJson.rawKey) !== item.id
+      this.syncManagers.qrWallet.rawKeyToHashKey(rawDataJson.rawKey) !==
+        item.id ||
+      !(await this.syncManagers.qrWallet.buildSyncTargetByPayload({
+        payload: rawDataJson.payload,
+      }))
     ) {
       throw new OneKeyLocalError('Invalid QrWallet sync identity');
     }
+    const tombstonePayload: ICloudSyncPayloadQrWallet = {
+      ...rawDataJson.payload,
+      isDeleted: true,
+      deletedAt: dataTime,
+    };
+    const encryptedTombstone =
+      await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+        key: item.id,
+        rawDataJson: {
+          rawKey: rawDataJson.rawKey,
+          dataType: EPrimeCloudSyncDataType.QrWallet,
+          payload: tombstonePayload,
+        },
+        syncCredential,
+        dataTime,
+      });
+    if (!encryptedTombstone.data || !encryptedTombstone.pwdHash) {
+      throw new OneKeyLocalError('Failed to encrypt QrWallet tombstone');
+    }
     return {
-      ...item,
+      ...encryptedTombstone,
       rawKey: rawDataJson.rawKey,
       rawData: '',
       dataTime,
