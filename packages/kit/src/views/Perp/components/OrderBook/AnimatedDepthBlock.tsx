@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { createRef, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
+
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 
 import {
   ORDER_BOOK_DEPTH_WIDTH_TRANSITION_MS,
@@ -79,11 +81,47 @@ export function DepthBar({
   );
 }
 
+const ROW_FLASH_DELAYS_MS = [0, 400, 200, 150, 100, 250, 350, 50, 450, 300];
+const ROW_FLASH_KEYFRAMES: Keyframe[] = [
+  { opacity: 0, easing: 'ease' },
+  { opacity: 0.7, offset: 0.2, easing: 'ease' },
+  { opacity: 0 },
+];
+
+function useRowFlashRefs(flash: IDepthBarColumnProps['flash'], epoch: number) {
+  const reduceMotion = useReducedMotion();
+  const count = reduceMotion ? 0 : (flash?.levels.length ?? 0);
+  const refs = useMemo(
+    () => Array.from({ length: count }, () => createRef<HTMLSpanElement>()),
+    [count],
+  );
+  const previous = useRef<{
+    prices: ReadonlySet<string>;
+    epoch: number;
+  } | null>(null);
+  const bookPrices = flash?.bookPrices;
+  const levels = flash?.levels;
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = bookPrices ? { prices: bookPrices, epoch } : null;
+    if (!last || last.epoch !== epoch || !levels || !count) return;
+    levels.forEach(({ price }, index) => {
+      if (last.prices.has(price)) return;
+      const node = refs[index].current;
+      if (!node?.animate || node.getAnimations().length) return;
+      node.animate(ROW_FLASH_KEYFRAMES, {
+        duration: 800,
+        delay: ROW_FLASH_DELAYS_MS[index % ROW_FLASH_DELAYS_MS.length],
+      });
+    });
+  }, [bookPrices, count, epoch, levels, refs]);
+  return refs;
+}
+
 /**
  * Web/desktop variant of the per-side depth column. Renders one CSS `DepthBar`
  * per row so the visual output matches the legacy per-row implementation. The
- * native variant collapses these into a single `PerpDepthBarsView`; `epoch` is
- * only meaningful there (snap-without-animate), so it is ignored here.
+ * native variant collapses these into a single `PerpDepthBarsView`.
  */
 export function DepthBarColumn({
   animated = true,
@@ -93,6 +131,8 @@ export function DepthBarColumn({
   barInset,
   color,
   origin = 'left',
+  flash,
+  epoch,
   prices,
   sizes,
   priceColor,
@@ -104,6 +144,7 @@ export function DepthBarColumn({
   placeholderText,
   placeholderRows,
 }: IDepthBarColumnProps) {
+  const flashRefs = useRowFlashRefs(flash, epoch);
   const barHeight = rowHeight - 2 * barInset;
   // Empty state: draw `--` placeholder rows here (no RN overlay), matching the
   // native variant which draws the placeholder itself.
@@ -123,10 +164,22 @@ export function DepthBarColumn({
               paddingHorizontal: textInset ?? 0,
             }}
           >
-            <Text style={{ color: priceColor, fontSize: priceFontSize }}>
+            <Text
+              style={{
+                fontFamily: webFontFamily,
+                color: priceColor,
+                fontSize: priceFontSize,
+              }}
+            >
               {placeholderText}
             </Text>
-            <Text style={{ color: sizeColor, fontSize: sizeFontSize }}>
+            <Text
+              style={{
+                fontFamily: webFontFamily,
+                color: sizeColor,
+                fontSize: sizeFontSize,
+              }}
+            >
               {placeholderText}
             </Text>
           </View>
@@ -160,6 +213,20 @@ export function DepthBarColumn({
               width={`${percent}%`}
               height={barHeight}
             />
+            {flash && flashRefs[index] ? (
+              <span
+                key={epoch}
+                ref={flashRefs[index]}
+                aria-hidden
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  opacity: 0,
+                  backgroundColor: flash.color,
+                  pointerEvents: 'none',
+                }}
+              />
+            ) : null}
             {shouldRenderText ? (
               <View
                 style={{
@@ -177,6 +244,7 @@ export function DepthBarColumn({
                 <Text
                   numberOfLines={1}
                   style={{
+                    fontFamily: webFontFamily,
                     color: priceColor,
                     fontSize: priceFontSize,
                     flexShrink: 1,
@@ -188,6 +256,7 @@ export function DepthBarColumn({
                 <Text
                   numberOfLines={1}
                   style={{
+                    fontFamily: webFontFamily,
                     color: sizeColor,
                     fontSize: sizeFontSize,
                     flexShrink: 1,
