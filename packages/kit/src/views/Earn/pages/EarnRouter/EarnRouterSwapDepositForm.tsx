@@ -157,6 +157,7 @@ const SUMMARY_DEBOUNCE_MS = 350;
 const DEPOSIT_LINE_MS = 200;
 // Typing settles before the swap service is asked
 const QUOTE_DEBOUNCE_MS = 500;
+const DESKTOP_QUOTE_FRESHNESS_MS = 15_000;
 // How long after the box moved off an amount its figures can be taken back
 const TAKE_BACK_MS = 3000;
 
@@ -531,9 +532,24 @@ type IQuoteState = {
   scope?: string;
   amount: string;
   quote?: IFetchQuoteResult;
+  expiresAt?: number;
+  attempt?: number;
   isLoading: boolean;
   reason?: IEarnSwapReason;
 };
+
+function getDesktopQuoteDeadline(quote: IFetchQuoteResult) {
+  if (!platformEnv.isDesktop) return undefined;
+  const seconds = quote.expiredTime;
+  let duration = DESKTOP_QUOTE_FRESHNESS_MS;
+  if (seconds !== undefined) {
+    duration =
+      Number.isFinite(seconds) && seconds > 0
+        ? Math.min(seconds * 1000, DESKTOP_QUOTE_FRESHNESS_MS)
+        : 0;
+  }
+  return Date.now() + duration;
+}
 
 const NO_QUOTE: IQuoteState = { amount: '', isLoading: false };
 
@@ -625,6 +641,7 @@ export function EarnRouterSwapDepositForm({
     balance?: string;
     fundingKey: string;
     fundingTxId: string;
+    funding: { kind: 'bridge' | 'swap'; actionLabel: string };
   }) => void;
   /**
    * Before anything is sent: the provider's risk notice and its check of the
@@ -923,7 +940,10 @@ export function EarnRouterSwapDepositForm({
   // the amounts typed on the way ("1" before "1.5"). Once an emptied box has
   // gone to dashes they go. The press asks for a fresh quote anyway
   const leftQuotesRef = useRef(
-    new Map<string, { quote: IFetchQuoteResult; at: number }>(),
+    new Map<
+      string,
+      { quote: IFetchQuoteResult; at: number; expiresAt?: number }
+    >(),
   );
   const canQuote =
     hasAmount &&
@@ -981,10 +1001,20 @@ export function EarnRouterSwapDepositForm({
       leftQuotes.set(quoteCacheKey(shown.amount), {
         quote: shown.quote,
         at: now,
+        expiresAt: shown.expiresAt,
       });
     }
     if (!canQuote) {
       setQuoteState(NO_QUOTE);
+      return;
+    }
+    if (
+      platformEnv.isDesktop &&
+      shown.scope === quoteScope &&
+      shown.amount === amount &&
+      shown.attempt === previewAttempt &&
+      !shown.isLoading
+    ) {
       return;
     }
     const left = leftQuotes.get(quoteCacheKey(amount));
@@ -994,6 +1024,8 @@ export function EarnRouterSwapDepositForm({
         scope: quoteScope,
         amount,
         quote: left.quote,
+        expiresAt: left.expiresAt,
+        attempt: previewAttempt,
         isLoading: false,
       });
       return;
@@ -1004,15 +1036,16 @@ export function EarnRouterSwapDepositForm({
       !controller.signal.aborted &&
       scopeIsCurrent() &&
       (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
-    setQuoteState((prev) => ({
+    const previous =
+      shown.scope === quoteScope && shown.amount === amount ? shown : undefined;
+    setQuoteState({
       scope: quoteScope,
       amount,
-      quote:
-        prev.scope === quoteScope && prev.amount === amount
-          ? prev.quote
-          : undefined,
+      quote: previous?.quote,
+      expiresAt: previous?.expiresAt,
+      reason: previous?.reason,
       isLoading: true,
-    }));
+    });
     const timer = setTimeout(() => {
       fetchEarnSwapQuote({
         ...quoteTokensRef.current,
@@ -1021,47 +1054,41 @@ export function EarnRouterSwapDepositForm({
         toAccount,
         signal: controller.signal,
         distinguishQuoteErrors: platformEnv.isDesktop,
-        onBest: (quote) => {
-          // Refresh a settled desktop preview atomically. Interim routes can
-          // have entirely different fees, durations and received amounts.
-          if (
-            platformEnv.isDesktop &&
-            shown.scope === quoteScope &&
-            shown.amount === amount &&
-            shown.quote &&
-            !shown.isLoading
-          )
-            return;
-          if (isCurrent())
-            setQuoteState({
-              scope: quoteScope,
-              amount,
-              quote,
-              isLoading: true,
-            });
-        },
+        onBest: platformEnv.isDesktop
+          ? undefined
+          : (quote) => {
+              if (isCurrent())
+                setQuoteState({
+                  scope: quoteScope,
+                  amount,
+                  quote,
+                  isLoading: true,
+                });
+            },
       })
         .then((quote) => {
-          if (isCurrent())
-            setQuoteState({
-              scope: quoteScope,
-              amount,
-              quote,
-              isLoading: false,
-            });
+          if (!isCurrent()) return;
+          setQuoteState({
+            scope: quoteScope,
+            amount,
+            quote,
+            expiresAt: getDesktopQuoteDeadline(quote),
+            attempt: previewAttempt,
+            isLoading: false,
+          });
         })
         .catch((error: unknown) => {
-          if (isCurrent()) {
-            let reason: IEarnSwapReason = 'noRoute';
-            if (error instanceof EarnSwapError) reason = error.reason;
-            else if (platformEnv.isDesktop) reason = 'unknown';
-            setQuoteState({
-              scope: quoteScope,
-              amount,
-              isLoading: false,
-              reason,
-            });
-          }
+          if (!isCurrent()) return;
+          let reason: IEarnSwapReason = 'noRoute';
+          if (error instanceof EarnSwapError) reason = error.reason;
+          else if (platformEnv.isDesktop) reason = 'unknown';
+          setQuoteState({
+            scope: quoteScope,
+            amount,
+            attempt: previewAttempt,
+            isLoading: false,
+            reason,
+          });
         });
     }, QUOTE_DEBOUNCE_MS);
     return () => {
@@ -1091,6 +1118,26 @@ export function EarnRouterSwapDepositForm({
       : undefined;
   const quote =
     quoteState.amount === amount ? quoteState.quote : takenBackQuote;
+  const quoteDeadline =
+    quoteState.amount === amount ? quoteState.expiresAt : leftQuote?.expiresAt;
+  const [, setQuoteExpiryTick] = useState(0);
+  useEffect(() => {
+    if (!isIdle || quoteDeadline === undefined) return undefined;
+    const remaining = quoteDeadline - Date.now();
+    if (remaining <= 0) return undefined;
+    const timer = setTimeout(
+      () => setQuoteExpiryTick((tick) => tick + 1),
+      remaining,
+    );
+    return () => clearTimeout(timer);
+  }, [isIdle, quoteDeadline]);
+  const isQuoteExpired =
+    quoteDeadline !== undefined && Date.now() >= quoteDeadline;
+  const isRefreshingQuote = Boolean(
+    quoteState.amount === amount &&
+    quoteState.isLoading &&
+    (quoteState.expiresAt !== undefined || quoteState.reason === 'unknown'),
+  );
   const isQuoting =
     isIdle &&
     canQuote &&
@@ -1381,6 +1428,7 @@ export function EarnRouterSwapDepositForm({
             balance: available,
             fundingKey,
             fundingTxId: existing.txId,
+            funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
           });
         } else {
           Toast.error({
@@ -1430,6 +1478,8 @@ export function EarnRouterSwapDepositForm({
         scope: quoteScope,
         amount,
         quote: freshQuote,
+        expiresAt: getDesktopQuoteDeadline(freshQuote),
+        attempt: previewAttempt,
         isLoading: false,
       };
       if (!platformEnv.isDesktop) setQuoteState(freshPreview);
@@ -1444,7 +1494,6 @@ export function EarnRouterSwapDepositForm({
         dispatch({ type: 'stop' });
         return;
       }
-      if (platformEnv.isDesktop) setQuoteState(freshPreview);
       const prepared = await prepareEarnSwap({
         quote: freshQuote,
         fromToken,
@@ -1454,6 +1503,7 @@ export function EarnRouterSwapDepositForm({
         toAccount,
       });
       assertCurrent();
+      if (platformEnv.isDesktop) setQuoteState(freshPreview);
       dispatch({ type: 'confirm' });
       let monitor: Promise<void> | undefined;
       const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
@@ -1512,6 +1562,7 @@ export function EarnRouterSwapDepositForm({
                 balance: balanceAfter,
                 fundingKey,
                 fundingTxId: txId,
+                funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
               });
             }
           })().catch(async (error: unknown) => {
@@ -1575,6 +1626,7 @@ export function EarnRouterSwapDepositForm({
     }
   }, [
     account,
+    actionLabel,
     amount,
     beforeSwap,
     supportsSwapFunding,
@@ -1585,11 +1637,13 @@ export function EarnRouterSwapDepositForm({
     fromToken,
     fundingKey,
     fundingScope,
+    isBridge,
     externalOwner,
     requiresExternalOwner,
     intl,
     landingAccount,
     recordSwap,
+    previewAttempt,
     quoteScope,
     toAccount,
     toToken,
@@ -1743,9 +1797,8 @@ export function EarnRouterSwapDepositForm({
   // One press runs the swap, as "Approve and Deposit" runs both of its
   // steps; the deposit form carries on from there. The guide's preview takes
   // the press itself and sends nothing, as the deposit form's override does
-  const effectiveFooterOverride = retainedFunding
-    ? undefined
-    : footerActionOverride;
+  const effectiveFooterOverride =
+    retainedFunding || isBusy ? undefined : footerActionOverride;
   const overridesState =
     effectiveFooterOverride && !effectiveFooterOverride.isPressOnly;
   // What goes in is what the swap brings, as a landed swap hands it over
@@ -1759,27 +1812,76 @@ export function EarnRouterSwapDepositForm({
   const isSwitchingOffer = useContext(EarnFormSwitchingContext);
   const listsOffersInline = useContext(EarnFormOffersInlineContext);
   const isCompact = useContext(EarnFormCompactContext);
-  const canResume = retainedFunding?.status === 'funded' && !isDisabled;
+  const canResume =
+    isIdle && retainedFunding?.status === 'funded' && !isDisabled;
   const canReconcile =
-    retainedFunding?.status === 'submitted' ||
-    Boolean(
-      retainedFunding?.status === 'unknown' &&
-      !retainedFunding.txIdConflict &&
-      retainedFunding.swapTxUuid &&
-      retainedFunding.swapRecovery,
-    );
+    isIdle &&
+    (retainedFunding?.status === 'submitted' ||
+      Boolean(
+        retainedFunding?.status === 'unknown' &&
+        !retainedFunding.txIdConflict &&
+        retainedFunding.swapTxUuid &&
+        retainedFunding.swapRecovery,
+      ));
+  const showsRefreshQuote =
+    platformEnv.isDesktop &&
+    isIdle &&
+    canQuote &&
+    !retainedFunding &&
+    !overridesState &&
+    (isQuoteExpired ||
+      isRefreshingQuote ||
+      (quoteState.amount === amount && quoteState.reason === 'unknown'));
+  const canRefreshQuote =
+    showsRefreshQuote &&
+    !isInsufficient &&
+    !isDisabled &&
+    !isSwitchingOffer &&
+    !isRefreshingQuote;
+  const retryPreview = () => {
+    if (
+      !quoteScopeGuard.isCurrent() ||
+      quoteStateRef.current !== quoteState ||
+      (requiresExternalOwner && !externalOwner?.isCurrent())
+    )
+      return;
+    const pending = { ...quoteState, isLoading: true };
+    quoteStateRef.current = pending;
+    setQuoteState(pending);
+    setPreviewAttempt((previous) => previous + 1);
+  };
   let handlePress: () => void | Promise<void> = handleStart;
   if (canReconcile) handlePress = handleReconcile;
   if (effectiveFooterOverride) handlePress = handleOverridePress;
+  const onConfirmPress = () => {
+    if (showsRefreshQuote) {
+      if (canRefreshQuote) retryPreview();
+      return;
+    }
+    if (
+      !overridesState &&
+      isIdle &&
+      !retainedFunding &&
+      quoteDeadline !== undefined &&
+      Date.now() >= quoteDeadline
+    ) {
+      setQuoteExpiryTick((tick) => tick + 1);
+      return;
+    }
+    return handlePress();
+  };
   const confirmButtonProps = {
     testID: 'earn-router-swap-deposit',
-    onPress: isSwitchingOffer ? undefined : handlePress,
+    onPress: isSwitchingOffer ? undefined : onConfirmPress,
     loading: effectiveFooterOverride
       ? Boolean(effectiveFooterOverride.loading)
-      : isBusy,
+      : isBusy || isRefreshingQuote,
     disabled: overridesState
       ? Boolean(effectiveFooterOverride.disabled) || isBusy
-      : isBusy || (!canStart && !canResume && !canReconcile),
+      : isBusy ||
+        (showsRefreshQuote
+          ? !canRefreshQuote
+          : !canStart && !canResume && !canReconcile),
     ...EARN_BUTTON_LOOK_TRANSITION,
   };
   // While another protocol loads, the button waits under its own words
@@ -1791,6 +1893,11 @@ export function EarnRouterSwapDepositForm({
     confirmText = intl.formatMessage({ id: ETranslations.global_refresh });
   }
   if (canResume) confirmText = actionLabel;
+  if (showsRefreshQuote) {
+    confirmText = intl.formatMessage({
+      id: ETranslations.swap_page_button_refresh_quotes,
+    });
+  }
   // The steps the press runs, from the start: the swap (or the bridge)
   // marked as the one it begins with, then spinning while it runs
   const progress = (
@@ -2206,23 +2313,6 @@ export function EarnRouterSwapDepositForm({
   // There as the form mounts, it shows at once (decided once: the height
   // transition lays its content out by it)
   const [routeAlertFromStart] = useState(showsRouteAlert);
-  const canRetryPreview =
-    platformEnv.isDesktop &&
-    hasNoRoute &&
-    quoteState.reason === 'unknown' &&
-    !isLocked &&
-    !isSwitchingOffer;
-  const retryPreview = () => {
-    if (
-      !canRetryPreview ||
-      !quoteScopeGuard.isCurrent() ||
-      quoteStateRef.current !== quoteState ||
-      (requiresExternalOwner && !externalOwner?.isCurrent())
-    )
-      return;
-    setQuoteState({ scope: quoteScope, amount, isLoading: true });
-    setPreviewAttempt((previous) => previous + 1);
-  };
   const routeAlert = (
     <Alert
       icon="InfoCircleOutline"
@@ -2230,14 +2320,6 @@ export function EarnRouterSwapDepositForm({
       title={intl.formatMessage({
         id: routeAlertMessageRef.current,
       })}
-      action={
-        canRetryPreview
-          ? {
-              primary: intl.formatMessage({ id: ETranslations.global_retry }),
-              onPrimaryPress: retryPreview,
-            }
-          : undefined
-      }
     />
   );
 

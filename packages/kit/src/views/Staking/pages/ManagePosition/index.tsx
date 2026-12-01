@@ -688,14 +688,21 @@ const ManagePositionPage = () => {
   );
   // The positions page, the way the details page's Positions link opens it:
   // the deposit is among them there
+  const handleDepositDone = useCallback(() => {
+    if (platformEnv.isDesktop) {
+      navigation.pop();
+    } else {
+      navigation.popStack();
+    }
+  }, [navigation]);
   const handleDonePortfolio = useCallback(() => {
-    navigation.popStack();
+    handleDepositDone();
     if (platformEnv.isNative) {
       EarnNavigation.pushToEarnPositions(navigation);
       return;
     }
     void EarnNavigation.popToEarnHome(navigation, { tab: 'portfolio' });
-  }, [navigation]);
+  }, [handleDepositDone, navigation]);
 
   const { result: protocols, isLoading: isProtocolListLoading } =
     usePromiseResult(
@@ -821,7 +828,7 @@ const ManagePositionPage = () => {
       <EarnDepositDone
         info={depositDone}
         onPortfolio={handleDonePortfolio}
-        onDone={() => navigation.popStack()}
+        onDone={handleDepositDone}
       />
     );
   } else if (offersEntry) {
@@ -971,6 +978,7 @@ const ManagePositionPage = () => {
         scrollProps={pageScrollProps}
       >
         <Page.Header
+          headerShown={platformEnv.isDesktop && depositDone ? false : undefined}
           title={title}
           headerTitle={isPickInHeader ? renderHeaderTitle : undefined}
           headerStyle={isPickInHeader ? EARN_HEADER_PICK_STYLE : undefined}

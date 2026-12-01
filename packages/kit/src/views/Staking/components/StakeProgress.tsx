@@ -18,6 +18,7 @@ import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { LayoutChangeEvent } from 'react-native';
 
 interface IStakeProgressProps {
+  completedStepLabel?: string;
   /** Current step in the staking process (1, 2, or 3) */
   currentStep: number;
   approveType?: EApproveType;
@@ -135,6 +136,7 @@ export { EStakeProgressStep } from './stakeProgressStep';
  * Shown before the press as well, the step it starts with marked
  */
 export function StakeProgress({
+  completedStepLabel,
   currentStep,
   approveType,
   step1Label,
@@ -174,15 +176,17 @@ export function StakeProgress({
     return null;
   }
   const labels = [
+    ...(completedStepLabel ? [completedStepLabel] : []),
     resolvedStep1Label,
     resolvedStep2Label,
     ...(step3LabelId ? [intl.formatMessage({ id: step3LabelId })] : []),
   ];
+  const activeStep = currentStep + (completedStepLabel ? 1 : 0);
   const getState = (step: number): IStepState => {
-    if (step < currentStep) {
+    if (step < activeStep) {
       return 'done';
     }
-    if (step === currentStep) {
+    if (step === activeStep) {
       return isRunning ? 'running' : 'next';
     }
     return 'todo';
@@ -194,9 +198,7 @@ export function StakeProgress({
         const state = getState(step);
         return (
           <Fragment key={step}>
-            {index > 0 ? (
-              <StepLine isTraveled={step - 1 < currentStep} />
-            ) : null}
+            {index > 0 ? <StepLine isTraveled={step - 1 < activeStep} /> : null}
             <XStack
               testID={`earn-step-path-${step}-${state}`}
               ai="center"

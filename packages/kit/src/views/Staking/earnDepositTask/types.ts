@@ -74,10 +74,14 @@ export type IDirectDepositTaskConfig = {
   requiresAllowanceReset: boolean;
   allowanceVerificationMode?: 'legacy';
   confirmReset: (signal: AbortSignal) => Promise<boolean>;
-  prepareDeposit: (
-    signal: AbortSignal,
-  ) => Promise<
-    { type: 'confirm'; effectiveApy?: string | number } | { type: 'cancelled' }
+  prepareDeposit: (signal: AbortSignal) => Promise<
+    | {
+        type: 'confirm';
+        effectiveApy?: string | number;
+        // Null means a final confirmation arrived without a reward estimate.
+        receiptOutcome?: IEarnOutcome | null;
+      }
+    | { type: 'cancelled' }
   >;
 };
 

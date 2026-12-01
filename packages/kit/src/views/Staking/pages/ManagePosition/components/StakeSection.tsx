@@ -703,6 +703,9 @@ const StakeSectionContent = ({
     autoSubmitKey?: number;
     fundingKey: string;
     fundingTxId: string;
+    funding?: Parameters<
+      ComponentProps<typeof EarnRouterSwapDepositForm>['onSwapped']
+    >[0]['funding'];
     ownerScope?: string;
     ownerRevision?: string;
   }>();
@@ -720,7 +723,7 @@ const StakeSectionContent = ({
       return undefined;
     return storedHandoff.ownerRevision === handoffOwnerRevision
       ? storedHandoff
-      : { ...storedHandoff, autoSubmitKey: undefined };
+      : { ...storedHandoff, autoSubmitKey: undefined, funding: undefined };
   }, [
     handoffOwnerRevision,
     handoffOwnerScope,
@@ -1099,12 +1102,10 @@ const StakeSectionContent = ({
       balance,
       fundingKey,
       fundingTxId,
-    }: {
-      amount: string;
-      balance?: string;
-      fundingKey: string;
-      fundingTxId: string;
-    }) => {
+      funding,
+    }: Parameters<
+      ComponentProps<typeof EarnRouterSwapDepositForm>['onSwapped']
+    >[0]) => {
       if (pay.isExternalOwner && !pay.owner?.isCurrent()) return;
       handoffSequenceRef.current += 1;
       const sequence = handoffSequenceRef.current;
@@ -1122,6 +1123,7 @@ const StakeSectionContent = ({
         target: handoffTarget,
         fundingKey,
         fundingTxId,
+        funding,
         ownerScope: handoffOwnerScope,
         ownerRevision: handoffOwnerRevision,
         autoSubmitKey: amount ? sequence : undefined,
@@ -1890,6 +1892,7 @@ const StakeSectionContent = ({
       );
       if (fundingGuard === false) return false;
 
+      let submittedOutcome = receiptOutcome;
       try {
         const started = await handleStake({
           isActionCurrent,
@@ -1915,7 +1918,22 @@ const StakeSectionContent = ({
           workflowSpenderAddress,
           fundingGuard,
           resumeTaskState,
-          directDepositTask,
+          directDepositTask: directDepositTask
+            ? {
+                ...directDepositTask,
+                prepareDeposit: async (signal) => {
+                  const prepared =
+                    await directDepositTask.prepareDeposit(signal);
+                  if (prepared.type === 'confirm') {
+                    submittedOutcome =
+                      prepared.receiptOutcome === undefined
+                        ? receiptOutcome
+                        : (prepared.receiptOutcome ?? undefined);
+                  }
+                  return prepared;
+                },
+              }
+            : undefined,
           prepareWrappedDeposit,
           beforeDepositTaskSend,
           canSendDepositTask,
@@ -2023,7 +2041,7 @@ const StakeSectionContent = ({
             }
             onSuccess?.({
               amount,
-              receiptOutcome,
+              receiptOutcome: submittedOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
             });
@@ -2898,6 +2916,9 @@ const StakeSectionContent = ({
             )}
             initialAmount={inputStartAmount}
             autoSubmitKey={handoffSubmitKey}
+            completedFunding={
+              platformEnv.isDesktop ? handoff?.funding : undefined
+            }
             isAutoSubmitCurrent={
               platformEnv.isDesktop && handoff
                 ? isHandoffAutoSubmitCurrent

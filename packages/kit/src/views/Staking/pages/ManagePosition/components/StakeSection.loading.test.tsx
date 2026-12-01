@@ -37,6 +37,7 @@ const mockSwapRender = jest.fn<
         balance?: string;
         fundingKey: string;
         fundingTxId: string;
+        funding?: { kind: 'bridge' | 'swap'; actionLabel: string };
       }) => void;
     },
   ]
@@ -222,6 +223,7 @@ const mockStakeRender = jest.fn<
       isStakeAssetLoading?: boolean;
       isStakeAssetRefreshing?: boolean;
       autoSubmitKey?: number;
+      completedFunding?: { kind: 'bridge' | 'swap'; actionLabel: string };
       isAutoSubmitCurrent?: () => boolean;
       initialAmount?: string;
       onAmountChange?: (amount: string) => void;
@@ -492,6 +494,7 @@ jest.mock('../../../components/UniversalStake', () => {
       onConfirm,
       retainedTask,
       autoSubmitKey,
+      completedFunding,
       isAutoSubmitCurrent,
       initialAmount,
       onAmountChange,
@@ -509,6 +512,7 @@ jest.mock('../../../components/UniversalStake', () => {
       balance?: string;
       isBalanceVerified?: boolean;
       autoSubmitKey?: number;
+      completedFunding?: { kind: 'bridge' | 'swap'; actionLabel: string };
       isAutoSubmitCurrent?: () => boolean;
       initialAmount?: string;
       onAmountChange?: (amount: string) => void;
@@ -526,6 +530,7 @@ jest.mock('../../../components/UniversalStake', () => {
         isStakeAssetLoading,
         isStakeAssetRefreshing,
         autoSubmitKey,
+        completedFunding,
         isAutoSubmitCurrent,
         initialAmount,
         onAmountChange,
@@ -1698,6 +1703,7 @@ it('starts a new reconciliation after the external owner revision changes', asyn
 });
 
 it('retains a landed handoff but removes automatic submission after owner revalidation', async () => {
+  platformEnv.isDesktop = true;
   mockPayExternal = true;
   mockPayToken = {
     key: 'other',
@@ -1726,6 +1732,7 @@ it('retains a landed handoff but removes automatic submission after owner revali
       balance: '0.5',
       fundingKey: 'funding-a',
       fundingTxId: 'tx-a',
+      funding: { kind: 'bridge', actionLabel: 'Deposit' },
     });
   });
   await waitFor(() =>
@@ -1734,12 +1741,17 @@ it('retains a landed handoff but removes automatic submission after owner revali
   expect(mockStakeRender.mock.lastCall?.[0].autoSubmitKey).toEqual(
     expect.any(Number),
   );
+  expect(mockStakeRender.mock.lastCall?.[0].completedFunding).toEqual({
+    kind: 'bridge',
+    actionLabel: 'Deposit',
+  });
   mockPayOwner.revision = '2';
   view.rerender(makeView());
   await waitFor(() =>
     expect(mockStakeRender.mock.lastCall?.[0].autoSubmitKey).toBeUndefined(),
   );
   expect(mockStakeRender.mock.lastCall?.[0].balance).toBe('0.5');
+  expect(mockStakeRender.mock.lastCall?.[0].completedFunding).toBeUndefined();
 });
 
 it('invalidates a desktop handoff capability when its owner or funding intent changes', async () => {
@@ -3466,6 +3478,64 @@ it('keeps loaded assets when an account render is abandoned (release coverage)',
   expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(false);
   expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(1);
 });
+
+it.each(['fresh', 'empty', 'missing'] as const)(
+  'uses the final deposit preparation for the receipt when rewards are %s',
+  async (variant) => {
+    const onSuccess = jest.fn();
+    const preview = {
+      label: 'Annual earnings',
+      values: [{ main: '0.01 USDT' }],
+    };
+    const fresh = {
+      label: 'Annual earnings',
+      values: [{ main: '0.01088 USDT', suffix: '$0.01' }],
+    };
+    const finalOutcome = { fresh, empty: null, missing: undefined }[variant];
+    mockHandleStake.mockImplementation(async (params) => {
+      await params.directDepositTask?.prepareDeposit(
+        new AbortController().signal,
+      );
+      params.onSuccess?.([]);
+      return true;
+    });
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{ ...nativeProtocol, provider: 'morpho' }}
+        onSuccess={onSuccess}
+      />,
+    );
+    await waitFor(() => expect(mockConfirmStake).toHaveBeenCalled());
+    const onConfirm = mockConfirmStake.mock.calls.at(-1)?.[1];
+    if (!onConfirm) throw new OneKeyLocalError('Missing deposit callback');
+    await act(async () => {
+      await onConfirm({
+        amount: '1',
+        taskAccountAddress: '0xowner',
+        receiptOutcome: preview,
+        directDepositTask: {
+          token: tokenInfo.token,
+          spenderAddress: '0xspender',
+          requiresAllowanceReset: false,
+          confirmReset: async () => true,
+          prepareDeposit: async () => ({
+            type: 'confirm',
+            receiptOutcome: finalOutcome,
+          }),
+        },
+      });
+    });
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        receiptOutcome:
+          finalOutcome === undefined ? preview : (finalOutcome ?? undefined),
+      }),
+    );
+  },
+);
 
 it.each([false, true])(
   'reports only the final deposit callback with workflow=%s',

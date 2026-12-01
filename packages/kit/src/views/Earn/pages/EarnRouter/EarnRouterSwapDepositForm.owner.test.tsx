@@ -423,7 +423,7 @@ describe('desktop funding preview and recovery', () => {
     expect(action().disabled).toBe(false);
   });
 
-  it('keeps the settled estimate through an unsuccessful preflight and intermediate refresh results', async () => {
+  it('keeps the active CTA and estimate while funding is tracked, and only refreshes the expired preview on press', async () => {
     const preflight = Promise.withResolvers<boolean>();
     const refresh = Promise.withResolvers<IFetchQuoteResult>();
     const fresh = { toAmount: '0.76' } as IFetchQuoteResult;
@@ -435,14 +435,15 @@ describe('desktop funding preview and recovery', () => {
       } as IFetchQuoteResult)
       .mockResolvedValueOnce(fresh)
       .mockReturnValueOnce(refresh.promise);
-    render(
+    const draw = () => (
       <EarnRouterSwapDepositForm
         {...props}
         payNetworkId="evm--56"
         summaryRequest={{ ...summary, provider: 'spark' }}
         beforeSwap={beforeSwap}
-      />,
+      />
     );
+    const view = render(draw());
     await act(async () => Promise.resolve());
     await act(async () => {
       jest.advanceTimersByTime(500);
@@ -456,28 +457,45 @@ describe('desktop funding preview and recovery', () => {
       fireEvent.click(action());
     });
     expect(beforeSwap).toHaveBeenCalledWith('0.76');
+    mockRetainedFunding = { status: 'submitted', txId: 'bridge' };
+    view.rerender(draw());
     expect(action().disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'global.refresh' })).toBeNull();
     expect(amountLine()).toContain('0.7392');
+    mockRetainedFunding = undefined;
     await act(async () => {
       preflight.resolve(false);
     });
     expect(mockReleaseReservation).toHaveBeenCalledTimes(1);
     await act(async () => {
+      jest.advanceTimersByTime(14_649);
+    });
+    expect(mockQuote).toHaveBeenCalledTimes(2);
+    expect(action().disabled).toBe(false);
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(mockQuote).toHaveBeenCalledTimes(2);
+    const refreshButton = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'swap_page.button_refresh_quotes',
+    });
+    expect(refreshButton.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(refreshButton);
+      fireEvent.click(refreshButton);
+    });
+    await act(async () => {
       jest.advanceTimersByTime(500);
     });
     expect(mockQuote).toHaveBeenCalledTimes(3);
-    act(() =>
-      mockQuote.mock.calls[2]?.[0].onBest?.({
-        toAmount: '0.9871',
-        fee: { estimatedFeeFiatValue: 0.34 },
-      } as IFetchQuoteResult),
-    );
+    expect(mockQuote.mock.calls[2]?.[0].onBest).toBeUndefined();
     expect(amountLine()).toContain('0.7392');
     expect(screen.getByTestId('earn-router-bridge-duration').textContent).toBe(
       '4min',
     );
     expect(screen.getByTestId('earn-router-bridge-fee').textContent).toBe('–');
-    expect(action().disabled).toBe(false);
+    expect(refreshButton.disabled).toBe(true);
+    expect(mockReserveFunding).toHaveBeenCalledTimes(1);
     await act(async () => {
       refresh.resolve({ toAmount: '0.7391' } as IFetchQuoteResult);
     });
@@ -755,8 +773,11 @@ it('retries the same desktop preview without editing the amount or starting the 
       await Promise.resolve();
     });
     expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'global.retry' }));
-    expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+    const retry = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'swap_page.button_refresh_quotes',
+    });
+    fireEvent.click(retry);
+    expect(retry.disabled).toBe(true);
     await act(async () => {
       jest.advanceTimersByTime(500);
     });

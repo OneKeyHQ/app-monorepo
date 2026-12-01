@@ -596,6 +596,7 @@ type IUniversalStakeProps = {
   footerActionOverride?: IManagePositionFooterAction;
   confirmWordIdWhileLoading?: IEarnConfirmWordId;
   autoSubmitKey?: number;
+  completedFunding?: { kind: 'bridge' | 'swap'; actionLabel: string };
   isAutoSubmitCurrent?: () => boolean;
   onAutoSubmit?: () => void;
   protocolSwitchConfig?: IManagePositionProtocolSwitchConfig;
@@ -663,6 +664,7 @@ export function UniversalStake({
   footerActionOverride,
   confirmWordIdWhileLoading,
   autoSubmitKey,
+  completedFunding,
   isAutoSubmitCurrent,
   onAutoSubmit,
   protocolSwitchConfig,
@@ -2714,6 +2716,21 @@ export function UniversalStake({
     ],
   );
 
+  const getReceiptOutcome = useCallback(
+    (quote?: IStakeTransactionConfirmation) => {
+      if (!platformEnv.isDesktop || !quote) return undefined;
+      const projected = getStakeOutcome({
+        confirmation: quote,
+        isMarket: stakePresentation.transactionLayout === 'market',
+        withoutValues: false,
+        annualLabel: earnCopy.estAnnualRewards,
+        maturityLabel: earnCopy.atMaturityYouGet,
+      });
+      return projected?.values.length ? projected : undefined;
+    },
+    [earnCopy, stakePresentation.transactionLayout],
+  );
+
   const prepareDepositTask = useCallback(
     async (
       signal: AbortSignal,
@@ -2803,6 +2820,9 @@ export function UniversalStake({
       return {
         type: 'confirm',
         effectiveApy: confirmation?.effectiveApy,
+        receiptOutcome: confirmation
+          ? (getReceiptOutcome(confirmation) ?? null)
+          : undefined,
       };
     },
     [
@@ -2819,6 +2839,7 @@ export function UniversalStake({
       updateCheckAmountLoading,
       updateAmountValidation,
       confirmStakePriceImpact,
+      getReceiptOutcome,
     ],
   );
 
@@ -2832,21 +2853,6 @@ export function UniversalStake({
     stakefishPermitMessageRef.current = undefined;
     stakefishPermitAddressRef.current = undefined;
   }, [setAmountValue, updateAmountValidation]);
-
-  const getReceiptOutcome = useCallback(
-    (quote?: IStakeTransactionConfirmation) => {
-      if (!platformEnv.isDesktop || !quote) return undefined;
-      const projected = getStakeOutcome({
-        confirmation: quote,
-        isMarket: stakePresentation.transactionLayout === 'market',
-        withoutValues: false,
-        annualLabel: earnCopy.estAnnualRewards,
-        maturityLabel: earnCopy.atMaturityYouGet,
-      });
-      return projected?.values.length ? projected : undefined;
-    },
-    [earnCopy, stakePresentation.transactionLayout],
-  );
 
   const submitStake = useCallback(
     async (
@@ -4668,13 +4674,16 @@ export function UniversalStake({
       return true;
     return !['waiting', 'ready', 'preparing'].includes(step.status.type);
   });
+  const showsSetupProgress =
+    !activeDepositTask &&
+    isPositiveAmount &&
+    (isWrapStake ||
+      (useApprove &&
+        (shouldApprove || showStakeProgressRef.current[amountValue])));
   const isShowStakeProgress =
     Boolean(hasVisibleTaskSetup) ||
-    (!activeDepositTask &&
-      isPositiveAmount &&
-      (isWrapStake ||
-        (useApprove &&
-          (shouldApprove || showStakeProgressRef.current[amountValue]))));
+    showsSetupProgress ||
+    Boolean(completedFunding && (isPositiveAmount || activeDepositTask));
   const currentDepositTaskStep =
     activeDepositTask?.steps[activeDepositTask.currentStepIndex];
   const depositTaskStatus = currentDepositTaskStep?.status;
@@ -4812,10 +4821,29 @@ export function UniversalStake({
         );
       return { id: step.id, label, status, isRunning };
     });
-  const stakeProgress = taskProgressSteps ? (
-    <StakeTaskProgress steps={taskProgressSteps} />
-  ) : (
+  const completedFundingLabel = completedFunding
+    ? intl.formatMessage({
+        id:
+          completedFunding.kind === 'bridge'
+            ? ETranslations.swap_page_bridge
+            : ETranslations.global_swap,
+      })
+    : undefined;
+  const fundingAction = completedFunding
+    ? (completedFunding.kind === 'bridge'
+        ? earnCopy.bridgeAnd
+        : earnCopy.swapAnd)(completedFunding.actionLabel)
+    : undefined;
+  const fundingStep = completedFundingLabel
+    ? {
+        id: 'funding',
+        label: completedFundingLabel,
+        status: 'completed' as const,
+      }
+    : undefined;
+  let stakeProgress = (
     <StakeProgress
+      completedStepLabel={completedFundingLabel}
       approveType={approveType}
       currentStep={stakeProgressCurrentStep}
       step1Label={isWrapStake ? wrapStakeLabel : undefined}
@@ -4823,6 +4851,29 @@ export function UniversalStake({
       step3LabelId={stakeProgressStep3LabelId}
     />
   );
+  if (taskProgressSteps) {
+    stakeProgress = (
+      <StakeTaskProgress
+        steps={
+          fundingStep ? [fundingStep, ...taskProgressSteps] : taskProgressSteps
+        }
+      />
+    );
+  } else if (fundingStep && completedFunding && !showsSetupProgress) {
+    stakeProgress = (
+      <StakeTaskProgress
+        steps={[
+          fundingStep,
+          {
+            id: 'deposit',
+            label: completedFunding.actionLabel,
+            status: 'current',
+            isRunning: submitting,
+          },
+        ]}
+      />
+    );
+  }
 
   const onConfirmText = useMemo(() => {
     if (activeDepositTask) {
@@ -4854,6 +4905,28 @@ export function UniversalStake({
     }
     if (effectiveShowExpiredRefresh) {
       return intl.formatMessage({ id: ETranslations.global_refresh });
+    }
+    if (
+      fundingAction &&
+      (submitting ||
+        approving ||
+        activeDepositTask ||
+        autoSubmitKey !== undefined)
+    ) {
+      return fundingAction;
+    }
+    if (
+      platformEnv.isDesktop &&
+      activeDepositTask &&
+      depositTaskLoading &&
+      !isWrapStake
+    ) {
+      return intl.formatMessage({
+        id:
+          hasVisibleTaskSetup && !isWrapStake
+            ? ETranslations.earn_approve_deposit
+            : ETranslations.earn_deposit,
+      });
     }
     if (!useApprove) {
       if (isWrapStake) {
@@ -4896,6 +4969,12 @@ export function UniversalStake({
     depositTaskCanQuery,
     depositTaskStatus,
     effectiveShowExpiredRefresh,
+    fundingAction,
+    submitting,
+    approving,
+    autoSubmitKey,
+    depositTaskLoading,
+    hasVisibleTaskSetup,
     useApprove,
     shouldApprove,
     intl,
@@ -5123,7 +5202,7 @@ export function UniversalStake({
     !depositTaskCanQuery &&
     !depositRecordingCanRetry &&
     !depositRecordingCanFinish
-      ? loadingConfirmText
+      ? fundingAction || loadingConfirmText
       : guardedAction.text;
   const effectiveConfirmOnPress = useCallback(() => {
     if (!recoveryBlocked && recoveryActionGuard.isCurrent()) {
