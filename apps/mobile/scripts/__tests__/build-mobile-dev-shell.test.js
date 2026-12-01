@@ -505,6 +505,48 @@ SPEC CHECKSUMS:
       });
     });
 
+    it.each([
+      ['reorders', ['CA92.1', 'C56D.1', '1C8F.1'], true],
+      ['adds a reason to', ['CA92.1', 'C56D.1', '1C8F.1', 'AC6B.1'], false],
+      ['removes a reason from', ['CA92.1', 'C56D.1'], false],
+    ])(
+      'handles a pod install that %s the privacy manifest',
+      (_, reasons, restore) => {
+        const userDefaults = {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
+          NSPrivacyAccessedAPITypeReasons: ['CA92.1', '1C8F.1', 'C56D.1'],
+        };
+        const diskSpace = {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryDiskSpace',
+          NSPrivacyAccessedAPITypeReasons: ['E174.1', '85F4.1'],
+        };
+        const original = JSON.stringify({
+          NSPrivacyAccessedAPITypes: [diskSpace, userDefaults],
+        });
+        const installed = JSON.stringify({
+          NSPrivacyAccessedAPITypes: [
+            { ...userDefaults, NSPrivacyAccessedAPITypeReasons: reasons },
+            diskSpace,
+          ],
+        });
+        fs.writeFileSync(privacyFile, original);
+        spawnSync.mockImplementation((command, args, options) => {
+          if (command === 'pod') {
+            fs.writeFileSync(privacyFile, installed);
+            return { status: 0 };
+          }
+          expect(command).toBe('/usr/bin/plutil');
+          return { status: 0, stdout: options.input.toString('utf8') };
+        });
+
+        installIosPods(directory);
+
+        expect(fs.readFileSync(privacyFile, 'utf8')).toBe(
+          restore ? original : installed,
+        );
+      },
+    );
+
     it('updates the spec repos and retries once after a spec checksum change', () => {
       spawnSync
         .mockReturnValueOnce({ status: 1, stdout: '', stderr: checksumChange })
