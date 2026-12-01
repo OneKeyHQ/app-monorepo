@@ -6,6 +6,7 @@ import { act, render, waitFor } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import { isTransientWindowRotationActive } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import { TradingViewNative } from './TradingViewNative.native';
 
@@ -602,15 +603,13 @@ describe('TradingViewNative screen orientation', () => {
     expect(mockPopStatusBarEntry).toHaveBeenCalledWith(mockStatusBarEntry);
   });
 
-  it('reports the window rotation until the window settles in portrait', async () => {
+  it('holds the window rotation until the window settles in portrait', async () => {
     const handleFullscreenChange = jest.fn();
-    const handleWindowRotationChange = jest.fn();
     const chart = (isNativeChartFullscreen: boolean) => (
       <TradingViewNative
         source={source}
         isNativeChartFullscreen={isNativeChartFullscreen}
         onNativeChartFullscreenChange={handleFullscreenChange}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
     mockLockAsync.mockImplementation(async (orientationLock) => {
@@ -619,47 +618,43 @@ describe('TradingViewNative screen orientation', () => {
       mockWindowDimensions.width = isLandscape ? 844 : 390;
     });
     const { rerender } = render(chart(false));
+    expect(isTransientWindowRotationActive()).toBe(false);
 
     // The page lays out in landscape from the moment the window rotates.
     requestFullscreen(true);
-    expect(handleWindowRotationChange).toHaveBeenLastCalledWith(true);
+    expect(isTransientWindowRotationActive()).toBe(true);
     reportLayerReady();
     await waitFor(() => {
       expect(handleFullscreenChange).toHaveBeenCalledWith(true);
     });
     rerender(chart(true));
-    expect(getContainerProps()).not.toHaveProperty(
-      'onNativeChartWindowRotationChange',
-    );
 
     requestFullscreen(false);
     rerender(chart(false));
     await waitFor(() => {
       expect(getContainerProps()?.isNativeChartFullscreen).toBe(false);
     });
-    // Layouts queued in landscape can still arrive once the window is portrait.
-    expect(handleWindowRotationChange).toHaveBeenCalledTimes(1);
+    // Layouts and insets from landscape can still arrive once the window is
+    // portrait.
+    expect(isTransientWindowRotationActive()).toBe(true);
 
     await waitFor(() => {
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(false);
+      expect(isTransientWindowRotationActive()).toBe(false);
     });
-    expect(handleWindowRotationChange).toHaveBeenCalledTimes(2);
   });
 
-  it('stops reporting the rotation when the window stays landscape', () => {
-    const handleWindowRotationChange = jest.fn();
+  it('releases the window rotation when the window stays landscape', () => {
     const chart = () => (
       <TradingViewNative
         source={source}
         onNativeChartFullscreenChange={jest.fn()}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
     jest.useFakeTimers();
     try {
       const { rerender } = render(chart());
       requestFullscreen(true);
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(true);
+      expect(isTransientWindowRotationActive()).toBe(true);
 
       // The session ends in a landscape window that ignores the portrait lock.
       mockWindowDimensions.height = 390;
@@ -669,40 +664,54 @@ describe('TradingViewNative screen orientation', () => {
       act(() => {
         jest.advanceTimersByTime(1999);
       });
-      expect(handleWindowRotationChange).toHaveBeenCalledTimes(1);
+      expect(isTransientWindowRotationActive()).toBe(true);
 
       act(() => {
         jest.advanceTimersByTime(1);
       });
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(false);
+      expect(isTransientWindowRotationActive()).toBe(false);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('reports no rotation for an Android window that is already landscape', async () => {
+  it('releases the window rotation when the chart unmounts in fullscreen', () => {
+    const { unmount } = render(
+      <TradingViewNative
+        source={source}
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    requestFullscreen(true);
+    expect(isTransientWindowRotationActive()).toBe(true);
+
+    unmount();
+    expect(isTransientWindowRotationActive()).toBe(false);
+  });
+
+  it('holds no rotation for an Android window that is already landscape', async () => {
     mockWindowDimensions.height = 390;
     mockWindowDimensions.width = 844;
-    const handleWindowRotationChange = jest.fn();
     const chart = (isNativeChartFullscreen: boolean) => (
       <TradingViewNative
         source={source}
         isNativeChartFullscreen={isNativeChartFullscreen}
         onNativeChartFullscreenChange={jest.fn()}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
 
     const { rerender } = render(chart(true));
+    expect(isTransientWindowRotationActive()).toBe(false);
     reportLayerReady();
     await waitFor(() => {
       expect(mockTransition?.isRevealed).toBe(true);
     });
+    expect(isTransientWindowRotationActive()).toBe(false);
     requestFullscreen(false);
     rerender(chart(false));
 
     expect(getContainerProps()?.isNativeChartFullscreen).toBe(false);
-    expect(handleWindowRotationChange).not.toHaveBeenCalled();
+    expect(isTransientWindowRotationActive()).toBe(false);
   });
 
   it('locks a folded Android portrait window to landscape', async () => {
