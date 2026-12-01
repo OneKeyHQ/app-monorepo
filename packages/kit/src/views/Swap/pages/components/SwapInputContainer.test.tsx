@@ -2,13 +2,15 @@
 // The pay input takes the focus when the page opens with no amount, and must
 // not when an amount is on screen, including one that arrives just after
 // mount (init params, the approving-success fill). The token selector names
-// the token's network for screen readers.
+// the token's network for screen readers. The pay side hands the XMR balance
+// details entry to the amount input.
 
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import SwapInputContainer from './SwapInputContainer';
@@ -21,6 +23,31 @@ type IMockTokenState =
 let mockFromTokenState: IMockTokenState = { status: 'empty' };
 let mockSwapNetworks: { networkId: string; name: string }[] = [];
 let mockLocalNetworkName: string | undefined;
+type IMockAddressInfo = {
+  address: string;
+  networkId?: string;
+  accountInfo?: { account?: { id: string } };
+  activeAccount: undefined;
+  isAddressInfoReady: boolean;
+};
+const mockDefaultAddressInfo: IMockAddressInfo = {
+  address: '0xabc',
+  accountInfo: undefined,
+  activeAccount: undefined,
+  isAddressInfoReady: true,
+};
+let mockAddressInfo = mockDefaultAddressInfo;
+let mockVerifiedBalance: string | undefined;
+const mockBalanceDetailsPress = jest.fn();
+type IMockBalanceDetailsParams = {
+  enabled: boolean;
+  accountId?: string;
+  networkId?: string;
+  balance?: string;
+};
+const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
+  params.enabled ? { onPress: mockBalanceDetailsPress } : undefined,
+);
 
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
@@ -38,10 +65,12 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
     AmountInput: ({
+      balanceHelperProps,
       inputProps,
       tokenSelectorTriggerProps,
       value,
     }: {
+      balanceHelperProps?: { onPress?: () => void };
       inputProps?: { ref?: { current: unknown } };
       tokenSelectorTriggerProps?: { 'aria-label'?: string };
       value?: string;
@@ -54,12 +83,23 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
         }
       });
       return React.createElement(
-        'div',
-        {
-          'data-testid': 'amount',
-          'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
-        },
-        value,
+        React.Fragment,
+        null,
+        React.createElement(
+          'div',
+          {
+            'data-testid': 'amount',
+            'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
+          },
+          value,
+        ),
+        balanceHelperProps
+          ? React.createElement('button', {
+              type: 'button',
+              'data-testid': 'balance-helper',
+              onClick: balanceHelperProps.onPress,
+            })
+          : null,
       );
     },
   };
@@ -126,12 +166,7 @@ jest.mock('../../hooks/swapStockChannelUtils', () => ({
   getTokenIdentityKey: () => '',
 }));
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({
-    address: '0xabc',
-    accountInfo: undefined,
-    activeAccount: undefined,
-    isAddressInfoReady: true,
-  }),
+  useSwapAddressInfo: () => mockAddressInfo,
 }));
 jest.mock('../../hooks/useSwapColdStartDisplayTokens', () => ({
   getSwapBalanceDisplayEntryFromGlobalSnapshot: () => undefined,
@@ -143,6 +178,10 @@ jest.mock('../../hooks/useSwapColdStartDisplayTokens', () => ({
 jest.mock('../../hooks/useSwapTokens', () => ({
   useSwapSelectedTokenInfo: () => undefined,
 }));
+jest.mock('../../hooks/useSwapXmrBalanceDetails', () => ({
+  useSwapXmrBalanceDetails: (params: IMockBalanceDetailsParams) =>
+    mockUseXmrBalanceDetails(params),
+}));
 jest.mock('../../utils/swapBalanceActionUtils', () => ({
   getSwapBalanceActionProps: () => ({}),
 }));
@@ -153,7 +192,7 @@ jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
 }));
 jest.mock('../../utils/swapBalanceOwnerUtils', () => ({
   buildSwapBalanceAccountIdentity: () => undefined,
-  resolveVerifiedSwapBalance: () => undefined,
+  resolveVerifiedSwapBalance: () => mockVerifiedBalance,
 }));
 jest.mock('../../utils/swapDepositActionUtils', () => ({
   isSwapBalanceLoadedZero: () => false,
@@ -204,6 +243,10 @@ beforeEach(() => {
   mockFromTokenState = { status: 'empty' };
   mockSwapNetworks = [];
   mockLocalNetworkName = undefined;
+  mockAddressInfo = mockDefaultAddressInfo;
+  mockVerifiedBalance = undefined;
+  mockBalanceDetailsPress.mockClear();
+  mockUseXmrBalanceDetails.mockClear();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -317,4 +360,84 @@ it('the token selector keeps its own text when the network name is unknown', () 
   expect(
     view.getByTestId('amount').getAttribute('data-selector-label'),
   ).toBeNull();
+});
+
+const xmrToken: ISwapToken = {
+  networkId: 'xmr--0',
+  contractAddress: '',
+  symbol: 'XMR',
+  decimals: 12,
+  isNative: true,
+};
+const xmrAddressInfo: IMockAddressInfo = {
+  address: 'monero-address',
+  networkId: 'xmr--0',
+  accountInfo: { account: { id: 'xmr-account' } },
+  activeAccount: undefined,
+  isAddressInfoReady: true,
+};
+
+function renderBalanceRow({
+  direction = ESwapDirectionType.FROM,
+  token = xmrToken,
+}: { direction?: ESwapDirectionType; token?: ISwapToken } = {}) {
+  return render(
+    <SwapInputContainer
+      direction={direction}
+      token={token}
+      amountValue=""
+      balance="0.2354"
+      onSelectToken={jest.fn()}
+    />,
+  );
+}
+
+it('the pay side offers the XMR balance details beside a shown balance', () => {
+  mockAddressInfo = xmrAddressInfo;
+  mockVerifiedBalance = '0.2354';
+  const view = renderBalanceRow();
+
+  expect(mockUseXmrBalanceDetails).toHaveBeenLastCalledWith({
+    enabled: true,
+    accountId: 'xmr-account',
+    networkId: 'xmr--0',
+    balance: '0.2354',
+  });
+  view.getByTestId('balance-helper').click();
+  expect(mockBalanceDetailsPress).toHaveBeenCalledTimes(1);
+});
+
+it('the XMR balance details stay off until the balance is shown', () => {
+  mockAddressInfo = xmrAddressInfo;
+  const view = renderBalanceRow();
+
+  expect(mockUseXmrBalanceDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+  expect(view.queryByTestId('balance-helper')).toBeNull();
+});
+
+it('the receive side and other networks get no balance details', () => {
+  mockAddressInfo = xmrAddressInfo;
+  mockVerifiedBalance = '0.2354';
+  const receive = renderBalanceRow({ direction: ESwapDirectionType.TO });
+  expect(receive.queryByTestId('balance-helper')).toBeNull();
+  receive.unmount();
+
+  mockAddressInfo = { ...xmrAddressInfo, networkId: 'evm--1' };
+  const otherNetwork = renderBalanceRow({
+    token: { ...xmrToken, networkId: 'evm--1', symbol: 'ETH', decimals: 18 },
+  });
+  expect(otherNetwork.queryByTestId('balance-helper')).toBeNull();
+});
+
+it('the XMR balance details wait for the account lookup to settle', () => {
+  mockAddressInfo = { ...xmrAddressInfo, isAddressInfoReady: false };
+  mockVerifiedBalance = '0.2354';
+  const view = renderBalanceRow();
+
+  expect(mockUseXmrBalanceDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+  expect(view.queryByTestId('balance-helper')).toBeNull();
 });

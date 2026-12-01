@@ -66,6 +66,7 @@ import {
   useSwapColdStartDisplayTokens,
 } from '../../hooks/useSwapColdStartDisplayTokens';
 import { useSwapSelectedTokenInfo } from '../../hooks/useSwapTokens';
+import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
 import {
   getSwapDisplayAmount,
@@ -397,6 +398,20 @@ const SwapInputContainer = ({
       isXmrBalance,
     ],
   );
+  // The pay side shows spendable XMR only, which can sit below the wallet
+  // total; the info icon after Max opens the wallet's own breakdown.
+  const xmrBalanceDetails = useSwapXmrBalanceDetails({
+    enabled:
+      direction === ESwapDirectionType.FROM &&
+      isXmrBalance &&
+      !!displayBalance &&
+      // Until the lookup settles the account may be the previous network's.
+      swapAddressInfo.isAddressInfoReady &&
+      swapAddressInfo.networkId === balanceDisplayToken?.networkId,
+    accountId: accountInfo?.account?.id,
+    networkId: swapAddressInfo.networkId,
+    balance: displayBalance,
+  });
 
   const fromInputHasError = useMemo(() => {
     const accountError =
@@ -720,6 +735,7 @@ const SwapInputContainer = ({
           loading: showBalanceSkeleton,
           ...balanceActionProps,
         }}
+        balanceHelperProps={xmrBalanceDetails}
         valueProps={{
           value: amountPrice,
           color:
