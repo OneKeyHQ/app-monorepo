@@ -190,6 +190,7 @@ import {
   isSupportedCloudSyncDataType,
 } from '../../services/ServicePrimeCloudSync/cloudSyncCheckUtils';
 import {
+  QR_WALLET_PENDING_KEY_RETIREMENT_MARKER,
   isCustomQrWalletAvatar,
   mergeQrWalletAirGapAccounts,
   parseQrWalletAirGapAccountsRaw,
@@ -8078,6 +8079,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 target: staleQrTarget,
                 syncCredential: mutationCred,
                 isDeleted: true,
+                deleteReason: 'key-retired',
                 dataTime: undefined,
                 existingDataTime:
                   Math.max(
@@ -8101,6 +8103,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                   Date.now(),
                   (staleQrItem.dataTime ?? 0) + 1,
                 ),
+                pendingPublicAccountDeletionHash:
+                  QR_WALLET_PENDING_KEY_RETIREMENT_MARKER,
               });
             } else if (!staleQrItem.serverUploaded) {
               staleSyncItemIdsToRemove.push(staleQrItem.id);
@@ -8512,6 +8516,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         ) {
           return undefined;
         }
+        // Key retirement removes an obsolete model-keyed cloud record without deleting the peer's live QR wallet.
+        if (payload.deleteReason === 'key-retired') {
+          return {
+            changed: false,
+            materializedWalletIds: [],
+            removedWalletIds: [],
+          };
+        }
 
         const { devices: precheckDevices } = await this.getAllDevices();
         checkCurrent();
@@ -8755,7 +8767,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
 
       // Reject tombstone ciphertext whose outer isDeleted flag was flipped to false.
-      if (payload.isDeleted || payload.deletedAt !== undefined) {
+      if (
+        payload.isDeleted ||
+        payload.deletedAt !== undefined ||
+        payload.deleteReason !== undefined
+      ) {
         return undefined;
       }
 

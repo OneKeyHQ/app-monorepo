@@ -11,6 +11,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { HwWalletAvatarImages } from '@onekeyhq/shared/src/utils/avatarUtils';
 import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { resolveQrWalletDeviceType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IQrWalletAirGapAccount } from '@onekeyhq/shared/types/account';
 import {
@@ -135,6 +136,8 @@ export function parseQrWalletAirGapAccountsRaw(
   return [];
 }
 
+export const QR_WALLET_PENDING_KEY_RETIREMENT_MARKER = 'qr-wallet-key-retired';
+
 export function mergeQrWalletAirGapAccounts(
   existing: readonly IQrWalletAirGapAccount[] | undefined,
   incoming: readonly IQrWalletAirGapAccount[] | undefined,
@@ -170,13 +173,20 @@ export function mergeQrWalletAirGapAccounts(
       }
     }
   }
-  return Array.from(byKey.values());
+  // Canonicalize entry order by chain:path so peers converge instead of re-uploading reordered unions.
+  return Array.from(byKey.entries())
+    .toSorted(([a], [b]) => {
+      if (a < b) return -1;
+      if (a > b) return 1;
+      return 0;
+    })
+    .map(([, value]) => value);
 }
 
 export function serializeQrWalletAirGapAccounts(
   accounts: readonly IQrWalletAirGapAccount[] | undefined,
 ): string {
-  return JSON.stringify({
+  return stringUtils.stableStringify({
     accounts: mergeQrWalletAirGapAccounts([], accounts),
   });
 }
@@ -307,7 +317,9 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         EPrimeCloudSyncDataType.QrWallet,
         IDBWallet
       >['buildSyncItem']
-    >[0],
+    >[0] & {
+      deleteReason?: 'key-retired';
+    },
   ): Promise<IDBCloudSyncItem | undefined> {
     if (!params.isDeleted) {
       return super.buildSyncItem({
@@ -346,6 +358,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         ...(typeof finalDataTime === 'number'
           ? { deletedAt: finalDataTime }
           : {}),
+        ...(params.deleteReason ? { deleteReason: params.deleteReason } : {}),
       };
       const item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
         key,

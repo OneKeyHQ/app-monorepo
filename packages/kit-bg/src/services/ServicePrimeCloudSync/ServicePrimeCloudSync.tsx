@@ -128,7 +128,10 @@ import { CloudSyncFlowManagerCustomToken } from './CloudSyncFlowManager/CloudSyn
 import { CloudSyncFlowManagerIndexedAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerIndexedAccount';
 import { CloudSyncFlowManagerLock } from './CloudSyncFlowManager/CloudSyncFlowManagerLock';
 import { CloudSyncFlowManagerMarketWatchList } from './CloudSyncFlowManager/CloudSyncFlowManagerMarketWatchList';
-import { CloudSyncFlowManagerQrWallet } from './CloudSyncFlowManager/CloudSyncFlowManagerQrWallet';
+import {
+  CloudSyncFlowManagerQrWallet,
+  QR_WALLET_PENDING_KEY_RETIREMENT_MARKER,
+} from './CloudSyncFlowManager/CloudSyncFlowManagerQrWallet';
 import {
   CloudSyncFlowManagerWallet,
   isRetryableWalletVerificationReadError,
@@ -6409,10 +6412,14 @@ class ServicePrimeCloudSync extends ServiceBase {
     ) {
       throw new OneKeyLocalError('Invalid QrWallet sync identity');
     }
+    const isKeyRetirement =
+      item.pendingPublicAccountDeletionHash ===
+      QR_WALLET_PENDING_KEY_RETIREMENT_MARKER;
     const tombstonePayload: ICloudSyncPayloadQrWallet = {
       ...rawDataJson.payload,
       isDeleted: true,
       deletedAt: dataTime,
+      ...(isKeyRetirement ? { deleteReason: 'key-retired' } : {}),
     };
     const encryptedTombstone =
       await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({

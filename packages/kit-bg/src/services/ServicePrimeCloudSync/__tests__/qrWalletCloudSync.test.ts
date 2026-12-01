@@ -2385,4 +2385,207 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
     // Neither local QR wallet was deleted because isCurrent propagated into software Keyless qrWallet.syncToScene!
     expect((await targetHarness.db.getAllWallets()).wallets).toHaveLength(2);
   });
+
+  test('N1: retiring a stale QR model key (unlocked or deferred) acknowledges the old key without deleting peer wallet or accounts', async () => {
+    const deviceA = createHarness();
+    const deviceB = createHarness();
+
+    // 1. Device A creates a QR wallet under Pro model, syncs to Device B, and B holds an account.
+    const initialA = await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-7777',
+        deviceId: 'PRO_RETIRE_KEY_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP],
+    });
+    const oldItemA = (await deviceA.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+    const deliveredOldB = await deliverRemoteItemToDb(deviceB.db, oldItemA);
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredOldB],
+    });
+    const walletB = (await deviceB.db.getAllWallets()).wallets.find(
+      (w) => w.type === WALLET_TYPE_QR,
+    )!;
+    const accB = buildEvmDbAccount(walletB.id, 0);
+    deviceB.db.put(ELocalDBStoreNames.Account, accB);
+
+    // 2. Device A rescans with updated model (Pro2) while unlocked -> retires old Pro key with deleteReason='key-retired'.
+    await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro2-7777',
+        deviceId: 'PRO_RETIRE_KEY_RAW',
+        deviceType: EDeviceType.Pro2,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
+    });
+
+    const retiredOldA = await deviceA.db.getSyncItemSafe({ id: oldItemA.id });
+    expect(retiredOldA?.isDeleted).toBe(true);
+    const decryptedRetired = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...retiredOldA!, rawData: '' },
+      syncCredential: TEST_SYNC_CREDENTIAL,
+    });
+    expect(
+      decryptedRetired.rawDataJson?.dataType ===
+        EPrimeCloudSyncDataType.QrWallet
+        ? decryptedRetired.rawDataJson.payload.deleteReason
+        : undefined,
+    ).toBe('key-retired');
+
+    // 3. Peer Device B replays the retired old key -> acknowledged, wallet & account remain intact!
+    const deliveredRetiredB = await deliverRemoteItemToDb(
+      deviceB.db,
+      retiredOldA!,
+    );
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredRetiredB],
+    });
+    expect(
+      (await deviceB.db.getSyncItemSafe({ id: deliveredRetiredB.id }))
+        ?.localSceneUpdated,
+    ).toBe(true);
+    expect(
+      await deviceB.db.getWalletSafe({ walletId: walletB.id }),
+    ).toBeDefined();
+    expect(
+      await deviceB.db.getAccountSafe({ accountId: accB.id }),
+    ).toBeDefined();
+
+    // 4. Deferred path: lock Cloud key on Device A, rescan changing model again (Pro2 -> Pro), unlock & resolve.
+    const pro2ItemBeforeLock = (
+      await deviceA.db.getAllSyncItems()
+    ).syncItems.find(
+      (i) =>
+        i.dataType === EPrimeCloudSyncDataType.QrWallet &&
+        !i.isDeleted &&
+        i.id !== oldItemA.id,
+    )!;
+    expect(pro2ItemBeforeLock.id).toBeTruthy();
+
+    deviceA.db.credentialLocked = true;
+    await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-7777',
+        deviceId: 'PRO_RETIRE_KEY_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
+    });
+    const pendingRetireA = await deviceA.db.getSyncItemSafe({
+      id: pro2ItemBeforeLock.id,
+    });
+    expect(pendingRetireA?.pendingPublicAccountDeletionAt).toBeDefined();
+    expect(pendingRetireA?.pendingPublicAccountDeletionHash).toBeTruthy();
+
+    deviceA.db.credentialLocked = false;
+    await deviceA.servicePrimeCloudSync.fillingSyncItemsMissingDataFromRawData({
+      skipUploadToServer: true,
+    });
+    const resolvedRetireA = await deviceA.db.getSyncItemSafe({
+      id: pro2ItemBeforeLock.id,
+    });
+    expect(resolvedRetireA?.isDeleted).toBe(true);
+    const decryptedDeferred = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...resolvedRetireA!, rawData: '' },
+      syncCredential: TEST_SYNC_CREDENTIAL,
+    });
+    expect(
+      decryptedDeferred.rawDataJson?.dataType ===
+        EPrimeCloudSyncDataType.QrWallet
+        ? decryptedDeferred.rawDataJson.payload.deleteReason
+        : undefined,
+    ).toBe('key-retired');
+
+    // Replaying the deferred retired key on Device B still keeps Device B's wallet & account intact!
+    const deliveredDeferredB = await deliverRemoteItemToDb(
+      deviceB.db,
+      resolvedRetireA!,
+    );
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredDeferredB],
+    });
+    expect(
+      await deviceB.db.getWalletSafe({ walletId: walletB.id }),
+    ).toBeDefined();
+    expect(
+      await deviceB.db.getAccountSafe({ accountId: accB.id }),
+    ).toBeDefined();
+    expect(initialA.wallet.id).toBeTruthy();
+  });
+
+  test('N2: peers deriving QR accounts in opposite orders converge in one round without ping-pong re-uploads', async () => {
+    const deviceA = createHarness();
+    const deviceB = createHarness();
+
+    // Canonical order check for mergeQrWalletAirGapAccounts regardless of input order.
+    expect(
+      mergeQrWalletAirGapAccounts(
+        [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
+        [SAMPLE_SOL_AIRGAP],
+      ),
+    ).toEqual(
+      mergeQrWalletAirGapAccounts(
+        [SAMPLE_SOL_AIRGAP, SAMPLE_BTC_AIRGAP],
+        [SAMPLE_EVM_AIRGAP],
+      ),
+    );
+
+    // Device A has [EVM, BTC], Device B independently has [SOL, BTC, EVM] in reversed order with newer timestamp.
+    await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-Converge',
+        deviceId: 'PRO_CONVERGE_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
+    });
+    deviceB.db.currentClock = deviceA.db.currentClock + 1000;
+    await deviceB.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-Converge',
+        deviceId: 'PRO_CONVERGE_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_SOL_AIRGAP, SAMPLE_BTC_AIRGAP, SAMPLE_EVM_AIRGAP],
+    });
+
+    const itemB = (await deviceB.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+    // Device A applies Device B's superset -> A has no extra entries, must NOT enqueue a re-upload.
+    const deliveredBToA = await deliverRemoteItemToDb(deviceA.db, itemB);
+    await deviceA.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredBToA],
+    });
+    const afterOnA = await deviceA.db.getSyncItemSafe({ id: itemB.id });
+    expect(afterOnA?.serverUploaded).toBe(true);
+    expect(afterOnA?.dataTime).toBe(itemB.dataTime);
+
+    // Replaying the same item back on Device B also converges with zero re-uploads.
+    const deliveredAToB = await deliverRemoteItemToDb(deviceB.db, afterOnA!);
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredAToB],
+    });
+    const afterOnB = await deviceB.db.getSyncItemSafe({ id: itemB.id });
+    expect(afterOnB?.serverUploaded).toBe(true);
+    expect(afterOnB?.dataTime).toBe(itemB.dataTime);
+  });
 });
