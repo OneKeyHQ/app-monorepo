@@ -1230,6 +1230,7 @@ export interface IPerpsCustomSettings {
   >;
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
+  animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
@@ -1247,6 +1248,7 @@ export const {
   initialValue: {
     skipOrderConfirm: false,
     showTradeMarks: true,
+    animateNewOrderBookLevels: true,
     showChartLines: true,
     chartPosition: 'bottom',
     chartMode: 'native',

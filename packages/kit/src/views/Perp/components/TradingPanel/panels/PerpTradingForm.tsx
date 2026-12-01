@@ -77,7 +77,6 @@ import {
   isValidTwapDuration,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
@@ -128,6 +127,7 @@ import { MobileOrderTypeSelector } from '../selectors/MobileOrderTypeSelector';
 import { TimeInForceSelector } from '../selectors/TimeInForceSelector';
 import { TradeSideToggle } from '../selectors/TradeSideToggle';
 
+import { OrderTypeInfoButton } from './OrderTypeInfoButton';
 import {
   clampTwapDurationMinutes,
   splitTwapDurationMinutes,
@@ -376,88 +376,7 @@ function SpotAvailableActionPopover({
   );
 }
 
-function OrderTypeInfoContent({
-  description,
-  helpUrl,
-}: {
-  description: string;
-  helpUrl?: string;
-}) {
-  const intl = useIntl();
-  const handleOpenHelp = useCallback(() => {
-    if (helpUrl) {
-      openUrlExternal(helpUrl);
-    }
-  }, [helpUrl]);
-
-  return (
-    <YStack maxWidth={260}>
-      <SizableText size="$bodySm" color="$textSubdued">
-        {description}
-        {helpUrl ? ' ' : null}
-        {helpUrl ? (
-          <SizableText
-            size="$bodySm"
-            color="$textSuccess"
-            textDecorationLine="underline"
-            cursor="pointer"
-            onPress={handleOpenHelp}
-          >
-            {intl.formatMessage({ id: ETranslations.global_learn_more })}
-          </SizableText>
-        ) : null}
-      </SizableText>
-    </YStack>
-  );
-}
-
-export function OrderTypeInfoButton({
-  description,
-  helpUrl,
-  isMobile,
-}: {
-  description: string;
-  helpUrl?: string;
-  isMobile: boolean;
-}) {
-  const trigger = (
-    <IconButton
-      testID={PerpTestIDs.OrderTypeInfoButton}
-      variant="tertiary"
-      size="small"
-      icon="InfoCircleOutline"
-      iconSize="$4"
-      iconProps={{ color: '$iconSubdued' }}
-      cursor="pointer"
-    />
-  );
-  const content = (
-    <OrderTypeInfoContent description={description} helpUrl={helpUrl} />
-  );
-
-  if (isMobile) {
-    return (
-      <Popover
-        title=""
-        showHeader={false}
-        placement="bottom-end"
-        floatingPanelProps={{ width: 360 }}
-        renderTrigger={trigger}
-        renderContent={<YStack p="$4">{content}</YStack>}
-      />
-    );
-  }
-
-  return (
-    <Tooltip
-      hovering
-      placement="bottom-end"
-      renderTrigger={trigger}
-      renderContent={<YStack p="$1">{content}</YStack>}
-      contentProps={{ maxWidth: 280 }}
-    />
-  );
-}
+export { OrderTypeInfoButton };
 
 function PerpTradingForm({
   isSubmitting = false,
