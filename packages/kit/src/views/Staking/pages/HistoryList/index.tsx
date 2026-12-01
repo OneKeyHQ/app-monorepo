@@ -445,9 +445,9 @@ function HistoryList() {
           loading={isLoadingState({ result, isLoading })}
           onRefresh={run}
         >
-          <XStack px="$5">
+          <YStack px="$5">
             <EarnAlert alerts={alerts} />
-          </XStack>
+          </YStack>
           {result ? (
             <HistoryContent
               sections={result.sections}

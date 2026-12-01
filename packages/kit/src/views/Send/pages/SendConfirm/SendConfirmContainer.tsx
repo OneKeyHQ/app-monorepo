@@ -160,7 +160,6 @@ function SendConfirmContainer() {
               <Alert
                 mb="$2.5"
                 fullBleed
-                icon="ErrorOutline"
                 type="critical"
                 title={sendFeeStatus.errMessage}
                 action={{
@@ -182,7 +181,6 @@ function SendConfirmContainer() {
               <Alert
                 mb="$2.5"
                 fullBleed
-                icon="ErrorOutline"
                 type="critical"
                 title={intl.formatMessage(
                   {
@@ -198,7 +196,6 @@ function SendConfirmContainer() {
               <Alert
                 mb="$2.5"
                 fullBleed
-                icon="ErrorOutline"
                 type="critical"
                 title={preCheckTxStatus.errorMessage}
               />

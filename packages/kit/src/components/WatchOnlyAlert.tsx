@@ -22,7 +22,6 @@ function BasicWatchOnlyAlert() {
     <Stack pt="$2" px="$pagePadding" bg="$bgApp">
       <Alert
         type="warning"
-        icon="ErrorOutline"
         title={intl.formatMessage({
           id: ETranslations.watch_only_alert_do_not_send,
         })}

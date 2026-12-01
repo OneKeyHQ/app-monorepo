@@ -467,9 +467,7 @@ const MarketWidgetEditorForm = ({
                 />
               </YStack>
             ))}
-            {saveError ? (
-              <Alert type="critical" description={saveError} />
-            ) : null}
+            {saveError ? <Alert type="critical" title={saveError} /> : null}
           </ScrollView>
         ) : null}
       </Page.Body>

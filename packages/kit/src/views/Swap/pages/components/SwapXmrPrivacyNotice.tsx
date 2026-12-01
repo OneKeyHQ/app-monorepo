@@ -107,8 +107,8 @@ export function SwapXmrPrivacyNotice({
       {message ? (
         <Alert
           testID="swap-xmr-privacy-notice"
-          type={isSource ? 'warning' : 'default'}
-          description={message}
+          type="warning"
+          title={message}
           action={
             openSettings
               ? {

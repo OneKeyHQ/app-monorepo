@@ -9,14 +9,7 @@ const SwapProErrorAlert = ({ title, message }: ISwapProErrorAlertProps) => {
   if (!title && !message) {
     return null;
   }
-  return (
-    <Alert
-      type="warning"
-      title={title}
-      icon="InfoCircleOutline"
-      description={message}
-    />
-  );
+  return <Alert type="critical" title={title} description={message} />;
 };
 
 export default SwapProErrorAlert;

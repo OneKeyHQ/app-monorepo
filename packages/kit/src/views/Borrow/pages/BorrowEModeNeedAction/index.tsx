@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import type { IButtonProps } from '@onekeyhq/components';
 import {
   Alert,
+  AlertGroup,
   Button,
   Divider,
   Icon,
@@ -692,32 +693,32 @@ function BorrowEModeNeedActionView() {
           })}
         </SizableText>
 
-        {isWatchingAccount ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.wallet_error_trade_with_watched_account,
-            })}
-          />
-        ) : null}
+        <AlertGroup>
+          {isWatchingAccount ? (
+            <Alert
+              type="warning"
+              title={intl.formatMessage({
+                id: ETranslations.wallet_error_trade_with_watched_account,
+              })}
+            />
+          ) : null}
 
-        {blockerDataUnavailable ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.defi_emode_load_error,
-            })}
-            action={{
-              primary: intl.formatMessage({
-                id: ETranslations.global_retry,
-              }),
-              primaryTestID: 'borrow-e-mode-blocker-retry',
-              onPrimaryPress: () => void refresh(),
-            }}
-          />
-        ) : null}
+          {blockerDataUnavailable ? (
+            <Alert
+              type="critical"
+              title={intl.formatMessage({
+                id: ETranslations.defi_emode_load_error,
+              })}
+              action={{
+                primary: intl.formatMessage({
+                  id: ETranslations.global_retry,
+                }),
+                primaryTestID: 'borrow-e-mode-blocker-retry',
+                onPrimaryPress: () => void refresh(),
+              }}
+            />
+          ) : null}
+        </AlertGroup>
         {!blockerDataUnavailable && !hasCheckedOnce && isChecking ? (
           <YStack gap="$3">
             <Skeleton h="$16" w="100%" borderRadius="$3" />

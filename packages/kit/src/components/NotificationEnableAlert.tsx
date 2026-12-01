@@ -91,7 +91,7 @@ function BasicNotificationEnableAlert({
   const alertAction = useMemo(
     () => ({
       primary: intl.formatMessage({ id: ETranslations.global_enable }),
-      primaryVariant: 'secondary' as const,
+      kind: 'button' as const,
       onPrimaryPress: handleEnablePress,
     }),
     [intl, handleEnablePress],
@@ -107,14 +107,13 @@ function BasicNotificationEnableAlert({
   }
 
   return (
-    <Stack px="$2" pt="$2">
+    <Stack px="$5" pt="$2">
       <Alert
         type="info"
-        icon="InfoCircleOutline"
+        icon="BellOutline"
         title={intl.formatMessage({
           id: i18nKeyMap[scene],
         })}
-        closable
         onClose={handleClose}
         action={alertAction}
       />

@@ -91,7 +91,7 @@ export function CountDownCalendarAlert({
   const shouldShowHours = timeLeft.days > 0 || timeLeft.hours > 0;
 
   return (
-    <Alert fullBleed type="info" icon="Calendar3HistoryOutline">
+    <Alert type="info" icon="Calendar3HistoryOutline">
       <XStack gap="$2" flex={1} ai="center">
         <SizableText size="$bodyMdMedium" {...descriptionTextProps}>
           {description ||

@@ -658,7 +658,7 @@ function SelectPrivateKeyNetworkView() {
       return null;
     }
     return validateResult && !validateResult?.isValid && input ? (
-      <Alert icon="ErrorOutline" title={invalidMessage} type="danger" />
+      <Alert title={invalidMessage} type="critical" />
     ) : null;
   }, [input, invalidMessage, validateResult, isValidating]);
 

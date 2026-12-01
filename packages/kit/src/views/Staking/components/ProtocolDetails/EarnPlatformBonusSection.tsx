@@ -209,7 +209,7 @@ export function EarnPlatformBonusSection({
   protocolInfo?: IProtocolInfo;
   tokenInfo?: IEarnTokenInfo;
   // 'card': bordered card on app/white background (deposit/withdraw modal).
-  // 'alert': design-system Alert styling, bg-subdued (protocol details page).
+  // 'alert': the Alert's own surface (protocol details page).
   appearance?: 'card' | 'alert';
 }) {
   const media = useMedia();
@@ -286,6 +286,15 @@ export function EarnPlatformBonusSection({
           size="small"
           w="100%"
           mt="$3"
+          // The fills the alert gives its own buttons; the standard one is
+          // the alert's surface itself.
+          {...(appearance === 'alert'
+            ? {
+                bg: '$neutral5',
+                hoverStyle: { bg: '$neutral6' },
+                pressStyle: { bg: '$neutral7' },
+              }
+            : undefined)}
           onPress={showRulesDialog}
         >
           {rulesButtonText?.text}
@@ -339,11 +348,12 @@ export function EarnPlatformBonusSection({
       py="$3.5"
       gap="$4"
       borderRadius="$3"
-      borderWidth={StyleSheet.hairlineWidth}
-      borderColor="$borderSubdued"
-      // 'alert': match the design-system Alert styling (bg-subdued) on the
-      // protocol details page; 'card': transparent on the app/white modal.
-      backgroundColor={appearance === 'alert' ? '$bgSubdued' : undefined}
+      {...(appearance === 'alert'
+        ? { backgroundColor: '$bgStrong' }
+        : {
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: '$borderSubdued',
+          })}
     >
       <XStack gap="$2" ai="center" flexWrap="wrap">
         <XStack gap="$1.5" ai="center">

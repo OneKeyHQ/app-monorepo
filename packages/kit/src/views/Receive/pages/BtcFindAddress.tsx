@@ -190,7 +190,7 @@ function BtcFindAddress() {
         title={intl.formatMessage({ id: ETranslations.find_address__action })}
       />
       <Page.Body>
-        <YStack gap="$4" px="$5" pt="$2">
+        <YStack gap="$5" px="$5" pt="$2">
           <Alert
             type="warning"
             title={intl.formatMessage({
@@ -199,7 +199,6 @@ function BtcFindAddress() {
             description={intl.formatMessage({
               id: ETranslations.find_address_warning__desc,
             })}
-            mb="$5"
           />
           <YStack>
             {renderReadonlyRow(

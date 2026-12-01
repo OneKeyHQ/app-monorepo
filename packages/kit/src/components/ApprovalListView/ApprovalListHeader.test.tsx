@@ -5,7 +5,6 @@ import { act, render, waitFor } from '@testing-library/react-native';
 import ApprovalListHeader from './ApprovalListHeader';
 
 type IMockAlertProps = {
-  closable?: boolean;
   onClose?: () => Promise<void> | void;
 };
 
@@ -192,7 +191,7 @@ describe('ApprovalListHeader', () => {
     render(<ApprovalListHeader contractMap={{}} tokenMap={{}} />);
 
     await waitFor(() => {
-      expect(mockAlertProps?.closable).toBe(true);
+      expect(mockAlertProps?.onClose).toBeDefined();
     });
 
     await act(async () => {

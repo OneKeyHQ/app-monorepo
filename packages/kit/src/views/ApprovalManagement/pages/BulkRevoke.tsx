@@ -617,7 +617,6 @@ function BulkRevoke() {
     return (
       <Stack pb="$2" px="$5">
         <Alert
-          icon="InfoCircleOutline"
           title={intl.formatMessage({
             id: ETranslations.wallet_approval_bulk_revoke_alert,
           })}

@@ -438,7 +438,7 @@ export function UnifoldExecutionDetail({
   const { copyText } = useClipboard();
   const processing = isProcessing(execution);
   const failed = isUnifoldExecutionFailed(execution);
-  const alertDescription = failed
+  const alertTitle = failed
     ? intl.formatMessage({
         id: ETranslations.perp_unifold_deposit_needs_attention__title,
       })
@@ -499,14 +499,8 @@ export function UnifoldExecutionDetail({
       {processing || failed ? (
         <Alert
           mb="$3"
-          borderWidth={0}
           type={failed ? 'critical' : 'info'}
-          icon={failed ? 'ErrorOutline' : 'InfoCircleOutline'}
-          descriptionComponent={
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {alertDescription}
-            </SizableText>
-          }
+          title={alertTitle}
           action={{
             primary: intl.formatMessage({ id: ETranslations.menu_help }),
             onPrimaryPress: () => openUrlExternal(UNIFOLD_HELP_URL),

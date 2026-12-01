@@ -99,14 +99,7 @@ const SwapRiskReminderModal = ({
             type={
               token.riskLevel === ETokenRiskLevel.SPAM ? 'warning' : 'critical'
             }
-            fullBleed
-            mx="$-5"
-            mt="$1"
-            icon={
-              token.riskLevel === ETokenRiskLevel.SPAM
-                ? 'MessageExclamationOutline'
-                : 'ErrorOutline'
-            }
+            mt="$2"
             title={intl.formatMessage({
               id:
                 token.riskLevel === ETokenRiskLevel.SPAM

@@ -1167,11 +1167,13 @@ function ProtocolPositionActionDialogContent({
     </YStack>
   );
   const feedbackNode = showFeedbackRegion ? (
-    <YStack gap="$3">
+    <YStack gap="$2">
       {showLiquidationWarning ? (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
+          title={intl.formatMessage({
+            id: ETranslations.defi_liquidation_reminder,
+          })}
           description={intl.formatMessage({
             id: ETranslations.defi_liquidation_withdraw_desc,
           })}
@@ -1181,7 +1183,6 @@ function ProtocolPositionActionDialogContent({
       {inlineErrorMessage ? (
         <Alert
           type="critical"
-          icon="ErrorOutline"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
           })}

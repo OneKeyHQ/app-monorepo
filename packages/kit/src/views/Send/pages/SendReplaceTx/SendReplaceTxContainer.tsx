@@ -648,9 +648,9 @@ function SendReplaceTxContainer() {
       <>
         {isInsufficientNativeBalance ? (
           <Alert
-            fullBleed
-            icon="ErrorOutline"
             type="critical"
+            mx="$5"
+            mt="$2"
             mb="$5"
             title={intl.formatMessage(
               {

@@ -843,7 +843,6 @@ function TokenDetailsOverview(props: IProps) {
         <Stack pt="$5" px="$5">
           <Alert
             type="warning"
-            icon="ErrorOutline"
             title={intl.formatMessage({
               id: ETranslations.watch_only_alert_do_not_send,
             })}

@@ -1164,7 +1164,6 @@ function BulkSendProcessContent({
             <BulkSendHeader bulkSendMode={bulkSendMode} />
             {progressState !== EBulkSendProgressState.Finished ? (
               <Alert
-                icon="InfoCircleOutline"
                 title={intl.formatMessage({
                   id: ETranslations.wallet_bulk_send_alert_keep_page_active,
                 })}

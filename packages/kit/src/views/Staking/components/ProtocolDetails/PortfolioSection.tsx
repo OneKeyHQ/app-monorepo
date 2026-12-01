@@ -681,9 +681,6 @@ function PortfolioInfo({
 
           {Number(babylonOverflow) > 0 ? (
             <Alert
-              fullBleed
-              borderRadius="$3"
-              borderWidth={0}
               type="critical"
               title={intl.formatMessage(
                 {
@@ -691,12 +688,16 @@ function PortfolioInfo({
                 },
                 { number: babylonOverflow },
               )}
-              action={{
-                primary: intl.formatMessage({
-                  id: ETranslations.global_withdraw,
-                }),
-                onPrimaryPress: onWithdraw,
-              }}
+              action={
+                onWithdraw
+                  ? {
+                      primary: intl.formatMessage({
+                        id: ETranslations.global_withdraw,
+                      }),
+                      onPrimaryPress: onWithdraw,
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </YStack>

@@ -52,6 +52,7 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Box,
     YStack: Box,
     XStack: Box,
+    AlertGroup: Box,
     Skeleton: { BodyMd: () => null, BodyLg: () => null },
     Page: {
       FooterActions: ({

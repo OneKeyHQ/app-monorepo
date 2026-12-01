@@ -193,13 +193,9 @@ function BasicNotificationPermissionRecoveryAlert({
         title={intl.formatMessage({
           id: ETranslations.notifications_intro_title,
         })}
-        closable={scene === 'home'}
-        onClose={handleClose}
-        // In some languages the button alone nearly fills the bar, so it goes
-        // under the text in both scenes.
-        actionLayout="vertical"
+        onClose={scene === 'home' ? handleClose : undefined}
         action={{
-          primaryVariant: 'secondary',
+          kind: 'button',
           isPrimaryLoading: isActionLoading,
           primary: intl.formatMessage({
             id: isPermissionDenied

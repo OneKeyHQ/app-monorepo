@@ -277,8 +277,7 @@ function SecurityContent() {
 
       <Alert
         type={isKeylessMode ? 'info' : 'warning'}
-        icon="MessageExclamationOutline"
-        description={intl.formatMessage({
+        title={intl.formatMessage({
           id: keyWarningId,
         })}
       />

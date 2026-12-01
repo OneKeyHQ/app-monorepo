@@ -82,7 +82,6 @@ function BasicOsEndOfSupportAlert() {
     <Stack pt="$2" px="$pagePadding" bg="$bgApp">
       <Alert
         type="warning"
-        icon="InfoCircleOutline"
         title={intl.formatMessage(
           { id: ETranslations.os_end_of_support_notice__title },
           { osName: notice.minSupportedName },
@@ -90,7 +89,6 @@ function BasicOsEndOfSupportAlert() {
         description={intl.formatMessage({
           id: ETranslations.os_end_of_support_notice__desc,
         })}
-        closable
         onClose={handleClose}
         action={
           learnMoreUrl

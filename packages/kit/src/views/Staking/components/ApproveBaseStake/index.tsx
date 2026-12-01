@@ -958,7 +958,6 @@ export function ApproveBaseStake({
       ) : null}
       {isLessThanMinAmount ? (
         <Alert
-          icon="InfoCircleOutline"
           type="critical"
           title={intl.formatMessage(
             { id: ETranslations.earn_minimum_amount },
@@ -968,7 +967,6 @@ export function ApproveBaseStake({
       ) : null}
       {isInsufficientBalance ? (
         <Alert
-          icon="InfoCircleOutline"
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.earn_insufficient_balance,

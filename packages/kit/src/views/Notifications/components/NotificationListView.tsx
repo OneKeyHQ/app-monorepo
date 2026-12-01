@@ -59,8 +59,6 @@ import { NotificationsTestIDs } from '../testIDs';
 
 import type { IListItemProps } from '../../../components/ListItem';
 
-let maxAccountLimitWarningDismissed = false;
-
 const canShowNotificationSettings = (() => {
   if (platformEnv.isWebDappMode) {
     // return true;
@@ -291,7 +289,9 @@ function MaxAccountLimitWarning() {
     {
       lastSettingsUpdateTime,
       maxAccountCount = NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
+      accountLimitAlertDismissed,
     },
+    setNotificationsData,
   ] = useNotificationsAtom();
 
   const { result } = usePromiseResult(async () => {
@@ -308,12 +308,13 @@ function MaxAccountLimitWarning() {
 
   const shouldShowMaxAccountLimitWarning = useMemo(
     () =>
-      !maxAccountLimitWarningDismissed &&
+      !accountLimitAlertDismissed &&
       result?.serverSettings?.pushEnabled &&
       result?.serverSettings?.accountActivityPushEnabled &&
       result?.enabledAccountCount &&
       result?.enabledAccountCount >= maxAccountCount,
     [
+      accountLimitAlertDismissed,
       result?.enabledAccountCount,
       maxAccountCount,
       result?.serverSettings?.accountActivityPushEnabled,
@@ -341,9 +342,11 @@ function MaxAccountLimitWarning() {
       description={intl.formatMessage({
         id: ETranslations.notifications_account_reached_limit_alert_desc,
       })}
-      closable
       onClose={() => {
-        maxAccountLimitWarningDismissed = true;
+        setNotificationsData((v) => ({
+          ...v,
+          accountLimitAlertDismissed: true,
+        }));
       }}
       action={{
         primary: intl.formatMessage({ id: ETranslations.global_manage }),

@@ -40,7 +40,6 @@ export function NetworkUnsupportedWarning({
       description={intl.formatMessage({
         id: ETranslations.wallet_unsupported_network_desc,
       })}
-      action={undefined}
     />
   );
 }

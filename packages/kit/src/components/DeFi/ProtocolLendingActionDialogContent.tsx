@@ -6,6 +6,7 @@ import { useWindowDimensions } from 'react-native';
 
 import {
   Alert,
+  AlertGroup,
   ButtonFrame,
   Dialog,
   Icon,
@@ -39,7 +40,10 @@ import {
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
 import { EarnAmountText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnAmountText';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useManagePage } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { buildBorrowTag } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import {
@@ -471,18 +475,19 @@ function LendingActionAlerts({
   }
 
   return (
-    <YStack gap="$3">
+    <AlertGroup>
       {showFallbackLiquidationWarning ? (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
+          title={intl.formatMessage({
+            id: ETranslations.defi_liquidation_reminder,
+          })}
           description={liquidationWarningText}
         />
       ) : null}
       {errorMessage ? (
         <Alert
           type="critical"
-          icon="ErrorOutline"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
           })}
@@ -492,14 +497,7 @@ function LendingActionAlerts({
       {checkAmountAlerts.map((alert, index) => (
         <Alert
           key={index}
-          type="warning"
-          renderTitle={() => (
-            <YStack>
-              <EarnText text={alert.title} size="$bodyMdMedium" />
-              <EarnText text={alert.text} size="$bodyMdMedium" />
-              <EarnText text={alert.description} size="$bodyMdMedium" />
-            </YStack>
-          )}
+          {...getCheckAmountAlertProps(alert)}
           action={
             alert.button
               ? {
@@ -514,7 +512,7 @@ function LendingActionAlerts({
           }
         />
       ))}
-    </YStack>
+    </AlertGroup>
   );
 }
 

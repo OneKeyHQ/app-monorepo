@@ -13,6 +13,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Alert,
+  AlertGroup,
   Button,
   Divider,
   Form,
@@ -801,12 +802,9 @@ function RewardCenterDetails({
       return (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
           title={intl.formatMessage({
             id: ETranslations.wallet_bulk_send_error_watching_account,
           })}
-          closable={false}
-          mb="$5"
         />
       );
     }
@@ -815,12 +813,9 @@ function RewardCenterDetails({
       return (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
           title={intl.formatMessage({
             id: ETranslations.tron_energy_claim_limit_ip_reached_notice,
           })}
-          closable={false}
-          mb="$5"
         />
       );
     }
@@ -829,12 +824,9 @@ function RewardCenterDetails({
       return (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
           title={intl.formatMessage({
             id: ETranslations.tron_energy_claim_limit_reached_notice,
           })}
-          closable={false}
-          mb="$5"
         />
       );
     }
@@ -843,12 +835,9 @@ function RewardCenterDetails({
       return (
         <Alert
           type="warning"
-          icon="InfoCircleOutline"
           title={intl.formatMessage({
             id: ETranslations.tron_energy_account_inactive_deposit_notice,
           })}
-          closable={false}
-          mb="$5"
           action={{
             primary: intl.formatMessage({
               id: ETranslations.global_top_up,
@@ -932,16 +921,15 @@ function RewardCenterDetails({
         headerLeftNoGlass
       />
       <Page.Body px="$5">
-        {renderTopAlert()}
-        <Alert
-          type="info"
-          icon="InfoCircleOutline"
-          title={intl.formatMessage({
-            id: ETranslations.wallet_subsidy_description,
-          })}
-          closable={false}
-          mb="$5"
-        />
+        <AlertGroup pb="$5">
+          {renderTopAlert()}
+          <Alert
+            type="info"
+            description={intl.formatMessage({
+              id: ETranslations.wallet_subsidy_description,
+            })}
+          />
+        </AlertGroup>
         {renderResourceDetails()}
       </Page.Body>
     </Page>

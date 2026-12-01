@@ -20,7 +20,6 @@ function SwapQuoteRiskAlert(
     <Alert
       testID="swap-token-risk-alert"
       type={isHoneypot ? 'critical' : 'warning'}
-      icon={isHoneypot ? 'ErrorOutline' : 'InfoCircleOutline'}
       title={intl.formatMessage({
         id: isHoneypot
           ? ETranslations.trade_warning_honeypot_detected

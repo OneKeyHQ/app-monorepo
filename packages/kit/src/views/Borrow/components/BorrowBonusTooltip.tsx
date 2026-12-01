@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Alert,
+  AlertGroup,
   Divider,
   Icon,
   IconButton,
@@ -178,7 +179,7 @@ export const BorrowBonusTooltip = ({
 
             {/* Alerts section */}
             {!isEmpty(data?.alerts) ? (
-              <YStack gap="$2" mb="$5" mt="$2">
+              <AlertGroup mb="$5" mt="$2">
                 {data.alerts?.map((alert, index) => (
                   <Alert
                     key={`alert-${index}`}
@@ -197,7 +198,7 @@ export const BorrowBonusTooltip = ({
                     }
                   />
                 ))}
-              </YStack>
+              </AlertGroup>
             ) : null}
 
             {/* Divider - only show when distributed or undistributed has items */}

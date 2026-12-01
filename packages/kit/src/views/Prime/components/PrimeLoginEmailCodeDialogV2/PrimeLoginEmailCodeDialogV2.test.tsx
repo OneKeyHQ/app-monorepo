@@ -233,10 +233,12 @@ jest.mock('@onekeyhq/components', () => {
 
   return {
     Alert: ({
+      title,
       description,
       descriptionComponent,
       action,
     }: {
+      title?: string;
       description?: string;
       descriptionComponent?: import('react').ReactNode;
       action?: {
@@ -248,6 +250,7 @@ jest.mock('@onekeyhq/components', () => {
       React.createElement(
         'div',
         null,
+        title,
         description,
         descriptionComponent,
         action

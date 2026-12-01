@@ -16,6 +16,7 @@ import { useDebouncedCallback } from 'use-debounce';
 import {
   Accordion,
   Alert,
+  AlertGroup,
   Dialog,
   Divider,
   HeightTransition,
@@ -119,7 +120,10 @@ import {
 } from '../ManagePageV2ReceiveInput';
 import { EarnActionIcon } from '../ProtocolDetails/EarnActionIcon';
 import { EarnPlatformBonusSection } from '../ProtocolDetails/EarnPlatformBonusSection';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '../ProtocolDetails/EarnText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
 import { EarnValidatorSelect } from '../ProtocolDetails/EarnValidatorSelect';
 import {
@@ -4238,47 +4242,38 @@ export function UniversalStake({
           </Stack>
         ) : null}
       </Stack>
-      {isCheckAmountMessageError ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={checkAmountMessage}
-        />
-      ) : null}
-      {checkAmountAlerts.length > 0 ? (
-        <>
-          {checkAmountAlerts.map((alert, index) => (
-            <Alert
-              key={index}
-              type="warning"
-              renderTitle={() => {
-                return <EarnText text={alert.text} size="$bodyMdMedium" />;
-              }}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </>
-      ) : null}
+      <AlertGroup>
+        {isCheckAmountMessageError ? (
+          <Alert type="critical" title={checkAmountMessage} />
+        ) : null}
+        {checkAmountAlerts.map((alert, index) => (
+          <Alert
+            key={index}
+            {...getCheckAmountAlertProps(alert)}
+            action={
+              alert.button
+                ? {
+                    primary: alert.button.text.text,
+                    onPrimaryPress: () => {
+                      if (alert.button?.data?.link) {
+                        handleOpenWebSite({
+                          navigation,
+                          useCurrentWindow: false,
+                          webSite: {
+                            url: alert.button.data.link,
+                            title: alert.button.data.link,
+                            logo: undefined,
+                            sortIndex: undefined,
+                          },
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </AlertGroup>
 
       {protocolSwitchConfig ? (
         <ProtocolSwitcher

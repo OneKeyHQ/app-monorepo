@@ -323,7 +323,6 @@ function BasicSwapStockTradeAlert({
       <Alert
         testID={SwapTestIDs.stockTradeStatusAlert}
         type="warning"
-        icon="InfoCircleOutline"
         title={intl.formatMessage({
           id: ETranslations.swap_page_alert_no_provider_supports_trade,
         })}

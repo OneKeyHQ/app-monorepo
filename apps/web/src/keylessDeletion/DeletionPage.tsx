@@ -405,8 +405,6 @@ function ConfirmStep({
   const warnings = (
     <Alert
       type="warning"
-      icon="ErrorOutline"
-      alignItems="flex-start"
       id="deletion-warnings"
       title={intl.formatMessage({
         id: ETranslations.keyless_deletion_scope__title,

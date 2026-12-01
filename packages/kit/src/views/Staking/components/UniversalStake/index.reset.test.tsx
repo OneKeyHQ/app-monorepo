@@ -155,6 +155,7 @@ jest.mock('@onekeyhq/components', () => {
     Page,
     Accordion,
     Popover,
+    AlertGroup: Container,
     Alert: ({
       action,
       title,
@@ -362,7 +363,10 @@ jest.mock('../ProtocolDetails/EarnActionIcon', () => ({
 jest.mock('../ProtocolDetails/EarnPlatformBonusSection', () => ({
   EarnPlatformBonusSection: () => null,
 }));
-jest.mock('../ProtocolDetails/EarnText', () => ({ EarnText: () => null }));
+jest.mock('../ProtocolDetails/EarnText', () => ({
+  EarnText: () => null,
+  getCheckAmountAlertProps: ({ type }: { type: string }) => ({ type }),
+}));
 jest.mock('../ProtocolDetails/EarnTooltip', () => ({
   EarnTooltip: () => null,
 }));

@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Alert,
+  AlertGroup,
   Divider,
   Icon,
   Page,
@@ -189,26 +190,27 @@ function ConfirmRedeemPage() {
             </XStack>
           </YStack>
 
-          <Alert
-            type="info"
-            icon="ClockTimeHistoryOutline"
-            title={intl.formatMessage({
-              id: ETranslations.redemption_btc_confirm_alert_title,
-            })}
-            description={intl.formatMessage({
-              id: ETranslations.redemption_btc_confirm_alert_desc,
-            })}
-          />
-
-          {submitError ? (
+          <AlertGroup>
             <Alert
-              type="critical"
+              type="info"
+              icon="ClockTimeHistoryOutline"
               title={intl.formatMessage({
-                id: ETranslations.redemption_btc_confirm_error_title,
+                id: ETranslations.redemption_btc_confirm_alert_title,
               })}
-              description={submitError}
+              description={intl.formatMessage({
+                id: ETranslations.redemption_btc_confirm_alert_desc,
+              })}
             />
-          ) : null}
+            {submitError ? (
+              <Alert
+                type="critical"
+                title={intl.formatMessage({
+                  id: ETranslations.redemption_btc_confirm_error_title,
+                })}
+                description={submitError}
+              />
+            ) : null}
+          </AlertGroup>
         </YStack>
       </Page.Body>
 

@@ -1420,7 +1420,6 @@ const SwapHistoryDetailModal = () => {
       <Stack flex={1} flexBasis="100%" p="$2.5">
         <Alert
           type="warning"
-          icon="HourglassOutline"
           title={intl.formatMessage({
             id: ETranslations.trade_taking_longer_than_usual,
           })}

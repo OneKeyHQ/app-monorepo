@@ -832,7 +832,6 @@ function ManageAccountActivityContent({ wallets }: { wallets: IDBWallet[] }) {
               maxAccountCount,
             },
           )}
-          closable={false}
         />
       ) : null}
       {accountNotificationSettings ? (

@@ -1,31 +1,15 @@
-import { useCallback } from 'react';
-
-import type { IAlertProps } from '@onekeyhq/components';
-import { Alert, YStack } from '@onekeyhq/components';
+import { Alert, AlertGroup } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSpotlightPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IEarnAlert, IEarnText } from '@onekeyhq/shared/types/staking';
 
 import { EarnText } from './EarnText';
 
-function EarnAlertItem({
-  alert: alertItem,
-  key,
-  closable,
-  onClose,
-}: {
-  alert: IEarnAlert;
-  key: string;
-  closable?: IAlertProps['closable'];
-  onClose?: IAlertProps['onClose'];
-}) {
+function EarnAlertItem({ alert: alertItem }: { alert: IEarnAlert }) {
+  const tourName = alertItem.key;
   return (
     <Alert
-      key={key}
-      closable={closable}
-      onClose={onClose}
       type={alertItem.badge}
       renderTitle={(props) => {
         return (
@@ -51,49 +35,34 @@ function EarnAlertItem({
             }
           : undefined
       }
+      onClose={
+        tourName
+          ? () => {
+              void backgroundApiProxy.serviceSpotlight.updateTourTimes({
+                tourName,
+                manualTimes: 1,
+              });
+            }
+          : undefined
+      }
     />
   );
 }
 
-export function EarnAlertClosableItem({
-  alert: alertItem,
-  key,
-}: {
-  alert: IEarnAlert & { key: ESpotlightTour };
-  key: string;
-}) {
-  const [{ data }] = useSpotlightPersistAtom();
-  const times = data[alertItem.key] || 0;
-  const handleClose = useCallback(async () => {
-    void backgroundApiProxy.serviceSpotlight.updateTourTimes({
-      tourName: alertItem.key,
-      manualTimes: 1,
-    });
-  }, [alertItem.key]);
-  return times === 0 ? (
-    <EarnAlertItem closable key={key} alert={alertItem} onClose={handleClose} />
-  ) : null;
-}
-
 export function EarnAlert({ alerts }: { alerts?: IEarnAlert[] }) {
-  if (alerts?.length) {
-    return (
-      <YStack gap="$1.5" flex={1}>
-        {alerts.map((alertItem, index) => {
-          return alertItem.key ? (
-            <EarnAlertClosableItem
-              alert={alertItem as IEarnAlert & { key: ESpotlightTour }}
-              key={`${alertItem.alert}-${index}`}
-            />
-          ) : (
-            <EarnAlertItem
-              key={`${alertItem.alert}-${index}`}
-              alert={alertItem}
-            />
-          );
-        })}
-      </YStack>
-    );
-  }
-  return null;
+  const [{ data }] = useSpotlightPersistAtom();
+  return (
+    <AlertGroup>
+      {alerts?.map((alertItem, index) =>
+        // The ones that were closed are left out here: the group can't tell that
+        // an item would render nothing.
+        alertItem.key && data[alertItem.key] ? null : (
+          <EarnAlertItem
+            key={`${alertItem.alert}-${index}`}
+            alert={alertItem}
+          />
+        ),
+      )}
+    </AlertGroup>
+  );
 }

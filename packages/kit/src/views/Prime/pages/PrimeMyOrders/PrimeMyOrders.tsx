@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 
 import { useFocusEffect } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -23,6 +23,7 @@ import {
 import type { IBadgeType } from '@onekeyhq/components';
 import { useClipboard } from '@onekeyhq/components/src/hooks/useClipboard';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -30,6 +31,7 @@ import {
   ONEKEY_SHOP_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import openUrlUtils from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IShopifyOrder } from '@onekeyhq/shared/types/prime/primeTypes';
@@ -52,7 +54,9 @@ export default function PrimeMyOrders() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { copyText } = useClipboard();
-  const [showAlert, setShowAlert] = useState(true);
+  const { isFirstVisit: showAlert, tourVisited: hideAlert } = useSpotlight(
+    ESpotlightTour.primeOrdersAlert,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -227,9 +231,8 @@ export default function PrimeMyOrders() {
                   description={intl.formatMessage({
                     id: ETranslations.prime_order_link_desc,
                   })}
-                  closable
-                  onClose={() => setShowAlert(false)}
-                  mb="$2.5"
+                  onClose={hideAlert}
+                  mb="$2"
                 />
               ) : null
             }

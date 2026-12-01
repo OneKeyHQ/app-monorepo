@@ -116,7 +116,7 @@ export function NoAddressWarning({
   if (!accountId && !indexedAccountId) {
     return (
       <Alert
-        type="critical"
+        type="warning"
         title={intl.formatMessage({
           id: ETranslations.swap_page_button_no_connected_wallet,
         })}

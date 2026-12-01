@@ -141,9 +141,12 @@ function DeviceItem({ userInfo }: IDeviceItemProps) {
 }
 
 export function WaitingTransferCompleteAlert() {
+  const intl = useIntl();
   return (
     <Alert
-      title="Waiting for the transfer to complete..."
+      title={intl.formatMessage({
+        id: ETranslations.transfer_transfer_loading,
+      })}
       type="info"
       icon="LoaderOutline"
     />

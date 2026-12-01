@@ -466,8 +466,7 @@ export default function PrimeInfiniSubscription() {
 
           {isRenewalStopped ? (
             <Alert
-              type="warning"
-              icon="InfoCircleOutline"
+              type="info"
               title={intl.formatMessage({
                 id: ETranslations.prime_renewal_canceled__title,
               })}

@@ -591,7 +591,6 @@ function LoadingStateView({
   if (errorMessage) {
     return (
       <Alert
-        icon="ErrorOutline"
         type="critical"
         title={errorMessage}
         action={{

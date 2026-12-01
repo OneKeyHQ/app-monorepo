@@ -95,7 +95,6 @@ export function StockMarketStatusAlert({
     <Alert
       testID={testID}
       type="warning"
-      icon="InfoCircleOutline"
       title={intl.formatMessage({
         id:
           statusCase === EStockMarketStatusCase.Halted
@@ -108,12 +107,10 @@ export function StockMarketStatusAlert({
           ? {
               primary: intl.formatMessage({ id: ETranslations.global_perp }),
               onPrimaryPress: onTradePerps,
-              primaryVariant: 'secondary' as const,
               primaryTestID: 'stock-market-status-perps-action',
             }
           : undefined
       }
-      actionLayout="horizontal"
     />
   );
 }

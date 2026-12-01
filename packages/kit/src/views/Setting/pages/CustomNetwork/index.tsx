@@ -353,7 +353,6 @@ function AddCustomNetwork() {
       />
       <Page.Body px={SETTINGS_PAGE_CONTENT_PADDING_X} gap="$5">
         <Alert
-          icon="ErrorOutline"
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.custom_network_form_alert_text,

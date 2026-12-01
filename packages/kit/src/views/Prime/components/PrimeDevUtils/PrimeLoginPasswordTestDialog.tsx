@@ -191,7 +191,6 @@ export function PrimeLoginPasswordTestDialog({
               <Stack px="$5" pb="$5">
                 <Alert
                   type="critical"
-                  icon="ErrorOutline"
                   description={errorMessage}
                   action={{
                     primary: intl.formatMessage({

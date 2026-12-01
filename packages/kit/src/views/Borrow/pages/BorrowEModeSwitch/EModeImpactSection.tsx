@@ -134,7 +134,6 @@ export function EModeImpactSection({
       {atRisk ? (
         <Alert
           type="critical"
-          icon="ErrorOutline"
           title={intl.formatMessage({
             id: ETranslations.defi_emode_risk_near_liquidation,
           })}

@@ -265,7 +265,6 @@ function AppDataSection({
 
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const media = useMedia();
   const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
   const { loginOneKeyId } = useOneKeyAuth();
 
@@ -682,6 +681,7 @@ function AppDataSection({
   let syncAlert: IAlertProps | undefined;
   if (isActiveKwUser && hardwareSource && hardwareKey.endpointMismatch) {
     syncAlert = {
+      type: 'warning',
       testID: 'cloud-hardware-key-endpoint-mismatch',
       title: intl.formatMessage({ id: ETranslations.syncing_paused__title }),
       description: intl.formatMessage({
@@ -698,6 +698,7 @@ function AppDataSection({
     };
   } else if (isKwRemovedWhileSyncOn || isFormerKwUserNoKw) {
     syncAlert = {
+      type: 'warning',
       title: intl.formatMessage({ id: ETranslations.syncing_paused__title }),
       description: intl.formatMessage({
         id: ETranslations.keyless_wallet_removed__desc,
@@ -713,6 +714,7 @@ function AppDataSection({
     };
   } else if (isActiveKwUser && hardwareSource && hardwareKey.keyMissing) {
     syncAlert = {
+      type: 'warning',
       testID: 'cloud-hardware-key-missing',
       title: intl.formatMessage({ id: ETranslations.syncing_paused__title }),
       description: intl.formatMessage({
@@ -727,6 +729,7 @@ function AppDataSection({
     };
   } else if (isSyncActive && accountStatus?.needsUpdate) {
     syncAlert = {
+      type: 'warning',
       title: intl.formatMessage({ id: ETranslations.update_update_required }),
       description: intl.formatMessage({
         id: ETranslations.update_app_update_latest_version,
@@ -734,6 +737,7 @@ function AppDataSection({
     };
   } else if (isKeylessWalletEnabled && (isActiveIdUser || isFormerIdUser)) {
     syncAlert = {
+      type: 'warning',
       title: intl.formatMessage({
         id: ETranslations.switch_to_keyless_wallet_sync__title,
       }),
@@ -747,6 +751,7 @@ function AppDataSection({
     };
   } else if (isActiveKwUser && reconciliation?.status === 'blocked') {
     syncAlert = {
+      type: 'warning',
       testID: 'cloud-sync-reconciliation-alert',
       title: intl.formatMessage({ id: ETranslations.syncing_paused__title }),
     };
@@ -754,16 +759,7 @@ function AppDataSection({
 
   return (
     <>
-      {syncAlert ? (
-        <Alert
-          type="warning"
-          actionLayout={media.sm ? 'vertical' : undefined}
-          {...syncAlert}
-          mx="$5"
-          mt="$2"
-          mb="$3"
-        />
-      ) : null}
+      {syncAlert ? <Alert {...syncAlert} mx="$5" my="$2" /> : null}
       {/* Scenario 6: Former Keyless sync user, no KW, sync off */}
       {isFormerKwUserNoKw ? (
         <ListItem

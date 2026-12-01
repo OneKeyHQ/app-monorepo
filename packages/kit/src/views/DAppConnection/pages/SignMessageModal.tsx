@@ -246,7 +246,7 @@ function SignMessageModal() {
       return undefined;
     }
 
-    let type: IAlertProps['type'] = 'default';
+    let type: IAlertProps['type'] = 'info';
     let messageType = 'signTypedData';
 
     if (isPermitSignMethod || isOrderSignMethod) {
@@ -256,7 +256,6 @@ function SignMessageModal() {
 
     return {
       type,
-      icon: 'InfoSquareSolid',
       title: intl.formatMessage(
         {
           id: ETranslations.dapp_connect_permit_sign_alert,

@@ -130,6 +130,9 @@ function RedeemSuccessPage() {
           <Alert
             type="info"
             icon="ClockTimeHistoryOutline"
+            title={intl.formatMessage({
+              id: ETranslations.redemption_btc_confirm_alert_title,
+            })}
             description={intl.formatMessage({
               id: ETranslations.redemption_btc_success_alert_desc,
             })}

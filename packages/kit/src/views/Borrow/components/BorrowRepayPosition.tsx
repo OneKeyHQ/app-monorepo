@@ -6,6 +6,7 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Alert,
+  AlertGroup,
   Dialog,
   Divider,
   Icon,
@@ -27,7 +28,10 @@ import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStag
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
@@ -1107,86 +1111,62 @@ function RepayWithCollateralForm({
             </Stack>
           </Stack>
 
-          {isCheckAmountMessageError ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="critical"
-              title={checkAmountMessage}
-            />
-          ) : null}
+          <AlertGroup>
+            {isCheckAmountMessageError ? (
+              <Alert type="critical" title={checkAmountMessage} />
+            ) : null}
 
-          {isRepayBlocked ? (
-            <Alert
-              type="critical"
-              renderTitle={() => (
-                <YStack>
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_reminder,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
+            {isRepayBlocked ? (
+              <Alert
+                type="critical"
+                title={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_reminder,
+                })}
+                description={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_withdraw_desc,
+                })}
+              />
+            ) : null}
+
+            {effectiveNeedsSetupLut ? (
+              <Alert
+                type="info"
+                title={intl.formatMessage({
+                  id: ETranslations.defi_account_activation_fee_notice,
+                })}
+              />
+            ) : null}
+
+            {checkAmountAlerts.length > 0
+              ? checkAmountAlerts.map((alert, index) => (
+                  <Alert
+                    key={`${alert.type}-${index}`}
+                    {...getCheckAmountAlertProps(alert)}
+                    action={
+                      alert.button
+                        ? {
+                            primary: alert.button.text.text,
+                            onPrimaryPress: () => {
+                              if (alert.button?.data?.link) {
+                                handleOpenWebSite({
+                                  navigation,
+                                  useCurrentWindow: false,
+                                  webSite: {
+                                    url: alert.button.data.link,
+                                    title: alert.button.data.link,
+                                    logo: undefined,
+                                    sortIndex: undefined,
+                                  },
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
                   />
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_withdraw_desc,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
-                  />
-                </YStack>
-              )}
-            />
-          ) : null}
-
-          {effectiveNeedsSetupLut ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="info"
-              title={intl.formatMessage({
-                id: ETranslations.defi_account_activation_fee_notice,
-              })}
-            />
-          ) : null}
-
-          {checkAmountAlerts.length > 0
-            ? checkAmountAlerts.map((alert, index) => (
-                <Alert
-                  key={`${alert.type}-${index}`}
-                  type={alert.type}
-                  renderTitle={() => (
-                    <YStack>
-                      <EarnText text={alert.title} size="$bodyMdMedium" />
-                      <EarnText text={alert.text} size="$bodyMdMedium" />
-                      <EarnText text={alert.description} size="$bodyMdMedium" />
-                    </YStack>
-                  )}
-                  action={
-                    alert.button
-                      ? {
-                          primary: alert.button.text.text,
-                          onPrimaryPress: () => {
-                            if (alert.button?.data?.link) {
-                              handleOpenWebSite({
-                                navigation,
-                                useCurrentWindow: false,
-                                webSite: {
-                                  url: alert.button.data.link,
-                                  title: alert.button.data.link,
-                                  logo: undefined,
-                                  sortIndex: undefined,
-                                },
-                              });
-                            }
-                          },
-                        }
-                      : undefined
-                  }
-                />
-              ))
-            : null}
+                ))
+              : null}
+          </AlertGroup>
 
           <YStack
             p="$3.5"

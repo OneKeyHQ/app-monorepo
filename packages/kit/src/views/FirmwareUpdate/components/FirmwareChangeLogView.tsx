@@ -3,14 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EFirmwareType, HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
-import type {
-  IAlertType,
-  IKeyOfIcons,
-  IStackProps,
-} from '@onekeyhq/components';
+import type { IAlertType, IStackProps } from '@onekeyhq/components';
 import {
   Accordion,
   Alert,
+  AlertGroup,
   Dialog,
   Icon,
   SizableText,
@@ -368,34 +365,6 @@ export function FirmwareChangeLogContentView({
   );
 }
 
-export function FirmwareChangeLogChangeFirmwareWarnView({
-  content,
-  type,
-}: {
-  content: string;
-  type?: IAlertType;
-}) {
-  let icon: IKeyOfIcons | undefined;
-  if (type === 'info') {
-    icon = 'InfoCircleOutline';
-  } else if (type === 'warning') {
-    icon = 'InfoCircleOutline';
-  } else if (type === 'danger') {
-    icon = 'ErrorOutline';
-  }
-
-  return (
-    <Alert
-      mx="$5"
-      my="$2.5"
-      type={type}
-      title={content}
-      icon={icon}
-      closable={false}
-    />
-  );
-}
-
 export function FirmwareChangeFirmwareWarn({
   result,
 }: {
@@ -412,7 +381,7 @@ export function FirmwareChangeFirmwareWarn({
   )
     return null;
 
-  const tips: { content: string; type?: IAlertType }[] = [];
+  const tips: { content: string; type: IAlertType }[] = [];
 
   if (firmwareInfo?.toFirmwareType === EFirmwareType.BitcoinOnly) {
     tips.push({
@@ -428,25 +397,21 @@ export function FirmwareChangeFirmwareWarn({
       // oxlint-disable-next-line @cspell/spellchecker
       id: ETranslations.device_wipe_data_bannner,
     }),
-    type: 'danger',
+    type: 'critical',
   });
   tips.push({
     content: intl.formatMessage({
       id: ETranslations.device_recover_data_banner,
     }),
-    type: 'danger',
+    type: 'critical',
   });
 
   return (
-    <>
+    <AlertGroup px="$5" pb="$5">
       {tips.map((item, index) => (
-        <FirmwareChangeLogChangeFirmwareWarnView
-          key={`${index}`}
-          content={item.content}
-          type={item.type}
-        />
+        <Alert key={`${index}`} type={item.type} title={item.content} />
       ))}
-    </>
+    </AlertGroup>
   );
 }
 

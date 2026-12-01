@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Alert,
+  AlertGroup,
   Badge,
   Button,
   Dialog,
@@ -641,30 +642,32 @@ function PrimeInfiniExistingPaymentChoice({
   return (
     <>
       <YStack gap="$4">
-        <Alert
-          type="warning"
-          title={intl.formatMessage({
-            id: ETranslations.prime_unfinished_payment__title,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.prime_unfinished_payment__desc,
-          })}
-        />
-        {isPaymentStateStale ? (
-          // The amounts below come from the local record because the server
-          // could not be reached for this invoice. Presenting them as current
-          // would let someone read a stale "0 confirming" as proof they never
-          // paid, which is exactly the judgement this screen asks them to make.
+        <AlertGroup>
           <Alert
-            type="critical"
+            type="warning"
             title={intl.formatMessage({
-              id: ETranslations.prime_payment_refresh_failed__title,
+              id: ETranslations.prime_unfinished_payment__title,
             })}
             description={intl.formatMessage({
-              id: ETranslations.prime_payment_stale__desc,
+              id: ETranslations.prime_unfinished_payment__desc,
             })}
           />
-        ) : null}
+          {isPaymentStateStale ? (
+            // The amounts below come from the local record because the server
+            // could not be reached for this invoice. Presenting them as current
+            // would let someone read a stale "0 confirming" as proof they never
+            // paid, which is exactly the judgement this screen asks them to make.
+            <Alert
+              type="critical"
+              title={intl.formatMessage({
+                id: ETranslations.prime_payment_refresh_failed__title,
+              })}
+              description={intl.formatMessage({
+                id: ETranslations.prime_payment_stale__desc,
+              })}
+            />
+          ) : null}
+        </AlertGroup>
         <YStack
           gap="$3"
           p="$4"
@@ -4314,36 +4317,38 @@ function PrimeInfiniWalletPaymentContent({
         />
       </YStack>
 
-      {accountId && !isOwnAccount ? (
-        <Alert
-          type="critical"
-          title={intl.formatMessage({
-            id: ETranslations.perp_trade_button_account_unsupported,
-          })}
-        />
-      ) : null}
-      {accountSyncFailed || hasBalanceError ? (
-        <Alert
-          type="warning"
-          title={
-            balanceErrorMessage ??
-            intl.formatMessage({ id: ETranslations.global_failed })
-          }
-        />
-      ) : null}
+      <AlertGroup>
+        {accountId && !isOwnAccount ? (
+          <Alert
+            type="warning"
+            title={intl.formatMessage({
+              id: ETranslations.perp_trade_button_account_unsupported,
+            })}
+          />
+        ) : null}
+        {accountSyncFailed || hasBalanceError ? (
+          <Alert
+            type="critical"
+            title={
+              balanceErrorMessage ??
+              intl.formatMessage({ id: ETranslations.global_failed })
+            }
+          />
+        ) : null}
 
-      {inlinePaymentErrorTitle ? (
-        <Alert type="critical" title={inlinePaymentErrorTitle} />
-      ) : null}
+        {inlinePaymentErrorTitle ? (
+          <Alert type="critical" title={inlinePaymentErrorTitle} />
+        ) : null}
 
-      {isCurrentBalanceInsufficient ? (
-        <Alert
-          type="critical"
-          title={intl.formatMessage({
-            id: ETranslations.swap_page_button_insufficient_balance,
-          })}
-        />
-      ) : null}
+        {isCurrentBalanceInsufficient ? (
+          <Alert
+            type="critical"
+            title={intl.formatMessage({
+              id: ETranslations.swap_page_button_insufficient_balance,
+            })}
+          />
+        ) : null}
+      </AlertGroup>
 
       {platformEnv.isDev && displayPayment ? (
         <YStack testID="prime-infini-payment-id" gap="$1">

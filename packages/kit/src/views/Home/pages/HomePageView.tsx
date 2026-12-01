@@ -1599,7 +1599,6 @@ function BaseHomePageView({
 
   useEffect(() => {
     void Icon.prefetch(
-      'CloudOffOutline',
       'ArrowTopOutline',
       'ArrowBottomOutline',
       'DotHorOutline',

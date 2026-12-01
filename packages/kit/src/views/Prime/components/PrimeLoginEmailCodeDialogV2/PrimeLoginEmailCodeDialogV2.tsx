@@ -568,9 +568,6 @@ export function PrimeLoginEmailCodeDialogV2(props: {
       <YStack gap="$2">
         <Alert
           type="info"
-          icon="InfoCircleOutline"
-          borderWidth={0}
-          alignItems="flex-start"
           descriptionComponent={
             <SizableText size="$bodyMd" color="$textSubdued">
               {intl.formatMessage(
@@ -719,8 +716,7 @@ export function PrimeLoginEmailCodeDialogV2(props: {
                   <Alert
                     testID="email-otp-captcha-error"
                     type="critical"
-                    icon="ErrorOutline"
-                    description={captchaErrorMessage}
+                    title={captchaErrorMessage}
                     action={{
                       primary: intl.formatMessage({
                         id: ETranslations.global_retry,

@@ -563,7 +563,6 @@ function BorrowEModeSwitchView() {
               {viewState === 'error' ? (
                 <Alert
                   type="critical"
-                  icon="ErrorOutline"
                   title={intl.formatMessage({
                     id: ETranslations.defi_emode_load_error,
                   })}
@@ -577,11 +576,7 @@ function BorrowEModeSwitchView() {
                 />
               ) : null}
               {viewState === 'blocked' ? (
-                <Alert
-                  type="warning"
-                  icon="ErrorOutline"
-                  title={blockerTitle}
-                />
+                <Alert type="warning" title={blockerTitle} />
               ) : null}
             </YStack>
             <EModeImpactSection

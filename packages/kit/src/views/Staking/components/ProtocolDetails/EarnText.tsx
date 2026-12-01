@@ -1,6 +1,10 @@
+import type { IAlertType, ISizableTextProps } from '@onekeyhq/components';
 import type { IHyperlinkTextProps } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
-import type { IEarnText } from '@onekeyhq/shared/types/staking';
+import type {
+  ICheckAmountAlert,
+  IEarnText,
+} from '@onekeyhq/shared/types/staking';
 
 export function EarnText({
   text,
@@ -20,4 +24,51 @@ export function EarnText({
       {textString}
     </FormatHyperlinkText>
   ) : null;
+}
+
+const EARN_ALERT_TYPES = new Map<string | undefined, IAlertType>([
+  ['info', 'info'],
+  ['warning', 'warning'],
+  ['critical', 'critical'],
+  ['success', 'success'],
+  ['default', 'default'],
+  ['danger', 'critical'],
+  ['caution', 'critical'],
+]);
+
+// Server-driven tip/alert color: map the string `type` (EAlertType, e.g.
+// Spark's info banner for a liquidity request vs warning for the blocked range)
+// onto the Alert component's IAlertType. Falls back to 'warning' for legacy tips
+// that don't set a type.
+export function resolveEarnAlertType(type?: string): IAlertType {
+  return EARN_ALERT_TYPES.get(type) ?? 'warning';
+}
+
+// What the amount check asks to show: the first text that says something is the
+// heading, the rest are the body.
+export function getCheckAmountAlertProps({
+  type,
+  title,
+  text,
+  description,
+}: ICheckAmountAlert) {
+  const [heading, ...body] = [title, text, description].filter(
+    (item) => item?.text,
+  );
+  return {
+    type: resolveEarnAlertType(type),
+    renderTitle: (props: ISizableTextProps) => (
+      <EarnText {...props} text={heading} />
+    ),
+    descriptionComponent: body.length
+      ? body.map((item, index) => (
+          <EarnText
+            key={index}
+            text={item}
+            size="$bodyMd"
+            color="$textSubdued"
+          />
+        ))
+      : undefined,
+  };
 }

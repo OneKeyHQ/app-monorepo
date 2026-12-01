@@ -142,13 +142,12 @@ function EarnRewardPageWrapper() {
         <ReferFriendsPageContainer flex={1}>
           {tourTimes === 0 ? (
             <Alert
-              closable
-              description={intl.formatMessage({
+              title={intl.formatMessage({
                 id: ETranslations.referral_earn_reward_tips,
               })}
               type="info"
               mx="$5"
-              mb="$2.5"
+              mb="$2"
               onClose={tourVisited}
             />
           ) : null}

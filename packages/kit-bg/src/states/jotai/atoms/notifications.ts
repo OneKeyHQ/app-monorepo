@@ -13,10 +13,11 @@ export type INotificationsPersistAtomData = {
   lastSettingsUpdateTime: number | undefined;
   permissionRecoveryDismissedAt: number | undefined;
   permissionRecoveryLastPermission: ENotificationPermission | undefined;
-  // Alert dismissed states for different history lists
+  // Alert dismissed states for different history lists and the notification list
   txHistoryAlertDismissed: boolean | undefined;
   swapHistoryAlertDismissed: boolean | undefined;
   perpHistoryAlertDismissed: boolean | undefined;
+  accountLimitAlertDismissed: boolean | undefined;
 };
 export const {
   target: notificationsAtom, // persist
@@ -36,6 +37,7 @@ export const {
     txHistoryAlertDismissed: undefined,
     swapHistoryAlertDismissed: undefined,
     perpHistoryAlertDismissed: undefined,
+    accountLimitAlertDismissed: undefined,
   },
 });
 

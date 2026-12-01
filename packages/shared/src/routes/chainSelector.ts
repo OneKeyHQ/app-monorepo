@@ -65,7 +65,6 @@ export type IChainSelectorParams = {
 };
 
 export type IMultiNetworkSelectorAlert = {
-  icon?: string;
   title?: string;
   description?: string;
 };

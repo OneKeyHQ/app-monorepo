@@ -220,7 +220,6 @@ function ApprovalListHeader({
       <YStack px="$pagePadding" py="$3" gap="$5" opacity={isVisible ? 1 : 0}>
         <Alert
           onClose={handleCloseApprovalsAlert}
-          icon="ShieldExclamationOutline"
           title={intl.formatMessage({
             id: ETranslations.wallet_revoke_suggestion,
           })}
@@ -265,10 +264,12 @@ function ApprovalListHeader({
               },
             );
           })()}
-          closable
-          type={riskyNumber > 0 ? 'danger' : 'warning'}
+          type={riskyNumber > 0 ? 'critical' : 'warning'}
           action={{
             primary: intl.formatMessage({ id: ETranslations.global_view }),
+            // A button rather than a link: this is the only way into the revoke
+            // suggestions.
+            kind: 'button',
             onPrimaryPress: () => {
               let approvalsToView: IContractApproval[] = [];
               if (riskyNumber > 0 && inactiveNumber > 0) {

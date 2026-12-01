@@ -2,9 +2,8 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IAlertTypeProps } from '@onekeyhq/components';
 import { Alert, Dialog } from '@onekeyhq/components';
-import type { IAlertType } from '@onekeyhq/components/src/actions/Alert';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EHostSecurityLevel,
@@ -32,39 +31,28 @@ function showDAppRiskyAlertDetail({
 function DAppRiskyAlert({
   origin,
   urlSecurityInfo,
-  alertProps,
   hideSecurityAlert,
 }: {
   origin: string;
   urlSecurityInfo?: IHostSecurity;
-  alertProps?: React.ComponentProps<typeof Alert>;
   hideSecurityAlert?: boolean;
 }) {
   const intl = useIntl();
-  const riskStyle = useMemo(() => {
-    const defaultStyle = {
-      type: 'default',
-      alertIcon: 'InfoCircleSolid',
-    };
+  const riskStyle = useMemo<IAlertTypeProps>(() => {
+    const defaultStyle = { type: 'info' } as const;
     if (!urlSecurityInfo?.level) {
       return defaultStyle;
     }
     if (urlSecurityInfo?.level === EHostSecurityLevel.High) {
-      return {
-        type: 'critical',
-        alertIcon: 'ErrorSolid',
-      };
+      return { type: 'critical' };
     }
     if (urlSecurityInfo?.level === EHostSecurityLevel.Medium) {
-      return {
-        type: 'warning',
-        alertIcon: 'InfoSquareSolid',
-      };
+      return { type: 'warning' };
     }
     if (urlSecurityInfo?.level === EHostSecurityLevel.Security) {
       return {
         type: 'success',
-        alertIcon: 'BadgeVerifiedSolid',
+        icon: 'BadgeVerifiedSolid',
       };
     }
     return defaultStyle;
@@ -89,9 +77,8 @@ function DAppRiskyAlert({
     <Alert
       testID={DAppConnectionTestIDs.RiskyAlert}
       fullBleed
-      type={riskStyle.type as IAlertType}
+      {...riskStyle}
       title={urlSecurityInfo?.alert ?? ''}
-      icon={riskStyle.alertIcon as IKeyOfIcons}
       action={
         urlSecurityInfo?.detail
           ? {
@@ -102,7 +89,6 @@ function DAppRiskyAlert({
             }
           : undefined
       }
-      {...alertProps}
     />
   );
 }

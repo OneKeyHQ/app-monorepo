@@ -14,8 +14,7 @@ export function FirmwareUpdateWarningMessage() {
           ? ETranslations.update_keep_bluetooth_connected_and_app_active
           : ETranslations.update_keep_usb_connected_and_app_active,
       })}
-      fullBleed
-      mx="$-5"
+      mb="$5"
     />
   );
 }

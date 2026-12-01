@@ -1,4 +1,3 @@
-import type { ComponentProps } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -232,7 +231,7 @@ export function MultiNetworkSelector({
             <Stack gap="$4">
               {topAlert ? (
                 <Alert
-                  icon={topAlert.icon as ComponentProps<typeof Alert>['icon']}
+                  type="info"
                   title={topAlert.title}
                   description={topAlert.description}
                 />

@@ -90,13 +90,10 @@ const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
         key={swapTipsState.updatedAt}
         type="info"
         fullBleed
-        borderWidth={0}
-        icon="InfoCircleSolid"
         title={swapTips.title}
         description={swapTips.description}
         action={action}
-        closable={!!swapTips.userCanClose}
-        onClose={handleClose}
+        onClose={swapTips.userCanClose ? handleClose : undefined}
       />
     </YStack>
   );

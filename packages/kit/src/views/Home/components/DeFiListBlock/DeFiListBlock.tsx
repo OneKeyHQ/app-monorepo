@@ -2526,8 +2526,10 @@ function DeFiListBlock({
         !isRefreshing &&
         confirmedSnapshotOwnerKey !== currentOwnerKey ? (
           <Alert
-            type="warning"
-            mx="$pagePadding"
+            type="critical"
+            // The table layout's container already insets its content.
+            mx={tableLayout ? undefined : '$pagePadding'}
+            mb={tableLayout ? '$5' : '$2'}
             title={intl.formatMessage({
               id: ETranslations.global_an_error_occurred,
             })}

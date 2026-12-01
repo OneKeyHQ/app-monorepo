@@ -21,7 +21,6 @@ function BulkSendReviewAlert({ onRetry }: IProps) {
 
   return (
     <Alert
-      icon="ErrorOutline"
       type="critical"
       title={errMessage}
       action={{

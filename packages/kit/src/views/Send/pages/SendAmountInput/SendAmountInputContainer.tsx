@@ -4569,7 +4569,6 @@ function SendAmountInputContainer({
         <Alert
           type="info"
           icon="SwitchHorOutline"
-          closable
           onClose={dismissAutoSwitchInfo}
           title={intl.formatMessage({
             id: ETranslations.send_address_format_auto_switched__msg,
@@ -4595,8 +4594,7 @@ function SendAmountInputContainer({
     ) {
       return (
         <Alert
-          type="warning"
-          icon="ErrorOutline"
+          type="critical"
           title={intl.formatMessage({
             id: ETranslations.send_insufficient_balance_all_formats__msg,
           })}

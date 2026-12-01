@@ -32,6 +32,7 @@ export function GridItem({
   if (type === 'info') {
     return (
       <Alert
+        type="info"
         m="$3"
         flex={1}
         renderTitle={() => {

@@ -2214,7 +2214,7 @@ function TxFeeEditor(props: IProps) {
             <Alert
               icon="GasOutline"
               type="info"
-              description={intl.formatMessage({
+              title={intl.formatMessage({
                 id: ETranslations.network_fee_suggested_by_dapp_description,
               })}
             />

@@ -18,7 +18,12 @@ jest.mock('@onekeyhq/components', () => {
   function Container({ children }: { children?: ReactNode }) {
     return <div>{children}</div>;
   }
-  return { Alert: Container, Stack: Container, YStack: Container };
+  return {
+    Alert: Container,
+    AlertGroup: Container,
+    Stack: Container,
+    YStack: Container,
+  };
 });
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({

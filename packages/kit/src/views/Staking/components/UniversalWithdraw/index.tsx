@@ -16,6 +16,7 @@ import { useDebouncedCallback } from 'use-debounce';
 import {
   Accordion,
   Alert,
+  AlertGroup,
   Dialog,
   Divider,
   HeightTransition,
@@ -30,7 +31,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IAlertType } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
@@ -102,7 +102,11 @@ import {
   EarnActionIcon,
 } from '../ProtocolDetails/EarnActionIcon';
 import { EarnAmountText } from '../ProtocolDetails/EarnAmountText';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+  resolveEarnAlertType,
+} from '../ProtocolDetails/EarnText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
 import {
   PendleAccordionTriggerContent,
@@ -395,7 +399,6 @@ function WithdrawPathDialogContent({
                 onActionSuccess={onClaimSuccess}
                 trigger={({ onPress, disabled }) => (
                   <Alert
-                    icon="InfoCircleOutline"
                     type={resolveEarnAlertType(box.tip?.type)}
                     renderTitle={() => (
                       <EarnText text={box.tip?.text} size="$bodyMdMedium" />
@@ -414,7 +417,6 @@ function WithdrawPathDialogContent({
             ) : null}
             {!hasClaimAction && box.tip?.text ? (
               <Alert
-                icon="InfoCircleOutline"
                 type={resolveEarnAlertType(box.tip?.type)}
                 renderTitle={() => (
                   <EarnText text={box.tip?.text} size="$bodyMdMedium" />
@@ -427,26 +429,6 @@ function WithdrawPathDialogContent({
       })}
     </YStack>
   );
-}
-
-const EARN_ALERT_TYPES = new Set<IAlertType>([
-  'info',
-  'warning',
-  'critical',
-  'success',
-  'default',
-  'danger',
-  'caution',
-]);
-
-// Server-driven tip/alert color: map the string `type` (EAlertType, e.g.
-// Spark's info banner for a liquidity request vs warning for the blocked range)
-// onto the Alert component's IAlertType. Falls back to 'warning' for legacy tips
-// that don't set a type.
-function resolveEarnAlertType(type?: string): IAlertType {
-  return EARN_ALERT_TYPES.has(type as IAlertType)
-    ? (type as IAlertType)
-    : 'warning';
 }
 
 export function UniversalWithdraw({
@@ -2693,7 +2675,6 @@ export function UniversalWithdraw({
 
       {isCheckAmountMessageError ? (
         <Alert
-          icon="InfoCircleOutline"
           type="critical"
           title={checkAmountMessage}
           action={
@@ -2786,76 +2767,71 @@ export function UniversalWithdraw({
         </XStack>
       ) : null}
 
-      {[
-        { key: 'path-tip', tip: inlinePathTip },
-        { key: 'form-tip', tip: formTransactionTip },
-      ].map(({ key, tip }) =>
-        tip?.text ? (
-          <Alert
-            key={key}
-            icon="InfoCircleOutline"
-            type={resolveEarnAlertType(tip.type)}
-            renderTitle={() => (
-              <EarnText text={tip.text} size="$bodyMdMedium" />
-            )}
-            descriptionComponent={
-              tip.description ? (
-                <EarnText
-                  text={tip.description}
-                  size="$bodyMd"
-                  color="$textSubdued"
-                />
-              ) : undefined
-            }
-            action={buildTipAlertAction(tip)}
-          />
-        ) : null,
-      )}
-
-      {remainingLessThanMinAmountWarning ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="warning"
-          title={intl.formatMessage(
-            { id: ETranslations.earn_unstake_all_due_to_min_withdrawal },
-            { number: minAmount, symbol: inputSymbol },
-          )}
-        />
-      ) : null}
-      {hasCurrentCheckAmountAlerts ? (
-        <>
-          {checkAmountAlerts.map((alert, index) => (
+      <AlertGroup>
+        {[
+          { key: 'path-tip', tip: inlinePathTip },
+          { key: 'form-tip', tip: formTransactionTip },
+        ].map(({ key, tip }) =>
+          tip?.text ? (
             <Alert
-              key={index}
-              type={resolveEarnAlertType(alert.type)}
-              renderTitle={() => {
-                return <EarnText text={alert.text} size="$bodyMdMedium" />;
-              }}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
+              key={key}
+              type={resolveEarnAlertType(tip.type)}
+              renderTitle={() => (
+                <EarnText text={tip.text} size="$bodyMdMedium" />
+              )}
+              descriptionComponent={
+                tip.description ? (
+                  <EarnText
+                    text={tip.description}
+                    size="$bodyMd"
+                    color="$textSubdued"
+                  />
+                ) : undefined
               }
+              action={buildTipAlertAction(tip)}
             />
-          ))}
-        </>
-      ) : null}
+          ) : null,
+        )}
+
+        {remainingLessThanMinAmountWarning ? (
+          <Alert
+            type="warning"
+            description={intl.formatMessage(
+              { id: ETranslations.earn_unstake_all_due_to_min_withdrawal },
+              { number: minAmount, symbol: inputSymbol },
+            )}
+          />
+        ) : null}
+        {hasCurrentCheckAmountAlerts
+          ? checkAmountAlerts.map((alert, index) => (
+              <Alert
+                key={index}
+                {...getCheckAmountAlertProps(alert)}
+                action={
+                  alert.button
+                    ? {
+                        primary: alert.button.text.text,
+                        onPrimaryPress: () => {
+                          if (alert.button?.data?.link) {
+                            handleOpenWebSite({
+                              navigation,
+                              useCurrentWindow: false,
+                              webSite: {
+                                url: alert.button.data.link,
+                                title: alert.button.data.link,
+                                logo: undefined,
+                                sortIndex: undefined,
+                              },
+                            });
+                          }
+                        },
+                      }
+                    : undefined
+                }
+              />
+            ))
+          : null}
+      </AlertGroup>
       {shouldShowSummaryCard ? (
         <YStack
           p="$3.5"
@@ -3101,10 +3077,16 @@ export function UniversalWithdraw({
                 ? ETranslations.global_no_data
                 : ETranslations.global_an_error_occurred,
           })}
-          action={{
-            primary: intl.formatMessage({ id: ETranslations.global_retry }),
-            onPrimaryPress: onRetryWithdrawAssets,
-          }}
+          action={
+            onRetryWithdrawAssets
+              ? {
+                  primary: intl.formatMessage({
+                    id: ETranslations.global_retry,
+                  }),
+                  onPrimaryPress: onRetryWithdrawAssets,
+                }
+              : undefined
+          }
         />
       ) : null}
       {requiresConfirmedWithdrawal && useApprove && allowanceError ? (

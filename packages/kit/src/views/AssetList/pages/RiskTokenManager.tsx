@@ -865,12 +865,12 @@ function RiskTokenManager() {
       />
       <Page.Body>
         <Alert
-          type="danger"
-          icon="ErrorOutline"
+          type="critical"
           title={intl.formatMessage({
             id: ETranslations.wallet_risk_assets_description,
           })}
-          fullBleed
+          mx="$5"
+          my="$2"
         />
         <RiskNativeList
           sections={filteredSectionListData}

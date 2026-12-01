@@ -250,7 +250,6 @@ function BulkSendReviewCostCard({
       {/* Insufficient native token for fees */}
       {insufficientSol ? (
         <Alert
-          icon="ErrorOutline"
           type="critical"
           title={intl.formatMessage(
             { id: ETranslations.send_error_insufficient_balance },

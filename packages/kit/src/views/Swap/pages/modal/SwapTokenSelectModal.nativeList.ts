@@ -30,7 +30,7 @@ type IBuildSwapTokenNativeListParams = {
   otherNetworkStartIndex: number;
   warningIndex: number;
   warningText: string;
-  warningBorderWidth: number;
+  warningIconColor: string;
   searchSectionTitles?: {
     selectedNetwork: string;
     otherNetworks: string;
@@ -74,7 +74,7 @@ export function buildSwapTokenNativeListSnapshot({
   otherNetworkStartIndex,
   warningIndex,
   warningText,
-  warningBorderWidth,
+  warningIconColor,
   searchSectionTitles,
 }: IBuildSwapTokenNativeListParams): {
   snapshot: NativeListSnapshot;
@@ -136,15 +136,13 @@ export function buildSwapTokenNativeListSnapshot({
         pressDisabled: true,
         leading: {
           kind: 'icon',
-          name: 'InfoCircleOutline',
-          tintColor: theme.iconSubdued,
+          name: 'ErrorOutline',
+          tintColor: warningIconColor,
+          // The list puts icons on a disc; the alert's icon has none.
+          backgroundColor: '#00000000',
         },
         style: {
-          container: {
-            backgroundColor: theme.subduedBackground,
-            borderWidth: warningBorderWidth,
-            borderColor: theme.separator,
-          },
+          container: { backgroundColor: theme.strongBackground },
           horizontalPadding: isDesktopSelector ? 20 : 12,
           verticalPadding: 14,
           leadingGap: 8,

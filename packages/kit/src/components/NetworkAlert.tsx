@@ -55,12 +55,10 @@ function BasicNetworkAlert() {
     <Alert
       mt="$2"
       type="critical"
-      icon="CloudOffOutline"
       title={intl.formatMessage({
         id: ETranslations.feedback_you_are_offline,
       })}
       mx="$pagePadding"
-      closable={false}
       action={
         platformEnv.isNative
           ? {

@@ -36,7 +36,7 @@ function HexDataAlert({
       title: intl.formatMessage({
         id,
       }),
-      type: 'caution' as IAlertType,
+      type: 'critical' as IAlertType,
     }));
   }, [decodedTx, intl]);
 
@@ -44,12 +44,7 @@ function HexDataAlert({
     <YStack gap="$5">
       <YStack gap="$2">
         {alerts.map((alert, index) => (
-          <Alert
-            icon="ErrorOutline"
-            key={index}
-            type={alert.type}
-            title={alert.title}
-          />
+          <Alert key={index} type={alert.type} title={alert.title} />
         ))}
         <Checkbox
           testID="signature-confirm-checkbox"

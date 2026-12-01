@@ -81,6 +81,7 @@ function ProfitInfo({
       </SizableText>
       {earnPoints ? (
         <Alert
+          type="default"
           title={intl.formatMessage({ id: ETranslations.earn_earn_points })}
           description={intl.formatMessage({
             id: ETranslations.earn_earn_points_desc,

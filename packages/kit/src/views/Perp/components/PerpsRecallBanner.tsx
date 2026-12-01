@@ -4,7 +4,6 @@ import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Dialog,
   Icon,
   IconButton,
@@ -147,32 +146,7 @@ export function PerpsRecallBanner({
       mt={compact ? '$4' : undefined}
       mb={compact ? '$0' : '$4'}
     >
-      <Alert
-        type="default"
-        titleNumberOfLines={2}
-        renderTitle={(titleProps) => (
-          <XStack alignItems="center" gap={compact ? '$2' : '$3'}>
-            <Stack
-              width={compact ? 28 : 48}
-              height={compact ? 26 : 44}
-              flexShrink={0}
-              pointerEvents="none"
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              <PerpsRecallIllustration />
-            </Stack>
-            <SizableText
-              {...titleProps}
-              size={compact ? '$bodySmMedium' : titleProps.size}
-              flex={1}
-              minWidth={0}
-            >
-              {title}
-            </SizableText>
-          </XStack>
-        )}
+      <XStack
         testID="perps-recall-banner"
         onPress={() => {
           tracking.trackClick();
@@ -188,15 +162,37 @@ export function PerpsRecallBanner({
         accessibilityLabel={intl.formatMessage({
           id: ETranslations.perps_recall__title,
         })}
+        alignItems="center"
+        gap={compact ? '$2' : '$3'}
+        px={compact ? '$3' : '$4'}
+        py={compact ? '$2.5' : '$3.5'}
+        pr={progress.closable ? '$10' : undefined}
         bg="$bgSubdued"
         borderRadius={compact ? '$3' : '$4'}
-        borderWidth={0}
-        borderColor="$borderSubdued"
-        {...(compact ? { px: '$3', py: '$2.5' } : {})}
-        pr={progress.closable ? '$10' : undefined}
+        borderCurve="continuous"
         hoverStyle={{ bg: '$bgHover' }}
         pressStyle={{ bg: '$bgActive' }}
-      />
+      >
+        <Stack
+          width={compact ? 28 : 48}
+          height={compact ? 26 : 44}
+          flexShrink={0}
+          pointerEvents="none"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <PerpsRecallIllustration />
+        </Stack>
+        <SizableText
+          size={compact ? '$bodySmMedium' : '$bodyMdMedium'}
+          numberOfLines={2}
+          flex={1}
+          minWidth={0}
+        >
+          {title}
+        </SizableText>
+      </XStack>
       {progress.closable ? (
         <IconButton
           testID="perps-recall-banner-close"

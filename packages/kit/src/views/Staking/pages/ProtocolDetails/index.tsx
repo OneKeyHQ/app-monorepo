@@ -434,7 +434,7 @@ const ProtocolDetailsPage = () => {
           />
         ) : null} */}
         {isEventActive ? (
-          <YStack pb="$1">
+          <YStack px="$5" pb="$1">
             <CountDownCalendarAlert effectiveTimeAt={effectiveTime} />
           </YStack>
         ) : null}

@@ -11,7 +11,6 @@ import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
@@ -1095,11 +1094,10 @@ const SwapTokenSelectPage = ({
             >
               <Alert
                 fullBleed
-                type="default"
+                type="warning"
                 title={intl.formatMessage({
                   id: ETranslations.token_selector_unverified_token_warning,
                 })}
-                icon="InfoCircleOutline"
               />
             </Stack>
           ) : null}
@@ -1217,7 +1215,7 @@ const SwapTokenSelectPage = ({
           warningText: intl.formatMessage({
             id: ETranslations.token_selector_unverified_token_warning,
           }),
-          warningBorderWidth: StyleSheet.hairlineWidth,
+          warningIconColor: colors.iconCaution.val,
           searchSectionTitles,
         }),
       [
@@ -1233,6 +1231,7 @@ const SwapTokenSelectPage = ({
         otherNetworkStartIndex,
         alertIndex,
         intl,
+        colors.iconCaution.val,
         searchSectionTitles,
       ],
     );

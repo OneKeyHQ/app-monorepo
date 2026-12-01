@@ -1624,9 +1624,8 @@ function FinalizeWalletSetupPage({
                 })}
               </SizableText>
               <Alert
-                icon="InfoCircleOutline"
-                type="info"
-                description={intl.formatMessage(
+                type="critical"
+                title={intl.formatMessage(
                   {
                     id: setupError.messageId,
                     defaultMessage: setupError.messageId,

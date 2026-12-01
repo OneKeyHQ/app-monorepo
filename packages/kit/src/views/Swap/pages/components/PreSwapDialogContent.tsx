@@ -1389,7 +1389,6 @@ const PreSwapDialogContent = ({
           {showMarketableFillTip ? (
             <Alert
               type="warning"
-              icon="InfoCircleOutline"
               title={intl.formatMessage({
                 id: ETranslations.limit_marketable_fill_tip,
               })}

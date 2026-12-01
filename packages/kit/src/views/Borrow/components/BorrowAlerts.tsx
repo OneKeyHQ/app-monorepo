@@ -3,7 +3,7 @@ import { memo, useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IAlertProps } from '@onekeyhq/components';
-import { Alert, YStack } from '@onekeyhq/components';
+import { Alert, AlertGroup } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -164,7 +164,6 @@ export const BorrowAlerts = memo(
           primary: primaryButton.label,
           onPrimaryPress: primaryButton.onPress,
           isPrimaryDisabled: primaryButton.disabled,
-          primaryVariant: 'secondary',
           ...(secondaryButton?.label
             ? {
                 secondary: secondaryButton.label,
@@ -181,7 +180,7 @@ export const BorrowAlerts = memo(
     if (!hasAlerts) return null;
 
     return (
-      <YStack gap="$3">
+      <AlertGroup>
         {alertItems.map((alert, index) => (
           <Alert
             key={`${alert.title?.text ?? 'alert'}-${index}`}
@@ -199,7 +198,7 @@ export const BorrowAlerts = memo(
             action={resolveAlertAction(alert.buttons)}
           />
         ))}
-      </YStack>
+      </AlertGroup>
     );
   },
 );

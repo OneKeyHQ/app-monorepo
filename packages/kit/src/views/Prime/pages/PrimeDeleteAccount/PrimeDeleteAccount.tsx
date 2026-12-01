@@ -230,8 +230,13 @@ export default function PrimeDeleteAccount() {
             </SizableText>
           </YStack>
 
-          {/* Warning Alert */}
-          <Alert type="default" w="100%">
+          <Alert
+            type="warning"
+            w="100%"
+            title={intl.formatMessage({
+              id: ETranslations.keyless_deletion_scope__title,
+            })}
+          >
             <Markdown>
               {intl.formatMessage({
                 id: ETranslations.id_delete_onekey_id_detail_markdown,

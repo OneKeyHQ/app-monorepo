@@ -13,10 +13,10 @@ function DAppSignMessageAlert({
   return (
     <Alert
       fullBleed
-      type="critical"
-      title={intl.formatMessage({ id: ETranslations.dapp_connect_risk_sign })}
-      icon="ErrorSolid"
-      {...signMessageAlertProps}
+      {...(signMessageAlertProps ?? {
+        type: 'critical',
+        title: intl.formatMessage({ id: ETranslations.dapp_connect_risk_sign }),
+      })}
     />
   );
 }

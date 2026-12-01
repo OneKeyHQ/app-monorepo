@@ -322,12 +322,7 @@ function ApprovalDetails() {
     return (
       <Stack>
         {approval.isRiskContract && approval.riskReason ? (
-          <Alert
-            icon="ErrorSolid"
-            type="danger"
-            title={approval.riskReason}
-            fullBleed
-          />
+          <Alert type="critical" title={approval.riskReason} mx="$5" mt="$2" />
         ) : null}
         <XStack alignItems="center" gap="$6" padding="$5">
           <XStack flex={1} gap="$3" alignItems="center">

@@ -117,7 +117,6 @@ export function PrimeResetPasswordTest({
       {errorMessage ? (
         <Alert
           type="critical"
-          icon="ErrorOutline"
           description={errorMessage}
           action={{
             primary: intl.formatMessage({ id: ETranslations.global_retry }),

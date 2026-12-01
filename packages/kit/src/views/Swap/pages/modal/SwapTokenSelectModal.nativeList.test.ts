@@ -70,7 +70,7 @@ describe('Swap NativeList row adapter', () => {
         otherNetworkStartIndex: -1,
         warningIndex: -1,
         warningText: 'Unknown token',
-        warningBorderWidth: 1,
+        warningIconColor: '#8b6b00',
         searchSectionTitles: {
           selectedNetwork: 'Tokens on Ethereum',
           otherNetworks: 'Tokens on other networks',
@@ -115,7 +115,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: 1,
       warningIndex: -1,
       warningText: 'Unknown token',
-      warningBorderWidth: 1,
+      warningIconColor: '#8b6b00',
       searchSectionTitles: {
         selectedNetwork: 'Tokens on Ethereum',
         otherNetworks: 'Tokens on other networks',
@@ -170,7 +170,7 @@ describe('Swap NativeList row adapter', () => {
         otherNetworkStartIndex: -1,
         warningIndex: -1,
         warningText: 'Unknown token',
-        warningBorderWidth: 1,
+        warningIconColor: '#8b6b00',
       };
       const search = buildSwapTokenNativeListSnapshot({
         ...params,
@@ -206,7 +206,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: -1,
       warningIndex: -1,
       warningText: 'Unknown token',
-      warningBorderWidth: 1,
+      warningIconColor: '#8b6b00',
     });
     const [row] = rows(built.snapshot);
     expect(row?.badges).toEqual([
@@ -228,7 +228,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: -1,
       warningIndex: 1,
       warningText: 'The complete localized risk warning.',
-      warningBorderWidth: 0.5,
+      warningIconColor: '#8b6b00',
     });
     expect(built.snapshot.rows.map((row) => row.key)).toEqual([
       'token:evm--1::0',
@@ -263,8 +263,14 @@ describe('Swap NativeList row adapter', () => {
         bodyLines: 0,
         presentation: 'inlineWarning',
         pressDisabled: true,
+        leading: {
+          kind: 'icon',
+          name: 'ErrorOutline',
+          tintColor: '#8b6b00',
+          backgroundColor: '#00000000',
+        },
         style: expect.objectContaining({
-          container: expect.objectContaining({ borderWidth: 0.5 }),
+          container: { backgroundColor: theme.strongBackground },
         }),
       }),
     );

@@ -9,6 +9,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Alert,
+  AlertGroup,
   Button,
   Dialog,
   Icon,
@@ -355,26 +356,28 @@ export function PrimeGiftClaimContent({
           onCopyCode={onCopyCode}
         />
       </YStack>
-      {isPendingPaymentConfirm ? (
-        <Alert
-          type="warning"
-          testID="prime-gift-pending-payment"
-          title={intl.formatMessage({
-            id: ETranslations.prime_redeem_pending_payment__title,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.prime_redeem_pending_payment__desc,
-          })}
-        />
-      ) : null}
-      {error ? (
-        <Alert
-          type="critical"
-          title={error}
-          testID="prime-gift-error"
-          description={errorDescription}
-        />
-      ) : null}
+      <AlertGroup>
+        {isPendingPaymentConfirm ? (
+          <Alert
+            type="warning"
+            testID="prime-gift-pending-payment"
+            title={intl.formatMessage({
+              id: ETranslations.prime_redeem_pending_payment__title,
+            })}
+            description={intl.formatMessage({
+              id: ETranslations.prime_redeem_pending_payment__desc,
+            })}
+          />
+        ) : null}
+        {error ? (
+          <Alert
+            type="critical"
+            title={error}
+            testID="prime-gift-error"
+            description={errorDescription}
+          />
+        ) : null}
+      </AlertGroup>
     </YStack>
   );
 }

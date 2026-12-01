@@ -43,6 +43,7 @@ jest.mock('@onekeyhq/components', () => {
   const Null = () => null;
   return {
     Alert: Null,
+    AlertGroup: Passthrough,
     Button: Null,
     Divider: Null,
     Form: Object.assign(Passthrough, { Field: Passthrough }),

@@ -431,7 +431,7 @@ export function V4MigrationPreview({
         <V4MigrationLogCopy>
           <Alert
             m="$5"
-            mt="$2.5"
+            mt="$2"
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.v4_migration_backup_alert_title,

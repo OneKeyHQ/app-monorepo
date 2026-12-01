@@ -1,24 +1,18 @@
 import { fn } from 'storybook/test';
 
-import { Alert } from '@onekeyhq/components/src/actions/Alert';
+import { Alert, AlertGroup } from '@onekeyhq/components/src/actions/Alert';
 import type { IAlertType } from '@onekeyhq/components/src/actions/Alert';
 import { YStack } from '@onekeyhq/components/src/primitives/Stack';
 
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 
-// 'caution' is omitted from the showcase row: it renders the default surface
-// with a critical icon, so it reads as a duplicate. It stays selectable in
-// the Playground control.
-const SHOWCASE_TYPES: IAlertType[] = [
+const TYPES: IAlertType[] = [
   'default',
   'info',
   'success',
   'warning',
   'critical',
-  'danger',
 ];
-
-const ALL_TYPES: IAlertType[] = [...SHOWCASE_TYPES, 'caution'];
 
 const meta = {
   title: 'Actions/Alert',
@@ -27,16 +21,11 @@ const meta = {
     type: 'info',
     title: 'New version available',
     description: 'Update now to get the latest security patches.',
-    icon: 'InfoCircleOutline',
-    closable: false,
-    onClose: fn(),
   },
   argTypes: {
-    type: { control: 'select', options: ALL_TYPES },
-    icon: {
-      control: 'select',
-      options: ['InfoCircleOutline', 'ErrorOutline', 'ShieldCheckDoneOutline'],
-    },
+    type: { control: 'select', options: TYPES },
+    // Not every type takes an icon; see TopicIcon.
+    icon: { control: false },
     title: { control: 'text' },
     description: { control: 'text' },
   },
@@ -49,30 +38,111 @@ type Story = StoryObj<typeof meta>;
 export const Playground: Story = {};
 
 export const AllTypes: Story = {
-  render: (args) => (
+  render: ({ description }) => (
     <YStack gap="$3">
-      {SHOWCASE_TYPES.map((t) => (
-        <Alert {...args} key={t} type={t} title={t} />
+      {TYPES.map((type) => (
+        <Alert key={type} type={type} title={type} description={description} />
       ))}
     </YStack>
   ),
 };
 
-export const WithActions: Story = {
+// `info`, `success` and `default` can show what the notice is about instead.
+export const TopicIcon: Story = {
+  args: {
+    icon: 'GasOutline',
+    title: 'Switched to the gas price the dApp suggests',
+    description: undefined,
+  },
+};
+
+// A notice that takes a paragraph, with nothing to sum it up in a title.
+export const Paragraph: Story = {
+  args: {
+    title: undefined,
+    description:
+      'KRC20 transfers need two confirmations on your device. Do not cancel the second one, or the KAS sent by the first may be hard to recover.',
+  },
+};
+
+// Next to the text while there is room for both, under it otherwise.
+export const WithAction: Story = {
   args: {
     type: 'warning',
     title: 'Backup not verified',
     description: 'Verify your recovery phrase to secure this wallet.',
-    icon: 'ShieldCheckDoneOutline',
+    action: { primary: 'Verify', onPrimaryPress: fn() },
+  },
+};
+
+export const WithTwoActions: Story = {
+  args: {
+    type: 'warning',
+    title: 'Not enough USDC to repay',
     action: {
-      primary: 'Verify',
+      primary: 'Receive',
       onPrimaryPress: fn(),
-      secondary: 'Later',
+      secondary: 'Swap',
+      onSecondaryPress: fn(),
+      secondaryVariant: 'secondary',
+    },
+  },
+};
+
+export const ActionsUnderText: Story = {
+  args: {
+    type: 'warning',
+    title: 'Device has been reset',
+    description: 'Add the device again to keep using this wallet.',
+    actionLayout: 'vertical',
+    action: {
+      primary: 'Add device',
+      onPrimaryPress: fn(),
+      secondary: 'Remove',
       onSecondaryPress: fn(),
     },
   },
 };
 
 export const Closable: Story = {
-  args: { closable: true },
+  args: { onClose: fn() },
+};
+
+export const ClosableWithLink: Story = {
+  args: {
+    onClose: fn(),
+    action: { primary: 'Learn more', onPrimaryPress: fn() },
+  },
+};
+
+export const ClosableWithButton: Story = {
+  args: {
+    icon: 'BellOutline',
+    title: 'Turn on notifications to follow your wallet',
+    description: undefined,
+    onClose: fn(),
+    action: { kind: 'button', primary: 'Enable', onPrimaryPress: fn() },
+  },
+};
+
+export const FullBleed: Story = {
+  args: {
+    fullBleed: true,
+    type: 'critical',
+    title: 'This site may be malicious',
+    description: undefined,
+    action: { primary: 'Details', onPrimaryPress: fn() },
+  },
+};
+
+export const Group: Story = {
+  render: () => (
+    <AlertGroup>
+      <Alert type="critical" title="Not enough BNB for the network fee" />
+      <Alert
+        type="warning"
+        title="Solana transactions expire after about 30 seconds"
+      />
+    </AlertGroup>
+  ),
 };
