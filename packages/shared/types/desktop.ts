@@ -2,6 +2,11 @@ import type { IDesktopApiGlobal } from './desktopApiPlatformInfo';
 import type { IDesktopQrScanner } from './desktopQrScanner';
 import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
+import type {
+  IPerpsChartWindowPayload,
+  IPerpsChartWindowState,
+  IPerpsChartWindowSyncPatch,
+} from '../src/types/desktop/perpsChartWindow';
 import type { ITrayAction, ITrayData } from '../src/types/desktop/tray';
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
 
@@ -141,6 +146,15 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   // Tray renderer → main handshake. Tray-only; undefined on main renderer.
   sendTrayReady?: () => void;
   toggleTray: (enabled: boolean) => void;
+  // Perps floating chart window. The main renderer opens and feeds it; the
+  // window itself can only announce itself and close. Each side sees only its
+  // own methods (preload checks `?render=`), so callers guard with optional
+  // chaining.
+  openPerpsChartWindow?: (payload: IPerpsChartWindowPayload) => void;
+  syncPerpsChartWindow?: (patch: IPerpsChartWindowSyncPatch) => void;
+  getPerpsChartWindowState?: () => Promise<IPerpsChartWindowState>;
+  sendPerpsChartWindowReady?: () => void;
+  closePerpsChartWindow?: () => void;
 };
 
 export type IDesktopApiBridge = {
@@ -192,6 +206,7 @@ export enum EDesktopStoreKeys {
   ConsecutiveBootFailCount = 'consecutiveBootFailCount',
   BootFailAppVersion = 'bootFailAppVersion',
   NetworkThrottle = 'networkThrottle',
+  PerpsChartWindowBounds = 'perpsChartWindowBounds',
 }
 
 export type IDesktopStoreUpdateSettings = {
@@ -237,6 +252,7 @@ export type IDesktopStoreMap = {
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: number;
   [EDesktopStoreKeys.BootFailAppVersion]: string;
   [EDesktopStoreKeys.NetworkThrottle]: IDesktopStoreNetworkThrottle;
+  [EDesktopStoreKeys.PerpsChartWindowBounds]: Electron.Rectangle;
 };
 
 export type IMenuItemType = 'normal' | 'separator' | 'submenu';

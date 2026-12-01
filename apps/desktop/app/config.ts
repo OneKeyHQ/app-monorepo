@@ -1,4 +1,5 @@
 import { EDesktopIpcChannel } from '@onekeyhq/shared/src/consts/desktopIpcChannels';
+import { PERPS_CHART_WINDOW_IPC } from '@onekeyhq/shared/src/types/desktop/perpsChartWindow';
 
 import type { Contexts } from '@sentry/core';
 import type { Systeminformation } from 'systeminformation';
@@ -121,4 +122,13 @@ export const ipcMessageKeys = {
   TRAY_ACTION: 'tray/action',
   TRAY_TOGGLE: 'tray/toggle',
   TRAY_READY: 'tray/ready',
+
+  // Perps floating chart window
+  PERPS_CHART_WINDOW_OPEN: PERPS_CHART_WINDOW_IPC.OPEN,
+  PERPS_CHART_WINDOW_SYNC: PERPS_CHART_WINDOW_IPC.SYNC,
+  PERPS_CHART_WINDOW_CLOSE: PERPS_CHART_WINDOW_IPC.CLOSE,
+  PERPS_CHART_WINDOW_READY: PERPS_CHART_WINDOW_IPC.READY,
+  PERPS_CHART_WINDOW_UPDATE: PERPS_CHART_WINDOW_IPC.UPDATE,
+  PERPS_CHART_WINDOW_GET_STATE: PERPS_CHART_WINDOW_IPC.GET_STATE,
+  PERPS_CHART_WINDOW_STATE: PERPS_CHART_WINDOW_IPC.STATE,
 };

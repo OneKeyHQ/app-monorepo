@@ -60,6 +60,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { makeIpcSafeError } from '@onekeyhq/shared/src/errors/utils/electronIpcError';
 import { sanitizeTrezorThpModuleLogData } from '@onekeyhq/shared/src/hardware/trezorThpLogRedact';
 import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
+import { PERPS_CHART_WINDOW_RENDER_MODE } from '@onekeyhq/shared/src/types/desktop/perpsChartWindow';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { isAllowedWebViewUrl } from '@onekeyhq/shared/src/utils/webViewUrlSafety';
 
@@ -155,6 +156,10 @@ import { shouldGrantMainWindowDevicePermission } from './libs/webUsbDeviceSelect
 import { createWillAttachWebviewHandler } from './libs/webviewAttachGuard';
 // Logger initialization (file rotation, sanitization, rate limiting)
 import './logger';
+import {
+  destroyPerpsChartWindow,
+  initPerpsChartWindow,
+} from './perpsChartWindow/perpsChartWindow';
 import initProcess from './process';
 import { setMainWindowForHttpServer } from './process/HttpServer';
 import { createWindowsBlePairingOptions } from './process/windowsBlePairing';
@@ -1016,6 +1021,9 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       store.setWinBounds(safelyWindow.getBounds());
     }
   });
+  // The floating chart is fed by this window and must not outlive it: left
+  // open it would also keep the app from quitting once its windows are closed.
+  browserWindow.on('closed', destroyPerpsChartWindow);
   browserWindow.on(
     'closed',
     createMainWindowClosedHandler({
@@ -1938,26 +1946,48 @@ if (!singleInstance && !process.mas) {
       return;
     }
 
-    if (isMac) {
-      const loadTrayUrl = (win: BrowserWindow) => {
-        if (isDev) {
-          const port = process.env.PORT || 3001;
-          void win.loadURL(`http://localhost:${port}?render=tray`);
-          return;
-        }
-        // Mirror createMainWindow's URL builder — the interceptFileProtocol
-        // handler only resolves the relative `file://index.html` form.
-        const bundleData = store.getUpdateBundleData();
-        const bundleIndexHtmlPath = getBundleIndexHtmlPath(bundleData);
-        void win.loadURL(
-          formatUrl({
-            pathname: bundleIndexHtmlPath || 'index.html',
-            protocol: 'file',
-            slashes: true,
-            query: { render: 'tray' },
-          }),
+    // Loads the renderer in a window beside the main one, in the mode its
+    // `render` query names.
+    const loadAuxWindowUrl = (win: BrowserWindow, render: string) => {
+      if (isDev) {
+        // The same dev server the main window loads.
+        const devUrl = new URL(
+          process.env.DESKTOP_E2E_RENDERER_URL ||
+            `http://localhost:${process.env.PORT || 3001}/`,
         );
-      };
+        devUrl.searchParams.set('render', render);
+        void win.loadURL(devUrl.toString());
+        return;
+      }
+      // Mirror createMainWindow's URL builder — the interceptFileProtocol
+      // handler only resolves the relative `file://index.html` form.
+      const bundleData = store.getUpdateBundleData();
+      const bundleIndexHtmlPath = getBundleIndexHtmlPath(bundleData);
+      void win.loadURL(
+        formatUrl({
+          pathname: bundleIndexHtmlPath || 'index.html',
+          protocol: 'file',
+          slashes: true,
+          query: { render },
+        }),
+      );
+    };
+
+    initPerpsChartWindow({
+      getMainWindow: getSafelyMainWindow,
+      isTrustedMainSender: (event) =>
+        Boolean(
+          globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+            event.sender.id,
+            event.senderFrame,
+            event.sender.mainFrame,
+          ),
+        ),
+      loadUrl: (win) => loadAuxWindowUrl(win, PERPS_CHART_WINDOW_RENDER_MODE),
+    });
+
+    if (isMac) {
+      const loadTrayUrl = (win: BrowserWindow) => loadAuxWindowUrl(win, 'tray');
 
       // Default to on; renderer sends TRAY_TOGGLE(false) on startup if
       // the user had previously disabled it.

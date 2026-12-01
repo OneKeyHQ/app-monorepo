@@ -42,6 +42,7 @@ import {
   TradingViewNativeContainer,
   updateTradingViewNativeSubIndicatorInstances,
 } from './TradingViewNativeContainer';
+import { TradingViewNativeSettingsScopeContext } from './TradingViewNativeSettingsScopeContext';
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
 import type {
@@ -50,6 +51,7 @@ import type {
 } from './multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
 import type { ITradingViewNativeFullscreenIndicatorPanelProps } from './TradingViewNativeFullscreenIndicatorPanel';
+import type { ITradingViewNativeSettingsScope } from './TradingViewNativeSettingsScopeContext';
 import type {
   ITradingViewNativeChartType,
   ITradingViewNativeDataState,
@@ -492,6 +494,11 @@ const mockIntervalOnlySlot: ITradingViewNativeMultiChartControlsSlot = {
   ...mockHiddenControlsSlot,
   renderIntervalControl: (control) => control,
 };
+
+// Built outside the test so the provider below gets a stable value.
+const createHostSettingsScope = (
+  scope: ITradingViewNativeSettingsScope,
+): ITradingViewNativeSettingsScope => scope;
 
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
@@ -1444,6 +1451,61 @@ describe('TradingViewNativeContainer', () => {
         activeIndicatorValues: new Set(['EMA']),
       }),
     );
+  });
+
+  it('uses the settings its host scopes it to instead of the stored ones', () => {
+    mockInitialChartSettings = {
+      ...createTradingViewNativeChartSettings(),
+      chartType: 'line',
+    };
+    const setChartSettings = jest.fn(async () => undefined);
+    const setIndicatorSettings = jest.fn(async () => undefined);
+    const hostIndicators = createTradingViewNativeIndicatorSettingsValue();
+    hostIndicators.indicators.forEach((indicator) => {
+      indicator.active = indicator.id === 'EMA';
+    });
+    const settingsScope = createHostSettingsScope({
+      chartSettingsState: [
+        { ...createTradingViewNativeChartSettings(), chartType: 'bars' },
+        setChartSettings,
+      ],
+      indicatorSettingsState: [
+        getTradingViewNativeIndicatorSettings(hostIndicators),
+        setIndicatorSettings,
+      ],
+      panelId: 'host-panel',
+    });
+    render(
+      <TradingViewNativeSettingsScopeContext.Provider value={settingsScope}>
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+          storageNamespace="perps"
+        />
+      </TradingViewNativeSettingsScopeContext.Provider>,
+    );
+
+    expect(
+      mockTradingViewNativeChartControlsContainer,
+    ).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        activeChartType: 'bars',
+        activeIndicatorValues: new Set(['EMA']),
+      }),
+    );
+    expect(mockUseTradingViewNativeKLine).toHaveBeenLastCalledWith(
+      expect.objectContaining({ panelId: 'host-panel' }),
+    );
+    const controls = mockTradingViewNativeChartControlsContainer.mock.calls.at(
+      -1,
+    )?.[0] as {
+      onChartTypeChange: (chartType: ITradingViewNativeChartType) => void;
+    };
+    act(() => {
+      controls.onChartTypeChange('line');
+    });
+    // The change goes to the host, never to the namespace's stored settings.
+    expect(setChartSettings).toHaveBeenCalledTimes(1);
+    expect(mockPersistedChartSettings).toBeUndefined();
   });
 
   it('keeps the precision mask inside the fullscreen portal until metadata is ready', () => {

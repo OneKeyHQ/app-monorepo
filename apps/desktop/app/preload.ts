@@ -8,6 +8,7 @@ import {
 import { contextBridge, ipcRenderer } from 'electron';
 
 import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/authConsts';
+import { PERPS_CHART_WINDOW_RENDER_MODE } from '@onekeyhq/shared/src/types/desktop/perpsChartWindow';
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { ipcMessageKeys } from './config';
@@ -172,19 +173,26 @@ const platformInfo = ipcRenderer.sendSync(ipcMessageKeys.GET_PLATFORM_INFO) as {
 
 const isDev = ipcRenderer.sendSync(ipcMessageKeys.IS_DEV);
 
-// Preload runs per-window; detect tray so tray-only surfaces can be scoped
-// away from the main renderer. Renderer's `location` is the legitimate API
-// here — not the global `window.location` shadowing case the rule guards.
-const isTrayWindow =
+// Preload runs per-window; detect the tray and the floating chart so their
+// surfaces can be scoped away from the main renderer, and the main renderer's
+// away from them. Renderer's `location` is the legitimate API here — not the
+// global `window.location` shadowing case the rule guards.
+const renderMode =
   // eslint-disable-next-line no-restricted-globals
-  typeof location !== 'undefined' &&
-  // eslint-disable-next-line no-restricted-globals
-  new URLSearchParams(location.search).get('render') === 'tray';
+  typeof location !== 'undefined'
+    ? // eslint-disable-next-line no-restricted-globals
+      new URLSearchParams(location.search).get('render')
+    : null;
+const isTrayWindow = renderMode === 'tray';
+const isPerpsChartWindow = renderMode === PERPS_CHART_WINDOW_RENDER_MODE;
+// A window beside the main one. It shares this preload, without the main
+// renderer's privileges.
+const isAuxWindow = isTrayWindow || isPerpsChartWindow;
 
 // --- desktopApi: legacy API surface (plain object, contextBridge-compatible) ---
 
 const desktopApi = {
-  qrScanner: isTrayWindow ? undefined : createNativeQrScannerBridge(),
+  qrScanner: isAuxWindow ? undefined : createNativeQrScannerBridge(),
   on: (channel: string, func: (...args: any[]) => any) => {
     if (validChannels.has(channel)) {
       const callback = (_: any, ...args: any[]) => func(...args);
@@ -204,10 +212,10 @@ const desktopApi = {
   isMas: platformInfo.isMas,
   processStartAt: platformInfo.processStartAt,
   claimStartupTiming: (stage: 'jsReadyTime' | 'uiVisibleTime'): boolean =>
-    !isTrayWindow &&
+    !isAuxWindow &&
     ipcRenderer.sendSync(ipcMessageKeys.CLAIM_STARTUP_TIMING, stage) === true,
   releaseStartupTiming: (stage: 'jsReadyTime' | 'uiVisibleTime'): void => {
-    if (!isTrayWindow) {
+    if (!isAuxWindow) {
       ipcRenderer.sendSync(ipcMessageKeys.RELEASE_STARTUP_TIMING, stage);
     }
   },
@@ -217,8 +225,18 @@ const desktopApi = {
   channel: platformInfo.channel,
   ready: () => ipcRenderer.send(ipcMessageKeys.APP_READY),
   addIpcEventListener: (event: string, listener: (...args: any[]) => void) => {
-    // TRAY_* channels are scoped per window so neither renderer can sniff
-    // or impersonate the other's half of the tray pipeline.
+    // TRAY_* and PERPS_CHART_WINDOW_* channels are scoped per window so no
+    // renderer can sniff or impersonate another's half of a pipeline.
+    let windowChannels: string[] = [
+      ipcMessageKeys.TRAY_DATA_REQUEST,
+      ipcMessageKeys.TRAY_ACTION,
+      ipcMessageKeys.PERPS_CHART_WINDOW_STATE,
+    ];
+    if (isTrayWindow) {
+      windowChannels = [ipcMessageKeys.TRAY_UPDATE];
+    } else if (isPerpsChartWindow) {
+      windowChannels = [ipcMessageKeys.PERPS_CHART_WINDOW_UPDATE];
+    }
     const validIpcEventChannels = new Set([
       ipcMessageKeys.EVENT_OPEN_URL,
       ipcMessageKeys.WEBVIEW_NEW_WINDOW,
@@ -228,9 +246,7 @@ const desktopApi = {
       ipcMessageKeys.SERVER_START_RES,
       ipcMessageKeys.SERVER_LISTENER,
       OAUTH_CALLBACK_DESKTOP_CHANNEL,
-      ...(isTrayWindow
-        ? [ipcMessageKeys.TRAY_UPDATE]
-        : [ipcMessageKeys.TRAY_DATA_REQUEST, ipcMessageKeys.TRAY_ACTION]),
+      ...windowChannels,
     ]);
     if (!validIpcEventChannels.has(event)) {
       console.warn(`[preload] addIpcEventListener: blocked channel "${event}"`);
@@ -259,7 +275,12 @@ const desktopApi = {
       ipcRenderer.removeListener(ipcMessageKeys.APP_STATE, handler);
     };
   },
-  isFocused: () => ipcRenderer.sendSync(ipcMessageKeys.APP_IS_FOCUSED),
+  // The app's focus tells its charts when to pause their live data. The
+  // floating chart is watched while another window has the focus, so it never
+  // follows it.
+  isFocused: isPerpsChartWindow
+    ? () => true
+    : () => ipcRenderer.sendSync(ipcMessageKeys.APP_IS_FOCUSED),
   // Dev-only crash and watchdog test entrypoints. Only attached in dev builds
   // so the channels are absent from the production renderer surface — a
   // tainted page cannot call them. The matching ipcMain listeners in app.ts
@@ -525,24 +546,48 @@ const desktopApi = {
     : {}),
   toggleTray: (enabled: boolean) =>
     ipcRenderer.send(ipcMessageKeys.TRAY_TOGGLE, enabled),
+  // The floating chart window is opened and fed by the main renderer and can
+  // only announce itself and close; main checks the sender of each channel too.
+  ...(isAuxWindow
+    ? {}
+    : {
+        openPerpsChartWindow: (payload: unknown) =>
+          ipcRenderer.send(ipcMessageKeys.PERPS_CHART_WINDOW_OPEN, payload),
+        syncPerpsChartWindow: (patch: unknown) =>
+          ipcRenderer.send(ipcMessageKeys.PERPS_CHART_WINDOW_SYNC, patch),
+        getPerpsChartWindowState: () =>
+          ipcRenderer.invoke(ipcMessageKeys.PERPS_CHART_WINDOW_GET_STATE),
+      }),
+  ...(isPerpsChartWindow
+    ? {
+        sendPerpsChartWindowReady: () =>
+          ipcRenderer.send(ipcMessageKeys.PERPS_CHART_WINDOW_READY),
+      }
+    : {}),
+  ...(isTrayWindow
+    ? {}
+    : {
+        closePerpsChartWindow: () =>
+          ipcRenderer.send(ipcMessageKeys.PERPS_CHART_WINDOW_CLOSE),
+      }),
 };
 
 // --- desktopApiBridge: invoke-based bridge for desktopApiProxy (replaces JsBridge) ---
 
-// The tray window shares this preload but is not authorized to call
-// DESKTOP_API_CALL (main rejects by sender-id). Stubbing `call` locally
-// avoids noisy warnings and flags any tray-side caller as a bug — all
-// tray data must arrive via TRAY_UPDATE.
+// The tray and floating chart windows share this preload but are not
+// authorized to call DESKTOP_API_CALL (main rejects by sender-id). Stubbing
+// `call` locally avoids noisy warnings and flags any caller there as a bug —
+// all their data must arrive via TRAY_UPDATE / PERPS_CHART_WINDOW_UPDATE.
 
 const desktopApiBridge = {
-  call: isTrayWindow
+  call: isAuxWindow
     ? (module: string, method: string) => {
         console.warn(
-          `[tray preload] blocked DESKTOP_API_CALL from tray renderer: ${module}.${method}`,
+          `[preload] blocked DESKTOP_API_CALL from ${String(renderMode)} renderer: ${module}.${method}`,
         );
         return Promise.reject(
           new Error(
-            `DESKTOP_API_CALL not available in tray renderer: ${module}.${method}`,
+            `DESKTOP_API_CALL not available in ${String(renderMode)} renderer: ${module}.${method}`,
           ),
         );
       }
@@ -569,7 +614,7 @@ const exposeToMainWorld = (key: string, value: unknown) => {
 exposeToMainWorld('desktopApi', desktopApi);
 exposeToMainWorld('desktopApiBridge', desktopApiBridge);
 
-if (!isTrayWindow) {
+if (!isAuxWindow) {
   exposeToMainWorld(
     '$mmkvSync',
     (args: { method: string; id: string; key?: string; value?: unknown }) =>

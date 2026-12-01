@@ -146,6 +146,13 @@ export const PerpTestIDs = {
   MobileTopChartToggle: 'perp-mobile-top-chart-toggle',
   MobileTopChartContent: 'perp-mobile-top-chart-content',
 
+  // -- Floating chart window --
+  FloatingChartButton: 'perp-floating-chart-button',
+  FloatingChartWindow: 'perp-floating-chart-window',
+  FloatingChartWindowName: 'perp-floating-chart-window-name',
+  FloatingChartWindowClose: 'perp-floating-chart-window-close',
+  FloatingChartWindowChart: 'perp-floating-chart-window-chart',
+
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',
 

@@ -33,6 +33,7 @@ import {
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
 
@@ -279,6 +280,9 @@ export function PerpCandles({
             isDesktopLayout ? handleFullscreenChange : undefined
           }
           onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeControlsTrailing={
+            isDesktopLayout ? <PerpFloatingChartButton /> : undefined
+          }
           reloadOnSymbolChange={platformEnv.isNativeAndroid}
           symbol={activeTradeInstrument.coin}
           displayPair={displayPair}

@@ -98,6 +98,7 @@ import {
   TradingViewNativePresentation,
   pushTradingViewNativeFullscreenModal,
 } from './TradingViewNativePresentation';
+import { TradingViewNativeSettingsScopeContext } from './TradingViewNativeSettingsScopeContext';
 import { useTradingViewNativeChartComponents } from './useTradingViewNativeChartComponents';
 import {
   useTradingViewNativeChartSettings,
@@ -1551,6 +1552,10 @@ function SwapTradingViewNativeContainer(props: ITradingViewNativeProps) {
 export const TradingViewNativeContainer = memo(
   (props: ITradingViewNativeProps) => {
     const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
+    const settingsScope = useContext(TradingViewNativeSettingsScopeContext);
+    if (settingsScope) {
+      return <TradingViewNativeContent {...props} {...settingsScope} />;
+    }
     if (props.storageNamespace === 'swap') {
       return <SwapTradingViewNativeContainer {...props} />;
     }

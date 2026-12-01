@@ -63,6 +63,7 @@ const ONEKEY_FIELDS = [
   'DisableKeyboardShortcuts',
   'AppInstanceMetaBackup',
   'NetworkThrottle',
+  'PerpsChartWindowBounds',
 ] as const satisfies readonly (keyof typeof EDesktopStoreKeys)[];
 
 type IAstNode = {

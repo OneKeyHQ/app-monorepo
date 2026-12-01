@@ -14,6 +14,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import { ErrorBoundarySimple } from '@onekeyhq/kit/src/components/ErrorBoundary';
 import { TrayPanel } from '@onekeyhq/kit/src/views/Tray/TrayPanel';
+import { isPerpsChartWindowRenderer } from '@onekeyhq/shared/src/types/desktop/perpsChartWindow';
 import { TRAY_IPC } from '@onekeyhq/shared/src/types/desktop/tray';
 import type { ITrayData } from '@onekeyhq/shared/src/types/desktop/tray';
 import { TamaguiProvider } from '@onekeyhq/components/src/hocs/Provider/TamaguiProvider';
@@ -128,11 +129,19 @@ const AgentationDev =
     ? lazy(() => import('agentation').then((m) => ({ default: m.Agentation })))
     : () => null;
 
+// Lazy: the chart is only ever needed in its own window, so it stays off the
+// main window's startup graph.
+const PerpsChartWindowApp = lazy(
+  () =>
+    import('@onekeyhq/kit/src/views/Perp/components/FloatingChart/PerpsChartWindowApp'),
+);
+
 // Runs at module load so splash is gone before React mounts.
 if (
   typeof globalThis !== 'undefined' &&
   typeof globalThis.location !== 'undefined' &&
-  new URLSearchParams(globalThis.location.search).get('render') === 'tray'
+  (new URLSearchParams(globalThis.location.search).get('render') === 'tray' ||
+    isPerpsChartWindowRenderer())
 ) {
   const splash = document.querySelector('.onekey-index-html-preload-image');
   if (splash) splash.remove();
@@ -190,6 +199,16 @@ export default function App(props: ComponentProps<typeof IKitProvider>) {
 
   if (isTrayPanel) {
     return <TrayPanelApp />;
+  }
+
+  if (isPerpsChartWindowRenderer()) {
+    return (
+      <ErrorBoundarySimple>
+        <Suspense fallback={null}>
+          <PerpsChartWindowApp />
+        </Suspense>
+      </ErrorBoundarySimple>
+    );
   }
 
   const { KitProvider } = require('@onekeyhq/kit') as {

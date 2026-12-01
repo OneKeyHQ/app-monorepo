@@ -56,6 +56,7 @@ const storeByKey = {
   [EDesktopStoreKeys.DisableKeyboardShortcuts]: store,
   [EDesktopStoreKeys.AppInstanceMetaBackup]: store,
   [EDesktopStoreKeys.NetworkThrottle]: store,
+  [EDesktopStoreKeys.PerpsChartWindowBounds]: store,
   [EDesktopStoreKeys.ASCFile]: updateStateStore,
   [EDesktopStoreKeys.UpdateBuildNumber]: updateStateStore,
   [EDesktopStoreKeys.UpdateBundleData]: updateStateStore,
@@ -140,6 +141,13 @@ export const getWinBounds = (): Electron.Rectangle => {
 
 export const setWinBounds = (bounds: Electron.Rectangle) => {
   store.set(EDesktopStoreKeys.WinBounds, bounds);
+};
+
+export const getPerpsChartWindowBounds = (): Electron.Rectangle | undefined =>
+  store.get(EDesktopStoreKeys.PerpsChartWindowBounds);
+
+export const setPerpsChartWindowBounds = (bounds: Electron.Rectangle) => {
+  store.set(EDesktopStoreKeys.PerpsChartWindowBounds, bounds);
 };
 
 export const clearUpdateSettings = () => {
