@@ -17,7 +17,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({}),
 }));
-jest.mock('@onekeyhq/kit/src/routes/Modal/lazyModalNavigator', () => ({
+jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({
   preloadModalNavigator: async () => {},
 }));
 jest.mock('../../../Staking/router', () => ({

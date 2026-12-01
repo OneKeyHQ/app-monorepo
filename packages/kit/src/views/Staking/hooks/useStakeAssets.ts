@@ -16,6 +16,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type { IEarnTokenItem } from '@onekeyhq/shared/types/staking';
 
@@ -180,8 +181,12 @@ export function useStakeAssets({
           timers.delete(timer);
           if (!isCurrent()) return;
           forceNextRequestRef.current = true;
-          void runAssets().catch(() => {
-            if (isCurrent()) console.error('Unable to refresh Earn assets');
+          void runAssets().catch((error: unknown) => {
+            if (isCurrent())
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'refreshAssets', networkId },
+                error,
+              );
           });
         }, delay);
         timers.add(timer);
@@ -211,9 +216,12 @@ export function useStakeAssets({
               scheduleRefresh(key);
             }
           })
-          .catch(() => {
+          .catch((error: unknown) => {
             if (!controller.signal.aborted && isCurrent()) {
-              console.error('Unable to observe Earn transaction status');
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'observeTransactionStatus', networkId },
+                error,
+              );
             }
           })
           .finally(() => {

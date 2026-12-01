@@ -17,6 +17,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
@@ -927,8 +928,12 @@ export const useEarnPortfolio = ({
               } else {
                 normalKeysFailedInThisSession.add(failedKey);
               }
-              console.warn(
-                `[useEarnPortfolio] Failed to fetch investment for ${params.provider}/${params.symbol}:`,
+              defaultLogger.staking.page.workflowDiagnostic(
+                {
+                  flow: 'earn',
+                  step: 'readInvestment',
+                  networkId: params.networkId,
+                },
                 error,
               );
               return;
@@ -969,8 +974,12 @@ export const useEarnPortfolio = ({
               group.requestsByKey.forEach((_request, key) => {
                 normalKeysFailedInThisSession.add(key);
               });
-              console.warn(
-                `[useEarnPortfolio] Failed to batch fetch investments for ${group.provider}/${group.networkId}:`,
+              defaultLogger.staking.page.workflowDiagnostic(
+                {
+                  flow: 'earn',
+                  step: 'readInvestmentBatch',
+                  networkId: group.networkId,
+                },
                 error,
               );
               return;
@@ -1216,7 +1225,10 @@ export const useEarnPortfolio = ({
           }
         }
       } catch (error) {
-        console.error('[useEarnPortfolio] Fetch investments failed:', error);
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'readPortfolio' },
+          error,
+        );
         if (
           !isRequestStale(requestId) &&
           !isPartialRefresh &&

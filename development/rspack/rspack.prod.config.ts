@@ -180,47 +180,6 @@ export function createProductionConfig({
                 priority: 25,
                 reuseExistingChunk: true,
               },
-              // Reuse the small Earn view modules duplicated across desktop routes.
-              ...(platform === developmentConsts.platforms.desktop
-                ? {
-                    // Extract the Lit runtime repeated across the lazy Phosphor icons.
-                    phosphorRuntime: {
-                      test: /[\\/]node_modules[\\/]@phosphor-icons[\\/]webcomponents[\\/]dist[\\/]node_modules[\\/]/,
-                      name: 'desktop-phosphor-runtime',
-                      chunks: 'async' as const,
-                      enforce: true,
-                      priority: 25,
-                      reuseExistingChunk: true,
-                    },
-                    earnDesktopHomeShared: {
-                      test: /[\\/]packages[\\/]kit[\\/]src[\\/]views[\\/]Earn[\\/]components[\\/]desktopHome[\\/](earnDesktopHome\.utils|earnDesktopHomeCopy)\.ts$/,
-                      name: 'earn-desktop-home-shared',
-                      chunks: 'async' as const,
-                      minChunks: 2,
-                      enforce: true,
-                      priority: 25,
-                      reuseExistingChunk: true,
-                    },
-                    earnNetworkFilterShared: {
-                      test: /[\\/]packages[\\/]kit[\\/]src[\\/]views[\\/]Earn[\\/]components[\\/](NetworkFilterControl|NetworkFilterPill|EarnPageContainer)\.tsx$/,
-                      name: 'earn-network-filter-shared',
-                      chunks: 'async' as const,
-                      minChunks: 2,
-                      enforce: true,
-                      priority: 25,
-                      reuseExistingChunk: true,
-                    },
-                    earnWorkflowShared: {
-                      test: /[\\/]packages[\\/]kit[\\/]src[\\/]views[\\/](Earn|Borrow|Staking)[\\/]/,
-                      chunks: 'async' as const,
-                      minChunks: 2,
-                      minSize: 4096,
-                      enforce: true,
-                      priority: 24,
-                      reuseExistingChunk: true,
-                    },
-                  }
-                : {}),
             },
       },
     },

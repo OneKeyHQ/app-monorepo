@@ -3158,7 +3158,10 @@ export function UniversalStake({
                         return signed;
                       } catch (error) {
                         if (isCurrent())
-                          console.error('Stakefish permit sign error:', error);
+                          defaultLogger.staking.page.workflowDiagnostic(
+                            { flow: 'earn', step: 'signStakefishPermit' },
+                            error,
+                          );
                         return undefined;
                       } finally {
                         if (isCurrent()) setApproving(false);
@@ -3984,9 +3987,10 @@ export function UniversalStake({
             return true;
           }
         } catch (error) {
-          defaultLogger.staking.page.permitSignError({
-            error: error instanceof Error ? error.message : String(error),
-          });
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'earn', step: 'pollAllowance', networkId },
+            error,
+          );
         }
 
         if (attempt < maxAttempts - 1) {
@@ -4003,6 +4007,7 @@ export function UniversalStake({
       usePermit2Approve,
       tokenInfo?.token?.isNative,
       fetchAllowanceResponse,
+      networkId,
     ],
   );
 
@@ -4056,7 +4061,10 @@ export function UniversalStake({
           setApproving(false);
           return;
         }
-        console.error(e);
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'readAllowance', networkId },
+          e,
+        );
       }
       if (!isCurrent()) return;
       permitSignatureRef.current = undefined;
@@ -4377,10 +4385,10 @@ export function UniversalStake({
             if (isCurrent()) {
               errorToastUtils.toastIfError(error);
               errorToastUtils.showToastOfError(error);
-              console.error('Permit sign error:', error);
-              defaultLogger.staking.page.permitSignError({
-                error: error instanceof Error ? error.message : String(error),
-              });
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'signPermit', networkId },
+                error,
+              );
               setApproving(false);
             }
           }

@@ -10,6 +10,7 @@ import {
   isTaskEncodedTxOwner,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
@@ -157,8 +158,11 @@ export const useHandleWithdraw = (scopeKey = '') => {
         const observeLateOrder = createLateEarnOrderObserver({
           accountId,
           networkId,
-          onError: () => {
-            console.error('Unable to record late Earn order');
+          onError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'recordLateOrder', networkId },
+              error,
+            );
           },
         });
         const confirmationLifetime = createEarnConfirmationLifecycle();
@@ -317,8 +321,11 @@ export const useHandleWithdraw = (scopeKey = '') => {
             if (!confirmationLifetime.isClosed() && isResultCurrent())
               onSuccess?.();
           },
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getTxid: (data) => data[data.length - 1]?.signedTx?.txid,
           failureCertainty: () => 'unknown',

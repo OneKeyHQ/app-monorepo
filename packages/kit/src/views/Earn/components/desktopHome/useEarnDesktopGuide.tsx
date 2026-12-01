@@ -6,7 +6,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/Modal/lazyModalNavigator';
+import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/LazyRootNavigators';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';

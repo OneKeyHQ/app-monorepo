@@ -840,6 +840,46 @@ describe('Earn order registration', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
+  it('retires a synchronized attempt and dedupes repeated registration from storage', async () => {
+    const entity = new SimpleDbEntityEarnOrders();
+    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    mockAddOrder.mockImplementation((value, options) =>
+      entity.addOrder(value as typeof order, options),
+    );
+    const service = new ServiceStaking({
+      backgroundApi: { simpleDb: { earnOrders: entity } },
+    });
+    const sync = jest
+      .spyOn(service, 'updateEarnOrderStatusToServer')
+      .mockResolvedValue(undefined);
+    const details = jest.spyOn(service, 'getEarnOrderDetail');
+    const options = {
+      remoteSync: 'once' as const,
+      preserveExistingTx: true as const,
+      recordAttemptId: 'attempt-1',
+      guardHistory: 'ethena-unstake' as const,
+    };
+    await service.addEarnOrder(order, options);
+    await expect(service.addEarnOrder(order, options)).resolves.toMatchObject({
+      localStatus: 'existing',
+      remoteStatus: 'skipped',
+    });
+    expect(mockAddOrder).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
+    await service.updateEarnOrder({
+      txs: [
+        {
+          accountId: 'account',
+          networkId: order.networkId,
+          txId: order.txId,
+          status: EDecodedTxStatus.Confirmed,
+        },
+      ],
+    });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(details).not.toHaveBeenCalled();
+  });
+
   it('does not retry after an uncertain remote result or a service restart', async () => {
     mockAddOrder.mockResolvedValue(true);
     const service = new ServiceStaking({ backgroundApi: {} });

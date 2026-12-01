@@ -23,7 +23,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
-jest.mock('@onekeyhq/kit/src/routes/Modal/lazyModalNavigator', () => ({
+jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({
   preloadModalNavigator: jest.fn(),
 }));
 jest.mock('../../../Staking/router', () => ({

@@ -63,6 +63,7 @@ export interface ISegmentControlProps extends Omit<IXStackProps, 'onChange'> {
   activeBackgroundColor?: GetProps<typeof YStack>['bg'];
   activeTextColor?: string;
   inactiveTextColor?: string;
+  /** Use pressed-button semantics and keyboard activation for each option. */
   exposePressedState?: boolean;
 }
 
@@ -107,12 +108,13 @@ function SegmentControlItem({
   const ref = useRef<TamaguiElement>(null);
   const [hovered, setHovered] = useState(false);
   const handleChange = useCallback(() => {
-    onChange(value);
-  }, [onChange, value]);
-  // On web Tamagui's onPress is a click only (focusable gives no tab stop):
-  // these let Tab reach the item and Enter or Space pick it
+    if (!disabled) {
+      onChange(value);
+    }
+  }, [disabled, onChange, value]);
+  // A focusable Tamagui stack needs its own tab stop and key handler on web.
   const keyboardProps = useMemo(() => {
-    if (disabled || !platformEnv.isRuntimeBrowser) {
+    if (!exposePressedState || disabled || !platformEnv.isRuntimeBrowser) {
       return undefined;
     }
     return {
@@ -132,7 +134,7 @@ function SegmentControlItem({
         }
       },
     } as const;
-  }, [disabled, handleChange]);
+  }, [disabled, exposePressedState, handleChange]);
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
   const handleLayout = useCallback(
@@ -198,7 +200,6 @@ function SegmentControlItem({
       py={floating ? '$1' : '$1.5'}
       px={floating ? '$3' : '$3.5'}
       $gtMd={gtMdStyle}
-      onPress={exposePressedState && disabled ? undefined : handleChange}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       borderRadius="$full"
@@ -224,6 +225,7 @@ function SegmentControlItem({
         opacity: 0.5,
       })}
       {...rest}
+      onPress={disabled ? undefined : (rest.onPress ?? handleChange)}
       onLayout={handleLayout}
     >
       {content}

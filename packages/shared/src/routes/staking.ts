@@ -1,10 +1,6 @@
 import type { EModalSwapRoutes, IModalSwapParamList } from './swap';
 import type { IBorrowReserveFormTab, IEarnExternalDraftOwner } from './tabEarn';
 import type {
-  EAvailableAssetsTypeEnum,
-  IEarnAvailableAsset,
-} from '../../types/earn';
-import type {
   IEarnAssetClass,
   IEarnAssetContractBalance,
   IEarnAssetContractResolver,
@@ -29,7 +25,6 @@ import type { ISwapToken } from '../../types/swap/types';
 export type IEarnPayWithToken = ISwapToken & { payWithAccountId?: string };
 
 export enum EModalStakingRoutes {
-  InvestmentDetails = 'InvestmentDetails',
   Stake = 'Stake',
   Withdraw = 'Withdraw',
   ManagePosition = 'ManagePosition',
@@ -43,14 +38,12 @@ export enum EModalStakingRoutes {
   ProtocolDetails = 'ProtocolDetails',
   ProtocolDetailsV2 = 'ProtocolDetailsV2',
   ProtocolDetailsV2Share = 'ProtocolDetailsV2Share',
-  AssetProtocolList = 'AssetProtocolList',
   ClaimOptions = 'ClaimOptions',
   WithdrawOptions = 'WithdrawOptions',
   PortfolioDetails = 'PortfolioDetails',
   HistoryList = 'HistoryList',
   BorrowHistoryList = 'BorrowHistoryList',
   EarnTokenSelect = 'EarnTokenSelect',
-  EarnAssetSearch = 'EarnAssetSearch',
   // Desktop Earn home guide for a wallet without positions (demo 10-22)
   EarnGuide = 'EarnGuide',
   // Pay with's token picker: Swap's, kept to the deposit's network (demo 10-25)
@@ -122,7 +115,6 @@ type IBorrowTokenSelectAction =
     };
 
 export type IModalStakingParamList = {
-  [EModalStakingRoutes.InvestmentDetails]: undefined;
   [EModalStakingRoutes.ProtocolDetails]: IBaseRouteParams & {
     symbol: string;
     provider: string;
@@ -350,10 +342,6 @@ export type IModalStakingParamList = {
     isInModalContext?: boolean;
     withdrawType?: IEarnWithdrawType;
   };
-  [EModalStakingRoutes.AssetProtocolList]: IBaseRouteParams & {
-    symbol: string;
-    filter?: boolean;
-  };
   [EModalStakingRoutes.PortfolioDetails]: IBaseRouteParams & {
     symbol: string;
     provider: string;
@@ -382,15 +370,5 @@ export type IModalStakingParamList = {
     action: 'stake' | 'unstake';
     currentTokenAddress?: string;
     onSelect?: (token: IEarnTokenItem) => void;
-  };
-  [EModalStakingRoutes.EarnAssetSearch]: {
-    availableAssetsByType: Partial<
-      Record<EAvailableAssetsTypeEnum, IEarnAvailableAsset[]>
-    >;
-    initialCategoryType?: EAvailableAssetsTypeEnum;
-    onAssetSelect?: (
-      asset: IEarnAvailableAsset,
-      categoryType: EAvailableAssetsTypeEnum,
-    ) => void;
   };
 };

@@ -180,11 +180,6 @@ const AmountInputGallery = LazyLoadPage(
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/AmountInput'),
 );
 
-const SelectableRowGallery = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/SelectableRow'),
-);
-
 const ButtonCompositionGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ButtonComposition'),
@@ -193,11 +188,6 @@ const ButtonCompositionGallery = LazyLoadPage(
 const AccordionGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/Accordion'),
-);
-
-const StepIndicatorGallery = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/StepIndicator'),
 );
 
 const OrderBookGallery = LazyLoadPage(
@@ -379,14 +369,6 @@ export const galleryScreenList: {
   {
     name: EGalleryRoutes.ComponentButtonComposition,
     component: ButtonCompositionGallery,
-  },
-  {
-    name: EGalleryRoutes.ComponentSelectableRow,
-    component: SelectableRowGallery,
-  },
-  {
-    name: EGalleryRoutes.ComponentStepIndicator,
-    component: StepIndicatorGallery,
   },
   {
     name: EGalleryRoutes.ComponentSesHardenRuntimeCheck,

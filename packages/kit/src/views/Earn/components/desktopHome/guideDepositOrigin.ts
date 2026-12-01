@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import BigNumber from 'bignumber.js';
 
 import { BaseUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
@@ -161,12 +162,28 @@ export function recordGuideDepositSubmitted(
       const saving = earnGuideStore.saveSubmitted(origin.scope, patch, token);
       reconciling.delete(origin.scope);
       earnGuideStore.clearReconciliation(origin.scope, token);
-      void saving.catch(() => {
-        console.error('Unable to record Earn guide progress');
+      void saving.catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'earn',
+            step: 'recordGuideProgress',
+            attemptId: token,
+            networkId: origin.networkId,
+          },
+          error,
+        );
       });
-    } catch {
+    } catch (error) {
       markPending();
-      console.error('Unable to record Earn guide progress');
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'earn',
+          step: 'recordGuideProgress',
+          attemptId: token,
+          networkId: origin.networkId,
+        },
+        error,
+      );
     }
   };
   unsubscribeScope = subscribeExternalGuideScope(check);

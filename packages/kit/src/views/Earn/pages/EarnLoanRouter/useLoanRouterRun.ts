@@ -9,6 +9,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { createEarnPreActionTracker } from '@onekeyhq/kit/src/views/Earn/tasks/earnPreActionTracker';
 import { createLateEarnOrderRecorder } from '@onekeyhq/kit/src/views/Earn/tasks/lateEarnOrderRecorder';
 import {
   getTaskAccountAddress,
@@ -354,8 +355,9 @@ export function useLoanRouterRun({
         let sendObserved = false;
         let confirmationClosed = false;
         let confirmationOutcomeObserved = false;
+        const preActions = createEarnPreActionTracker();
+        let cancelledDuringPreActions = false;
         let preActionGuardAttempts = 0;
-        let preActionsMayHaveStarted = false;
         let firstPreActionGuardFailed = false;
         let preActionGuardPending = false;
         let duplicatePreActionGuard = false;
@@ -368,12 +370,14 @@ export function useLoanRouterRun({
           claimInFlight ??= reservation.markUnknown();
           return claimInFlight;
         };
-        const releaseBeforeSend = () => {
+        const releaseBeforeSend = (retrySafeCancel = false) => {
           releaseInFlight ??= (async () => {
             try {
               await claimInFlight;
             } finally {
-              await reservation.release();
+              if (retrySafeCancel)
+                await reservation.release({ retrySafeCancel: true });
+              else await reservation.release();
             }
           })();
           return releaseInFlight;
@@ -443,7 +447,7 @@ export function useLoanRouterRun({
             } catch (error) {
               if (
                 preActionGuardAttempts === 1 &&
-                !preActionsMayHaveStarted &&
+                !preActions.mayHaveSideEffects &&
                 !sendObserved
               )
                 firstPreActionGuardFailed = true;
@@ -451,7 +455,21 @@ export function useLoanRouterRun({
             } finally {
               preActionGuardPending = false;
             }
-            preActionsMayHaveStarted = true;
+            preActions.guardPassed();
+          },
+          onPreActionsLifecycle: (event) => {
+            if (
+              preActions.record(event) &&
+              cancelledDuringPreActions &&
+              !sendObserved &&
+              !confirmationOutcomeObserved &&
+              !duplicateDestinationGuard &&
+              !preActions.mayHaveSideEffects
+            )
+              void releaseBeforeSend(true).then(
+                () => settle(undefined),
+                uncertain,
+              );
           },
           onBeforeSend: async (params) => {
             if (isSettled || confirmationOutcomeObserved || sendObserved) {
@@ -463,7 +481,7 @@ export function useLoanRouterRun({
               throw LOAN_UNKNOWN;
             }
             destinationGuardPending = true;
-            if (params && !params.preSendTx) preActionsMayHaveStarted = false;
+            preActions.beforeSend(params);
             try {
               assertLoanSendCurrent(plan);
               await assertLoanAccount(plan);
@@ -533,7 +551,7 @@ export function useLoanRouterRun({
                 if (
                   !sendObserved &&
                   !duplicateDestinationGuard &&
-                  !preActionsMayHaveStarted
+                  !preActions.mayHaveSideEffects
                 )
                   await releaseBeforeSend();
                 throw LOAN_STOPPED;
@@ -599,7 +617,7 @@ export function useLoanRouterRun({
             if (
               firstPreActionGuardFailed &&
               preActionGuardAttempts === 1 &&
-              !preActionsMayHaveStarted &&
+              !preActions.mayHaveSideEffects &&
               !sendObserved
             ) {
               failBeforeSend(LOAN_STOPPED);
@@ -620,8 +638,15 @@ export function useLoanRouterRun({
           onCancel: () => {
             confirmationClosed = true;
             if (sendObserved || duplicateDestinationGuard) uncertain();
-            else if (preActionsMayHaveStarted) {
-              void retainUnknown().then(uncertain, uncertain);
+            else if (preActions.mayHaveSideEffects) {
+              cancelledDuringPreActions = preActions.hasRunningAttempt;
+              void retainUnknown().then(() => {
+                if (releaseInFlight) return;
+                // The stored claim keeps the form locked until a late safe
+                // outcome releases it, even though this workflow has stopped.
+                if (cancelledDuringPreActions) settle(undefined);
+                else uncertain();
+              }, uncertain);
             } else
               void releaseBeforeSend().then(() => settle(undefined), uncertain);
           },
@@ -630,7 +655,7 @@ export function useLoanRouterRun({
             if (
               (!plan.isCurrent() || !(plan.isSendCurrent?.() ?? true)) &&
               !sendObserved &&
-              !preActionsMayHaveStarted &&
+              !preActions.mayHaveSideEffects &&
               !destinationGuardPending
             ) {
               confirmationClosed = true;

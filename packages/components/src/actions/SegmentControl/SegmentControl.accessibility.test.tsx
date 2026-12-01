@@ -8,6 +8,8 @@ import { SegmentControl } from '.';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -87,23 +89,36 @@ it('exposes controlled pressed state and supports keyboard selection when opted 
 });
 
 it('leaves existing controls unchanged when not opted in', () => {
-  render(<ControlledRanges expose={false} />);
+  const { container } = render(<ControlledRanges expose={false} />);
   expect(screen.queryByRole('button')).toBeNull();
+  expect(container.querySelector('[tabindex]')).toBeNull();
+  fireEvent.keyDown(screen.getByText('1M'), { key: 'Enter' });
+  expect(container.querySelector('[aria-pressed]')).toBeNull();
 });
 
-it('does not activate an opted-in disabled option', () => {
-  const onChange = jest.fn();
-  render(
-    <SegmentControl
-      options={disabledOptions}
-      value="1m"
-      onChange={onChange}
-      exposePressedState
-    />,
-  );
-  const button = screen.getByRole('button', { name: 'Unavailable' });
-  expect(button.getAttribute('aria-disabled')).toBe('true');
-  fireEvent.click(button);
-  fireEvent.keyDown(button, { key: 'Enter' });
-  expect(onChange).not.toHaveBeenCalled();
-});
+it.each([true, false])(
+  'does not activate a disabled option (pressed state %s)',
+  (exposePressedState) => {
+    const onChange = jest.fn();
+    render(
+      <SegmentControl
+        options={disabledOptions}
+        value="1m"
+        onChange={onChange}
+        exposePressedState={exposePressedState}
+      />,
+    );
+    const item = screen.getByText('Unavailable').parentElement;
+    expect(item).not.toBeNull();
+    if (!item) {
+      throw new OneKeyLocalError('Expected the segment to wrap its label');
+    }
+    expect(item.getAttribute('aria-disabled')).toBe(
+      exposePressedState ? 'true' : null,
+    );
+    expect(item.getAttribute('tabindex')).toBeNull();
+    fireEvent.click(item);
+    fireEvent.keyDown(item, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);

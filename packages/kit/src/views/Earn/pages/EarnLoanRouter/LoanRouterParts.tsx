@@ -9,22 +9,15 @@ import {
   HeightTransition,
   Icon,
   Image,
-  ScrollView,
-  SearchBar,
   SizableText,
   Skeleton,
   Spinner,
   Stack,
   XStack,
   YStack,
-  claimEscapePress,
   useMedia,
 } from '@onekeyhq/components';
-import type {
-  IColorTokens,
-  IElement,
-  IScrollViewRef,
-} from '@onekeyhq/components';
+import type { IColorTokens } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -57,8 +50,6 @@ import type {
   ILoanRouteBlock,
   ILoanRouteFacts,
   ILoanRouteMetrics,
-  ILoanRouterNetwork,
-  ILoanRouterOption,
 } from './loanRouter.utils';
 import type { IEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import type {
@@ -143,266 +134,6 @@ export function getLoanBlockText({
     default:
       return '';
   }
-}
-
-// ---------- The token lists of the two boxes ----------
-
-// Past this many tokens the list gets a search field
-const SEARCH_FROM = 8;
-// The rows' height, and the least of it kept where the modal leaves less room
-const LIST_MAX_HEIGHT = 360;
-const LIST_MIN_HEIGHT = 160;
-// Between a popover list and the modal's bottom edge
-const LIST_MODAL_GAP = 12;
-
-// Where a token is offered, side by side
-const NETWORKS_SHOWN = 3;
-function NetworkLogos({ networks }: { networks: ILoanRouterNetwork[] }) {
-  const shown = networks.slice(0, NETWORKS_SHOWN);
-  return (
-    <XStack ai="center" gap="$1" flexShrink={0}>
-      {shown.map((network) => (
-        <Token key={network.id} size="xs" tokenImageUri={network.logoURI} />
-      ))}
-      {networks.length > NETWORKS_SHOWN ? (
-        <SizableText size="$bodySm" color="$textSubdued">
-          {`+${networks.length - NETWORKS_SHOWN}`}
-        </SizableText>
-      ) : null}
-    </XStack>
-  );
-}
-
-/**
- * A box's token list, in the chip's popover as the lending repay form lists
- * its collaterals: the token's logo and symbol, the one in the box lighter
- */
-export function LoanTokenList({
-  testID,
-  options,
-  selectedSymbol,
-  onSelect,
-  isOpen = true,
-  closePopover,
-}: {
-  testID: string;
-  options: ILoanRouterOption[];
-  selectedSymbol: string;
-  onSelect: (symbol: string) => void;
-  // On narrow windows the list is a sheet, mounted while closed too
-  isOpen?: boolean;
-  closePopover: () => void;
-}) {
-  const intl = useIntl();
-  const [search, setSearch] = useState('');
-  const listRef = useRef<IElement>(null);
-  // Closed, the list forgets its search and its field lets go of the focus,
-  // so typing and Escape reach the modal again
-  useEffect(() => {
-    if (isOpen) {
-      return;
-    }
-    setSearch('');
-    if (platformEnv.isNative) {
-      return;
-    }
-    const focused = globalThis.document?.activeElement;
-    if (
-      focused instanceof HTMLElement &&
-      (listRef.current as HTMLElement | null)?.contains(focused)
-    ) {
-      focused.blur();
-    }
-  }, [isOpen]);
-  // A popover list ends inside the modal it opens from: the rows give up
-  // what would hang past the modal's bottom edge
-  const { gtMd } = useMedia();
-  const [listMaxHeight, setListMaxHeight] = useState(LIST_MAX_HEIGHT);
-  useEffect(() => {
-    if (!isOpen || !gtMd || platformEnv.isNative) {
-      setListMaxHeight(LIST_MAX_HEIGHT);
-      return;
-    }
-    let frame = 0;
-    let tries = 0;
-    const fit = () => {
-      const list = listRef.current as HTMLElement | null;
-      const modals = list?.ownerDocument.querySelectorAll(
-        '[data-testid="APP-Modal-Screen"]',
-      );
-      const modal = modals?.[modals.length - 1];
-      if (!list || !modal) {
-        return;
-      }
-      // The panel's placed box: the open animation scales what is inside it,
-      // so its top and unscaled height give where the list will end
-      let placed: HTMLElement = list;
-      for (
-        let element = list.parentElement;
-        element && element !== modal.ownerDocument.body;
-        element = element.parentElement
-      ) {
-        const { position } = getComputedStyle(element);
-        if (position === 'absolute' || position === 'fixed') {
-          placed = element;
-          break;
-        }
-      }
-      const { top } = placed.getBoundingClientRect();
-      // Not placed yet: the popover takes its place a frame or two late
-      if (top <= 0 && tries < 10) {
-        tries += 1;
-        frame = requestAnimationFrame(fit);
-        return;
-      }
-      const overflow =
-        top +
-        placed.offsetHeight -
-        (modal.getBoundingClientRect().bottom - LIST_MODAL_GAP);
-      if (overflow > 0) {
-        setListMaxHeight((height) =>
-          Math.max(LIST_MIN_HEIGHT, Math.floor(height - overflow)),
-        );
-      }
-    };
-    frame = requestAnimationFrame(fit);
-    return () => cancelAnimationFrame(frame);
-  }, [gtMd, isOpen]);
-  const shown = useMemo(() => {
-    const query = search.trim().toUpperCase();
-    return query
-      ? options.filter((option) => option.symbol.toUpperCase().includes(query))
-      : options;
-  }, [options, search]);
-  // The list opens on the token in the box, in the middle of the rows where
-  // there are rows above it to scroll past
-  const scrollRef = useRef<IScrollViewRef>(null);
-  const selectedRowRef = useRef<{ y: number; height: number } | undefined>(
-    undefined,
-  );
-  const viewHeightRef = useRef(0);
-  const hasScrolledRef = useRef(false);
-  const scrollToSelected = () => {
-    const row = selectedRowRef.current;
-    if (!row || !viewHeightRef.current) {
-      return;
-    }
-    hasScrolledRef.current = true;
-    scrollRef.current?.scrollTo({
-      y: Math.max(0, row.y - (viewHeightRef.current - row.height) / 2),
-      animated: false,
-    });
-  };
-  useEffect(() => {
-    if (!isOpen) {
-      hasScrolledRef.current = false;
-      return;
-    }
-    // A sheet mounted while closed has its rows placed already
-    scrollToSelected();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
-  return (
-    <YStack ref={listRef} testID={testID} p="$2" gap="$1">
-      {options.length > SEARCH_FROM ? (
-        <Stack px="$1" pb="$1">
-          <SearchBar
-            // Only while the list shows: a closed sheet's field mustn't take
-            // the focus when the modal opens
-            autoFocus={isOpen}
-            placeholder={intl.formatMessage({
-              id: ETranslations.global_search,
-            })}
-            value={search}
-            onChangeText={setSearch}
-            onKeyPress={(event) => {
-              if (event.nativeEvent.key === 'Escape' && isOpen) {
-                // The field keeps the press from the popover: the list
-                // closes, the modal under it stays
-                claimEscapePress();
-                closePopover();
-              }
-            }}
-          />
-        </Stack>
-      ) : null}
-      <ScrollView
-        ref={scrollRef}
-        maxHeight={listMaxHeight}
-        contentContainerStyle={{ gap: 2 }}
-        onLayout={(event) => {
-          viewHeightRef.current = event.nativeEvent.layout.height;
-          if (isOpen && !hasScrolledRef.current) {
-            scrollToSelected();
-          }
-        }}
-      >
-        {shown.length ? null : (
-          <SizableText
-            testID={`${testID}-empty`}
-            size="$bodyMd"
-            color="$textSubdued"
-            px="$3"
-            py="$2"
-          >
-            {intl.formatMessage({ id: ETranslations.global_no_results })}
-          </SizableText>
-        )}
-        {shown.map((option) => {
-          const isSelected =
-            option.symbol.toUpperCase() === selectedSymbol.toUpperCase();
-          const select = () => {
-            if (!isSelected) {
-              onSelect(option.symbol);
-            }
-            closePopover();
-          };
-          return (
-            <XStack
-              key={option.symbol}
-              testID={`${testID}-${option.symbol}`}
-              role="option"
-              aria-selected={isSelected}
-              py="$2"
-              px="$3"
-              gap="$2.5"
-              ai="center"
-              borderRadius="$2"
-              bg={isSelected ? '$bgHover' : undefined}
-              hoverStyle={isSelected ? undefined : { bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
-              cursor="pointer"
-              userSelect="none"
-              onPress={select}
-              onLayout={
-                isSelected
-                  ? (event) => {
-                      selectedRowRef.current = event.nativeEvent.layout;
-                      if (isOpen && !hasScrolledRef.current) {
-                        scrollToSelected();
-                      }
-                    }
-                  : undefined
-              }
-              {...buildKeyboardPressProps(select, 2)}
-            >
-              <Token size="sm" tokenImageUri={option.logoURI} />
-              <SizableText size="$bodyMdMedium" flex={1} numberOfLines={1}>
-                {option.symbol}
-              </SizableText>
-              <NetworkLogos networks={option.networks} />
-              {/* The check's place is kept, so the networks line up */}
-              {isSelected ? (
-                <Icon name="CheckLargeOutline" size="$4" color="$iconActive" />
-              ) : (
-                <Stack w="$4" h="$4" flexShrink={0} />
-              )}
-            </XStack>
-          );
-        })}
-      </ScrollView>
-    </YStack>
-  );
 }
 
 // ---------- The markets ----------

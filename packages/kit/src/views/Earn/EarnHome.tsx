@@ -63,7 +63,6 @@ import {
   useStakingPendingTxsByInfo,
 } from './hooks/useStakingPendingTxs';
 
-import type { IEarnBorrowPagerViewRef } from './components/EarnBorrowPagerView';
 import type { IStakePendingTx } from './hooks/useStakingPendingTxs';
 
 const BORROW_PENDING_REFRESH_DELAY = timerUtils.getTimeDurationMs({
@@ -102,7 +101,6 @@ function BasicEarnHome({
   overrideDefaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
   useSwipePager?: boolean;
-  earnBorrowPagerRef?: React.RefObject<IEarnBorrowPagerViewRef | null>;
 }) {
   const route = useAppRoute<ITabEarnParamList, ETabEarnRoutes.EarnHome>();
   const actions = useEarnActions();
@@ -909,7 +907,6 @@ export function EarnHomeWithProvider({
   defaultTab,
   tabsRef,
   useSwipePager,
-  earnBorrowPagerRef,
 }: {
   showHeader?: boolean;
   showContent?: boolean;
@@ -918,7 +915,6 @@ export function EarnHomeWithProvider({
   defaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
   useSwipePager?: boolean;
-  earnBorrowPagerRef?: React.RefObject<IEarnBorrowPagerViewRef | null>;
 }) {
   return (
     <AccountSelectorProviderMirror
@@ -937,7 +933,6 @@ export function EarnHomeWithProvider({
           overrideDefaultTab={defaultTab}
           tabsRef={tabsRef}
           useSwipePager={useSwipePager}
-          earnBorrowPagerRef={earnBorrowPagerRef}
         />
       </EarnProviderMirror>
     </AccountSelectorProviderMirror>

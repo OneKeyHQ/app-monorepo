@@ -388,7 +388,13 @@ it('refreshes cached bridge picks only for the current wallet source accounts', 
       depositSymbol: 'ETH',
       depositNetworkId: networkId,
     });
-    rememberPickedPayToken(sourceNetworkId, item);
+    rememberPickedPayToken(
+      sourceNetworkId,
+      item,
+      undefined,
+      undefined,
+      sourceAccountId === 'wallet-a-source' ? 'wallet-a' : 'wallet-b',
+    );
   }
   mockFetchSwapTokenDetails.mockResolvedValue([
     { ...token('30'), networkId: sourceNetworkId },
@@ -396,6 +402,7 @@ it('refreshes cached bridge picks only for the current wallet source accounts', 
   const { result } = renderHook(() =>
     usePayTokens({
       accountId: 'wallet-b-destination',
+      indexedAccountId: 'wallet-b',
       networkId,
       depositSymbol: 'ETH',
       acrossNetworks: true,
@@ -435,43 +442,55 @@ it('keeps a selected holding fallback out of cached token detail refreshes', asy
   expect(result.current.tokens).toContainEqual(item);
 });
 
-it('refreshes an accountless bridge pick when the market account also owns the source network', async () => {
-  const accountId = 'multi-network-account';
+it('keeps payer-bound balances isolated when wallets switch during refresh', async () => {
+  const accountA = 'payer-a';
+  const accountB = 'payer-b';
   const sourceNetworkId = 'evm--10';
-  mockWalletAccounts = [{ accountId, networkId: sourceNetworkId }];
-  const item = toPickedPayToken({
-    token: { ...token('10'), networkId: sourceNetworkId },
-    tokens: [],
-    depositSymbol: 'ETH',
-    depositNetworkId: networkId,
-  });
-  rememberPickedPayToken(sourceNetworkId, item);
-  mockFetchSwapTokenDetails.mockResolvedValue([
-    { ...token('30'), networkId: sourceNetworkId },
-  ]);
-  const { result } = renderHook(() =>
-    usePayTokens({
+  const pickOnSource = (accountId?: string) =>
+    toPickedPayToken({
+      token: { ...token('10'), networkId: sourceNetworkId },
+      tokens: [],
       accountId,
-      networkId,
       depositSymbol: 'ETH',
-      acrossNetworks: true,
-    }),
-  );
+      depositNetworkId: networkId,
+    });
+  const pickA = pickOnSource(accountA);
+  const pickB = { ...pickOnSource(accountB), amount: '20' };
+  expect(rememberPickedPayToken(sourceNetworkId, pickOnSource())).toBe(false);
+  expect(rememberPickedPayToken(sourceNetworkId, pickA)).toBe(true);
+  expect(rememberPickedPayToken(sourceNetworkId, pickB)).toBe(true);
+  expect(pickA.key).not.toBe(pickB.key);
 
-  await act(async () => {
-    await result.current.refresh();
+  mockWalletAccounts = [{ accountId: accountA, networkId: sourceNetworkId }];
+  const pendingA = Promise.withResolvers<ISwapToken[]>();
+  mockFetchSwapTokenDetails.mockReturnValueOnce(pendingA.promise);
+  const { result, rerender } = renderHook(
+    ({ accountId }: { accountId: string }) =>
+      usePayTokens({
+        accountId,
+        networkId,
+        depositSymbol: 'ETH',
+        acrossNetworks: true,
+      }),
+    { initialProps: { accountId: accountA } },
+  );
+  let refreshA: Promise<void> | undefined;
+  act(() => {
+    refreshA = result.current.refresh();
   });
+  await waitFor(() => expect(mockFetchSwapTokenDetails).toHaveBeenCalled());
 
-  expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(1);
-  expect(mockFetchSwapTokenDetails).toHaveBeenCalledWith(
-    expect.objectContaining({
-      accountId,
-      accountAddress: `address-${accountId}`,
-      networkId: sourceNetworkId,
-      contractAddress,
-    }),
-  );
-  expect(result.current.tokens).toContainEqual({ ...item, amount: '30' });
+  mockWalletAccounts = [{ accountId: accountB, networkId: sourceNetworkId }];
+  rerender({ accountId: accountB });
+  expect(result.current.tokens).toEqual([pickB]);
+  await act(async () => {
+    pendingA.resolve([{ ...token('30'), networkId: sourceNetworkId }]);
+    await refreshA;
+  });
+  expect(result.current.tokens).toEqual([pickB]);
+  mockWalletAccounts = [{ accountId: accountA, networkId: sourceNetworkId }];
+  rerender({ accountId: accountA });
+  expect(result.current.tokens).toEqual([{ ...pickA, amount: '30' }]);
 });
 
 it('binds held and remembered same-symbol payments to the active offer contract', () => {
@@ -515,6 +534,7 @@ it('binds held and remembered same-symbol payments to the active offer contract'
   const cached = toPickedPayToken({
     token: { ...token('0'), contractAddress: cachedContract },
     tokens: [],
+    accountId: mockOwnerAccountId,
     depositToken: { address: cachedContract },
     depositSymbol: 'USDC',
     depositNetworkId: networkId,

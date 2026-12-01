@@ -211,7 +211,7 @@ class ServiceStaking extends ServiceBase {
     string,
     {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent' | 'synced';
+      state: 'pending' | 'retryable' | 'sent';
       guardHistory: boolean;
       order?: IAddEarnOrderParams;
     }
@@ -315,6 +315,17 @@ class ServiceStaking extends ServiceBase {
   }) {
     const result = await this.earnFunding.recordExternalSwapAcceptance(params);
     if (result.changedScope) this.notifyEarnFundingChanged(result.changedScope);
+    if (!result.recorded) {
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'recordExternalAcceptance',
+        attemptId: params.uuid,
+        networkId: params.networkId,
+        reason: result.changedScope
+          ? 'conflictingAcceptance'
+          : 'noMatchingClaim',
+      });
+    }
     return result.recorded;
   }
 
@@ -331,6 +342,14 @@ class ServiceStaking extends ServiceBase {
     )
       return funding;
     const { sender } = funding.swapRecovery;
+    const log = (reason: string) =>
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'recoverSwap',
+        attemptId: funding.swapTxUuid,
+        networkId: sender.networkId,
+        reason,
+      });
     const matchesSender = async () => {
       const current =
         await this.backgroundApi.serviceAccount.getAccountAddressForApi({
@@ -342,7 +361,10 @@ class ServiceStaking extends ServiceBase {
         ? current.toLowerCase() === sender.address.toLowerCase()
         : current === sender.address;
     };
-    if (!(await matchesSender())) return funding;
+    if (!(await matchesSender())) {
+      log('payerChanged');
+      return funding;
+    }
     const fact =
       await this.backgroundApi.serviceSend.resolveBroadcastAcceptanceFactByUuid(
         {
@@ -352,7 +374,12 @@ class ServiceStaking extends ServiceBase {
           expectedAccountAddress: sender.address,
         },
       );
-    if (fact.status !== 'accepted' || !(await matchesSender())) return funding;
+    if (fact.status !== 'accepted' || !(await matchesSender())) {
+      log(
+        fact.status !== 'accepted' ? 'acceptanceUnavailable' : 'payerChanged',
+      );
+      return funding;
+    }
     const result = await this.earnFunding.recoverSwapFunding(
       scope,
       funding.swapTxUuid,
@@ -362,6 +389,7 @@ class ServiceStaking extends ServiceBase {
     if (result.applied) {
       this.notifyEarnFundingChanged(scope);
     }
+    log(result.applied ? 'preexistingBroadcastRecovered' : 'claimUnchanged');
     return result.funding;
   }
 
@@ -373,6 +401,14 @@ class ServiceStaking extends ServiceBase {
       await this.earnFunding.getDestinationRecoveryCandidate(scope);
     if (!candidate) return this.earnFunding.getFunding(scope);
     const { recovery } = candidate;
+    const log = (reason: string) =>
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'recoverDestination',
+        attemptId: recovery.uuid,
+        networkId: recovery.networkId,
+        reason,
+      });
     if (accountUtils.isExternalAccount({ accountId: recovery.accountId }))
       return this.earnFunding.getFunding(scope);
     const matchesAccount = async () => {
@@ -388,7 +424,10 @@ class ServiceStaking extends ServiceBase {
           : current === recovery.accountAddress),
       );
     };
-    if (!(await matchesAccount())) return this.earnFunding.getFunding(scope);
+    if (!(await matchesAccount())) {
+      log('payerChanged');
+      return this.earnFunding.getFunding(scope);
+    }
     const fact =
       await this.backgroundApi.serviceSend.resolveBroadcastAcceptanceFactByUuid(
         {
@@ -405,20 +444,57 @@ class ServiceStaking extends ServiceBase {
       fact.networkId !== recovery.networkId ||
       !fact.txid?.trim() ||
       !(await matchesAccount())
-    )
+    ) {
+      log('acceptanceUnavailableOrMismatched');
       return this.earnFunding.getFunding(scope);
+    }
     const result = await this.earnFunding.recoverDestinationFunding(
       scope,
       candidate,
       fact.txid,
     );
     if (result.applied) this.notifyEarnFundingChanged(scope);
+    log(result.applied ? 'preexistingBroadcastRecovered' : 'claimUnchanged');
     return result.funding;
   }
 
   @backgroundMethod()
   async changeEarnFunding(scope: string, change: IEarnFundingChange) {
-    const result = await this.earnFunding.changeFunding(scope, change);
+    const attemptId =
+      (change?.type === 'claim' &&
+        (change.swapTxUuid ?? change.destinationRecovery?.uuid)) ||
+      (change && typeof change === 'object' && 'attemptId' in change
+        ? change.attemptId
+        : undefined);
+    const result = await this.earnFunding
+      .changeFunding(scope, change)
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'changeFunding',
+            attemptId,
+            reason: 'storageFailed',
+          },
+          error,
+        );
+        throw error;
+      });
+    if (result.applied || result.funding?.status === 'unknown') {
+      let reason = result.applied ? 'applied' : 'claimUnchanged';
+      if (result.funding?.status === 'unknown' && result.funding.txIdConflict) {
+        reason = 'conflictingAcceptance';
+      }
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'changeFunding',
+        attemptId:
+          result.funding?.swapTxUuid ??
+          result.funding?.destinationRecovery?.uuid ??
+          attemptId,
+        reason,
+      });
+    }
     if (result.applied) {
       this.notifyEarnFundingChanged(scope);
       if (result.consumedScope) {
@@ -3141,13 +3217,7 @@ class ServiceStaking extends ServiceBase {
       } as const;
     }
     if (isCurrent === false) {
-      if (attemptId)
-        this.earnOrderRecordAttempts.set(attemptId, {
-          identity,
-          guardHistory,
-          order: recoveryOrder,
-          state: 'sent',
-        });
+      if (attemptId) this.earnOrderRecordAttempts.delete(attemptId);
       return {
         localStatus: options?.preserveExistingTx ? 'existing' : 'superseded',
         remoteStatus: 'skipped',
@@ -3160,25 +3230,37 @@ class ServiceStaking extends ServiceBase {
         ...(options?.remoteSync === 'once' ? { maxAttempts: 1 as const } : {}),
       });
       if (result?.retryable) remoteStatus = 'pending';
-    } catch (_e) {
-      // ignore error, continue
+    } catch (error) {
       remoteStatus = 'failed';
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'earn',
+          step: 'syncOrder',
+          networkId: order.networkId,
+          attemptId,
+        },
+        error,
+      );
       defaultLogger.staking.order.updateOrderStatusError({
         status: order.status,
       });
     }
     if (attemptId) {
-      this.earnOrderRecordAttempts.set(attemptId, {
-        identity,
-        guardHistory,
-        order: recoveryOrder,
-        state:
-          guardHistory &&
-          remoteStatus === 'synced' &&
-          order.status === EDecodedTxStatus.Pending
-            ? 'synced'
-            : 'sent',
-      });
+      if (
+        guardHistory &&
+        remoteStatus === 'synced' &&
+        order.status === EDecodedTxStatus.Pending
+      ) {
+        // EarnOrders retains this attempt for durable duplicate detection.
+        this.earnOrderRecordAttempts.delete(attemptId);
+      } else {
+        this.earnOrderRecordAttempts.set(attemptId, {
+          identity,
+          guardHistory,
+          order: recoveryOrder,
+          state: 'sent',
+        });
+      }
     }
     return {
       localStatus: isCurrent === undefined ? 'unavailable' : 'saved',
@@ -3202,7 +3284,7 @@ class ServiceStaking extends ServiceBase {
     tx: IChangedPendingTxInfo;
     attempt: {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent' | 'synced';
+      state: 'pending' | 'retryable' | 'sent';
     };
   }) {
     if (
@@ -3325,10 +3407,8 @@ class ServiceStaking extends ServiceBase {
       return finalized;
     } finally {
       if (this.earnOrderRecordAttempts.get(recordAttemptId) === lease) {
-        this.earnOrderRecordAttempts.set(
-          recordAttemptId,
-          finalized ? { ...attempt, state: 'synced' } : attempt,
-        );
+        if (finalized) this.earnOrderRecordAttempts.delete(recordAttemptId);
+        else this.earnOrderRecordAttempts.set(recordAttemptId, attempt);
       }
     }
   }
@@ -3427,7 +3507,7 @@ class ServiceStaking extends ServiceBase {
         const attempt = order?.recordAttemptId
           ? this.earnOrderRecordAttempts.get(order.recordAttemptId)
           : undefined;
-        if (order && attempt?.guardHistory && attempt.state !== 'synced') {
+        if (order && attempt?.guardHistory) {
           if (await this.recoverGuardedEthenaOrder({ order, tx, attempt }))
             updatedOrders.push({ tx, order: { ...order, status: tx.status } });
         } else {
@@ -3459,8 +3539,11 @@ class ServiceStaking extends ServiceBase {
             });
           }
         }
-      } catch (_e) {
-        // ignore error, continue loop
+      } catch (error) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'updateOrder', networkId: tx.networkId },
+          error,
+        );
         defaultLogger.staking.order.updateOrderStatusError({
           status: tx.status,
         });
@@ -3537,10 +3620,7 @@ class ServiceStaking extends ServiceBase {
         attempt.identity === identity &&
         attempt.state === 'sent'
       )
-        this.earnOrderRecordAttempts.set(params.expectedRecordAttemptId, {
-          ...attempt,
-          state: 'synced',
-        });
+        this.earnOrderRecordAttempts.delete(params.expectedRecordAttemptId);
     }
     defaultLogger.staking.order.updateOrderStatusByTxId({
       status: params.status,

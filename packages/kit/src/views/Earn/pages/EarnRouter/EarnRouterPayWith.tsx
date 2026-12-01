@@ -18,6 +18,7 @@ import {
   listPayTokensAcrossNetworks,
   matchesEarnDepositToken,
   mergePickedPayTokens,
+  parsePickedPayTokenKey,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
   withPickedTokenDetails,
@@ -29,7 +30,6 @@ import type { IntlShape } from 'react-intl';
 // Tokens picked in Pay with's picker that the wallet's list lacks (none
 // held, or one Pay with's own list leaves out), by network: a form drawn
 // again (another protocol, the details page's tabs) still finds the pick
-const LEGACY_OWNER = 'legacy';
 const pickedPayTokens = new Map<string, Map<string, IEarnRouterPayToken[]>>();
 const pickedPayTokenListeners = new Set<() => void>();
 const NO_PICKED_PAY_TOKENS: IEarnRouterPayToken[] = [];
@@ -43,16 +43,30 @@ export type IPickedPayOwner = {
   subscribe: (listener: () => void) => () => void;
 };
 
-const ownerKey = (owner?: IPickedPayOwner) => owner?.token ?? LEGACY_OWNER;
+const ownerKey = (owner: IPickedPayOwner | undefined, pickerOwnerKey: string) =>
+  owner
+    ? `external:${owner.token}`
+    : pickerOwnerKey && `internal:${pickerOwnerKey}`;
 
 export function rememberPickedPayToken(
   networkId: string,
   item: IEarnRouterPayToken,
   expectedItem?: IEarnRouterPayToken,
   owner?: IPickedPayOwner,
+  pickerOwnerKey = item.accountId ?? '',
 ) {
-  if (owner && !owner.isCurrent()) return false;
-  const key = ownerKey(owner);
+  const keyParts = parsePickedPayTokenKey(item.key);
+  if (
+    !item.accountId ||
+    item.networkId !== networkId ||
+    keyParts?.accountId !== item.accountId ||
+    keyParts.networkId !== networkId ||
+    (owner && !owner.isCurrent())
+  ) {
+    return false;
+  }
+  const key = ownerKey(owner, pickerOwnerKey);
+  if (!key) return false;
   const networks =
     pickedPayTokens.get(key) ?? new Map<string, IEarnRouterPayToken[]>();
   const picks = networks.get(networkId) ?? NO_PICKED_PAY_TOKENS;
@@ -68,17 +82,18 @@ export function rememberPickedPayTokenIfMissing(
   networkId: string,
   item: IEarnRouterPayToken,
   owner?: IPickedPayOwner,
+  pickerOwnerKey = item.accountId ?? '',
 ) {
   if (owner && !owner.isCurrent()) return;
   if (
     pickedPayTokens
-      .get(ownerKey(owner))
+      .get(ownerKey(owner, pickerOwnerKey))
       ?.get(networkId)
       ?.some((pick) => pick.key === item.key)
   ) {
     return;
   }
-  rememberPickedPayToken(networkId, item, undefined, owner);
+  rememberPickedPayToken(networkId, item, undefined, owner, pickerOwnerKey);
 }
 
 // A pick carries what the picker had: a popular token chip has no price, and
@@ -89,15 +104,19 @@ export async function refreshPickedPayToken({
   networkId,
   item,
   owner,
+  pickerOwnerKey = item.accountId ?? '',
 }: {
   accountId: string;
   networkId: string;
   item: IEarnRouterPayToken;
   owner?: IPickedPayOwner;
+  pickerOwnerKey?: string;
 }) {
   if (
     item.isHoldingFallback ||
-    (item.accountId && item.accountId !== accountId)
+    !accountId ||
+    item.accountId !== accountId ||
+    item.networkId !== networkId
   ) {
     return;
   }
@@ -111,17 +130,17 @@ export async function refreshPickedPayToken({
         !owner.isCurrent())
     )
       return;
-    const accountAddress = accountId
-      ? await backgroundApiProxy.serviceAccount
-          .getAccountAddressForApi({ accountId, networkId })
-          .catch(() => undefined)
-      : undefined;
+    const accountAddress =
+      await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      });
     if (owner && !owner.isCurrent()) return;
-    if (item.accountId && !accountAddress) return;
+    if (!accountAddress) return;
     const details = await backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
       networkId,
       accountAddress,
-      accountId: accountAddress ? accountId : undefined,
+      accountId,
       contractAddress: item.token.address,
       currency: USD_CURRENCY_ID,
     });
@@ -139,6 +158,7 @@ export async function refreshPickedPayToken({
         withPickedTokenDetails(item, detail),
         item,
         owner,
+        pickerOwnerKey,
       );
     }
   } catch {
@@ -190,6 +210,7 @@ function usePickedPayTokens(key?: string, networkId?: string) {
 // bridged to the deposit's network first)
 export function usePayTokens({
   accountId,
+  indexedAccountId,
   networkId,
   depositSymbol,
   depositToken,
@@ -197,6 +218,7 @@ export function usePayTokens({
   acrossNetworks = false,
 }: {
   accountId: string;
+  indexedAccountId?: string;
   networkId: string;
   depositSymbol: string;
   depositToken?: { address?: string; isNative?: boolean };
@@ -263,7 +285,8 @@ export function usePayTokens({
       wallet.subscribeOwner,
     ],
   );
-  const picksKey = isExternalOwner ? owner?.token : LEGACY_OWNER;
+  const pickerOwnerKey = isExternalOwner ? '' : indexedAccountId || accountId;
+  const picksKey = ownerKey(owner, pickerOwnerKey);
   const group = useMemo(
     () =>
       ownerMatchesForm
@@ -371,8 +394,8 @@ export function usePayTokens({
         ? [...(networks?.values() ?? [])].flat()
         : (networks?.get(networkId) ?? []);
       const refreshes = picks.flatMap((item) => {
-        const pickNetworkId = item.networkId || networkId;
-        const pickAccountId = item.accountId || accountId;
+        const pickNetworkId = item.networkId;
+        const pickAccountId = item.accountId;
         if (!pickAccountId) return [];
         const isInWallet =
           (pickNetworkId === networkId && pickAccountId === accountId) ||
@@ -390,6 +413,7 @@ export function usePayTokens({
                 networkId: pickNetworkId,
                 item,
                 owner,
+                pickerOwnerKey,
               }),
             ]
           : [];
@@ -403,6 +427,7 @@ export function usePayTokens({
       networkId,
       owner,
       ownerMatchesForm,
+      pickerOwnerKey,
       picksKey,
       refreshWallet,
       isExternalOwner,
@@ -417,6 +442,7 @@ export function usePayTokens({
     hasError: ownerMatchesForm && wallet.hasError,
     isExternalOwner,
     owner,
+    pickerOwnerKey,
     isNetworkEmpty,
     refresh,
   };

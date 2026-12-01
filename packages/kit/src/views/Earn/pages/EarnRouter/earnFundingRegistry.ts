@@ -6,6 +6,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -244,6 +245,13 @@ export function reserveEarnFunding(
         throw new OneKeyLocalError('Earn funding ownership changed');
       }
       if (attempt.claimed) return;
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'reserveBeforeSend',
+        attemptId: swapTxUuid ?? destinationRecovery?.uuid ?? attemptId,
+        networkId:
+          swapRecovery?.sender.networkId ?? destinationRecovery?.networkId,
+      });
       const { applied } = await changeFunding(scope, {
         type: 'claim',
         attemptId,

@@ -20,6 +20,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { SUPPORT_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { ISwapStep, ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapStepStatus } from '@onekeyhq/shared/types/swap/types';
@@ -130,7 +131,10 @@ const PreSwapConfirmResult = ({
         },
         (error: unknown) => {
           if (current) {
-            console.error('Failed to build explorer URL:', error);
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'funding', step: 'buildExplorerUrl' },
+              error,
+            );
             setExplorer(undefined);
           }
         },

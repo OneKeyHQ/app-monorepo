@@ -124,25 +124,6 @@ function ProfitInfo({
                     }),
                   )}% ${rewardUnit}`}
                 </SizableText>
-                {/* {apys ? (
-                  <Popover
-                    floatingPanelProps={{
-                      w: 320,
-                    }}
-                    title={intl.formatMessage({
-                      id: ETranslations.earn_rewards,
-                    })}
-                    renderTrigger={
-                      <IconButton
-                        icon="CoinsAddOutline"
-                        size="small"
-                        variant="tertiary"
-                      />
-                    }
-                    renderContent={<ProtocolApyRewards details={details} />}
-                    placement="top"
-                  />
-                ) : null} */}
               </XStack>
             </GridItem>
           ) : null}

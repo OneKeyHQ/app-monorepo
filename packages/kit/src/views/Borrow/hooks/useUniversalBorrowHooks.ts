@@ -15,6 +15,7 @@ import { useEarnRiskWarningGate } from '@onekeyhq/kit/src/views/Staking/componen
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -510,9 +511,10 @@ export function useUniversalBorrowRepayWithCollateral({
                 resolveOnce({ status: 'success', data });
               } catch (error) {
                 if (settled) {
-                  console.error(
-                    'Unable to complete Borrow confirmation callback',
-                  );
+                  defaultLogger.staking.page.workflowDiagnostic({
+                    flow: 'borrow',
+                    step: 'confirmationCallback',
+                  });
                 } else {
                   rejectOnce(error);
                 }
@@ -1014,7 +1016,10 @@ export function useUniversalBorrowRepayWithCollateral({
                   onCompleted();
                 } else {
                   onCallbackFailed();
-                  console.error('Unable to record late Borrow order');
+                  defaultLogger.staking.page.workflowDiagnostic({
+                    flow: 'borrow',
+                    step: 'recordLateOrder',
+                  });
                 }
                 return accepted;
               },

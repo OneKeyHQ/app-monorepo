@@ -1,11 +1,13 @@
 import memoizee from 'memoizee';
 
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   // eslint-disable-next-line @typescript-eslint/no-restricted-imports
   atom,
   createJotaiContext,
 } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
+import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 import type {
   EAvailableAssetsTypeEnum,
   IEarnPermitCache,
@@ -43,16 +45,29 @@ export const earnAtom = memoizee(() =>
     }),
     (get, set, arg: typeof INIT | IEarnAtomData) => {
       if (arg === INIT) {
-        void backgroundApiProxy.simpleDb.earn.getEarnData().then((data) => {
-          set(basicEarnAtom(), {
-            ...data,
-            earnAccount: data.earnAccount || {},
-            availableAssetsByType: data.availableAssetsByType || {},
-            recommendedTokens: data.recommendedTokens || [],
-            refreshTrigger: data.refreshTrigger || 0,
-          });
-          set(earnStorageReadyAtom(), true);
-        });
+        const read = () => backgroundApiProxy.simpleDb.earn.getEarnData();
+        void read()
+          .catch(read)
+          .then(
+            (data) => {
+              set(basicEarnAtom(), {
+                ...data,
+                earnAccount: data.earnAccount || {},
+                availableAssetsByType: data.availableAssetsByType || {},
+                recommendedTokens: data.recommendedTokens || [],
+                refreshTrigger: data.refreshTrigger || 0,
+              });
+              set(earnStorageReadyAtom(), true);
+            },
+            () => {
+              if (!get(earnStorageReadyAtom())) {
+                Toast.error({
+                  title: ETranslations.global_unknown_error,
+                  message: ETranslations.global_unknown_error_retry_message,
+                });
+              }
+            },
+          );
       } else {
         set(basicEarnAtom(), arg);
       }

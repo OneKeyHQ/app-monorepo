@@ -703,6 +703,21 @@ class ServiceSend extends ServiceBase {
     networkId: string;
     expectedAccountAddress?: string;
   }) {
+    const log = (reason: string, error?: unknown) =>
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'resolveBroadcastAcceptance',
+          attemptId: uuid,
+          networkId,
+          reason,
+        },
+        error,
+      );
+    const unknown = (reason: string, error?: unknown) => {
+      log(reason, error);
+      return { status: 'unknown' as const };
+    };
     try {
       if (accountUtils.isExternalAccount({ accountId })) {
         const fact = await this.getExternalEarnSwapAcceptance({
@@ -711,7 +726,7 @@ class ServiceSend extends ServiceBase {
           networkId,
           expectedAccountAddress,
         });
-        if (!fact) return { status: 'unknown' as const };
+        if (!fact) return unknown('externalAcceptanceMissing');
         let sourceTxFailed = false;
         try {
           const detail =
@@ -730,8 +745,9 @@ class ServiceSend extends ServiceBase {
             normalize(detail.data.tx) === normalize(fact.txid) &&
             detail.data.status === EOnChainHistoryTxStatus.Failed,
           );
-        } catch {
+        } catch (error) {
           // An unavailable finality lookup does not invalidate acceptance.
+          log('sourceFinalityUnavailable', error);
         }
         const latest = await this.getExternalEarnSwapAcceptance({
           uuid,
@@ -745,7 +761,7 @@ class ServiceSend extends ServiceBase {
           latest.attemptId !== fact.attemptId ||
           latest.txid !== fact.txid
         )
-          return { status: 'unknown' as const };
+          return unknown('externalAcceptanceChanged');
         return {
           status: 'accepted' as const,
           uuid,
@@ -764,7 +780,7 @@ class ServiceSend extends ServiceBase {
         record.supersededSignedTxs?.length ||
         !record.signedTx?.txid?.trim()
       )
-        return { status: 'unknown' as const };
+        return unknown('broadcastRecordMissingOrMismatched');
       const { signedTx } = record;
       let sourceTxFailed = false;
       try {
@@ -787,11 +803,13 @@ class ServiceSend extends ServiceBase {
             chainTx.status !== EOnChainHistoryTxStatus.Failed)
         );
         if (!isTerminalMatch && !record.isBroadcast)
-          return { status: 'unknown' as const };
+          return unknown('broadcastUnconfirmed');
         sourceTxFailed =
           isTerminalMatch && chainTx?.status === EOnChainHistoryTxStatus.Failed;
-      } catch {
-        if (!record.isBroadcast) return { status: 'unknown' as const };
+      } catch (error) {
+        if (!record.isBroadcast)
+          return unknown('sourceFinalityUnavailable', error);
+        log('sourceFinalityUnavailable', error);
       }
       const latest = await this.broadcastRecords.getRecord(uuid);
       if (
@@ -802,7 +820,7 @@ class ServiceSend extends ServiceBase {
         latest.signedTx.rawTx !== signedTx.rawTx ||
         latest.signedTx.txid !== signedTx.txid
       )
-        return { status: 'unknown' as const };
+        return unknown('broadcastRecordChanged');
       return {
         status: 'accepted' as const,
         uuid,
@@ -811,8 +829,8 @@ class ServiceSend extends ServiceBase {
         txid: signedTx.txid,
         ...(sourceTxFailed ? { sourceTxFailed: true as const } : {}),
       };
-    } catch {
-      return { status: 'unknown' as const };
+    } catch (error) {
+      return unknown('broadcastLookupFailed', error);
     }
   }
 

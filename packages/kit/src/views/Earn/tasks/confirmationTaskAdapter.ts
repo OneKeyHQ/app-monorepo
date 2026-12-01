@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import type {
   IEarnTransactionTaskAdapter,
@@ -80,8 +81,11 @@ export function createEarnConfirmationTaskAdapter<
     } catch (error) {
       try {
         onObserverError(error);
-      } catch {
-        console.error('Unable to report Earn task observer error');
+      } catch (reporterError) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'notifyTaskObserver' },
+          reporterError,
+        );
       }
     }
   };

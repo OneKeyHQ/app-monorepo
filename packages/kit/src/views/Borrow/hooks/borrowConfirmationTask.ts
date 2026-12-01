@@ -10,6 +10,7 @@ import type { IEarnSingleTransactionStep } from '@onekeyhq/kit/src/views/Earn/ta
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { createEarnTransactionTaskController } from '@onekeyhq/kit/src/views/Earn/tasks/transactionTaskController';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
@@ -142,14 +143,20 @@ export function createBorrowConfirmationAdapter<
     if (!id || !fundingGuard || pendingFundingFacts.has(id)) return;
     const pending = fundingGuard.onAccepted(id).catch(() => {
       pendingFundingFacts.delete(id);
-      console.error('Unable to record accepted Borrow funding');
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'borrow',
+        step: 'recordAcceptedFunding',
+      });
     });
     pendingFundingFacts.set(id, pending);
   };
   const releaseSafeFunding = () => {
     if (fundingGuard) {
       void fundingGuard.onSafeCancel().catch(() => {
-        console.error('Unable to release unsubmitted Borrow funding');
+        defaultLogger.staking.page.workflowDiagnostic({
+          flow: 'borrow',
+          step: 'releaseUnsubmittedFunding',
+        });
       });
     }
   };
@@ -200,8 +207,15 @@ export function createBorrowConfirmationAdapter<
   const observeLateOrder = createLateEarnOrderObserver({
     accountId: identity.accountId,
     networkId: identity.networkId,
-    onError: () => {
-      console.error('Unable to record late Borrow order');
+    onError: (error) => {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'borrow',
+          step: 'recordLateOrder',
+          networkId: identity.networkId,
+        },
+        error,
+      );
     },
   });
   const confirmation = createEarnConfirmationTaskAdapter<
@@ -285,7 +299,10 @@ export function createBorrowConfirmationAdapter<
               if (canRelease) await fundingGuard?.onSafeCancel();
               safePreSendFailure = canRelease;
             } catch {
-              console.error('Unable to release unsubmitted Borrow funding');
+              defaultLogger.staking.page.workflowDiagnostic({
+                flow: 'borrow',
+                step: 'releaseUnsubmittedFunding',
+              });
             }
             try {
               callbacks.onFail(error);
@@ -384,8 +401,11 @@ export function createBorrowConfirmationAdapter<
     },
     onFail: onFail ? (error) => onFail(error) : undefined,
     onCancel: onCancel ? () => onCancel() : undefined,
-    onObserverError: () => {
-      console.error('Unable to update Borrow task state');
+    onObserverError: (error) => {
+      defaultLogger.staking.page.workflowDiagnostic(
+        { flow: 'borrow', step: 'updateTask', networkId: identity.networkId },
+        error,
+      );
     },
     getTxid: getBorrowTxid,
     failureCertainty: () => (safePreSendFailure ? 'beforeSend' : 'unknown'),

@@ -235,7 +235,6 @@ jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: () => null,
 }));
-jest.mock('../StakingAmountInput/StakingAmountInputSkeleton', () => ({}));
 jest.mock('../ProtocolDisplayShared', () => ({}));
 jest.mock('../ProtocolDetails/PendleSharedComponents', () => ({
   usePendleTransactionDetails: () => [],

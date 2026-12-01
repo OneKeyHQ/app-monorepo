@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { createEarnConfirmationTaskAdapter } from './confirmationTaskAdapter';
 import { createEarnWorkflowTaskController } from './earnWorkflowTaskController';
@@ -986,7 +987,7 @@ it('continues and reports when the observer error reporter itself throws', async
   const reportError = jest.fn(() => {
     throw new OneKeyLocalError('reporter failed');
   });
-  const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const log = jest.spyOn(defaultLogger.staking.page, '_emitLog');
   try {
     const task = createEarnWorkflowTask({
       taskId: 'throwing-reporter',
@@ -1012,7 +1013,9 @@ it('continues and reports when the observer error reporter itself throws', async
     expect(controller.getTask().steps[0].status.type).toBe('completed');
     expect(reportError).toHaveBeenCalledWith(observerError);
     expect(log).toHaveBeenCalledWith(
-      'Unable to report Earn task observer error',
+      'workflowDiagnostic',
+      [expect.objectContaining({ flow: 'earn', step: 'notifyTaskObserver' })],
+      [expect.objectContaining({ type: 'local' })],
     );
   } finally {
     log.mockRestore();

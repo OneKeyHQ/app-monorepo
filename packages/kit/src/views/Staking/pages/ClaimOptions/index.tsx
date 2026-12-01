@@ -112,7 +112,10 @@ const ClaimOptions = () => {
                   : undefined),
               })
               .catch(() => {
-                console.error('Unable to record a submitted Babylon claim');
+                defaultLogger.staking.page.workflowDiagnostic({
+                  flow: 'earn',
+                  step: 'recordBabylonClaim',
+                });
               });
           }
         },

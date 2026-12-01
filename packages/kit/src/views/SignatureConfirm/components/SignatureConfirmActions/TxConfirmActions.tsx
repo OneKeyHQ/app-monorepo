@@ -609,8 +609,16 @@ function TxConfirmActions(props: IProps) {
             attemptId: submitId,
             status: 'noSideEffect',
           });
-        } catch {
-          console.error('Unable to report pre-action outcome');
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
         }
         throw new SafePreActionsGuardError(
           'Unable to begin pre-action tracking',
@@ -622,8 +630,16 @@ function TxConfirmActions(props: IProps) {
             attemptId: submitId,
             status: 'noSideEffect',
           });
-        } catch {
-          console.error('Unable to report pre-action outcome');
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
         }
         return;
       }
@@ -679,8 +695,16 @@ function TxConfirmActions(props: IProps) {
       if (preActionsInFlight) {
         try {
           onPreActionsLifecycle?.({ attemptId: submitId, status: 'unknown' });
-        } catch {
-          console.error('Unable to report pre-action outcome');
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
         }
       }
       if (handleInfiniFailureExit(e)) return;

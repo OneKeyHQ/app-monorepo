@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { createEarnWorkflowTaskController } from './earnWorkflowTaskController';
@@ -53,8 +54,11 @@ export function createEarnRegistrationTask<
     initialContext: {},
     isCurrent,
     expiredMessage: 'Earn registration expired',
-    onAsyncError: () => {
-      console.error('Unable to update Earn registration task');
+    onAsyncError: (error) => {
+      defaultLogger.staking.page.workflowDiagnostic(
+        { flow: 'earn', step: 'registerTask' },
+        error,
+      );
     },
     getAdapter: (step, context) => {
       if (step.id === 'sign' && sign)

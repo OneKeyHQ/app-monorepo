@@ -11,6 +11,69 @@ function createFundingEntity(storage = createMemoryStorage(null)) {
 
 const scope = 'wallet-a|evm--1|wallet-a-base|evm--8453|vault-a';
 
+it('rejects new claims at capacity without dropping protected recovery records', async () => {
+  const { entity } = createFundingEntity();
+  await entity.setRawData(
+    Object.fromEntries(
+      Array.from({ length: 256 }, (_, index) => [
+        `active-${index}`,
+        {
+          attemptId: `attempt-${index}`,
+          updatedAt: 1,
+          state: { status: 'unknown' as const },
+        },
+      ]),
+    ),
+  );
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
+  ).rejects.toThrow('Earn funding recovery storage is full');
+  await expect(entity.getFunding('active-0')).resolves.toEqual({
+    status: 'unknown',
+  });
+  await entity.changeFunding('active-0', {
+    type: 'cancelled',
+    attemptId: 'attempt-0',
+  });
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
+  ).resolves.toMatchObject({ applied: true });
+});
+
+it('prunes aged failed source records while preserving submitted and funded records', async () => {
+  const { entity } = createFundingEntity();
+  await entity.setRawData({
+    failed: {
+      attemptId: 'old-failed',
+      updatedAt: 1,
+      state: { status: 'submitted', txId: 'failed-tx', sourceTxFailed: true },
+    },
+    pending: {
+      attemptId: 'old-pending',
+      updatedAt: 1,
+      state: { status: 'submitted', txId: 'pending-tx' },
+    },
+    funded: {
+      attemptId: 'old-funded',
+      updatedAt: 1,
+      state: { status: 'funded', txId: 'funded-tx', receivedAmount: '2' },
+    },
+  });
+  await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'new-attempt',
+  });
+  await expect(entity.getFunding('failed')).resolves.toBeNull();
+  await expect(entity.getFunding('pending')).resolves.toMatchObject({
+    status: 'submitted',
+    txId: 'pending-tx',
+  });
+  await expect(entity.getFunding('funded')).resolves.toMatchObject({
+    status: 'funded',
+    txId: 'funded-tx',
+  });
+});
+
 it('recovers a source-less transaction only for its original identity and attempt', async () => {
   const { entity, storage } = createFundingEntity();
   const recovery = {
@@ -164,6 +227,29 @@ const swapRecovery = {
   currency: { id: 'usd', symbol: '$' },
   createdAt: 1,
 };
+
+it('rejects new claims above the UTF-8 capacity while preserving recovery', async () => {
+  const { entity } = createFundingEntity();
+  const largeRecovery = { ...swapRecovery, ctx: '额'.repeat(30_000) };
+  await entity.setRawData(
+    Object.fromEntries(
+      Array.from({ length: 96 }, (_, index) => [
+        `large-${index}`,
+        {
+          attemptId: `attempt-${index}`,
+          state: { status: 'unknown' as const, swapRecovery: largeRecovery },
+        },
+      ]),
+    ),
+  );
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
+  ).rejects.toThrow('Earn funding recovery storage is full');
+  await expect(entity.getFunding('large-0')).resolves.toMatchObject({
+    status: 'unknown',
+  });
+  await expect(entity.getFunding(scope)).resolves.toBeNull();
+});
 
 it('retains an external swap acceptance for its unique account and attempt across restart', async () => {
   const { entity, storage } = createFundingEntity();

@@ -1253,7 +1253,10 @@ export function useBorrowApproval({
                 finishApprovalRequest(request);
               },
               onObserverError: () =>
-                console.error('Unable to update Borrow approval task'),
+                defaultLogger.staking.page.workflowDiagnostic({
+                  flow: 'borrow',
+                  step: 'updateApproval',
+                }),
               getTxid: getBorrowApprovalTxid,
               failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
               cancellationCertainty: () =>
@@ -1664,7 +1667,10 @@ export function useBorrowApproval({
               finishApprovalRequest(request);
             },
             onObserverError: () =>
-              console.error('Unable to update Borrow approval task'),
+              defaultLogger.staking.page.workflowDiagnostic({
+                flow: 'borrow',
+                step: 'updateApproval',
+              }),
             getTxid: getBorrowApprovalTxid,
             failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
             cancellationCertainty: () =>

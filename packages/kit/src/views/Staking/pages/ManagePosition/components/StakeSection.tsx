@@ -480,6 +480,7 @@ const StakeSectionContent = ({
       : undefined;
   const pay = usePayTokens({
     accountId,
+    indexedAccountId: tokenInfo?.indexedAccountId,
     networkId,
     depositSymbol,
     depositToken: payWithDepositToken,
@@ -897,31 +898,36 @@ const StakeSectionContent = ({
           : pay.heldTokens.find(
               (held) => held.networkId === pickNetworkId && held.accountId,
             )?.accountId);
-      if (
-        pay.isExternalOwner &&
-        pickNetworkId !== networkId &&
-        !sourceAccountId
-      ) {
+      if (!sourceAccountId) {
         const owner = pay.owner;
         if (
-          !owner ||
-          !owner.isCurrent() ||
-          !(await owner.verifyCurrent()) ||
-          !owner.isCurrent() ||
+          (pay.isExternalOwner &&
+            (!owner ||
+              !owner.isCurrent() ||
+              !(await owner.verifyCurrent()) ||
+              !owner.isCurrent())) ||
           !isPickCurrent()
         )
           return;
         const source = await backgroundApiProxy.serviceStaking
-          .getEarnAccount({ accountId, networkId: pickNetworkId })
+          .getEarnAccount({
+            accountId,
+            networkId: pickNetworkId,
+            indexedAccountId: tokenInfo?.indexedAccountId,
+          })
           .catch(() => undefined);
         if (
-          !owner.isCurrent() ||
-          !(await owner.verifyCurrent()) ||
-          !owner.isCurrent() ||
+          (owner &&
+            (!owner.isCurrent() ||
+              !(await owner.verifyCurrent()) ||
+              !owner.isCurrent())) ||
           !isPickCurrent()
         )
           return;
-        if (!source?.accountId || source.accountId !== accountId) {
+        if (
+          !source?.accountId ||
+          (pay.isExternalOwner && source.accountId !== accountId)
+        ) {
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_failed }),
           });
@@ -931,7 +937,10 @@ const StakeSectionContent = ({
       }
       if (!isPickCurrent()) return;
       const item = toPickedPayToken({
-        token,
+        token:
+          token.payWithAccountId || pickNetworkId === networkId
+            ? token
+            : { ...token, balanceParsed: '0', fiatValue: '0' },
         tokens: pay.heldTokens,
         depositToken: payWithDepositToken,
         depositSymbol,
@@ -939,13 +948,20 @@ const StakeSectionContent = ({
         accountId: sourceAccountId,
       });
       if (!pay.heldTokens.some((held) => held.key === item.key)) {
-        rememberPickedPayToken(pickNetworkId, item, undefined, pay.owner);
+        rememberPickedPayToken(
+          pickNetworkId,
+          item,
+          undefined,
+          pay.owner,
+          pay.pickerOwnerKey,
+        );
         if (!isPickCurrent()) return;
         void refreshPickedPayToken({
-          accountId: item.accountId || accountId,
+          accountId: sourceAccountId,
           networkId: pickNetworkId,
           item,
           owner: pay.owner,
+          pickerOwnerKey: pay.pickerOwnerKey,
         });
       }
       if (!isPickCurrent()) return;
@@ -974,9 +990,11 @@ const StakeSectionContent = ({
       pay.heldTokens,
       pay.isExternalOwner,
       pay.owner,
+      pay.pickerOwnerKey,
       payToken?.key,
       setPayKey,
       payWithDepositToken,
+      tokenInfo?.indexedAccountId,
     ],
   );
   const pickerHeight = payWith?.pickerHeight;
@@ -2034,8 +2052,11 @@ const StakeSectionContent = ({
               if (submitted) {
                 try {
                   onGuideDepositSubmitted(submitted);
-                } catch {
-                  console.error('Unable to record Earn guide progress');
+                } catch (error) {
+                  defaultLogger.staking.page.workflowDiagnostic(
+                    { flow: 'earn', step: 'recordGuideProgress', networkId },
+                    error,
+                  );
                 }
               }
             }
@@ -2434,8 +2455,11 @@ const StakeSectionContent = ({
               if (submitted) {
                 try {
                   onGuideDepositSubmitted(submitted);
-                } catch {
-                  console.error('Unable to record Earn guide progress');
+                } catch (error) {
+                  defaultLogger.staking.page.workflowDiagnostic(
+                    { flow: 'earn', step: 'recordGuideProgress', networkId },
+                    error,
+                  );
                 }
               }
             }

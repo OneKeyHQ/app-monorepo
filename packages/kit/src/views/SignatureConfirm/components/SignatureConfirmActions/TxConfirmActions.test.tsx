@@ -220,6 +220,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    staking: { page: { workflowDiagnostic: jest.fn() } },
     transaction: {
       send: {
         gasAccountAction: jest.fn(),

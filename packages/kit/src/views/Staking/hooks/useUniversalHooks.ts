@@ -25,6 +25,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { type IModalSendParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -298,9 +299,11 @@ const recordStakeOrder = async ({
 function createSubmittedFactReporter({
   onSubmitted,
   isOwnerCurrent,
+  networkId,
 }: {
   onSubmitted?: (txid: string) => void | Promise<void>;
   isOwnerCurrent: () => boolean;
+  networkId: string;
 }) {
   const attempts = new Map<string, Promise<boolean>>();
   return {
@@ -313,7 +316,11 @@ function createSubmittedFactReporter({
           () => true,
           (error: unknown) => {
             if (isOwnerCurrent()) errorToastUtils.showToastOfError(error);
-            else console.error('Unable to record a submitted Earn action');
+            else
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'recordSubmittedAction', networkId },
+                error,
+              );
             return false;
           },
         );
@@ -712,7 +719,11 @@ export function useUniversalStake({
         isSendOwnerCurrent() && resultAttemptRef.current === resultAttempt;
       const onFundingError = (error: unknown) => {
         if (isResultOwnerCurrent()) errorToastUtils.showToastOfError(error);
-        else console.error('Unable to record Earn funding status');
+        else
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'earn', step: 'recordFunding', networkId },
+            error,
+          );
       };
       const navigateToStakeConfirm = fundingGuard
         ? withStakeFundingConfirmation({
@@ -722,6 +733,7 @@ export function useUniversalStake({
           })
         : navigationToTxConfirm;
       const submittedFacts = createSubmittedFactReporter({
+        networkId,
         onSubmitted: fundingGuard
           ? async (txid) => {
               await Promise.all([
@@ -1263,8 +1275,11 @@ export function useUniversalStake({
         const observeLateOrder = createLateEarnOrderObserver({
           accountId,
           networkId,
-          onError: () => {
-            console.error('Unable to record late Earn order');
+          onError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'recordLateOrder', networkId },
+              error,
+            );
           },
         });
         let confirmationClosed = false;
@@ -1404,8 +1419,11 @@ export function useUniversalStake({
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
           onBroadcastAccepted: reportSubmitted,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getTxid: (data) =>
             data[data.length - 1]?.signedTx?.txid ||
@@ -1468,8 +1486,11 @@ export function useUniversalStake({
         const observeLateOrder = createLateEarnOrderObserver({
           accountId,
           networkId,
-          onError: () => {
-            console.error('Unable to record late Earn order');
+          onError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'recordLateOrder', networkId },
+              error,
+            );
           },
         });
         type IStakeContext = {
@@ -1549,8 +1570,11 @@ export function useUniversalStake({
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
           onBroadcastAccepted: reportSubmitted,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getTxid: (data) =>
             data[data.length - 1]?.signedTx?.txid ||
@@ -1565,8 +1589,11 @@ export function useUniversalStake({
           expiredMessage: intl.formatMessage({
             id: ETranslations.privacy_error_review_expired__msg,
           }),
-          onAsyncError: () => {
-            console.error('Unable to update Earn task state');
+          onAsyncError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getAdapter: (step, context) => {
             if (step.kind === 'sign')
@@ -1675,8 +1702,11 @@ export function useUniversalStake({
       const observeLateOrder = createLateEarnOrderObserver({
         accountId,
         networkId,
-        onError: () => {
-          console.error('Unable to record late Earn order');
+        onError: (error) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'earn', step: 'recordLateOrder', networkId },
+            error,
+          );
         },
       });
       const confirmationLifetime = createEarnConfirmationLifecycle();
@@ -1863,8 +1893,11 @@ export function useUniversalStake({
         },
         onFail: onFail ? (error) => onFail(error) : undefined,
         onBroadcastAccepted: reportSubmitted,
-        onObserverError: () => {
-          console.error('Unable to update Earn task state');
+        onObserverError: (error) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'earn', step: 'updateTask', networkId },
+            error,
+          );
         },
         getTxid: (data) => {
           const tx = data[data.length - 1];
@@ -2507,8 +2540,11 @@ export function useUniversalWithdraw({
               onSuccess?.(data);
           },
           onFail,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
         } satisfies Parameters<typeof createLidoWithdrawFragment>[0];
         if (workflowHandoff) {
@@ -2639,8 +2675,11 @@ export function useUniversalWithdraw({
               }),
             });
           },
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
         });
         const cancelTask = () => task.cancel();
@@ -2735,7 +2774,14 @@ export function useUniversalWithdraw({
                     signed = { ...result, scope: signatureScope };
                     stakefishSignatureRef.current = signed;
                   } catch (error) {
-                    console.error('Stakefish withdraw sign error:', error);
+                    defaultLogger.staking.page.workflowDiagnostic(
+                      {
+                        flow: 'earn',
+                        step: 'signStakefishWithdrawal',
+                        networkId,
+                      },
+                      error,
+                    );
                     return undefined;
                   }
                 }
@@ -2915,8 +2961,11 @@ export function useUniversalWithdraw({
             if (isResultOwnerCurrent()) onSuccess?.(data);
           },
           onFail,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           expiredMessage: intl.formatMessage({
             id: ETranslations.privacy_error_review_expired__msg,
@@ -3026,8 +3075,11 @@ export function useUniversalWithdraw({
         const observeLateOrder = createLateEarnOrderObserver({
           accountId,
           networkId,
-          onError: () => {
-            console.error('Unable to record late Earn order');
+          onError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'recordLateOrder', networkId },
+              error,
+            );
           },
         });
         const confirmationLifetime = createEarnConfirmationLifecycle();
@@ -3304,8 +3356,11 @@ export function useUniversalWithdraw({
               onSuccess?.(data);
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getTxid: (data) => {
             const transaction = data[data.length - 1];
@@ -3412,8 +3467,11 @@ export function useUniversalWithdraw({
             (confirmationHandedOff
               ? isOwnerCurrent() && (isSendCurrent?.() ?? true)
               : (isActionCurrent?.() ?? true)),
-          onAsyncError: () => {
-            console.error('Unable to update Earn task state');
+          onAsyncError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           expiredMessage: intl.formatMessage({
             id: ETranslations.privacy_error_review_expired__msg,
@@ -3868,8 +3926,11 @@ export function useUniversalWithdraw({
               rememberEthenaSwap();
             },
             onFail,
-            onObserverError: () => {
-              console.error('Unable to update Earn task state');
+            onObserverError: (error) => {
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'updateTask', networkId },
+                error,
+              );
             },
           } satisfies Parameters<typeof createEthenaWithdrawFragment>[0];
           if (workflowHandoff && ethenaAccountAddress) {
@@ -4201,6 +4262,7 @@ export function useUniversalClaim({
         let serverClaimResult: boolean | undefined;
         let claimOwnerPublicKey: string | undefined;
         const submittedFacts = createSubmittedFactReporter({
+          networkId,
           onSubmitted: onSubmitted
             ? (txid) =>
                 claimOwnerPublicKey
@@ -4350,8 +4412,11 @@ export function useUniversalClaim({
         const observeLateOrder = createLateEarnOrderObserver({
           accountId,
           networkId,
-          onError: () => {
-            console.error('Unable to record late Earn order');
+          onError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'recordLateOrder', networkId },
+              error,
+            );
           },
         });
         const confirmationLifetime = createEarnConfirmationLifecycle();
@@ -4492,8 +4557,11 @@ export function useUniversalClaim({
           },
           onBroadcastAccepted: reportSubmitted,
           onFail: onFail ? (error) => onFail(error) : undefined,
-          onObserverError: () => {
-            console.error('Unable to update Earn task state');
+          onObserverError: (error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'earn', step: 'updateTask', networkId },
+              error,
+            );
           },
           getTxid: (data) => {
             const tx = data[data.length - 1];

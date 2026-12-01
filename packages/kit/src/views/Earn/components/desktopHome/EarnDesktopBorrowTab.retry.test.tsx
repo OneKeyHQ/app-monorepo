@@ -70,7 +70,7 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({}));
-jest.mock('@onekeyhq/kit/src/routes/Modal/lazyModalNavigator', () => ({}));
+jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({}));
 jest.mock('../../../Staking/router', () => ({}));
 jest.mock('../../earnUtils', () => ({}));
 jest.mock('../EarnListEmptyState', () => ({

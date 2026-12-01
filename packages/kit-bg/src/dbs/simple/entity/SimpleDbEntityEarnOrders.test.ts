@@ -13,6 +13,80 @@ function createEntity() {
 }
 
 describe('Earn order registration', () => {
+  it('keeps durable deduplication after the in-memory recording attempt is gone', async () => {
+    const entity = createEntity();
+    const order = {
+      orderId: 'order-1',
+      networkId: 'evm--1',
+      txId: 'tx-1',
+      status: EDecodedTxStatus.Pending,
+    };
+    const options = {
+      preserveExistingTx: true as const,
+      recordAttemptId: 'attempt-1',
+    };
+    await expect(entity.addOrder(order, options)).resolves.toBe(true);
+    await expect(entity.addOrder(order, options)).resolves.toBe(false);
+    await expect(
+      entity.addOrder({ ...order, orderId: 'order-2', txId: 'tx-2' }, options),
+    ).resolves.toBe(false);
+    await expect(entity.getOrderByTxId(order.txId)).resolves.toMatchObject({
+      ...order,
+      recordAttemptId: 'attempt-1',
+    });
+    await expect(entity.getOrderByTxId('tx-2')).resolves.toBeUndefined();
+  });
+
+  it('removes expired ordinary terminal orders and their transaction index only', async () => {
+    const entity = createEntity();
+    const terminal = {
+      orderId: 'terminal',
+      networkId: 'evm--1',
+      txId: 'terminal-tx',
+      status: EDecodedTxStatus.Confirmed,
+      createdAt: 1,
+      updatedAt: 1,
+      previousTxIds: [],
+    };
+    await entity.setRawData({
+      data: {
+        terminal,
+        guarded: {
+          ...terminal,
+          orderId: 'guarded',
+          txId: 'guarded-tx',
+          recordAttemptId: 'protected',
+        },
+        pending: {
+          ...terminal,
+          orderId: 'pending',
+          txId: 'pending-tx',
+          status: EDecodedTxStatus.Pending,
+        },
+      },
+      txIdToOrderIdMap: {
+        'terminal-tx': 'terminal',
+        'guarded-tx': 'guarded',
+        'pending-tx': 'pending',
+      },
+    });
+    await entity.addOrder({
+      orderId: 'new-order',
+      networkId: 'evm--1',
+      txId: 'new-tx',
+      status: EDecodedTxStatus.Pending,
+    });
+    const orders = await entity.getRawData();
+    expect(orders?.data.terminal).toBeUndefined();
+    expect(orders?.txIdToOrderIdMap['terminal-tx']).toBeUndefined();
+    await expect(entity.getOrderByTxId('guarded-tx')).resolves.toMatchObject({
+      recordAttemptId: 'protected',
+    });
+    await expect(entity.getOrderByTxId('pending-tx')).resolves.toMatchObject({
+      status: EDecodedTxStatus.Pending,
+    });
+  });
+
   it('only reuses a persisted recording attempt for the same order, network and transaction', async () => {
     const entity = createEntity();
     const order = {

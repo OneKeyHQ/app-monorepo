@@ -523,9 +523,6 @@ jest.mock('../StakingAmountInput', () => ({
   },
   useOnBlurAmountValue: () => jest.fn(),
 }));
-jest.mock('../StakingAmountInput/StakingAmountInputSkeleton', () => ({
-  StakingAmountInputSkeleton: () => null,
-}));
 jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 
 const token = {
@@ -5732,7 +5729,11 @@ describe('EtherFi USDT approval reset', () => {
     await act(async () => {
       prepared = await prepare?.(new AbortController().signal);
     });
-    expect(prepared).toEqual({ type: 'confirm', effectiveApy: undefined });
+    expect(prepared).toEqual({
+      type: 'confirm',
+      effectiveApy: undefined,
+      receiptOutcome: null,
+    });
     expect(mockCheck).toHaveBeenCalledTimes(4);
     await act(async () => {
       staleCheck.resolve({
@@ -5760,7 +5761,11 @@ describe('EtherFi USDT approval reset', () => {
     await act(async () => {
       preparation = await prepare?.(new AbortController().signal);
     });
-    expect(preparation).toEqual({ type: 'confirm', effectiveApy: '4.56' });
+    expect(preparation).toEqual({
+      type: 'confirm',
+      effectiveApy: '4.56',
+      receiptOutcome: null,
+    });
     expect(mockCheck).toHaveBeenCalledWith(
       expect.objectContaining({
         accountId: 'account',

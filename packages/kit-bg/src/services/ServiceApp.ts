@@ -282,6 +282,11 @@ class ServiceApp extends ServiceBase {
     await runCleanup('syncStorage', () => appStorage.syncStorage.clearAll());
 
     if (platformEnv.isNative) {
+      await runCleanup('earnStorage', async () => {
+        const { resetNativeEarnStorageForAppReset } =
+          await import('../dbs/simple/base/nativeEarnStorage');
+        await resetNativeEarnStorageForAppReset();
+      });
       await runCleanup('jotaiStorage', async () => {
         const { clearNativeJotaiStorageForReset } =
           await import('../states/jotai/jotaiStorage');

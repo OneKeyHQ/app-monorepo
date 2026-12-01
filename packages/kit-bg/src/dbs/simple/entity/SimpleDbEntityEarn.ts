@@ -2,7 +2,7 @@ import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDeco
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAtomData } from '@onekeyhq/shared/types/staking';
 
-import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
 
 const LEGACY_EARN_AVAILABLE_ASSET_TYPES = new Set<string>([
   EAvailableAssetsTypeEnum.All,
@@ -47,7 +47,7 @@ function sanitizeLegacyEarnData({
   };
 }
 
-export class SimpleDbEntityEarn extends SimpleDbEntityBase<IEarnAtomData> {
+export class SimpleDbEntityEarn extends SimpleDbEntityEarnStorage<IEarnAtomData> {
   entityName = 'earnData';
 
   override enableCache = false;

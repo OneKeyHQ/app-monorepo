@@ -333,7 +333,7 @@ const PICKED_PAY_TOKEN_KEY = 'earn-pay-picked';
 const isPickedPayTokenKey = (key: string) =>
   key.startsWith(`${PICKED_PAY_TOKEN_KEY}|`);
 
-function parsePickedPayTokenKey(key: string) {
+export function parsePickedPayTokenKey(key: string) {
   if (!isPickedPayTokenKey(key)) {
     return undefined;
   }
@@ -454,11 +454,12 @@ export function toPickedPayToken({
     isNative: token.isNative,
   });
   const { networkId, payWithAccountId } = token;
+  const payerId = payWithAccountId ?? accountId;
   const listed = tokens.find((item) =>
     isSamePayTokenPlace(item, {
       address,
       networkId,
-      accountId: payWithAccountId,
+      accountId: payerId,
     }),
   );
   const isDepositToken = matchesEarnDepositToken(
@@ -472,7 +473,7 @@ export function toPickedPayToken({
       ? listed
       : { ...listed, isDepositToken };
   }
-  const key = `${PICKED_PAY_TOKEN_KEY}|${networkId}|${address}${payWithAccountId ? `|${payWithAccountId}` : ''}`;
+  const key = `${PICKED_PAY_TOKEN_KEY}|${networkId}|${address}${payerId ? `|${payerId}` : ''}`;
   const isUsd = (token.currency ?? USD_CURRENCY_ID) === USD_CURRENCY_ID;
   const amount = new BigNumber(token.balanceParsed ?? 0);
   const value = new BigNumber(token.fiatValue ?? 0);
@@ -491,7 +492,7 @@ export function toPickedPayToken({
       balanceMultiplier: token.balanceMultiplier,
     },
     networkId: token.networkId,
-    accountId: payWithAccountId ?? accountId,
+    accountId: payerId,
     amount: amount.isFinite() && amount.gt(0) ? amount.toFixed() : '0',
     fiatValueUsd: isUsd && value.isFinite() ? value.toFixed() : '0',
     priceUsd: isUsd && price.isFinite() ? price.toFixed() : '0',

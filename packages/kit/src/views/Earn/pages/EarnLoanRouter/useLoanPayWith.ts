@@ -199,6 +199,7 @@ export function useLoanPayWith({
   );
   const pay = usePayTokens({
     accountId,
+    indexedAccountId: loanAccount.indexedAccountId,
     networkId,
     depositSymbol: collateral?.symbol ?? '',
     depositToken,
@@ -261,13 +262,22 @@ export function useLoanPayWith({
       if (!ownerReady || (pay.owner && !pay.owner.isCurrent())) return;
       setPickedKey(payer.key);
       updatePinnedPayer(pinnedPayerKey(walletKey, payer.key), payer);
-      rememberPickedPayTokenIfMissing(payer.networkId, payer, pay.owner);
+      rememberPickedPayTokenIfMissing(
+        payer.networkId,
+        payer,
+        pay.owner,
+        pay.pickerOwnerKey,
+      );
     },
-    [ownerReady, pay.owner, setPickedKey, walletKey],
+    [ownerReady, pay.owner, pay.pickerOwnerKey, setPickedKey, walletKey],
   );
   const [keptWrappedPick, setKeptWrappedPick] = useState<{
     walletKey: string;
     key: string;
+    token: IEarnRouterPayToken;
+  }>();
+  const [pendingPick, setPendingPick] = useState<{
+    requestScope: string;
     token: IEarnRouterPayToken;
   }>();
   const [swapPhase, setSwapPhase] = useState<ILoanSwapPhase>('idle');
@@ -276,6 +286,10 @@ export function useLoanPayWith({
     ? pinnedPayers.get(pinnedPayerKey(walletKey, pickedKey))
     : undefined;
   const picked =
+    (pendingPick?.requestScope === requestScope &&
+    pendingPick.token.key === pickedKey
+      ? pendingPick.token
+      : undefined) ??
     (pinnedPayer?.key === pickedKey
       ? (findPayToken(pay.heldTokens, pickedKey) ?? pinnedPayer)
       : findPayToken(pay.tokens, pickedKey)) ??
@@ -818,30 +832,59 @@ export function useLoanPayWith({
                   : heldTokens.find(
                       (held) => held.networkId === token.networkId,
                     )?.accountId);
-              if (pay.isExternalOwner && !tokenAccountId) {
+              const pickOptions = {
+                depositToken: collateral
+                  ? {
+                      address: collateral.address,
+                      isNative: !collateral.address,
+                    }
+                  : undefined,
+                depositSymbol: collateral?.symbol ?? '',
+                depositNetworkId: networkId,
+              };
+              const tokenWithoutBalance = {
+                ...token,
+                balanceParsed: '0',
+                fiatValue: '0',
+              };
+              let reportedSelection = false;
+              if (!tokenAccountId) {
                 const owner = pay.owner;
                 if (
-                  !owner ||
-                  !owner.isCurrent() ||
-                  !(await owner.verifyCurrent()) ||
-                  !owner.isCurrent() ||
+                  (pay.isExternalOwner &&
+                    (!owner ||
+                      !owner.isCurrent() ||
+                      !(await owner.verifyCurrent()) ||
+                      !owner.isCurrent())) ||
                   !isSelectionCurrent()
                 )
                   return;
+                const pending = toPickedPayToken({
+                  ...pickOptions,
+                  token: tokenWithoutBalance,
+                  tokens: [],
+                });
+                setPendingPick({ requestScope, token: pending });
+                setPickedKey(pending.key);
+                reportedSelection = true;
+                onPicked(pending.key !== payToken?.key);
                 const source = await getLoanNetworkAccountId({
                   account: loanAccount,
                   networkId: token.networkId,
                 });
                 if (
-                  !owner.isCurrent() ||
-                  !(await owner.verifyCurrent()) ||
-                  !owner.isCurrent() ||
+                  (owner &&
+                    (!owner.isCurrent() ||
+                      !(await owner.verifyCurrent()) ||
+                      !owner.isCurrent())) ||
                   !isSelectionCurrent()
                 )
                   return;
                 if (
                   !source ||
-                  (loanAccount.accountId && source !== loanAccount.accountId)
+                  (pay.isExternalOwner &&
+                    loanAccount.accountId &&
+                    source !== loanAccount.accountId)
                 ) {
                   Toast.error({
                     title: intl.formatMessage({
@@ -852,20 +895,13 @@ export function useLoanPayWith({
                 }
                 tokenAccountId = source;
               }
-              const pickOptions = {
-                depositToken: collateral
-                  ? {
-                      address: collateral.address,
-                      isNative: !collateral.address,
-                    }
-                  : undefined,
-                depositSymbol: collateral?.symbol ?? '',
-                depositNetworkId: networkId,
-                accountId: tokenAccountId,
-              };
               const item = toPickedPayToken({
                 ...pickOptions,
-                token,
+                accountId: tokenAccountId,
+                token:
+                  token.payWithAccountId || token.networkId === networkId
+                    ? token
+                    : tokenWithoutBalance,
                 tokens: heldTokens,
               });
               const isCachedPick = !heldTokens.some(
@@ -877,6 +913,7 @@ export function useLoanPayWith({
                   ? {
                       ...toPickedPayToken({
                         ...pickOptions,
+                        accountId: tokenAccountId,
                         token: { ...token, balanceParsed: '0', fiatValue: '0' },
                         tokens: [],
                       }),
@@ -892,11 +929,13 @@ export function useLoanPayWith({
                     selection,
                     undefined,
                     pay.owner,
+                    pay.pickerOwnerKey,
                   );
                 }
                 setPickedKey(selection.key);
               }
-              onPicked(item.key !== payToken?.key);
+              setPendingPick(undefined);
+              if (!reportedSelection) onPicked(item.key !== payToken?.key);
               if (item.accountId) {
                 if (isCachedPick) {
                   void refreshPickedPayToken({
@@ -904,6 +943,7 @@ export function useLoanPayWith({
                     networkId: token.networkId,
                     item,
                     owner: pay.owner,
+                    pickerOwnerKey: pay.pickerOwnerKey,
                   });
                 }
                 if (
@@ -914,34 +954,6 @@ export function useLoanPayWith({
                 ) {
                   setBridgePayerRetry((revision) => revision + 1);
                 }
-              } else if (isCachedPick) {
-                void getLoanNetworkAccountId({
-                  account: loanAccount,
-                  networkId: token.networkId,
-                }).then((sourceAccountId) => {
-                  if (
-                    !sourceAccountId ||
-                    !isSelectionCurrent() ||
-                    (pay.owner && !pay.owner.isCurrent())
-                  )
-                    return;
-                  const boundItem = { ...item, accountId: sourceAccountId };
-                  if (
-                    rememberPickedPayToken(
-                      token.networkId,
-                      boundItem,
-                      item,
-                      pay.owner,
-                    )
-                  ) {
-                    void refreshPickedPayToken({
-                      accountId: sourceAccountId,
-                      networkId: token.networkId,
-                      item: boundItem,
-                      owner: pay.owner,
-                    });
-                  }
-                });
               }
             })();
           },
@@ -960,6 +972,7 @@ export function useLoanPayWith({
       networkId,
       ownerReady,
       pay.owner,
+      pay.pickerOwnerKey,
       pay.isExternalOwner,
       payNetworkId,
       payToken,
@@ -967,6 +980,7 @@ export function useLoanPayWith({
       payTokenAddressesKey,
       pinPayer,
       pickerScope,
+      requestScope,
       setPickedKey,
       wrappedFundingToken,
     ],

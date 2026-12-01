@@ -485,7 +485,7 @@ export const EarnNavigation = {
       navigation.popToTop();
       persistNativeEarnHomeTab(targetEarnTab);
       appEventBus.emit(EAppEventBusNames.SwitchEarnMode, { mode: 'earn' });
-      // Delay SwitchEarnTab to allow EarnMainTabs to mount and register
+      // Delay SwitchEarnTab to allow the Earn screen to mount and register
       // its listener after popToMainRoute triggers a re-render. Since we
       // already awaited popToMainRoute above, we are no longer in the
       // synchronous touch event context, so timers will flush normally.

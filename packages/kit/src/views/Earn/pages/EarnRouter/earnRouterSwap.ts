@@ -36,6 +36,7 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
+import { createEarnPreActionTracker } from '../../tasks/earnPreActionTracker';
 import {
   isTaskAccountAddress,
   isTaskAccountCurrent,
@@ -381,10 +382,11 @@ export function confirmEarnSwap({
 }) {
   return new Promise<ISendTxOnSuccessData | undefined>((resolve, reject) => {
     let closed = false;
-    let mayHaveBroadcast = false;
+    let sendObserved = false;
     let uncertain = false;
+    const preActions = createEarnPreActionTracker();
+    let cancelledDuringPreActions = false;
     let preActionGuardAttempts = 0;
-    let preActionsMayHaveStarted = false;
     let firstPreActionGuardFailed = false;
     let preActionGuardPending = false;
     let duplicatePreActionGuard = false;
@@ -395,28 +397,29 @@ export function confirmEarnSwap({
     const canTrack = () => !closed && !signal.aborted && isCurrent();
     const canConfirm = () => canTrack() && (isSendCurrent?.() ?? true);
     const assertOpen = () => {
-      if (!canConfirm() || mayHaveBroadcast)
+      if (!canConfirm() || sendObserved || uncertain)
         throw new EarnSwapError('cancelled');
     };
     const startClaim = () => {
       claim ??= reservation.markUnknown(swapRecovery, swapTxId);
       return claim;
     };
-    const release = () => {
+    const release = (retrySafeCancel = false) => {
       if (accepted) return accepted.saved;
       closed = true;
       cancellation ??= (async () => {
         try {
           await claim;
         } finally {
-          await reservation.release();
+          if (retrySafeCancel)
+            await reservation.release({ retrySafeCancel: true });
+          else await reservation.release();
         }
       })();
       return cancellation;
     };
     const retainUncertain = () => {
       if (closed) return Promise.resolve();
-      mayHaveBroadcast = true;
       uncertain = true;
       return startClaim();
     };
@@ -428,7 +431,7 @@ export function confirmEarnSwap({
       if (closed) return Promise.reject(new EarnSwapError('cancelled'));
       if (accepted && sameSwapTxId(accepted.txId, txId)) return accepted.saved;
       const previous = accepted;
-      mayHaveBroadcast = true;
+      sendObserved = true;
       const saved = (async () => {
         await startClaim();
         if (previous) {
@@ -456,8 +459,12 @@ export function confirmEarnSwap({
       reject(error);
     };
     const cancel = () => {
-      if (mayHaveBroadcast || preActionsMayHaveStarted) {
-        void retainUncertain().then(() => finish(), fail);
+      if (sendObserved || uncertain || preActions.mayHaveSideEffects) {
+        if (!sendObserved && !uncertain && preActions.hasRunningAttempt)
+          cancelledDuringPreActions = true;
+        void retainUncertain().then(() => {
+          if (!cancellation) finish();
+        }, fail);
       } else {
         void release().then(() => finish(), fail);
       }
@@ -498,24 +505,34 @@ export function confirmEarnSwap({
         } catch (error) {
           if (
             preActionGuardAttempts === 1 &&
-            !preActionsMayHaveStarted &&
-            !mayHaveBroadcast
+            !preActions.mayHaveSideEffects &&
+            !sendObserved &&
+            !uncertain
           )
             firstPreActionGuardFailed = true;
           throw error;
         } finally {
           preActionGuardPending = false;
         }
-        preActionsMayHaveStarted = true;
+        preActions.guardPassed();
+      },
+      onPreActionsLifecycle: (event) => {
+        if (
+          preActions.record(event) &&
+          cancelledDuringPreActions &&
+          !sendObserved &&
+          !preActions.mayHaveSideEffects
+        )
+          void release(true).then(() => finish(), fail);
       },
       onBeforeSend: async (params) => {
         const txs = params?.unsignedTxs;
-        if (mayHaveBroadcast) {
+        if (sendObserved || uncertain) {
           uncertain = true;
           throw new EarnSwapError('unknown');
         }
         assertOpen();
-        if (params && !params.preSendTx) preActionsMayHaveStarted = false;
+        preActions.beforeSend(params);
         await assertEarnSwapSendAllowed(prepared, signal);
         assertOpen();
         const swapTx = txs?.at(-1);
@@ -533,9 +550,10 @@ export function confirmEarnSwap({
         assertOpen();
         await assertEarnSwapSendAllowed(prepared, signal);
         assertOpen();
-        mayHaveBroadcast = true;
+        sendObserved = true;
       },
       onSuccess: (data) => {
+        sendObserved = true;
         const swaps = data.filter(
           (item) =>
             !item.approveInfo &&
@@ -559,6 +577,7 @@ export function confirmEarnSwap({
           !fact.txid.trim()
         )
           return;
+        sendObserved = true;
         if (
           (swapTxId && fact.uuid === swapTxId) ||
           (!swapRecovery && !swapTxId && prepared.approvesInfo.length === 0)
@@ -568,11 +587,13 @@ export function confirmEarnSwap({
       },
       onFail: failSafely,
       onConfirmationFail: (error) => {
+        cancelledDuringPreActions = false;
         if (
           firstPreActionGuardFailed &&
           preActionGuardAttempts === 1 &&
-          !preActionsMayHaveStarted &&
-          !mayHaveBroadcast
+          !preActions.mayHaveSideEffects &&
+          !sendObserved &&
+          !uncertain
         ) {
           failSafely(error);
         } else {
@@ -587,7 +608,10 @@ export function confirmEarnSwap({
       .then(() => {
         if (
           !canTrack() ||
-          (!mayHaveBroadcast && !preActionsMayHaveStarted && !canConfirm())
+          (!sendObserved &&
+            !uncertain &&
+            !preActions.mayHaveSideEffects &&
+            !canConfirm())
         )
           cancel();
       })

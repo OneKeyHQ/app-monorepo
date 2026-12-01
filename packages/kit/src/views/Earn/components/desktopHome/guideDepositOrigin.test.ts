@@ -3,6 +3,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { BaseUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import {
   beginGuideDepositOrigin,
@@ -32,7 +33,7 @@ let mockOnMark: (() => void) | undefined;
 jest.mock('@onekeyhq/shared/src/utils/miscUtils', () => ({
   generateUUID: () => {
     mockSequence += 1;
-    return `origin-${mockSequence}`;
+    return `00000000-0000-4000-8000-${String(mockSequence).padStart(12, '0')}`;
   },
 }));
 jest.mock('./earnGuide.utils', () => ({
@@ -193,14 +194,27 @@ it('consumes the submitted event once even when the save operation rejects', asy
   mockSave.mockRejectedValue(
     new Error('synthetic sensitive transaction details'),
   );
-  const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const log = jest.spyOn(defaultLogger.staking.page, '_emitLog');
   try {
     const token = beginGuideDepositOrigin(origin());
     expect(recordGuideDepositSubmitted(token, event)).toBe(true);
     expect(recordGuideDepositSubmitted(token, event)).toBe(false);
     await act(async () => Promise.resolve());
     expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls).toEqual([['Unable to record Earn guide progress']]);
+    expect(log).toHaveBeenCalledWith(
+      'workflowDiagnostic',
+      [
+        expect.objectContaining({
+          flow: 'earn',
+          step: 'recordGuideProgress',
+          attemptId: token,
+        }),
+      ],
+      [expect.objectContaining({ type: 'local' })],
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain(
+      'synthetic sensitive transaction details',
+    );
   } finally {
     log.mockRestore();
   }

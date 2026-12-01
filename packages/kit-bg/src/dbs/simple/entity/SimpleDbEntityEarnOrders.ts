@@ -2,7 +2,7 @@ import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDeco
 import type { IEarnOrderTrackingInfo } from '@onekeyhq/shared/types/staking';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
-import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
 
 export interface IEarnOrderItem {
   orderId: string;
@@ -29,7 +29,41 @@ export type IAddEarnOrderParams = Omit<
 > &
   IEarnOrderTrackingInfo;
 
-export class SimpleDbEntityEarnOrders extends SimpleDbEntityBase<IEarnOrderDBStructure> {
+const MAX_ORDINARY_TERMINAL_ORDERS = 512;
+const TERMINAL_ORDER_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+function pruneTerminalOrders(data: IEarnOrderDBStructure, keepOrderId: string) {
+  const terminal = Object.entries(data.data).filter(
+    ([, order]) =>
+      !order.recordAttemptId &&
+      (order.status === EDecodedTxStatus.Confirmed ||
+        order.status === EDecodedTxStatus.Failed),
+  );
+  const cutoff = Date.now() - TERMINAL_ORDER_TTL_MS;
+  let kept = terminal.some(([orderId]) => orderId === keepOrderId) ? 1 : 0;
+  const sorted = terminal.toSorted(
+    ([, first], [, second]) =>
+      (second.updatedAt ?? second.createdAt ?? 0) -
+      (first.updatedAt ?? first.createdAt ?? 0),
+  );
+  sorted.forEach(([orderId, order]) => {
+    if (orderId === keepOrderId) return;
+    const updatedAt = order.updatedAt ?? order.createdAt;
+    if (
+      kept < MAX_ORDINARY_TERMINAL_ORDERS &&
+      (updatedAt === undefined || updatedAt > cutoff)
+    ) {
+      kept += 1;
+    } else {
+      delete data.data[orderId];
+      if (data.txIdToOrderIdMap[order.txId] === orderId) {
+        delete data.txIdToOrderIdMap[order.txId];
+      }
+    }
+  });
+}
+
+export class SimpleDbEntityEarnOrders extends SimpleDbEntityEarnStorage<IEarnOrderDBStructure> {
   entityName = 'earnOrders';
 
   override enableCache = false;
@@ -51,6 +85,20 @@ export class SimpleDbEntityEarnOrders extends SimpleDbEntityBase<IEarnOrderDBStr
       };
       const existing = data.data[order.orderId];
       const mappedOrderId = data.txIdToOrderIdMap[order.txId];
+      const attemptId = options?.recordAttemptId;
+      if (
+        attemptId &&
+        Object.values(data.data).some(
+          (entry) =>
+            entry.recordAttemptId === attemptId &&
+            (entry.orderId !== order.orderId ||
+              entry.networkId !== order.networkId ||
+              entry.txId !== order.txId),
+        )
+      ) {
+        preservedExisting = true;
+        return data;
+      }
       if (
         options?.preserveExistingTx &&
         (existing || (mappedOrderId && mappedOrderId !== order.orderId))
@@ -116,6 +164,7 @@ export class SimpleDbEntityEarnOrders extends SimpleDbEntityBase<IEarnOrderDBStr
         createdAt: now,
       };
       data.txIdToOrderIdMap[order.txId] = order.orderId;
+      pruneTerminalOrders(data, order.orderId);
       return data;
     });
     if (!saved) return undefined;
@@ -214,6 +263,7 @@ export class SimpleDbEntityEarnOrders extends SimpleDbEntityBase<IEarnOrderDBStr
         };
       }
 
+      pruneTerminalOrders(data, orderId);
       return data;
     });
 

@@ -1,3 +1,5 @@
+import { Buffer } from 'buffer';
+
 import BigNumber from 'bignumber.js';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
@@ -12,13 +14,12 @@ import type {
   IEarnFundingState,
 } from '@onekeyhq/shared/types/earn/funding';
 
-import {
-  SimpleDbEntityBase,
-  withWebEntityLock,
-} from '../base/SimpleDbEntityBase';
+import { withWebEntityLock } from '../base/SimpleDbEntityBase';
+import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
 
 type IFundingRecord = {
   attemptId: string;
+  updatedAt?: number;
   group?: string;
   source?: IEarnFundingReceipt;
   state: IEarnFundingState;
@@ -26,6 +27,9 @@ type IFundingRecord = {
   externalAcceptanceConflict?: true;
 };
 type IFundingRecords = Record<string, IFundingRecord>;
+const MAX_FUNDING_RECORDS = 256;
+const MAX_FUNDING_BYTES = 8 * 1024 * 1024;
+const FAILED_FUNDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 type IFundingUpdate =
   | IEarnFundingChange
   | { type: 'recoverSwap'; uuid: string; txId: string; sourceTxFailed?: true }
@@ -93,6 +97,14 @@ function isValidRecord(record: unknown): record is IFundingRecord {
     return false;
   }
   const { state } = record;
+  if (
+    'updatedAt' in record &&
+    record.updatedAt !== undefined &&
+    (typeof record.updatedAt !== 'number' ||
+      !Number.isSafeInteger(record.updatedAt) ||
+      record.updatedAt < 0)
+  )
+    return false;
   if (
     'externalAcceptedTxId' in record &&
     record.externalAcceptedTxId !== undefined &&
@@ -171,6 +183,30 @@ function readRecord(
   scope: string,
 ) {
   return records && Object.hasOwn(records, scope) ? records[scope] : undefined;
+}
+
+function pruneExpiredFailedFunding(records: IFundingRecords, now: number) {
+  let changed = false;
+  Object.entries(records).forEach(([scope, record]) => {
+    // Unknown broadcasts, accepted funds and linked continuation receipts can
+    // still be needed for recovery long after the original session.
+    if (
+      record.state.status !== 'submitted' ||
+      !record.state.sourceTxFailed ||
+      record.source ||
+      record.externalAcceptanceConflict
+    ) {
+      return;
+    }
+    if (record.updatedAt === undefined) {
+      records[scope] = { ...record, updatedAt: now };
+      changed = true;
+    } else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS) {
+      delete records[scope];
+      changed = true;
+    }
+  });
+  return changed;
 }
 
 function getFundingState(record: IFundingRecord | undefined) {
@@ -423,7 +459,7 @@ function isReceiptClaimed(
   );
 }
 
-export class SimpleDbEntityEarnFunding extends SimpleDbEntityBase<IFundingRecords> {
+export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundingRecords> {
   entityName = 'earnFunding';
 
   override enableCache = false;
@@ -435,7 +471,9 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityBase<IFundingRecord
 
   @backgroundMethod()
   override async setRawData(
-    data: Parameters<SimpleDbEntityBase<IFundingRecords>['setRawData']>[0],
+    data: Parameters<
+      SimpleDbEntityEarnStorage<IFundingRecords>['setRawData']
+    >[0],
   ) {
     return withWebEntityLock(this.entityKey, () => super.setRawData(data));
   }
@@ -686,9 +724,14 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityBase<IFundingRecord
     }
     const persist = async () => {
       let consumedScope: string | undefined;
+      let recoveryStorageFull = false;
       const { committed, data } = await this.setRawDataTransaction({
         shouldCommit: () => true,
-        build: (records) => {
+        build: (savedRecords) => {
+          const now = Date.now();
+          const records = { ...savedRecords };
+          const retained =
+            change.type === 'claim' && pruneExpiredFailedFunding(records, now);
           const previous = readRecord(records, scope);
           if (change.type === 'recoverDestination') {
             const source =
@@ -738,7 +781,18 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityBase<IFundingRecord
             return undefined;
           const next = applyChange(previous, change);
           if (next === previous) return undefined;
-          const updated = next ? { ...records, [scope]: next } : { ...records };
+          if (next) records[scope] = { ...next, updatedAt: now };
+          if (
+            change.type === 'claim' &&
+            !previous &&
+            (Object.keys(records).length > MAX_FUNDING_RECORDS ||
+              Buffer.byteLength(JSON.stringify(records), 'utf8') >
+                MAX_FUNDING_BYTES)
+          ) {
+            recoveryStorageFull = true;
+            delete records[scope];
+            return retained ? { data: records } : undefined;
+          }
           if (change.type === 'complete') {
             const receipt = previous?.source;
             if (!receipt) return undefined;
@@ -748,13 +802,16 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityBase<IFundingRecord
               sourceState.txId !== receipt.txId
             )
               return undefined;
-            delete updated[receipt.scope];
+            delete records[receipt.scope];
             consumedScope = receipt.scope;
           }
-          if (!next) delete updated[scope];
-          return { data: updated };
+          if (!next) delete records[scope];
+          return { data: records };
         },
       });
+      if (recoveryStorageFull) {
+        throw new OneKeyLocalError('Earn funding recovery storage is full');
+      }
       return {
         applied: committed,
         funding: getFundingState(readRecord(data, scope)),

@@ -718,6 +718,93 @@ it('records a late accepted loan transaction after the send fence changes', asyn
   expect(release).not.toHaveBeenCalled();
 });
 
+it.each(['before-close', 'after-close', 'unknown'] as const)(
+  'handles a supply closed during preparation with pre-action outcome %s',
+  async (variant) => {
+    const markUnknown = jest.fn(async () => {
+      store.set(supplyKey, { status: 'unknown' });
+    });
+    const release = jest.fn(async () => {
+      store.delete(supplyKey);
+    });
+    jest.mocked(reserveEarnFunding).mockReturnValue({
+      markUnknown,
+      release,
+      markSubmitted: jest.fn(async () => {}),
+      markFunded: jest.fn(async () => {}),
+    });
+    jest
+      .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+      .mockResolvedValue({ allowance: '100', allowanceParsed: '100' });
+    jest
+      .spyOn(backgroundApiProxy.serviceStaking, 'borrowBuildSupplyTransaction')
+      .mockResolvedValue({ tx: '{}', orderId: 'supply-order' });
+    jest.mocked(readLoanRoutePosition).mockResolvedValue({
+      collateralSupplied: '0',
+      weightedCollateral: 0,
+      debt: 0,
+      collateralValue: 0,
+      debtValue: 0,
+      collateralWeighted: 0,
+      borrowableNow: 0,
+      collateralAssets: [],
+      debtAssets: [],
+      positionNetValue: 0,
+      positionAnnualNet: 0,
+      canBorrowHere: true,
+    });
+    confirm.mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(() =>
+      useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+    );
+    let running: Promise<void> | undefined;
+    act(() => {
+      running = result.current.start({
+        ...plan,
+        collateralAmount: '1',
+        borrowAmount: '',
+      });
+    });
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const pending = confirm.mock.calls[0][0];
+    expect(pending.stakingInfo).toBeDefined();
+    await pending.onBeforePreActions?.();
+    const attemptId = 'submit-attempt';
+    pending.onPreActionsLifecycle?.({ attemptId, status: 'started' });
+    if (variant === 'before-close') {
+      pending.onPreActionsLifecycle?.({ attemptId, status: 'noSideEffect' });
+    }
+    await act(async () => {
+      pending.onCancel?.();
+      await running;
+    });
+    expect(markUnknown).toHaveBeenCalledTimes(
+      variant === 'before-close' ? 0 : 1,
+    );
+    if (variant !== 'before-close') {
+      expect(result.current.isRunning).toBe(true);
+      pending.onPreActionsLifecycle?.({
+        attemptId: 'another-attempt',
+        status: 'noSideEffect',
+      });
+      expect(release).not.toHaveBeenCalled();
+      pending.onPreActionsLifecycle?.({
+        attemptId,
+        status: variant === 'after-close' ? 'noSideEffect' : 'unknown',
+      });
+    }
+    if (variant === 'after-close') {
+      await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+      expect(release).toHaveBeenCalledWith({ retrySafeCancel: true });
+    } else {
+      expect(release).toHaveBeenCalledTimes(variant === 'before-close' ? 1 : 0);
+    }
+    rerender(undefined);
+    expect(result.current.isRunning).toBe(variant === 'unknown');
+    await expect(pending.onBeforeSend?.({})).rejects.toThrow();
+  },
+);
+
 it('does not restore an old address receipt under a new displayed owner', async () => {
   store.set(borrowKey, {
     status: 'funded',

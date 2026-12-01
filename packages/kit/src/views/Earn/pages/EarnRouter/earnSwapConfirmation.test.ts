@@ -244,6 +244,49 @@ it('rejects overlapping pre-action guards without releasing an uncertain claim',
   expect(reservation.release).not.toHaveBeenCalled();
 });
 
+it.each(['noSideEffect', 'sideEffect', 'unknown'] as const)(
+  'handles a swap closed during preparation after pre-actions report %s',
+  async (status) => {
+    const { confirm, reservation, result } = startConfirmation();
+    await confirm.onBeforePreActions?.();
+    const attemptId = 'submit-attempt';
+    confirm.onPreActionsLifecycle?.({ attemptId, status: 'started' });
+    confirm.onPreActionsLifecycle?.({ attemptId, status });
+    confirm.onCancel?.();
+
+    await expect(result).resolves.toBeUndefined();
+    const safe = status === 'noSideEffect';
+    expect(reservation.release).toHaveBeenCalledTimes(safe ? 1 : 0);
+    expect(reservation.markUnknown).toHaveBeenCalledTimes(safe ? 0 : 1);
+    await expect(confirm.onBeforeSend?.({})).rejects.toThrow();
+  },
+);
+
+it('releases a closed swap only after its own pre-actions report no side effect', async () => {
+  const { confirm, reservation, result } = startConfirmation();
+  const claim = Promise.withResolvers<void>();
+  reservation.markUnknown.mockReturnValue(claim.promise);
+  await confirm.onBeforePreActions?.();
+  const attemptId = 'submit-attempt';
+  confirm.onPreActionsLifecycle?.({ attemptId, status: 'started' });
+  confirm.onCancel?.();
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  confirm.onPreActionsLifecycle?.({
+    attemptId: 'another-attempt',
+    status: 'noSideEffect',
+  });
+  expect(reservation.release).not.toHaveBeenCalled();
+  confirm.onPreActionsLifecycle?.({ attemptId, status: 'noSideEffect' });
+  expect(reservation.release).not.toHaveBeenCalled();
+
+  claim.resolve();
+  await expect(result).resolves.toBeUndefined();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.release).toHaveBeenCalledWith({ retrySafeCancel: true });
+  await expect(confirm.onBeforeSend?.({})).rejects.toThrow();
+  expect(reservation.markSubmitted).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'handles cancellation during a swap claim with pre-send side effect %s',
   async (hasPreSendTx) => {

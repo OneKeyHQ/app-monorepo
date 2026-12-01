@@ -45,8 +45,6 @@ export enum EGalleryRoutes {
   ComponentRookieGuide = 'component-RookieGuide',
   Components = 'components',
   ComponentScanQrCode = 'component-ScanQrCode',
-  ComponentSelectableRow = 'component-SelectableRow',
-  ComponentStepIndicator = 'component-StepIndicator',
   ComponentSecureQRToast = 'component-SecureQrToast',
   ComponentSend = 'component-Send',
   ComponentSesHardenRuntimeCheck = 'component-SesHardenRuntimeCheck',

@@ -4,6 +4,7 @@ import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IEarnDestinationRecovery } from '@onekeyhq/shared/types/earn/funding';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -185,8 +186,11 @@ export function reserveEarnFundingContinuation({
           networkId,
           accountAddress,
           expectedTxId: id,
-        }).catch(() => {
-          console.error('Unable to reconcile Earn funding continuation');
+        }).catch((error: unknown) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'funding', step: 'reconcileContinuation', networkId },
+            error,
+          );
         });
       })().catch((error: unknown) => {
         accepted.delete(id);

@@ -580,6 +580,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnAssetsList,
@@ -3858,7 +3859,7 @@ it('reports guide progress failure without logging error details or blocking dep
   const onGuideDepositSubmitted = jest.fn(() => {
     throw new OneKeyLocalError('synthetic private account and transaction');
   });
-  const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const log = jest.spyOn(defaultLogger.staking.page, '_emitLog');
   try {
     mockGetEarnAssetsList.mockResolvedValue({ assets: [item(weth)] });
     mockHandleStake.mockResolvedValue(true);
@@ -3891,8 +3892,23 @@ it('reports guide progress failure without logging error details or blocking dep
         },
       ] as import('@onekeyhq/shared/types/tx').ISendTxOnSuccessData[]);
     });
-    expect(log).toHaveBeenCalledWith('Unable to record Earn guide progress');
-    expect(log.mock.calls).toEqual([['Unable to record Earn guide progress']]);
+    const event = log.mock.calls.find(
+      ([method, args]) =>
+        method === 'workflowDiagnostic' &&
+        args.some(
+          (arg) =>
+            typeof arg === 'object' &&
+            arg !== null &&
+            'step' in arg &&
+            arg.step === 'recordGuideProgress',
+        ),
+    );
+    expect(event).toEqual([
+      'workflowDiagnostic',
+      [expect.objectContaining({ flow: 'earn', step: 'recordGuideProgress' })],
+      [expect.objectContaining({ type: 'local' })],
+    ]);
+    expect(JSON.stringify(event)).not.toContain('synthetic private account');
     expect(onSuccess).toHaveBeenCalledWith(
       expect.objectContaining({ amount: '1' }),
     );

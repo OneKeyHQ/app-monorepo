@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/Modal/lazyModalNavigator';
+import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/LazyRootNavigators';
 import {
   useActiveAccount,
   useSelectedAccount,

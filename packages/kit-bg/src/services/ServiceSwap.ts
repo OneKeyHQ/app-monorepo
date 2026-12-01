@@ -3059,34 +3059,54 @@ export default class ServiceSwap extends ServiceBase {
     scope: string;
     txId: string;
   }): Promise<boolean> {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) return false;
-    if (!scope || !txId || scope.length > 2048 || txId.length > 256)
+    let attemptId: string | undefined;
+    let recoveryNetworkId: string | undefined;
+    const log = (reason: string, error?: unknown) =>
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'restoreSwapHistory',
+          attemptId,
+          networkId: recoveryNetworkId,
+          reason,
+        },
+        error,
+      );
+    const reject = (reason: string) => {
+      log(reason);
       return false;
+    };
+    if (platformEnv.isWeb && !globalThis.navigator?.locks)
+      return reject('storageLockUnavailable');
+    if (!scope || !txId || scope.length > 2048 || txId.length > 256)
+      return reject('invalidRequest');
     let parts: unknown;
     try {
       parts = JSON.parse(scope);
     } catch {
-      return false;
+      return reject('invalidScope');
     }
-    if (!Array.isArray(parts)) return false;
+    if (!Array.isArray(parts)) return reject('invalidScope');
     const loan = parts[0] === 'loan';
     const offset = loan ? 1 : 0;
     const normalized = (networkId: string, address: string) =>
       networkUtils.isEvmNetwork({ networkId })
         ? address.toLowerCase()
         : address;
-    return this.swapHistoryMutationMutex.runExclusive(async () => {
+    const result = this.swapHistoryMutationMutex.runExclusive(async () => {
       const funding =
         await this.backgroundApi.serviceStaking.getEarnFunding(scope);
+      attemptId = funding?.swapTxUuid;
       if (
         funding?.status !== 'submitted' ||
         funding.txId !== txId ||
         !isEarnSwapRecovery(funding.swapRecovery) ||
         !funding.intentAmount
       )
-        return false;
+        return reject('fundingMissingOrMismatched');
       const recovery = funding.swapRecovery;
       const { sender, receiver } = recovery;
+      recoveryNetworkId = sender.networkId;
       if (
         parts[offset] !== sender.accountId ||
         parts[offset + 1] !== sender.networkId ||
@@ -3108,7 +3128,7 @@ export default class ServiceSwap extends ServiceBase {
         receiver.token.networkId !== receiver.networkId ||
         !new BigNumber(funding.intentAmount).eq(sender.amount)
       )
-        return false;
+        return reject('fundingIdentityMismatch');
       const [senderAddress, receiverAddress] = await Promise.all([
         this.backgroundApi.serviceAccount.getAccountAddressForApi({
           accountId: sender.accountId,
@@ -3127,7 +3147,7 @@ export default class ServiceSwap extends ServiceBase {
         normalized(receiver.networkId, receiverAddress) !==
           normalized(receiver.networkId, receiver.address)
       )
-        return false;
+        return reject('accountChanged');
       const histories = await this.repairSwapHistoryNetworkInfo();
       const current =
         await this.backgroundApi.serviceStaking.getEarnFunding(scope);
@@ -3136,7 +3156,7 @@ export default class ServiceSwap extends ServiceBase {
         current.txId !== txId ||
         !isEqual(current.swapRecovery, recovery)
       )
-        return false;
+        return reject('fundingChanged');
       const existing = histories.find((item) => item.txInfo.txId === txId);
       if (existing) {
         if (!current.sourceTxFailed) return true;
@@ -3172,7 +3192,7 @@ export default class ServiceSwap extends ServiceBase {
             ESwapTxHistoryStatus.REFUNDED,
           ].includes(existing.status)
         )
-          return false;
+          return reject('historyIdentityMismatch');
         const updated =
           await this.backgroundApi.simpleDb.swapHistory.markEarnSwapSourceFailed(
             existing,
@@ -3187,7 +3207,7 @@ export default class ServiceSwap extends ServiceBase {
             ESwapTxHistoryStatus.REFUNDED,
           ].includes(updated.status)
         )
-          return false;
+          return reject('sourceFailureNotPersisted');
         this.discardSwapHistoryDurableRetry(updated);
         await inAppNotificationAtom.set((previous) => ({
           ...previous,
@@ -3208,13 +3228,13 @@ export default class ServiceSwap extends ServiceBase {
           history,
         ),
       );
-      if (!staged) return false;
+      if (!staged) return reject('historyNotStaged');
       if (history.sourceTxFailed) {
         this.discardSwapHistoryDurableRetry(history);
       }
       await this.backgroundApi.simpleDb.swapHistory
         .commitPendingSwapHistoryItem(history)
-        .catch(() => undefined);
+        .catch((error: unknown) => log('historyCommitFailed', error));
       await inAppNotificationAtom
         .set((previous) => {
           const pending = filterSwapHistoryPendingList(
@@ -3230,11 +3250,18 @@ export default class ServiceSwap extends ServiceBase {
           }
           if (pending.some((item) => this.isSameSwapHistoryItem(item, history)))
             return previous;
-          return { ...previous, swapHistoryPendingList: [...pending, history] };
+          return {
+            ...previous,
+            swapHistoryPendingList: [...pending, history],
+          };
         })
-        .catch((error: unknown) => this.logSwapHistoryPersistError(error));
+        .catch((error: unknown) => log('historyNotificationFailed', error));
       appEventBus.emit(EAppEventBusNames.RefreshSwapHistoryList, undefined);
       return true;
+    });
+    return result.catch((error: unknown) => {
+      log('restoreFailed', error);
+      throw error;
     });
   }
 

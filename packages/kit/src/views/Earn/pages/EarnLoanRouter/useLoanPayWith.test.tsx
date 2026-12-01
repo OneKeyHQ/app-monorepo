@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { refreshPickedPayToken } from '../EarnRouter/EarnRouterPayWith';
 import { fetchEarnSwapQuote } from '../EarnRouter/earnRouterSwap';
 
 import { useLoanPayWith } from './useLoanPayWith';
@@ -895,6 +896,7 @@ it('disables bridge funding when a cached choice belongs to the previous wallet'
 it('keeps the new bridge selection while its source is resolving and the picker reopens', async () => {
   const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
   const nextSource = Promise.withResolvers<string>();
+  const verifiedBalance = Promise.withResolvers<void>();
   const nextToken: ISwapToken = {
     networkId: 'evm--42161',
     contractAddress: '0xdai',
@@ -904,6 +906,15 @@ it('keeps the new bridge selection while its source is resolving and the picker 
     isNative: false,
   };
   jest.mocked(getLoanNetworkAccountId).mockReturnValue(nextSource.promise);
+  jest
+    .mocked(refreshPickedPayToken)
+    .mockImplementationOnce(async ({ item }) => {
+      await verifiedBalance.promise;
+      mockPickedTokens = mockPickedTokens.map((cached) =>
+        cached === item ? { ...cached, amount: '7' } : cached,
+      );
+      mockPickerListeners.forEach((listener) => listener());
+    });
   const { result } = renderHook(() =>
     useLoanPayWith({
       route,
@@ -931,6 +942,8 @@ it('keeps the new bridge selection while its source is resolving and the picker 
   );
   expect(result.current.canSwap).toBe(false);
   expect(result.current.fundingKey).toBe('');
+  expect(result.current.payToken?.amount).toBe('0');
+  expect(mockPickedTokens).toEqual([oldPick]);
   expect(getLoanNetworkAccountId).toHaveBeenCalledWith({
     account: loanAccount,
     networkId: nextToken.networkId,
@@ -939,6 +952,10 @@ it('keeps the new bridge selection while its source is resolving and the picker 
   const onReopenedPick = jest.fn();
   act(() => result.current.openPicker(onReopenedPick));
   await act(async () => nextSource.resolve('source-next'));
+  expect(result.current.payToken?.accountId).toBe('source-next');
+  expect(result.current.payToken?.amount).toBe('0');
+  expect(result.current.canSwap).toBe(false);
+  await act(async () => verifiedBalance.resolve());
   await waitFor(() => expect(result.current.canSwap).toBe(true));
   expect(result.current.payToken?.accountId).toBe('source-next');
   expect(result.current.fundingKey).toContain('source-next');

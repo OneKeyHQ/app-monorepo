@@ -1237,9 +1237,10 @@ export function UniversalWithdraw({
             return true;
           }
         } catch (error) {
-          defaultLogger.staking.page.permitSignError({
-            error: error instanceof Error ? error.message : String(error),
-          });
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'withdrawal', step: 'pollAllowance', networkId },
+            error,
+          );
         }
         if (attempt < maxAttempts - 1) {
           await new Promise<void>((resolve) => {
@@ -1249,7 +1250,7 @@ export function UniversalWithdraw({
       }
       return false;
     },
-    [useApprove, fetchAllowanceResponse],
+    [useApprove, fetchAllowanceResponse, networkId],
   );
 
   // Refs to break circular dependency: onApprove needs onPress/fetchTransactionConfirmation
@@ -1518,9 +1519,10 @@ export function UniversalWithdraw({
           trackAllowance(txid || data[0]?.decodedTx?.txid || '');
         },
         onObserverError: (error) => {
-          defaultLogger.staking.page.permitSignError({
-            error: error instanceof Error ? error.message : String(error),
-          });
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'withdrawal', step: 'approvalCallback', networkId },
+            error,
+          );
         },
         getTxid: (data) =>
           data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim(),
@@ -1528,9 +1530,10 @@ export function UniversalWithdraw({
         cancellationCertainty: () => 'unknown',
       });
       void confirmation.navigation.catch((error: unknown) => {
-        defaultLogger.staking.page.permitSignError({
-          error: error instanceof Error ? error.message : String(error),
-        });
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'withdrawal', step: 'navigateApproval', networkId },
+          error,
+        );
       });
       allowanceAbortRef.current?.abort();
       abortController = new AbortController();

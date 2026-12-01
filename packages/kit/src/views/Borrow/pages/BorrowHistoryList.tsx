@@ -21,6 +21,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalAssetDetailRoutes,
   type EModalStakingRoutes,
@@ -318,7 +319,10 @@ function BorrowHistoryList() {
         backgroundApiProxy.serviceHistory
           .fetchAccountHistory({ accountId, networkId })
           .catch((error) => {
-            console.warn('Failed to refresh local borrow history', error);
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'borrow', step: 'readLocalHistory', networkId },
+              error,
+            );
             return undefined;
           }),
       ]);

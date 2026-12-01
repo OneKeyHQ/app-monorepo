@@ -24,6 +24,11 @@ type ISimpleDbEntitySavedData<T> = {
   updatedAt: number;
 };
 
+export type ISimpleDbStorage = Pick<
+  ITravelModeAwareAsyncStorage,
+  'getItem' | 'setItem' | 'removeItem'
+>;
+
 export async function withWebEntityLock<T>(
   entityKey: string,
   operation: () => Promise<T>,
@@ -61,8 +66,12 @@ function buildSimpleDbRollbackError({
 
 abstract class SimpleDbEntityBase<T> {
   // Do not use appStorageInstance directly, use this.appStorage instead
-  appStorage: ITravelModeAwareAsyncStorage =
-    storageHub.$webStorageSimpleDB || storageHub.appStorage;
+  appStorage: ISimpleDbStorage;
+
+  constructor(storage?: ISimpleDbStorage) {
+    this.appStorage =
+      storage ?? (storageHub.$webStorageSimpleDB || storageHub.appStorage);
+  }
 
   mutex = new Semaphore(1);
 

@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { createEarnTaskStore } from './createEarnTaskStore';
@@ -1065,8 +1066,11 @@ export function createEarnWorkflowTaskController<
           queueMicrotask(() => {
             try {
               onAsyncError(error);
-            } catch {
-              console.error('Unable to report Earn task observer error');
+            } catch (reporterError) {
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'notifyTaskObserver' },
+                reporterError,
+              );
             }
           });
         }
