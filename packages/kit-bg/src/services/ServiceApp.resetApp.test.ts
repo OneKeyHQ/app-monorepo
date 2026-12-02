@@ -2219,6 +2219,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     const listed = new Promise<string[]>((resolve) =>
       setTimeout(() => resolve(names), 5000),
     );
+    const keys = jest.fn().mockResolvedValueOnce([]).mockReturnValue(listed);
     const deleteBucket = jest.fn().mockResolvedValue(undefined);
     const navigator = globalThis.navigator;
     const descriptor = Object.getOwnPropertyDescriptor(
@@ -2227,7 +2228,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     );
     Object.defineProperty(navigator, 'storageBuckets', {
       configurable: true,
-      value: { keys: () => listed, delete: deleteBucket },
+      value: { keys, delete: deleteBucket },
     });
     try {
       const log = jest.fn();
@@ -2461,7 +2462,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         expect.anything(),
       );
       await jest.advanceTimersByTimeAsync(1);
-      expect(await outcome).toBeUndefined();
+      expect(await outcome).toMatchObject({
+        message: expect.stringContaining('walletDatabase'),
+      });
       expect(log).toHaveBeenCalledWith(
         'walletDatabase',
         'timeout',
@@ -2579,18 +2582,28 @@ describe('ServiceApp privacy database reset ordering', () => {
       },
     });
 
-    await expect(
-      (service as unknown as { resetData: () => Promise<void> }).resetData(),
-    ).rejects.toThrow(
-      'App reset could not complete appStorage: Storage locked. Retry Reset App.',
+    const error = await (
+      service as unknown as { resetData: () => Promise<void> }
+    )
+      .resetData()
+      .catch((failure: unknown) => failure);
+    expect(error).toMatchObject({
+      message: expect.stringMatching(
+        /appStorage.*Storage locked.*walletDatabase/,
+      ),
+    });
+    expect(String(error)).not.toContain('unknown-sdk-db');
+    expect(clear.mock.calls.map(([, name]) => name)).toEqual(
+      expect.arrayContaining([
+        'OneKey',
+        INDEXED_DB_CRYPTO_KEY_DB_NAME,
+        'OneKeyV5',
+        'OneKeySimpleDB',
+        'OneKeyStorage',
+        'WALLET_CONNECT_V2_INDEXED_DB',
+        'unknown-sdk-db',
+      ]),
     );
-    expect(clear.mock.calls.map(([, name]) => name).toSorted()).toEqual([
-      'OneKey',
-      INDEXED_DB_CRYPTO_KEY_DB_NAME,
-      'OneKeyV5',
-      'WALLET_CONNECT_V2_INDEXED_DB',
-      'unknown-sdk-db',
-    ]);
   });
 
   it('keeps uncleared migration sources disabled across reset completion', async () => {
