@@ -19,6 +19,7 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 
 VERSION = '0.71.0'
+SECRET_CONFIG = Path(__file__).resolve().with_name('trivy-secret.yaml')
 SEVERITIES = {'HIGH', 'CRITICAL'}
 POLICY = {
     'version': VERSION, 'scanners': 'vuln,misconfig,secret',
@@ -942,7 +943,10 @@ def run(args):
             config = private / 'config'
             config.mkdir()
             (config / 'trivy.yaml').write_text('{}\n')
-            (config / 'secret.yaml').write_text('{}\n')
+            # Both trees use one rule snapshot from the trusted policy checkout.
+            require(SECRET_CONFIG.is_file() and SECRET_CONFIG.stat().st_size > 0,
+                    'missing_secret_config')
+            shutil.copyfile(SECRET_CONFIG, config / 'secret.yaml')
             (config / 'ignore').write_text('')
             roots = {}
             for name in ('base', 'merge'):
