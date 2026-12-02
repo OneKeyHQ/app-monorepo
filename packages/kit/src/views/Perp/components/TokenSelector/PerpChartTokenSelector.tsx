@@ -219,7 +219,7 @@ export function getPerpChartTokenItems({
 }
 
 // Already cached by the Perps page, so this resolves at once.
-async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
+export async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
   const { serviceHyperliquid } = backgroundApiProxy;
   const [{ universesByDex }, { universes }, aliases, spotAssetCtxs] =
     await Promise.all([

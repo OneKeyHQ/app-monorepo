@@ -1,3 +1,4 @@
+import { TRADING_VIEW_NATIVE_FLOATING_PRICE_LABEL_HORIZONTAL_PADDING as FLOATING_PRICE_LABEL_HORIZONTAL_PADDING } from '../chartConstants';
 import {
   getTradingViewNativeChartWidth,
   getTradingViewNativeCurrentPriceAxisLabel,
@@ -27,15 +28,54 @@ export interface ITradingViewNativeCanvasPriceScale {
 export interface ITradingViewNativeCanvasPriceAxisLabels {
   autoPriceRange: ITradingViewNativePriceRange | null;
   chartComponentPrice: string;
+  /**
+   * The widest label of each symbol compared on a price scale of its own; each
+   * gets a column of the left axis.
+   */
+  compareColumns?: readonly string[];
   currentPrice: string;
   priceDecimalPlaces?: number;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   subIndicatorPriceScales?: ITradingViewNativeSubIndicatorPriceScales;
   widestIndicatorPrice: string;
+  /** A percent tick as wide as any, while the scale reads in percent. */
+  widestPercent?: string;
   widestPrice: string;
   widestSubIndicator: string;
   widestVolume: string;
   yAxisVisible: boolean;
+}
+
+// Digits all as wide as the widest one, so a live value cannot resize a column.
+function getWidestDigitText(text: string) {
+  return text.replace(/[0-9]/g, '8');
+}
+
+/** Widths of the left axis's columns, one per symbol on a scale of its own. */
+export function getTradingViewNativeCanvasCompareColumnWidths(
+  canvas: HTMLCanvasElement,
+  labels: Pick<
+    ITradingViewNativeCanvasPriceAxisLabels,
+    'compareColumns' | 'yAxisVisible'
+  >,
+  priceAxisFontSize?: number,
+) {
+  const columns = labels.compareColumns ?? [];
+  if (!labels.yAxisVisible || !columns.length) {
+    return [];
+  }
+  const context = canvas.getContext('2d');
+  if (!context) {
+    return [];
+  }
+  context.font = getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
+  // Room for the last value's label, which is wider than a tick.
+  return columns.map((label) =>
+    Math.ceil(
+      context.measureText(getWidestDigitText(label)).width +
+        FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2,
+    ),
+  );
 }
 
 export function getTradingViewNativeCanvasPriceAxisWidth(
@@ -84,6 +124,7 @@ export function getTradingViewNativeCanvasPriceAxisWidth(
       context.measureText(labels.widestPrice).width,
       context.measureText(scaledPriceLabel).width,
       context.measureText(labels.widestIndicatorPrice).width,
+      context.measureText(labels.widestPercent ?? '').width,
       context.measureText(labels.widestSubIndicator).width,
       context.measureText(
         getTradingViewNativeScaledSubIndicatorAxisLabel(

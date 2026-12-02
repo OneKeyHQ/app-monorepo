@@ -1,0 +1,176 @@
+import {
+  TradingViewNativeCompareSeriesLoader,
+  getTradingViewNativeCompareMissingRanges,
+  getTradingViewNativeCompareTimeBlocks,
+} from './compareSeriesLoader';
+
+import type { ITradingViewNativeDataProvider } from '../data/providers/types';
+import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
+
+const mockProvider: { current: ITradingViewNativeDataProvider | null } = {
+  current: null,
+};
+
+jest.mock('../data/providers/createTradingViewNativeDataProvider', () => ({
+  createTradingViewNativeDataProvider: () => mockProvider.current,
+}));
+jest.mock('../data/tradingViewNativeDataLogger', () => ({
+  logTradingViewNativeDataError: jest.fn(),
+}));
+
+const HOUR = 3600;
+const HOUR_INTERVAL: ITradingViewNativeKLineInterval = {
+  hyperliquidValue: '1h',
+  label: '1H',
+  marketWsValue: '1H',
+  seconds: HOUR,
+  value: '60',
+};
+
+function candle(t: number, c: number) {
+  return { c, h: c, l: c, o: c, t, v: 1 };
+}
+
+function flushPromises() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+describe('TradingViewNative compare series loader', () => {
+  it('splits the main series where it jumps in time', () => {
+    expect(
+      getTradingViewNativeCompareTimeBlocks({
+        candleIntervalSeconds: HOUR,
+        points: [{ t: 0 }, { t: HOUR }, { t: 500 * HOUR }, { t: 501 * HOUR }],
+      }),
+    ).toEqual([
+      { from: 0, to: 2 * HOUR },
+      { from: 500 * HOUR, to: 502 * HOUR },
+    ]);
+    expect(
+      getTradingViewNativeCompareTimeBlocks({
+        candleIntervalSeconds: HOUR,
+        points: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it('finds what a range still misses, newest first', () => {
+    expect(
+      getTradingViewNativeCompareMissingRanges(
+        [
+          { from: 10, to: 20 },
+          { from: 30, to: 40 },
+        ],
+        { from: 0, to: 50 },
+      ),
+    ).toEqual([
+      { from: 40, to: 50 },
+      { from: 20, to: 30 },
+      { from: 0, to: 10 },
+    ]);
+    expect(
+      getTradingViewNativeCompareMissingRanges([{ from: 0, to: 50 }], {
+        from: 10,
+        to: 40,
+      }),
+    ).toEqual([]);
+  });
+
+  it('loads the latest candles, then the older ones the main series has', async () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const latestFrom = nowSeconds - 10 * HOUR;
+    const fetchHistory = jest.fn(
+      async ({ timeFrom, timeTo }: { timeFrom: number; timeTo: number }) => {
+        const points = [];
+        for (
+          let t = Math.ceil(timeFrom / HOUR) * HOUR;
+          t <= timeTo;
+          t += HOUR
+        ) {
+          points.push(candle(t, t / HOUR));
+        }
+        return { points, total: points.length };
+      },
+    );
+    mockProvider.current = {
+      fetchHistory,
+      getHistoryRequestCandleCount: () => 100,
+      getInitialHistoryRequestCandleCount: () => 10,
+      hasMoreHistory: () => false,
+      isReady: true,
+      key: 'test',
+      subscribeRealtime: jest.fn(),
+      supportsRealtime: false,
+    };
+    const loader = new TradingViewNativeCompareSeriesLoader(
+      { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+      'hyperliquid:mainnet:ETH',
+    );
+    const listener = jest.fn();
+    loader.subscribe(listener);
+    loader.sync({
+      blocks: [{ from: latestFrom - 30 * HOUR, to: nowSeconds }],
+      interval: HOUR_INTERVAL,
+    });
+    for (let index = 0; index < 5; index += 1) {
+      await flushPromises();
+    }
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(fetchHistory.mock.calls[0][0]).toMatchObject({
+      followsLatest: true,
+      timeTo: nowSeconds,
+    });
+    const snapshot = loader.getSnapshot('60');
+    expect(snapshot.status).toBe('ready');
+    expect(snapshot.points[0].t).toBeLessThanOrEqual(latestFrom - 30 * HOUR);
+    expect(listener).toHaveBeenCalled();
+    loader.dispose();
+  });
+
+  it('keeps live candles over the history that loads with them', async () => {
+    let onPoint: ((point: unknown) => void) | undefined;
+    let resolveHistory: (value: unknown) => void = () => undefined;
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const latest = Math.floor(nowSeconds / HOUR) * HOUR;
+    mockProvider.current = {
+      fetchHistory: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveHistory = resolve;
+          }),
+      ) as unknown as ITradingViewNativeDataProvider['fetchHistory'],
+      getHistoryRequestCandleCount: () => 100,
+      hasMoreHistory: () => false,
+      isReady: true,
+      key: 'test',
+      subscribeRealtime: jest.fn(async (request) => {
+        onPoint = request.onPoint as (point: unknown) => void;
+        return {
+          ensure: async () => undefined,
+          unsubscribe: async () => undefined,
+        };
+      }),
+      supportsRealtime: true,
+    };
+    const loader = new TradingViewNativeCompareSeriesLoader(
+      { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+      'hyperliquid:mainnet:ETH',
+    );
+    loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+    loader.setRealtimeInterval(HOUR_INTERVAL);
+    await flushPromises();
+    onPoint?.(candle(latest, 42));
+    resolveHistory({
+      points: [candle(latest - HOUR, 40), candle(latest, 41)],
+      total: 2,
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(loader.getSnapshot('60').points.map(({ c }) => c)).toEqual([40, 42]);
+    onPoint?.(candle(latest, 43));
+    expect(loader.getSnapshot('60').points.at(-1)?.c).toBe(43);
+    loader.dispose();
+  });
+});
