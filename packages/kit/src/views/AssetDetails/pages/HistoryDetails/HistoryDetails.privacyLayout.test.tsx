@@ -98,8 +98,6 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
-    ActionList: ({ renderTrigger }: { renderTrigger?: ReactNode }) =>
-      renderTrigger,
     Badge: container,
     Button: container,
     Divider: () => null,
@@ -114,8 +112,11 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: container,
     Spinner: () => null,
     Stack: container,
+    Tooltip: ({ renderTrigger }: { renderTrigger?: ReactNode }) =>
+      renderTrigger,
     XStack: container,
     YStack: container,
+    preloadLazyTooltip: () => Promise.resolve(),
     useClipboard: () => ({ copyText: jest.fn() }),
   };
 });

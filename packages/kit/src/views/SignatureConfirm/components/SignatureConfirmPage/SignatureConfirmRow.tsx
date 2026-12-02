@@ -98,7 +98,7 @@ export const ROW_FOCUS_RING = {
 
 // With a keyboard, a trigger is reached with Tab, and Enter or Space clicks it, so one whose press its owner wires (a
 // popover's, a menu's) opens the same way.
-export const SIGNATURE_CONFIRM_TRIGGER_KEYS = platformEnv.isNative
+const SIGNATURE_CONFIRM_TRIGGER_KEYS = platformEnv.isNative
   ? undefined
   : {
       tabIndex: 0 as const,
@@ -155,6 +155,18 @@ export function getSignatureConfirmPressProps(onPress: () => void) {
 // so every value starts on one line.
 const LABEL_COLUMN_GAP = 32;
 const LABEL_COLUMN_STEP = 8;
+// The widest column that leaves an address (42 characters and ↗) on one line, past the row's own gap. A label that fits
+// in it keeps to it.
+const LABEL_COLUMN_BESIDE_ADDRESS = 208;
+
+function getLabelColumnWidth(label: number) {
+  const width =
+    Math.ceil((label + LABEL_COLUMN_GAP) / LABEL_COLUMN_STEP) *
+    LABEL_COLUMN_STEP;
+  return label <= LABEL_COLUMN_BESIDE_ADDRESS
+    ? Math.min(width, LABEL_COLUMN_BESIDE_ADDRESS)
+    : width;
+}
 
 type ILabelColumn = {
   // Unknown until a label is laid out.
@@ -176,12 +188,7 @@ export function SignatureConfirmLabelColumn({
   const [width, setWidth] = useState<number>();
   const update = useCallback(() => {
     const widest = Math.max(0, ...widthsRef.current.values());
-    setWidth(
-      widest
-        ? Math.ceil((widest + LABEL_COLUMN_GAP) / LABEL_COLUMN_STEP) *
-            LABEL_COLUMN_STEP
-        : undefined,
-    );
+    setWidth(widest ? getLabelColumnWidth(widest) : undefined);
   }, []);
   const report = useCallback(
     (key: object, labelWidth: number) => {
@@ -254,6 +261,12 @@ function ColumnLabel({
   );
 }
 
+// On a phone as narrow as 375, what is left beside such a label takes an address's longest line, 22 characters and ↗.
+const BESIDE_WHOLE_VALUE: ISizableTextProps = {
+  maxWidth: '34%',
+  style: { overflowWrap: 'anywhere' },
+};
+
 // A line of the confirm page: what it is on the left, its value on the right, or in the desktop modal at the labels'
 // column. A row that opens something ends in ›, or in ⇕ when it opens choices (the network fee). A row is 44 tall, in
 // the desktop modal as on the phone.
@@ -263,6 +276,7 @@ export function SignatureConfirmRow({
   onPress,
   trailingIcon = 'ChevronRightSmallOutline',
   valueRef,
+  isValueWhole,
   children,
 }: {
   label: ReactNode;
@@ -271,6 +285,8 @@ export function SignatureConfirmRow({
   trailingIcon?: IKeyOfIcons;
   // A row that opens something: its value and mark, for what it opens to anchor under.
   valueRef?: Ref<TamaguiElement>;
+  // A value whose lines stay whole (an address): a long label breaks beside it.
+  isValueWhole?: boolean;
   children: ReactNode;
 }) {
   const isWide = useIsConfirmWide();
@@ -296,7 +312,12 @@ export function SignatureConfirmRow({
   );
   const labelNode =
     typeof label === 'string' ? (
-      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+      <SizableText
+        size="$bodyMd"
+        color="$textSubdued"
+        flexShrink={0}
+        {...(isValueWhole && !column ? BESIDE_WHOLE_VALUE : undefined)}
+      >
         {label}
       </SizableText>
     ) : (

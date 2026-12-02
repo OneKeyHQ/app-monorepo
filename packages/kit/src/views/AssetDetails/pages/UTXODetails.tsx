@@ -1,11 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  ActionList,
   Badge,
   Heading,
   Icon,
@@ -15,7 +13,6 @@ import {
   Stack,
   XStack,
   YStack,
-  useClipboard,
 } from '@onekeyhq/components';
 import { ZcashMemo } from '@onekeyhq/kit/src/components/ZcashMemo';
 import type { IDBUtxoAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
@@ -42,7 +39,7 @@ import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
 } from '../../../utils/privacyChainEndpointLabel';
-import { SIGNATURE_CONFIRM_TRIGGER_KEYS } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
+import { SignatureConfirmCopyValue } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -55,58 +52,6 @@ type IUtxoListItem = {
   label?: string;
   poolId?: number;
 };
-
-// With the new layout on, a tap on an address offers to copy it, as the history detail's rows do (5b).
-function UtxoAddressMenu({
-  address,
-  children,
-}: {
-  address: string;
-  children: ReactNode;
-}) {
-  const intl = useIntl();
-  const { copyText } = useClipboard();
-  const label = intl.formatMessage({ id: ETranslations.global_address });
-  return (
-    <ActionList
-      title={label}
-      items={[
-        {
-          label: intl.formatMessage({ id: ETranslations.global_copy_address }),
-          icon: 'Copy3Outline',
-          onPress: () => copyText(address),
-        },
-      ]}
-      renderTrigger={
-        // eslint-disable-next-line props-checker/validator -- ActionList injects the trigger handlers.
-        <YStack
-          role="button"
-          aria-label={label}
-          mx="$-3"
-          px="$3"
-          my="$-1"
-          py="$1"
-          // The 28 pt line in a 44 pt target.
-          hitSlop={{ top: 8, bottom: 8 }}
-          borderRadius="$2"
-          borderCurve="continuous"
-          cursor="pointer"
-          hoverStyle={{ bg: '$bgHover' }}
-          pressStyle={{ bg: '$bgActive' }}
-          {...SIGNATURE_CONFIRM_TRIGGER_KEYS}
-          focusVisibleStyle={{
-            outlineColor: '$focusRing',
-            outlineWidth: 2,
-            outlineStyle: 'solid',
-            outlineOffset: -2,
-          }}
-        >
-          {children}
-        </YStack>
-      }
-    />
-  );
-}
 
 function buildHistoryUtxoListItem({
   transfer,
@@ -240,7 +185,19 @@ function UTXODetails() {
       if (!isNewLayout || !utxo.address || content !== utxo.address) {
         return text;
       }
-      return <UtxoAddressMenu address={utxo.address}>{text}</UtxoAddressMenu>;
+      // With the new layout on, a tap on an address copies it, as the history detail's rows do (5b).
+      return (
+        <SignatureConfirmCopyValue
+          label={intl.formatMessage({ id: ETranslations.global_address })}
+          text={utxo.address}
+          copyLabel={intl.formatMessage({
+            id: ETranslations.global_copy_address,
+          })}
+          align="left"
+        >
+          {text}
+        </SignatureConfirmCopyValue>
+      );
     },
     [
       intl,

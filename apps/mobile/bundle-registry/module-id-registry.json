@@ -27188,6 +27188,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardRing.native.tsx": 23288,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardShieldTrace.native.tsx": 21791,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignGuardWords.tsx": 10567,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue.tsx": 13251,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle.tsx": 776,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmMenu.tsx": 19270,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage.tsx": 11072,

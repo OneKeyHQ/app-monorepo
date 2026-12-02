@@ -11,7 +11,6 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
-  ActionList,
   Badge,
   HeightTransition,
   Icon,
@@ -21,12 +20,8 @@ import {
   Stack,
   XStack,
   YStack,
-  useClipboard,
 } from '@onekeyhq/components';
-import type {
-  IActionListItemProps,
-  ISizableTextProps,
-} from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
@@ -37,8 +32,8 @@ import {
   HERO_AMOUNT_STEPS,
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
+import { SignatureConfirmCopyValue } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue';
 import {
-  SIGNATURE_CONFIRM_TRIGGER_KEYS,
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
@@ -51,7 +46,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
 
-// The hash shows its first 10 and last 8 characters; the menu copies it whole.
+// The hash shows its first 10 and last 8 characters, and copies whole.
 const HASH_SHOWN_MAX = 20;
 // A long unbroken value (a Lightning preimage) is cut into even lines of up to 22 characters, as an address is.
 const LONG_LINE_MAX = 22;
@@ -100,80 +95,52 @@ export type IHistoryDetailsStatus = {
   badge?: string;
 };
 
-// A row naming one side of a transaction when there are several: an address, which a tap offers to copy (and to see
-// in the explorer when this network's explorer knows it), or a name such as a privacy chain's pool, with nothing to copy.
+// A row naming one side of a transaction when there are several: an address, which a tap copies (and ↗ shows in the
+// explorer when this network's knows it), or a name such as a privacy chain's pool, with nothing to copy.
 export type IHistoryDetailsEndpoint = {
   label: string;
   testID?: string;
   description?: ReactNode;
 } & ({ address: string; hasExplorer?: boolean } | { text: string });
 
-// What a row's menu copies and where its explorer link goes.
-type IRowMenu = {
-  label: string;
-  copyText: string;
-  copyLabel: string;
-  onOpenExplorer?: () => void;
-};
-
-// A row whose value is an address, a hash or a chain's detail (a tag, a preimage): a tap opens a menu to copy it, or see it
-// in the explorer (S8.1). Its label and value name it for a screen reader; Tab reaches it, Enter or Space opens it.
-function MenuRow({
-  menu,
+// A row whose value is an address, a hash or a chain's detail (a tag, a preimage): a tap on it copies it, and ↗ beside it
+// shows it in the explorer (S8.1).
+function CopyRow({
+  label,
+  text,
+  copyLabel,
+  onOpenExplorer,
   alignTop,
+  isValueWhole = true,
+  description,
   children,
 }: {
-  menu: IRowMenu;
+  label: string;
+  text: string;
+  copyLabel: string;
+  onOpenExplorer?: () => void;
   alignTop?: boolean;
+  isValueWhole?: boolean;
+  // Under the value, such as whose address it is.
+  description?: ReactNode;
   children: ReactNode;
 }) {
-  const intl = useIntl();
-  const { copyText } = useClipboard();
-  const items: IActionListItemProps[] = [
-    {
-      label: menu.copyLabel,
-      icon: 'Copy3Outline',
-      onPress: () => copyText(menu.copyText),
-    },
-  ];
-  if (menu.onOpenExplorer) {
-    items.push({
-      label: intl.formatMessage({
-        id: ETranslations.global_view_in_blockchain_explorer,
-      }),
-      icon: 'OpenOutline',
-      onPress: menu.onOpenExplorer,
-    });
-  }
   return (
-    <ActionList
-      title={menu.label}
-      items={items}
-      renderTrigger={
-        // eslint-disable-next-line props-checker/validator -- ActionList injects the trigger handlers.
-        <YStack
-          role="button"
-          mx="$-3"
-          px="$3"
-          borderRadius="$2"
-          borderCurve="continuous"
-          cursor="pointer"
-          hoverStyle={{ bg: '$bgHover' }}
-          pressStyle={{ bg: '$bgActive' }}
-          focusVisibleStyle={{
-            outlineWidth: 2,
-            outlineOffset: -2,
-            outlineStyle: 'solid',
-            outlineColor: '$focusRing',
-          }}
-          {...SIGNATURE_CONFIRM_TRIGGER_KEYS}
-        >
-          <SignatureConfirmRow label={menu.label} alignTop={alignTop}>
-            {children}
-          </SignatureConfirmRow>
-        </YStack>
-      }
-    />
+    <SignatureConfirmRow
+      label={label}
+      alignTop={alignTop}
+      isValueWhole={isValueWhole}
+    >
+      <SignatureConfirmCopyValue
+        label={label}
+        text={text}
+        copyLabel={copyLabel}
+        onOpenExplorer={onOpenExplorer}
+        note={description}
+      >
+        {children}
+      </SignatureConfirmCopyValue>
+    </SignatureConfirmRow>
   );
 }
 
@@ -200,23 +167,22 @@ function EndpointRow({
   const { address } = endpoint;
   return (
     <YStack testID={endpoint.testID}>
-      <MenuRow
+      <CopyRow
         alignTop
-        menu={{
-          label: endpoint.label,
-          copyText: address,
-          copyLabel: intl.formatMessage({
-            id: ETranslations.global_copy_address,
-          }),
-          onOpenExplorer:
-            endpoint.hasExplorer && onOpenAddressExplorer
-              ? () => onOpenAddressExplorer(address)
-              : undefined,
-        }}
+        label={endpoint.label}
+        text={address}
+        copyLabel={intl.formatMessage({
+          id: ETranslations.global_copy_address,
+        })}
+        onOpenExplorer={
+          endpoint.hasExplorer && onOpenAddressExplorer
+            ? () => onOpenAddressExplorer(address)
+            : undefined
+        }
+        description={endpoint.description}
       >
         <AddressText address={address} />
-        {endpoint.description}
-      </MenuRow>
+      </CopyRow>
     </YStack>
   );
 }
@@ -418,23 +384,21 @@ function NotificationReceiverRow({
     return null;
   }
   return (
-    <MenuRow
+    <CopyRow
       alignTop
-      menu={{
-        label: intl.formatMessage({
-          id: ETranslations.history_notification_receiver_label,
-        }),
-        copyText: address,
-        copyLabel: intl.formatMessage({
-          id: ETranslations.global_copy_address,
-        }),
-        onOpenExplorer: onOpenExplorer
-          ? () => onOpenExplorer(address)
-          : undefined,
-      }}
+      label={intl.formatMessage({
+        id: ETranslations.history_notification_receiver_label,
+      })}
+      text={address}
+      copyLabel={intl.formatMessage({
+        id: ETranslations.global_copy_address,
+      })}
+      onOpenExplorer={
+        onOpenExplorer ? () => onOpenExplorer(address) : undefined
+      }
     >
       <AddressText address={address} />
-    </MenuRow>
+    </CopyRow>
   );
 }
 
@@ -575,22 +539,22 @@ export function HistoryDetailsLayout({
           />
         ))}
         {!endpoints && counterparty ? (
-          <MenuRow
+          <CopyRow
             alignTop
-            menu={{
-              label: counterparty.label,
-              copyText: counterparty.address,
-              copyLabel: intl.formatMessage({
-                id: ETranslations.global_copy_address,
-              }),
-              onOpenExplorer: onOpenAddressExplorer
+            label={counterparty.label}
+            text={counterparty.address}
+            copyLabel={intl.formatMessage({
+              id: ETranslations.global_copy_address,
+            })}
+            onOpenExplorer={
+              onOpenAddressExplorer
                 ? () => onOpenAddressExplorer(counterparty.address)
-                : undefined,
-            }}
+                : undefined
+            }
+            description={counterparty.description}
           >
             <AddressText address={counterparty.address} />
-            {counterparty.description}
-          </MenuRow>
+          </CopyRow>
         ) : null}
         {notificationAccountId ? (
           <NotificationReceiverRow
@@ -601,14 +565,13 @@ export function HistoryDetailsLayout({
         ) : null}
         {detailRows?.map((row) => (
           // Copied whole, as a hash is: a preimage cut into lines still copies in one piece.
-          <MenuRow
+          <CopyRow
             key={row.label}
             alignTop
-            menu={{
-              label: row.label,
-              copyText: row.value,
-              copyLabel: intl.formatMessage({ id: ETranslations.global_copy }),
-            }}
+            label={row.label}
+            text={row.value}
+            copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+            isValueWhole={Boolean(row.isLong)}
           >
             {row.isLong ? (
               <LongValueText value={row.value} />
@@ -617,24 +580,22 @@ export function HistoryDetailsLayout({
                 {row.value}
               </SizableText>
             )}
-          </MenuRow>
+          </CopyRow>
         ))}
-        <MenuRow
-          menu={{
-            label: intl.formatMessage({
-              id: ETranslations.global_transaction_id,
-            }),
-            copyText: txid,
-            copyLabel: intl.formatMessage({ id: ETranslations.global_copy }),
-            onOpenExplorer: onOpenTxExplorer,
-          }}
+        <CopyRow
+          label={intl.formatMessage({
+            id: ETranslations.global_transaction_id,
+          })}
+          text={txid}
+          copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+          onOpenExplorer={onOpenTxExplorer}
         >
           <SizableText size="$bodyMd" fontFamily="$monoRegular">
             {txid.length > HASH_SHOWN_MAX
               ? `${txid.slice(0, 10)}…${txid.slice(-8)}`
               : txid}
           </SizableText>
-        </MenuRow>
+        </CopyRow>
       </YStack>
       {extra}
       {/* Nothing to fold (a Lightning payment names only its own side, among the rows): no Show more. */}
