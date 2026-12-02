@@ -32,9 +32,10 @@ describe('WalletConnect storage reset', () => {
 
   it('does not let a settled write failure stop erasure', async () => {
     const fence = createWalletConnectStorageResetFence();
-    const write = fence.run(async () => {
-      throw new Error('storage write failed');
-    }, undefined);
+    const write = fence.run(
+      async () => Promise.reject(new Error('storage write failed')),
+      undefined,
+    );
     fence.isolate();
     await expect(write).rejects.toThrow('storage write failed');
     await expect(fence.drain()).resolves.toBeUndefined();
