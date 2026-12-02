@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 122 MiB for the release/v6.7.0 #5 sync (#14805). x measured 121.96 MiB, and the sync adds 58.6 KB, about 35 KB of it small modules copied into several async chunks (psbtAuthorization x5, swapStockMarketData x3). 123 MiB leaves about 1 MiB of headroom.",
-    "allScriptRawBytes": 128974848,
+    "_allScriptRawBytes_note": "Raised from 123 MiB for Easy Perps (#14724). x measured 122.71 MiB, leaving 0.29 MiB of headroom; shared Perps/TradingView/Send additions add ~0.37 MiB (Easy Perps pages are excluded via simplePerpPages.desktop.ts and PerpsMobileMode.desktop.tsx). 124 MiB leaves ~0.9 MiB of headroom.",
+    "allScriptRawBytes": 130023424,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },
