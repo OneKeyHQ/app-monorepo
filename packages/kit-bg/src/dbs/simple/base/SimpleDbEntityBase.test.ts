@@ -36,6 +36,8 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
 
   protected override readonly enableUnreadableRecordSelfHeal: boolean;
 
+  protected override readonly enableReferenceEqualityWriteSkip: boolean;
+
   async writeWithGuard(
     builder: () => { v: number } | Promise<{ v: number }>,
     guard: () => void,
@@ -47,11 +49,18 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
     name = 'test-entity',
     enableCache = false,
     selfHeal = true,
-  }: { name?: string; enableCache?: boolean; selfHeal?: boolean } = {}) {
+    referenceEqualityWriteSkip = false,
+  }: {
+    name?: string;
+    enableCache?: boolean;
+    selfHeal?: boolean;
+    referenceEqualityWriteSkip?: boolean;
+  } = {}) {
     super();
     this.entityName = name;
     this.enableCache = enableCache;
     this.enableUnreadableRecordSelfHeal = selfHeal;
+    this.enableReferenceEqualityWriteSkip = referenceEqualityWriteSkip;
   }
 
   async runTransaction({
@@ -982,5 +991,47 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
     await slowReadP; // the old value must not overwrite the cache
 
     await expect(entity.getRawData()).resolves.toEqual({ v: 7 });
+  });
+
+  test('enableReferenceEqualityWriteSkip skips appStorage.setItem only when opted in', async () => {
+    const stored = JSON.stringify({ data: { v: 1 }, updatedAt: 1 });
+
+    const optInEntity = new TestEntity({
+      name: 'test-ref-skip-on',
+      enableCache: true,
+      referenceEqualityWriteSkip: true,
+    });
+    const optInSetItem = jest.fn(async () => undefined);
+    (optInEntity as any).appStorage = {
+      getItem: jest.fn(async () => stored),
+      setItem: optInSetItem,
+      removeItem: jest.fn(async () => undefined),
+    };
+
+    await optInEntity.setRawData((prev) => prev ?? { v: 0 });
+    expect(optInSetItem).not.toHaveBeenCalled();
+
+    await optInEntity.setRawData((prev) => ({ v: (prev?.v ?? 0) + 1 }));
+    expect(optInSetItem).toHaveBeenCalledTimes(1);
+
+    const defaultEntity = new TestEntity({
+      name: 'test-ref-skip-off',
+      enableCache: true,
+    });
+    const defaultSetItem = jest.fn(async () => undefined);
+    (defaultEntity as any).appStorage = {
+      getItem: jest.fn(async () => stored),
+      setItem: defaultSetItem,
+      removeItem: jest.fn(async () => undefined),
+    };
+
+    await defaultEntity.setRawData((prev) => {
+      if (prev) {
+        prev.v = 2;
+        return prev;
+      }
+      return { v: 2 };
+    });
+    expect(defaultSetItem).toHaveBeenCalledTimes(1);
   });
 });

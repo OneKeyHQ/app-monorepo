@@ -68,6 +68,8 @@ interface ITradingViewNativeChartControlsContainerProps {
     desiredActive: boolean,
   ) => void;
   onIndicatorSettingsPress: () => void;
+  /** Opens Compare; the desktop row shows its button only when set. */
+  onCompareSymbolsPress?: () => void;
   onIndicatorSelectionConfirm: (
     selection: ITradingViewNativeIndicatorSelection,
   ) => void | Promise<void>;
@@ -105,6 +107,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     onChartClose,
     onIndicatorChange,
     onIndicatorSettingsPress,
+    onCompareSymbolsPress,
     onIndicatorSelectionConfirm,
     onCalendarPanelOpen,
     onCalendarPanelSubmit,
@@ -265,6 +268,12 @@ export const TradingViewNativeChartControlsContainer = memo(
         rightControl={closeControl ?? mobileSettingsButton}
         rightControlLabel={shouldShowChartCloseControl ? closeLabel : undefined}
         onIntervalChange={onIntervalChange}
+        onCompareSymbolsPress={
+          layoutMode === 'desktop' ? onCompareSymbolsPress : undefined
+        }
+        compareSymbolsTitle={intl.formatMessage({
+          id: ETranslations.market_chart_compare__title,
+        })}
         onIndicatorPress={handleIndicatorPress}
         onShowIndicatorsDialog={showIndicatorsDialog}
         onChartTypeChange={handleChartTypeChange}

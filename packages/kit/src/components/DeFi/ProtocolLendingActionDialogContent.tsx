@@ -5,11 +5,12 @@ import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
-  Alert,
   ButtonFrame,
   Dialog,
   Icon,
   Keyboard,
+  Notice,
+  NoticeGroup,
   Page,
   Popover,
   ScrollView,
@@ -22,6 +23,10 @@ import {
 } from '@onekeyhq/components';
 import type { useInPageDialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -38,7 +43,6 @@ import {
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
 import { EarnAmountText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnAmountText';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useManagePage } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { buildBorrowTag } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import {
@@ -470,35 +474,31 @@ function LendingActionAlerts({
   }
 
   return (
-    <YStack gap="$3">
-      {showFallbackLiquidationWarning ? (
-        <Alert
-          type="warning"
-          icon="InfoCircleOutline"
-          description={liquidationWarningText}
-        />
-      ) : null}
+    <NoticeGroup>
+      {/* First, because a small screen cuts the region off after about one alert. */}
       {errorMessage ? (
-        <Alert
+        <Notice
           type="critical"
-          icon="ErrorOutline"
+          announce
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
           })}
           description={errorMessage}
         />
       ) : null}
-      {checkAmountAlerts.map((alert, index) => (
-        <Alert
-          key={index}
+      {showFallbackLiquidationWarning ? (
+        <Notice
           type="warning"
-          renderTitle={() => (
-            <YStack>
-              <EarnText text={alert.title} size="$bodyMdMedium" />
-              <EarnText text={alert.text} size="$bodyMdMedium" />
-              <EarnText text={alert.description} size="$bodyMdMedium" />
-            </YStack>
-          )}
+          title={intl.formatMessage({
+            id: ETranslations.defi_liquidation_reminder,
+          })}
+          description={liquidationWarningText}
+        />
+      ) : null}
+      {checkAmountAlerts.map((alert, index) => (
+        <Notice
+          key={index}
+          {...getCheckAmountAlertProps(alert)}
           action={
             alert.button
               ? {
@@ -513,7 +513,7 @@ function LendingActionAlerts({
           }
         />
       ))}
-    </YStack>
+    </NoticeGroup>
   );
 }
 

@@ -14,8 +14,8 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   HeightTransition,
+  Notice,
   SizableText,
   Toast,
   YStack,
@@ -2379,8 +2379,7 @@ export function EarnRouterSwapDepositForm({
   // transition lays its content out by it)
   const [routeAlertFromStart] = useState(showsRouteAlert);
   const routeAlert = (
-    <Alert
-      icon="InfoCircleOutline"
+    <Notice
       type="warning"
       title={intl.formatMessage({
         id: routeAlertMessageRef.current,
@@ -2436,10 +2435,9 @@ export function EarnRouterSwapDepositForm({
     <StakingFormWrapper>
       <YStack>
         {showFundingNotice ? (
-          <Alert
+          <Notice
             testID="earn-router-funding-notice"
             mb={platformEnv.isDesktop ? '$3' : undefined}
-            icon="InfoCircleOutline"
             type="warning"
             title={intl.formatMessage({
               id: platformEnv.isDesktop

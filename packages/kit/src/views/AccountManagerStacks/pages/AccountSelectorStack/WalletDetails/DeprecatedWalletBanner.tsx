@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Button, XStack } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useAccountSelectorContextData } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -141,39 +141,26 @@ export function DeprecatedWalletBanner({
   const showActions = Boolean(replacementWallet) || editable;
 
   return (
-    <Alert
-      fullBleed
+    <Notice
       type="warning"
+      mx="$5"
       mb="$2"
       title={copy.title}
       description={copy.description}
-    >
-      {showActions ? (
-        // Tertiary buttons carry a -9 horizontal margin, so the column gap has
-        // to cover it to leave visible space next to the primary button.
-        <XStack pt="$2" columnGap="$5" rowGap="$3" flexWrap="wrap">
-          <Button
-            testID={AccountManagerTestIDs.deprecatedWalletPrimaryButton}
-            size="small"
-            variant="primary"
-            maxWidth="100%"
-            textEllipsis
-            onPress={handlePrimaryPress}
-          >
-            {copy.primary}
-          </Button>
-          {editable ? (
-            <Button
-              testID={AccountManagerTestIDs.deprecatedWalletRemoveButton}
-              size="small"
-              variant="tertiary"
-              onPress={handleRemovePress}
-            >
-              {t(ETranslations.global_remove)}
-            </Button>
-          ) : null}
-        </XStack>
-      ) : null}
-    </Alert>
+      action={
+        showActions
+          ? {
+              primary: copy.primary,
+              primaryTestID:
+                AccountManagerTestIDs.deprecatedWalletPrimaryButton,
+              onPrimaryPress: handlePrimaryPress,
+              secondary: editable ? t(ETranslations.global_remove) : undefined,
+              secondaryTestID:
+                AccountManagerTestIDs.deprecatedWalletRemoveButton,
+              onSecondaryPress: handleRemovePress,
+            }
+          : undefined
+      }
+    />
   );
 }
