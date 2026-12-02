@@ -35,6 +35,10 @@ export async function writeAppResetMarker(
   }
 }
 
+export async function readWalletConnectResetState() {
+  return { pending: false, generation: undefined };
+}
+
 export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
   return false;
 }

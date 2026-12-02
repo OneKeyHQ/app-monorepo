@@ -84,7 +84,10 @@ import { RecoveryCacheErasureError } from './ServiceCloudBackupV2/RecoveryCacheE
 import { markIdentityRecoveryFailed } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
 import { beginSupabaseAuthAppReset } from './ServicePrime/primeAuthSessionAccess';
-import { walletConnectStorageResetFence } from './ServiceWalletConnect/walletConnectStorageReset';
+import {
+  clearWalletConnectStorageForReset,
+  walletConnectStorageResetFence,
+} from './ServiceWalletConnect/walletConnectStorageReset';
 
 import type { IAppResetMarker } from './appResetState';
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
@@ -534,16 +537,19 @@ class ServiceApp extends ServiceBase {
     const requiredCredentialCleanups = indexedDB
       ? CREDENTIAL_INDEXED_DATABASES.map(({ name, stage }) =>
           this.runResetCleanup(log, stageFailures, stage, async () => {
-            if (
-              name === WALLET_CONNECT_INDEXED_DB_NAME &&
-              !platformEnv.isDesktop
-            ) {
-              walletConnectStorageResetFence.isolate();
-              await walletConnectStorageResetFence.drain();
+            const clear = () =>
+              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
+                logRequiredStage(stage, 'blocked', { detail: name }),
+              );
+            if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
+              if (!platformEnv.isDesktop) {
+                walletConnectStorageResetFence.isolate();
+                await walletConnectStorageResetFence.drain();
+              }
+              await clearWalletConnectStorageForReset(clear);
+            } else {
+              await clear();
             }
-            await IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
-              logRequiredStage(stage, 'blocked', { detail: name }),
-            );
             logRequiredStage(stage, 'cleared', { detail: name });
           }),
         )

@@ -6,6 +6,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const STORE = 'control';
 const KEY = 'pending';
+const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
 const SUMMARY_KEY = 'last-reset-summary';
@@ -273,11 +274,38 @@ export async function writeAppResetMarker(
         blockWalletMigration
           ? tx.store.put(marker.operationId, WALLET_MIGRATION_BLOCK_KEY)
           : undefined,
+        blockWalletMigration
+          ? tx.store.put(
+              marker.operationId,
+              WALLET_CONNECT_RESET_GENERATION_KEY,
+            )
+          : undefined,
         tx.done,
       ]);
     } else {
       await db.delete(STORE, KEY);
     }
+  } finally {
+    db.close();
+  }
+}
+
+export async function readWalletConnectResetState(): Promise<{
+  pending: boolean;
+  generation: string | undefined;
+}> {
+  if (!globalThis.indexedDB) return { pending: false, generation: undefined };
+  const db = await openResetControl();
+  try {
+    const tx = db.transaction(STORE);
+    const [pending, generation] = await Promise.all([
+      tx.store.get(KEY),
+      tx.store.get(WALLET_CONNECT_RESET_GENERATION_KEY),
+    ]);
+    return {
+      pending: Boolean(pending),
+      generation: typeof generation === 'string' ? generation : undefined,
+    };
   } finally {
     db.close();
   }
