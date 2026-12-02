@@ -85,7 +85,7 @@ export function getTradingViewNativeSkiaLegendText({
           (mark) => `${mark.label}${mark.text}…`,
         );
       }
-      if (component.props.label) {
+      if (component.type === 'referenceLine' && component.props.label) {
         return [
           component.props.title,
           component.props.label.quantity?.text ?? '',

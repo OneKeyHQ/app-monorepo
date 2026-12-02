@@ -53,6 +53,7 @@ import { useActivePerpsChartInstrument } from '../hooks/usePerpsChartInstrument'
 import { usePerpsChartOrderMenu } from '../hooks/usePerpsChartOrderMenu';
 import { usePerpsChartPanelInstrument } from '../hooks/usePerpsChartPanelInstrument';
 import { usePerpsNativeChartLines } from '../hooks/usePerpsNativeChartLines';
+import { usePerpsNativeChartLiquidationMap } from '../hooks/usePerpsNativeChartLiquidationMap';
 import { usePerpsNativeChartMarks } from '../hooks/usePerpsNativeChartMarks';
 import { usePerpsNativeChartMetadata } from '../hooks/usePerpsNativeChartMetadata';
 import { PerpTestIDs } from '../testIDs';
@@ -63,6 +64,8 @@ import {
   getStablePriceMinWidth,
 } from './FavoritesBar/FavoriteTokenItem';
 import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
+import { PerpLiquidationMapCard } from './PerpLiquidationMapCard';
+import { PerpLiquidationMapToggle } from './PerpLiquidationMapToggle';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -307,9 +310,15 @@ function PerpNativeSplitPanel({
   const { chartComponents: lines, onReferenceLineAction } =
     usePerpsNativeChartLines(canTrade, instrument);
   const marks = usePerpsNativeChartMarks(isVisible, instrument);
+  // Only this desktop-layout chart draws the liquidation map; the mobile chart
+  // above leaves it out.
+  const liquidationMap = usePerpsNativeChartLiquidationMap(instrument);
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
-  const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
+  const chartComponents = useMemo(
+    () => [...liquidationMap.chartComponents, ...lines, ...marks],
+    [liquidationMap.chartComponents, lines, marks],
+  );
   const tokenDisplay = coin === activeInstrument.coin ? activeDisplay : display;
   const handleSelectToken = useCallback(
     (selection: IPerpTokenSelection) =>
@@ -371,6 +380,11 @@ function PerpNativeSplitPanel({
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
         onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
+        onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
+        onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
+        nativeControlsTools={
+          instrument.mode === 'perp' ? <PerpLiquidationMapToggle /> : undefined
+        }
         nativeControlsTrailing={
           <>
             <PerpFloatingChartButton />
@@ -378,6 +392,7 @@ function PerpNativeSplitPanel({
           </>
         }
       />
+      <PerpLiquidationMapCard {...liquidationMap.card} />
     </YStack>
   );
 }

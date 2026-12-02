@@ -156,9 +156,78 @@ export interface ITradingViewNativeTradeMarksComponent {
   };
 }
 
+export interface ITradingViewNativeLiquidationMapBucket {
+  priceLow: number;
+  priceHigh: number;
+  /** Positions liquidated in this price range: longs sit below the price, shorts above. */
+  side: 'long' | 'short';
+  notionalUsd: number;
+  /** Open positions liquidated in the range. */
+  positionCount?: number;
+  /** The part of `notionalUsd` held on isolated margin. */
+  isolatedUsd?: number;
+}
+
+/** One grouping of the same map: every bucket spans the same share of price. */
+export interface ITradingViewNativeLiquidationMapBucketGroup {
+  buckets: readonly ITradingViewNativeLiquidationMapBucket[];
+  /**
+   * `priceHigh / priceLow` of every bucket, when all of them sit on one
+   * geometric grid through price 1. With it the chart can name a hovered range
+   * that has no bucket.
+   */
+  priceRatio?: number;
+}
+
+/**
+ * The price range of a liquidation map under the pointer, for a card that
+ * describes it. The pointer counts anywhere in the map's column.
+ */
+export interface ITradingViewNativeLiquidationMapHover {
+  componentId: string;
+  /** Index, in the component's `groups`, of the grouping the chart draws. */
+  groupIndex: number;
+  priceLow: number;
+  priceHigh: number;
+  /** The bucket drawn in the range; none where nobody is liquidated. */
+  bucket?: ITradingViewNativeLiquidationMapBucket;
+  /** The chart's latest price, which distances are measured from. */
+  referencePrice?: number;
+  /**
+   * Where the card can start without covering the range's bar: past the end
+   * of the bar and the pointer, at the pointer's height. In viewport
+   * coordinates when reported by `onLiquidationMapHover`.
+   */
+  anchor: { x: number; y: number };
+}
+
+/**
+ * Bars along the plot's leading edge, behind the candles: how much open
+ * interest would be liquidated at each price level.
+ */
+export interface ITradingViewNativeLiquidationMapComponent {
+  id: string;
+  type: 'liquidationMap';
+  props: {
+    /**
+     * The map at each bucket width its source provides, finest first. The chart
+     * draws the finest one whose bars are tall enough to tell apart.
+     */
+    groups: readonly ITradingViewNativeLiquidationMapBucketGroup[];
+    longColor: string;
+    shortColor: string;
+    /** Length of the largest bar as a share of the plot width. */
+    maxWidthRatio?: number;
+    opacity?: number;
+    /** Tints the price row under the pointer, across the map's column. */
+    hoveredRowColor?: string;
+  };
+}
+
 export type ITradingViewNativeChartLeafComponent =
   | ITradingViewNativeReferenceLineComponent
-  | ITradingViewNativeTradeMarksComponent;
+  | ITradingViewNativeTradeMarksComponent
+  | ITradingViewNativeLiquidationMapComponent;
 
 export type ITradingViewNativeChartComponentNode =
   | ITradingViewNativeChartComponentGroup
@@ -193,6 +262,13 @@ export interface ITradingViewNativeProps {
   onReferenceLineAction?: (
     action: ITradingViewNativeReferenceLineAction,
   ) => Promise<void>;
+  /**
+   * Web only. Called as the pointer moves over a liquidation map among
+   * `chartComponents`, and with null once it leaves the map's column.
+   */
+  onLiquidationMapHover?: (
+    hover: ITradingViewNativeLiquidationMapHover | null,
+  ) => void;
   accountMarksContext?: ITradingViewNativeAccountMarksContext;
   /**
    * Opt-in for stock detail charts, which can anchor the Prev close line on the
@@ -242,6 +318,11 @@ export interface ITradingViewNativeProps {
   nativeControlsLeading?: ReactNode;
   /** Extra control at the end of the desktop controls row. */
   nativeControlsTrailing?: ReactNode;
+  /**
+   * Extra control among the chart tools of the desktop controls row, after
+   * the chart settings.
+   */
+  nativeControlsTools?: ReactNode;
   showNativeChartCloseControl?: boolean;
   showNativeIndicatorQuickBar?: boolean;
   /**

@@ -108,6 +108,7 @@ import {
   prepareTradingViewNativeCompareScene,
   registerTradingViewNativeComparePaints,
 } from './compareScene';
+import { appendTradingViewNativeLiquidationMapCommands } from './liquidationMapScene';
 import { mergeTradingViewNativePriceRanges } from './priceScale';
 import {
   appendTradingViewNativePrimarySeriesCommands,
@@ -140,6 +141,7 @@ import type {
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceScaleMode,
 } from '../types';
 
@@ -400,6 +402,11 @@ export interface ITradingViewNativeChartScene {
    * those that take no press.
    */
   referenceLineRects?: ITradingViewNativeChartSceneRect[];
+  /**
+   * The liquidation map range under this chart's pointer, with its anchor in
+   * chart coordinates.
+   */
+  liquidationMapHover?: ITradingViewNativeLiquidationMapHover;
   viewport: ITradingViewNativeChartRuntimeViewport;
   visiblePointRange: ITradingViewNativeVisiblePointRange;
 }
@@ -1299,6 +1306,20 @@ export function buildTradingViewNativeChartScene({
       y: 0,
     },
   });
+  // Drawn first inside the plot clip, so candles and indicators stay on top.
+  const liquidationMapHover = appendTradingViewNativeLiquidationMapCommands({
+    commands,
+    components: componentNodes,
+    crosshair,
+    customPaintStyles,
+    maxPrice,
+    minPrice,
+    plotLeft: CHART_HORIZONTAL_PADDING,
+    plotWidth: chartWidth,
+    priceChartHeight,
+    priceScaleMode: resolvedPriceScaleMode,
+    referencePrice: points[points.length - 1]?.c,
+  });
   if (percentBase !== null) {
     const baseY = getTradingViewNativePriceY(percentBase, layout);
     commands.push({
@@ -2101,6 +2122,7 @@ export function buildTradingViewNativeChartScene({
     subIndicatorLegendHitRegions,
     referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
+    liquidationMapHover,
     viewport: normalizedViewport,
     visiblePointRange,
   };

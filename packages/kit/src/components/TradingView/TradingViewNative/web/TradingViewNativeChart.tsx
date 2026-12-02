@@ -130,6 +130,7 @@ import type { IDrawingProjection } from './drawings/model';
 import type { ITradingViewNativeWebPriceScaleModel } from './useTradingViewNativePriceScale';
 import type { ITradingViewNativeCompareLegendAction } from '../compare/types';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
+import type { ITradingViewNativeLiquidationMapHover } from '../types';
 import type { ITradingViewNativeReferenceLineHitRegion } from '../utils/chartComponentScene';
 import type { ITradingViewNativeNavigationAction } from '../utils/chartNavigation';
 import type { ITradingViewNativePriceRange } from '../utils/chartViewport';
@@ -187,6 +188,7 @@ export const TradingViewNativeChart = memo(
     compareSymbols,
     onCompareLegendAction,
     onReferenceLineAction,
+    onLiquidationMapHover,
     onPriceSelect,
     priceSelectionLabel,
     onInteractionChange,
@@ -621,6 +623,24 @@ export const TradingViewNativeChart = memo(
       };
     }, []);
 
+    // The liquidation map range last reported, in viewport coordinates.
+    const liquidationMapHoverRef =
+      useRef<ITradingViewNativeLiquidationMapHover | null>(null);
+    const onLiquidationMapHoverRef = useRef(onLiquidationMapHover);
+    useEffect(() => {
+      onLiquidationMapHoverRef.current = onLiquidationMapHover;
+    }, [onLiquidationMapHover]);
+    useEffect(
+      () => () => {
+        // A card must not outlive the chart it describes.
+        if (liquidationMapHoverRef.current) {
+          liquidationMapHoverRef.current = null;
+          onLiquidationMapHoverRef.current?.(null);
+        }
+      },
+      [],
+    );
+
     const drawChart = useCallback(
       (nextRuntimeState: ITradingViewNativeChartRuntimeState) => {
         const canvas = canvasRef.current;
@@ -811,8 +831,24 @@ export const TradingViewNativeChart = memo(
         priceChartHeightRef.current = scene?.layout?.priceChartHeight ?? 0;
         priceScaleModelRef.current.autoPriceRange =
           scene?.autoPriceRange ?? null;
+        const canvasBounds = canvas.getBoundingClientRect();
+        const sceneLiquidationMapHover = scene?.liquidationMapHover;
+        const liquidationMapHover =
+          sceneLiquidationMapHover && onLiquidationMapHoverRef.current
+            ? {
+                ...sceneLiquidationMapHover,
+                anchor: {
+                  x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
+                  y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,
+                },
+              }
+            : null;
+        if (!isEqual(liquidationMapHoverRef.current, liquidationMapHover)) {
+          liquidationMapHoverRef.current = liquidationMapHover;
+          onLiquidationMapHoverRef.current?.(liquidationMapHover);
+        }
         const nextChartWidth = getTradingViewNativeChartWidth(
-          canvas.getBoundingClientRect().width,
+          canvasBounds.width,
           priceAxisWidth,
         );
         setMeasuredPriceAxisWidth((currentWidth) =>
