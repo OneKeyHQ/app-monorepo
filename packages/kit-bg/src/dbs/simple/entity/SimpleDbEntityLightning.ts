@@ -1,5 +1,5 @@
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
-import { runSimpleDbCredentialWrite } from '../base/simpleDbCredentialWrites';
+import { runSimpleDbCredentialWrite } from '../base/simpleDbFacadeCompatibility';
 
 export interface ILightningDB {
   tokens: Record<string, string>;

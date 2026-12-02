@@ -6,7 +6,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { buildPrivacyChainStorageKey } from '../../../vaults/localWallet/privacyChainStorageKey';
 import { PRIVACY_CHAIN_VIEWING_KEY_MISMATCH } from '../../../vaults/localWallet/viewingKeyMismatch';
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
-import { runSimpleDbCredentialWrite } from '../base/simpleDbCredentialWrites';
+import { runSimpleDbCredentialWrite } from '../base/simpleDbFacadeCompatibility';
 
 export { buildPrivacyChainStorageKey };
 

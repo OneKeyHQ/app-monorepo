@@ -56,8 +56,10 @@ import {
   localSecretEnvelopeService,
 } from '../dbs/local/localSecretEnvelope';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
-import { drainSimpleDbCredentialWrites } from '../dbs/simple/base/simpleDbCredentialWrites';
-import { getSimpleDbEntityKey } from '../dbs/simple/base/simpleDbFacadeCompatibility';
+import {
+  drainSimpleDbCredentialWrites,
+  getSimpleDbEntityKey,
+} from '../dbs/simple/base/simpleDbFacadeCompatibility';
 import simpleDb from '../dbs/simple/simpleDb';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { v4appStorage } from '../migrations/v4ToV5Migration/v4appStorage';

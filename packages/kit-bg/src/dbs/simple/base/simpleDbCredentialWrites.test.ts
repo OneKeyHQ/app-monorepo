@@ -3,7 +3,7 @@ import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import {
   drainSimpleDbCredentialWrites,
   runSimpleDbCredentialWrite,
-} from './simpleDbCredentialWrites';
+} from './simpleDbFacadeCompatibility';
 
 describe('SimpleDB credential writes during app reset', () => {
   afterEach(() => resetUtils.endResetting());
