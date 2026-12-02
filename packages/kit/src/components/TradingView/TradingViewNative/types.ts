@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type { ITradingViewNativeCompareSymbolProvider } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
 import type { ITradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
 import type { ITradingViewIntervalSegmentsProps } from '../TradingViewChartControls/types';
@@ -202,6 +203,13 @@ export interface ITradingViewNativeProps {
   /** Previous session close anchoring the Prev close reference line. */
   previousClose?: number;
   enableNativeChartSettings?: boolean;
+  /**
+   * Turns on TradingView's Compare in the desktop controls row: the symbols
+   * this host offers, to draw beside the chart's own. Desktop layouts only.
+   */
+  compareSymbolProvider?: ITradingViewNativeCompareSymbolProvider;
+  /** The chart's own symbol on its price label while others are compared. */
+  compareMainSymbolLabel?: string;
   nativeChartSettingsInToolbar?: boolean;
   /** Extra controls rendered in the mobile toolbar, to the left of settings. */
   mobileToolbarExtra?: ReactNode;
