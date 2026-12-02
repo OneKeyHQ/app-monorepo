@@ -18,11 +18,14 @@
         "desktopApiProxy.system.getMenuItemIcon": true,
         "document": true,
         "DOMException": true,
+        "EventTarget.prototype.addEventListener.call": true,
+        "EventTarget.prototype.removeEventListener.call": true,
         "getComputedStyle": true,
         "HTMLElement": true,
         "innerHeight": true,
         "innerWidth": true,
         "IntersectionObserver": true,
+        "KeyboardEvent": true,
         "matchMedia": true,
         "module.id": true,
         "MutationObserver": true,
@@ -202,6 +205,7 @@
         "queueMicrotask": true,
         "removeEventListener": true,
         "requestAnimationFrame": true,
+        "ResizeObserver": true,
         "setTimeout": true,
         "SVGElement": true,
         "visualViewport": true
@@ -2474,6 +2478,7 @@
         "alert": true,
         "atob": true,
         "Blob": true,
+        "BroadcastChannel": true,
         "Buffer.alloc": true,
         "Buffer.byteLength": true,
         "Buffer.from": true,
@@ -2677,6 +2682,7 @@
         "@onekeyhq/kit>date-fns": true,
         "@onekeyhq/kit>lightweight-charts": true,
         "@onekeyhq/kit>react-intl": true,
+        "@onekeyhq/kit>react-intl>@formatjs/icu-messageformat-parser": true,
         "@onekeyhq/kit>react-intl>react": true,
         "@onekeyhq/kit>use-debounce": true,
         "@onekeyhq/kit>zxing-wasm": true,
@@ -2938,6 +2944,12 @@
         "@onekeyhq/kit-bg>eth-url-parser>qs>side-channel>side-channel-map>get-intrinsic>async-generator-function": true,
         "@onekeyhq/kit-bg>eth-url-parser>qs>side-channel>side-channel-map>get-intrinsic>generator-function": true,
         "@onekeyhq/kit-bg>eth-url-parser>qs>side-channel>side-channel-weakmap>get-intrinsic>has-symbols": true
+      }
+    },
+    "@onekeyhq/kit-bg>zod": {
+      "globals": {
+        "atob": true,
+        "URL": true
       }
     },
     "@onekeyhq/kit>@onekeyfe/react-native-native-list": {
@@ -3654,6 +3666,7 @@
         "@onekeyhq/core>near-api-js>bn.js": true,
         "@onekeyhq/core>tronweb>validator": true,
         "@onekeyhq/core>xrpl>bignumber.js": true,
+        "@onekeyhq/kit-bg>zod": true,
         "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur": true,
         "@onekeyhq/kit>@onekeyfe/react-native-qr-scanner>@ngraveio/bc-ur>assert": true,
         "@onekeyhq/kit>date-fns": true,

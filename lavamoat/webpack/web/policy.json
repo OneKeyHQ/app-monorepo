@@ -80,11 +80,14 @@
         "desktopApiProxy": true,
         "document": true,
         "DOMException": true,
+        "EventTarget.prototype.addEventListener.call": true,
+        "EventTarget.prototype.removeEventListener.call": true,
         "getComputedStyle": true,
         "HTMLElement": true,
         "innerHeight": true,
         "innerWidth": true,
         "IntersectionObserver": true,
+        "KeyboardEvent": true,
         "matchMedia": true,
         "module.id": true,
         "MutationObserver": true,
@@ -262,6 +265,7 @@
         "queueMicrotask": true,
         "removeEventListener": true,
         "requestAnimationFrame": true,
+        "ResizeObserver": true,
         "setTimeout": true,
         "SVGElement": true,
         "visualViewport": true
@@ -4495,6 +4499,7 @@
         "alert": true,
         "atob": true,
         "Blob": true,
+        "BroadcastChannel": true,
         "Buffer.alloc": true,
         "Buffer.byteLength": true,
         "Buffer.from": true,
@@ -4640,6 +4645,7 @@
         "@onekeyhq/kit>date-fns": true,
         "@onekeyhq/kit>lightweight-charts": true,
         "@onekeyhq/kit>react-intl": true,
+        "@onekeyhq/kit>react-intl>@formatjs/icu-messageformat-parser": true,
         "@onekeyhq/kit>react-intl>react": true,
         "@onekeyhq/kit>use-debounce": true,
         "@onekeyhq/kit>zxing-wasm": true,
@@ -4798,7 +4804,6 @@
           "Dependency 'external:../../node_modules/@polkadot/util/index.js' reexports from 'external:../../node_modules/@polkadot/util/u8a/toHex.js' and webpack collapsed that to a direct import.",
           "Dependency 'external:../../node_modules/@wagmi/core/dist/esm/exports/index.js' reexports from 'external:../../node_modules/@wagmi/core/dist/esm/connectors/injected.js' and webpack collapsed that to a direct import.",
           "Dependency 'external:../../node_modules/ethersV6/lib.esm/index.js' reexports from 'external:../../node_modules/ethersV6/lib.esm/transaction/transaction.js' and webpack collapsed that to a direct import.",
-          "Dependency 'external:../../node_modules/ethersV6/lib.esm/index.js' reexports from 'external:../../node_modules/ethersV6/lib.esm/wallet/wallet.js' and webpack collapsed that to a direct import.",
           "Dependency 'external:../../node_modules/jotai/esm/utils.mjs' reexports from 'external:../../node_modules/jotai/esm/vanilla/utils.mjs' and webpack collapsed that to a direct import.",
           "Dependency 'external:../../node_modules/viem/_esm/index.js' reexports from 'external:../../node_modules/viem/_esm/utils/encoding/toBytes.js' and webpack collapsed that to a direct import.",
           "Dependency 'external:../../node_modules/viem/_esm/index.js' reexports from 'external:../../node_modules/viem/_esm/utils/encoding/toHex.js' and webpack collapsed that to a direct import.",
@@ -4959,7 +4964,6 @@
         "external:../../node_modules/biginteger/biginteger.js": true,
         "external:../../node_modules/ethersV6/lib.esm/index.js": true,
         "external:../../node_modules/ethersV6/lib.esm/transaction/transaction.js": true,
-        "external:../../node_modules/ethersV6/lib.esm/wallet/wallet.js": true,
         "external:../../node_modules/event-source-polyfill/src/eventsource.js": true,
         "external:../../node_modules/expiry-map/dist/index.js": true,
         "external:../../node_modules/expo-device/build/Device.js": true,
@@ -40925,6 +40929,154 @@
         "external:../../node_modules/es-toolkit/dist/predicate/isPlainObject.mjs": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/abi/abi-coder.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/array.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/boolean.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/bytes.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/fixed-bytes.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/null.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/number.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/string.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/tuple.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/fragments.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/bytes32.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/address.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/anonymous.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/array.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/anonymous.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/boolean.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/bytes.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/fixed-bytes.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/null.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/number.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/string.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/bytes.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/coders/tuple.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/array.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/fragments.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/hash/id.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/interface.js": {
+      "globals": {
+        "console.log": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/abi-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/fragments.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/id.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/address/address.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
@@ -40939,6 +41091,55 @@
         "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/address/contract-address.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/rlp-encode.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/interface.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/checks.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/wrappers.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/contract/factory.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/interface.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/contract-address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/contract/wrappers.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/events.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/crypto/crypto-browser.js": {
@@ -40956,6 +41157,19 @@
         "external:../../node_modules/ethersV6/lib.esm/crypto/crypto-browser.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/crypto/hmac.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/pbkdf2.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/random.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/ripemd160.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/scrypt.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/sha2.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/signature.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/signing-key.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": {
@@ -41018,6 +41232,108 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/ethers.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/ethersV6/lib.esm/abi/index.js' reexports from 'external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/_version.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/abi-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/bytes32.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/coders/abstract-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/fragments.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/interface.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/typed.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/checks.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/contract-address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/addresses.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/hashes.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/numbers.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/strings.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/factory.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/wrappers.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/hmac.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/pbkdf2.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/random.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/ripemd160.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/scrypt.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/sha2.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/signature.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/signing-key.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/id.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/message.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/namehash.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/solidity.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/typed-data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-signer.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/default-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/ens-resolver.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/plugins-network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-alchemy.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-ankr.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-browser.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-chainstack.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-cloudflare.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-etherscan.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-fallback.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-infura.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-ipcsocket-browser.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-pocket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-quicknode.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-socket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-websocket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/signer-noncemanager.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/transaction.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/base58.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/base64-browser.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/events.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fixednumber.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/rlp-decode.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/rlp-encode.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/units.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/uuid.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/base-wallet.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/hdwallet.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/json-crowdsale.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/json-keystore.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/mnemonic.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wallet/wallet.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/lang-en.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist-owl.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist-owla.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlists-browser.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/hash/id.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
@@ -41039,6 +41355,31 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/hash/namehash.js": {
+      "packages": {
+        "@onekeyhq/core>tronweb>ethers>@adraffy/ens-normalize": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/hash/solidity.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/keccak.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/sha2.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/hash/typed-data.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
@@ -41055,6 +41396,44 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/index.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/ethers.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": {
+      "globals": {
+        "clearTimeout": true,
+        "console.log": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/checks.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/addresses.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/namehash.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/ens-resolver.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/format.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-polling.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/transaction.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/events.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/providers/abstract-signer.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/address/checks.js": true,
@@ -41066,6 +41445,243 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/community.js": {
+      "globals": {
+        "console.log": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/default-provider.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-alchemy.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-ankr.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-chainstack.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-cloudflare.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-etherscan.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-fallback.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-infura.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-quicknode.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-websocket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/ens-resolver.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/addresses.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/constants/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/namehash.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/base58.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/format.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/contract-address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/crypto/signature.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/network.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/plugins-network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/plugins-network.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-alchemy.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-ankr.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-browser.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-chainstack.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-cloudflare.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-etherscan.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/abi-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/contract.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/contract/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/plugins-network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/transaction.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-fallback.js": {
+      "globals": {
+        "console.log": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-infura.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-websocket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": {
+      "globals": {
+        "clearTimeout": true,
+        "console.log": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/abi/abi-coder.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/abi/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/address.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/checks.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/address/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/hash/typed-data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-signer.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-filterid.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-polling.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/transaction/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-pocket.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-quicknode.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/community.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/network.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-socket.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-provider.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-jsonrpc.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/provider-websocket.js": {
+      "globals": {
+        "console.log": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/provider-socket.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/providers/ws-browser.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/providers/provider.js": {
@@ -41081,6 +41697,33 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/signer-noncemanager.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/abstract-signer.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-filterid.js": {
+      "globals": {
+        "console.log": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-polling.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/providers/subscriber-polling.js": {
+      "globals": {
+        "console.log": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/transaction/accesslist.js": {
@@ -41128,6 +41771,15 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/utils/base64-browser.js": {
+      "globals": {
+        "atob": true,
+        "btoa": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/utils/data.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true
@@ -41137,6 +41789,44 @@
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/_version.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/utils/events.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/utils/fetch.js": {
+      "globals": {
+        "setTimeout": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/base64-browser.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/geturl-browser.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/utils/fixednumber.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/utils/geturl-browser.js": {
+      "globals": {
+        "AbortController": true,
+        "clearTimeout": true,
+        "fetch": true,
+        "Headers": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": {
@@ -41154,6 +41844,13 @@
     "external:../../node_modules/ethersV6/lib.esm/utils/rlp-encode.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/utils/data.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/utils/units.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/fixednumber.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/maths.js": true
       }
     },
     "external:../../node_modules/ethersV6/lib.esm/utils/utf8.js": {
@@ -41292,6 +41989,14 @@
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/wordlists/decode-owla.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/utils/errors.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/bit-reader.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/decode-owl.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/wordlists/lang-en.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist-owl.js": true
@@ -41307,10 +42012,21 @@
         "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist.js": true
       }
     },
+    "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist-owla.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/decode-owla.js": true,
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist-owl.js": true
+      }
+    },
     "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlist.js": {
       "packages": {
         "external:../../node_modules/ethersV6/lib.esm/utils/index.js": true,
         "external:../../node_modules/ethersV6/lib.esm/utils/properties.js": true
+      }
+    },
+    "external:../../node_modules/ethersV6/lib.esm/wordlists/wordlists-browser.js": {
+      "packages": {
+        "external:../../node_modules/ethersV6/lib.esm/wordlists/lang-en.js": true
       }
     },
     "external:../../node_modules/ethersV6/node_modules/@noble/hashes/esm/_sha2.js": {
