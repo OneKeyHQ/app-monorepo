@@ -401,4 +401,51 @@ describe('ServiceWalletConnect namespace approval', () => {
       ).toBeNull();
     },
   );
+
+  // AppKit sends every chain as optional, so the required-chain check alone
+  // cannot catch a proposal with no chain the wallet supports.
+  it.each([
+    {
+      name: 'only unsupported optional namespaces',
+      proposal: createProposal({
+        solana: { chains: [solanaChain], methods: [], events: [] },
+        bip122: {
+          chains: ['bip122:000000000019d6689c085ae165831e93'],
+          methods: [],
+          events: [],
+        },
+      }),
+      expected: false,
+    },
+    {
+      name: 'only unsupported optional EVM chains',
+      proposal: createProposal({
+        eip155: { ...evmNamespace, chains: ['eip155:999999'] },
+      }),
+      expected: false,
+    },
+    {
+      name: 'an unsupported required namespace',
+      proposal: createProposal(
+        {},
+        { solana: { chains: [solanaChain], methods: [], events: [] } },
+      ),
+      expected: false,
+    },
+    {
+      name: 'a supported optional EVM chain',
+      proposal: createProposal({
+        eip155: evmNamespace,
+        solana: { chains: [solanaChain], methods: [], events: [] },
+      }),
+      expected: true,
+    },
+  ])(
+    'reports approvable accounts for $name',
+    async ({ proposal, expected }) => {
+      await expect(service.hasSessionApprovalAccounts(proposal)).resolves.toBe(
+        expected,
+      );
+    },
+  );
 });

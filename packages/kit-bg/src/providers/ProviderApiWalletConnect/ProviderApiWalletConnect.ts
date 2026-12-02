@@ -1,3 +1,5 @@
+import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
+
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   IMPL_ALGO,
@@ -201,6 +203,40 @@ class ProviderApiWalletConnect {
       return;
     }
 
+    // AppKit puts every chain in optionalNamespaces, so the required check
+    // above passes even when the wallet supports none of the requested chains.
+    // Approving such a proposal would settle empty namespaces, which the SDK
+    // rejects; refuse it up front with the real reason instead.
+    const hasSupportedChains =
+      await serviceWalletConnect.hasSessionApprovalAccounts(proposal);
+    if (!hasSupportedChains) {
+      const requestedChains = [
+        ...Object.values(proposal.params.requiredNamespaces ?? {}),
+        ...Object.values(proposal.params.optionalNamespaces ?? {}),
+      ].flatMap((namespace) => namespace.chains ?? []);
+      console.error(
+        'ProviderApiWalletConnect ERROR: onSessionProposal has no supported chains',
+        requestedChains,
+      );
+      await this.rejectSession({
+        id: proposal.id,
+        reason: await walletConnectClient.getSdkErrorLazy('UNSUPPORTED_CHAINS'),
+      });
+      void this.backgroundApi.serviceApp.showToast({
+        method: 'error',
+        title: `ChainId: ${requestedChains[0] ?? optionalNamespacesString}`,
+        message: 'Unsupported yet',
+      });
+      defaultLogger.discovery.dapp.dappUse({
+        dappName: metadata.name,
+        dappDomain: metadata.url,
+        action: 'ConnectWallet',
+        network: optionalNamespacesString,
+        failReason: 'No supported chains',
+      });
+      return;
+    }
+
     try {
       if (!origin) {
         const message = appLocale.intl.formatMessage({
@@ -285,10 +321,26 @@ class ProviderApiWalletConnect {
         e,
       );
       console.error('onSessionProposal error: ', e);
+      // Only a dismissed approval modal is a user rejection; any other failure
+      // (e.g. approveSession validation) must not be reported as one.
+      const isUserRejected =
+        (e as { code?: number } | undefined)?.code ===
+        errorCodes.provider.userRejectedRequest;
       await this.rejectSession({
         id: proposal.id,
-        reason: await walletConnectClient.getSdkErrorLazy('USER_REJECTED'),
+        reason: isUserRejected
+          ? await walletConnectClient.getSdkErrorLazy('USER_REJECTED')
+          : await walletConnectClient.getSdkErrorLazy(
+              'SESSION_SETTLEMENT_FAILED',
+              (e as Error | undefined)?.message,
+            ),
       });
+      if (!isUserRejected) {
+        void this.backgroundApi.serviceApp.showToast({
+          method: 'error',
+          title: (e as Error | undefined)?.message || 'Connection failed',
+        });
+      }
       defaultLogger.discovery.dapp.dappUse({
         dappName: metadata.name,
         dappDomain: metadata.url,

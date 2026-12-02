@@ -118,6 +118,7 @@ describe('WalletConnect persisted display identity', () => {
         serviceSignature: { addConnectedSite: jest.fn() },
         serviceWalletConnect: {
           getNotSupportedChains: jest.fn(async () => []),
+          hasSessionApprovalAccounts: jest.fn(async () => true),
           batchEmitNetworkChangedEvent: jest.fn(),
           getActiveSessions: jest.fn(async () => ({ 'session-topic': {} })),
         },

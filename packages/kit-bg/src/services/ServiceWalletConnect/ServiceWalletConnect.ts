@@ -325,6 +325,18 @@ class ServiceWalletConnect extends ServiceBase {
     return supported;
   }
 
+  async hasSessionApprovalAccounts(
+    proposal: WalletKitTypes.SessionProposal,
+  ): Promise<boolean> {
+    try {
+      const supported = await this.getSessionApprovalAccountInfo(proposal);
+      return supported.some((item) => item.networkIds.length > 0);
+    } catch {
+      // getSessionApprovalAccountInfo throws on an unsupported required namespace
+      return false;
+    }
+  }
+
   @backgroundMethod()
   async buildWalletConnectNamespace({
     proposal,
