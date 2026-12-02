@@ -199,7 +199,7 @@ jest.mock('./usePerpsHomePortfolio', () => ({
   }),
 }));
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IPerpsHomeView } from '@onekeyhq/shared/src/utils/perpsHomeViewUtils';
@@ -399,7 +399,7 @@ describe('PerpsContainer asset values and positions', () => {
       expect(screen.getByText('N/A')).toBeTruthy();
     });
 
-    it('answers to Enter and Space on wide screens only', () => {
+    it('answers to Enter and Space on wide screens only', async () => {
       mockActiveAccount.account = { id: 'account' };
       mockPortfolioView = buildView({});
       const getCard = () =>
@@ -418,6 +418,13 @@ describe('PerpsContainer asset values and positions', () => {
       fireEvent.keyDown(card, { key: 'a' });
       expect(mockGetDeriveType).not.toHaveBeenCalled();
       fireEvent.keyDown(card, { key: 'Enter' });
+      expect(mockGetDeriveType).toHaveBeenCalledTimes(1);
+      // Home opens one Perps entry at a time: Space waits for Enter's to settle.
+      await act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
       fireEvent.keyDown(card, { key: ' ' });
       expect(mockGetDeriveType).toHaveBeenCalledTimes(2);
     });
