@@ -374,8 +374,12 @@ module.exports = {
   nativeIconResourceDirectories,
   getTransformationEnvironment,
   isVendorModule,
-  outputRoot(projectRoot) {
-    return path.resolve(projectRoot, 'out-dir-bundle/dev-vendor');
+  outputRoot(projectRoot, env = process.env) {
+    const directoryName =
+      env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true'
+        ? 'out-dir-bundle/dev-vendor-no-hw'
+        : 'out-dir-bundle/dev-vendor';
+    return path.resolve(projectRoot, directoryName);
   },
   releaseFingerprintFiles: [
     '.github/workflows/metro-dev-prebundle.yml',

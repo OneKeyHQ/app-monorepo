@@ -345,9 +345,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       filePath: devRouterStub,
     };
   }
-  // In lean device dev mode, stub unused locale JSONs (keep en_US and zh_CN
-  // by default, or locales listed in ONEKEY_DEV_LOCALES) to trim ~18 MB across
-  // main and background bundles.
+  // In lean device dev mode, redirect omitted locale JSONs (outside en_US,zh_CN
+  // or ONEKEY_DEV_LOCALES) to en_US.json so Metro reuses a single locale module
+  // (trimming ~18 MB across main and background) while keeping appLocale.isReady
+  // resolvable and transaction risk warnings readable for any selected locale.
   if (
     process.env.ONEKEY_DEV_LEAN === 'true' &&
     context.originModulePath &&
@@ -364,7 +365,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (!allowedLocales.has(localeName)) {
       return {
         type: 'sourceFile',
-        filePath: path.resolve(projectRoot, 'shims/emptyLocale.json'),
+        filePath: path.resolve(
+          monorepoRoot,
+          'packages/shared/src/locale/json/en_US.json',
+        ),
       };
     }
   }

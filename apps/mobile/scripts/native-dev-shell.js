@@ -5,6 +5,7 @@
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -171,10 +172,26 @@ function getNativeRuntimeBundleUrl({
   return url;
 }
 
+// Direct loopback HTTP GET that never routes through HTTP_PROXY/HTTPS_PROXY
+// even when NODE_USE_ENV_PROXY=1 is enabled without NO_PROXY=127.0.0.1.
+function fetchLoopback(url, { signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { signal }, (res) => {
+      const status = res.statusCode ?? 0;
+      resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        body: res,
+      });
+    });
+    req.once('error', reject);
+  });
+}
+
 async function prewarmNativeRuntimeBundles({
   backgroundHMR,
   embedded,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = fetchLoopback,
   fingerprint,
   metroPort,
   platform,
@@ -835,9 +852,10 @@ async function waitForMetro(metroPort, child, getSpawnError) {
       );
     }
     try {
-      const response = await fetch(statusUrl, {
+      const response = await fetchLoopback(statusUrl, {
         signal: AbortSignal.timeout(1000),
       });
+      response.body?.resume();
       if (response.ok) return;
     } catch {
       // Metro may still be starting.

@@ -134,15 +134,20 @@ for hardware wallet / Bluetooth debugging) instead of raw `expo run:android`:
   built-in `fetch` honors `HTTP_PROXY`/`HTTPS_PROXY` when restoring remote
   shell/vendor artifacts.
 - **Trim dev-only bloat (`ONEKEY_DEV_LEAN=true`)**: Strips `Developer/Gallery`
-  routes and stubs locale JSONs outside `en_US,zh_CN` (override with
-  `ONEKEY_DEV_LOCALES`, e.g. `en_US,zh_CN,ja_JP`).
+  routes and redirects locale JSONs outside `en_US,zh_CN` (override with
+  `ONEKEY_DEV_LOCALES`, e.g. `en_US,zh_CN,ja_JP`) to `en_US.json` so Metro
+  reuses a single locale module without breaking `appLocale.isReady` or
+  transaction risk warnings.
 - **Hot-reloading hardware code**:
   - UI edits (`packages/kit/*`, `packages/components/*`) Fast Refresh immediately
     over HMR WebSocket.
   - Hardware SDK edits (`node_modules/@onekeyfe/hd-*`, `node_modules/@onekeyfe/hwk-*`)
     require `ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true` (enabled by
-    `yarn app:android:device`) so those packages stay in the Metro delta instead
-    of frozen inside `common.hbc`.
+    `yarn app:android:device`; for physical iOS use
+    `ONEKEY_DEV_HERMES_BYTECODE=true ONEKEY_DEV_LEAN=true ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true yarn app:ios -- --device <UDID>`)
+    so those packages stay in the Metro delta instead of frozen inside
+    `common.hbc`, using an isolated `out-dir-bundle/dev-vendor-no-hw` output
+    directory that does not collide with standard sessions.
   - Because published DevShell APKs build with `ONEKEY_DEV_BG_HMR=false`, edits
     to `packages/kit-bg` (`ServiceHardware`), `packages/shared/src/hardware`, or
     `@onekeyfe/hd-*` take effect after restarting the app via

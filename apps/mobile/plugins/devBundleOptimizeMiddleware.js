@@ -6,6 +6,10 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
+const { LRUCache } = require('lru-cache');
+
+const { getHermesCompilerExecutable } = require('./devVendor');
+
 // Hermes bytecode header magic (little-endian 0x1f1903c103bc1fc6).
 const HERMES_BYTECODE_MAGIC = Buffer.from([
   0xc6, 0x1f, 0xbc, 0x03, 0xc1, 0x03, 0x19, 0x1f,
@@ -23,27 +27,12 @@ function isHermesBytecode(buffer) {
   );
 }
 
-function getHermescPlatformBinaryDir() {
-  if (process.platform === 'darwin') return 'osx-bin';
-  if (process.platform === 'linux') return 'linux64-bin';
-  if (process.platform === 'win32') return 'win64-bin';
-  return null;
-}
-
 function resolveHermescBinaryPath(projectRoot) {
-  const binDir = getHermescPlatformBinaryDir();
-  if (!binDir) return null;
-  const binaryName = process.platform === 'win32' ? 'hermesc.exe' : 'hermesc';
   try {
     const pkgPath = require.resolve('hermes-compiler/package.json', {
       paths: [projectRoot],
     });
-    const candidate = path.join(
-      path.dirname(pkgPath),
-      'hermesc',
-      binDir,
-      binaryName,
-    );
+    const candidate = getHermesCompilerExecutable(path.dirname(pkgPath));
     if (fs.existsSync(candidate)) {
       return candidate;
     }
@@ -112,27 +101,6 @@ function pruneDiskCache(cacheDir) {
   }
 }
 
-function createLruCache(maxEntries) {
-  const map = new Map();
-  return {
-    get(key) {
-      if (!map.has(key)) return undefined;
-      const value = map.get(key);
-      map.delete(key);
-      map.set(key, value);
-      return value;
-    },
-    set(key, value) {
-      if (map.has(key)) map.delete(key);
-      map.set(key, value);
-      if (map.size > maxEntries) {
-        const oldestKey = map.keys().next().value;
-        map.delete(oldestKey);
-      }
-    },
-  };
-}
-
 function isBundleRequestUrl(url) {
   if (!url) return false;
   const pathname = url.split('?', 1)[0];
@@ -161,8 +129,8 @@ function createDevBundleOptimizeMiddleware({
     fs.mkdirSync(cacheDir, { recursive: true });
   }
 
-  const hbcMemoryCache = createLruCache(MAX_MEMORY_CACHE_ENTRIES);
-  const gzMemoryCache = createLruCache(MAX_MEMORY_CACHE_ENTRIES);
+  const hbcMemoryCache = new LRUCache({ max: MAX_MEMORY_CACHE_ENTRIES });
+  const gzMemoryCache = new LRUCache({ max: MAX_MEMORY_CACHE_ENTRIES });
   const inFlightHbc = new Map();
 
   async function compileToHermesBytecode(jsBuffer, jsHash, label) {
