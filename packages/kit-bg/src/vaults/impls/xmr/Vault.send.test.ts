@@ -156,7 +156,7 @@ afterEach(() => {
 });
 
 describe('xmr send: building', () => {
-  it('uses the existing send i18n key when unlocked funds are insufficient', async () => {
+  it('uses localized insufficient balance copy when unlocked funds are insufficient', async () => {
     const { vault, runtime } = createVault();
     jest.spyOn(runtime, 'prepareTransaction').mockRejectedValue(
       new Error(
@@ -168,11 +168,63 @@ describe('xmr send: building', () => {
     );
     await expect(
       vault.buildUnsignedTx({
-        transfersInfo: [{ from: PRIMARY, to: RECIPIENT, amount: '0.001' }],
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.00000000054724' },
+        ],
+        transferPayload: { isMaxSend: true },
       } as never),
     ).rejects.toMatchObject({
       key: ETranslations.send_error_insufficient_balance,
       info: { token: 'XMR' },
+      message: ETranslations.send_error_insufficient_balance,
+    });
+  });
+
+  it('maps runtime not-enough-funds details and tiny zero amounts to user-facing errors', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValueOnce(
+      new Error(
+        JSON.stringify({
+          code: 'TRANSACTION_BUILD_ERROR',
+          params: {},
+          detail: 'not enough funds (inputs 547, necessary_fee 30000000)',
+        }),
+      ),
+    );
+    await expect(
+      vault.buildUnsignedTx({
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.00000000054724' },
+        ],
+        transferPayload: { isMaxSend: true },
+      } as never),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_error_insufficient_balance,
+      info: { token: 'XMR' },
+      message: ETranslations.send_error_insufficient_balance,
+    });
+
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValueOnce(
+      new Error(
+        JSON.stringify({
+          code: 'INVALID_REQUEST',
+          params: {
+            field: 'recipient.amountAtomic',
+            reason: 'mustBePositive',
+          },
+        }),
+      ),
+    );
+    await expect(
+      vault.buildUnsignedTx({
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.0000000000005' },
+        ],
+        transferPayload: { isMaxSend: true },
+      } as never),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_amount_too_small,
+      message: ETranslations.send_amount_too_small,
     });
   });
 

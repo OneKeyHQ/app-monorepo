@@ -19,67 +19,76 @@ import type { IListItemIconButtonProps } from './type';
 export function BasicListItemIconButton({
   id,
   address,
-}: Pick<IListItemIconButtonProps['item'], 'id' | 'address'>) {
+  isPortfolioSupported,
+}: Pick<
+  IListItemIconButtonProps['item'],
+  'id' | 'address' | 'isPortfolioSupported'
+>) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const appNavigation = useAppNavigation();
   const safeAddress = address ?? '';
+  const items = [
+    {
+      label: intl.formatMessage({ id: ETranslations.global_copy_address }),
+      icon: 'Copy3Outline' as const,
+      onPress: async () => {
+        if (safeAddress) {
+          copyText(safeAddress);
+        }
+      },
+      testID: `address-menu-copy-${safeAddress}`,
+    },
+    {
+      label: intl.formatMessage({ id: ETranslations.global_edit }),
+      icon: 'PencilOutline' as const,
+      onPress: () => {
+        if (id) {
+          appNavigation.push(EModalAddressBookRoutes.EditItemModal, {
+            id,
+          });
+        }
+      },
+      testID: `address-menu-edit-${safeAddress}`,
+    },
+    ...(isPortfolioSupported === false
+      ? []
+      : [
+          {
+            label: intl.formatMessage({ id: ETranslations.global_portfolio }),
+            icon: 'PeopleOutline' as const,
+            onPress: async () => {
+              if (id) {
+                const addressBookItem =
+                  await backgroundApiProxy.serviceAddressBook.findItemById({
+                    id,
+                  });
+                if (addressBookItem) {
+                  // appNavigation.pushModal(EModalRoutes.MainModal, {
+                  //   screen: ETabHomeRoutes.TabHomeUrlAccountPage,
+                  //   params: {
+                  //     address: addressBookItem.address,
+                  //     networkId: addressBookItem.networkId,
+                  //   },
+                  // });
+                  appNavigation.switchTab(ETabRoutes.Home);
+                  void urlAccountNavigation.pushUrlAccountPage(appNavigation, {
+                    address: addressBookItem.address,
+                    networkId: addressBookItem.networkId,
+                  });
+                }
+              }
+            },
+            testID: `address-menu-portfolio-${safeAddress}`,
+          },
+        ]),
+  ];
   return (
     <ActionList
       title={intl.formatMessage({
         id: ETranslations.address_book_menu_title,
       })}
-      items={[
-        {
-          label: intl.formatMessage({ id: ETranslations.global_copy_address }),
-          icon: 'Copy3Outline',
-          onPress: async () => {
-            if (safeAddress) {
-              copyText(safeAddress);
-            }
-          },
-          testID: `address-menu-copy-${safeAddress}`,
-        },
-        {
-          label: intl.formatMessage({ id: ETranslations.global_edit }),
-          icon: 'PencilOutline',
-          onPress: () => {
-            if (id) {
-              appNavigation.push(EModalAddressBookRoutes.EditItemModal, {
-                id,
-              });
-            }
-          },
-          testID: `address-menu-edit-${safeAddress}`,
-        },
-        {
-          label: intl.formatMessage({ id: ETranslations.global_portfolio }),
-          icon: 'PeopleOutline',
-          onPress: async () => {
-            if (id) {
-              const addressBookItem =
-                await backgroundApiProxy.serviceAddressBook.findItemById({
-                  id,
-                });
-              if (addressBookItem) {
-                // appNavigation.pushModal(EModalRoutes.MainModal, {
-                //   screen: ETabHomeRoutes.TabHomeUrlAccountPage,
-                //   params: {
-                //     address: addressBookItem.address,
-                //     networkId: addressBookItem.networkId,
-                //   },
-                // });
-                appNavigation.switchTab(ETabRoutes.Home);
-                void urlAccountNavigation.pushUrlAccountPage(appNavigation, {
-                  address: addressBookItem.address,
-                  networkId: addressBookItem.networkId,
-                });
-              }
-            }
-          },
-          testID: `address-menu-portfolio-${safeAddress}`,
-        },
-      ]}
+      items={items}
       renderTrigger={
         <ListItem.IconButton
           icon="DotVerSolid"
@@ -92,5 +101,8 @@ export function BasicListItemIconButton({
 
 export const ListItemIconButton = memo(
   BasicListItemIconButton,
-  (prev, next) => prev.id === next.id && prev.address === next.address,
+  (prev, next) =>
+    prev.id === next.id &&
+    prev.address === next.address &&
+    prev.isPortfolioSupported === next.isPortfolioSupported,
 );
