@@ -755,25 +755,28 @@ const waitPoll = (signal?: AbortSignal) =>
 const SWAP_WAIT_MS = 10 * 60 * 1000;
 const BRIDGE_WAIT_MS = 45 * 60 * 1000;
 
-/** Resumes only a funding order bound to this flow and recorded by Swap. */
-async function readDeliveredSwapAmount({
-  reported,
+/** Verifies the amount delivered by the funding order's own transaction. */
+export async function readDeliveredSwapAmount({
   txId,
   receiver,
   token,
-  isBridge,
+  sender,
 }: {
-  reported?: string;
   txId: string;
   receiver: IEarnSwapAccount;
   token: ISwapToken;
-  isBridge: boolean;
+  sender: IEarnSwapAccount;
 }) {
-  const amount = new BigNumber(reported ?? '');
-  if (amount.isFinite() && amount.gt(0)) return amount.toFixed();
-  // A bridge destination transaction can batch multiple orders. Only the
-  // wallet's own same-chain swap transaction identifies an individual order.
-  if (isBridge || token.networkId !== receiver.networkId) return undefined;
+  if (
+    token.networkId !== receiver.networkId ||
+    sender.networkId !== receiver.networkId ||
+    sender.accountId !== receiver.accountId ||
+    !isTaskAccountAddress(
+      { networkId: receiver.networkId, accountAddress: receiver.address },
+      sender.address,
+    )
+  )
+    return undefined;
   const response = await backgroundApiProxy.serviceHistory
     .fetchHistoryTxDetails({
       accountId: receiver.accountId,
@@ -825,6 +828,26 @@ async function readDeliveredSwapAmount({
     return undefined;
   const output = new BigNumber(leg.amount);
   return output.isFinite() && output.gt(0) ? output.toFixed() : undefined;
+}
+
+export async function finishUnquantifiedEarnSwap({
+  scope,
+  txId,
+  account,
+  receiver,
+  expectedStatus = 'submitted',
+  isCurrent,
+}: {
+  scope: string;
+  txId: string;
+  account: IEarnSwapAccount;
+  receiver: IEarnSwapAccount;
+  expectedStatus?: 'submitted' | 'funded';
+  isCurrent?: () => boolean;
+}) {
+  await assertEarnSwapAccounts(account, receiver);
+  if (!isCurrent || isCurrent())
+    await releaseEarnFunding(scope, txId, expectedStatus);
 }
 
 export async function reconcileEarnSwapFunding({
@@ -953,26 +976,24 @@ export async function reconcileEarnSwapFunding({
     receivedAddress: receiver.address,
     ctx: history.ctx,
   });
-  const settlement = getEarnSwapSettlement(
-    result,
-    account.networkId !== receiver.networkId,
-  );
+  const isBridge = account.networkId !== receiver.networkId;
+  const settlement = getEarnSwapSettlement(result, isBridge);
   if (settlement === 'delivered') {
     const txId = pending.txId;
-    const received = await readDeliveredSwapAmount({
-      reported: result.dealReceiveAmount,
-      txId,
-      receiver,
-      token: toToken,
-      isBridge: account.networkId !== receiver.networkId,
-    });
+    const received = isBridge
+      ? undefined
+      : await readDeliveredSwapAmount({
+          txId,
+          sender: account,
+          receiver,
+          token: toToken,
+        });
     if (received) {
       await settleEarnFunding(scope, txId, received);
     } else {
-      onUnquantified?.(async () => {
-        await assertEarnSwapAccounts(account, receiver);
-        await releaseEarnFunding(scope, txId, 'submitted');
-      });
+      onUnquantified?.(() =>
+        finishUnquantifiedEarnSwap({ scope, txId, account, receiver }),
+      );
     }
   } else if (settlement === 'failed') {
     await releaseEarnFunding(scope, pending.txId);
@@ -1027,13 +1048,16 @@ export async function waitForEarnSwap({
       // when its first transaction lands
       const settlement = getEarnSwapSettlement(result, isBridge);
       if (settlement === 'delivered') {
+        if (signal?.aborted) throw new EarnSwapError('cancelled');
+        // The destination transaction can batch payouts across orders.
+        if (isBridge) return {};
         const receivedAmount = await readDeliveredSwapAmount({
-          reported: result.dealReceiveAmount,
           txId,
+          sender: account,
           receiver,
           token: toToken,
-          isBridge,
         });
+        if (signal?.aborted) throw new EarnSwapError('cancelled');
         if (receivedAmount) return { receivedAmount };
       }
       if (settlement === 'failed') {

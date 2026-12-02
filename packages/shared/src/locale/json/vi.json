@@ -4173,6 +4173,7 @@
   "perp_account_mode_updating__msg": "Đang cập nhật chế độ tài khoản…",
   "perp_aggressive_limit_buy_price_warning__msg": "Giá giới hạn của bạn cao hơn {percentage}% so với giá bán tốt nhất hiện tại là {referencePrice}. Lệnh có thể được khớp ngay lập tức theo giá thị trường. Vui lòng xác nhận giá giới hạn của bạn.",
   "perp_aggressive_limit_sell_warning__msg": "Giá giới hạn của bạn thấp hơn {percentage}% so với giá mua tốt nhất hiện tại là {referencePrice}. Lệnh có thể được khớp ngay lập tức theo giá thị trường. Vui lòng xác nhận giá giới hạn của bạn.",
+  "perp_animate_new_order_book_levels__title": "Hiệu ứng cho mức giá mới trong sổ lệnh",
   "perp_average_price__title": "Giá trung bình",
   "perp_backstop_liquidation__title": "Thanh lý backstop",
   "perp_basic_order__title": "Lệnh cơ bản",

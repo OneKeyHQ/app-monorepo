@@ -226,6 +226,7 @@ function EarnPayWithTokenSelectPage() {
     payTokenAddresses,
     modalHeight,
     selectedToken,
+    selectedPayWithAccountId,
     verifiedBalance,
     acrossNetworks = false,
     heldTokens,
@@ -1039,13 +1040,19 @@ function EarnPayWithTokenSelectPage() {
       // picker marks its pick
       const isSelected = isPayWithTokenSelected({
         token: raw,
-        selectedToken,
+        selectedToken:
+          selectedToken && selectedPayWithAccountId
+            ? { ...selectedToken, payWithAccountId: selectedPayWithAccountId }
+            : selectedToken,
         acrossNetworks,
       });
       const tokenItem: ITokenListItemProps = {
         isSearch: Boolean(keyword),
         tokenImageSrc: raw.logoURI,
-        tokenName: raw.name,
+        tokenName:
+          isAllNetworksView && raw.isNative
+            ? (raw.payerLabel ?? raw.name)
+            : raw.name,
         tokenSymbol: raw.symbol,
         networkImageSrc: raw.networkLogoURI,
         tokenContrastAddress: keyword ? contractAddressDisplay : undefined,
@@ -1162,7 +1169,9 @@ function EarnPayWithTokenSelectPage() {
       copyText,
       handleSelectToken,
       intl,
+      isAllNetworksView,
       keyword,
+      selectedPayWithAccountId,
       md,
       searchTitle,
       selectedToken,

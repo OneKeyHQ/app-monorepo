@@ -5628,6 +5628,19 @@ export function UniversalStake({
   const isFeeUpdating = Boolean(
     isPositiveAmount && scopedDisplayFee?.amount !== amountValue,
   );
+  const nativeFeeTopUp = (
+    <NativeFeeTopUp
+      accountId={accountId}
+      networkId={networkId}
+      feePayerAddress={scopedDisplayFee?.feePayerAddress}
+      feeFiatValue={
+        isPositiveAmount && !isFeeUpdating && !isRetainedTask
+          ? scopedDisplayFee?.fee?.feeFiatValue
+          : undefined
+      }
+      inFooter={platformEnv.isDesktop && isInModalContext}
+    />
+  );
   if (isPendleLikeLayout) {
     if (isPendleRowsReserved) {
       earnCopy.pendleRowTitles.forEach((title) => {
@@ -6197,20 +6210,12 @@ export function UniversalStake({
           })}
         />
       ) : null}
-      <NativeFeeTopUp
-        accountId={accountId}
-        networkId={networkId}
-        feePayerAddress={scopedDisplayFee?.feePayerAddress}
-        feeFiatValue={
-          isPositiveAmount && !isFeeUpdating && !isRetainedTask
-            ? scopedDisplayFee?.fee?.feeFiatValue
-            : undefined
-        }
-      />
+      {platformEnv.isDesktop && isInModalContext ? null : nativeFeeTopUp}
       {beforeFooter}
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
+          extraContent={platformEnv.isDesktop ? nativeFeeTopUp : undefined}
           progress={isShowStakeProgress ? stakeProgress : null}
           confirmText={effectiveOnConfirmText}
           confirmButtonProps={{

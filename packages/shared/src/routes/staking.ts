@@ -22,7 +22,10 @@ import type {
 } from '../../types/staking';
 import type { ISwapToken } from '../../types/swap/types';
 
-export type IEarnPayWithToken = ISwapToken & { payWithAccountId?: string };
+export type IEarnPayWithToken = ISwapToken & {
+  payWithAccountId?: string;
+  payerLabel?: string;
+};
 
 export enum EModalStakingRoutes {
   Stake = 'Stake',
@@ -203,6 +206,8 @@ export type IModalStakingParamList = {
       networkId?: string;
       payWithAccountId?: string;
     };
+    // Row identity while the selected payer's address is being verified.
+    selectedPayWithAccountId?: string;
     // A post-supply balance for this ERC20 on accountId and networkId.
     verifiedBalance?: { address: string; amount: string };
     // Swap's network column too: a token on any network, bridged to the

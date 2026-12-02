@@ -7,7 +7,12 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
 import {
+  EOnChainHistoryTransferType,
+  EOnChainHistoryTxStatus,
+} from '@onekeyhq/shared/types/history';
+import {
   EProtocolOfExchange,
+  ESwapCrossChainStatus,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -28,12 +33,16 @@ import {
 import type { IEarnSwapPrepared } from './earnRouterSwap';
 
 const mockFetchState = jest.fn<
-  Promise<{ state: ESwapTxHistoryStatus; dealReceiveAmount?: string }>,
+  Promise<{
+    state: ESwapTxHistoryStatus;
+    crossChainStatus?: ESwapCrossChainStatus;
+    dealReceiveAmount?: string;
+  }>,
   [unknown]
 >();
 const mockBuildSwap = jest.fn<Promise<unknown>, [unknown]>();
 const mockCheckAllowance = jest.fn<Promise<unknown>, [unknown]>();
-const mockFetchReceipt = jest.fn<Promise<null>, [unknown]>();
+const mockFetchReceipt = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchQuote = jest.fn<Promise<void>, [IFetchSwapQuoteParams]>();
 const mockCancelQuote = jest.fn<Promise<void>, [string]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -63,6 +72,9 @@ jest.mock('@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils', () => ({
   checkSwapLatestBalanceSufficient: jest.fn(),
 }));
 jest.mock('../../tasks/taskAccount', () => ({
+  ...jest.requireActual<typeof import('../../tasks/taskAccount')>(
+    '../../tasks/taskAccount',
+  ),
   isTaskAccountCurrent: jest.fn(),
 }));
 jest.mock('./earnFundingRegistry', () => ({
@@ -326,9 +338,26 @@ it('keeps polling a successful swap until its actual received amount is availabl
       .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.SUCCESS })
       .mockResolvedValueOnce({
         state: ESwapTxHistoryStatus.SUCCESS,
-        dealReceiveAmount: '3.25',
+        dealReceiveAmount: '30',
       });
-    mockFetchReceipt.mockResolvedValueOnce(null);
+    mockFetchReceipt.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      data: {
+        tx: 'swap-tx',
+        networkId: payer.networkId,
+        from: payer.address,
+        status: EOnChainHistoryTxStatus.Success,
+        sends: [],
+        receives: [
+          {
+            key: 'output',
+            token: toToken.contractAddress,
+            to: payer.address,
+            type: EOnChainHistoryTransferType.Transfer,
+            amount: '3.25',
+          },
+        ],
+      },
+    });
     const delivered = jest.fn();
     const completion = waitForEarnSwap({
       txId: 'swap-tx',
@@ -348,10 +377,30 @@ it('keeps polling a successful swap until its actual received amount is availabl
     await jest.advanceTimersToNextTimerAsync();
     await completion;
     expect(mockFetchState).toHaveBeenCalledTimes(2);
+    expect(mockFetchReceipt).toHaveBeenCalledTimes(2);
     expect(delivered).toHaveBeenCalledWith({ receivedAmount: '3.25' });
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('keeps a completed bridge unquantified when only the provider states an amount', async () => {
+  mockFetchState.mockResolvedValue({
+    state: ESwapTxHistoryStatus.SUCCESS,
+    crossChainStatus: ESwapCrossChainStatus.TO_SUCCESS,
+    dealReceiveAmount: '30',
+  });
+  const destination = { ...payer, networkId: 'evm--8453' };
+  await expect(
+    waitForEarnSwap({
+      txId: 'bridge-tx',
+      prepared: prepareSwapFixture(),
+      toToken: { ...toToken, networkId: destination.networkId },
+      account: payer,
+      toAccount: destination,
+    }),
+  ).resolves.toEqual({});
+  expect(mockFetchReceipt).not.toHaveBeenCalled();
 });
 
 it('accepts the same EVM funding hash with different casing', async () => {

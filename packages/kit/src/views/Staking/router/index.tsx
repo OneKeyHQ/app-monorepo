@@ -13,6 +13,7 @@ import { EARN_GUIDE_MODAL_SIZE } from '../../Earn/components/desktopHome/earnGui
 import { EARN_ASSET_SELECT_SIZE } from '../../Earn/pages/EarnAssetSelect/earnAssetSelectSize';
 import { EARN_LOAN_MODAL_SIZE } from '../../Earn/pages/EarnLoanRouter/loanRouterModal';
 import {
+  EARN_DESKTOP_OFFERS_MODAL_WIDTH,
   EARN_OFFERS_MODAL_WIDTH,
   EARN_PAY_WITH_PICKER_SIZE,
   EARN_ROUTER_MODAL_HEIGHT,
@@ -195,19 +196,24 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     // The full Earn router takes the routers' fixed size, wide for the
     // offers beside the form where the window holds them, as the route says
     options: ({ route }) => {
-      const earnOffers = (
-        route.params as
-          | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
-          | undefined
-      )?.earnOffers;
+      const params = route.params as
+        | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
+        | undefined;
+      const { earnOffers, tab } = params ?? {};
+      const isDesktopEarnWindow =
+        platformEnv.isDesktop && Boolean(earnOffers || tab === 'withdraw');
+      let modalContentMaxWidth = isDesktopEarnWindow ? 640 : undefined;
+      if (earnOffers?.wide && !earnOffers.narrow) {
+        modalContentMaxWidth = platformEnv.isDesktop
+          ? EARN_DESKTOP_OFFERS_MODAL_WIDTH
+          : EARN_OFFERS_MODAL_WIDTH;
+      }
       return {
-        modalContentMaxWidth:
-          earnOffers?.wide && !earnOffers.narrow
-            ? EARN_OFFERS_MODAL_WIDTH
+        modalContentMaxWidth,
+        modalContentMaxHeight:
+          earnOffers?.wide || isDesktopEarnWindow
+            ? EARN_ROUTER_MODAL_HEIGHT
             : undefined,
-        modalContentMaxHeight: earnOffers?.wide
-          ? EARN_ROUTER_MODAL_HEIGHT
-          : undefined,
       };
     },
   },

@@ -10,14 +10,17 @@ import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome
 
 type IWithdrawReceipt = {
   amount: string;
+  symbol?: string;
   tokenImageUri?: string;
-  offer: IEarnDesktopHoldOffer;
+  isQueued?: boolean;
+  offer?: IEarnDesktopHoldOffer;
   fromOffer?: IEarnDesktopHoldOffer;
   isOwnerCurrent: () => boolean;
 };
 
 export function useWithdrawContinuation({
   better,
+  depositSymbol,
   from,
   leaveFormThen,
   growIntoRouter,
@@ -26,19 +29,31 @@ export function useWithdrawContinuation({
   onAbortGrow,
 }: {
   better?: IEarnDesktopHoldOffer;
+  depositSymbol?: string;
   from?: IEarnDesktopHoldOffer;
   leaveFormThen: (action: () => void) => void;
   growIntoRouter: (action: () => void) => void;
   onUnavailable: () => void;
-  onContinue: (receipt: IWithdrawReceipt) => void;
+  onContinue: (
+    receipt: IWithdrawReceipt & { offer: IEarnDesktopHoldOffer },
+  ) => void;
   onAbortGrow: () => void;
 }) {
   const { isOwnerCurrent } = useEarnSelectorRevision();
   const [withdrawn, setWithdrawn] = useState<IWithdrawReceipt>();
   const handleWithdrawn = useCallback(
-    (info: { amount: string; tokenImageUri?: string }) => {
+    (info: {
+      amount: string;
+      symbol?: string;
+      tokenImageUri?: string;
+      isQueued?: boolean;
+      isShareAmount?: boolean;
+    }) => {
       if (platformEnv.isDesktop && !isOwnerCurrent()) return;
-      if (!better || !new BigNumber(info.amount).gt(0)) {
+      if (
+        (!platformEnv.isDesktop && !better) ||
+        !new BigNumber(info.amount).gt(0)
+      ) {
         onUnavailable();
         return;
       }
@@ -46,23 +61,33 @@ export function useWithdrawContinuation({
         if (platformEnv.isDesktop && !isOwnerCurrent()) return;
         setWithdrawn({
           ...info,
-          offer: better,
+          offer:
+            info.isQueued ||
+            info.isShareAmount ||
+            (info.symbol && depositSymbol && info.symbol !== depositSymbol)
+              ? undefined
+              : better,
           fromOffer: from,
           isOwnerCurrent,
         });
       });
     },
-    [better, from, isOwnerCurrent, leaveFormThen, onUnavailable],
+    [better, depositSymbol, from, isOwnerCurrent, leaveFormThen, onUnavailable],
   );
   const handleDepositBetter = useCallback(() => {
-    if (!withdrawn || (platformEnv.isDesktop && !withdrawn.isOwnerCurrent()))
+    const offer = withdrawn?.offer;
+    if (
+      !withdrawn ||
+      !offer ||
+      (platformEnv.isDesktop && !withdrawn.isOwnerCurrent())
+    )
       return;
     growIntoRouter(() => {
       if (platformEnv.isDesktop && !withdrawn.isOwnerCurrent()) {
         onAbortGrow();
         return;
       }
-      onContinue(withdrawn);
+      onContinue({ ...withdrawn, offer });
       setWithdrawn(undefined);
     });
   }, [growIntoRouter, onAbortGrow, onContinue, withdrawn]);

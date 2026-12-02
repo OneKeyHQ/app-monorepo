@@ -122,7 +122,9 @@ import {
   EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
+  finishUnquantifiedEarnSwap,
   prepareEarnSwap,
+  readDeliveredSwapAmount,
   readEarnSwapBalance,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
@@ -1405,6 +1407,25 @@ export function EarnRouterSwapDepositForm({
     }
     if (existing?.status === 'funded') {
       try {
+        if (isBridge) {
+          showUnquantifiedSwap(intl, isCurrent, () =>
+            finishUnquantifiedEarnSwap({
+              scope: fundingKey,
+              txId: existing.txId,
+              account,
+              receiver: landingAccount,
+              expectedStatus: 'funded',
+              isCurrent,
+            }),
+          );
+          return;
+        }
+        const verifiedAmount = await readDeliveredSwapAmount({
+          txId: existing.txId,
+          sender: account,
+          receiver: landingAccount,
+          token: toToken,
+        });
         const available = await readEarnSwapBalance({
           token: toToken,
           account: landingAccount,
@@ -1418,7 +1439,10 @@ export function EarnRouterSwapDepositForm({
         )
           return;
         const deposit = getEarnSwapDepositAmount({
-          receivedAmount: existing.receivedAmount,
+          receivedAmount: BigNumber.min(
+            existing.receivedAmount,
+            verifiedAmount ?? '0',
+          ).toFixed(),
           balanceAfter: available,
           decimals: depositToken.inputDecimals ?? depositToken.decimals,
         });
@@ -1532,7 +1556,19 @@ export function EarnRouterSwapDepositForm({
               toAccount,
               signal,
             });
-            if (!receivedAmount) throw new EarnSwapError('unknown');
+            if (!receivedAmount) {
+              if (isCurrent()) dispatch({ type: 'stop' });
+              showUnquantifiedSwap(intl, isCurrent, () =>
+                finishUnquantifiedEarnSwap({
+                  scope: fundingKey,
+                  txId,
+                  account,
+                  receiver: landingAccount,
+                  isCurrent,
+                }),
+              );
+              return;
+            }
             const balanceAfter = await waitForEarnSwapBalance({
               token: toToken,
               atLeast: receivedAmount,

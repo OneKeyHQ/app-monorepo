@@ -261,6 +261,16 @@ class ServiceApp extends ServiceBase {
     // The old host records may be the only evidence of an unfinished wipe.
     await this.markPrivacyResetFailures(log, privacyChainDropFailed);
 
+    // The Binance deposit session key sits in secure storage, which no stage
+    // below clears, under a name kept in secure storage as well. It goes
+    // before app storage, which holds the session that names the current
+    // key. Wallet erasure continues if this fails, but the reset does not
+    // pass: a retry finds the key through the name that was kept and erases
+    // it.
+    await runCleanup('binanceDeposit', () =>
+      this.backgroundApi.serviceBinanceDeposit.eraseForReset(),
+    );
+
     if (platformEnv.isNative) {
       try {
         await this.runResetStage(

@@ -60,6 +60,8 @@ const mockPushModal = jest.fn<
     {
       params: {
         heldTokens?: IEarnPayWithToken[];
+        selectedPayWithAccountId?: string;
+        selectedToken?: { payWithAccountId?: string };
         onSelect: (token: IEarnPayWithToken) => void;
       };
     },
@@ -964,6 +966,58 @@ it('keeps the new bridge selection while its source is resolving and the picker 
   expect(onReopenedPick).not.toHaveBeenCalled();
 });
 
+it('invalidates the old external payer before the new network owner is verified', async () => {
+  const accountId = 'external--wc--test--0';
+  const loanAccount = { accountId, indexedAccountId: undefined };
+  const verification = Promise.withResolvers<boolean>();
+  const verifyCurrent = jest.fn(async () => true);
+  mockExternalOwner = true;
+  mockPayOwner = {
+    token: 'owner-a',
+    revision: '0|0',
+    isCurrent: () => true,
+    verifyCurrent,
+    subscribe: () => () => undefined,
+  };
+  mockHeldTokens = [{ ...oldPick, accountId }];
+  const markets: [] = [];
+  const { result } = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: accountId,
+      typedAmount: '',
+      isLocked: false,
+      markets,
+    }),
+  );
+  await waitFor(() => expect(result.current.canSwap).toBe(true));
+  const oldSelection = result.current;
+  const onPicked = jest.fn();
+  act(() => result.current.openPicker(onPicked));
+  verifyCurrent.mockReturnValueOnce(verification.promise);
+  const select = mockPushModal.mock.calls.at(-1)?.[1].params.onSelect;
+  act(() =>
+    select?.({
+      networkId: 'evm--42161',
+      contractAddress: '0xdai',
+      decimals: 18,
+      symbol: 'DAI',
+      balanceParsed: '8',
+    }),
+  );
+  expect(onPicked).toHaveBeenCalledWith(true);
+  expect(oldSelection.isPaymentSelectionCurrent()).toBe(false);
+  expect(result.current.isPayerSelectionPending).toBe(true);
+  expect(result.current.payToken?.amount).toBe('0');
+  expect(result.current.canSwap).toBe(false);
+  expect(result.current.fundingKey).toBe('');
+  await expect(oldSelection.swap({ payAmount: '1' })).resolves.toBeUndefined();
+  expect(getLoanNetworkAccountId).not.toHaveBeenCalled();
+  await act(async () => verification.resolve(false));
+  expect(result.current.canSwap).toBe(false);
+});
+
 it('retries the exact held derivation when the same token is reselected', async () => {
   const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
   mockHeldTokens = [alternateBtc];
@@ -987,7 +1041,10 @@ it('retries the exact held derivation when the same token is reselected', async 
 
   const onPicked = jest.fn();
   act(() => result.current.openPicker(onPicked));
-  const select = mockPushModal.mock.calls.at(-1)?.[1].params.onSelect;
+  const params = mockPushModal.mock.calls.at(-1)?.[1].params;
+  expect(params?.selectedPayWithAccountId).toBe(alternateBtc.accountId);
+  expect(params?.selectedToken?.payWithAccountId).toBeUndefined();
+  const select = params?.onSelect;
   expect(select).toBeDefined();
   await act(async () => select?.(btcToken));
 

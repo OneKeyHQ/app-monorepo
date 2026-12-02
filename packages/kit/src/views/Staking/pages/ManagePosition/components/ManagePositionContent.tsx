@@ -135,7 +135,13 @@ export interface IManagePositionContentProps {
   onAmountChange?: (amount: string) => void;
   onHeaderRightChange?: (view: IHeaderRightViewProps | null) => void;
   hidesTabLine?: boolean;
-  onWithdrawn?: (info: { amount: string; tokenImageUri?: string }) => void;
+  onWithdrawn?: (info: {
+    amount: string;
+    tokenImageUri?: string;
+    symbol?: string;
+    isQueued?: boolean;
+    isShareAmount?: boolean;
+  }) => void;
   onDeposited?: (amount?: string, info?: IWithdrawSuccessInfo) => void;
   onGuideDepositSubmitted?: (event: IEarnDepositSubmitted) => void;
   footerActionOverride?: IManagePositionFooterAction;
@@ -1009,10 +1015,18 @@ export function ManagePositionContent({
       // Immediately refresh pending transactions after operation
       void refreshPendingRef.current?.();
       onStakeWithdrawSuccess?.();
-      if (withdrawOnly && onWithdrawn && info?.amount && !info.isQueued) {
+      if (
+        withdrawOnly &&
+        onWithdrawn &&
+        info?.amount &&
+        (platformEnv.isDesktop || !info.isQueued)
+      ) {
         onWithdrawn({
           amount: info.amount,
           tokenImageUri: info.logoURI || resolvedTokenImageUri,
+          symbol: info.symbol,
+          isQueued: info.isQueued,
+          isShareAmount: info.isShareAmount,
         });
         return;
       }

@@ -53,6 +53,7 @@ export enum EGalleryRoutes {
   ComponentSpotlight = 'component-Spotlight',
   ComponentNewTabs = 'component-NewTabs',
   ComponentThemeColors = 'component-ThemeColors',
+  ComponentToast = 'component-Toast',
   ComponentToken = 'component-Token',
   ComponentPrivacyTokenDetails = 'component-PrivacyTokenDetails',
   ComponentTradingViewGallery = 'component-TradingView',

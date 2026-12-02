@@ -574,7 +574,7 @@ export const EarnNavigation = {
           offerKey: params.offerKey,
           amount: params.amount,
           offerOnly: params.offerOnly,
-          wide: params.wide,
+          wide: platformEnv.isDesktop && !params.offerOnly ? true : params.wide,
           assetClass: params.assetClass,
           allNetworks: params.allNetworks,
           guideOrigin: params.guideOrigin,

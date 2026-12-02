@@ -939,6 +939,7 @@ type IWalletAccount = {
   accountId: string;
   networkId: string;
   apiAddress?: string;
+  payerLabel?: string;
 };
 type IWalletCache = {
   scope?: string;
@@ -1239,6 +1240,9 @@ export function useEarnDesktopWalletHoldings({
             accounts: verifiedAccounts.map((item) => ({
               accountId: item.accountId,
               networkId: item.networkId,
+              payerLabel: networkUtils.isBTCNetwork(item.networkId)
+                ? item.deriveInfo?.label
+                : undefined,
               ...(isExternal ? { apiAddress: item.apiAddress } : undefined),
             })),
             groups,
@@ -1586,6 +1590,9 @@ export function useEarnDesktopWalletHoldings({
         });
       }
     }
+    const accountsByGroup = new Map(
+      visibleCache.accounts.map((item) => [walletGroupKey(item), item]),
+    );
     return {
       holdings: sumWalletHoldings(Array.from(groups.values())),
       // The same lists a network at a time, for where each token sits
@@ -1597,6 +1604,7 @@ export function useEarnDesktopWalletHoldings({
             ...group,
             accountId: key.slice(0, split),
             networkId: key.slice(split + 1),
+            payerLabel: accountsByGroup.get(key)?.payerLabel,
           };
         },
       ),

@@ -92,6 +92,7 @@ export type IWithdrawSuccessInfo = {
   logoURI?: string;
   // It waits out a cooldown or a queue, so the tokens are not in the wallet yet
   isQueued?: boolean;
+  isShareAmount?: boolean;
 };
 
 type IBorrowSelectedAssetState = {
@@ -1109,8 +1110,14 @@ export const WithdrawSection = ({
       const notifySuccess = () => {
         onSuccess?.({
           amount,
+          symbol:
+            (amountUnit === 'shares'
+              ? undefined
+              : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
+            effectiveTokenSymbol,
           logoURI: token?.logoURI,
           isQueued: Boolean(useEthenaCooldown) || withdrawType === 'queued',
+          isShareAmount: amountUnit === 'shares',
         });
         defaultLogger.staking.page.unstaking({
           token,
@@ -1177,6 +1184,9 @@ export const WithdrawSection = ({
     },
     [
       hasRequiredData,
+      amountUnit,
+      effectiveTokenSymbol,
+      protocolInfo?.withdrawApprove?.inputToken?.symbol,
       handleWithdraw,
       protocolInfo?.earnAccount,
       accountId,

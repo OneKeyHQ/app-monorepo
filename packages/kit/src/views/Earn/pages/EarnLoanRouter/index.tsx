@@ -3155,6 +3155,7 @@ function EarnLoanRouterPage() {
     );
   const canStart =
     isMarketsLoaded &&
+    !payWith.isPayerSelectionPending &&
     (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
     selectedMarketAvailable &&
     isFactsCurrent() &&
@@ -3177,10 +3178,19 @@ function EarnLoanRouterPage() {
     isSwapReady;
   const isPressRunning = run.isRunning || payWith.isSwapRunning;
   const ensureRiskAccepted = useEarnRiskWarningGate();
+  const { isPayerSelectionPending, isPaymentSelectionCurrent, swap } = payWith;
+  const isSendCurrent = useCallback(
+    () =>
+      !isPayerSelectionPending &&
+      isPaymentSelectionCurrent() &&
+      isLoanOwnerVerified(),
+    [isLoanOwnerVerified, isPayerSelectionPending, isPaymentSelectionCurrent],
+  );
   const startPlan = useCallback(
     (supplyAmount: string) => {
       if (
         !isCurrentMarketList() ||
+        !isSendCurrent() ||
         !isFactsCurrent() ||
         !selectedRoute ||
         !selectedFacts?.networkAccountId ||
@@ -3204,7 +3214,7 @@ function EarnLoanRouterPage() {
               : payWith.fundedReceipt,
           supplyToken: wrappedFundingToken,
         },
-        isLoanOwnerVerified,
+        isSendCurrent,
       );
     },
     [
@@ -3214,7 +3224,7 @@ function EarnLoanRouterPage() {
       isHandoffFundingCurrent,
       isCurrentMarketList,
       isFactsCurrent,
-      isLoanOwnerVerified,
+      isSendCurrent,
       payRoute?.key,
       payWith.fundedReceipt,
       wrappedFundingToken,
@@ -3224,7 +3234,6 @@ function EarnLoanRouterPage() {
       selectedRoute,
     ],
   );
-  const { swap } = payWith;
   // One press: the market's risk notice, then the swap or the bridge; once
   // what it brought is in the wallet on the market's network, the box holds
   // it as the collateral and the press goes on by itself (the supply, then
@@ -3232,6 +3241,7 @@ function EarnLoanRouterPage() {
   const startSwapPlan = useCallback(async () => {
     if (
       !isCurrentMarketList() ||
+      !isSendCurrent() ||
       !isFactsCurrent() ||
       !selectedRoute ||
       !selectedFacts?.networkAccountId ||
@@ -3240,13 +3250,12 @@ function EarnLoanRouterPage() {
     ) {
       return;
     }
-    const isSendCurrent = isLoanOwnerVerified;
     const accepted = await ensureRiskAccepted({
       provider: selectedRoute.market.provider,
       symbol: selectedRoute.collateral.symbol,
       networkId: selectedRoute.market.networkId,
     });
-    if (!accepted || !isCurrentMarketList() || !isFactsCurrent()) {
+    if (!accepted || !isSendCurrent() || !isCurrentMarketList()) {
       return;
     }
     const accountMatches = await isTaskAccountCurrent({
@@ -3254,7 +3263,7 @@ function EarnLoanRouterPage() {
       networkId: selectedRoute.market.networkId,
       accountAddress: selectedFacts.accountAddress,
     }).catch(() => false);
-    if (!accountMatches || !isFactsCurrent() || !isCurrentMarketList()) {
+    if (!accountMatches || !isSendCurrent() || !isCurrentMarketList()) {
       void refresh();
       return;
     }
@@ -3278,7 +3287,7 @@ function EarnLoanRouterPage() {
     ensureRiskAccepted,
     isCurrentMarketList,
     isFactsCurrent,
-    isLoanOwnerVerified,
+    isSendCurrent,
     payRoute?.key,
     refresh,
     selectedRoute,
@@ -3291,6 +3300,7 @@ function EarnLoanRouterPage() {
   const handlePress = useCallback(() => {
     if (
       !isCurrentMarketList() ||
+      !isSendCurrent() ||
       !isFactsCurrent() ||
       !selectedRoute ||
       !selectedFacts?.networkAccountId ||
@@ -3321,6 +3331,7 @@ function EarnLoanRouterPage() {
     isBorrowOnlyContinuation,
     isCurrentMarketList,
     isFactsCurrent,
+    isSendCurrent,
     payRoute?.key,
     collateralAmount,
     isSwapping,

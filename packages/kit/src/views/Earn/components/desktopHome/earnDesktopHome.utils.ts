@@ -23,6 +23,7 @@ import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
+  isEarnDepositOffer,
   parseAprPercentValue,
   parseFormattedLiquidityValue,
 } from '../../utils/availableAssetsUtils';
@@ -1627,6 +1628,7 @@ export const isFixedRateProtocol = (item: IStakeProtocolListItem) => {
 export type IEarnDesktopWalletNetworkGroup = IEarnDesktopWalletTokenGroup & {
   accountId: string;
   networkId: string;
+  payerLabel?: string;
 };
 
 export type IEarnDesktopHoldOffer =
@@ -1680,8 +1682,7 @@ export function collectNetworkOffers({
   const protocolOffers = protocols
     .filter(
       (item) =>
-        item.network.networkId === networkId &&
-        item.aprInfo?.button?.type !== 'redeem',
+        item.network.networkId === networkId && isEarnDepositOffer(item),
     )
     .map((item) => ({
       kind: 'protocol' as const,
@@ -1689,8 +1690,7 @@ export function collectNetworkOffers({
       apr: parseAprPercentValue(item.provider.aprWithoutFee),
       isFixedRate: isFixedRateProtocol(item),
       item,
-    }))
-    .filter((offer) => offer.apr > 0);
+    }));
   // A market the protocol list already offers must not count twice; an
   // entry left out above doesn't hide it
   const listed = new Set(

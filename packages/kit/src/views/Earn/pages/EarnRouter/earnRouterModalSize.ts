@@ -1,7 +1,9 @@
 // The wider deposit modal fits the form and the offers column side by side.
 export const EARN_OFFERS_MODAL_WIDTH = 920;
+export const EARN_DESKTOP_OFFERS_MODAL_WIDTH = 1040;
 // Includes the offers column's right padding.
 export const EARN_OFFER_ROUTES_COLUMN_WIDTH = 420;
+export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 400;
 // Content scrolls inside this fixed-height modal as the selection changes.
 export const EARN_ROUTER_MODAL_HEIGHT = 640;
 

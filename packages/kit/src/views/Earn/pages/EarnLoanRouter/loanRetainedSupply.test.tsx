@@ -67,6 +67,8 @@ const mockPayWith = {
   isLoaded: true,
   isSwapping: false,
   isSwapRunning: false,
+  isPayerSelectionPending: false,
+  isPaymentSelectionCurrent: () => true,
   payToken: { amount: '100', token: { symbol: 'DAI', decimals: 18 } },
   payTokenFor: () => ({ networkId: 'evm--1', token: { symbol: 'ETH' } }),
   openPicker: jest.fn(),

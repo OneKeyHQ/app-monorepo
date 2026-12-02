@@ -64,6 +64,7 @@ export type IEarnRouterPayToken = {
   networkId: string;
   /** The wallet's account there, which pays; unset for a pick not held */
   accountId?: string;
+  payerLabel?: string;
   /** Retains selection identity when the wallet stops listing the holding. */
   isHoldingFallback?: boolean;
   /** The balance in display units */
@@ -110,6 +111,7 @@ export function listPayTokens({
   group?: IEarnDesktopWalletTokenGroup & {
     networkId?: string;
     accountId?: string;
+    payerLabel?: string;
   };
   depositSymbol: string;
   // The offer's network: the deposit token is the symbol there only
@@ -155,6 +157,7 @@ export function listPayTokens({
       token,
       networkId,
       accountId: group.accountId,
+      payerLabel: group.payerLabel,
       amount: amount.toFixed(),
       fiatValueUsd: isUsd && value.isFinite() ? value.toFixed() : '0',
       priceUsd: isUsd && price.isFinite() ? price.toFixed() : '0',
@@ -227,10 +230,7 @@ export function listPayTokensAcrossNetworks({
   payableSymbols,
   depositToken,
 }: {
-  groups: (IEarnDesktopWalletTokenGroup & {
-    networkId: string;
-    accountId: string;
-  })[];
+  groups: IEarnDesktopWalletNetworkGroup[];
   depositSymbol: string;
   depositNetworkId: string;
   /** Lowercased */

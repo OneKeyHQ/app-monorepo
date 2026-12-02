@@ -64,7 +64,9 @@ import {
   EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
+  finishUnquantifiedEarnSwap,
   prepareEarnSwap,
+  readDeliveredSwapAmount,
   readEarnSwapBalance,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
@@ -279,7 +281,16 @@ export function useLoanPayWith({
   const [pendingPick, setPendingPick] = useState<{
     requestScope: string;
     token: IEarnRouterPayToken;
+    isResolving: boolean;
   }>();
+  const isPayerSelectionPending =
+    pendingPick?.requestScope === requestScope && pendingPick.isResolving;
+  const selectionRevisionRef = useRef(0);
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const isPaymentSelectionCurrent = useCallback(
+    () => selectionRevisionRef.current === selectionRevision,
+    [selectionRevision],
+  );
   const [swapPhase, setSwapPhase] = useState<ILoanSwapPhase>('idle');
   const isFrozen = isLocked || swapPhase !== 'idle';
   const pinnedPayer = pickedKey
@@ -622,6 +633,7 @@ export function useLoanPayWith({
     .join('>');
   const canQuote =
     areFactsCurrent &&
+    !isPayerSelectionPending &&
     ownerReady &&
     (!pay.isExternalOwner || pay.isLoaded) &&
     isSwapping &&
@@ -792,6 +804,7 @@ export function useLoanPayWith({
                     : undefined,
               }
             : undefined,
+          selectedPayWithAccountId: payToken?.accountId,
           verifiedBalance:
             wrappedFundingToken && verifiedWrappedBalance !== undefined
               ? {
@@ -808,6 +821,7 @@ export function useLoanPayWith({
           heldTokens: heldTokens.map((item) => ({
             ...toPayTokenSwapToken(item),
             payWithAccountId: item.accountId,
+            payerLabel: item.payerLabel,
           })),
           accountIdByNetwork: Object.fromEntries(
             heldTokens.flatMap((item) =>
@@ -824,6 +838,9 @@ export function useLoanPayWith({
                 return;
               }
               pickerScope.invalidate();
+              scope.invalidate();
+              selectionRevisionRef.current += 1;
+              setSelectionRevision(selectionRevisionRef.current);
               const isSelectionCurrent = pickerScope.capture();
               let tokenAccountId =
                 token.payWithAccountId ??
@@ -849,51 +866,69 @@ export function useLoanPayWith({
               };
               let reportedSelection = false;
               if (!tokenAccountId) {
-                const owner = pay.owner;
-                if (
-                  (pay.isExternalOwner &&
-                    (!owner ||
-                      !owner.isCurrent() ||
-                      !(await owner.verifyCurrent()) ||
-                      !owner.isCurrent())) ||
-                  !isSelectionCurrent()
-                )
-                  return;
                 const pending = toPickedPayToken({
                   ...pickOptions,
                   token: tokenWithoutBalance,
                   tokens: [],
                 });
-                setPendingPick({ requestScope, token: pending });
+                setPendingPick({
+                  requestScope,
+                  token: pending,
+                  isResolving: true,
+                });
                 setPickedKey(pending.key);
                 reportedSelection = true;
                 onPicked(pending.key !== payToken?.key);
-                const source = await getLoanNetworkAccountId({
-                  account: loanAccount,
-                  networkId: token.networkId,
-                });
-                if (
-                  (owner &&
-                    (!owner.isCurrent() ||
-                      !(await owner.verifyCurrent()) ||
-                      !owner.isCurrent())) ||
-                  !isSelectionCurrent()
-                )
-                  return;
-                if (
-                  !source ||
-                  (pay.isExternalOwner &&
-                    loanAccount.accountId &&
-                    source !== loanAccount.accountId)
-                ) {
-                  Toast.error({
-                    title: intl.formatMessage({
-                      id: ETranslations.global_failed,
-                    }),
+                const owner = pay.owner;
+                const verifyOwner = async () =>
+                  owner?.isCurrent() &&
+                  (await owner.verifyCurrent()) &&
+                  owner.isCurrent();
+                try {
+                  if (
+                    (pay.isExternalOwner && !(await verifyOwner())) ||
+                    !isSelectionCurrent()
+                  )
+                    return;
+                  const source = await getLoanNetworkAccountId({
+                    account: loanAccount,
+                    networkId: token.networkId,
                   });
+                  if (
+                    (pay.isExternalOwner && !(await verifyOwner())) ||
+                    !isSelectionCurrent()
+                  )
+                    return;
+                  if (
+                    !source ||
+                    (pay.isExternalOwner &&
+                      loanAccount.accountId &&
+                      source !== loanAccount.accountId)
+                  ) {
+                    Toast.error({
+                      title: intl.formatMessage({
+                        id: ETranslations.global_failed,
+                      }),
+                    });
+                    return;
+                  }
+                  tokenAccountId = source;
+                } catch {
+                  if (isSelectionCurrent() && (!owner || owner.isCurrent())) {
+                    Toast.error({
+                      title: intl.formatMessage({
+                        id: ETranslations.global_failed,
+                      }),
+                    });
+                  }
                   return;
+                } finally {
+                  setPendingPick((current) =>
+                    current?.token === pending
+                      ? { ...current, isResolving: false }
+                      : current,
+                  );
                 }
-                tokenAccountId = source;
               }
               const item = toPickedPayToken({
                 ...pickOptions,
@@ -981,6 +1016,7 @@ export function useLoanPayWith({
       pinPayer,
       pickerScope,
       requestScope,
+      scope,
       setPickedKey,
       wrappedFundingToken,
     ],
@@ -1040,6 +1076,8 @@ export function useLoanPayWith({
     > => {
       if (
         !route ||
+        isPayerSelectionPending ||
+        !isPaymentSelectionCurrent() ||
         !fromAccount ||
         !account ||
         !fromToken ||
@@ -1119,6 +1157,28 @@ export function useLoanPayWith({
       if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
       if (retained?.status === 'funded') {
         try {
+          if (toAccount) {
+            const txIdToRelease = retained.txId;
+            const canFinish = () =>
+              isCurrent() && (!isSendCurrent || isSendCurrent());
+            showUnquantifiedSwap(intl, canFinish, () =>
+              finishUnquantifiedEarnSwap({
+                scope: fundingKey,
+                txId: txIdToRelease,
+                account: fromAccount,
+                receiver: account,
+                expectedStatus: 'funded',
+                isCurrent: canFinish,
+              }),
+            );
+            return undefined;
+          }
+          const verifiedAmount = await readDeliveredSwapAmount({
+            txId: retained.txId,
+            sender: fromAccount,
+            receiver: account,
+            token: toToken,
+          });
           const balance = await readEarnSwapBalance({
             token: toToken,
             account,
@@ -1126,13 +1186,17 @@ export function useLoanPayWith({
           const current = getEarnFunding(fundingKey);
           if (
             !isCurrent() ||
+            (isSendCurrent && !isSendCurrent()) ||
             current?.status !== 'funded' ||
             current.txId !== retained.txId ||
             current.receivedAmount !== retained.receivedAmount
           )
             return undefined;
           const resumedAmount = getEarnSwapDepositAmount({
-            receivedAmount: retained.receivedAmount,
+            receivedAmount: BigNumber.min(
+              retained.receivedAmount,
+              verifiedAmount ?? '0',
+            ).toFixed(),
             balanceAfter: balance,
             decimals: Math.min(collateral.decimals, 8),
           });
@@ -1247,7 +1311,22 @@ export function useLoanPayWith({
           toAccount,
           signal,
         });
-        if (!receivedAmount) throw new EarnSwapError('unknown');
+        if (!receivedAmount) {
+          const txIdToRelease = txId;
+          const canFinish = () =>
+            isCurrent() && (!isSendCurrent || isSendCurrent());
+          if (canFinish()) setSwapPhase('idle');
+          showUnquantifiedSwap(intl, canFinish, () =>
+            finishUnquantifiedEarnSwap({
+              scope: fundingKey,
+              txId: txIdToRelease,
+              account: fromAccount,
+              receiver: account,
+              isCurrent: canFinish,
+            }),
+          );
+          return undefined;
+        }
         const balanceAfter = await waitForEarnSwapBalance({
           token: toToken,
           atLeast: receivedAmount,
@@ -1323,6 +1402,8 @@ export function useLoanPayWith({
       heldTokens,
       intl,
       isPayerBound,
+      isPayerSelectionPending,
+      isPaymentSelectionCurrent,
       navigationToTxConfirm,
       networkId,
       pay,
@@ -1359,6 +1440,8 @@ export function useLoanPayWith({
     shownSupply,
     shownQuote,
     isQuoting,
+    isPayerSelectionPending,
+    isPaymentSelectionCurrent,
     hasNoRoute,
     hasFundedSwap: areFactsCurrent && retainedFunding?.status === 'funded',
     fundedReceipt:
@@ -1388,6 +1471,7 @@ export function useLoanPayWith({
     releaseFundedSwap,
     canSwap: Boolean(
       areFactsCurrent &&
+      !isPayerSelectionPending &&
       ownerReady &&
       (!pay.isExternalOwner || pay.isLoaded) &&
       canSpendPayToken &&

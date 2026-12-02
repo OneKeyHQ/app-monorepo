@@ -4173,6 +4173,7 @@
   "perp_account_mode_updating__msg": "正在更新账户模式…",
   "perp_aggressive_limit_buy_price_warning__msg": "你的限价比当前卖一价 {referencePrice} 高 {percentage}%。订单可能立即按市价成交，请确认限价是否正确。",
   "perp_aggressive_limit_sell_warning__msg": "你的限价比当前买一价 {referencePrice} 低 {percentage}%。订单可能立即按市价成交，请确认限价是否正确。",
+  "perp_animate_new_order_book_levels__title": "订单簿新价位动效",
   "perp_average_price__title": "均价",
   "perp_backstop_liquidation__title": "兜底清算",
   "perp_basic_order__title": "基础单",

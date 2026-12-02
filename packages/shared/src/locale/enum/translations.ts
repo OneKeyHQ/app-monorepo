@@ -4178,6 +4178,7 @@ export enum ETranslations {
   perp_account_mode_updating__msg = 'perp_account_mode_updating__msg',
   perp_aggressive_limit_buy_price_warning__msg = 'perp_aggressive_limit_buy_price_warning__msg',
   perp_aggressive_limit_sell_warning__msg = 'perp_aggressive_limit_sell_warning__msg',
+  perp_animate_new_order_book_levels__title = 'perp_animate_new_order_book_levels__title',
   perp_average_price__title = 'perp_average_price__title',
   perp_backstop_liquidation__title = 'perp_backstop_liquidation__title',
   perp_basic_order__title = 'perp_basic_order__title',

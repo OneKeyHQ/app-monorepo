@@ -1,4 +1,5 @@
 export type INativeFeeTopUpProps = {
+  inFooter?: boolean;
   accountId?: string;
   networkId?: string;
   feePayerAddress?: string;

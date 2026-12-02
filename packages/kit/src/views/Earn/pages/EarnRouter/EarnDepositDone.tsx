@@ -152,6 +152,7 @@ export function EarnDepositDone({
       <Page.Footer>
         <EarnFooterFade fadesIn>
           <Page.FooterActions
+            pb={platformEnv.isDesktop ? '$3' : undefined}
             onCancelText={intl.formatMessage({
               id: ETranslations.earn_my_portfolio__title,
             })}

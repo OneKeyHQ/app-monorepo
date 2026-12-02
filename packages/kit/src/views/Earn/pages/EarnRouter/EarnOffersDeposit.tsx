@@ -17,6 +17,7 @@ import type { IElement } from '@onekeyhq/components';
 import {
   Accordion,
   Icon,
+  Page,
   ScrollView,
   SizableText,
   Skeleton,
@@ -94,7 +95,10 @@ import {
   EarnOfferOptionCard,
 } from './EarnOfferOptionCard';
 import { BETTER_RATE_MIN_GAIN } from './earnRouter.utils';
-import { EARN_OFFER_ROUTES_COLUMN_WIDTH } from './earnRouterModalSize';
+import {
+  EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH,
+  EARN_OFFER_ROUTES_COLUMN_WIDTH,
+} from './earnRouterModalSize';
 import {
   buildOfferRowProps,
   getOfferLogo,
@@ -1650,6 +1654,9 @@ function EarnOffersDepositContent({
   // level with the amount box. Each column scrolls by itself: the offers
   // move under the pointer while the form and its button, under it as on
   // Swap, stay
+  const offersColumnWidth = platformEnv.isDesktop
+    ? EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH
+    : EARN_OFFER_ROUTES_COLUMN_WIDTH;
   const besideForm = (form: ReactNode, column: ReactNode) => (
     <YStack flex={1}>
       {pickRow}
@@ -1660,7 +1667,9 @@ function EarnOffersDepositContent({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <EarnFormActionPlacementContext.Provider value="inline">
+          <EarnFormActionPlacementContext.Provider
+            value={platformEnv.isDesktop ? offersColumnWidth : 'inline'}
+          >
             {form}
           </EarnFormActionPlacementContext.Provider>
           {selected ? (
@@ -1671,7 +1680,7 @@ function EarnOffersDepositContent({
         </ScrollView>
         <ScrollView
           testID="earn-offer-routes-column"
-          w={EARN_OFFER_ROUTES_COLUMN_WIDTH}
+          w={offersColumnWidth}
           flexGrow={0}
           flexShrink={0}
         >
@@ -1738,7 +1747,14 @@ function EarnOffersDepositContent({
             <Skeleton w={133} h={16} />
             <Skeleton mt={10} w={96} h={32} />
           </YStack>
-          <Skeleton mt={40} w="100%" h={50} borderRadius={25} />
+          <Page.Footer>
+            <XStack aria-hidden>
+              <YStack flex={1} px="$5" pt="$3" pb="$3">
+                <Skeleton w="100%" h={50} borderRadius={25} />
+              </YStack>
+              <YStack w={offersColumnWidth} flexShrink={0} />
+            </XStack>
+          </Page.Footer>
         </YStack>
       ) : (
         <ManageSectionShell

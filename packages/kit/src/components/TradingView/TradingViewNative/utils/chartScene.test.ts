@@ -1568,6 +1568,40 @@ describe('TradingViewNative shared chart scene', () => {
     });
   });
 
+  it('extends sub-indicator dividers to the canvas edge when time-axis border extends', () => {
+    const subIndicatorPanes =
+      createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'RSI', indicator: 'RSI' }],
+        points: POINTS,
+      }).map(({ pane }) => pane);
+    const scene = buildTradingViewNativeChartScene({
+      candleIntervalSeconds: 3600,
+      chartType: 'candlestick',
+      crosshair: { visible: false, x: 0, y: 0 },
+      extendTimeAxisBorderToCanvasEdge: true,
+      hasVolume: false,
+      height: 360,
+      measureTextWidth: (text) => text.length * 6,
+      candleLabels: CANDLE_LABELS,
+      points: POINTS,
+      subIndicatorPanes,
+      viewport: { offset: 0, zoomScale: 1 },
+      watermarkOpacity: 0.16,
+      width: 480,
+    });
+    const solidLines = scene.commands.filter(
+      (command) => command.kind === 'line' && command.paint === 'gridSolidLine',
+    );
+
+    expect(solidLines.length).toBeGreaterThanOrEqual(2);
+    for (const divider of solidLines) {
+      expect(divider).toMatchObject({
+        x1: 0,
+        x2: 480,
+      });
+    }
+  });
+
   it('clips price extrema markers at the sub-indicator boundary', () => {
     const subIndicatorPanes =
       createTradingViewNativeSubIndicatorRenderSnapshots({

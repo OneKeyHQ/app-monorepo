@@ -21,6 +21,7 @@ import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type { IPreSendActionContext } from '@onekeyhq/shared/src/routes';
 import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -70,10 +71,15 @@ type IBuildUnsignedTxParams = {
   onCancel?: () => void;
   onBeforeSend?: (params?: {
     preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
     unsignedTxs?: readonly IUnsignedTxPro[];
   }) => void | Promise<void>;
   preserveBatchTxIds?: boolean;
-  onBeforePreActions?: () => void | Promise<void>;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
   onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   isNavigationCurrent?: () => boolean;

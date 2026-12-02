@@ -20,6 +20,7 @@ import { PROTOCOL_TABLE_COLUMN_GAP } from '@onekeyhq/kit/src/views/Home/componen
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 import { EarnTestIDs } from '../../../testIDs';
@@ -34,12 +35,10 @@ import {
 } from '../EarnLendingActions';
 import { EarnPositionHealthFactorRow } from '../EarnPositionHealthFactorRow';
 import {
-  DaysLeftText,
   EffectiveDepositText,
   LendingRewardAction,
   PendingBadge,
   RowAction,
-  daysLeftOf,
   rowButtonOf,
 } from '../mobile/EarnHoldingSections';
 import { PositionPnlLine, useHoldingRedeem } from '../mobile/EarnPositionCard';
@@ -112,7 +111,11 @@ function HoldingTableRow({
   });
   // Lista's reward is unknown until Check reveals it: the name alone
   const isCheck = isCheckRow(asset);
-  const days = daysLeftOf(asset.unlockAt);
+  const unlockDate = asset.unlockAt ? new Date(asset.unlockAt) : undefined;
+  const unlockLabel =
+    unlockDate && Number.isFinite(unlockDate.getTime())
+      ? formatDate(unlockDate, { hideTimeForever: true })
+      : undefined;
   const actionNode = action ? (
     <HoldingRowAction asset={asset} action={action} redeem={redeem} />
   ) : null;
@@ -134,6 +137,11 @@ function HoldingTableRow({
               {actionNode}
             </XStack>
           ) : null}
+          {!actionNode && unlockLabel ? (
+            <SizableText size="$bodySm" color="$textSubdued" flexShrink={0}>
+              {unlockLabel}
+            </SizableText>
+          ) : null}
         </XStack>
         <YStack {...columns.second} gap="$0.5">
           {isCheck ? null : (
@@ -145,7 +153,6 @@ function HoldingTableRow({
               showFiatValue={false}
             />
           )}
-          {days ? <DaysLeftText days={days} /> : null}
         </YStack>
         <Stack {...columns.value}>
           {isCheck ? null : (

@@ -107,8 +107,8 @@ beforeEach(() => {
 
 it.each([
   { multiplier: undefined, reported: undefined, expected: undefined },
-  { multiplier: '1', reported: undefined, expected: '1.25' },
-  { multiplier: '2', reported: '3.5', expected: '3.5' },
+  { multiplier: '1', reported: '30', expected: '1.25' },
+  { multiplier: '2', reported: '3.5', expected: undefined },
 ])(
   'uses verified proceeds for Solana tokens with multiplier $multiplier and provider amount $reported',
   async ({ multiplier, reported, expected }) => {
@@ -160,7 +160,7 @@ it.each([
     } else {
       expect(mockSettle).toHaveBeenCalledWith('scope', 'swap-tx', expected);
     }
-    expect(mockReceipt).toHaveBeenCalledTimes(reported ? 0 : 1);
+    expect(mockReceipt).toHaveBeenCalledTimes(1);
     expect(mockRelease).not.toHaveBeenCalled();
   },
 );

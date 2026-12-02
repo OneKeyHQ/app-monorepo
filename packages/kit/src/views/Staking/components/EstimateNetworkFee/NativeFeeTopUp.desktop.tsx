@@ -59,7 +59,8 @@ function NativeBalanceRow({
   accountId,
   networkId,
   feePayerAddress,
-}: IFeeAccount) {
+  inFooter,
+}: IFeeAccount & { inFooter?: boolean }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { version, captured, isAligned, isCurrent } = useEarnSelectorRevision();
@@ -154,7 +155,12 @@ function NativeBalanceRow({
     }
   };
   return (
-    <XStack ai="center" jc="space-between" gap="$2">
+    <XStack
+      ai="center"
+      jc="space-between"
+      gap="$2"
+      mx={inFooter ? '$5' : undefined}
+    >
       <SizableText size="$bodyMd" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.global_wallet_balance })}
         {' · 0 '}
@@ -177,6 +183,7 @@ export function NativeFeeTopUp({
   networkId,
   feePayerAddress,
   feeFiatValue,
+  inFooter,
 }: INativeFeeTopUpProps) {
   const fee = new BigNumber(feeFiatValue ?? '');
   // A UTXO selection can have a different spendable balance than the account total.
@@ -197,6 +204,7 @@ export function NativeFeeTopUp({
       accountId={accountId}
       networkId={networkId}
       feePayerAddress={feePayerAddress}
+      inFooter={inFooter}
     />
   );
 }

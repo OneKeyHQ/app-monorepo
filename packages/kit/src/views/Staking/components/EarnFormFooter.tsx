@@ -1,19 +1,23 @@
 import type { ReactNode } from 'react';
 import { createContext, useContext, useRef, useState } from 'react';
 
-import { HeightTransition, Page, Stack, YStack } from '@onekeyhq/components';
+import {
+  HeightTransition,
+  Page,
+  Stack,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
 
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
 /**
- * Where an Earn form's button goes in a modal: the modal's footer, or right
- * under the form, in the form's column, where the window lists its routes
- * beside the form (the wide deposit and Loans windows). Set by those windows
+ * A number reserves the side column's width in the modal footer.
  */
 export const EarnFormActionPlacementContext = createContext<
-  'footer' | 'inline'
+  'footer' | 'inline' | 'fixed' | number
 >('footer');
 
 export function useIsEarnActionInline(isInModalContext: boolean) {
@@ -95,6 +99,7 @@ export function EarnFormFooter({
   extraContent?: ReactNode;
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
+  const placement = useContext(EarnFormActionPlacementContext);
   // Every form's button eases between its looks, the loading form's too:
   // the footer that follows it reuses the same button, which must not take
   // on an animation it didn't start with
@@ -127,26 +132,43 @@ export function EarnFormFooter({
       </YStack>
     );
   }
+  const actions = (
+    <EarnFooterFade>
+      <YStack bg="$bgApp">
+        {extraContent}
+        <FooterPath progress={progress} animate={animateProgress}>
+          {(path) => (
+            <Stack px="$5" pt="$5">
+              <Stack px={PATH_INSET}>{path}</Stack>
+            </Stack>
+          )}
+        </FooterPath>
+        <Page.FooterActions
+          pb={
+            placement === 'fixed' || typeof placement === 'number'
+              ? '$3'
+              : undefined
+          }
+          onConfirmText={confirmText}
+          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+          confirmButtonProps={{ ...buttonProps, size: 'large' }}
+        />
+      </YStack>
+      {keyboardStage}
+    </EarnFooterFade>
+  );
   return (
     <Page.Footer>
-      <EarnFooterFade>
-        <YStack bg="$bgApp">
-          {extraContent}
-          <FooterPath progress={progress} animate={animateProgress}>
-            {(path) => (
-              <Stack px="$5" pt="$5">
-                <Stack px={PATH_INSET}>{path}</Stack>
-              </Stack>
-            )}
-          </FooterPath>
-          <Page.FooterActions
-            onConfirmText={confirmText}
-            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-            confirmButtonProps={{ ...buttonProps, size: 'large' }}
-          />
-        </YStack>
-        {keyboardStage}
-      </EarnFooterFade>
+      {typeof placement === 'number' ? (
+        <XStack>
+          <YStack flex={1} minWidth={0}>
+            {actions}
+          </YStack>
+          <Stack w={placement} flexShrink={0} />
+        </XStack>
+      ) : (
+        actions
+      )}
     </Page.Footer>
   );
 }

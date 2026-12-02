@@ -698,6 +698,22 @@ export default class Vault extends VaultBase {
     });
   }
 
+  // The signer signs `txID`, and the decode reads `raw_data`: the wallet RPC
+  // sends both. Re-encodes `raw_data` and holds the result against `txID`
+  // and `raw_data_hex`.
+  override async verifyUnsignedTxDigest(
+    unsignedTx: IUnsignedTxPro,
+  ): Promise<boolean> {
+    try {
+      return TronWeb.utils.transaction.txCheck(
+        unsignedTx.encodedTx as IEncodedTxTron,
+      );
+    } catch {
+      // A contract the library cannot re-encode is not confirmed.
+      return false;
+    }
+  }
+
   override async buildDecodedTx(
     params: IBuildDecodedTxParams,
   ): Promise<IDecodedTx> {
