@@ -795,6 +795,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       {
         accountValue: '0',
         withdrawable: '0',
+        availableUsdc: '0',
         isLoading: false,
       },
     );
@@ -823,6 +824,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       {
         accountValue: undefined,
         withdrawable: undefined,
+        availableUsdc: undefined,
         isLoading: true,
       },
     );
@@ -834,6 +836,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       {
         accountValue: '1000',
         withdrawable: '150',
+        availableUsdc: '150',
         isLoading: false,
       },
     );
@@ -847,6 +850,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       {
         accountValue: '1000',
         withdrawable: '150',
+        availableUsdc: '150',
         isLoading: false,
       },
     );

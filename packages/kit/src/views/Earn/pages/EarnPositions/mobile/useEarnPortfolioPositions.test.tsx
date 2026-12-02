@@ -1,4 +1,11 @@
 /* eslint-disable import/first */
+import {
+  StrictMode,
+  Suspense,
+  startTransition,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 type IDeferred<T> = {
   promise: Promise<T>;
@@ -19,17 +26,41 @@ function deferred<T>(): IDeferred<T> {
 // Every positions read the hook sends, in the order it sent them; the test
 // settles them in whatever order the scenario needs.
 const reads: IDeferred<IEarnPortfolioPositionsResponse>[] = [];
+const accountReads: string[] = [];
+let mockAccountId = 'acc-1';
+let mockIndexedAccountId = 'idx-1';
+let mockSelectedAddress = 0;
+let mockInitialCache: Record<string, unknown> = {};
+let mockLatestCache: Record<string, unknown> = {};
+let mockNoAssets = false;
+let mockDiscoveryFailure = false;
+let mockAssetReadQueue: Promise<
+  { type: string; networkId: string; provider: string }[]
+>[] = [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceStaking: {
       getAvailableAssetsV2: () =>
-        Promise.resolve([
-          { type: 'normal', networkId: 'evm--1', provider: 'morpho' },
-        ]),
-      getEarnAvailableAccountsParams: () =>
-        Promise.resolve([{ networkId: 'evm--1', accountAddress: '0x1' }]),
+        mockAssetReadQueue.shift() ??
+        (mockDiscoveryFailure
+          ? Promise.reject(new Error('discovery unavailable'))
+          : Promise.resolve(
+              mockNoAssets
+                ? []
+                : [{ type: 'normal', networkId: 'evm--1', provider: 'morpho' }],
+            )),
+      getEarnAvailableAccountsParams: ({
+        accountId,
+      }: {
+        accountId: string;
+      }) => {
+        accountReads.push(accountId);
+        return Promise.resolve([
+          { networkId: 'evm--1', accountAddress: accountId },
+        ]);
+      },
       getPortfolioPositions: () => {
         const read = deferred<IEarnPortfolioPositionsResponse>();
         reads.push(read);
@@ -42,25 +73,34 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
-      account: { id: 'acc-1', indexedAccountId: 'idx-1' },
-      indexedAccount: { id: 'idx-1' },
+      account: {
+        id: mockAccountId,
+        indexedAccountId: mockIndexedAccountId,
+        connectedAddresses: { evm: '0xaaa,0xbbb' },
+        selectedAddress: { evm: mockSelectedAddress },
+      },
+      indexedAccount: { id: mockIndexedAccountId },
     },
   }),
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => {
-  const { useState } = jest.requireActual<typeof import('react')>('react');
+  const { useState: useMockState } =
+    jest.requireActual<typeof import('react')>('react');
   return {
-    useEarnPortfolioPositionsAtom: () =>
-      useState<Record<string, Record<string, unknown>>>({}),
+    useEarnPortfolioPositionsAtom: () => {
+      const state = useMockState<Record<string, unknown>>(mockInitialCache);
+      mockLatestCache = state[0];
+      return state;
+    },
   };
 });
 
 jest.mock('../../../hooks/useEarnAccountKey', () => ({
-  useEarnAccountKey: () => 'wallet-1',
+  useEarnAccountKey: () => `wallet-${mockAccountId}`,
 }));
 
-import { act, renderHook } from '@testing-library/react-native';
+import { act, render, renderHook } from '@testing-library/react-native';
 
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
@@ -103,6 +143,823 @@ const amountsOf = (merged: IEarnPortfolioPositionsResponse) =>
 describe('useEarnPortfolioPositions read order', () => {
   beforeEach(() => {
     reads.length = 0;
+    accountReads.length = 0;
+    mockAccountId = 'acc-1';
+    mockIndexedAccountId = 'idx-1';
+    mockSelectedAddress = 0;
+    mockInitialCache = {};
+    mockLatestCache = {};
+    mockNoAssets = false;
+    mockDiscoveryFailure = false;
+    mockAssetReadQueue = [];
+  });
+
+  it('distinguishes a failed first positions read from a successful empty portfolio and clears the error on retry', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].reject(new Error('provider unavailable'));
+      await flush();
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.hasError).toBe(true);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    await act(async () => {
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      reads[1].resolve({ positions: {}, protocolSummaries: [], errors: [] });
+      await flush();
+    });
+    expect(result.current.hasError).toBe(false);
+    expect(amountsOf(result.current.response)).toEqual([]);
+  });
+
+  it('retries failed position scopes without replacing the healthy scopes', async () => {
+    const assets = ['morpho', 'spark'].map((provider) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider,
+    }));
+    mockAssetReadQueue = [Promise.resolve(assets), Promise.resolve(assets)];
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('11'));
+      reads[1].reject(new Error('unavailable'));
+      await flush();
+    });
+    expect(result.current.hasError).toBe(true);
+    await act(async () => {
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+    });
+    expect(reads).toHaveLength(3);
+    expect(amountsOf(result.current.response)).toEqual(['11']);
+    await act(async () => {
+      reads[2].resolve({ positions: {}, protocolSummaries: [], errors: [] });
+      await flush();
+    });
+    expect(result.current.hasError).toBe(false);
+    expect(amountsOf(result.current.response)).toEqual(['11']);
+  });
+
+  it('keeps the failed vault read-only, then the whole scope on rejection, until recovery', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    const [first] = response('1').positions['evm--1'];
+    const [next] = response('2').positions['evm--1'];
+    const sibling = { ...next, earn: { ...next.earn, vault: '0xB' } };
+    const complete = {
+      positions: { 'evm--1': [first, sibling] },
+      protocolSummaries: [],
+      errors: [],
+    };
+    await act(async () => {
+      reads[0].resolve(complete);
+      await flush();
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      reads[1].resolve({
+        ...complete,
+        positions: { 'evm--1': [sibling] },
+        errors: [{ symbol: 'USDC', vault: '0xa', errorCode: 'UNAVAILABLE' }],
+      });
+      await flush();
+    });
+    expect(result.current.readOnlyPositions).toEqual(new Set([first]));
+    await act(async () => {
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+      reads[2].reject(new Error('network unavailable'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response).toSorted()).toEqual(['1', '2']);
+    expect(result.current.readOnlyPositions).toEqual(new Set([first, sibling]));
+    await act(async () => {
+      mockDiscoveryFailure = true;
+      await result.current.refresh();
+      mockDiscoveryFailure = false;
+      void result.current.refresh({ failedOnly: true });
+      await flush();
+    });
+    expect(result.current.readOnlyPositions).toEqual(new Set([first, sibling]));
+    await act(async () => {
+      reads[3].resolve(complete);
+      await flush();
+    });
+    expect(result.current.readOnlyPositions.size).toBe(0);
+  });
+
+  it.each(['healthy', 'removed', 'removed-error'] as const)(
+    'preserves a healthy sibling refresh and rejects a pruned sibling: %s',
+    async (sibling) => {
+      const assets = ['morpho', 'spark'].map((provider) => ({
+        type: 'normal',
+        networkId: 'evm--1',
+        provider,
+      }));
+      const retryAssets = sibling === 'healthy' ? assets : assets.slice(1);
+      mockAssetReadQueue = [assets, assets, retryAssets].map((rows) =>
+        Promise.resolve(rows),
+      );
+      const { result } = renderHook(() =>
+        useEarnPortfolioPositions({ isActive: true }),
+      );
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(response('cached'));
+        reads[1].reject(new Error('unavailable'));
+        await flush();
+      });
+      await act(async () => {
+        void result.current.refresh({ provider: 'morpho' });
+        await flush();
+      });
+      expect(reads).toHaveLength(3);
+      await act(async () => {
+        void result.current.refresh({ failedOnly: true });
+        await flush();
+      });
+      expect(reads).toHaveLength(4);
+      await act(async () => {
+        reads[3].resolve(response('recovered'));
+        await flush();
+      });
+      await act(async () => {
+        if (sibling === 'removed-error') reads[2].reject(new Error('retired'));
+        else reads[2].resolve(response('new'));
+        await flush();
+      });
+      expect(amountsOf(result.current.response)).toEqual(
+        sibling === 'healthy' ? ['new', 'recovered'] : ['recovered'],
+      );
+      expect(result.current.hasError).toBe(false);
+    },
+  );
+
+  it('reports discovery failures without reusing the prior account error', async () => {
+    mockDiscoveryFailure = true;
+    const { result, rerender } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    expect(result.current.hasError).toBe(true);
+    mockDiscoveryFailure = false;
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    rerender(undefined);
+    expect(result.current.hasError).toBe(false);
+    expect(result.current.isLoading).toBe(true);
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('account-b'));
+      await flush();
+    });
+    expect(result.current.hasError).toBe(false);
+  });
+
+  it('does not prune a newer failed partial scope using older full discovery', async () => {
+    const oldDiscovery =
+      deferred<{ type: string; networkId: string; provider: string }[]>();
+    mockAssetReadQueue.push(oldDiscovery.promise);
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[0].reject(new Error('partial scope failed'));
+      await flush();
+    });
+    expect(result.current.hasError).toBe(true);
+    await act(async () => {
+      oldDiscovery.resolve([]);
+      await flush();
+    });
+    expect(result.current.hasError).toBe(true);
+  });
+
+  it('does not treat a partial refresh as a complete replacement for failed full discovery', async () => {
+    const fullDiscovery =
+      deferred<{ type: string; networkId: string; provider: string }[]>();
+    mockAssetReadQueue.push(fullDiscovery.promise);
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[0].resolve(response('partial'));
+      await flush();
+    });
+    await act(async () => {
+      fullDiscovery.reject(new Error('full discovery failed'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['partial']);
+    expect(result.current.hasError).toBe(true);
+  });
+
+  it('preserves cached positions while a newer partial read is still pending', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('cached'));
+      await flush();
+    });
+    const oldDiscovery =
+      deferred<{ type: string; networkId: string; provider: string }[]>();
+    mockAssetReadQueue.push(oldDiscovery.promise);
+    await act(async () => {
+      void result.current.refresh();
+      await flush();
+    });
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      oldDiscovery.resolve([]);
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['cached']);
+    await act(async () => {
+      reads[1].reject(new Error('partial scope failed'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['cached']);
+    expect(result.current.hasError).toBe(true);
+  });
+
+  it('does not end a full initial load when an unrelated partial refresh finishes', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    expect(result.current.isLoading).toBe(true);
+    await act(async () => {
+      await result.current.refresh({ provider: 'not-present' });
+    });
+    expect(result.current.isLoading).toBe(true);
+    await act(async () => {
+      reads[0].resolve(response('loaded'));
+      await flush();
+    });
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('starts one B load when the hidden subtree reveals with a new account', async () => {
+    const never = new Promise<never>(() => undefined);
+    const observed: {
+      committed?: ReturnType<typeof useEarnPortfolioPositions>;
+    } = {};
+    function Positions({ suspend }: { suspend: boolean }) {
+      const flow = useEarnPortfolioPositions({ isActive: true });
+      useLayoutEffect(() => {
+        observed.committed = flow;
+      }, [flow]);
+      if (suspend) throw never;
+      return null;
+    }
+    const tree = (suspend: boolean) => (
+      <Suspense fallback={null}>
+        <Positions suspend={suspend} />
+      </Suspense>
+    );
+    const view = render(tree(false));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('account-a'));
+      await flush();
+    });
+    view.rerender(tree(true));
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    view.rerender(tree(false));
+    await act(flush);
+    expect(accountReads).toEqual(['acc-1', 'acc-2']);
+    expect(
+      observed.committed && amountsOf(observed.committed.response),
+    ).toEqual([]);
+    expect(JSON.stringify(mockLatestCache['wallet-acc-2'] ?? {})).not.toContain(
+      'account-a',
+    );
+    await act(async () => {
+      reads[1].resolve(response('account-b'));
+      await flush();
+    });
+    expect(
+      observed.committed && amountsOf(observed.committed.response),
+    ).toEqual(['account-b']);
+    view.unmount();
+  });
+
+  it('does not add a reveal refresh to StrictMode effect replay', async () => {
+    function Positions() {
+      useEarnPortfolioPositions({ isActive: true });
+      return null;
+    }
+    const view = render(
+      <StrictMode>
+        <Positions />
+      </StrictMode>,
+    );
+    await act(flush);
+    expect(accountReads.length).toBeLessThanOrEqual(2);
+    view.unmount();
+  });
+
+  it('does not seed an empty B result with hidden account A rows', async () => {
+    const never = new Promise<never>(() => undefined);
+    const observed: {
+      committed?: ReturnType<typeof useEarnPortfolioPositions>;
+    } = {};
+    function Positions({ suspend }: { suspend: boolean }) {
+      const flow = useEarnPortfolioPositions({ isActive: true });
+      useLayoutEffect(() => {
+        observed.committed = flow;
+      }, [flow]);
+      if (suspend) throw never;
+      return null;
+    }
+    const tree = (suspend: boolean) => (
+      <Suspense fallback={null}>
+        <Positions suspend={suspend} />
+      </Suspense>
+    );
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    const view = render(tree(false));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('cached-b'));
+      await flush();
+    });
+    mockAccountId = 'acc-1';
+    mockIndexedAccountId = 'idx-1';
+    view.rerender(tree(false));
+    await act(flush);
+    await act(async () => {
+      reads[1].resolve(response('account-a'));
+      await flush();
+    });
+    view.rerender(tree(true));
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    mockNoAssets = true;
+    view.rerender(tree(false));
+    await act(flush);
+    expect(
+      observed.committed && amountsOf(observed.committed.response),
+    ).toEqual([]);
+    expect(observed.committed?.isLoading).toBe(false);
+    expect(JSON.stringify(mockLatestCache['wallet-acc-2'] ?? {})).not.toContain(
+      'account-a',
+    );
+    expect(accountReads).toEqual(['acc-2', 'acc-1', 'acc-2']);
+    view.unmount();
+  });
+
+  it('restarts a read lost while an already mounted Suspense subtree is hidden', async () => {
+    const never = new Promise<never>(() => undefined);
+    const observed: {
+      committed?: ReturnType<typeof useEarnPortfolioPositions>;
+      hidden: boolean;
+    } = { hidden: false };
+
+    function Positions({ suspend }: { suspend: boolean }) {
+      const flow = useEarnPortfolioPositions({ isActive: true });
+      useLayoutEffect(() => {
+        observed.committed = flow;
+        observed.hidden = false;
+        return () => {
+          observed.hidden = true;
+        };
+      }, [flow]);
+      if (suspend) throw never;
+      return null;
+    }
+    const tree = (suspend: boolean) => (
+      <Suspense fallback={null}>
+        <Positions suspend={suspend} />
+      </Suspense>
+    );
+    const view = render(tree(false));
+    await act(flush);
+    expect(reads).toHaveLength(1);
+    expect(observed.committed?.isLoading).toBe(true);
+
+    view.rerender(tree(true));
+    expect(observed.hidden).toBe(true);
+    await act(async () => {
+      reads[0].resolve(response('hidden'));
+      await flush();
+    });
+    view.rerender(tree(false));
+    await act(flush);
+    expect(reads).toHaveLength(2);
+    expect(
+      observed.committed && amountsOf(observed.committed.response),
+    ).toEqual([]);
+    expect(observed.committed?.isLoading).toBe(true);
+
+    await act(async () => {
+      reads[1].resolve(response('restored'));
+      await flush();
+    });
+    expect(
+      observed.committed && amountsOf(observed.committed.response),
+    ).toEqual(['restored']);
+    expect(observed.committed?.isLoading).toBe(false);
+    view.unmount();
+  });
+
+  it('keeps cached rows visible while restarting a read on reveal', async () => {
+    const never = new Promise<never>(() => undefined);
+    let committed: ReturnType<typeof useEarnPortfolioPositions> | undefined;
+    function Positions({ suspend }: { suspend: boolean }) {
+      const flow = useEarnPortfolioPositions({ isActive: true });
+      useLayoutEffect(() => {
+        committed = flow;
+      }, [flow]);
+      if (suspend) throw never;
+      return null;
+    }
+    const tree = (suspend: boolean) => (
+      <Suspense fallback={null}>
+        <Positions suspend={suspend} />
+      </Suspense>
+    );
+    const view = render(tree(false));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('cached'));
+      await flush();
+    });
+    await act(async () => {
+      void committed?.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+    view.rerender(tree(true));
+    await act(async () => {
+      reads[1].resolve(response('while-hidden'));
+      await flush();
+    });
+    view.rerender(tree(false));
+    await act(flush);
+    expect(reads).toHaveLength(3);
+    expect(committed && amountsOf(committed.response)).toEqual(['cached']);
+    expect(committed?.isLoading).toBe(false);
+    await act(async () => {
+      reads[2].resolve(response('fresh'));
+      await flush();
+    });
+    expect(committed && amountsOf(committed.response)).toEqual(['fresh']);
+    view.unmount();
+  });
+
+  it('does not publish or restart a read after actual unmount', async () => {
+    const view = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    const refresh = view.result.current.refresh;
+    view.unmount();
+    await act(async () => {
+      reads[0].resolve(response('after-unmount'));
+      await refresh();
+      await flush();
+    });
+    expect(reads).toHaveLength(1);
+    expect(mockLatestCache).toEqual({});
+  });
+
+  it('keeps the committed account read current when another account render suspends', async () => {
+    const never = new Promise<never>(() => undefined);
+    let switchAccount: (value: string) => void = () => undefined;
+    const observed: {
+      committed?: ReturnType<typeof useEarnPortfolioPositions>;
+    } = {};
+    let suspended = 0;
+
+    function Positions() {
+      const [selected, setSelected] = useState('acc-1');
+      switchAccount = setSelected;
+      mockAccountId = selected;
+      const flow = useEarnPortfolioPositions({ isActive: true });
+      useLayoutEffect(() => {
+        observed.committed = flow;
+      }, [flow]);
+      if (selected === 'acc-2') {
+        suspended += 1;
+        throw never;
+      }
+      return null;
+    }
+
+    const view = render(
+      <Suspense fallback={null}>
+        <Positions />
+      </Suspense>,
+    );
+    await act(flush);
+    expect(reads).toHaveLength(1);
+    const accountA = observed.committed;
+    await act(async () => {
+      startTransition(() => switchAccount('acc-2'));
+    });
+    expect(suspended).toBeGreaterThan(0);
+    expect(observed.committed).toBe(accountA);
+
+    await act(async () => {
+      void accountA?.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+
+    await act(async () => {
+      reads[0].resolve(response('account-a'));
+      reads[1].resolve(response('account-a'));
+      await flush();
+    });
+    expect(
+      observed.committed?.response.positions['evm--1']?.[0]?.assets[0]?.amount,
+    ).toBe('account-a');
+    expect(observed.committed?.isLoading).toBe(false);
+    expect(mockLatestCache).toMatchObject({
+      'wallet-acc-1': { scopes: expect.any(Object) },
+    });
+    expect(mockLatestCache['wallet-acc-2']).toBeUndefined();
+    expect(JSON.stringify(mockLatestCache)).toContain('account-a');
+    view.unmount();
+  });
+
+  it('rejects an old A request and refresh after committed A to B to A switches', async () => {
+    const { result, rerender } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    const oldRefresh = result.current.refresh;
+
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    rerender(undefined);
+    await act(flush);
+    mockAccountId = 'acc-1';
+    mockIndexedAccountId = 'idx-1';
+    rerender(undefined);
+    await act(flush);
+    expect(reads).toHaveLength(3);
+
+    await act(async () => {
+      void oldRefresh({ provider: 'morpho' });
+      reads[0].resolve(response('old-a'));
+      reads[1].resolve(response('old-b'));
+      await flush();
+    });
+    expect(reads).toHaveLength(3);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    expect(result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      reads[2].resolve(response('current-a'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['current-a']);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('replaces cached positions when an external wallet changes its selected address', async () => {
+    const { result, rerender } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('address-a'));
+      await flush();
+    });
+    const refreshFromAddressA = result.current.refresh;
+    mockSelectedAddress = 1;
+    rerender(undefined);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    await act(flush);
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      reads[1].resolve(response('address-b'));
+      await flush();
+    });
+    await act(async () => {
+      void refreshFromAddressA({ provider: 'morpho' });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+    expect(amountsOf(result.current.response)).toEqual(['address-b']);
+
+    rerender(undefined);
+    await act(flush);
+    expect(reads).toHaveLength(2);
+
+    mockSelectedAddress = 0;
+    rerender(undefined);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    await act(flush);
+    expect(reads).toHaveLength(3);
+  });
+
+  it('does not show a legacy cache bucket without a matching address scope', async () => {
+    mockInitialCache = { 'wallet-acc-1': { legacy: response('legacy') } };
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    expect(amountsOf(result.current.response)).toEqual([]);
+    await act(flush);
+    expect(reads).toHaveLength(1);
+  });
+
+  it('does not let a retained account A refresh publish into account B', async () => {
+    const { result, rerender } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('account-a'));
+      await flush();
+    });
+    const refreshFromAccountA = result.current.refresh;
+
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    rerender(undefined);
+    await act(flush);
+    await act(async () => {
+      reads[1].resolve(response('account-b'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['account-b']);
+
+    await act(async () => {
+      void refreshFromAccountA({ provider: 'morpho' });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[2].resolve(response('account-b-updated'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['account-b-updated']);
+  });
+
+  it('ignores an account A response that arrives after account B loads', async () => {
+    const { result, rerender } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+
+    mockAccountId = 'acc-2';
+    mockIndexedAccountId = 'idx-2';
+    rerender(undefined);
+    await act(flush);
+    await act(async () => {
+      reads[1].resolve(response('account-b'));
+      await flush();
+    });
+    await act(async () => {
+      reads[0].resolve(response('account-a-late'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['account-b']);
+  });
+
+  it('keeps the current account position if a partial refresh fails', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('current'));
+      await flush();
+    });
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[1].reject(new Error('provider unavailable'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['current']);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.hasError).toBe(true);
+  });
+
+  it('retains an incomplete status with cached rows after the page remounts', async () => {
+    const first = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('cached'));
+      await flush();
+    });
+    await act(async () => {
+      void first.result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[1].reject(new Error('provider unavailable'));
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    first.unmount();
+    const second = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    expect(amountsOf(second.result.current.response)).toEqual(['cached']);
+    expect(second.result.current.hasError).toBe(true);
+    second.unmount();
+  });
+
+  it('reports a partial vault failure while preserving successful positions', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve({
+        ...response('available'),
+        errors: [{ vault: '0xB', symbol: 'DAI', errorCode: 'READ_FAILED' }],
+      });
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['available']);
+    expect(result.current.hasError).toBe(true);
+  });
+
+  it('does not let an older failed scope overwrite a later successful refresh', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[1].resolve(response('new'));
+      await flush();
+    });
+    await act(async () => {
+      reads[0].reject(new Error('old failure'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['new']);
+    expect(result.current.hasError).toBe(false);
+  });
+
+  it('keeps a later failed scope visible when an earlier successful read arrives', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      void result.current.refresh({ provider: 'morpho' });
+      await flush();
+    });
+    await act(async () => {
+      reads[1].reject(new Error('new failure'));
+      await flush();
+    });
+    await act(async () => {
+      reads[0].resolve(response('older'));
+      await flush();
+    });
+    expect(amountsOf(result.current.response)).toEqual(['older']);
+    expect(result.current.hasError).toBe(true);
   });
 
   // The full load's read of the provider went out before the claim, so its

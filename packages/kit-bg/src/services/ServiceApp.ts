@@ -285,7 +285,18 @@ class ServiceApp extends ServiceBase {
       }
     }
 
-    await runCleanup('appStorage', () => appStorage.clear());
+    if (platformEnv.isNative) {
+      await runCleanup('earnStorage', async () => {
+        const { resetNativeEarnStorageForAppReset } =
+          await import('../dbs/simple/base/nativeEarnStorage');
+        await resetNativeEarnStorageForAppReset();
+      });
+    }
+    // Preserve AppStorage and its recovery marker if the preview file
+    // could not be erased. Otherwise a later launch could import it again.
+    if (!failedStages.has('earnStorage')) {
+      await runCleanup('appStorage', () => appStorage.clear());
+    }
     await runCleanup('biometricStorage', () =>
       biologyAuthUtils.deletePassword(),
     );

@@ -25,6 +25,7 @@ import type ServiceHyperliquidSubscription from '../services/ServiceHyperLiquid/
 import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/ServiceHyperliquidWallet';
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
+import type ServiceStaking from '../services/ServiceStaking';
 import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
@@ -841,14 +842,11 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceStaking() {
-    const ServiceStaking =
-      require('../services/ServiceStaking') as typeof import('../services/ServiceStaking');
-    const value = new ServiceStaking.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceStaking', { value });
-    return value;
+  get serviceStaking(): ILazyServiceProxy<ServiceStaking> {
+    return this.buildLazyService(
+      'serviceStaking',
+      () => import('../services/ServiceStaking'),
+    );
   }
 
   get serviceExplorer() {

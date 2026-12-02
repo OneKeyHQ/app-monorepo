@@ -714,12 +714,18 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
 
   // 1. Reject an oversized central-directory count before getEntries allocates.
   const oversizedZip = Buffer.from(originalZip);
-  const eocdOffset = oversizedZip.lastIndexOf(
+  const endOfCentralDirectoryOffset = oversizedZip.lastIndexOf(
     Buffer.from([0x50, 0x4b, 0x05, 0x06]),
   );
-  expect(eocdOffset).toBeGreaterThanOrEqual(0);
-  oversizedZip.writeUInt16LE(MAX_BUNDLE_ENTRY_COUNT + 1, eocdOffset + 8);
-  oversizedZip.writeUInt16LE(MAX_BUNDLE_ENTRY_COUNT + 1, eocdOffset + 10);
+  expect(endOfCentralDirectoryOffset).toBeGreaterThanOrEqual(0);
+  oversizedZip.writeUInt16LE(
+    MAX_BUNDLE_ENTRY_COUNT + 1,
+    endOfCentralDirectoryOffset + 8,
+  );
+  oversizedZip.writeUInt16LE(
+    MAX_BUNDLE_ENTRY_COUNT + 1,
+    endOfCentralDirectoryOffset + 10,
+  );
   fs.writeFileSync(destZip, oversizedZip);
   await expectUpdateError(
     api.verifyBundleASC({

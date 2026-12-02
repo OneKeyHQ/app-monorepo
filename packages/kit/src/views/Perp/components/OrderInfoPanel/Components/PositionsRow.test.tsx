@@ -99,6 +99,7 @@ jest.mock('./PositionFundingDetails', () => ({
 }));
 
 const row: IPositionRowItem = {
+  accountAddress: '0x1111',
   index: 0,
   activePosition: {
     type: 'oneWay',
