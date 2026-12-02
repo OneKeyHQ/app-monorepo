@@ -433,8 +433,12 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isQueueMode && queueUuids && currentTxUuid
       ? queueUuids.indexOf(currentTxUuid)
       : -1;
+  // Only the new page keeps a row's request up while the next is read; today's page reads it as it always has.
   const isNextRequestReading = Boolean(
-    isQueueMode && lastRead && lastRead.uuid !== currentTxUuid,
+    isNewConfirmLayout &&
+    isQueueMode &&
+    lastRead &&
+    lastRead.uuid !== currentTxUuid,
   );
   const { canEditNonce: isNonceEditable, vaultSettings } = useTxNonceEditable({
     networkId,

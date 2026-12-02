@@ -249,6 +249,10 @@ function TxFeeEditor(props: IProps) {
     onSaved,
   } = props;
   const isRowsLayout = layout === 'rows';
+  // Today's dialog keeps its words: a minimum reads "greater than", and a value at 0 or less only turns its field red.
+  const atLeastMessageId = isRowsLayout
+    ? ETranslations.tx_confirm_fee_at_least__msg
+    : ETranslations.form_must_greater_then_value;
   const intl = useIntl();
   // In the desktop modal, the switch is the library's small one, as its fields are.
   const isConfirmWide = useIsConfirmWide();
@@ -570,7 +574,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (maxBaseFee.isLessThan(minReplaceTxBaseFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.tx_confirm_fee_at_least__msg },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxBaseFeePerGas,
             },
@@ -626,6 +630,7 @@ function TxFeeEditor(props: IProps) {
       intl,
       feeSelectorItems,
       customFee?.gasEIP1559?.baseFeePerGas,
+      atLeastMessageId,
     ],
   );
 
@@ -641,7 +646,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (priorityFee.isLessThan(minReplaceTxMaxPriorityFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.tx_confirm_fee_at_least__msg },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxMaxPriorityFeePerGas,
             },
@@ -692,6 +697,7 @@ function TxFeeEditor(props: IProps) {
       return true;
     },
     [
+      atLeastMessageId,
       intl,
       recommendPriorityFee.max,
       recommendPriorityFee.min,
@@ -707,7 +713,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(DEFAULT_GAS_LIMIT_MIN)) {
           return intl.formatMessage(
-            { id: ETranslations.tx_confirm_fee_at_least__msg },
+            { id: atLeastMessageId },
             {
               value: DEFAULT_GAS_LIMIT_MIN,
             },
@@ -724,14 +730,19 @@ function TxFeeEditor(props: IProps) {
 
       if (minimumGasLimit && gasLimit.isLessThan(minimumGasLimit)) {
         return intl.formatMessage(
-          { id: ETranslations.tx_confirm_fee_at_least__msg },
+          { id: atLeastMessageId },
           { value: minimumGasLimit },
         );
       }
 
       return true;
     },
-    [intl, minimumGasLimit, vaultSettings?.gasLimitValidationEnabled],
+    [
+      atLeastMessageId,
+      intl,
+      minimumGasLimit,
+      vaultSettings?.gasLimitValidationEnabled,
+    ],
   );
 
   const handleValidateGasPrice = useCallback(
@@ -746,7 +757,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (gasPrice.isLessThan(minReplaceTxGasPrice)) {
           return intl.formatMessage(
-            { id: ETranslations.tx_confirm_fee_at_least__msg },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxGasPrice,
             },
@@ -803,7 +814,13 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [feeSelectorItems, intl, replaceTxMode, replaceTxOriginalFeeInfo?.gas],
+    [
+      atLeastMessageId,
+      feeSelectorItems,
+      intl,
+      replaceTxMode,
+      replaceTxOriginalFeeInfo?.gas,
+    ],
   );
 
   const handleValidateFeeRate = useCallback(
@@ -870,7 +887,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(BENFEN_MIN_GAS_BUDGET)) {
           return intl.formatMessage(
-            { id: ETranslations.tx_confirm_fee_at_least__msg },
+            { id: atLeastMessageId },
             {
               value: BENFEN_MIN_GAS_BUDGET,
             },
@@ -887,7 +904,7 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [intl, vaultSettings?.gasLimitValidationEnabled],
+    [atLeastMessageId, intl, vaultSettings?.gasLimitValidationEnabled],
   );
 
   const handleValidateSuiGasPrice = useCallback(
@@ -896,7 +913,7 @@ function TxFeeEditor(props: IProps) {
 
       if (gasPrice.isNaN() || gasPrice.isLessThan(BENFEN_MIN_GAS_PRICE)) {
         return intl.formatMessage(
-          { id: ETranslations.tx_confirm_fee_at_least__msg },
+          { id: atLeastMessageId },
           {
             value: BENFEN_MIN_GAS_PRICE,
           },
@@ -905,7 +922,7 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [intl],
+    [atLeastMessageId, intl],
   );
 
   // A value the field can't take says what it can, never just a red ring.
@@ -913,6 +930,9 @@ function TxFeeEditor(props: IProps) {
     (value: string) => {
       const feeRate = new BigNumber(value || 0);
       if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
         return intl.formatMessage(
           { id: ETranslations.form_must_greater_then_value },
           { value: 0 },
@@ -920,13 +940,16 @@ function TxFeeEditor(props: IProps) {
       }
       return true;
     },
-    [intl],
+    [intl, isRowsLayout],
   );
 
   const handleValidateFeeRateCkb = useCallback(
     (value: string) => {
       const feeRate = new BigNumber(value || 0);
       if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
         return intl.formatMessage(
           { id: ETranslations.form_must_greater_then_value },
           { value: 0 },
@@ -934,13 +957,16 @@ function TxFeeEditor(props: IProps) {
       }
       return true;
     },
-    [intl],
+    [intl, isRowsLayout],
   );
 
   const handleValidateFlatFee = useCallback(
     (value: string) => {
       const flatFee = new BigNumber(value || 0);
       if (flatFee.isNaN() || flatFee.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
         return intl.formatMessage(
           { id: ETranslations.form_must_greater_then_value },
           { value: 0 },
@@ -949,7 +975,7 @@ function TxFeeEditor(props: IProps) {
 
       if (flatFee.isLessThan(algoMinFee)) {
         return intl.formatMessage(
-          { id: ETranslations.tx_confirm_fee_at_least__msg },
+          { id: atLeastMessageId },
           {
             value: ALGO_TX_MIN_FEE,
           },
@@ -958,7 +984,7 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [algoMinFee, intl],
+    [algoMinFee, atLeastMessageId, intl, isRowsLayout],
   );
 
   const handleValidateNeoN3Fees = useCallback(
@@ -966,15 +992,12 @@ function TxFeeEditor(props: IProps) {
       const fee = new BigNumber(value || 0);
 
       if (fee.isNaN() || fee.isLessThan(0)) {
-        return intl.formatMessage(
-          { id: ETranslations.tx_confirm_fee_at_least__msg },
-          { value: 0 },
-        );
+        return intl.formatMessage({ id: atLeastMessageId }, { value: 0 });
       }
 
       return true;
     },
-    [intl],
+    [atLeastMessageId, intl],
   );
 
   const handleApplyFeeInfo = useCallback(async () => {
@@ -1195,6 +1218,9 @@ function TxFeeEditor(props: IProps) {
     (value: string) => {
       const extraTip = new BigNumber(value || 0);
       if (extraTip.isNaN() || extraTip.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
         return intl.formatMessage(
           { id: ETranslations.form_must_greater_then_value },
           { value: 0 },
@@ -1215,7 +1241,7 @@ function TxFeeEditor(props: IProps) {
       }
       return true;
     },
-    [feeDecimals, feeSymbol, intl],
+    [feeDecimals, feeSymbol, intl, isRowsLayout],
   );
 
   const handleValidateStarknetMaxFee = useCallback(
