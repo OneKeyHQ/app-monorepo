@@ -1309,7 +1309,13 @@ export const TradingViewNativeChart = memo(
       (event: ReactPointerEvent<HTMLDivElement>) => {
         handlePriceScalePointerMove(event);
         const canvas = canvasRef.current;
-        if (!hasLiquidationMap || !canvas || isPriceScalePointerDragging()) {
+        if (!hasLiquidationMap || !canvas) return;
+        if (isPriceScalePointerDragging()) {
+          // Like the crosshair, the map's hover hides while the axis scales.
+          if (liquidationMapPointerRef.current !== null) {
+            liquidationMapPointerRef.current = null;
+            renderChart();
+          }
           return;
         }
         const canvasRect = canvas.getBoundingClientRect();
@@ -1514,6 +1520,8 @@ export const TradingViewNativeChart = memo(
           }
           dragState.subIndicatorSettingsTarget = null;
           event.preventDefault();
+          // Like the crosshair, the map's hover hides while the chart pans.
+          liquidationMapPointerRef.current = null;
           const translationY = event.clientY - dragState.startClientY;
           if (!dragState.isPricePanActive && Math.abs(translationY) > 4) {
             dragState.priceRange =
