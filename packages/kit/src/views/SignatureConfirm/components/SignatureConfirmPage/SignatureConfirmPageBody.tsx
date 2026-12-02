@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
@@ -13,10 +13,12 @@ import {
   YStack,
   useTheme,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { openExplorerAddressUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -46,12 +48,14 @@ import {
 } from '../SignatureConfirmComponents';
 import { cleanHeroName } from '../SignatureConfirmComponents/heroAmountFit';
 
+import { SignatureConfirmCopyValue } from './SignatureConfirmCopyValue';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmLabelColumn,
   SignatureConfirmMoreToggle,
   SignatureConfirmSkeletonRow,
   SignatureConfirmValueText,
+  setInertOnWeb,
 } from './SignatureConfirmRow';
 import {
   AddressText,
@@ -342,6 +346,42 @@ function OrderPaidToNote({
   );
 }
 
+// An address is pressed to copy it. One the server says can be looked up has ↗ beside it, as today's page does.
+function AddressValue({
+  address,
+  networkId,
+  isNavigable,
+  size,
+  ...props
+}: Pick<
+  ComponentProps<typeof SignatureConfirmCopyValue>,
+  'label' | 'align' | 'lineHeight' | 'note' | 'noteGap'
+> & {
+  address: string;
+  networkId: string;
+  isNavigable?: boolean;
+  size?: ISizableTextProps['size'];
+}) {
+  const intl = useIntl();
+  const openExplorer = useCallback(() => {
+    void openExplorerAddressUrl({
+      networkId,
+      address,
+      openInExternal: true,
+    });
+  }, [address, networkId]);
+  return (
+    <SignatureConfirmCopyValue
+      {...props}
+      text={address}
+      copyLabel={intl.formatMessage({ id: ETranslations.global_copy_address })}
+      onOpenExplorer={isNavigable ? openExplorer : undefined}
+    >
+      <AddressText address={address} size={size} align={props.align} />
+    </SignatureConfirmCopyValue>
+  );
+}
+
 const HERO_AMOUNT_KINDS = new Set<ISignatureConfirmPageLeadLine['kind']>([
   'asset',
   'orderSide',
@@ -424,6 +464,13 @@ function SignatureConfirmPageBody(props: IProps) {
     isRevealPendingRef.current = true;
     setIsMoreShown(true);
   }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
+  // Folded away, Show more's rows are neither reached with Tab nor read out.
+  const isFoldable = !isWide && Boolean(model?.more.length);
+  useEffect(() => {
+    if (isFoldable) {
+      setInertOnWeb(moreRowsRef.current, !isMoreShown);
+    }
+  }, [isFoldable, isMoreShown]);
   // A request nobody could read has nothing to lead with: the rows start under the title.
   const heroLines = useMemo(
     () =>
@@ -668,9 +715,13 @@ function SignatureConfirmPageBody(props: IProps) {
         );
       case 'account':
         if (line.role === 'multisig') {
-          // The account it signs for leads by what it is, its address under it (T5.12).
+          const accountTitle = intl.formatMessage({
+            id: ETranslations.tx_confirm_multisig_account__title,
+          });
+          // The account it signs for leads by what it is, its address in full under it (T5.12): which account it is can
+          // only be told by the address.
           return (
-            <YStack key={index} gap="$2">
+            <YStack key={index} gap="$1">
               <XStack gap="$3" alignItems="center">
                 <YStack
                   width={40}
@@ -686,35 +737,51 @@ function SignatureConfirmPageBody(props: IProps) {
                     color="$iconSubdued"
                   />
                 </YStack>
-                <YStack flexShrink={1}>
-                  <SizableText size="$heading3xl">
-                    {intl.formatMessage({
-                      id: ETranslations.tx_confirm_multisig_account__title,
-                    })}
-                  </SizableText>
-                  <SizableText
-                    size="$bodyMd"
-                    color="$textSubdued"
-                    fontFamily="$monoRegular"
-                  >
-                    {`${line.address.slice(0, 6)}…${line.address.slice(-4)}`}
-                  </SizableText>
-                </YStack>
+                <SizableText flexShrink={1} size="$heading3xl">
+                  {accountTitle}
+                </SizableText>
               </XStack>
-              <SignatureConfirmTags tags={line.tags} align="flex-start" />
+              {/* At the title's words, past the icon and the gap after it. */}
+              <YStack pl={52}>
+                <AddressValue
+                  label={accountTitle}
+                  address={line.address}
+                  networkId={networkId}
+                  isNavigable={line.isNavigable}
+                  align="left"
+                  noteGap="$2"
+                  note={
+                    <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                  }
+                />
+              </YStack>
             </YStack>
           );
         }
-        return (
-          <YStack key={index} gap="$2">
-            <AddressText
-              address={line.address}
-              size="$headingXl"
-              align="left"
-            />
-            <SignatureConfirmTags tags={line.tags} align="flex-start" />
-          </YStack>
-        );
+        {
+          const ownerLabel = intl.formatMessage({
+            id: ETranslations.tx_confirm_new_owner__title,
+          });
+          // Named above its address, so the address reads as who gets the contract (T5.14).
+          return (
+            <YStack key={index} gap="$2">
+              <SizableText size="$bodyMdMedium">{ownerLabel}</SizableText>
+              <AddressValue
+                label={ownerLabel}
+                address={line.address}
+                networkId={networkId}
+                isNavigable={line.isNavigable}
+                size="$headingXl"
+                lineHeight={28}
+                align="left"
+                noteGap="$2"
+                note={
+                  <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                }
+              />
+            </YStack>
+          );
+        }
       case 'text':
         return (
           <SizableText key={index} size="$headingLg">
@@ -789,11 +856,17 @@ function SignatureConfirmPageBody(props: IProps) {
         );
       case 'address': {
         const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
+        const label = addressLabel(row);
         return (
           <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
-            <Row label={addressLabel(row)} alignTop>
-              <AddressText address={row.address} />
-              <SignatureConfirmTags tags={row.tags} />
+            <Row label={label} alignTop isValueWhole>
+              <AddressValue
+                label={label}
+                address={row.address}
+                networkId={networkId}
+                isNavigable={row.isNavigable}
+                note={<SignatureConfirmTags tags={row.tags} />}
+              />
             </Row>
           </YStack>
         );
@@ -829,7 +902,15 @@ function SignatureConfirmPageBody(props: IProps) {
       case 'operation': {
         const wordId = OPERATION_WORDS.get(row.value);
         return (
-          <Row key={index} label={row.label}>
+          <Row
+            key={index}
+            label={
+              row.label ||
+              intl.formatMessage({
+                id: ETranslations.tx_confirm_operation__title,
+              })
+            }
+          >
             {CONTRACT_FUNCTION_NAME.test(row.value) ? (
               <SizableText size="$bodyMd" fontFamily="$monoRegular">
                 {row.value}
@@ -975,7 +1056,12 @@ function SignatureConfirmPageBody(props: IProps) {
               hide={!isMoreShown}
               onHeightDidAnimate={revealMoreOnceLaidOut}
             >
-              <YStack ref={moreRowsRef} pt="$1" px="$2">
+              <YStack
+                ref={moreRowsRef}
+                pt="$1"
+                px="$2"
+                aria-hidden={!isMoreShown}
+              >
                 {moreRows}
               </YStack>
             </HeightTransition>
@@ -985,6 +1071,18 @@ function SignatureConfirmPageBody(props: IProps) {
     );
   }
 
+  const renderRecipientAddress = (
+    recipient: ISignatureConfirmPageModel['recipients'][number],
+  ) => (
+    <AddressValue
+      label={intl.formatMessage({ id: ETranslations.global_to })}
+      address={recipient.address}
+      networkId={networkId}
+      isNavigable={recipient.isNavigable}
+      align="left"
+      note={<SignatureConfirmTags tags={recipient.tags} align="flex-start" />}
+    />
+  );
   let recipientsBlock: ReactNode = null;
   if (model?.recipients.length && isWide) {
     // In the desktop modal the recipients are rows like the others: To at the labels' column, each address at the
@@ -1007,12 +1105,8 @@ function SignatureConfirmPageBody(props: IProps) {
               alignItems="flex-start"
               gap="$4"
             >
-              <YStack flexShrink={1} gap="$1">
-                <AddressText address={recipient.address} align="left" />
-                <SignatureConfirmTags
-                  tags={recipient.tags}
-                  align="flex-start"
-                />
+              <YStack flexShrink={1}>
+                {renderRecipientAddress(recipient)}
               </YStack>
               {recipient.asset ? (
                 <SignatureConfirmValueText textAlign="right" flexShrink={0}>
@@ -1039,10 +1133,7 @@ function SignatureConfirmPageBody(props: IProps) {
             justifyContent="space-between"
             alignItems="flex-start"
           >
-            <YStack flexShrink={1} gap="$1">
-              <AddressText address={recipient.address} align="left" />
-              <SignatureConfirmTags tags={recipient.tags} align="flex-start" />
-            </YStack>
+            <YStack flexShrink={1}>{renderRecipientAddress(recipient)}</YStack>
             {recipient.asset ? (
               <SizableText size="$bodyMd" flexShrink={0}>
                 {assetAmountText(recipient.asset)}

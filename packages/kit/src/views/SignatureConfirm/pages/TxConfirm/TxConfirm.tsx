@@ -13,6 +13,7 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
+import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { IDecodedTxExtraSol } from '@onekeyhq/core/src/chains/sol/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -476,6 +477,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       });
     return validation.isValid ? validation.displayAddress : undefined;
   }, [contractAddress, isNewLayoutPage, networkId]);
+  const callData = networkUtils.isEvmNetwork({ networkId })
+    ? (reactiveUnsignedTxs?.[0]?.encodedTx as IEncodedTxEvm | undefined)?.data
+    : undefined;
   const parsedPageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
@@ -495,6 +499,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       accountAddress: decodedTx.signer,
       origin: sourceInfo?.origin,
       toAddress: contractDisplayAddress ?? decodedTx.to,
+      callData,
       isNonceEditable,
       hasTxData,
       isDeviceSigned:
@@ -512,6 +517,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isNewLayoutPage,
     isNonceEditable,
     networkId,
+    callData,
     sourceInfo?.origin,
     walletSendKnown,
   ]);

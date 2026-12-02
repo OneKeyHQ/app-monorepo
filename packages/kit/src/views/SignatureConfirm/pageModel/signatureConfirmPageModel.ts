@@ -22,6 +22,10 @@ import type {
 import type { IToken } from '@onekeyhq/shared/types/token';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
+import { parseSafeExecCall } from '../utils/safeTransaction';
+
+import type { ISafeCall } from '../utils/safeTransaction';
+
 export type ISignatureConfirmPageKind = 'transaction' | 'message';
 
 export type ISignatureConfirmPageTitleKey =
@@ -77,6 +81,7 @@ export type ISignatureConfirmPageHero =
       role: 'multisig' | 'newOwner';
       address: string;
       tags: ISignatureConfirmPageTag[];
+      isNavigable?: boolean;
     }
   | { kind: 'text'; value: string }
   | { kind: 'message' }
@@ -112,6 +117,8 @@ export type ISignatureConfirmPageRow =
       label: string;
       address: string;
       tags: ISignatureConfirmPageTag[];
+      // It can be looked up in the explorer: where the server says so, and for an address the app adds itself.
+      isNavigable?: boolean;
     }
   | {
       kind: 'time';
@@ -133,6 +140,7 @@ export type ISignatureConfirmPageRecipient = {
   label: string;
   address: string;
   tags: ISignatureConfirmPageTag[];
+  isNavigable?: boolean;
   asset?: ISignatureConfirmPageAsset;
 };
 
@@ -158,6 +166,8 @@ export type ISignatureConfirmPageInput = {
   origin?: string;
   // Transaction only: the address it calls (encodedTx.to).
   toAddress?: string;
+  // Transaction only: what it calls it with (an EVM encodedTx.data).
+  callData?: string;
   // Message only.
   typedData?: {
     domain?: { verifyingContract?: string };
@@ -248,9 +258,7 @@ const EVM_ADDRESS = /^0x[\da-f]{40}$/i;
 
 // A Safe transaction the multisig account is asked to sign: the address it calls and the coin it sends, read from the
 // signed message itself because the server describes neither. Anything that doesn't look like a SafeTx is left out.
-function getSafeTx(
-  input: ISignatureConfirmPageInput,
-): { to?: string; value?: string } | undefined {
+function getSafeTx(input: ISignatureConfirmPageInput): ISafeCall | undefined {
   const { typedData } = input;
   if (
     typedData?.primaryType !== 'SafeTx' ||
@@ -616,6 +624,7 @@ export function buildSignatureConfirmPageModel(
           label: component.label,
           address: component.address,
           tags: toTags(component),
+          isNavigable: component.isNavigable,
         };
         if (placed.place === 'hero') {
           hero.push({
@@ -623,6 +632,7 @@ export function buildSignatureConfirmPageModel(
             role: placed.role,
             address: row.address,
             tags: row.tags,
+            isNavigable: row.isNavigable,
           });
         } else if (placed.place === 'contract') {
           (isFlagged(row) ? flaggedContracts : contracts).push({
@@ -635,6 +645,7 @@ export function buildSignatureConfirmPageModel(
               label: row.label,
               address: row.address,
               tags: row.tags,
+              isNavigable: row.isNavigable,
               asset: pendingRecipientAsset,
             });
             pendingRecipientAsset = undefined;
@@ -643,6 +654,7 @@ export function buildSignatureConfirmPageModel(
               label: row.label,
               address: row.address,
               tags: row.tags,
+              isNavigable: row.isNavigable,
               asset: localSendAmounts[localRecipientIndex],
             });
             localRecipientIndex += 1;
@@ -775,6 +787,7 @@ export function buildSignatureConfirmPageModel(
       label: '',
       address: input.toAddress,
       tags: [],
+      isNavigable: true,
     });
   }
   let more: ISignatureConfirmPageRow[] = [
@@ -822,11 +835,23 @@ export function buildSignatureConfirmPageModel(
     rows.push(...more);
     more = [];
   }
-  const safeTx = parseType === 'multiSignature' ? getSafeTx(input) : undefined;
+  let safeTx: ISafeCall | undefined;
+  if (parseType === 'multiSignature') {
+    safeTx = getSafeTx(input);
+  } else if (parseType === 'pushMultiSignature') {
+    safeTx = parseSafeExecCall(input.callData);
+  }
   if (safeTx) {
-    // What the multisig account is asked to do sits under the network (T5.12): the operation, the address it calls and
-    // what it sends.
+    // What the multisig account is asked to do sits under the network (T5.12, T5.13): the operation, the address it calls
+    // and what it sends.
     const operations = rows.filter((row) => row.kind === 'operation');
+    if (!operations.length && safeTx.operation) {
+      operations.push({
+        kind: 'operation',
+        label: '',
+        value: safeTx.operation,
+      });
+    }
     const others = rows.filter(
       (row) => row.kind !== 'operation' && row.kind !== 'network',
     );
@@ -843,6 +868,7 @@ export function buildSignatureConfirmPageModel(
               label: '',
               address: safeTx.to,
               tags: [],
+              isNavigable: true,
             },
           ]
         : []),

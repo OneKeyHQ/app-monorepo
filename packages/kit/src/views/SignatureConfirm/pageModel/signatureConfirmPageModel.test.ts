@@ -41,7 +41,7 @@ type IFixture = {
     networkId: string;
     accountAddress: string;
     origin?: string;
-    encodedTx?: { to?: string };
+    encodedTx?: { to?: string; data?: string };
     data?: unknown;
   };
   reply: {
@@ -91,6 +91,7 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
     accountAddress: request.accountAddress,
     origin: request.origin,
     toAddress: request.encodedTx?.to,
+    callData: request.encodedTx?.data,
     typedData,
     messageFormat,
     // Only an EVM network shows a transaction's raw data, as its vault settings say.
@@ -481,7 +482,15 @@ const EXPECTED: Record<
   safe_exec: {
     title: 'submitMultisigTransaction',
     hero: ['multisig 0x3e5c…'],
-    rows: ['network', 'fee', 'from', 'data'],
+    rows: [
+      'network',
+      'operation CALL',
+      'counterparty 0x7099…',
+      'nativeValue 10000000000000',
+      'fee',
+      'from',
+      'data',
+    ],
     more: [],
   },
   // T5.12 SafeSign
@@ -779,6 +788,75 @@ describe('buildSignatureConfirmPageModel', () => {
       );
     },
   );
+
+  it('reads what a multisig does from the call that submits it (T5.13)', () => {
+    const word = (hex: string) => hex.padStart(64, '0');
+    const exec = (value: string, operation: string) =>
+      `0x6a761202${word(OTHER.slice(2).toLowerCase())}${word(value)}${word('140')}${word(operation)}${word('0')}`;
+    const rows = (callData: string | undefined) =>
+      page([addressComponent(OWN), addressComponent(CONTRACT)], {
+        parseType: 'pushMultiSignature',
+        callData,
+      }).rows;
+    expect(rows(exec('0', '1'))).toEqual([
+      'network',
+      'operation DELEGATECALL',
+      'counterparty 0x7099…',
+      'fee',
+      'from',
+      'data',
+    ]);
+    expect(rows(exec('de0b6b3a7640000', '0'))).toEqual([
+      'network',
+      'operation CALL',
+      'counterparty 0x7099…',
+      'nativeValue 1000000000000000000',
+      'fee',
+      'from',
+      'data',
+    ]);
+    // Anything else says nothing: another call, an operation Safe doesn't have, an address that isn't one, no data.
+    const unread = ['network', 'fee', 'from', 'data'];
+    expect(rows(exec('0', '1').replace('6a761202', 'a9059cbb'))).toEqual(
+      unread,
+    );
+    expect(rows(exec('0', '2'))).toEqual(unread);
+    expect(rows(`0x6a761202${'f'.repeat(64 * 5)}`)).toEqual(unread);
+    expect(rows(undefined)).toEqual(unread);
+  });
+
+  it('offers the explorer where the server does, and for what the app adds itself', () => {
+    const rows = (isNavigable?: boolean) =>
+      buildSignatureConfirmPageModel({
+        kind: 'transaction',
+        display: {
+          title: '',
+          alerts: [],
+          components: [
+            addressComponent(OWN),
+            addressComponent(OTHER, { isNavigable }),
+          ],
+        },
+        parseType: 'approveToken',
+        networkId: 'evm--1',
+        accountAddress: OWN,
+        origin: 'https://app.example.org',
+        toAddress: CONTRACT,
+        hasTxData: true,
+      });
+    const addresses = (model: ISignatureConfirmPageModel) =>
+      [...model.rows, ...model.more].flatMap((row) =>
+        row.kind === 'address' ? [[row.role, Boolean(row.isNavigable)]] : [],
+      );
+    expect(addresses(rows(true))).toEqual([
+      ['spender', true],
+      ['contract', true],
+    ]);
+    expect(addresses(rows(false))).toEqual([
+      ['spender', false],
+      ['contract', true],
+    ]);
+  });
 
   it('follows the server role over the address it matches', () => {
     expect(
