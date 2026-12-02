@@ -498,18 +498,14 @@ class ServiceApp extends ServiceBase {
   ) {
     const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
     if (!buckets) return;
-    let names: string[] = [];
-    await this.runOptionalResetCleanup(
+    const names = await this.runOptionalResetCleanup(
       log,
       'listStorageBuckets',
-      async (canContinue) => {
-        const listed = await buckets.keys();
-        if (canContinue()) names = listed;
-      },
+      () => buckets.keys(),
       { deadline, rejoinPending: false },
     );
     await Promise.all(
-      names
+      (names ?? [])
         .filter((name) => !V5_WALLET_BUCKETS.has(name))
         .map((name) =>
           this.runOptionalResetCleanup(
@@ -542,10 +538,6 @@ class ServiceApp extends ServiceBase {
                 logRequiredStage(stage, 'blocked', { detail: name }),
               );
             if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
-              if (!platformEnv.isDesktop) {
-                walletConnectStorageResetFence.isolate();
-                await walletConnectStorageResetFence.drain();
-              }
               await clearWalletConnectStorageForReset(clear);
             } else {
               await clear();
@@ -555,27 +547,20 @@ class ServiceApp extends ServiceBase {
         )
       : [];
     const cacheCleanup = this.clearBrowserCacheStorage(log);
-    let databases: IDBDatabaseInfo[] = [];
-    if (indexedDB?.databases) {
-      await this.runOptionalResetCleanup(
-        log,
-        'listIndexedDBs',
-        async (canContinue) => {
-          const listed = await indexedDB.databases();
-          if (canContinue()) databases = listed;
-        },
-        { rejoinPending: false, deadline },
-      );
-    } else if (indexedDB) {
-      databases = [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({
-        name,
-      }));
-    }
+    const databases = indexedDB?.databases
+      ? ((await this.runOptionalResetCleanup(
+          log,
+          'listIndexedDBs',
+          () => indexedDB.databases(),
+          { rejoinPending: false, deadline },
+        )) ?? [])
+      : [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({ name }));
     await Promise.all([
       ...requiredCredentialCleanups,
       cacheCleanup,
       ...databases.map(async ({ name }) => {
         if (
+          !indexedDB ||
           !name ||
           name === APP_RESET_CONTROL_NAME ||
           REQUIRED_INDEXED_DATABASES.has(name)
@@ -680,52 +665,33 @@ class ServiceApp extends ServiceBase {
   }
 
   private async clearBrowserCacheStorage(log: IResetStageLogger) {
-    log('cacheStorage', 'start');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
-    const clearCaches = async () => {
-      const { caches } = globalThis;
-      if (!caches) {
-        log('cacheStorage', 'skipped');
-        return;
-      }
-      const names = await caches.keys();
-      // A late enumeration must not start deleting caches after reset.
-      if (timedOut) return;
-      const results = await Promise.allSettled(
-        names.map(async (name) => caches.delete(name)),
-      );
-      if (timedOut) return;
-      let failed = false;
-      results.forEach((result, index) => {
-        if (result.status !== 'rejected') return;
-        failed = true;
-        log('cacheStorage', 'clear_failed', {
-          detail: `${names[index]}: ${this.formatResetErrorDetail(result.reason)}`,
-        });
-      });
-      if (!failed) log('cacheStorage', 'cleared');
-    };
-    try {
-      await Promise.race([
-        clearCaches(),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            log('cacheStorage', 'timeout', {
-              deadlineMs: RESET_OPTIONAL_CLEANUP_DEADLINE_MS,
-            });
-            resolve();
-          }, RESET_OPTIONAL_CLEANUP_DEADLINE_MS);
-        }),
-      ]);
-    } catch (error) {
-      log('cacheStorage', 'clear_failed', {
-        detail: this.formatResetErrorDetail(error),
-      });
-    } finally {
-      clearTimeout(timer);
+    const { caches } = globalThis;
+    if (!caches) {
+      log('cacheStorage', 'skipped');
+      return;
     }
+    await this.runOptionalResetCleanup(
+      log,
+      'cacheStorage',
+      async (canContinue, assertTimeRemaining) => {
+        const names = await caches.keys();
+        if (!canContinue()) return;
+        assertTimeRemaining();
+        const results = await Promise.allSettled(
+          names.map(async (name) => caches.delete(name)),
+        );
+        if (!canContinue()) return;
+        const failures = results.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? [`${names[index]}: ${this.formatResetErrorDetail(result.reason)}`]
+            : [],
+        );
+        if (failures.length) {
+          throw new OneKeyLocalError(failures.join(', '));
+        }
+      },
+      { rejoinPending: false },
+    );
   }
 
   private async markPrivacyResetFailures(
@@ -751,18 +717,18 @@ class ServiceApp extends ServiceBase {
 
   private readonly completedResetCleanups = new Set<string>();
 
-  private async runOptionalResetCleanup(
+  private async runOptionalResetCleanup<T>(
     log: IResetStageLogger,
     stage: string,
     task: (
       canContinue: () => boolean,
       assertTimeRemaining: () => void,
-    ) => unknown,
+    ) => T | Promise<T>,
     options?: IResetStageOptions,
-  ) {
+  ): Promise<T | undefined> {
     let active = true;
     try {
-      await this.runResetStage(
+      return await this.runResetStage(
         log,
         stage,
         (assertTimeRemaining) => task(() => active, assertTimeRemaining),
@@ -770,6 +736,7 @@ class ServiceApp extends ServiceBase {
       );
     } catch {
       // runResetStage records the failure, but this is not required erasure.
+      return undefined;
     } finally {
       active = false;
     }

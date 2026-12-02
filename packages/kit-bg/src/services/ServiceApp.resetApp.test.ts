@@ -1643,7 +1643,11 @@ describe('ServiceApp privacy database reset ordering', () => {
         ['future-cache'],
         ['another-cache'],
       ]);
-      expect(log).toHaveBeenCalledWith('cacheStorage', 'cleared');
+      expect(log).toHaveBeenCalledWith(
+        'cacheStorage',
+        'completed',
+        expect.any(Object),
+      );
 
       deleteCache.mockReset();
       deleteCache
@@ -1653,9 +1657,11 @@ describe('ServiceApp privacy database reset ordering', () => {
         service.clearRemainingBrowserData(log),
       ).resolves.toBeUndefined();
       expect(deleteCache).toHaveBeenCalledTimes(2);
-      expect(log).toHaveBeenCalledWith('cacheStorage', 'clear_failed', {
-        detail: 'future-cache: blocked',
-      });
+      expect(log).toHaveBeenCalledWith(
+        'cacheStorage',
+        'failed',
+        expect.objectContaining({ detail: 'future-cache: blocked' }),
+      );
     } finally {
       if (descriptor) {
         Object.defineProperty(globalThis, 'caches', descriptor);
@@ -1970,9 +1976,11 @@ describe('ServiceApp privacy database reset ordering', () => {
       await jest.advanceTimersByTimeAsync(1000);
       await expect(stalledDeletion).resolves.toBeUndefined();
       expect(deleteCache).toHaveBeenCalledWith('old-cache');
-      expect(log).toHaveBeenCalledWith('cacheStorage', 'timeout', {
-        deadlineMs: 1000,
-      });
+      expect(log).toHaveBeenCalledWith(
+        'cacheStorage',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 1000 }),
+      );
     } finally {
       jest.useRealTimers();
       if (descriptor) {
@@ -2527,37 +2535,6 @@ describe('ServiceApp privacy database reset ordering', () => {
       'WALLET_CONNECT_V2_INDEXED_DB',
       'unknown-sdk-db',
     ]);
-  });
-
-  it('drains WalletConnect storage before clearing it on Web and extension', async () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', false);
-    const drained = Promise.withResolvers<void>();
-    const started = Promise.withResolvers<void>();
-    const isolate = jest.spyOn(walletConnectStorageResetFence, 'isolate');
-    jest
-      .spyOn(walletConnectStorageResetFence, 'drain')
-      .mockImplementation(() => {
-        started.resolve();
-        return drained.promise;
-      });
-    const clear = jest
-      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
-      .mockResolvedValue(undefined);
-    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
-      clearRemainingBrowserData: (log: () => void) => Promise<void>;
-    };
-
-    const cleanup = service.clearRemainingBrowserData(jest.fn());
-    await started.promise;
-    expect(isolate).toHaveBeenCalledTimes(1);
-    expect(clear.mock.calls.map(([, name]) => name)).not.toContain(
-      'WALLET_CONNECT_V2_INDEXED_DB',
-    );
-    drained.resolve();
-    await cleanup;
-    expect(clear.mock.calls.map(([, name]) => name)).toContain(
-      'WALLET_CONNECT_V2_INDEXED_DB',
-    );
   });
 
   it('keeps uncleared migration sources disabled across reset completion', async () => {
