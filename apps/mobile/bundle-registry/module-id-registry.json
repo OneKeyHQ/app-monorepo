@@ -28717,6 +28717,7 @@
     "packages/shared/src/utils/marketWatchlistIdentity.ts": 24482,
     "packages/shared/src/utils/marketWidgetUtils.ts": 7967,
     "packages/shared/src/utils/marketWsUtils.ts": 22983,
+    "packages/shared/src/utils/memoAddressPolicyUtils.ts": 9020,
     "packages/shared/src/utils/messageUtils.ts": 23985,
     "packages/shared/src/utils/miscUtils.ts": 12686,
     "packages/shared/src/utils/networkDetectUtils.ts": 13268,

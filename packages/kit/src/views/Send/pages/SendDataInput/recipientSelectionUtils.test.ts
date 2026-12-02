@@ -31,6 +31,38 @@ describe('recipientSelectionUtils', () => {
     ).toBe(false);
   });
 
+  it('skips quick-select memo review for addresses excluded by memoAddressPolicy', () => {
+    const policySettings = {
+      withMemo: true,
+      memoAddressPolicy: {
+        supportedAddressPrefixes: ['u1'],
+        unsupportedMessageKey: ETranslations.privacy_memo_shielded_only__msg,
+      },
+    };
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 't1transparentaddress',
+      }),
+    ).toBe(false);
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 'u1shieldedaddress',
+      }),
+    ).toBe(true);
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 'u1shieldedaddress',
+        selectedMemo: 'invoice-42',
+      }),
+    ).toBe(false);
+  });
+
   it('normalizes optional memo/note values to avoid stale form values', () => {
     expect(normalizeOptionalRecipientText('memo-1')).toBe('memo-1');
     expect(normalizeOptionalRecipientText(undefined)).toBe('');
