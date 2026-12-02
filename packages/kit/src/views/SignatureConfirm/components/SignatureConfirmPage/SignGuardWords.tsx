@@ -408,7 +408,7 @@ export function useSignGuardPressScale() {
 }
 
 // The capsule's surface eases when a result lands (220 ms ease-out); turning back from the action to waiting eases in-out.
-// Under a mouse pointer the surface turns a step lighter, as the click gate's does.
+// Under a mouse pointer the surface turns a step lighter, as the click gate's does; the red one as the app's own red button.
 export function useSignGuardSurfaceStyle(
   surface: ISignGuardSurface,
   from?: ISignGuardSurface,
@@ -420,13 +420,13 @@ export function useSignGuardSurfaceStyle(
     action: theme.bgPrimary.val,
     blocked: theme.bgDisabled.val,
     caution: theme.bgCautionSubdued.val,
-    critical: theme.bgCritical.val,
+    critical: theme.bgCriticalStrong.val,
   };
   const hoverColors: Partial<Record<ISignGuardSurface, string>> = {
     waiting: theme.neutral2.val,
     action: theme.bgPrimaryHover.val,
     caution: theme.caution1.val,
-    critical: theme.critical2.val,
+    critical: theme.bgCriticalStrongHover.val,
   };
   const reduceMotion = useReducedMotion();
   const [start] = useState(() => from ?? surface);

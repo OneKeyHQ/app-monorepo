@@ -105,10 +105,16 @@ describe('useSignGuardButton', () => {
     expect(buttonProps).toMatchObject({ disabled: true, 'aria-busy': true });
   });
 
-  it('is never solid for going ahead past a malicious finding', () => {
+  it('is white on solid red for going ahead past a malicious finding', () => {
     expect(show({ tone: 'critical', glyph: undefined })).toMatchObject({
       surface: 'critical',
-      words: { color: '$textCritical' },
+      words: { color: '$textOnColor' },
+    });
+    expect(
+      show({ tone: 'critical', glyph: undefined, isSending: true }),
+    ).toMatchObject({
+      surface: 'critical',
+      words: { isBusy: true, iconColor: '$iconOnColor' },
     });
   });
 });

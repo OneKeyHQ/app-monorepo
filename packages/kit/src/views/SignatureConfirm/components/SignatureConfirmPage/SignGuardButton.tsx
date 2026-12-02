@@ -72,9 +72,14 @@ type ISignGuardButtonStatus = {
   isTickMissing?: boolean;
 };
 
+// Going ahead past a red finding looks as the app's destructive button: white on solid red, ringed in red.
 const WORDS_COLOR = {
   action: { text: '$textInverse', icon: '$iconInverse' },
-  critical: { text: '$textCritical', icon: '$iconCritical' },
+  critical: { text: '$textOnColor', icon: '$iconOnColor' },
+} as const;
+const FOCUS_RING = {
+  action: SIGN_GUARD_FOCUS_RING,
+  critical: { ...SIGN_GUARD_FOCUS_RING, outlineColor: '$focusRingCritical' },
 } as const;
 
 function getState(status: ISignGuardButtonStatus): ISignGuardButtonState {
@@ -307,7 +312,7 @@ export function SignGuardButton({
           onPressOut={() => press(false)}
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
-          focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
+          focusVisibleStyle={FOCUS_RING[status.tone ?? 'action']}
           aria-describedby={describedBy}
           {...buttonProps}
           {...(isWide ? CONFIRM_WIDE_BUTTON : null)}

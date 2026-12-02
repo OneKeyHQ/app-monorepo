@@ -462,14 +462,9 @@ export function SignGuardFooter({
   const rejectLabel = intl.formatMessage({
     id: ETranslations.sign_guard_reject__action,
   });
-  const goAheadLabel = isBlocked
-    ? label
-    : intl.formatMessage({
-        id: ETranslations.sign_guard_confirm_anyway__action,
-      });
   const halves = useHalves({
     isOn: isRed && !isWide,
-    labels: [goAheadLabel, rejectLabel],
+    labels: [label, rejectLabel],
   });
 
   // With a keyboard, a malicious request puts the focus on Reject, and its reason is heard with it.
@@ -502,7 +497,7 @@ export function SignGuardFooter({
         >
           <SignGuardButton
             tone="critical"
-            label={goAheadLabel}
+            label={label}
             labelRollKey={button.labelRollKey}
             describedBy={describedBy}
             isSending={isSending}
