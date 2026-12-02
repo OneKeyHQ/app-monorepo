@@ -33,6 +33,16 @@ jest.mock('@onekeyhq/components', () => ({
   useTheme: () => ({ text: { val: '#111111' } }),
 }));
 
+// Labels read their copy from the English catalog.
+jest.mock('react-intl', () => {
+  const actual: typeof import('react-intl') = jest.requireActual('react-intl');
+  const intl = actual.createIntl({
+    locale: 'en',
+    messages: jest.requireActual('@onekeyhq/shared/src/locale/json/en_US.json'),
+  });
+  return { ...actual, useIntl: () => intl };
+});
+
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors',
   () => {
@@ -213,14 +223,14 @@ describe('usePerpsNativeChartLiquidationMap', () => {
   it('counts down to the next snapshot', () => {
     const { result } = renderMap(BTC);
     expect(result.current.card.snapshotLabel).toBe(
-      'Snapshot every 12 min · next ~10 min',
+      'Updates every 12 min · next in ~10 min',
     );
 
     act(() => {
       jest.advanceTimersByTime(3 * 60_000);
     });
     expect(result.current.card.snapshotLabel).toBe(
-      'Snapshot every 12 min · next ~7 min',
+      'Updates every 12 min · next in ~7 min',
     );
   });
 
@@ -322,7 +332,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       style: 'dashed',
     });
     expect(line?.props.title).toMatch(
-      /^60,600 \(\+1\.0%\) → \$[\d.]+[KM]? shorts liquidated · \d+ positions$/,
+      /^60,600 \(\+1\.0%\) → \$[\d.]+[KM]? shorts liquidated · \d+ positions?$/,
     );
     expect(findMap(result.current.chartComponents)?.props.whatIf).toEqual({
       color: '#0000ff',

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { useTheme } from '@onekeyhq/components';
 import { useTradingViewSettingsThemeColors } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import type {
@@ -11,6 +13,7 @@ import type {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
@@ -31,6 +34,7 @@ import type {
   IHydromancerLiquidationMapSnapshot,
   IPerpLiquidationMapBucketGroup,
 } from '../utils/perpLiquidationMap';
+import type { IntlShape } from 'react-intl';
 
 const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
@@ -42,10 +46,8 @@ const WHAT_IF_START_RATIO = 1.01;
 const WHAT_IF_REFERENCE_TOLERANCE = 0.0005;
 const WHAT_IF_LABEL_OFFSET = 10;
 
-// Placeholder copy in English, as the rest of the map's copy.
-const TOTAL_LABELS = { longLabel: 'Longs', shortLabel: 'Shorts' };
-
 function getSnapshotLabel(
+  intl: IntlShape,
   snapshot: IHydromancerLiquidationMapSnapshot,
   now: number,
 ) {
@@ -53,7 +55,10 @@ function getSnapshotLabel(
     snapshot,
     now,
   );
-  return `Snapshot every ${interval} min · next ~${untilNext} min`;
+  return intl.formatMessage(
+    { id: ETranslations.perp_liquidation_map_snapshot__desc },
+    { interval, minutes: untilNext },
+  );
 }
 
 interface IMapSource {
@@ -74,6 +79,7 @@ interface IMapSource {
 export function usePerpsNativeChartLiquidationMap(
   target?: IPerpsChartInstrument,
 ) {
+  const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
   const [{ liquidationMapSettings, showLiquidationMap = false }] =
     usePerpsCustomSettingsAtom();
@@ -119,7 +125,7 @@ export function usePerpsNativeChartLiquidationMap(
     const now = Date.now();
     const snapshot = getMockPerpLiquidationMapSnapshot(now);
     // Counts down to the next snapshot, minute by minute.
-    setSnapshotLabel(getSnapshotLabel(snapshot, now));
+    setSnapshotLabel(getSnapshotLabel(intl, snapshot, now));
     const latestPrice = latestPriceRef.current;
     if (latestPrice?.coin !== coin) return;
     // A snapshot stays anchored on the price at the time it was taken.
@@ -129,7 +135,7 @@ export function usePerpsNativeChartLiquidationMap(
         ? current
         : { coin, markPrice: latestPrice.price, snapshot },
     );
-  }, [coin]);
+  }, [coin, intl]);
   useEffect(() => {
     if (!isEnabled) return undefined;
     refreshSnapshot();
@@ -257,9 +263,20 @@ export function usePerpsNativeChartLiquidationMap(
       referencePrice: whatIfReferencePrice,
     });
     return summary
-      ? formatPerpLiquidationMapWhatIfLabel(whatIfPrice, summary)
+      ? formatPerpLiquidationMapWhatIfLabel(intl, whatIfPrice, summary)
       : undefined;
-  }, [groups, whatIfPrice, whatIfReferencePrice]);
+  }, [groups, intl, whatIfPrice, whatIfReferencePrice]);
+  const totalLabels = useMemo(
+    () => ({
+      longLabel: intl.formatMessage({
+        id: ETranslations.perp_liquidation_map_longs__title,
+      }),
+      shortLabel: intl.formatMessage({
+        id: ETranslations.perp_liquidation_map_shorts__title,
+      }),
+    }),
+    [intl],
+  );
 
   const tradedRange =
     tradedPriceRange &&
@@ -279,7 +296,7 @@ export function usePerpsNativeChartLiquidationMap(
         props: {
           backgroundColor,
           cumulative: settings.cumulative
-            ? { style: settings.cumulativeStyle, ...TOTAL_LABELS }
+            ? { style: settings.cumulativeStyle, ...totalLabels }
             : undefined,
           groupIndex:
             groupIndex !== undefined && groupIndex >= 0
@@ -340,6 +357,7 @@ export function usePerpsNativeChartLiquidationMap(
       settings.side,
       settings.widthPercent,
       shortColor,
+      totalLabels,
       tradedHigh,
       tradedLow,
       whatIfColor,

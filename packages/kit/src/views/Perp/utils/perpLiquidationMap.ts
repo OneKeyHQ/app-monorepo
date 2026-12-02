@@ -3,6 +3,9 @@ import type {
   ITradingViewNativeLiquidationMapBucketGroup,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
+import type { IntlShape } from 'react-intl';
 
 /**
  * One side of a liquidation map, column by column: entry `i` of every array
@@ -510,19 +513,28 @@ export function getPerpLiquidationMapWhatIf({
   };
 }
 
-// Placeholder copy in English, as the rest of the map's copy.
 export function formatPerpLiquidationMapWhatIfLabel(
+  intl: IntlShape,
   price: number,
   whatIf: IPerpLiquidationMapWhatIf,
 ) {
   const percent = Math.abs(whatIf.distancePercent).toFixed(1);
   let sign = '';
   if (Number(percent) !== 0) sign = whatIf.distancePercent > 0 ? '+' : '-';
-  return `${formatPerpLiquidationMapPrice(price)} (${sign}${percent}%) → ${formatPerpLiquidationMapUsd(
-    whatIf.notionalUsd,
-  )} ${whatIf.side === 'long' ? 'longs' : 'shorts'} liquidated · ${
-    whatIf.positionCount
-  } positions`;
+  return intl.formatMessage(
+    {
+      id:
+        whatIf.side === 'long'
+          ? ETranslations.perp_liquidation_map_what_if_longs__desc
+          : ETranslations.perp_liquidation_map_what_if_shorts__desc,
+    },
+    {
+      price: formatPerpLiquidationMapPrice(price),
+      change: `${sign}${percent}%`,
+      amount: formatPerpLiquidationMapUsd(whatIf.notionalUsd),
+      count: whatIf.positionCount,
+    },
+  );
 }
 
 /**

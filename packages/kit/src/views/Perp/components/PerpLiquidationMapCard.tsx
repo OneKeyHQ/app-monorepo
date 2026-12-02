@@ -1,9 +1,12 @@
 import type { RefObject } from 'react';
 import { useImperativeHandle, useMemo, useState } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { SizableText, Tooltip, XStack, YStack } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import type { ITradingViewNativeLiquidationMapHover } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { PerpTestIDs } from '../testIDs';
 import {
@@ -18,33 +21,28 @@ import type {
   IPerpLiquidationMapCardData,
   IPerpLiquidationMapSide,
 } from '../utils/perpLiquidationMap';
+import type { IntlShape } from 'react-intl';
 
 export interface IPerpLiquidationMapCardHandle {
   /** The range the chart's pointer is on, or null once it left the map. */
   setHover: (hover: ITradingViewNativeLiquidationMapHover | null) => void;
 }
 
-// Placeholder copy in English, word for word the provider's own card: none of
-// it has a translation yet, and the map is only offered in dev mode.
-const COPY = {
-  long: 'Long liquidations',
-  short: 'Short liquidations',
-  noPositions: 'No positions',
-  notional: 'Notional at liq.',
-  positions: (count: number) =>
-    `${count} ${count === 1 ? 'position' : 'positions'}`,
-  cumulative: 'Cum. from mark',
-  isolated: 'Isolated',
-  mirror: 'Mirror',
-  sideTo: (side: IPerpLiquidationMapSide, distance: string) =>
-    `${side === 'long' ? 'Longs' : 'Shorts'} to ${distance}`,
-  more: (side: IPerpLiquidationMapSide, ratio: string) =>
-    `${ratio}× more ${side === 'long' ? 'longs' : 'shorts'}`,
-  only: (side: IPerpLiquidationMapSide) =>
-    side === 'long' ? 'Only longs' : 'Only shorts',
-  balanced: 'Balanced',
-  buckets: (size: string) => `${size} buckets`,
-};
+// The copy that names a side of the map.
+const SIDE_COPY = {
+  long: {
+    title: ETranslations.perp_liquidation_map_long__title,
+    to: ETranslations.perp_liquidation_map_longs_to__desc,
+    more: ETranslations.perp_liquidation_map_more_longs__desc,
+    only: ETranslations.perp_liquidation_map_only_longs__desc,
+  },
+  short: {
+    title: ETranslations.perp_liquidation_map_short__title,
+    to: ETranslations.perp_liquidation_map_shorts_to__desc,
+    more: ETranslations.perp_liquidation_map_more_shorts__desc,
+    only: ETranslations.perp_liquidation_map_only_shorts__desc,
+  },
+} satisfies Record<IPerpLiquidationMapSide, Record<string, ETranslations>>;
 
 // The layout, sizes and type scale follow the provider's card.
 const CARD_WIDTH = 240;
@@ -98,15 +96,25 @@ const TEXT = {
 } satisfies Record<string, ISizableTextProps>;
 
 function getVerdictText(
+  intl: IntlShape,
   verdict: NonNullable<IPerpLiquidationMapCardData['mirror']>['verdict'],
 ) {
-  if (verdict.type === 'balanced') return COPY.balanced;
-  if (verdict.type === 'only') return COPY.only(verdict.side);
-  return COPY.more(
-    verdict.side,
-    verdict.ratio >= 100
-      ? `${Math.round(verdict.ratio)}`
-      : verdict.ratio.toFixed(1),
+  if (verdict.type === 'balanced') {
+    return intl.formatMessage({
+      id: ETranslations.perp_liquidation_map_balanced__desc,
+    });
+  }
+  if (verdict.type === 'only') {
+    return intl.formatMessage({ id: SIDE_COPY[verdict.side].only });
+  }
+  return intl.formatMessage(
+    { id: SIDE_COPY[verdict.side].more },
+    {
+      ratio:
+        verdict.ratio >= 100
+          ? `${Math.round(verdict.ratio)}`
+          : verdict.ratio.toFixed(1),
+    },
   );
 }
 
@@ -123,6 +131,7 @@ function MirrorComparison({
   mirror: NonNullable<IPerpLiquidationMapCardData['mirror']>;
   getSideColor: (side: IPerpLiquidationMapSide) => string;
 }) {
+  const intl = useIntl();
   // The hovered side comes first, the mirrored one second.
   const parts = [
     {
@@ -139,7 +148,11 @@ function MirrorComparison({
   return (
     <YStack>
       <XStack alignItems="center" justifyContent="space-between" gap="$2">
-        <SizableText {...TEXT.label}>{COPY.mirror}</SizableText>
+        <SizableText {...TEXT.label}>
+          {intl.formatMessage({
+            id: ETranslations.perp_liquidation_map_opposite_side__title,
+          })}
+        </SizableText>
         <SizableText {...TEXT.mirrorPrice}>
           {`${formatPerpLiquidationMapPrice(mirror.price)} · ${parts[1].distance}`}
         </SizableText>
@@ -166,7 +179,10 @@ function MirrorComparison({
             alignItems={index === 0 ? 'flex-start' : 'flex-end'}
           >
             <SizableText {...TEXT.note} color={getSideColor(part.side)}>
-              {COPY.sideTo(part.side, part.distance)}
+              {intl.formatMessage(
+                { id: SIDE_COPY[part.side].to },
+                { distance: part.distance },
+              )}
             </SizableText>
             <SizableText {...TEXT.value}>
               {formatPerpLiquidationMapUsd(part.usd)}
@@ -175,7 +191,7 @@ function MirrorComparison({
         ))}
       </XStack>
       <SizableText {...TEXT.note} mt={4} textAlign="center">
-        {getVerdictText(mirror.verdict)}
+        {getVerdictText(intl, mirror.verdict)}
       </SizableText>
     </YStack>
   );
@@ -194,6 +210,7 @@ function CardContent({
   sizeLabel?: string;
   snapshotLabel?: string;
 }) {
+  const intl = useIntl();
   const { bucket, distancePercent, mirror, side } = data;
   const getSideColor = (target: IPerpLiquidationMapSide) =>
     target === 'long' ? longColor : shortColor;
@@ -229,7 +246,12 @@ function CardContent({
             {...TEXT.headline}
             color={bucket && side ? getSideColor(side) : '$textSubdued'}
           >
-            {bucket && side ? COPY[side] : COPY.noPositions}
+            {intl.formatMessage({
+              id:
+                bucket && side
+                  ? SIDE_COPY[side].title
+                  : ETranslations.market_no_positions,
+            })}
           </SizableText>
           {distancePercent !== undefined ? (
             <>
@@ -251,9 +273,21 @@ function CardContent({
                 {formatPerpLiquidationMapUsd(bucket.notionalUsd)}
               </SizableText>
               <SizableText {...TEXT.caption}>
-                {bucket.positionCount === undefined
-                  ? COPY.notional
-                  : `${COPY.notional} · ${COPY.positions(bucket.positionCount)}`}
+                {[
+                  intl.formatMessage({
+                    id: ETranslations.perp_liquidation_map_notional__title,
+                  }),
+                  bucket.positionCount === undefined
+                    ? undefined
+                    : intl.formatMessage(
+                        {
+                          id: ETranslations.perp_liquidation_map_positions__desc,
+                        },
+                        { count: bucket.positionCount },
+                      ),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </SizableText>
               <XStack
                 mt={8}
@@ -264,7 +298,11 @@ function CardContent({
                 borderTopColor="$borderSubdued"
               >
                 <YStack flex={1} pr={8} gap={2}>
-                  <SizableText {...TEXT.label}>{COPY.cumulative}</SizableText>
+                  <SizableText {...TEXT.label}>
+                    {intl.formatMessage({
+                      id: ETranslations.perp_liquidation_map_cumulative__title,
+                    })}
+                  </SizableText>
                   <SizableText {...TEXT.value}>
                     {formatPerpLiquidationMapUsd(data.cumulativeUsd)}
                   </SizableText>
@@ -277,7 +315,11 @@ function CardContent({
                     borderLeftWidth={1}
                     borderLeftColor="$borderSubdued"
                   >
-                    <SizableText {...TEXT.label}>{COPY.isolated}</SizableText>
+                    <SizableText {...TEXT.label}>
+                      {intl.formatMessage({
+                        id: ETranslations.perp_trade_isolated,
+                      })}
+                    </SizableText>
                     <SizableText {...TEXT.value}>
                       {`${Math.round(bucket.isolatedShare * 100)}%`}
                     </SizableText>
@@ -308,7 +350,12 @@ function CardContent({
             <SizableText {...TEXT.note}>{snapshotLabel}</SizableText>
           ) : null}
           {sizeLabel ? (
-            <SizableText {...TEXT.note}>{COPY.buckets(sizeLabel)}</SizableText>
+            <SizableText {...TEXT.note}>
+              {intl.formatMessage(
+                { id: ETranslations.perp_liquidation_map_grouped_by__desc },
+                { size: sizeLabel },
+              )}
+            </SizableText>
           ) : null}
         </YStack>
       ) : null}

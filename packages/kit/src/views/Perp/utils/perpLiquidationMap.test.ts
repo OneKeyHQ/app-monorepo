@@ -1,4 +1,8 @@
+import { createIntl } from 'react-intl';
+
 import type { ITradingViewNativeLiquidationMapBucket } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
+import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
@@ -18,6 +22,9 @@ import {
 } from './perpLiquidationMap';
 
 import type { IHydromancerLiquidationMap } from './perpLiquidationMap';
+
+const enTranslations: Record<string, string> = enMessages;
+const zhTranslations: Record<string, string> = zhMessages;
 
 // A few levels of the BTC map Hydromancer served on 2026-12-01. Its chart
 // showed the long level at group size 2 as "59,116-59,175, $93.3K, 9 positions".
@@ -613,8 +620,9 @@ describe('getPerpLiquidationMapWhatIf', () => {
   });
 
   it('reads like the provider label', () => {
+    const intl = createIntl({ locale: 'en', messages: enTranslations });
     expect(
-      formatPerpLiquidationMapWhatIfLabel(60_263, {
+      formatPerpLiquidationMapWhatIfLabel(intl, 60_263, {
         side: 'short',
         distancePercent: 1.004,
         notionalUsd: 2_050_000,
@@ -622,12 +630,32 @@ describe('getPerpLiquidationMapWhatIf', () => {
       }),
     ).toBe('60,263 (+1.0%) → $2.05M shorts liquidated · 29 positions');
     expect(
-      formatPerpLiquidationMapWhatIfLabel(59_375, {
+      formatPerpLiquidationMapWhatIfLabel(intl, 59_375, {
         side: 'long',
         distancePercent: -0.5,
         notionalUsd: 5_000_000,
         positionCount: 69,
       }),
     ).toBe('59,375 (-0.5%) → $5M longs liquidated · 69 positions');
+    expect(
+      formatPerpLiquidationMapWhatIfLabel(intl, 59_375, {
+        side: 'long',
+        distancePercent: -0.5,
+        notionalUsd: 40_000,
+        positionCount: 1,
+      }),
+    ).toBe('59,375 (-0.5%) → $40K longs liquidated · 1 position');
+  });
+
+  it('formats the label in the reader’s language', () => {
+    const intl = createIntl({ locale: 'zh-CN', messages: zhTranslations });
+    expect(
+      formatPerpLiquidationMapWhatIfLabel(intl, 60_263, {
+        side: 'short',
+        distancePercent: 1.004,
+        notionalUsd: 2_050_000,
+        positionCount: 29,
+      }),
+    ).toBe('60,263（+1.0%）→ 空头清算 $2.05M · 29 个仓位');
   });
 });
