@@ -2059,6 +2059,9 @@ describe('ServiceApp privacy database reset ordering', () => {
           servicePrivacyChain: {
             dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
           },
+          serviceBinanceDeposit: {
+            eraseForReset: jest.fn().mockResolvedValue(undefined),
+          },
         },
       }) as unknown as { resetData: (logger: typeof log) => Promise<void> };
       const outcome = service.resetData(log).catch((error: unknown) => error);
@@ -2166,6 +2169,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
 
@@ -2215,6 +2221,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
 
@@ -2242,6 +2251,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         },
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
@@ -2315,6 +2327,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceNotification: { unregisterClient: jest.fn() },
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
