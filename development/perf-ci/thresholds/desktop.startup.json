@@ -7,7 +7,7 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 123 MiB for Easy Perps (#14724). x measured 122.71 MiB, leaving 0.29 MiB of headroom; shared Perps/TradingView/Send additions add ~0.37 MiB (Easy Perps pages are excluded via simplePerpPages.desktop.ts and PerpsMobileMode.desktop.tsx). 124 MiB leaves ~0.9 MiB of headroom.",
+    "_allScriptRawBytes_note": "Raised from 123 MiB after the desktop DeFi and Earn refactor (#14500). x measured 122.84 MiB before it and 123.05 MiB (129027756 bytes) after: 4 more async chunks, 217.4 KiB. The initial scripts did not grow. 124 MiB leaves about 1 MiB of headroom.",
     "allScriptRawBytes": 130023424,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
