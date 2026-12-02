@@ -166,7 +166,27 @@ export interface ITradingViewNativeLiquidationMapBucket {
   positionCount?: number;
   /** The part of `notionalUsd` held on isolated margin. */
   isolatedUsd?: number;
+  /**
+   * `notionalUsd` by position size, smallest positions first. The bar stacks
+   * them from its docked edge, darker for larger positions.
+   */
+  tierNotionalUsd?: readonly number[];
+  /**
+   * Notional of the same range in the previous snapshot, 0 for a range that
+   * appeared since. Drawn as a change mark when the map shows changes.
+   */
+  previousNotionalUsd?: number;
 }
+
+/**
+ * Where a liquidation map draws its levels: bars over the plot, a strip of
+ * their own beside it, inside the price axis, or a thin ribbon.
+ */
+export type ITradingViewNativeLiquidationMapLayout =
+  | 'dock'
+  | 'rail'
+  | 'axis'
+  | 'ribbons';
 
 /** One grouping of the same map: every bucket spans the same share of price. */
 export interface ITradingViewNativeLiquidationMapBucketGroup {
@@ -194,16 +214,20 @@ export interface ITradingViewNativeLiquidationMapHover {
   /** The chart's latest price, which distances are measured from. */
   referencePrice?: number;
   /**
-   * Where the card can start without covering the range's bar: past the end
-   * of the bar and the pointer, at the pointer's height. In viewport
+   * The pointer, where a card about the range can start. In viewport
    * coordinates when reported by `onLiquidationMapHover`.
    */
   anchor: { x: number; y: number };
+  /**
+   * The edge the map sits on. A card opens away from it, so it covers the
+   * chart rather than the map.
+   */
+  side: 'left' | 'right';
 }
 
 /**
- * Bars along the plot's leading edge, behind the candles: how much open
- * interest would be liquidated at each price level.
+ * Bars beside the candles: how much open interest would be liquidated at each
+ * price level.
  */
 export interface ITradingViewNativeLiquidationMapComponent {
   id: string;
@@ -216,11 +240,40 @@ export interface ITradingViewNativeLiquidationMapComponent {
     groups: readonly ITradingViewNativeLiquidationMapBucketGroup[];
     longColor: string;
     shortColor: string;
-    /** Length of the largest bar as a share of the plot width. */
+    /** Defaults to bars over the plot. */
+    layout?: ITradingViewNativeLiquidationMapLayout;
+    /**
+     * The edge of the chart the levels sit on; right by default, next to the
+     * price axis. The axis layout is always on the right.
+     */
+    side?: 'left' | 'right';
+    /** Index in `groups` to draw at every zoom instead of fitting the zoom. */
+    groupIndex?: number;
+    /** How far the bars of the dock layout reach, as a share of the plot width. */
     maxWidthRatio?: number;
-    opacity?: number;
-    /** Tints the price row under the pointer, across the map's column. */
-    hoveredRowColor?: string;
+    /**
+     * The running total of liquidations away from the price, as a step line
+     * or the area under it, with each side's total at its end of the pane.
+     */
+    cumulative?: {
+      style: 'line' | 'area';
+      /** Words before each total, e.g. `Longs`. A rail shows the amount alone. */
+      longLabel: string;
+      shortLabel: string;
+    };
+    /**
+     * The lowest and highest price since the snapshot. Ranges the price went
+     * all the way through are faded: their positions are already liquidated.
+     */
+    tradedPriceRange?: { low: number; high: number };
+    /** Shades the prices between the latest price and a what-if price. */
+    whatIf?: { color: string; price: number };
+    /** Chart text color, for the guides under the pointer and the totals. */
+    guideColor?: string;
+    /** Chart background color, behind the totals and a rail. */
+    backgroundColor?: string;
+    /** Marks ranges that grew, shrank or appeared since the previous snapshot. */
+    showChanges?: boolean;
   };
 }
 

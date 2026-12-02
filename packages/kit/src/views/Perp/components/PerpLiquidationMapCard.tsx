@@ -1,15 +1,7 @@
 import type { RefObject } from 'react';
 import { useImperativeHandle, useMemo, useState } from 'react';
 
-import Svg, { Path } from 'react-native-svg';
-
-import {
-  SizableText,
-  Tooltip,
-  XStack,
-  YStack,
-  useTheme,
-} from '@onekeyhq/components';
+import { SizableText, Tooltip, XStack, YStack } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import type { ITradingViewNativeLiquidationMapHover } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 
@@ -51,7 +43,6 @@ const COPY = {
   only: (side: IPerpLiquidationMapSide) =>
     side === 'long' ? 'Only longs' : 'Only shorts',
   balanced: 'Balanced',
-  poweredBy: 'Powered by',
   buckets: (size: string) => `${size} buckets`,
 };
 
@@ -104,48 +95,7 @@ const TEXT = {
     color: '$text',
   },
   note: { fontSize: 10, lineHeight: 12, color: '$textSubdued' },
-  poweredBy: {
-    fontSize: 8,
-    lineHeight: 8,
-    fontWeight: '600',
-    letterSpacing: 0.96,
-    textTransform: 'uppercase',
-    color: '$textSubdued',
-  },
 } satisfies Record<string, ISizableTextProps>;
-
-// Hydromancer's mark and wordmark, as its card draws them.
-const SOURCE_MARK_COLOR = '#729cb5';
-const SOURCE_MARK_DROP_PATH =
-  'M62 0l-3 4l-7 16l-5 7l0 2l-1 0l-4 8l-11 16l-10 12l-10 18l-1 0l-2 6l-1 0l-6 18l-1 8l1 19l5 14l8 12l9 9l12 7l17 5l19 0l14-4l11-6q-28 5-54-8l-13-9l-8-9l0-2l-4-7l-2-9l0-13l4-15l6-11l1-4l26-36l9-17l6 11l1 0l1 3l3 3l2 5l13 16l10 16c12 19 22 35 22 58l4-15l0-13l-2-12l-4-11l-13-24l-1 0l-3-6l-2-1l0-2l-3-2l-6-8l-13-20l-13-25z';
-const SOURCE_MARK_SPARK_PATH =
-  'M103 139l3-11l2-3l10 25l6 3l20 5l-22 6q-4 2-7 6l-7 22l-2-3l-4-17l-6-7l-24-7l17-4l9-4q4-4 5-11z';
-const SOURCE_WORDMARK_PATH =
-  'M266 152l-16 0l0-10l27-1l1-1l0-13l-2 0l-1 3l-8 4l-12-1l0-1l-3-1l-4-4l-3-8l0-31l12 0l0 31l5 5l9 0l4-3l2-4l1-29l11 0l0 57l-1 0l0 2l-4 4l-3 0l0 1zM323 135l-10-2l-8-7l-3-7l0-17l5-9l3-3l6-3l4 0l1-1l8 1l4 2l3 4l2 0l0-24l11 0l0 64l-11 0l0-5l-2 0l-4 5l-8 2zM326 124l5 0l0-1l5-3l1-4l1 0l0-10l-1-3l-3-4l-4-2l-9 0l-2 1l-5 5l-1 4l0 7l3 7l5 3l3 0zM423 135l-9-1l-6-3l-7-7l-3-10l0-7l3-10l9-8l11-3l8 1l8 3l6 6l3 8l0 14l-4 8l-5 5l-7 3l-5 0l-1 1zM422 124l4 0l4-2l3-3l1-6l1 0l0-5l-2-6l-6-5l-9 0l-2 1l-5 5l-1 3l0 8l2 6l4 3l2 0l0 1l3 0zM557 135l-6-1l-6-3l-4-4l-4-8l0-17l3-7l5-5l11-4l11 2l4 5l2 0l0-5l11 0l1 35l1 1l5 0l0 9l-13 0l-4-4l0-3l-2 0l0 2l-4 4l-9 3zM561 124l4 0l4-2l2-2l1-4l1 0l0-11l-1 0l-1-4l-6-4l-9 0l0 1l-2 0l-5 5l-1 4l0 7l2 5l4 4l5 1zM681 135l-10-2l-6-4l-3-5l-1 0l-3-10l1-12l3-6l6-6l7-3l5 0l1-1l8 1l7 3l7 8l2 6l-12 2l-2-6l-5-3l-8 0l-5 3l-3 6l0 10l1 0l1 4l4 3l2 1l9 0l5-4l2-6l11 3l-4 9l-4 4l-5 3l-8 2zM737 135l-8-1l-8-4l-6-7l-2-6l0-13l4-9l9-7l11-2l12 4l7 9l2 7l0 8l-33 0l1 5l3 4l3 1l9 0l6-6l9 5l-5 7l-7 4l-5 0l-1 1zM735 105l11 0l-1-4l-5-4l-9 0l-2 1l-3 3l-1 4zM189 133l-6 0l0-64l12 0l0 27l24 0l0-27l12 0l0 64l-12 0l0-26l-24 0l0 26zM370 133l-6 0l0-45l11 0l1 5l6-5l10 0l0 10l-10 0l-6 6l0 29zM464 133l-5 0l0-45l11 0l0 5l2 0l1-3l6-3l8 0l4 2l4 5l2 0l4-5l4-2l11 1l6 5l2 4l0 36l-11 0l0-31l-1-3l-3-2l-7 0l-4 4l-1 4l0 28l-11 0l0-31l-1 0l0-3l-3-2l-7 0l-2 1l-3 6l0 29zM607 133l-6 0l0-45l12 0l0 6l1 0l3-4l6-3l9 0l5 2l5 5l3 6l0 33l-11 0l0-28l-1-4l-5-4l-8 0l-6 5l-1 3l0 28zM776 133l-6 0l0-45l11 0l0 5l2 0l1-3l3-2l10 0l0 10l-9 0l0 1l-5 2l0 2l-1 0l-1 4l0 26z';
-
-function SourceAttribution() {
-  const theme = useTheme();
-  const textColor = theme.text.val;
-  return (
-    <XStack alignItems="center" gap={5}>
-      <Svg width={15} height={20} viewBox="0 0 144 192">
-        <Path d={SOURCE_MARK_DROP_PATH} fill={SOURCE_MARK_COLOR} />
-        <Path d={SOURCE_MARK_SPARK_PATH} fill={textColor} />
-      </Svg>
-      <YStack gap={2}>
-        <SizableText {...TEXT.poweredBy}>{COPY.poweredBy}</SizableText>
-        <Svg
-          width={74}
-          height={10}
-          viewBox="183 69 614 83"
-          accessibilityLabel="Hydromancer"
-        >
-          <Path d={SOURCE_WORDMARK_PATH} fill={textColor} />
-        </Svg>
-      </YStack>
-    </XStack>
-  );
-}
 
 function getVerdictText(
   verdict: NonNullable<IPerpLiquidationMapCardData['mirror']>['verdict'],
@@ -352,24 +302,16 @@ function CardContent({
           )}
         </YStack>
       ) : null}
-      {snapshotLabel ? (
-        <SizableText {...TEXT.note} mt={6} px={8}>
-          {snapshotLabel}
-        </SizableText>
+      {snapshotLabel || sizeLabel ? (
+        <YStack mt={6} px={8} pb={6} gap={2}>
+          {snapshotLabel ? (
+            <SizableText {...TEXT.note}>{snapshotLabel}</SizableText>
+          ) : null}
+          {sizeLabel ? (
+            <SizableText {...TEXT.note}>{COPY.buckets(sizeLabel)}</SizableText>
+          ) : null}
+        </YStack>
       ) : null}
-      <XStack
-        mt={8}
-        px={8}
-        pb={6}
-        alignItems="center"
-        justifyContent="space-between"
-        gap="$2"
-      >
-        <SourceAttribution />
-        {sizeLabel ? (
-          <SizableText {...TEXT.note}>{COPY.buckets(sizeLabel)}</SizableText>
-        ) : null}
-      </XStack>
     </YStack>
   );
 }
@@ -384,6 +326,7 @@ function CardContent({
 export function PerpLiquidationMapCard({
   ref,
   groups,
+  isEnabled = true,
   longColor,
   shortColor,
   snapshotLabel,
@@ -391,6 +334,8 @@ export function PerpLiquidationMapCard({
   ref: RefObject<IPerpLiquidationMapCardHandle | null>;
   /** The groups the chart draws, as given to its liquidation map. */
   groups: readonly IPerpLiquidationMapBucketGroup[];
+  /** Off, the chart still marks the range under the pointer, without a card. */
+  isEnabled?: boolean;
   longColor: string;
   shortColor: string;
   /** When the map was taken and when the next one is due. */
@@ -411,11 +356,13 @@ export function PerpLiquidationMapCard({
         : null,
     [group, hover],
   );
-  if (!hover || !data) return null;
+  if (!isEnabled || !hover || !data) return null;
+  // The card opens away from the map's edge, over the chart.
+  const opensLeft = hover.side === 'right';
   return (
     <Tooltip
       open
-      placement="bottom-start"
+      placement={opensLeft ? 'bottom-end' : 'bottom-start'}
       offset={CARD_ROW_OFFSET}
       triggerAsChild
       renderTrigger={
@@ -423,7 +370,11 @@ export function PerpLiquidationMapCard({
         // keeps a size: the tooltip only follows one it can observe.
         <YStack
           position="fixed"
-          left={hover.anchor.x + CARD_SIDE_OFFSET}
+          left={
+            opensLeft
+              ? hover.anchor.x - CARD_SIDE_OFFSET
+              : hover.anchor.x + CARD_SIDE_OFFSET
+          }
           top={hover.anchor.y}
           width={1}
           height={1}

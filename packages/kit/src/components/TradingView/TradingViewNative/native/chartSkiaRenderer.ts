@@ -20,7 +20,10 @@ import {
   createPicture,
 } from '@shopify/react-native-skia';
 
-import { TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE } from '../chartConstants';
+import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
+  TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
+} from '../chartConstants';
 import {
   type IBuildTradingViewNativeChartSceneOptions,
   type ITradingViewNativeChartScene,
@@ -370,6 +373,10 @@ export function createTradingViewNativeSkiaResources({
     fonts: {
       axis: axisFont,
       legend: legendFont,
+      liquidationMapLabel: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
+      ),
       priceAxis: priceAxisFont,
       referenceLineLabel: Skia.Font(
         legendFont.getTypeface() ?? undefined,

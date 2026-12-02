@@ -27,6 +27,8 @@ export interface ITradingViewNativeCanvasPriceScale {
 
 export interface ITradingViewNativeCanvasPriceAxisLabels {
   autoPriceRange: ITradingViewNativePriceRange | null;
+  /** Room after the labels, for a liquidation map rail. */
+  extraWidth?: number;
   chartComponentPrice: string;
   /**
    * The widest label of each symbol compared on a price scale of its own; each
@@ -115,13 +117,16 @@ export function getTradingViewNativeCanvasPriceAxisWidth(
   }
   const context = canvas.getContext('2d');
   if (!context) {
-    return getTradingViewNativePriceAxisWidth({
-      currentPriceLabelWidth: 0,
-      minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
-        PRICE_SCALE_CONTROL_COMPACT_SIZING,
-      ),
-      widestPriceLabelWidth: 0,
-    });
+    return (
+      (labels.extraWidth ?? 0) +
+      getTradingViewNativePriceAxisWidth({
+        currentPriceLabelWidth: 0,
+        minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
+          PRICE_SCALE_CONTROL_COMPACT_SIZING,
+        ),
+        widestPriceLabelWidth: 0,
+      })
+    );
   }
   context.font = getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
   const priceRange = priceScale.pinnedPriceRange ?? labels.autoPriceRange;
@@ -134,33 +139,37 @@ export function getTradingViewNativeCanvasPriceAxisWidth(
         priceScaleMode: priceScale.mode,
       })
     : labels.widestPrice;
-  return getTradingViewNativePriceAxisWidth({
-    // Reserve widest-digit space so live price kerning cannot resize the plot.
-    currentPriceLabelWidth: context.measureText(
-      getTradingViewNativeCurrentPriceAxisLabel(
-        labels.currentPrice,
-        labels.priceDecimalPlaces,
-      ),
-    ).width,
-    minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
-      PRICE_SCALE_CONTROL_COMPACT_SIZING,
-    ),
-    widestPriceLabelWidth: Math.max(
-      context.measureText(labels.chartComponentPrice).width,
-      context.measureText(labels.widestPrice).width,
-      context.measureText(scaledPriceLabel).width,
-      context.measureText(labels.widestIndicatorPrice).width,
-      context.measureText(labels.widestPercent ?? '').width,
-      context.measureText(labels.widestSubIndicator).width,
-      context.measureText(
-        getTradingViewNativeScaledSubIndicatorAxisLabel(
-          labels.subIndicatorPanes ?? [],
-          labels.subIndicatorPriceScales ?? {},
+  const extraWidth = labels.extraWidth ?? 0;
+  return (
+    extraWidth +
+    getTradingViewNativePriceAxisWidth({
+      // Reserve widest-digit space so live price kerning cannot resize the plot.
+      currentPriceLabelWidth: context.measureText(
+        getTradingViewNativeCurrentPriceAxisLabel(
+          labels.currentPrice,
+          labels.priceDecimalPlaces,
         ),
       ).width,
-    ),
-    widestVolumeLabelWidth: context.measureText(labels.widestVolume).width,
-  });
+      minimumWidth: getTradingViewNativePriceScaleControlsMinimumAxisWidth(
+        PRICE_SCALE_CONTROL_COMPACT_SIZING,
+      ),
+      widestPriceLabelWidth: Math.max(
+        context.measureText(labels.chartComponentPrice).width,
+        context.measureText(labels.widestPrice).width,
+        context.measureText(scaledPriceLabel).width,
+        context.measureText(labels.widestIndicatorPrice).width,
+        context.measureText(labels.widestPercent ?? '').width,
+        context.measureText(labels.widestSubIndicator).width,
+        context.measureText(
+          getTradingViewNativeScaledSubIndicatorAxisLabel(
+            labels.subIndicatorPanes ?? [],
+            labels.subIndicatorPriceScales ?? {},
+          ),
+        ).width,
+      ),
+      widestVolumeLabelWidth: context.measureText(labels.widestVolume).width,
+    })
+  );
 }
 
 export function getTradingViewNativeCanvasChartWidth(

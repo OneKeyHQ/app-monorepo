@@ -74,6 +74,9 @@ const mockLiquidationMapPriceUpdate = jest.fn();
 const mockLiquidationMapHover = jest.fn();
 const mockLiquidationMapCard = jest.fn();
 const mockLiquidationMapCardProps = { groups: [], ref: { current: null } };
+// The map's what-if line, while it shows.
+let mockWhatIfLineId: string | undefined;
+const mockWhatIfLineAction = jest.fn(async () => {});
 const mockLiquidationMap = {
   id: 'perp-liquidation-map',
   type: 'liquidationMap' as const,
@@ -367,8 +370,8 @@ jest.mock('../hooks/usePerpsNativeChartMarks', () => ({
   usePerpsNativeChartMarks: () => [],
 }));
 
-jest.mock('./PerpLiquidationMapToggle', () => ({
-  PerpLiquidationMapToggle: () => null,
+jest.mock('./PerpLiquidationMapSettings', () => ({
+  PerpLiquidationMapSettings: () => null,
 }));
 
 jest.mock('./PerpLiquidationMapCard', () => ({
@@ -384,6 +387,8 @@ jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
     chartComponents: [mockLiquidationMap],
     onLiquidationMapHover: mockLiquidationMapHover,
     onPriceUpdate: mockLiquidationMapPriceUpdate,
+    onWhatIfLineAction: mockWhatIfLineAction,
+    whatIfLineId: mockWhatIfLineId,
   }),
 }));
 
@@ -1067,6 +1072,31 @@ describe('split view', () => {
     expect(mockLiquidationMapCard).toHaveBeenCalledWith(
       mockLiquidationMapCardProps,
     );
+  });
+
+  it('drags the what-if line of the map, and order lines as before', async () => {
+    mockWhatIfLineId = 'what-if';
+    try {
+      renderTradingViewCandles();
+      const action = getChartProps('BTC')?.onReferenceLineAction;
+      expect(action).toBeDefined();
+
+      const whatIfMove = {
+        id: 'what-if',
+        originalPrice: 1,
+        price: 2,
+        type: 'priceChange' as const,
+      };
+      await action?.(whatIfMove);
+      expect(mockWhatIfLineAction).toHaveBeenCalledWith(whatIfMove);
+      expect(mockReferenceLineAction).not.toHaveBeenCalled();
+
+      const orderMove = { ...whatIfMove, id: 'order' };
+      await action?.(orderMove);
+      expect(mockWhatIfLineAction).toHaveBeenCalledTimes(1);
+    } finally {
+      mockWhatIfLineId = undefined;
+    }
   });
 
   it('leaves the liquidation map out of the native layout chart', () => {

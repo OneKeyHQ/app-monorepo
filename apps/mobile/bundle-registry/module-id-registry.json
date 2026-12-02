@@ -26401,7 +26401,7 @@
     "packages/kit/src/views/Perp/components/PerpKeyboardAwareDialogContent.tsx": 15428,
     "packages/kit/src/views/Perp/components/PerpLayoutSettings.tsx": 6656,
     "packages/kit/src/views/Perp/components/PerpLiquidationMapCard.tsx": 13136,
-    "packages/kit/src/views/Perp/components/PerpLiquidationMapToggle.tsx": 9658,
+    "packages/kit/src/views/Perp/components/PerpLiquidationMapSettings.tsx": 7789,
     "packages/kit/src/views/Perp/components/PerpMarketFooter.android.tsx": 16305,
     "packages/kit/src/views/Perp/components/PerpMarketFooter.tsx": 10599,
     "packages/kit/src/views/Perp/components/PerpMenu.tsx": 21634,
