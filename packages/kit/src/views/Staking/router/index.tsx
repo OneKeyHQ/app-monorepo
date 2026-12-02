@@ -1,4 +1,5 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
+import { EarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -56,16 +57,6 @@ const EarnGuide = LazyLoad(
 // route itself: its first open then renders at once instead of suspending,
 // which holds the modal back a few hundred ms more
 export const preloadEarnGuide = () => EarnGuide.preload();
-
-const EarnPayWithTokenSelect = LazyLoad(
-  () =>
-    import(
-      /* webpackChunkName: "defi-asset-pickers" */ '@onekeyhq/kit/src/views/Earn/pages/EarnPayWithTokenSelect'
-    ),
-);
-// Loaded while a deposit form with Pay with shows, the same way
-export const preloadEarnPayWithTokenSelect = () =>
-  EarnPayWithTokenSelect.preload();
 
 const EarnLoanRouter = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
