@@ -32,6 +32,11 @@ const ErrorToastGallery = LazyLoadPage(
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ErrorToastGallery'),
 );
 
+const ToastGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ToastGallery'),
+);
+
 const FirmwareArtifactGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/FirmwareArtifactGallery'),
@@ -431,6 +436,7 @@ export const galleryScreenList: {
   { name: EGalleryRoutes.ComponentJotaiGlobal, component: JotaiGlobalGallery },
   { name: EGalleryRoutes.ComponentLocalDB, component: LocalDBGallery },
   { name: EGalleryRoutes.ComponentErrorToast, component: ErrorToastGallery },
+  { name: EGalleryRoutes.ComponentToast, component: ToastGallery },
   {
     name: EGalleryRoutes.ComponentFirmwareArtifact,
     component: FirmwareArtifactGallery,

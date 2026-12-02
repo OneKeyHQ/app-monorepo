@@ -72,6 +72,7 @@ export function aggregateLevels(
   roundingMode: 'floor' | 'ceil',
   sizeDecimals: number,
   priceDecimals: number,
+  bookPrices?: Set<string>,
 ) {
   if (!levels.length) {
     return {
@@ -103,32 +104,34 @@ export function aggregateLevels(
             priceDecimals,
           );
 
+    bookPrices?.add(roundedPrice);
     if (
       roundedPrice !== currLevel?.price &&
       aggregatedLevels.length >= maxLevelsPerSide
     ) {
-      break;
-    }
-
-    const levelSize = parseFloat(level.size);
-    cumSize += levelSize;
-    if (currLevel && roundedPrice === currLevel.price) {
-      currLevel.size = (parseFloat(currLevel.size) + levelSize).toFixed(
-        sizeDecimals,
-      );
-      currLevel.cumSize = cumSize.toFixed(sizeDecimals);
+      // A hidden price can enter the viewport on a later update.
+      if (!bookPrices) break;
     } else {
-      // Create and push new level.
-      currLevel = {
-        price: roundedPrice,
-        size: level.size,
-        cumSize: cumSize.toFixed(sizeDecimals),
-      };
-      aggregatedLevels.push(currLevel);
-    }
+      const levelSize = parseFloat(level.size);
+      cumSize += levelSize;
+      if (currLevel && roundedPrice === currLevel.price) {
+        currLevel.size = (parseFloat(currLevel.size) + levelSize).toFixed(
+          sizeDecimals,
+        );
+        currLevel.cumSize = cumSize.toFixed(sizeDecimals);
+      } else {
+        // Create and push new level.
+        currLevel = {
+          price: roundedPrice,
+          size: level.size,
+          cumSize: cumSize.toFixed(sizeDecimals),
+        };
+        aggregatedLevels.push(currLevel);
+      }
 
-    if (levelSize > maxSize) {
-      maxSize = levelSize;
+      if (levelSize > maxSize) {
+        maxSize = levelSize;
+      }
     }
   }
 
@@ -217,6 +220,7 @@ export function useAggregatedBook(
   sizeDecimals: number,
   // Vertical layout may show one extra bid row to fill leftover pane height.
   extraBidLevels = 0,
+  trackBookPrices = false,
 ): IAggregatedBookResult {
   return useMemo(() => {
     const maxBidLevels = maxLevelsPerSide + extraBidLevels;
@@ -226,18 +230,25 @@ export function useAggregatedBook(
     const { levels: convertedAsks, prefixMaxSizes: asksPrefixMaxSizes } =
       convertHLBookLevelsToIOBLevels(asks, priceDecimals, sizeDecimals);
 
+    const bookPrices = trackBookPrices ? new Set<string>() : undefined;
+    const needsAggregation =
+      activeTickOption &&
+      (!activeTickOption.exact ||
+        activeTickOption.targetTick !== activeTickOption.apiTick);
+    if (bookPrices && !needsAggregation) {
+      for (const level of convertedBids) bookPrices.add(level.price);
+      for (const level of convertedAsks) bookPrices.add(level.price);
+    }
+
     if (!activeTickOption) {
       return {
+        bookPrices,
         bids: withDisplayFields(convertedBids, variant),
         asks: withDisplayFields(convertedAsks, variant),
         maxBidSize: '0',
         maxAskSize: '0',
       };
     }
-
-    const needsAggregation =
-      activeTickOption.exact === false ||
-      activeTickOption.targetTick !== activeTickOption.apiTick;
 
     if (!needsAggregation) {
       const {
@@ -255,6 +266,7 @@ export function useAggregatedBook(
         asksPrefixMaxSizes,
       );
       return {
+        bookPrices,
         bids: withDisplayFields(rawBids, variant),
         asks: withDisplayFields(rawAsks, variant),
         maxBidSize,
@@ -270,6 +282,7 @@ export function useAggregatedBook(
         'floor',
         sizeDecimals,
         priceDecimals,
+        bookPrices,
       );
 
     const { aggregatedLevels: aggregatedAsks, maxSize: maxAskSize } =
@@ -280,9 +293,11 @@ export function useAggregatedBook(
         'ceil',
         sizeDecimals,
         priceDecimals,
+        bookPrices,
       );
 
     return {
+      bookPrices,
       bids: withDisplayFields(aggregatedBids, variant),
       asks: withDisplayFields(aggregatedAsks, variant),
       maxBidSize,
@@ -296,6 +311,7 @@ export function useAggregatedBook(
     maxLevelsPerSide,
     priceDecimals,
     sizeDecimals,
+    trackBookPrices,
     variant,
   ]);
 }
