@@ -184,13 +184,3 @@ jobs:
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
-
-  notify-failure:
-    needs: lint
-    if: failure() && github.event_name == 'schedule'
-    permissions:
-      contents: read
-      issues: write
-    uses: ./.github/workflows/ci-failure-issue.yml
-    with:
-      check: lint

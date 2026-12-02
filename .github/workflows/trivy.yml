@@ -131,13 +131,3 @@ jobs:
         run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
       - name: Run real-scanner coverage regressions
         run: python3 -I .github/scripts/trivy_gate_integration_test.py
-
-  notify-failure:
-    needs: trivy-security-scan
-    if: failure() && github.event_name == 'schedule'
-    permissions:
-      contents: read
-      issues: write
-    uses: ./.github/workflows/ci-failure-issue.yml
-    with:
-      check: trivy

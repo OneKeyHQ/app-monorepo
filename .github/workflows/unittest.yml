@@ -229,13 +229,3 @@ jobs:
         with:
           name: coverage-report-${{ github.sha }}
           path: coverage/
-
-  notify-failure:
-    needs: coverage
-    if: failure() && github.event_name == 'schedule'
-    permissions:
-      contents: read
-      issues: write
-    uses: ./.github/workflows/ci-failure-issue.yml
-    with:
-      check: unittest

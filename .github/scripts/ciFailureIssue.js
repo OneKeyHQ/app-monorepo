@@ -230,6 +230,20 @@ function getEnvRunUrl(env) {
 }
 
 function metadataFromContext(context) {
+  if (context.eventName === 'workflow_run') {
+    const run = context.payload.workflow_run;
+    return {
+      artifactName: null,
+      eventName: run.event,
+      ref: `refs/heads/${run.head_branch}`,
+      runId: run.id,
+      runNumber: run.run_number,
+      runUrl: run.html_url,
+      sha: run.head_sha,
+      workflow: run.name,
+    };
+  }
+
   return {
     artifactName: null,
     eventName: context.eventName,

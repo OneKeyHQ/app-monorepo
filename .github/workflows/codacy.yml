@@ -77,13 +77,3 @@ jobs:
         with:
           sarif_file: results.sarif
           category: codacy-opengrep
-
-  notify-failure:
-    needs: codacy-security-scan
-    if: failure() && github.event_name == 'schedule'
-    permissions:
-      contents: read
-      issues: write
-    uses: ./.github/workflows/ci-failure-issue.yml
-    with:
-      check: codacy

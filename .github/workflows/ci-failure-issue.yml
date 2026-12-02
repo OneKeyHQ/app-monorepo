@@ -1,11 +1,14 @@
 name: Report scheduled CI failure
 
 on:
-  workflow_call:
-    inputs:
-      check:
-        required: true
-        type: string
+  workflow_run:
+    workflows:
+      - 01-lint
+      - 02-unittest
+      - Codacy Security Scan
+      - Trivy Security Scan
+    types: [completed]
+    branches: [x]
 
 permissions:
   contents: read
@@ -14,18 +17,22 @@ permissions:
 jobs:
   notify:
     name: Create or update failure issue
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # Use the default-branch revision carrying this workflow.
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts/ciFailureIssue.js
           sparse-checkout-cone-mode: false
 
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        env:
-          CI_FAILURE_CHECK: ${{ inputs.check }}
         with:
           script: |
             const {
@@ -33,9 +40,16 @@ jobs:
               upsertCiFailureIssue,
             } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ciFailureIssue`);
 
-            const check = process.env.CI_FAILURE_CHECK;
+            const checksByWorkflow = {
+              '01-lint': 'lint',
+              '02-unittest': 'unittest',
+              'Codacy Security Scan': 'codacy',
+              'Trivy Security Scan': 'trivy',
+            };
+            const workflow = context.payload.workflow_run.name;
+            const check = checksByWorkflow[workflow];
             if (!Object.hasOwn(ciFailureConfigs, check)) {
-              core.setFailed(`Unknown CI failure config: ${check}`);
+              core.setFailed(`No CI failure config for workflow: ${workflow}`);
               return;
             }
 
