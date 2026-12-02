@@ -10,7 +10,7 @@ import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Page, Spinner } from '@onekeyhq/components';
+import { Notice, Page, Spinner } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -702,7 +702,7 @@ function BasicStakePage() {
     retainedView = <Spinner />;
   } else if (needsRetainedValidation && retained.status === 'unavailable') {
     retainedView = (
-      <Alert
+      <Notice
         type="critical"
         title={intl.formatMessage({
           id: ETranslations.global_an_error_occurred,
@@ -769,7 +769,7 @@ function BasicStakePage() {
               wrappedStakeAssetsError ||
               missingWrappedStakeAsset ||
               selectedStakeApproval.error ? (
-                <Alert
+                <Notice
                   type="critical"
                   title={intl.formatMessage({
                     id: ETranslations.global_an_error_occurred,

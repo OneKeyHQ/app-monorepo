@@ -5,9 +5,9 @@ import { useIntl } from 'react-intl';
 
 // import type { ICheckedState } from '@onekeyhq/components';
 import {
-  Alert,
   // Checkbox,
   Icon,
+  Notice,
   Page,
   SizableText,
   XStack,
@@ -95,18 +95,11 @@ const SwapRiskReminderModal = ({
       <Page.Body px="$5" gap="$4">
         {token.riskLevel === ETokenRiskLevel.SPAM ||
         token.riskLevel === ETokenRiskLevel.MALICIOUS ? (
-          <Alert
+          <Notice
             type={
               token.riskLevel === ETokenRiskLevel.SPAM ? 'warning' : 'critical'
             }
-            fullBleed
-            mx="$-5"
-            mt="$1"
-            icon={
-              token.riskLevel === ETokenRiskLevel.SPAM
-                ? 'MessageExclamationOutline'
-                : 'ErrorOutline'
-            }
+            mt="$2"
             title={intl.formatMessage({
               id:
                 token.riskLevel === ETokenRiskLevel.SPAM
@@ -116,12 +109,11 @@ const SwapRiskReminderModal = ({
           />
         ) : null}
         <TokenInfoCard token={token} />
-        <Alert
-          type="default"
-          description={intl.formatMessage({
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
             id: ETranslations.token_selector_risk_reminder_message,
           })}
-        />
+        </SizableText>
       </Page.Body>
       <Page.Footer>
         {/* <Checkbox

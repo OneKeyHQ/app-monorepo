@@ -494,7 +494,11 @@
     // Freeze shared MMKV stores (`onekey-app-storage-v1` and `onekey-jotai-states`)
     // so they can only shrink as data is migrated to SQLite/DB, cold storage, or isolated MMKV instances.
     "onekey/no-new-simple-db-entity": "error",
-    "onekey/no-new-persisted-jotai-atom": "error"
+    "onekey/no-new-persisted-jotai-atom": "error",
+    // A Notice's action is the one thing in it that can be pressed.
+    "onekey/notice-content-no-press": "error",
+    // Alert was renamed to Notice; the old names stay exported for a release.
+    "onekey/no-renamed-notice-import": "error"
   },
   // Package-specific rules (migrated from ESLint overrides)
   "overrides": [

@@ -16,13 +16,14 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Accordion,
-  Alert,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   Page,
   Popover,
@@ -146,7 +147,10 @@ import {
 } from '../ManagePageV2ReceiveInput';
 import { EarnActionIcon } from '../ProtocolDetails/EarnActionIcon';
 import { EarnPlatformBonusSection } from '../ProtocolDetails/EarnPlatformBonusSection';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '../ProtocolDetails/EarnText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
 import { EarnValidatorSelect } from '../ProtocolDetails/EarnValidatorSelect';
 import {
@@ -5946,62 +5950,57 @@ export function UniversalStake({
           </Stack>
         ) : null}
       </Stack>
-      {currentHandoffCheckFailure ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={currentHandoffCheckFailure.message}
-          action={{
-            primary: intl.formatMessage({ id: ETranslations.global_retry }),
-            onPrimaryPress: retryHandoffCheck,
-          }}
-        />
-      ) : null}
-      {!currentHandoffCheckFailure &&
-      (isAmountPrecisionInvalid || isCheckAmountMessageError) &&
-      !showInlineCheckAmountError &&
-      !isDuplicateBalanceCheckError &&
-      !(isPendleLikeLayout && showReceiveInput) ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={precisionErrorText ?? checkAmountMessage}
-        />
-      ) : null}
-      {checkAmountAlerts.length > 0 ? (
-        <>
-          {checkAmountAlerts.map((alert, index) => (
-            <Alert
-              key={index}
-              type="warning"
-              renderTitle={() => {
-                return <EarnText text={alert.text} size="$bodyMdMedium" />;
-              }}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </>
-      ) : null}
+      <NoticeGroup>
+        {currentHandoffCheckFailure ? (
+          <Notice
+            type="critical"
+            announce
+            title={currentHandoffCheckFailure.message}
+            action={{
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
+              onPrimaryPress: retryHandoffCheck,
+            }}
+          />
+        ) : null}
+        {!currentHandoffCheckFailure &&
+        (isAmountPrecisionInvalid || isCheckAmountMessageError) &&
+        !showInlineCheckAmountError &&
+        !isDuplicateBalanceCheckError &&
+        !(isPendleLikeLayout && showReceiveInput) ? (
+          <Notice
+            type="critical"
+            announce
+            title={precisionErrorText ?? checkAmountMessage}
+          />
+        ) : null}
+        {checkAmountAlerts.map((alert, index) => (
+          <Notice
+            key={index}
+            {...getCheckAmountAlertProps(alert)}
+            action={
+              alert.button
+                ? {
+                    primary: alert.button.text.text,
+                    onPrimaryPress: () => {
+                      if (alert.button?.data?.link) {
+                        handleOpenWebSite({
+                          navigation,
+                          useCurrentWindow: false,
+                          webSite: {
+                            url: alert.button.data.link,
+                            title: alert.button.data.link,
+                            logo: undefined,
+                            sortIndex: undefined,
+                          },
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </NoticeGroup>
 
       {protocolSwitchConfig ? (
         <ProtocolSwitcher
@@ -6190,7 +6189,7 @@ export function UniversalStake({
       ) : null}
       {platformBonusContent}
       {preparationPolicy && useApprove && allowanceError ? (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
@@ -6202,8 +6201,9 @@ export function UniversalStake({
         />
       ) : null}
       {depositRecording?.status === 'remoteUnknown' ? (
-        <Alert
+        <Notice
           type="warning"
+          announce
           title={intl.formatMessage({ id: ETranslations.global_sync_error })}
           description={intl.formatMessage({
             id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,

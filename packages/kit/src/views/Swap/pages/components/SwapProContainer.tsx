@@ -402,6 +402,7 @@ const SwapProContainer = ({
         </YStack>
       </XStack>
       <SwapProErrorAlert
+        type={swapProErrorAlert?.type}
         title={isAccountContextReady ? swapProErrorAlert?.title : undefined}
         message={isAccountContextReady ? swapProErrorAlert?.message : undefined}
       />

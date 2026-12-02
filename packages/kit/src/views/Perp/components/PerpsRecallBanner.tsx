@@ -4,7 +4,6 @@ import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Dialog,
   Icon,
   IconButton,
@@ -138,6 +137,17 @@ export function PerpsRecallBanner({
   });
   if (!progress?.title?.trim() || isBannerHidden) return null;
   const title = progress.title.replace(/\bUSDT\b/g, 'USDC');
+  const { activityId } = progress;
+  const handlePress = () => {
+    tracking.trackClick();
+    void refresh();
+    showPerpsRecallDialog({
+      intl,
+      activityId,
+      entrySource: 'banner',
+      instanceId,
+    });
+  };
 
   return (
     <YStack
@@ -147,62 +157,74 @@ export function PerpsRecallBanner({
       mt={compact ? '$4' : undefined}
       mb={compact ? '$0' : '$4'}
     >
-      <Alert
-        type="default"
-        titleNumberOfLines={2}
-        renderTitle={(titleProps) => (
-          <XStack alignItems="center" gap={compact ? '$2' : '$3'}>
-            <Stack
-              width={compact ? 28 : 48}
-              height={compact ? 26 : 44}
-              flexShrink={0}
-              pointerEvents="none"
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              <PerpsRecallIllustration />
-            </Stack>
-            <SizableText
-              {...titleProps}
-              size={compact ? '$bodySmMedium' : titleProps.size}
-              flex={1}
-              minWidth={0}
-            >
-              {title}
-            </SizableText>
-          </XStack>
-        )}
+      <XStack
         testID="perps-recall-banner"
-        onPress={() => {
-          tracking.trackClick();
-          void refresh();
-          showPerpsRecallDialog({
-            intl,
-            activityId: progress.activityId,
-            entrySource: 'banner',
-            instanceId,
-          });
+        onPress={handlePress}
+        // Tamagui does not turn the React Native accessibility props into DOM
+        // ones, so each platform gets the ones it reads.
+        {...(platformEnv.isRuntimeBrowser
+          ? {
+              role: 'button' as const,
+              tabIndex: 0,
+              onKeyDown: (event: {
+                key: string;
+                preventDefault: () => void;
+              }) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  handlePress();
+                }
+              },
+            }
+          : {
+              accessibilityRole: 'button' as const,
+              accessibilityLabel: intl.formatMessage({
+                id: ETranslations.perps_recall__title,
+              }),
+            })}
+        focusVisibleStyle={{
+          outlineColor: '$focusRing',
+          outlineStyle: 'solid',
+          outlineWidth: 2,
         }}
-        accessibilityRole="button"
-        accessibilityLabel={intl.formatMessage({
-          id: ETranslations.perps_recall__title,
-        })}
+        alignItems="center"
+        gap={compact ? '$2' : '$3'}
+        px={compact ? '$3' : '$4'}
+        py={compact ? '$2.5' : '$3.5'}
+        pr={progress.closable ? '$10' : undefined}
         bg="$bgSubdued"
         borderRadius={compact ? '$3' : '$4'}
-        borderWidth={0}
-        borderColor="$borderSubdued"
-        {...(compact ? { px: '$3', py: '$2.5' } : {})}
-        pr={progress.closable ? '$10' : undefined}
+        borderCurve="continuous"
         hoverStyle={{ bg: '$bgHover' }}
         pressStyle={{ bg: '$bgActive' }}
-      />
+      >
+        <Stack
+          width={compact ? 28 : 48}
+          height={compact ? 26 : 44}
+          flexShrink={0}
+          pointerEvents="none"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <PerpsRecallIllustration />
+        </Stack>
+        <SizableText
+          size={compact ? '$bodySmMedium' : '$bodyMdMedium'}
+          numberOfLines={2}
+          flex={1}
+          minWidth={0}
+        >
+          {title}
+        </SizableText>
+      </XStack>
       {progress.closable ? (
         <IconButton
           testID="perps-recall-banner-close"
-          accessibilityLabel={intl.formatMessage({
+          aria-label={intl.formatMessage({
             id: ETranslations.perps_recall_remind_later__action,
           })}
+          hotKey
           position="absolute"
           right="$2"
           top="$2"
