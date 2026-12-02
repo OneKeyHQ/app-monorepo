@@ -367,6 +367,16 @@ export function buildSafeBackgroundThreadErrorData(
 ) {
   if (
     context?.request.type === 'service-call' &&
+    context.request.method === 'serviceHyperliquidExchange.updateLeverage' &&
+    data &&
+    typeof data === 'object' &&
+    'leverageUpdateNotApplied' in data &&
+    data.leverageUpdateNotApplied === true
+  ) {
+    return { leverageUpdateNotApplied: true };
+  }
+  if (
+    context?.request.type === 'service-call' &&
     context.request.method === 'serviceSend.signAndSendTransaction' &&
     isLocallyCreatedSwapReviewSigningFailure(context.error)
   ) {

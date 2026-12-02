@@ -11,6 +11,7 @@ import {
   type ITradingViewNativeViewportPointRange,
   type ITradingViewNativeViewportRequest,
   clampTradingViewNativePanOffset,
+  clampTradingViewNativeZoomScale,
   getTradingViewNativePanOffsetAfterDataUpdate,
   getTradingViewNativePanPosition,
   getTradingViewNativeViewportForPointRange,
@@ -106,8 +107,10 @@ function getHiddenCrosshair(
 
 export function createTradingViewNativeChartRuntimeState({
   initialRightOffset,
+  initialZoomScale = TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
 }: {
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  initialZoomScale?: number;
 } = {}): ITradingViewNativeChartRuntimeState {
   'worklet';
 
@@ -135,7 +138,9 @@ export function createTradingViewNativeChartRuntimeState({
         : {}),
       ...(initialRightOffset ? { initialRightOffsetResolved: true } : {}),
       offset: 0,
-      zoomScale: TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
+      zoomScale: Number.isFinite(initialZoomScale)
+        ? clampTradingViewNativeZoomScale(initialZoomScale)
+        : TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
     },
   };
 }

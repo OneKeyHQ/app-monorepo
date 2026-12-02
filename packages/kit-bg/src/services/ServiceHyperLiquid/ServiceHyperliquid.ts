@@ -1,7 +1,6 @@
 /* cspell:ignore Fundings */
 
 import BigNumber from 'bignumber.js';
-import { ethers } from 'ethersV6';
 import { isEqual, isNil, isUndefined, omit, omitBy } from 'lodash';
 import pTimeout from 'p-timeout';
 
@@ -167,6 +166,7 @@ import {
   spotTokenFavoritesPersistAtom,
   tradingModeAtom,
 } from '../../states/jotai/atoms';
+import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 import ServiceBase from '../ServiceBase';
 import { resolvePerpsDepositSelectedToken } from '../ServiceWebviewPerp/utils/depositTokenListUtils';
 
@@ -223,6 +223,7 @@ import type {
   IPerpsDepositNetworksAtom,
   IPerpsDepositToken,
   IPerpsDepositTokensAtom,
+  IPerpsTradesHistoryDataAtom,
   ISpotBalanceItem,
   ITradingMode,
 } from '../../states/jotai/atoms';
@@ -246,6 +247,10 @@ type IHyperLiquidAgentCredentialInfo = Omit<
 
 type ILoadTradesHistoryOptions = {
   force?: boolean;
+};
+
+type ITradesHistoryRecovery = {
+  request?: Promise<IFill[]>;
 };
 
 type IChangeActiveAssetResult = {
@@ -374,6 +379,8 @@ const ORDER_BOOK_OPTIONS_REPLACED_KEPT = 4;
 export default class ServiceHyperliquid extends ServiceBase {
   private runtimeTradingUniverse: ITradingUniverseSnapshot | undefined;
 
+  private collateralTokensByDex = new Map<string, number>([['', 0]]);
+
   private runtimeSpotMeta: ISpotMetaSnapshot | undefined;
 
   public builderAddress: IHex = FALLBACK_BUILDER_ADDRESS;
@@ -384,6 +391,11 @@ export default class ServiceHyperliquid extends ServiceBase {
   // runtime, e.g. the extension's service worker, so the ids start where none
   // of theirs can be.
   private activeAssetChangeRequestId = Date.now();
+
+  // A focus switch can be cancelled after the BG write, before the UI sees its reply.
+  private activeRestorationRollback: IChangeActiveAssetResult | undefined;
+
+  private activeAssetLoadCancelled = false;
 
   private lastCommittedActiveAsset: IChangeActiveAssetResult | undefined;
 
@@ -417,11 +429,21 @@ export default class ServiceHyperliquid extends ServiceBase {
   // switch that asked. Every page's switches take theirs from here, so the id
   // tells whether a switch still holds the market, also across extension tabs.
   @backgroundMethod()
-  async cancelPendingActiveAssetChange(): Promise<number> {
+  async cancelPendingActiveAssetChange(params?: {
+    requestId: number;
+  }): Promise<number> {
+    if (params) {
+      // Stop the asset load but keep the request's ownership of rollback.
+      if (this.isActiveAssetChangeCurrent(params.requestId))
+        this.activeAssetLoadCancelled = true;
+      return this.activeAssetChangeRequestId;
+    }
     return this.beginActiveAssetChange();
   }
 
   private beginActiveAssetChange(): number {
+    this.activeRestorationRollback = undefined;
+    this.activeAssetLoadCancelled = false;
     this.activeAssetChangeRequestId += 1;
     return this.activeAssetChangeRequestId;
   }
@@ -565,13 +587,20 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
     let perpAsset = await perpsActiveAssetAtom.get();
     if (!isCurrent()) return notRestored;
-    const loaded = this.lastCommittedActiveAsset;
-    if (!isLoadedActiveAsset(perpAsset) && loaded) {
-      await perpsActiveAssetAtom.set(loaded);
-      perpAsset = loaded;
+    const rollbackAsset =
+      this.activeRestorationRollback ??
+      (isLoadedActiveAsset(perpAsset)
+        ? undefined
+        : this.lastCommittedActiveAsset);
+    if (rollbackAsset && !isEqual(perpAsset, rollbackAsset)) {
+      await perpsActiveAssetAtom.set(rollbackAsset);
+      perpAsset = rollbackAsset;
       if (!isCurrent()) return notRestored;
     }
-    if (!(await this.setTradingModeWhileCurrent(params))) return notRestored;
+    if (!(await this.setTradingModeWhileCurrent(params)) || !isCurrent()) {
+      return notRestored;
+    }
+    this.activeRestorationRollback = undefined;
     // Back on a token for good, with nothing left to put back.
     this.activeAssetChangeWrites.clear();
     return { restored: true, perpAsset };
@@ -1702,77 +1731,116 @@ export default class ServiceHyperliquid extends ServiceBase {
     );
   }
 
+  private readonly _tradesHistoryRecoveries = new Map<
+    string,
+    ITradesHistoryRecovery
+  >();
+
+  markTradesHistoryStale(accountAddress: IHex) {
+    this._tradesHistoryRecoveries.set(accountAddress.toLowerCase(), {});
+  }
+
   @backgroundMethod()
   async loadTradesHistory(
     accountAddress: IHex,
     options: ILoadTradesHistoryOptions = {},
   ): Promise<IFill[]> {
-    const normalizedAccountAddress = accountAddress.toLowerCase();
+    const recovery = this._tradesHistoryRecoveries.get(
+      accountAddress.toLowerCase(),
+    );
+    if (!recovery) {
+      return this._loadTradesHistory(accountAddress, options);
+    }
+    recovery.request ??= this._loadTradesHistory(
+      accountAddress,
+      options,
+      recovery,
+    ).finally(() => {
+      recovery.request = undefined;
+    });
+    return recovery.request;
+  }
+
+  private async _loadTradesHistory(
+    accountAddress: IHex,
+    options: ILoadTradesHistoryOptions,
+    recovery?: ITradesHistoryRecovery,
+  ): Promise<IFill[]> {
+    const normalizedAccountAddress = accountAddress.toLowerCase() as IHex;
     const current = await perpsTradesHistoryDataAtom.get();
     const isSameAccount =
       current.accountAddress?.toLowerCase() === normalizedAccountAddress;
 
-    if (!options.force && current.isLoaded && isSameAccount) {
+    if (!options.force && !recovery && current.isLoaded && isSameAccount) {
       return current.fills;
     }
 
-    if (options.force) {
-      this._getUserFillsByTimeMemo.clear();
-    }
-
-    // Quantize to 10-second boundary so near-simultaneous callers
-    // produce identical memoizee keys and share a single request.
-    const now =
+    // Bucket the start time so nearby callers share a memoized request.
+    // Hyperliquid defaults the omitted end time to its current time.
+    const timeBucket =
       Math.floor(Date.now() / CACHE_TIME_QUANTIZE_MS) * CACHE_TIME_QUANTIZE_MS;
     const historyDuration = timerUtils.getTimeDurationMs({ year: 2 });
-    const twoYearsAgo = now - historyDuration;
+    const twoYearsAgo = timeBucket - historyDuration;
 
     const params = {
-      user: accountAddress,
+      user: normalizedAccountAddress,
       startTime: twoYearsAgo,
-      endTime: now,
       aggregateByTime: true,
       // HL caps userFillsByTime at 2000 rows; reverse to keep the latest fills.
       reversed: true,
     };
 
-    const fillsRaw = options.force
-      ? await this.getUserFillsByTime(params)
-      : await this._getUserFillsByTimeMemo(params);
+    if (options.force) {
+      this._getUserFillsByTimeMemo.clear();
+    } else if (recovery) {
+      void this._getUserFillsByTimeMemo.delete(params);
+    }
+    const fillsRaw =
+      options.force || recovery
+        ? await this.getUserFillsByTime(params)
+        : await this._getUserFillsByTimeMemo(params);
     const fills = filterSupportedTradeHistoryFills(fillsRaw);
 
-    const activeAccount = await perpsActiveAccountAtom.get();
-    if (
-      activeAccount?.accountAddress?.toLowerCase() !== normalizedAccountAddress
-    ) {
-      return this._sortAndDedupeFills(fills);
-    }
-
-    // Merge with the latest atom after the request returns so WS appends or
-    // concurrent refreshes that landed during the REST call are preserved.
-    const latestCurrent = await perpsTradesHistoryDataAtom.get();
-    const shouldMergeLatest =
-      latestCurrent.accountAddress?.toLowerCase() === normalizedAccountAddress;
-    const sorted = this._sortAndDedupeFills(
-      shouldMergeLatest ? [...latestCurrent.fills, ...fills] : fills,
+    let storedFills: IFill[] | undefined;
+    await perpsTradesHistoryDataAtom.set(
+      (latest: IPerpsTradesHistoryDataAtom) => {
+        const activeAccount: IPerpsActiveAccountAtom = jotaiDefaultStore.get(
+          perpsActiveAccountAtom.atom(),
+        );
+        // The active account or recovery can change during the request.
+        if (
+          activeAccount.accountAddress?.toLowerCase() !==
+            normalizedAccountAddress ||
+          this._tradesHistoryRecoveries.get(normalizedAccountAddress) !==
+            recovery
+        ) {
+          return latest;
+        }
+        const sameAccount =
+          latest.accountAddress?.toLowerCase() === normalizedAccountAddress;
+        // Keep WebSocket fills that arrived while the history request was running.
+        const sorted = this._sortAndDedupeFills(
+          sameAccount ? [...latest.fills, ...fills] : fills,
+        );
+        storedFills = sorted;
+        return {
+          fills: sorted,
+          isLoaded: true,
+          latestTime: sorted[0]?.time ?? 0,
+          accountAddress: normalizedAccountAddress,
+        };
+      },
     );
 
-    const latestActiveAccount = await perpsActiveAccountAtom.get();
     if (
-      latestActiveAccount?.accountAddress?.toLowerCase() !==
-      normalizedAccountAddress
+      recovery &&
+      storedFills &&
+      this._tradesHistoryRecoveries.get(normalizedAccountAddress) === recovery
     ) {
-      return sorted;
+      this._tradesHistoryRecoveries.delete(normalizedAccountAddress);
     }
 
-    await perpsTradesHistoryDataAtom.set({
-      fills: sorted,
-      isLoaded: true,
-      latestTime: sorted[0]?.time ?? 0,
-      accountAddress: normalizedAccountAddress,
-    });
-
-    return sorted;
+    return storedFills ?? this._sortAndDedupeFills(fills);
   }
 
   @backgroundMethod()
@@ -1780,43 +1848,49 @@ export default class ServiceHyperliquid extends ServiceBase {
     newFills: IFill[],
     userAddress?: string,
   ): Promise<void> {
-    const current = await perpsTradesHistoryDataAtom.get();
-    if (!current.isLoaded || newFills.length === 0) {
-      return;
-    }
+    if (!newFills.length) return;
 
-    if (
-      userAddress &&
-      current.accountAddress &&
-      userAddress.toLowerCase() !== current.accountAddress.toLowerCase()
-    ) {
-      return;
-    }
+    await perpsTradesHistoryDataAtom.set(
+      (current: IPerpsTradesHistoryDataAtom) => {
+        if (
+          !current.isLoaded ||
+          (userAddress &&
+            current.accountAddress &&
+            userAddress.toLowerCase() !== current.accountAddress.toLowerCase())
+        ) {
+          return current;
+        }
 
-    const currentFillKeys = new Set(
-      current.fills.map((fill) => this._getFillKey(fill)),
+        const currentFillKeys = new Set(
+          current.fills.map((fill) => this._getFillKey(fill)),
+        );
+        const hasNewFill = newFills.some(
+          (fill) => !currentFillKeys.has(this._getFillKey(fill)),
+        );
+        if (!hasNewFill) {
+          return current;
+        }
+
+        const fills = this._sortAndDedupeFills([
+          ...filterSupportedTradeHistoryFills(newFills),
+          ...current.fills,
+        ]);
+
+        return {
+          ...current,
+          fills,
+          latestTime: fills[0]?.time ?? current.latestTime,
+        };
+      },
     );
-    const hasNewFill = newFills.some(
-      (fill) => !currentFillKeys.has(this._getFillKey(fill)),
-    );
-    if (!hasNewFill) {
-      return;
-    }
-
-    const fills = this._sortAndDedupeFills([
-      ...filterSupportedTradeHistoryFills(newFills),
-      ...current.fills,
-    ]);
-
-    await perpsTradesHistoryDataAtom.set({
-      ...current,
-      fills,
-      latestTime: fills[0]?.time ?? current.latestTime,
-    });
   }
 
   @backgroundMethod()
   async resetTradesHistory(): Promise<void> {
+    if (this._tradesHistoryRecoveries.size) {
+      this._tradesHistoryRecoveries.clear();
+      this._getUserFillsByTimeMemo.clear();
+    }
     await perpsTradesHistoryDataAtom.set({
       fills: [],
       isLoaded: false,
@@ -1916,6 +1990,18 @@ export default class ServiceHyperliquid extends ServiceBase {
     const allPerpMetas = await infoClient.allPerpMetas();
     markPerpsColdStartPerf('service_refresh_trading_meta_response', {
       dexCount: allPerpMetas?.length ?? 0,
+    });
+    allPerpMetas.forEach((meta, index) => {
+      if (meta?.collateralToken === undefined) {
+        return;
+      }
+      const dex =
+        index === 0
+          ? ''
+          : parseDexCoin(meta.universe?.[0]?.name ?? '').dexLabel;
+      if (dex !== undefined) {
+        this.collateralTokensByDex.set(dex, meta.collateralToken);
+      }
     });
     const perpMetaByDex = selectPerpMetasByDex(allPerpMetas);
     if (perpMetaByDex.length) {
@@ -2737,8 +2823,24 @@ export default class ServiceHyperliquid extends ServiceBase {
       },
     );
 
+    // Do not label collateral from another DEX as USDC. Unknown metadata
+    // keeps the USDC amount unavailable until the next metadata/WS update.
+    let usdcWithdrawable = new BigNumber(0);
+    let hasUnknownCollateral = false;
+    clearinghouseStates.forEach(([dex, state]) => {
+      if (!state) return;
+      const amount = new BigNumber(state.withdrawable || '0');
+      const collateralToken = this.collateralTokensByDex.get(dex);
+      if (collateralToken === 0)
+        usdcWithdrawable = usdcWithdrawable.plus(amount);
+      else if (collateralToken === undefined && !amount.isZero())
+        hasUnknownCollateral = true;
+    });
     const summary: IPerpsActiveAccountSummaryAtom = {
       accountAddress: activeAddress as IHex,
+      usdcWithdrawable: hasUnknownCollateral
+        ? undefined
+        : usdcWithdrawable.toFixed(),
       accountValue: aggregated.accountValue.toFixed(),
       totalMarginUsed: aggregated.totalMarginUsed.toFixed(),
       crossAccountValue: aggregated.crossAccountValue.toFixed(),
@@ -3449,17 +3551,20 @@ export default class ServiceHyperliquid extends ServiceBase {
      * whole switch holds one request; other callers begin theirs here.
      */
     requestId?: number;
+    isRestoration?: boolean;
   }): Promise<IChangeActiveAssetResult> {
     markPerpsColdStartPerf('service_change_active_asset_start', {
       coin: params.coin,
     });
     const requestId = params.requestId ?? this.beginActiveAssetChange();
+    const isCurrent = () =>
+      this.isActiveAssetChangeCurrent(requestId) &&
+      !this.activeAssetLoadCancelled;
     const oldActiveAsset = await perpsActiveAssetAtom.get();
-    this.rememberCommittedActiveAsset(oldActiveAsset);
-    const rollbackActiveAsset = this.lastCommittedActiveAsset ?? oldActiveAsset;
     const oldCoin = oldActiveAsset?.coin;
     const newCoin = params.coin;
-    const shouldSeedSubscriptionTarget = oldCoin !== newCoin;
+    const shouldSeedSubscriptionTarget =
+      !params.isRestoration && oldCoin !== newCoin;
     // A failure goes back to the last loaded asset, also from a coin a
     // superseded switch named without its metadata, e.g. when that coin is
     // asked for again.
@@ -3479,10 +3584,13 @@ export default class ServiceHyperliquid extends ServiceBase {
       };
     };
 
+    if (!isCurrent()) return supersededResult();
+    this.rememberCommittedActiveAsset(oldActiveAsset);
+    const rollbackActiveAsset = this.lastCommittedActiveAsset ?? oldActiveAsset;
+    if (params.isRestoration)
+      this.activeRestorationRollback = rollbackActiveAsset;
+
     try {
-      if (!this.isActiveAssetChangeCurrent(requestId)) {
-        return supersededResult();
-      }
       this.noteActiveAssetChangeWrite(requestId);
       if (shouldSeedSubscriptionTarget) {
         // The subscription runtime cannot see the UI-only optimistic
@@ -3497,7 +3605,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
       const { universesByDex, marginTablesMapByDex } =
         await this.getTradingUniverse();
-      if (!this.isActiveAssetChangeCurrent(requestId)) {
+      if (!isCurrent()) {
         return supersededResult();
       }
 
@@ -3593,9 +3701,12 @@ export default class ServiceHyperliquid extends ServiceBase {
         if (writesBefore) this.reopenActiveAssetChangeWrites(writesBefore);
         throw error;
       }
-      this.rememberCommittedActiveAsset(nextActiveAsset);
+      if (!isCurrent()) return supersededResult();
+      if (!params.isRestoration)
+        this.rememberCommittedActiveAsset(nextActiveAsset);
       if (oldCoin !== newCoin) {
         await perpsActiveAssetCtxAtom.set(undefined);
+        if (!isCurrent()) return supersededResult();
         schedulePerpsActiveAssetCtxDisplayUpdate({
           nextValue: undefined,
           immediate: true,
@@ -3639,6 +3750,23 @@ export default class ServiceHyperliquid extends ServiceBase {
   // Monotonic id so concurrent checkPerpsAccountStatus() calls resolving out
   // of order cannot overwrite newer results with stale ones
   private perpsAccountStatusCheckSeq = 0;
+
+  private pendingEnableTrading?: {
+    accountAddress: string;
+    accountId: string | null;
+    promise: Promise<void>;
+  };
+
+  // A successful on-chain approval must finish saving its credential before
+  // another check can create or replace an agent for the same user.
+  private readonly pendingAgentApprovals = new Map<
+    string,
+    Promise<IHyperLiquidAgentCredentialInfo | undefined>
+  >();
+
+  isAccountStatusCheckCurrent(checkSeq: number): boolean {
+    return checkSeq === this.perpsAccountStatusCheckSeq;
+  }
 
   private perpsAccountStatusChecksInFlight = 0;
 
@@ -3836,9 +3964,29 @@ export default class ServiceHyperliquid extends ServiceBase {
     } = {},
   ): Promise<void> {
     this.perpsAccountStatusChecksInFlight += 1;
+    let check: Promise<void> | undefined;
     try {
-      await this._checkPerpsAccountStatus(params);
+      const selectedAccount = await perpsActiveAccountAtom.get();
+      const accountAddress = selectedAccount.accountAddress?.toLowerCase();
+      const { accountId } = selectedAccount;
+      if (
+        this.pendingEnableTrading &&
+        this.pendingEnableTrading.accountAddress === accountAddress &&
+        this.pendingEnableTrading.accountId === accountId
+      ) {
+        return this.pendingEnableTrading.promise;
+      }
+
+      check = this._checkPerpsAccountStatus(selectedAccount, params);
+      this.pendingEnableTrading =
+        params.isEnableTradingTrigger && accountAddress
+          ? { accountAddress, accountId, promise: check }
+          : undefined;
+      await check;
     } finally {
+      if (this.pendingEnableTrading?.promise === check) {
+        this.pendingEnableTrading = undefined;
+      }
       this.perpsAccountStatusChecksInFlight -= 1;
       if (this.perpsAccountStatusChecksInFlight === 0) {
         this.perpsAccountStatusCheckIdleWaiters.forEach((resolve) => resolve());
@@ -3847,24 +3995,26 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
   }
 
-  private async _checkPerpsAccountStatus({
-    isEnableTradingTrigger = false,
-    preserveFundedBalances = false,
-  }: {
-    isEnableTradingTrigger?: boolean;
-    preserveFundedBalances?: boolean;
-  } = {}): Promise<void> {
+  private async _checkPerpsAccountStatus(
+    selectedAccount: IPerpsActiveAccountAtom,
+    {
+      isEnableTradingTrigger = false,
+      preserveFundedBalances = false,
+    }: {
+      isEnableTradingTrigger?: boolean;
+      preserveFundedBalances?: boolean;
+    } = {},
+  ): Promise<void> {
     const { infoClient } = hyperLiquidApiClients;
     this.perpsAccountStatusCheckSeq += 1;
     const checkSeq = this.perpsAccountStatusCheckSeq;
+    const isCurrent = () => this.isAccountStatusCheckCurrent(checkSeq);
     markPerpsColdStartPerf('service_check_account_status_start', {
       isEnableTradingTrigger,
     });
     const statusDetails: IPerpsActiveAccountStatusDetails =
       buildPerpsAccountStatusCheckInitialDetails();
-    let status: IPerpsActiveAccountStatusInfoAtom | undefined;
 
-    const selectedAccount = await perpsActiveAccountAtom.get();
     const accountAddress = selectedAccount.accountAddress?.toLowerCase() as
       | IHex
       | undefined;
@@ -3873,15 +4023,18 @@ export default class ServiceHyperliquid extends ServiceBase {
     try {
       clearTimeout(this.hideEnableTradingLoadingTimer);
       await perpsAccountLoadingInfoAtom.set(
-        (prev): IPerpsAccountLoadingInfo => ({
-          ...prev,
-          enableTradingLoading: true,
-          enableTradingTriggered: isEnableTradingTrigger,
-          enableTradingStatusPending: true,
-        }),
+        (prev): IPerpsAccountLoadingInfo =>
+          isCurrent()
+            ? {
+                ...prev,
+                enableTradingLoading: true,
+                enableTradingTriggered: isEnableTradingTrigger,
+                enableTradingStatusPending: true,
+              }
+            : prev,
       );
 
-      if (!accountAddress) {
+      if (!accountAddress || !isCurrent()) {
         return;
       }
 
@@ -3895,11 +4048,13 @@ export default class ServiceHyperliquid extends ServiceBase {
         this.exchangeService.setup({
           userAddress: accountAddress,
           userAccountId: selectedAccount.accountId ?? undefined,
+          checkSeq,
         }),
         !isActivated
           ? infoClient.userRole({ user: accountAddress })
           : Promise.resolve(null),
       ]);
+      if (!isCurrent()) return;
       if (!isActivated && userRoleResult) {
         isActivated = userRoleResult.role !== 'missing';
       }
@@ -3944,6 +4099,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
         await this.checkBuilderFeeStatus({
           accountAddress,
+          checkSeq,
           accountId: selectedAccount.accountId,
           isEnableTradingTrigger,
           statusDetails,
@@ -3954,19 +4110,38 @@ export default class ServiceHyperliquid extends ServiceBase {
         // but do not issue that request while entering Perps.
         statusDetails.internalRebateBoundOk = true;
 
-        agentCredential = await this.checkAgentStatus({
+        if (!isCurrent()) return;
+        const previousApproval = this.pendingAgentApprovals.get(accountAddress);
+        if (previousApproval) {
+          await previousApproval.catch(() => undefined);
+          if (!isCurrent()) return;
+        }
+        const agentCheck = this.checkAgentStatus({
           accountAddress,
+          checkSeq,
           accountId: selectedAccount.accountId,
           isEnableTradingTrigger,
           statusDetails,
         });
+        if (isEnableTradingTrigger)
+          this.pendingAgentApprovals.set(accountAddress, agentCheck);
+        try {
+          agentCredential = await agentCheck;
+        } finally {
+          if (this.pendingAgentApprovals.get(accountAddress) === agentCheck) {
+            this.pendingAgentApprovals.delete(accountAddress);
+          }
+        }
 
+        if (!isCurrent()) return;
         if (agentCredential) {
           // TODO setupMasterWallet, setupAgentWallet
           await this.exchangeService.setup({
             userAddress: accountAddress,
             agentCredential,
+            checkSeq,
           });
+          if (!isCurrent()) return;
 
           statusDetails.internalRebateBoundOk = true;
           statusDetails.referralCodeOk = true;
@@ -3974,6 +4149,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           // Check abstraction mode — requires user wallet signature
           // Placed after referralCodeOk so a signature rejection doesn't block other status
           const currentMode = await this.fetchUserAbstraction(accountAddress);
+          if (!isCurrent()) return;
           const isAbstractionCorrect =
             isHyperLiquidAbstractionModeEnabled(currentMode);
           if (isAbstractionCorrect) {
@@ -3985,7 +4161,9 @@ export default class ServiceHyperliquid extends ServiceBase {
               userAccountId: selectedAccount.accountId,
               userAddress: accountAddress,
               abstraction: 'unifiedAccount',
+              checkSeq,
             });
+            if (!isCurrent()) return;
             invalidateUserAbstractionRawCache(
               this.fetchUserAbstractionRawWithCache,
               accountAddress,
@@ -3997,31 +4175,33 @@ export default class ServiceHyperliquid extends ServiceBase {
           }
         }
       }
+    } catch (error) {
+      if (isCurrent()) throw error;
+      return;
     } finally {
-      // Only the latest check may commit shared status/loading state; a stale
-      // check resolving late must not clobber a newer check's result
-      if (checkSeq === this.perpsAccountStatusCheckSeq) {
-        status = {
-          accountAddress: accountAddress || null,
-          details: statusDetails,
-        };
-        await perpsActiveAccountStatusInfoAtom.set(status);
-        await perpsAccountLoadingInfoAtom.set(
-          (prev): IPerpsAccountLoadingInfo => ({
-            ...prev,
-            enableTradingStatusPending: false,
-          }),
+      // A newer check can start while either atom write or the timer is pending.
+      if (isCurrent()) {
+        await perpsActiveAccountStatusInfoAtom.set((prev) =>
+          isCurrent()
+            ? { accountAddress: accountAddress ?? null, details: statusDetails }
+            : prev,
         );
-
+        await perpsAccountLoadingInfoAtom.set((prev) =>
+          isCurrent() ? { ...prev, enableTradingStatusPending: false } : prev,
+        );
+      }
+      if (isCurrent()) {
         clearTimeout(this.hideEnableTradingLoadingTimer);
         this.hideEnableTradingLoadingTimer = setTimeout(async () => {
-          await perpsAccountLoadingInfoAtom.set(
-            (prev): IPerpsAccountLoadingInfo => ({
-              ...prev,
-              enableTradingLoading: false,
-              enableTradingTriggered: false,
-              enableTradingStatusPending: false,
-            }),
+          await perpsAccountLoadingInfoAtom.set((prev) =>
+            isCurrent()
+              ? {
+                  ...prev,
+                  enableTradingLoading: false,
+                  enableTradingTriggered: false,
+                  enableTradingStatusPending: false,
+                }
+              : prev,
           );
         }, 0);
       }
@@ -4122,19 +4302,23 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private async checkAgentStatus({
     accountAddress,
+    checkSeq,
     accountId,
     isEnableTradingTrigger,
     statusDetails,
   }: {
     accountAddress: IHex;
+    checkSeq: number;
     accountId: string | null;
     isEnableTradingTrigger: boolean;
     statusDetails: IPerpsActiveAccountStatusDetails;
   }) {
+    const signingOptions = { expectedAccountAddress: accountAddress, checkSeq };
     let agentCredential: IHyperLiquidAgentCredentialInfo | undefined;
     const extraAgents = await this.fetchExtraAgentsWithCache({
       user: accountAddress,
     });
+    if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
     const now = Date.now();
     const validThreshold =
       now +
@@ -4261,8 +4445,11 @@ export default class ServiceHyperliquid extends ServiceBase {
           !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
       );
     }
+    if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
     if (!agentCredential && isEnableTradingTrigger) {
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
+      const { ethers } = await import('ethersV6');
+      if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
       this.fetchExtraAgentsWithCache.clear();
       try {
         const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -4297,7 +4484,9 @@ export default class ServiceHyperliquid extends ServiceBase {
                 {
                   agentName: agentNameToRemove,
                 },
+                signingOptions,
               );
+              if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
               defaultLogger.perp.agentLifeCycle.trackReason({
                 reason: 'agent_removed_for_slot_recovery',
                 accountAddress,
@@ -4316,6 +4505,8 @@ export default class ServiceHyperliquid extends ServiceBase {
               const { infoClient } = hyperLiquidApiClients;
 
               while (Date.now() - pollStartTime < pollTimeoutMs) {
+                if (!this.isAccountStatusCheckCurrent(checkSeq))
+                  return undefined;
                 try {
                   const currentExtraAgents = await pTimeout(
                     infoClient.extraAgents({
@@ -4363,16 +4554,20 @@ export default class ServiceHyperliquid extends ServiceBase {
         // {name} valid_until 1765710491688
         const agentNameToApproveWithValidUntil = `${agentNameToApprove} valid_until ${validUntil}`;
         const approveAgentFn = () =>
-          this.exchangeService.approveAgent({
-            agent: agentAddress,
-            agentName:
-              agentNameToApproveWithValidUntil as EHyperLiquidAgentName,
-            // agentName: EHyperLiquidAgentName.Official,
-            authorize: true,
-          });
+          this.exchangeService.approveAgent(
+            {
+              agent: agentAddress,
+              agentName:
+                agentNameToApproveWithValidUntil as EHyperLiquidAgentName,
+              // agentName: EHyperLiquidAgentName.Official,
+              authorize: true,
+            },
+            signingOptions,
+          );
         let retryTimes = 5;
         let approveAgentResult: IApiRequestResult | undefined;
         while (retryTimes >= 0) {
+          if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
           try {
             retryTimes -= 1;
             approveAgentResult = await approveAgentFn();
@@ -4551,15 +4746,18 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private async checkBuilderFeeStatus({
     accountAddress,
+    checkSeq,
     accountId,
     isEnableTradingTrigger,
     statusDetails,
   }: {
     accountAddress: IHex;
+    checkSeq: number;
     accountId: string | null;
     isEnableTradingTrigger: boolean;
     statusDetails: IPerpsActiveAccountStatusDetails;
   }) {
+    const signingOptions = { expectedAccountAddress: accountAddress, checkSeq };
     const { expectBuilderAddress, expectMaxBuilderFee } =
       await this.getBuilderFeeConfig();
 
@@ -4568,6 +4766,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAddress: accountAddress,
         builderAddress: expectBuilderAddress,
       });
+      if (!this.isAccountStatusCheckCurrent(checkSeq)) return;
       if (maxBuilderFee === expectMaxBuilderFee) {
         statusDetails.builderFeeOk = true;
       } else {
@@ -4587,12 +4786,15 @@ export default class ServiceHyperliquid extends ServiceBase {
       if (maxBuilderFee !== expectMaxBuilderFee && isEnableTradingTrigger) {
         this.getUserApprovedMaxBuilderFeeWithCache.clear();
         const approveBuilderFeeResult =
-          await this.exchangeService.approveBuilderFee({
-            builder: expectBuilderAddress as IHex,
-            maxFeeRate: `${new BigNumber(expectMaxBuilderFee)
-              .div(1000)
-              .toFixed()}%`,
-          });
+          await this.exchangeService.approveBuilderFee(
+            {
+              builder: expectBuilderAddress as IHex,
+              maxFeeRate: `${new BigNumber(expectMaxBuilderFee)
+                .div(1000)
+                .toFixed()}%`,
+            },
+            signingOptions,
+          );
         if (
           approveBuilderFeeResult.status === 'ok' &&
           approveBuilderFeeResult.response.type === 'default'
@@ -4649,8 +4851,15 @@ export default class ServiceHyperliquid extends ServiceBase {
     accountId?: string;
   }) {
     try {
-      const selectedAccount = await perpsActiveAccountAtom.get();
-      const accountId = signatureInfo.accountId || selectedAccount.accountId;
+      const selectedAccount = signatureInfo.accountId
+        ? undefined
+        : await perpsActiveAccountAtom.get();
+      const accountId =
+        signatureInfo.accountId ??
+        (selectedAccount?.accountAddress?.toLowerCase() ===
+        signatureInfo.signerAddress.toLowerCase()
+          ? selectedAccount.accountId
+          : null);
 
       const refInfo = await this.getRebateBindingReferenceInfo({
         accountId,
@@ -4675,11 +4884,13 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async notifyHyperliquidAccountBind({
+    accountId: signedAccountId,
     signerAddress,
     action,
     nonce,
     signature,
   }: {
+    accountId?: string;
     signerAddress: string;
     action: {
       type: string;
@@ -4696,19 +4907,24 @@ export default class ServiceHyperliquid extends ServiceBase {
       return;
     }
     try {
-      // Get account info from current active perps account
-      let accountId: string | undefined;
+      const activeAccount = signedAccountId
+        ? undefined
+        : await perpsActiveAccountAtom.get();
+      const accountId =
+        signedAccountId ??
+        (activeAccount?.accountAddress?.toLowerCase() ===
+        signerAddress.toLowerCase()
+          ? (activeAccount.accountId ?? undefined)
+          : undefined);
       let accountName: string | undefined;
-      const activeAccount = await perpsActiveAccountAtom.get();
-      if (activeAccount?.accountId) {
-        accountId = activeAccount.accountId;
+      if (accountId) {
         const walletId = accountUtils.getWalletIdFromAccountId({
-          accountId: activeAccount.accountId,
+          accountId,
         });
         const [wallet, account] = await Promise.all([
           this.backgroundApi.serviceAccount.getWallet({ walletId }),
           this.backgroundApi.serviceAccount.getDBAccount({
-            accountId: activeAccount.accountId,
+            accountId,
           }),
         ]);
         if (wallet?.name && account?.name) {
@@ -4761,6 +4977,8 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async disposeExchangeClients() {
+    this.perpsAccountStatusCheckSeq += 1;
+    this.pendingEnableTrading = undefined;
     await this.exchangeService.dispose();
     await perpsActiveAccountStatusInfoAtom.set(
       (_prev): IPerpsActiveAccountStatusInfoAtom => ({
