@@ -524,7 +524,10 @@ export type IDBCloudSyncItem = IDBBaseObject & {
   serverUploaded: boolean;
 
   // A local deletion waiting for the key of this record's Cloud space.
+  // Reused by both Public Account (v1/v2/v3) and QrWallet offline deferred deletions
+  // to avoid bumping LOCAL_DB_VERSION; split into dedicated fields on the next schema migration.
   pendingPublicAccountDeletionAt?: number;
+  // Identity hash used only by Public Account deferred deletions (unused by QrWallet).
   pendingPublicAccountDeletionHash?: string;
 
   // IndexedDB-only proof of an exact, atomically applied remote hardware tombstone.
