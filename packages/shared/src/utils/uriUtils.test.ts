@@ -709,5 +709,22 @@ describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
     expect(
       uriUtils.sanitizeTextForTelemetry('app.example.com/login?session=secret'),
     ).toBe('app.example.com/login');
+    expect(uriUtils.sanitizeTextForTelemetry('example.com?token=secret')).toBe(
+      'example.com',
+    );
+    expect(uriUtils.sanitizeTextForTelemetry('example.com#session=1')).toBe(
+      'example.com',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'user:pass@app.example.com:8443?token=secret',
+      ),
+    ).toBe('app.example.com:8443');
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'localhost:3000?token=secret',
+        'localhost:3000?token=secret',
+      ),
+    ).toBe('localhost:3000');
   });
 });

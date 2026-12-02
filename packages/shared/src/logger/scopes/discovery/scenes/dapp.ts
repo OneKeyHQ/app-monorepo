@@ -31,7 +31,10 @@ export class DappScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 
@@ -47,7 +50,10 @@ export class DappScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 

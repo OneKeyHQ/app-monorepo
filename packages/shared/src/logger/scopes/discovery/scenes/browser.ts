@@ -35,7 +35,7 @@ export class BrowserScene extends BaseScene {
         ...tab,
         url: tab.url ? uriUtils.sanitizeUrlForTelemetry(tab.url) : tab.url,
         title: tab.title
-          ? uriUtils.sanitizeTextForTelemetry(tab.title)
+          ? uriUtils.sanitizeTextForTelemetry(tab.title, tab.url)
           : tab.title,
       })),
     );
@@ -57,7 +57,10 @@ export class BrowserScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 
@@ -67,7 +70,10 @@ export class BrowserScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 
@@ -81,7 +87,10 @@ export class BrowserScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 
@@ -95,7 +104,10 @@ export class BrowserScene extends BaseScene {
     return {
       ...params,
       dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
     };
   }
 
