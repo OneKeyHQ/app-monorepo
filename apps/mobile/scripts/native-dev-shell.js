@@ -174,9 +174,11 @@ function getNativeRuntimeBundleUrl({
 
 // Direct loopback HTTP GET that never routes through HTTP_PROXY/HTTPS_PROXY
 // even when NODE_USE_ENV_PROXY=1 is enabled without NO_PROXY=127.0.0.1.
+// Explicitly disable http.globalAgent because Node 24 configures globalAgent
+// from proxy env vars when NODE_USE_ENV_PROXY=1.
 function fetchLoopback(url, { signal } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.get(url, { signal }, (res) => {
+    const req = http.get(url, { agent: false, signal }, (res) => {
       const status = res.statusCode ?? 0;
       resolve({
         ok: status >= 200 && status < 300,
