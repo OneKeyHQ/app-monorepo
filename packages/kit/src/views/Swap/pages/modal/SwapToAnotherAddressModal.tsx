@@ -22,6 +22,7 @@ import {
   useSwapManualSelectQuoteProvidersAtom,
   useSwapQuoteCurrentSelectAtom,
   useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { buildSwapManualProviderSelectionIntent } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
@@ -77,6 +78,7 @@ const SwapToAnotherAddressPage = () => {
 
   const [, setSettings] = useSettingsAtom();
   const [, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const [selectedQuote] = useSwapQuoteCurrentSelectAtom();
   const [, setSwapManualSelectQuote] = useSwapManualSelectQuoteProvidersAtom();
   const intl = useIntl();
@@ -154,8 +156,8 @@ const SwapToAnotherAddressPage = () => {
       setSettings((v) => ({
         ...v,
         swapEnableRecipientAddress: true,
-        swapToAnotherAccountSwitchOn: true,
       }));
+      setRecipientEnabled(true);
       setSwapToAddress((v) => ({
         ...v,
         address: finallyAddress,
@@ -173,18 +175,16 @@ const SwapToAnotherAddressPage = () => {
       navigation,
       selectedQuote,
       setSettings,
+      setRecipientEnabled,
       setSwapManualSelectQuote,
       setSwapToAddress,
     ],
   );
 
   const handleOnCancel = useCallback(() => {
-    setSettings((v) => ({
-      ...v,
-      swapToAnotherAccountSwitchOn: false,
-    }));
+    setRecipientEnabled(false);
     setSwapToAddress((v) => ({ ...v, address: undefined }));
-  }, [setSwapToAddress, setSettings]);
+  }, [setSwapToAddress, setRecipientEnabled]);
 
   return editorAccountInfo && networkId ? (
     <Page scrollEnabled>

@@ -25,6 +25,7 @@ import {
   swapSelectedTokensColdStartContextAtom,
   swapStockExecutionTokensAtom,
   swapStockSelectedTokenAtom,
+  swapToAnotherAccountAddressAtom,
   swapToTokenAmountAtom,
   swapTypeSwitchAtom,
   useSwapStockSelectedTokenAtom,
@@ -104,6 +105,14 @@ export const SwapProviderMirror = memo(
         hasInitializedSelectedTokensRef.current = true;
       }
       if (initialSelectedTokensOnInit) {
+        if (storeName === EJotaiContextStoreNames.swapStockFunding) {
+          store.set(swapToAnotherAccountAddressAtom(), {
+            enabled: false,
+            address: undefined,
+            networkId: undefined,
+            accountInfo: undefined,
+          });
+        }
         const initialSwapType =
           getVisibleSwapTabSwitchType(initialSelectedTokensOnInit.swapType) ??
           ESwapTabSwitchType.SWAP;

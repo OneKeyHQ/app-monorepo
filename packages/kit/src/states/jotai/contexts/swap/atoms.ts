@@ -23,6 +23,7 @@ import {
   type ISwapProPositionsRuntimeData,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapProPositionsCacheUtils';
 import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
+import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
@@ -240,10 +241,33 @@ export const {
   atom: swapToAnotherAccountAddressAtom,
   use: useSwapToAnotherAccountAddressAtom,
 } = contextAtom<{
+  // Funding owns its switch; existing Swap surfaces retain the global preference.
+  enabled?: boolean;
   networkId: string | undefined;
   address: string | undefined;
   accountInfo: IAccountSelectorActiveAccountInfo | undefined;
 }>({ networkId: undefined, address: undefined, accountInfo: undefined });
+
+export function useSwapToAnotherAccountSwitch() {
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [settings, setSettings] = useSettingsAtom();
+  const enabled = recipient.enabled ?? settings.swapToAnotherAccountSwitchOn;
+  const isScoped = recipient.enabled !== undefined;
+  const setEnabled = useCallback(
+    (value: boolean) => {
+      if (isScoped) {
+        setRecipient((prev) => ({ ...prev, enabled: value }));
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          swapToAnotherAccountSwitchOn: value,
+        }));
+      }
+    },
+    [isScoped, setRecipient, setSettings],
+  );
+  return [enabled, setEnabled] as const;
+}
 
 // swap select token
 export const {

@@ -21,7 +21,6 @@ export interface ITokenSelectorPopoverProps {
   disableNativeToken?: boolean;
   isTokenDisabled?: (token: IToken) => boolean;
   sortTokensByValue?: boolean;
-  stockFundingToken?: ISwapToken;
 }
 
 export function TokenSelectorPopover({
@@ -35,7 +34,6 @@ export function TokenSelectorPopover({
   disableNativeToken,
   isTokenDisabled,
   sortTokensByValue,
-  stockFundingToken,
 }: ITokenSelectorPopoverProps) {
   const intl = useIntl();
   return (
@@ -56,7 +54,6 @@ export function TokenSelectorPopover({
           enabledNum={[0]}
         >
           <TokenList
-            stockFundingToken={stockFundingToken}
             currentSelectToken={currentSelectToken}
             onTradePress={() => {
               onOpenChange(false);

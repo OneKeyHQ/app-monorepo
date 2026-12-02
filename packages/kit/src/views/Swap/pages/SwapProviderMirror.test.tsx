@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
-import { act, render } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+
+import { act, render, renderHook } from '@testing-library/react';
 
 import type { ISwapInputAmountDraft } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -16,8 +18,10 @@ import {
   swapSelectToTokenAtom,
   swapSelectedTokensColdStartContextAtom,
   swapStockExecutionTokensAtom,
+  swapToAnotherAccountAddressAtom,
   swapToTokenAmountAtom,
   swapTypeSwitchAtom,
+  useSwapToAnotherAccountSwitch,
 } from '../../../states/jotai/contexts/swap/atoms';
 import { prepareMarketSwapEntry } from '../../../states/jotai/contexts/swap/prepareSwapProEntry';
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
@@ -26,6 +30,15 @@ import { getLatestHomeSelectedAccount } from '../utils/swapHomeSelectedAccountUt
 
 import { SwapProviderMirror } from './SwapProviderMirror';
 import { SwapModalRootProvider } from './SwapRootProvider';
+
+const mockSetSettings = jest.fn();
+const mockSettings = { swapToAnotherAccountSwitchOn: true };
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms'),
+  useSettingsAtom: () => [mockSettings, mockSetSettings],
+}));
 
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({}));
 
@@ -225,6 +238,54 @@ describe('Market modal initial token selection', () => {
     expect(stockStore.get(swapTypeSwitchAtom())).toBe(ESwapTabSwitchType.STOCK);
     expect(stockStore.get(swapSelectFromTokenAtom())).toEqual(stockToken);
     expect(stockStore.get(swapFromTokenAmountAtom())).toEqual(amount);
+  });
+
+  it('owns the funding recipient switch across editing, clearing and reopening', () => {
+    const stockStore = jotaiContextStore.getOrCreateStore({
+      storeName: modalStore,
+    });
+    const recipient = {
+      address: 'stock-recipient',
+      networkId: payToken.networkId,
+      accountInfo: undefined,
+    };
+    stockStore.set(swapToAnotherAccountAddressAtom(), recipient);
+    mockSetSettings.mockClear();
+    function Wrapper({ children }: PropsWithChildren) {
+      return (
+        <SwapProviderMirror
+          storeName={EJotaiContextStoreNames.swapStockFunding}
+          initialSelectedTokensOnInit={{
+            toToken: payToken,
+            clearInputAmounts: true,
+          }}
+        >
+          {children}
+        </SwapProviderMirror>
+      );
+    }
+    const funding = renderHook(useSwapToAnotherAccountSwitch, {
+      wrapper: Wrapper,
+    });
+    expect(funding.result.current[0]).toBe(false);
+    act(() => funding.result.current[1](true));
+    expect(funding.result.current[0]).toBe(true);
+    act(() => funding.result.current[1](false));
+    expect(funding.result.current[0]).toBe(false);
+    expect(mockSetSettings).not.toHaveBeenCalled();
+    expect(mockSettings.swapToAnotherAccountSwitchOn).toBe(true);
+    expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
+      recipient,
+    );
+    act(() => funding.result.current[1](true));
+    funding.unmount();
+    const reopened = renderHook(useSwapToAnotherAccountSwitch, {
+      wrapper: Wrapper,
+    });
+    expect(reopened.result.current[0]).toBe(false);
+    expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
+      recipient,
+    );
   });
 
   it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.LIMIT])(

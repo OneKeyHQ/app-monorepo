@@ -57,14 +57,14 @@ const SwapMainLandModalPage = () => {
   const [{ swapToAnotherAccountSwitchOn }, setSettings] = useSettingsAtom();
   useEffect(() => {
     // when modal swap open, reset swapToAnotherAccountSwitchOn
-    if (swapToAnotherAccountSwitchOn) {
+    if (!stockFunding && swapToAnotherAccountSwitchOn) {
       setSettings((v) => ({
         ...v,
         swapToAnotherAccountSwitchOn: false,
       }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setSettings]);
+  }, [setSettings, stockFunding]);
   useEffect(() => {
     if (importDeriveType && importNetworkId && activeAccount.ready) {
       void backgroundApiProxy.serviceNetwork.saveGlobalDeriveTypeForNetwork({
