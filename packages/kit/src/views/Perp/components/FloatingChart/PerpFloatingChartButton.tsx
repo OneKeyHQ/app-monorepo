@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { IconButton, Toast } from '@onekeyhq/components';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
+import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
@@ -18,6 +19,7 @@ import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearan
 function SupportedPerpFloatingChartButton() {
   const intl = useIntl();
   const { coin, displayName, mode } = useActiveTradeDisplay();
+  const [{ chartMode = 'native' }] = usePerpsCustomSettingsAtom();
   const appearance = usePerpsFloatingChartAppearance();
   const state = useSyncExternalStore(
     floatingChart.subscribe,
@@ -40,6 +42,7 @@ function SupportedPerpFloatingChartButton() {
       }
       await floatingChart.open(
         buildPerpsFloatingChartInstrument({
+          chartMode,
           coin,
           displayName,
           isSpot,
@@ -63,7 +66,7 @@ function SupportedPerpFloatingChartButton() {
         }),
       });
     }
-  }, [appearance, coin, displayName, intl, isShowingCoin, isSpot]);
+  }, [appearance, chartMode, coin, displayName, intl, isShowingCoin, isSpot]);
 
   const label = intl.formatMessage({
     id: ETranslations.perp_chart_floating_window__title,

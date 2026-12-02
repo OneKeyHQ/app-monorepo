@@ -165,6 +165,16 @@ describe('floating chart renderer (web)', () => {
     ]);
   });
 
+  it('shows the latest trade where no candle has it', () => {
+    const { texts } = draw({
+      candles: [],
+      lastTradePrice: '0.012340',
+      changePercent: undefined,
+    });
+    expect(texts.map(({ text }) => text)).toContain('0.012340');
+    expect(texts.map(({ text }) => text)).not.toContain('--');
+  });
+
   it('dims prices that stopped being live', () => {
     const { texts, fills } = draw({ isStale: true });
     expect(texts.find(({ text }) => text === '60,790.0')?.color).toBe(

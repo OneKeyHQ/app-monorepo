@@ -11,6 +11,8 @@ final class FloatingChartRenderer {
     let instrument: FloatingChartInstrument
     let appearance: FloatingChartAppearance
     let candles: [FloatingChartCandle]
+    /// For when no candle has the latest price.
+    var lastTradePrice: String?
     let changePercent: Double?
     let isStale: Bool
   }
@@ -103,7 +105,8 @@ final class FloatingChartRenderer {
     let format = formatter(appearance.locale)
     let space = Self.size.width - 2 * Layout.padding
     let price = fitted(
-      content.candles.last.map { format.price($0.closeText) } ?? "--", appearance.fonts.semibold,
+      (content.candles.last?.closeText ?? content.lastTradePrice).map { format.price($0) } ?? "--",
+      appearance.fonts.semibold,
       size: 22, minimum: 12, width: space,
       content.isStale ? appearance.colors.textSubdued : appearance.colors.text)
     draw(price, x: Layout.padding, baseline: Layout.priceBaseline, context)

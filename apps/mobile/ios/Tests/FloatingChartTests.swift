@@ -18,6 +18,7 @@ struct FloatingChartTests {
     testColors()
     try testConfig()
     try testCandles()
+    testTrades()
     testSeries()
     testCalendarBuckets()
     testFormat()
@@ -75,6 +76,15 @@ struct FloatingChartTests {
       _ = try JSONDecoder().decode(FloatingChartConfig.self, from: Data(broken.utf8))
       preconditionFailure("An unknown color must be refused")
     } catch { checks += 1 }
+  }
+
+  private static func testTrades() {
+    let json = #"[{"coin":"BTC","px":"101.5","time":2000},{"coin":"BTC","px":"102.0","time":3000},"#
+      + #"{"coin":"ETH","px":"9.0","time":4000},{"coin":"BTC","px":"x","time":5000},{"coin":"BTC","px":"100.0","time":1000}]"#
+    expect(FloatingChartTrades.latestPrice(Data(json.utf8), coin: "BTC") == "102.0",
+      "The latest trade of the coin gives its price")
+    expect(FloatingChartTrades.latestPrice(Data("[]".utf8), coin: "BTC") == nil
+      && FloatingChartTrades.latestPrice(Data("null".utf8), coin: "BTC") == nil, "No trade, no price")
   }
 
   private static func testCandles() throws {
@@ -242,17 +252,19 @@ struct FloatingChartTests {
         closeText: String(format: "%.1f", close), trades: 1)
     }
     func content(dark: Bool = false, title: String = "BTCUSDC", candles: [FloatingChartCandle], change: Double? = 2.784,
-                 stale: Bool = false, locale: String = "en-US") throws -> FloatingChartRenderer.Content {
+                 stale: Bool = false, locale: String = "en-US", lastTradePrice: String? = nil) throws
+      -> FloatingChartRenderer.Content {
       let config = try JSONDecoder().decode(
         FloatingChartConfig.self, from: Data(configJSON(dark: dark, title: title, locale: locale).utf8))
       return FloatingChartRenderer.Content(
-        instrument: config.instrument, appearance: config.appearance, candles: candles, changePercent: change,
-        isStale: stale)
+        instrument: config.instrument, appearance: config.appearance, candles: candles,
+        lastTradePrice: lastTradePrice, changePercent: change, isStale: stale)
     }
     let contents: [(String, FloatingChartRenderer.Content)] = try [
       ("light", content(candles: candles)),
       ("dark", content(dark: true, candles: candles, change: -1.2)),
       ("loading", content(candles: [], change: nil)),
+      ("quiet", content(candles: [], change: nil, lastTradePrice: "0.012340")),
       ("stale", content(candles: candles, stale: true)),
       ("long", content(title: "FARTCOINUSDC", candles: candles.map {
         var tiny = $0
@@ -285,5 +297,7 @@ struct FloatingChartTests {
     }
     expect(columnHasCandle(images["light"]!) && !columnHasCandle(images["loading"]!),
       "The last candle stands before the right padding")
+    expect(images["quiet"]!.dataProvider!.data! as Data != images["loading"]!.dataProvider!.data! as Data,
+      "The latest trade's price shows where no candle has one")
   }
 }

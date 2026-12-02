@@ -5,13 +5,20 @@ import {
 
 let mockStoredInterval: string | undefined;
 
-jest.mock(
-  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage',
-  () => ({
-    readStoredTradingViewActiveInterval: (namespace: string) =>
-      namespace === 'perps' ? mockStoredInterval : undefined,
-  }),
-);
+// The interval both chart modes remember for Perps.
+jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+  __esModule: true,
+  default: {
+    syncStorage: {
+      getObject: () =>
+        mockStoredInterval
+          ? {
+              perps: { interval: mockStoredInterval, timestamp: 0, version: 1 },
+            }
+          : undefined,
+    },
+  },
+}));
 
 describe('perps floating chart instrument', () => {
   beforeEach(() => {
@@ -59,6 +66,7 @@ describe('perps floating chart instrument', () => {
     mockStoredInterval = '240';
     expect(
       buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
         coin: 'BTC',
         displayName: 'BTC',
         badge: 'Perp',
@@ -73,6 +81,7 @@ describe('perps floating chart instrument', () => {
     });
     expect(
       buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
         coin: '@107',
         displayName: 'HYPE/USDC',
         badge: 'Spot',
@@ -85,11 +94,31 @@ describe('perps floating chart instrument', () => {
     // The spot pair's earlier trades are left out of every Hyperliquid chart.
     expect(
       buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
         coin: '@142',
         displayName: 'UBTC/USDC',
         badge: 'Spot',
         isSpot: true,
       }).historyBoundary,
     ).toEqual({ startTime: 1_739_556_000_000, openingPriceCap: 98_998 });
+  });
+
+  it('shows the interval the chart mode shows', () => {
+    const build = (chartMode: 'native' | 'tradingView') =>
+      buildPerpsFloatingChartInstrument({
+        chartMode,
+        coin: 'BTC',
+        displayName: 'BTC',
+        badge: 'Perp',
+        isSpot: false,
+      }).interval.label;
+    // Left on 3m in TradingView: the Original chart shows 1H meanwhile.
+    mockStoredInterval = '3';
+    expect(build('tradingView')).toBe('3m');
+    expect(build('native')).toBe('1H');
+
+    mockStoredInterval = '15';
+    expect(build('tradingView')).toBe('15m');
+    expect(build('native')).toBe('15m');
   });
 });

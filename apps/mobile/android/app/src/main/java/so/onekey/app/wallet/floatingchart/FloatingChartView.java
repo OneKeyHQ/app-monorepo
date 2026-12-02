@@ -62,6 +62,7 @@ final class FloatingChartView extends View {
 
     private FloatingChartConfig config;
     private List<FloatingChartCandle> candles = Collections.emptyList();
+    @Nullable private String lastTradePrice;
     @Nullable private Double changePercent;
     private boolean isStale;
 
@@ -77,6 +78,7 @@ final class FloatingChartView extends View {
     void setConfig(FloatingChartConfig next) {
         if (!config.instrument.sameAs(next.instrument)) {
             candles = Collections.emptyList();
+            lastTradePrice = null;
             changePercent = null;
             isStale = false;
         }
@@ -86,6 +88,7 @@ final class FloatingChartView extends View {
 
     void setQuote(FloatingChartFeed.Quote quote) {
         candles = quote.candles;
+        lastTradePrice = quote.lastTradePrice;
         changePercent = quote.changePercent;
         isStale = quote.isStale;
         invalidate();
@@ -149,7 +152,8 @@ final class FloatingChartView extends View {
     private void drawQuote(Canvas canvas) {
         FloatingChartConfig.Appearance appearance = config.appearance;
         FloatingChartFormat format = format();
-        String price = candles.isEmpty() ? "--" : format.price(candles.get(candles.size() - 1).closeText);
+        String last = candles.isEmpty() ? lastTradePrice : candles.get(candles.size() - 1).closeText;
+        String price = last == null ? "--" : format.price(last);
         drawFitted(canvas, price, appearance.semiboldFont, 22, 12, WIDTH - 2 * PADDING,
             isStale ? appearance.textSubdued : appearance.text, PADDING, PRICE_BASELINE);
 

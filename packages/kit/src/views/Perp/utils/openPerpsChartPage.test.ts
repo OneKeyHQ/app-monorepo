@@ -86,10 +86,10 @@ const chartPage = [
   },
 ];
 
-async function open(coin: string, isSplitView = false) {
+async function open(coin: string, isSplitDetailActive = false) {
   const opened = openPerpsChartPage({
     coin,
-    getIsSplitView: () => isSplitView,
+    getIsSplitDetailActive: () => isSplitDetailActive,
   });
   mockUnlock?.();
   await opened;
@@ -129,7 +129,7 @@ describe('openPerpsChartPage', () => {
   it('waits for the user to unlock the app', async () => {
     const opened = openPerpsChartPage({
       coin: 'BTC',
-      getIsSplitView: () => false,
+      getIsSplitDetailActive: () => false,
     });
     await Promise.resolve();
     expect(mockOrder).toEqual([]);

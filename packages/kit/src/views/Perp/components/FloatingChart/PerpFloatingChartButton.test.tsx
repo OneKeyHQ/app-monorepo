@@ -25,6 +25,7 @@ const mockOpen = jest.fn<
 const mockClose = jest.fn(async () => undefined);
 const mockToastError = jest.fn<void, [unknown]>();
 const mockAppearance = { locale: 'en' };
+let mockChartMode: 'native' | 'tradingView' | undefined;
 
 jest.mock('react-intl', () => {
   const intl = { formatMessage: ({ id }: { id: string }) => id };
@@ -84,9 +85,16 @@ jest.mock('../../hooks/useActiveTradeDisplay', () => ({
 jest.mock('./usePerpsFloatingChartAppearance', () => ({
   usePerpsFloatingChartAppearance: () => mockAppearance,
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsCustomSettingsAtom: () => [{ chartMode: mockChartMode }],
+}));
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage',
-  () => ({ readStoredTradingViewActiveInterval: () => '15' }),
+  () => ({
+    readStoredTradingViewActiveInterval: () => '3',
+    // The Original chart has no 3m.
+    readTradingViewNativeActiveInterval: () => '15',
+  }),
 );
 
 function setState(state: IFloatingChartState) {
@@ -108,6 +116,7 @@ describe('floating chart button', () => {
     mockSupported = true;
     mockState = { isOpen: false };
     mockTrade = { coin: 'BTC', displayName: 'BTC', mode: 'perp' };
+    mockChartMode = undefined;
   });
   afterEach(cleanup);
 
@@ -129,6 +138,16 @@ describe('floating chart button', () => {
     });
     expect(mockOpen.mock.calls[0][1]).toBe(mockAppearance);
     expect(mockRequestPermission).not.toHaveBeenCalled();
+  });
+
+  it('opens on the interval of the TradingView chart in that mode', async () => {
+    mockChartMode = 'tradingView';
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][0].interval).toMatchObject({
+      label: '3m',
+      source: '3m',
+    });
   });
 
   it('names a spot pair as it trades', async () => {

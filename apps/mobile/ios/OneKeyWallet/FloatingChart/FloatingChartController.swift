@@ -30,6 +30,7 @@ final class FloatingChartController: NSObject {
   var onRestore: ((String) -> Void)?
 
   private static let startTimeout: TimeInterval = 5
+  private static let stopTimeout: TimeInterval = 2
   private var session: Session?
 
   private final class Session {
@@ -41,6 +42,7 @@ final class FloatingChartController: NSObject {
     var isPaused = false
     var possibleObservation: NSKeyValueObservation?
     var completions: [(Error?) -> Void]
+    var closeCompletions: [() -> Void] = []
 
     init(hostView: UIView, stream: FloatingChartStream, picture: AVPictureInPictureController,
          config: FloatingChartConfig, completion: @escaping (Error?) -> Void) {
@@ -107,10 +109,20 @@ final class FloatingChartController: NSObject {
     session.stream.show(appearance)
   }
 
-  func close() {
-    guard let session else { return }
+  /// Calls back once the window has gone. The system takes a moment to put the
+  /// picture away, and may not answer at all, e.g. while the app is suspended.
+  func close(completion: @escaping () -> Void = {}) {
+    guard let session else {
+      completion()
+      return
+    }
+    session.closeCompletions.append(completion)
     if session.isActive {
       session.picture.stopPictureInPicture()
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.stopTimeout) { [weak self, weak session] in
+        guard let self, let session, self.session === session else { return }
+        self.end(session, error: FloatingChartError.cancelled)
+      }
     } else {
       end(session, error: FloatingChartError.cancelled)
     }
@@ -136,6 +148,9 @@ final class FloatingChartController: NSObject {
     session.isActive = false
     session.finish(error ?? FloatingChartError.cancelled)
     if wasActive { onStateChange?(nil) }
+    let closed = session.closeCompletions
+    session.closeCompletions = []
+    closed.forEach { $0() }
   }
 
   /// The system lifts the picture out of a layer in the app's window. The layer

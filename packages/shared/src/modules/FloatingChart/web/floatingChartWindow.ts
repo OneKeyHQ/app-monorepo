@@ -117,6 +117,7 @@ export function mountFloatingChartWindow(
       instrument: config.instrument,
       appearance: config.appearance,
       candles: feedRef.current?.candles ?? [],
+      lastTradePrice: feedRef.current?.lastTradePrice,
       changePercent: feedRef.current?.changePercent,
       isStale: feedRef.current?.isStale ?? false,
     });

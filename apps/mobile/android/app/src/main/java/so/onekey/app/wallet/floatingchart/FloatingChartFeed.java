@@ -43,13 +43,20 @@ final class FloatingChartFeed {
 
     static final class Quote {
         final List<FloatingChartCandle> candles;
+        /**
+         * The latest trade's price as the exchange sent it, for a market with
+         * no trade in the candles' time. The app's price header shows it too.
+         */
+        @Nullable final String lastTradePrice;
         /** Null until it is known. */
         @Nullable final Double changePercent;
         /** The prices may have moved on since: nothing has arrived for a while. */
         final boolean isStale;
 
-        Quote(List<FloatingChartCandle> candles, @Nullable Double changePercent, boolean isStale) {
+        Quote(List<FloatingChartCandle> candles, @Nullable String lastTradePrice, @Nullable Double changePercent,
+              boolean isStale) {
             this.candles = candles;
+            this.lastTradePrice = lastTradePrice;
             this.changePercent = changePercent;
             this.isStale = isStale;
         }
@@ -76,6 +83,7 @@ final class FloatingChartFeed {
     @Nullable private FloatingChartSeries series;
     private double previousDayPrice;
     private double markPrice;
+    @Nullable private String lastTradePrice;
     @Nullable private WebSocket socket;
     /** Callbacks of a socket or a history request that was replaced are ignored. */
     private int socketGeneration;
@@ -101,6 +109,7 @@ final class FloatingChartFeed {
             series = new FloatingChartSeries(next.interval, next.historyBoundary);
             previousDayPrice = 0;
             markPrice = 0;
+            lastTradePrice = null;
             connectAttempts = 0;
             lastMessageAt = 0;
             startedAt = SystemClock.elapsedRealtime();
@@ -154,7 +163,7 @@ final class FloatingChartFeed {
         Double change = previousDayPrice > 0 && markPrice > 0
             // Against the mark price, as in the header of the app's chart page.
             ? (markPrice - previousDayPrice) / previousDayPrice * 100 : null;
-        listener.onQuote(new Quote(series.candles(), change, isStale()));
+        listener.onQuote(new Quote(series.candles(), lastTradePrice, change, isStale()));
     }
 
     private boolean isStale() {
@@ -326,6 +335,47 @@ final class FloatingChartFeed {
         }
         historyAttempts = 0;
         series.merge(candles);
+        publish();
+        if (series.candles().isEmpty()) fetchLatestTrade(current);
+    }
+
+    private void fetchLatestTrade(int current) {
+        if (instrument == null) return;
+        String coin = instrument.coin;
+        String body;
+        try {
+            body = new JSONObject().put("type", "recentTrades").put("coin", coin).toString();
+        } catch (JSONException error) {
+            throw new IllegalStateException(error);
+        }
+        Request request = new Request.Builder().url(INFO_URL).post(RequestBody.create(body, JSON)).build();
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call call, @NonNull IOException error) {
+                // Without it, the next trade arrives as a candle.
+            }
+
+            @Override
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                String price = readLatestTradePrice(response, coin);
+                if (price != null) run(() -> onLatestTrade(current, price));
+            }
+        });
+    }
+
+    @Nullable
+    private static String readLatestTradePrice(Response response, String coin) {
+        try (ResponseBody body = response.body()) {
+            if (!response.isSuccessful() || body == null) return null;
+            return FloatingChartTrades.latestPrice(new JSONArray(body.string()), coin);
+        } catch (IOException | JSONException error) {
+            return null;
+        }
+    }
+
+    private void onLatestTrade(int current, String price) {
+        if (series == null || current != historyGeneration) return;
+        lastTradePrice = price;
         publish();
     }
 }

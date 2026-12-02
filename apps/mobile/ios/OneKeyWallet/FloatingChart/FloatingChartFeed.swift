@@ -56,6 +56,10 @@ final class FloatingChartFeed: NSObject {
     return (markPrice - previousDayPrice) / previousDayPrice * 100
   }
 
+  /// The latest trade's price as the exchange sent it, for a market with no
+  /// trade in the candles' time. The app's price header shows it too.
+  private(set) var lastTradePrice: String?
+
   /// The prices may have moved on since: nothing has arrived for a while.
   var isStale: Bool { Date().timeIntervalSince(max(lastMessageAt, startedAt)) > Self.silenceLimit }
 
@@ -81,6 +85,7 @@ final class FloatingChartFeed: NSObject {
     series = nil
     previousDayPrice = nil
     markPrice = nil
+    lastTradePrice = nil
     lastMessageAt = .distantPast
     connectAttempts = 0
     historyAttempts = 0
@@ -248,6 +253,22 @@ final class FloatingChartFeed: NSObject {
       }
       self.historyAttempts = 0
       self.series?.merge(candles)
+      self.onChange()
+      if self.series?.candles.isEmpty == true { self.fetchLatestTrade(current) }
+    }.resume()
+  }
+
+  private func fetchLatestTrade(_ current: Int) {
+    guard let instrument, current == historyGeneration else { return }
+    var request = URLRequest(url: Self.infoURL)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: ["type": "recentTrades", "coin": instrument.coin])
+    session.dataTask(with: request) { [weak self] data, response, _ in
+      // Without it, the next trade arrives as a candle.
+      guard let self, current == self.historyGeneration, (response as? HTTPURLResponse)?.statusCode == 200,
+            let data, let price = FloatingChartTrades.latestPrice(data, coin: instrument.coin) else { return }
+      self.lastTradePrice = price
       self.onChange()
     }.resume()
   }

@@ -1,9 +1,12 @@
 /** @jest-environment jsdom */
 
+import type { ReactNode } from 'react';
+
 import { PerpsFloatingChartContainer } from '.';
 
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IFloatingChartAppearance,
   IFloatingChartState,
@@ -11,18 +14,56 @@ import type {
 
 let mockState: IFloatingChartState = { isOpen: false };
 let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
-let mockIsSplitView = false;
+let mockIsSplitDetailActive = false;
+let mockSyncLoadFails = false;
 let mockRestore: ((coin: string) => void) | undefined;
 const mockStateListeners = new Set<() => void>();
 const mockUpdate = jest.fn(async (_value: IFloatingChartAppearance) => {});
 const mockOpenPerpsChartPage = jest.fn<
   Promise<void>,
-  [{ coin: string; getIsSplitView: () => boolean }]
+  [{ coin: string; getIsSplitDetailActive: () => boolean }]
 >(async () => undefined);
 
 jest.mock('@onekeyhq/components', () => ({
-  useIsSplitView: () => mockIsSplitView,
+  useIsSplitDetailActive: () => mockIsSplitDetailActive,
 }));
+jest.mock('../../../components/ErrorBoundary', () => {
+  // Without the error reporting.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Component } = require('react') as typeof import('react');
+  class ErrorBoundarySimple extends Component<
+    { children: ReactNode; fallback: ReactNode },
+    { failed: boolean }
+  > {
+    override state = { failed: false };
+
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+
+    override render() {
+      return this.state.failed ? this.props.fallback : this.props.children;
+    }
+  }
+  return { ErrorBoundarySimple };
+});
+jest.mock(
+  '../../../views/Perp/components/FloatingChart/PerpsFloatingChartSync',
+  () => {
+    const actual = jest.requireActual<
+      typeof import('../../../views/Perp/components/FloatingChart/PerpsFloatingChartSync')
+    >('../../../views/Perp/components/FloatingChart/PerpsFloatingChartSync');
+    return {
+      get PerpsFloatingChartSync() {
+        // As a chunk that fails to load.
+        if (mockSyncLoadFails) {
+          throw new OneKeyLocalError('Loading chunk failed');
+        }
+        return actual.PerpsFloatingChartSync;
+      },
+    };
+  },
+);
 jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
   __esModule: true,
   default: {
@@ -61,7 +102,8 @@ describe('floating chart root container', () => {
     jest.clearAllMocks();
     mockState = { isOpen: false };
     mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
-    mockIsSplitView = false;
+    mockIsSplitDetailActive = false;
+    mockSyncLoadFails = false;
   });
   afterEach(cleanup);
 
@@ -90,16 +132,46 @@ describe('floating chart root container', () => {
     await waitFor(() =>
       expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(1),
     );
-    const [{ coin, getIsSplitView }] = mockOpenPerpsChartPage.mock.calls[0];
+    const [{ coin, getIsSplitDetailActive }] =
+      mockOpenPerpsChartPage.mock.calls[0];
     expect(coin).toBe('xyz:NVDA');
-    expect(getIsSplitView()).toBe(false);
+    expect(getIsSplitDetailActive()).toBe(false);
 
     // The layout as it is when the page is about to open.
-    mockIsSplitView = true;
+    mockIsSplitDetailActive = true;
     rerender(<PerpsFloatingChartContainer />);
-    expect(getIsSplitView()).toBe(true);
+    expect(getIsSplitDetailActive()).toBe(true);
 
     unmount();
     expect(mockRestore).toBeUndefined();
+  });
+
+  it('keeps the app up when the window cannot be kept in its look', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      mockSyncLoadFails = true;
+      const { container } = render(
+        <>
+          <PerpsFloatingChartContainer />
+          <span>app</span>
+        </>,
+      );
+      setState({ isOpen: true, coin: 'BTC' });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(container.textContent).toBe('app');
+      expect(mockUpdate).not.toHaveBeenCalled();
+
+      // The next window loads it again.
+      setState({ isOpen: false });
+      mockSyncLoadFails = false;
+      setState({ isOpen: true, coin: 'BTC' });
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

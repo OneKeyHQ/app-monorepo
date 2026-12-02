@@ -76,8 +76,9 @@ final class FloatingChartStream {
 
   private func enqueueFrame() {
     lastFrameAt = .now()
-    // A layer the system interrupted takes no frames until it is flushed.
-    if layer.status == .failed { layer.flush() }
+    // A layer the system interrupted, e.g. while the device was locked, takes
+    // no frames until it is flushed.
+    if layer.status == .failed || layer.requiresFlushToResumeDecoding { layer.flush() }
     guard let frame = makeFrame() else { return }
     layer.enqueue(frame)
   }
@@ -121,7 +122,7 @@ final class FloatingChartStream {
     renderer.draw(
       FloatingChartRenderer.Content(
         instrument: config.instrument, appearance: config.appearance, candles: feed.candles,
-        changePercent: feed.changePercent, isStale: feed.isStale),
+        lastTradePrice: feed.lastTradePrice, changePercent: feed.changePercent, isStale: feed.isStale),
       in: context)
   }
 

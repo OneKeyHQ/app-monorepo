@@ -62,11 +62,12 @@ async function setActiveInstrument({ mode, coin }: ITradeInstrument) {
 /** Brings up the chart page of an instrument, wherever the user is in the app. */
 export async function openPerpsChartPage({
   coin,
-  getIsSplitView,
+  getIsSplitDetailActive,
 }: {
   /** Hyperliquid coin id, e.g. `BTC`, `xyz:NVDA` or `@107`. */
   coin: string;
-  getIsSplitView: () => boolean;
+  /** Whether the split view shows the chart beside the trade page. */
+  getIsSplitDetailActive: () => boolean;
 }) {
   await whenAppUnlocked();
   const instrument: ITradeInstrument = {
@@ -83,8 +84,7 @@ export async function openPerpsChartPage({
     appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, instrument);
   }
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
-  // The split view shows the chart beside the trade page already.
-  if (getIsSplitView()) return;
+  if (getIsSplitDetailActive()) return;
   rootNavigationRef.current?.navigate(ERootRoutes.Main, {
     screen: ETabRoutes.Perp,
     // Back to a chart page that is open under another page, instead of

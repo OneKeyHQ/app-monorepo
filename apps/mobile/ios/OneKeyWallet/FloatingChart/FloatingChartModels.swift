@@ -139,6 +139,21 @@ extension FloatingChartCandle: Decodable {
   }
 }
 
+enum FloatingChartTrades {
+  /// The price of the coin's latest trade among the exchange's recent ones, as
+  /// the exchange sent it.
+  static func latestPrice(_ data: Data, coin: String) -> String? {
+    guard let trades = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+    var latest: (time: Double, price: String)?
+    for trade in trades {
+      guard trade["coin"] as? String == coin, let price = trade["px"] as? String, let value = Double(price),
+            value > 0, let time = (trade["time"] as? NSNumber)?.doubleValue else { continue }
+      if latest.map({ time > $0.time }) ?? true { latest = (time, price) }
+    }
+    return latest?.price
+  }
+}
+
 /// The requested candles, oldest first, and the ones to draw from them.
 struct FloatingChartSeries {
   /// More than the window can show, so it stays full as it is resized.

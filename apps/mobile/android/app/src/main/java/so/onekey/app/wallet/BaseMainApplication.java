@@ -426,6 +426,8 @@ public class BaseMainApplication extends Application implements ReactApplication
       backgroundPackages.add(new OneKeyNativeStorageMigrationPackage());
       backgroundPackages.add(new OneKeyTravelModeLaunchEpochPackage());
       backgroundPackages.add(new OneKeyMarketWidgetPackage());
+      // Travel Mode closes the floating chart from the background runtime.
+      backgroundPackages.add(new OneKeyFloatingChartPackage());
       manager.setReactPackages(backgroundPackages);
 
       ReactHost reactHost = getReactHost();

@@ -79,8 +79,7 @@ final class FloatingChartModule: RCTEventEmitter {
   @objc(close:rejecter:)
   func close(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      FloatingChartController.shared.close()
-      resolve(nil)
+      FloatingChartController.shared.close { resolve(nil) }
     }
   }
 

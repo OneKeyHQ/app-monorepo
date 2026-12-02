@@ -1,6 +1,10 @@
 import { getHyperliquidCandleHistoryBoundary } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/hyperliquidCandleUtils';
 import { DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
-import { readStoredTradingViewActiveInterval } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
+import {
+  readStoredTradingViewActiveInterval,
+  readTradingViewNativeActiveInterval,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
+import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IFloatingChartInstrument,
   IFloatingChartInterval,
@@ -41,11 +45,13 @@ export function getPerpsFloatingChartInterval(
 /** The trade instrument on the interval the Perps chart is on. */
 export function buildPerpsFloatingChartInstrument({
   badge,
+  chartMode,
   coin,
   displayName,
   isSpot,
 }: {
   badge: string;
+  chartMode: NonNullable<IPerpsCustomSettings['chartMode']>;
   coin: string;
   displayName: string;
   isSpot: boolean;
@@ -55,7 +61,11 @@ export function buildPerpsFloatingChartInstrument({
     title: isSpot ? displayName : `${displayName}USDC`,
     badge,
     interval: getPerpsFloatingChartInterval(
-      readStoredTradingViewActiveInterval('perps'),
+      // The Original chart keeps a TradingView-only interval for TradingView
+      // and shows its default meanwhile.
+      chartMode === 'native'
+        ? readTradingViewNativeActiveInterval('perps')
+        : readStoredTradingViewActiveInterval('perps'),
     ),
     historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };

@@ -1,15 +1,38 @@
-import { Suspense, lazy, useEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
-import { useIsSplitView } from '@onekeyhq/components';
+import { useIsSplitDetailActive } from '@onekeyhq/components';
 import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
+
+import { ErrorBoundarySimple } from '../../../components/ErrorBoundary';
 
 // Lazy: the chart's settings and the Perps navigation stay off the startup
 // graph.
-const PerpsFloatingChartSync = lazy(() =>
+const loadPerpsFloatingChartSync = () =>
   import('../../../views/Perp/components/FloatingChart/PerpsFloatingChartSync').then(
     (m) => ({ default: m.PerpsFloatingChartSync }),
-  ),
-);
+  );
+
+/** Should it fail to load, the window stays as it is and so does the app. */
+function OpenFloatingChartSync() {
+  // Made for each window, so the next one loads again after a failure.
+  const [PerpsFloatingChartSync] = useState(() =>
+    lazy(loadPerpsFloatingChartSync),
+  );
+  return (
+    <ErrorBoundarySimple fallback={null}>
+      <Suspense fallback={null}>
+        <PerpsFloatingChartSync />
+      </Suspense>
+    </ErrorBoundarySimple>
+  );
+}
 
 /**
  * Serves an open floating chart wherever the user is in the app: it stays in
@@ -20,9 +43,11 @@ export function PerpsFloatingChartContainer() {
     floatingChart.subscribe,
     floatingChart.getState,
   );
-  const isSplitView = useIsSplitView();
-  const isSplitViewRef = useRef(isSplitView);
-  isSplitViewRef.current = isSplitView;
+  // Whether the chart shows beside the trade page, which it does not when the
+  // user turned the split view off.
+  const isSplitDetailActive = useIsSplitDetailActive();
+  const isSplitDetailActiveRef = useRef(isSplitDetailActive);
+  isSplitDetailActiveRef.current = isSplitDetailActive;
 
   // Outside of the part that only mounts with an open window: the window
   // closes as the user returns from it.
@@ -33,16 +58,12 @@ export function PerpsFloatingChartContainer() {
           ({ openPerpsChartPage }) =>
             openPerpsChartPage({
               coin,
-              getIsSplitView: () => isSplitViewRef.current,
+              getIsSplitDetailActive: () => isSplitDetailActiveRef.current,
             }),
         );
       }),
     [],
   );
 
-  return isOpen ? (
-    <Suspense fallback={null}>
-      <PerpsFloatingChartSync />
-    </Suspense>
-  ) : null;
+  return isOpen ? <OpenFloatingChartSync /> : null;
 }

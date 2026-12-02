@@ -60,6 +60,25 @@ function retryDelay(attempts: number) {
   return Math.min(1000 * 2 ** Math.min(attempts, 5), RETRY_LIMIT_MS);
 }
 
+/** The price of the coin's latest trade among the exchange's recent ones. */
+function readLatestTradePrice(trades: unknown, coin: string) {
+  if (!Array.isArray(trades)) return undefined;
+  let latest: { time: number; price: string } | undefined;
+  trades.forEach((trade: { coin?: unknown; px?: unknown; time?: unknown }) => {
+    const { coin: tradeCoin, px, time } = trade ?? {};
+    if (
+      tradeCoin === coin &&
+      typeof px === 'string' &&
+      Number(px) > 0 &&
+      typeof time === 'number' &&
+      (!latest || time > latest.time)
+    ) {
+      latest = { time, price: px };
+    }
+  });
+  return latest?.price;
+}
+
 /**
  * The live candles and 24h change of one instrument, straight from the
  * exchange, the same as the iOS and Android windows get them.
@@ -82,6 +101,8 @@ export class FloatingChartFeed {
   private previousDayPrice: number | undefined;
 
   private markPrice: number | undefined;
+
+  private tradePrice: string | undefined;
 
   private socket: IFloatingChartSocket | undefined;
 
@@ -134,6 +155,14 @@ export class FloatingChartFeed {
     );
   }
 
+  /**
+   * The latest trade's price as the exchange sent it, for a market with no
+   * trade in the candles' time. The app's price header shows it too.
+   */
+  get lastTradePrice(): string | undefined {
+    return this.tradePrice;
+  }
+
   /** The prices may have moved on since: nothing has arrived for a while. */
   get isStale(): boolean {
     return (
@@ -170,6 +199,7 @@ export class FloatingChartFeed {
     this.series = undefined;
     this.previousDayPrice = undefined;
     this.markPrice = undefined;
+    this.tradePrice = undefined;
     this.lastMessageAt = 0;
     this.connectAttempts = 0;
     this.historyAttempts = 0;
@@ -335,6 +365,27 @@ export class FloatingChartFeed {
     }
     this.historyAttempts = 0;
     series.merge(candles);
+    this.onChange();
+    if (!series.candles.length) void this.fetchLatestTrade(current);
+  }
+
+  private async fetchLatestTrade(current: number) {
+    const { instrument } = this;
+    if (!instrument) return;
+    let trades: unknown;
+    try {
+      trades = await this.postInfo({
+        type: 'recentTrades',
+        coin: instrument.coin,
+      });
+    } catch {
+      // The next trade arrives as a candle.
+      return;
+    }
+    if (current !== this.historyGeneration) return;
+    const price = readLatestTradePrice(trades, instrument.coin);
+    if (price === undefined) return;
+    this.tradePrice = price;
     this.onChange();
   }
 }

@@ -53,6 +53,8 @@ export interface IFloatingChartContent {
   instrument: IFloatingChartInstrument;
   appearance: IFloatingChartAppearance;
   candles: IFloatingChartCandle[];
+  /** For when no candle has the latest price. */
+  lastTradePrice?: string;
   changePercent: number | undefined;
   isStale: boolean;
 }
@@ -247,9 +249,9 @@ class FloatingChartPainter {
   private drawQuote() {
     const { appearance, candles, changePercent, isStale } = this.content;
     const { colors } = appearance;
-    const last = candles.at(-1);
+    const price = candles.at(-1)?.closeText ?? this.content.lastTradePrice;
     this.drawFitted(
-      last ? this.format.price(last.closeText) : '--',
+      price === undefined ? '--' : this.format.price(price),
       'semibold',
       22,
       12,

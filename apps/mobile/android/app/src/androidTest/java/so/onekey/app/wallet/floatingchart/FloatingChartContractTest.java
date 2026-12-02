@@ -8,6 +8,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -116,6 +117,15 @@ public final class FloatingChartContractTest {
         assertEquals(27692, parsed.trades);
         assertThrows(JSONException.class, () -> FloatingChartCandle.parse(new JSONObject(json.toString()).put("h", "1")));
         assertThrows(JSONException.class, () -> FloatingChartCandle.parse(new JSONObject(json.toString()).put("o", "x")));
+    }
+
+    @Test
+    public void readsTheLatestTradePrice() throws JSONException {
+        JSONArray trades = new JSONArray("[{\"coin\":\"BTC\",\"px\":\"101.5\",\"time\":2000},"
+            + "{\"coin\":\"BTC\",\"px\":\"102.0\",\"time\":3000},{\"coin\":\"ETH\",\"px\":\"9.0\",\"time\":4000},"
+            + "{\"coin\":\"BTC\",\"px\":\"x\",\"time\":5000},{\"coin\":\"BTC\",\"px\":\"100.0\",\"time\":1000}]");
+        assertEquals("102.0", FloatingChartTrades.latestPrice(trades, "BTC"));
+        assertNull(FloatingChartTrades.latestPrice(new JSONArray(), "BTC"));
     }
 
     @Test

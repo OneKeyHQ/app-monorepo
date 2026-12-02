@@ -193,6 +193,30 @@ describe('floating chart feed (web)', () => {
     expect(feed.candles).toHaveLength(1);
   });
 
+  it('takes the price of the latest trade when no candle has one', async () => {
+    const feed = createFeed();
+    feed.start(instrument);
+    // No trade in the candles' time, as on a quiet spot market.
+    history[0]([]);
+    await flush();
+    expect(requests[1]).toEqual({ type: 'recentTrades', coin: 'BTC' });
+    history[1]([
+      { coin: 'BTC', px: '101.5', time: 2000 },
+      { coin: 'BTC', px: '102.0', time: 3000 },
+      { coin: 'ETH', px: '9.0', time: 4000 },
+      { coin: 'BTC', px: '100.0', time: 1000 },
+    ]);
+    await flush();
+    expect(feed.lastTradePrice).toBe('102.0');
+
+    // A market that traded in the candles' time needs no trades.
+    feed.start(instrument);
+    history[2]([candleJson(0, '1.0')]);
+    await flush();
+    expect(requests).toHaveLength(3);
+    expect(feed.lastTradePrice).toBeUndefined();
+  });
+
   it('ignores what arrives after it stopped or moved on', async () => {
     const feed = createFeed();
     feed.start(instrument);

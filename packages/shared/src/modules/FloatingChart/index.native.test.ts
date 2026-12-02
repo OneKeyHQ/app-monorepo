@@ -16,6 +16,7 @@ const mockAddListener = jest.fn(
   },
 );
 let mockMasked = false;
+let mockRuntimeState = 'active';
 
 jest.mock('react-native', () => ({
   NativeModules: {},
@@ -30,7 +31,10 @@ jest.mock('../../platformEnv', () => ({
   default: { isNativeBackgroundThread: false },
 }));
 jest.mock('../../travelMode', () => ({
-  travelModeManager: { isMaskingDataSync: () => mockMasked },
+  travelModeManager: {
+    isMaskingDataSync: () => mockMasked,
+    getRuntimeStateSync: () => mockRuntimeState,
+  },
 }));
 
 const instrument: IFloatingChartInstrument = {
@@ -75,6 +79,7 @@ describe('floating chart native module', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockMasked = false;
+    mockRuntimeState = 'active';
     platformEnv.isNativeBackgroundThread = false;
     NativeModules.OneKeyFloatingChart = { ...nativeModule };
   });
@@ -93,6 +98,14 @@ describe('floating chart native module', () => {
     expect(floatingChart.isSupported()).toBe(false);
 
     mockMasked = false;
+    // A Travel Mode change, until the app restarts into it or recovers.
+    for (const runtimeState of ['activating', 'transition-recovery']) {
+      mockRuntimeState = runtimeState;
+      expect(floatingChart.isSupported()).toBe(false);
+    }
+    mockRuntimeState = 'inactive';
+    expect(floatingChart.isSupported()).toBe(true);
+
     platformEnv.isNativeBackgroundThread = true;
     expect(floatingChart.isSupported()).toBe(false);
 
@@ -183,5 +196,13 @@ describe('floating chart native module', () => {
     );
     await floatingChart.close();
     expect(nativeModule.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the window from the background runtime, for Travel Mode', async () => {
+    platformEnv.isNativeBackgroundThread = true;
+    await floatingChart.close();
+    expect(nativeModule.close).toHaveBeenCalledTimes(1);
+    await floatingChart.update(appearance);
+    expect(nativeModule.update).not.toHaveBeenCalled();
   });
 });

@@ -32,13 +32,26 @@ const restoreListeners = new Set<(coin: string) => void>();
 // when the user leaves the app with the back button.
 let pendingRestore: string | undefined;
 
-function getNativeModule() {
-  // The window belongs to the UI runtime. Older binaries may receive the same
-  // JS update without having the module.
-  if (platformEnv.isNativeBackgroundThread) return undefined;
+// Older binaries may receive the same JS update without having the module.
+function getAnyRuntimeNativeModule() {
   return NativeModules.OneKeyFloatingChart as
     | IOneKeyFloatingChartNativeModule
     | undefined;
+}
+
+function getNativeModule() {
+  // The UI runtime opens the window and hears from it.
+  if (platformEnv.isNativeBackgroundThread) return undefined;
+  return getAnyRuntimeNativeModule();
+}
+
+// The window carries the wallet's name outside the app, which Travel Mode
+// hides, also while the app restarts into it or out of it.
+function isHiddenByTravelMode() {
+  return (
+    travelModeManager.isMaskingDataSync() ||
+    !['active', 'inactive'].includes(travelModeManager.getRuntimeStateSync())
+  );
 }
 
 function listen(nativeModule: IOneKeyFloatingChartNativeModule) {
@@ -59,11 +72,8 @@ function listen(nativeModule: IOneKeyFloatingChartNativeModule) {
 }
 
 const floatingChart: IFloatingChartModule = {
-  // The window carries the wallet's name outside the app, which Travel Mode
-  // hides.
   isSupported: () =>
-    Boolean(getNativeModule()?.isSupported) &&
-    !travelModeManager.isMaskingDataSync(),
+    Boolean(getNativeModule()?.isSupported) && !isHiddenByTravelMode(),
   async hasPermission() {
     const nativeModule = getNativeModule();
     return (await nativeModule?.hasPermission?.()) ?? Boolean(nativeModule);
@@ -83,8 +93,10 @@ const floatingChart: IFloatingChartModule = {
   async update(appearance) {
     await getNativeModule()?.update(JSON.stringify(appearance));
   },
+  // Answers once the window has gone. Either runtime: Travel Mode closes it
+  // from the background one.
   async close() {
-    await getNativeModule()?.close();
+    await getAnyRuntimeNativeModule()?.close();
   },
   getState: () => state,
   subscribe(listener) {
