@@ -178,6 +178,7 @@ export function useTooltipOpenState({
 
   const closeTooltip = useCallback(() => {
     return new Promise<void>((resolve) => {
+      clearHoverTimers();
       setForceClose(true);
       setIsShow(false);
       setIsHovered(false);
@@ -188,7 +189,7 @@ export function useTooltipOpenState({
         setForceClose(false);
       }, FORCE_CLOSE_RELEASE_MS);
     });
-  }, [setIsHovered]);
+  }, [clearHoverTimers, setIsHovered]);
 
   const openTooltip = useCallback(() => {
     return new Promise<void>((resolve) => {

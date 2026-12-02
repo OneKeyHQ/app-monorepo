@@ -11,6 +11,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { FAQAccordion } from '@onekeyhq/kit/src/views/Staking/components/FAQAccordion';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { DetailsSectionContainer } from './DetailsSectionContainer';
 
@@ -70,7 +71,10 @@ export function BorrowFAQSection({
   return (
     <DetailsSectionContainer
       title={intl.formatMessage({ id: ETranslations.global_faqs })}
-      titleTextProps={{ size: '$headingLg', color: '$text' }}
+      titleTextProps={{
+        size: platformEnv.isDesktop && media.gtMd ? '$headingXl' : '$headingLg',
+        color: '$text',
+      }}
       showDivider={false}
     >
       {isLoading && !hasFaqList ? (

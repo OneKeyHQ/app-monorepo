@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
+import { useId } from 'react';
 
 import { Accordion, Icon, Stack } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 type IFAQAccordionProps<T> = {
   items?: T[];
@@ -21,6 +23,7 @@ export function FAQAccordion<T>({
   renderTitle,
   renderContent,
 }: IFAQAccordionProps<T>) {
+  const faqContentId = useId();
   if (!items?.length) {
     return null;
   }
@@ -33,6 +36,9 @@ export function FAQAccordion<T>({
           <Accordion.Item value={itemKey} key={itemKey}>
             <Accordion.Trigger
               unstyled
+              {...(platformEnv.isDesktop
+                ? { 'aria-controls': `${faqContentId}-${index}` }
+                : undefined)}
               flexDirection="row"
               alignItems="center"
               justifyContent="space-between"
@@ -67,7 +73,13 @@ export function FAQAccordion<T>({
                 </>
               )}
             </Accordion.Trigger>
-            <Accordion.HeightAnimator transition="quick" overflow="hidden">
+            <Accordion.HeightAnimator
+              transition="quick"
+              overflow="hidden"
+              {...(platformEnv.isDesktop
+                ? { id: `${faqContentId}-${index}` }
+                : undefined)}
+            >
               <Accordion.Content
                 unstyled
                 p={0}
