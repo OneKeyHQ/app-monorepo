@@ -42,6 +42,7 @@ const credentialWrites = new Set<Promise<unknown>>();
 const simpleDbCredentialEntities: readonly string[] = [
   'lightning',
   'privacyChainKeys',
+  'dappConnection',
 ];
 type ICredentialResetState = { pending: boolean; generation?: string };
 let credentialResetState:

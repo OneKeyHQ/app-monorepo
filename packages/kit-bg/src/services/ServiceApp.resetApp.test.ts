@@ -2778,6 +2778,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           const store = request.result.createObjectStore('keyvaluepairs');
           store.put('fixture', 'simple_db_v5:lightning');
           store.put('fixture', 'simple_db_v5:privacyChainKeys');
+          store.put('fixture', 'simple_db_v5:dappConnection');
           store.put('keep', 'simple_db_v5:appStatus');
         };
         request.onsuccess = () => resolve(request.result);
