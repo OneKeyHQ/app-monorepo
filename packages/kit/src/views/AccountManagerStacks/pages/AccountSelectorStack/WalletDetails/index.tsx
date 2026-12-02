@@ -6,8 +6,8 @@ import { type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
+  Notice,
   SectionList,
   SizableText,
   Stack,
@@ -94,7 +94,7 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
+    <Notice
       fullBleed
       type="warning"
       title="该 Bot 钱包已停用"
@@ -563,7 +563,7 @@ function WalletDetailsView({
           </Stack>
         )}
         {isDeprecatedWallet ? (
-          <Alert
+          <Notice
             fullBleed
             type="warning"
             title={intl.formatMessage({
@@ -865,7 +865,7 @@ function WalletDetailsView({
 
       {platformEnv.isWebDappMode &&
       accountUtils.isHwWallet({ walletId: focusedWalletInfo?.wallet?.id }) ? (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.global_web_access_for_hardware_wallet_disconnected,

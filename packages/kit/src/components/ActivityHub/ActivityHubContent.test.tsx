@@ -238,7 +238,7 @@ jest.mock('@onekeyhq/components', () => {
       mockVisibilityListeners.add(listener);
       return () => mockVisibilityListeners.delete(listener);
     },
-    Alert: ({
+    Notice: ({
       title,
       renderTitle,
       ...props

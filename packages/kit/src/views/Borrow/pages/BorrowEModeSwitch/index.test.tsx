@@ -93,7 +93,7 @@ jest.mock('@onekeyhq/components', () => {
     ),
   });
   return {
-    Alert: ({
+    Notice: ({
       title,
       action,
     }: {

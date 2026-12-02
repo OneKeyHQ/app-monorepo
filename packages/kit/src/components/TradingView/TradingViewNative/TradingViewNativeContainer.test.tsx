@@ -410,6 +410,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   };
 });
 
+jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
+  useTradingViewNativeCompareSeries: () => new Map(),
+}));
 jest.mock('./data/useTradingViewNativeKLine', () => ({
   useTradingViewNativeKLine: (params: {
     onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
