@@ -47,9 +47,33 @@ function lifecycleScripts(directory) {
   return { version: manifest.version, scripts, implicitNodeGyp };
 }
 
-function publishedFileHashes(directory, expected) {
+function publishedFileHashes(directory, expected, options = {}) {
+  const { allowBuildOutputs = true } = options;
   const hashes = {};
   const realRoot = fs.realpathSync(directory);
+  const stack = [realRoot];
+  while (stack.length) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      const relative = path
+        .relative(realRoot, fullPath)
+        .split(path.sep)
+        .join('/');
+      if (entry.isSymbolicLink()) {
+        fail(`Unexpected symlink in checksum-less package: ${relative}`);
+      } else if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules') {
+          stack.push(fullPath);
+        }
+      } else if (
+        !Object.hasOwn(expected, relative) &&
+        !(allowBuildOutputs && relative.startsWith('build/'))
+      ) {
+        fail(`Unexpected file in checksum-less package: ${relative}`);
+      }
+    }
+  }
   for (const relative of Object.keys(expected).toSorted()) {
     const filename = path.resolve(directory, relative);
     const real = fs.realpathSync(filename);
@@ -277,7 +301,7 @@ function checkConfiguration(context, enableScripts) {
     );
 }
 
-function readInstalled(context, targetDirectory) {
+function readInstalled(context, targetDirectory, options = {}) {
   const statePath = path.join(context.root, 'node_modules/.yarn-state.yml');
   if (!fs.existsSync(statePath))
     fail('Yarn node_modules state is missing; installation is incomplete.');
@@ -328,6 +352,7 @@ function readInstalled(context, targetDirectory) {
               fileHashes: publishedFileHashes(
                 directory,
                 context.approvals.get(resolution).fileHashes,
+                { allowBuildOutputs: !options.executing },
               ),
             }
           : {}),
@@ -386,7 +411,7 @@ function checkExecution(context, manifestPath, lifecycleEvent) {
   const info = lifecycleScripts(directory);
   // Yarn's implicit node-gyp build uses shellcode without a lifecycle event.
   if (!LIFECYCLES.includes(lifecycleEvent) && !info.implicitNodeGyp) return;
-  const candidates = readInstalled(context, directory);
+  const candidates = readInstalled(context, directory, { executing: true });
   if (!candidates.length)
     fail(`Cannot identify package before lifecycle execution: ${manifestPath}`);
   for (const entry of candidates) verifyEntry(context, entry, true);

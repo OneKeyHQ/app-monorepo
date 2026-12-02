@@ -587,19 +587,41 @@ test('published files under build/ are verified; generated outputs do not replac
     }),
   };
   json(path.join(directory, 'node_modules/.yarn-state.yml'), {});
-  fs.writeFileSync(
-    path.join(packageDirectory, 'build/generated-output'),
-    'generated',
-  );
-  assert.deepEqual(
-    checker.publishedFileHashes(packageDirectory, expected),
-    expected,
-  );
   checker.checkExecution(
     context,
     path.join(packageDirectory, 'package.json'),
     'install',
   );
+  // Pre-existing unexpected files (including build outputs left by a prior
+  // rejected archive) must be rejected before running the lifecycle script.
+  fs.writeFileSync(
+    path.join(packageDirectory, 'build/generated-output'),
+    'generated',
+  );
+  assert.throws(
+    () =>
+      checker.checkExecution(
+        context,
+        path.join(packageDirectory, 'package.json'),
+        'install',
+      ),
+    /Unexpected file in checksum-less package: build\/generated-output/,
+  );
+  // Once installed, generated build outputs are permitted by checkInstalled
+  // while published files under build/ remain verified and extra non-build
+  // files are still rejected.
+  assert.deepEqual(
+    checker.publishedFileHashes(packageDirectory, expected),
+    expected,
+  );
+  checker.checkInstalled(context);
+  fs.writeFileSync(path.join(packageDirectory, 'unreviewed.js'), 'evil();\n');
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Unexpected file in checksum-less package: unreviewed\.js/,
+  );
+  fs.rmSync(path.join(packageDirectory, 'unreviewed.js'));
+  fs.rmSync(path.join(packageDirectory, 'build/generated-output'));
   fs.writeFileSync(archivePath, 'tampered-archive-with-extra-native-binary');
   assert.throws(
     () =>

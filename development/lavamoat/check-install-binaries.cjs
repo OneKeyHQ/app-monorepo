@@ -73,13 +73,28 @@ function checkEsbuild(directory, version) {
   );
 }
 
-function runYarn(args) {
+function resolveYarnEntry() {
+  const yarnRcPath = path.join(root, '.yarnrc.yml');
+  if (fs.existsSync(yarnRcPath)) {
+    const yarnRc = parse(fs.readFileSync(yarnRcPath, 'utf8')) || {};
+    if (typeof yarnRc.yarnPath === 'string' && yarnRc.yarnPath.trim()) {
+      const configured = path.resolve(root, yarnRc.yarnPath.trim());
+      if (fs.existsSync(configured)) return configured;
+    }
+  }
   const execPath = process.env.npm_execpath;
   if (execPath && /\.[cm]?js$/i.test(execPath) && fs.existsSync(execPath)) {
-    return run([execPath, ...args]);
+    return execPath;
   }
-  const executable = process.platform === 'win32' ? 'yarn.cmd' : 'yarn';
-  return run(args, executable);
+  return null;
+}
+
+function runYarn(args) {
+  const yarnEntry = resolveYarnEntry();
+  if (yarnEntry) {
+    return run([yarnEntry, ...args]);
+  }
+  return run(args, 'yarn');
 }
 
 function getYarnCacheDirectories() {
