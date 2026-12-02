@@ -5,6 +5,7 @@ import { selectAtom } from 'jotai/utils';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import {
   getReduceOnlyPositionMaxSize,
@@ -87,6 +88,12 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+export const { use: usePerpSelectorRankingAtom } = contextAtom<
+  HL.IPerpsAssetCtx[][]
+>([]);
+export const { use: useSpotSelectorRankingAtom } =
+  contextAtom<ISpotAssetCtxsMap>({});
 
 export const {
   atom: perpsTokenSearchAliasesAtom,

@@ -26,6 +26,11 @@ import type { ITokenSelectorListItem } from './PerpTokenSelector';
 type IFavorites = { favorites: string[] };
 type IOrder = { sequence: ITokenSelectorFavoriteOrderEntry[] };
 type ITestState = {
+  perpRanking: [
+    typeof mockContexts.assetCtxsByDex,
+    Dispatch<SetStateAction<typeof mockContexts.assetCtxsByDex>>,
+  ];
+  spotRanking: [typeof mockEmpty, Dispatch<SetStateAction<typeof mockEmpty>>];
   routeFocused: boolean;
   config: IPerpTokenSelectorConfig;
   setConfig: Dispatch<SetStateAction<IPerpTokenSelectorConfig>>;
@@ -45,7 +50,7 @@ const mockAssets = ['BTC', 'ETH', 'SOL'].map((name, assetId) => ({
   assetId,
   maxLeverage: 20,
 }));
-const mockContexts = { assetCtxsByDex: [[{ markPx: '1' }]] };
+const mockContexts = { assetCtxsByDex: [[{ markPx: '1', dayNtlVlm: '1' }]] };
 const mockEmpty = {};
 let mockUniverse = [mockAssets];
 const mockSetUniverse = jest.fn();
@@ -111,6 +116,8 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   ],
   usePerpsTokenSelectorUniverseAtom: () => [mockUniverse, mockSetUniverse],
   usePerpsAllAssetCtxsAtom: () => [mockContexts],
+  usePerpSelectorRankingAtom: () => useMockState().perpRanking,
+  useSpotSelectorRankingAtom: () => useMockState().spotRanking,
   usePerpsTokenSearchAliasesAtom: () => [mockEmpty, mockSetAliases],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -405,8 +412,14 @@ function TestSelector({
   });
   const [favoriteState, setFavorites] = useState<IFavorites>({ favorites });
   const [order, setOrder] = useState<IOrder>({ sequence: [] });
-  const value = useMemo(
+  const [perpRanking, setPerpRanking] = useState<
+    typeof mockContexts.assetCtxsByDex
+  >([]);
+  const [spotRanking, setSpotRanking] = useState(mockEmpty);
+  const value = useMemo<ITestState>(
     () => ({
+      perpRanking: [perpRanking, setPerpRanking],
+      spotRanking: [spotRanking, setSpotRanking],
       routeFocused,
       config,
       setConfig,
@@ -415,7 +428,7 @@ function TestSelector({
       order,
       setOrder,
     }),
-    [config, favoriteState, order, routeFocused],
+    [config, favoriteState, order, routeFocused, perpRanking, spotRanking],
   );
   return (
     <mockState.Provider value={value}>
@@ -562,6 +575,38 @@ describe('PerpTokenSelector keyboard and pointer interactions', () => {
     expect(screen.getByRole('textbox')).toBe(sidebarInput);
     expect(screen.getByTestId('row-ETH').dataset.layout).toBe('sidebar');
     expect(screen.queryByTestId('row-SOL')).toBeNull();
+  });
+
+  it('refreshes both volume rankings when the ticker opens after a market changes rank', async () => {
+    const initial = mockContexts.assetCtxsByDex;
+    try {
+      await mount({ sidebar: true, ticker: true });
+      const rows = () => screen.getAllByTestId(/^row-/);
+      expect(rows()[0].textContent).toBe('BTC');
+      mockContexts.assetCtxsByDex = [
+        [
+          { markPx: '1', dayNtlVlm: '1' },
+          { markPx: '1', dayNtlVlm: '2' },
+        ],
+      ];
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /BTCUSDC/ }));
+      });
+      for (const layout of ['sidebar', 'popover']) {
+        const list = rows().filter((row) =>
+          layout === 'sidebar'
+            ? row.dataset.layout === 'sidebar'
+            : !!row.closest('[role="dialog"]'),
+        );
+        expect(list.map((row) => row.textContent)).toEqual([
+          'ETH',
+          'BTC',
+          'SOL',
+        ]);
+      }
+    } finally {
+      mockContexts.assetCtxsByDex = initial;
+    }
   });
 
   it('highlights the active sort direction in the sidebar triangle pair', async () => {

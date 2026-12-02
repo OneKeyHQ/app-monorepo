@@ -44,8 +44,10 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  usePerpSelectorRankingAtom,
   usePerpsAllAssetCtxsAtom,
   usePerpsTokenSearchAliasesAtom,
+  useSpotSelectorRankingAtom,
   useTradeRouteViewStateAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
@@ -53,7 +55,6 @@ import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBad
 import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
-  type ISpotAssetCtxsMap,
   spotAssetCtxsMapAtom,
   usePerpTokenFavoritesPersistAtom,
   usePerpTokenSelectorConfigPersistAtom,
@@ -505,6 +506,65 @@ export interface IPerpTokenSelection {
   coin: string;
 }
 
+// Capture one ranking per trading workspace when a picker opens or its sort changes.
+function useDesktopSelectorRanking(
+  isActive: boolean,
+  assetCtxsByDex: IPerpsAssetCtx[][],
+  config: IPerpTokenSelectorConfig | null | undefined,
+) {
+  const [perpSortSnapshot, setPerpSnapshot] = usePerpSelectorRankingAtom();
+  const [spotPriceSnapshot, setSpotSnapshot] = useSpotSelectorRankingAtom();
+  const latestPerpCtxs = useRef(assetCtxsByDex);
+  useEffect(() => {
+    latestPerpCtxs.current = assetCtxsByDex;
+  }, [assetCtxsByDex]);
+  const hasPerpData = assetCtxsByDex.some((ctxs) => ctxs?.length > 0);
+  useEffect(() => {
+    if (isActive && hasPerpData) setPerpSnapshot(latestPerpCtxs.current);
+  }, [
+    isActive,
+    hasPerpData,
+    config?.field,
+    config?.direction,
+    config?.sortSource,
+    config?.sortSourceTab,
+    setPerpSnapshot,
+  ]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    let cancelled = false;
+    let captured = false;
+    let unsubscribe: (() => void) | undefined;
+    const capture = async () => {
+      if (captured) return;
+      const prices = await spotAssetCtxsMapAtom.get();
+      if (!cancelled && !captured && Object.keys(prices).length) {
+        captured = true;
+        setSpotSnapshot(prices);
+        unsubscribe?.();
+        unsubscribe = undefined;
+      }
+    };
+    unsubscribe = spotAssetCtxsMapAtom.sub(() => {
+      void capture();
+    });
+    void capture();
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [
+    isActive,
+    config?.field,
+    config?.direction,
+    config?.sortSource,
+    config?.sortSourceTab,
+    setSpotSnapshot,
+  ]);
+  return { perpSortSnapshot, spotPriceSnapshot };
+}
+
 function BasePerpTokenSelectorContent({
   sidebarMarket,
   isActive = true,
@@ -790,104 +850,18 @@ function BasePerpTokenSelectorContent({
   const [perpFavorites, setPerpFavorites] = usePerpTokenFavoritesPersistAtom();
   const [spotFavorites, setSpotFavorites] = useSpotTokenFavoritesPersistAtom();
 
-  // Freeze sort order while popover is open; refreshed on sort change or first data arrival.
-  const ctxSnapshotRef = useRef(assetCtxsByDex);
-  const [perpSortSnapshot, setPerpSortSnapshot] = useState(assetCtxsByDex);
-  const lastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-    sortSource?: IPerpTokenSelectorConfig['sortSource'];
-    sortSourceTab?: IPerpTokenSelectorConfig['sortSourceTab'];
-  } | null>(null);
+  const { perpSortSnapshot, spotPriceSnapshot } = useDesktopSelectorRanking(
+    isActive,
+    assetCtxsByDex,
+    selectorConfig,
+  );
   useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const sortSource = selectorConfig?.sortSource;
-    const sortSourceTab = selectorConfig?.sortSourceTab;
-    const last = lastSortRef.current;
-    const sortChanged =
-      last?.field !== field ||
-      last?.direction !== direction ||
-      last?.sortSource !== sortSource ||
-      last?.sortSourceTab !== sortSourceTab;
-    // Also refresh when snapshot is empty (first WS data arrival after mount)
-    const snapshotEmpty = !ctxSnapshotRef.current?.some(
-      (arr) => arr?.length > 0,
-    );
-    if (!sortChanged && !snapshotEmpty) {
-      return;
-    }
-    lastSortRef.current = { field, direction, sortSource, sortSourceTab };
-    ctxSnapshotRef.current = assetCtxsByDex;
-    setPerpSortSnapshot(assetCtxsByDex);
-    if (sortChanged) {
-      listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
-    }
+    listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
   }, [
-    selectorConfig?.direction,
     selectorConfig?.field,
+    selectorConfig?.direction,
     selectorConfig?.sortSource,
     selectorConfig?.sortSourceTab,
-    assetCtxsByDex,
-  ]);
-
-  // Snapshot held in state (not ref) so the sort memo only re-runs when we
-  // explicitly bump it — sort-config change or first non-empty data arrival.
-  const [spotPriceSnapshot, setSpotPriceSnapshot] = useState<ISpotAssetCtxsMap>(
-    {},
-  );
-  const spotPriceMapRef = useRef<ISpotAssetCtxsMap>({});
-  useEffect(() => {
-    if (!isActive) return;
-    let cancelled = false;
-    const updateSpotPriceMapRef = async () => {
-      const nextSpotPriceMap = await spotAssetCtxsMapAtom.get();
-      if (cancelled) {
-        return;
-      }
-      spotPriceMapRef.current = nextSpotPriceMap;
-      setSpotPriceSnapshot((prev) => {
-        if (
-          Object.keys(prev).length === 0 &&
-          Object.keys(nextSpotPriceMap).length > 0
-        ) {
-          return nextSpotPriceMap;
-        }
-        return prev;
-      });
-    };
-    void updateSpotPriceMapRef();
-    const unsubscribe = spotAssetCtxsMapAtom.sub(() => {
-      void updateSpotPriceMapRef();
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [isActive]);
-  const spotLastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-  } | null>(null);
-  useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const last = spotLastSortRef.current;
-    const sortChanged = last?.field !== field || last?.direction !== direction;
-    const snapshotEmpty = Object.keys(spotPriceSnapshot).length === 0;
-    if (!sortChanged && !snapshotEmpty) {
-      return;
-    }
-    spotLastSortRef.current = { field, direction };
-    setSpotPriceSnapshot(spotPriceMapRef.current);
-    if (sortChanged && isPerpTokenSelectorSpotTab(displayActiveTab)) {
-      listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
-    }
-  }, [
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    displayActiveTab,
-    spotPriceSnapshot,
   ]);
 
   // Container-level mark instead of per-row
@@ -1220,7 +1194,7 @@ function BasePerpTokenSelectorContent({
               order,
               spotPriceSnapshot,
               spotMarketCaps,
-              perpAssetCtxsByDex: ctxSnapshotRef.current,
+              perpAssetCtxsByDex: perpSortSnapshot,
               computePerpSortValues: computeSortValues,
             }),
         });
@@ -1304,6 +1278,7 @@ function BasePerpTokenSelectorContent({
     favoritesOrder.sequence,
     favoriteItems,
     perpSortedList,
+    perpSortSnapshot,
     sortCompare,
     spotFavoriteSortedList,
     spotMarketCaps,
