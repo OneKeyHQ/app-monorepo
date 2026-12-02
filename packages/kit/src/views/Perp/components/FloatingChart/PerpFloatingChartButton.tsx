@@ -1,9 +1,10 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useSyncExternalStore } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { IconButton, Toast } from '@onekeyhq/components';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
+import { TradingViewNativeMultiChartPanelContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -20,6 +21,8 @@ function SupportedPerpFloatingChartButton() {
   const intl = useIntl();
   const { coin, displayName, mode } = useActiveTradeDisplay();
   const [{ chartMode = 'native' }] = usePerpsCustomSettingsAtom();
+  // In the split view, the selected panel's controls show the button.
+  const panelId = useContext(TradingViewNativeMultiChartPanelContext)?.panelId;
   const appearance = usePerpsFloatingChartAppearance();
   const state = useSyncExternalStore(
     floatingChart.subscribe,
@@ -46,6 +49,7 @@ function SupportedPerpFloatingChartButton() {
           coin,
           displayName,
           isSpot,
+          panelId,
           badge: intl.formatMessage({
             id: isSpot
               ? ETranslations.dexmarket_spot
@@ -66,7 +70,16 @@ function SupportedPerpFloatingChartButton() {
         }),
       });
     }
-  }, [appearance, chartMode, coin, displayName, intl, isShowingCoin, isSpot]);
+  }, [
+    appearance,
+    chartMode,
+    coin,
+    displayName,
+    intl,
+    isShowingCoin,
+    isSpot,
+    panelId,
+  ]);
 
   const label = intl.formatMessage({
     id: ETranslations.perp_chart_floating_window__title,

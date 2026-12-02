@@ -1,6 +1,7 @@
 import { getHyperliquidCandleHistoryBoundary } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/hyperliquidCandleUtils';
 import { DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
 import {
+  getTradingViewNativeIntervalStorageNamespace,
   readStoredTradingViewActiveInterval,
   readTradingViewNativeActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
@@ -49,13 +50,21 @@ export function buildPerpsFloatingChartInstrument({
   coin,
   displayName,
   isSpot,
+  panelId,
 }: {
   badge: string;
   chartMode: NonNullable<IPerpsCustomSettings['chartMode']>;
   coin: string;
   displayName: string;
   isSpot: boolean;
+  /** The split view's extra panel the chart is in, with an interval of its own. */
+  panelId?: string;
 }): IFloatingChartInstrument {
+  const intervalNamespace = getTradingViewNativeIntervalStorageNamespace(
+    { kind: 'hyperliquid', coin, environment: 'mainnet' },
+    'perps',
+    panelId,
+  );
   return {
     coin,
     title: isSpot ? displayName : `${displayName}USDC`,
@@ -64,8 +73,8 @@ export function buildPerpsFloatingChartInstrument({
       // The Original chart keeps a TradingView-only interval for TradingView
       // and shows its default meanwhile.
       chartMode === 'native'
-        ? readTradingViewNativeActiveInterval('perps')
-        : readStoredTradingViewActiveInterval('perps'),
+        ? readTradingViewNativeActiveInterval(intervalNamespace)
+        : readStoredTradingViewActiveInterval(intervalNamespace),
     ),
     historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };

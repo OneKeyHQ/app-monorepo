@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ContextType, ReactNode } from 'react';
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 
+import { TradingViewNativeMultiChartPanelContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IFloatingChartModule,
@@ -91,11 +92,22 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage',
   () => ({
+    getTradingViewNativeIntervalStorageNamespace: (
+      _source: unknown,
+      namespace: string,
+      panelId?: string,
+    ) => (panelId ? `${namespace}:panel:${panelId}` : namespace),
     readStoredTradingViewActiveInterval: () => '3',
-    // The Original chart has no 3m.
-    readTradingViewNativeActiveInterval: () => '15',
+    // The Original chart has no 3m; the extra panel is on 4H.
+    readTradingViewNativeActiveInterval: (namespace: string) =>
+      namespace === 'perps:panel:panel-2' ? '240' : '15',
   }),
 );
+
+// A split view's second panel.
+const extraPanel = { panelId: 'panel-2' } as ContextType<
+  typeof TradingViewNativeMultiChartPanelContext
+>;
 
 function setState(state: IFloatingChartState) {
   act(() => {
@@ -147,6 +159,19 @@ describe('floating chart button', () => {
     expect(mockOpen.mock.calls[0][0].interval).toMatchObject({
       label: '3m',
       source: '3m',
+    });
+  });
+
+  it('opens on the interval of the split view panel it is in', async () => {
+    const { getByRole } = render(
+      <TradingViewNativeMultiChartPanelContext.Provider value={extraPanel}>
+        <PerpFloatingChartButton />
+      </TradingViewNativeMultiChartPanelContext.Provider>,
+    );
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][0].interval).toMatchObject({
+      label: '4H',
+      source: '4h',
     });
   });
 

@@ -4,18 +4,30 @@ import {
 } from './perpsFloatingChartInstrument';
 
 let mockStoredInterval: string | undefined;
+let mockPanelInterval: string | undefined;
 
-// The interval both chart modes remember for Perps.
+// The interval both chart modes remember for Perps, and one a split view's
+// extra panel remembers.
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: {
     syncStorage: {
-      getObject: () =>
-        mockStoredInterval
+      getObject: () => ({
+        ...(mockStoredInterval
           ? {
               perps: { interval: mockStoredInterval, timestamp: 0, version: 1 },
             }
-          : undefined,
+          : {}),
+        ...(mockPanelInterval
+          ? {
+              'perps:panel:panel-2': {
+                interval: mockPanelInterval,
+                timestamp: 0,
+                version: 1,
+              },
+            }
+          : {}),
+      }),
     },
   },
 }));
@@ -23,6 +35,7 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 describe('perps floating chart instrument', () => {
   beforeEach(() => {
     mockStoredInterval = undefined;
+    mockPanelInterval = undefined;
   });
 
   it.each([
@@ -120,5 +133,23 @@ describe('perps floating chart instrument', () => {
     mockStoredInterval = '15';
     expect(build('tradingView')).toBe('15m');
     expect(build('native')).toBe('15m');
+  });
+
+  it('shows the interval of the split view panel it is in', () => {
+    mockStoredInterval = '15';
+    mockPanelInterval = '240';
+    const build = (panelId?: string) =>
+      buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
+        coin: 'ETH',
+        displayName: 'ETH',
+        badge: 'Perp',
+        isSpot: false,
+        panelId,
+      }).interval.label;
+    expect(build()).toBe('15m');
+    expect(build('panel-2')).toBe('4H');
+    // A panel that has not picked one yet shows the chart's default.
+    expect(build('panel-3')).toBe('1H');
   });
 });
