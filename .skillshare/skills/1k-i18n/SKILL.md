@@ -14,8 +14,6 @@ writes and verification. The model selects scope, judges reuse, writes copy and 
 ## Rules
 
 - Never manually edit generated locale JSON, `translations.ts` or `localeJsonMap.ts`.
-- Before writing or reviewing English source copy, read
-  `.skillshare/skills/ui-copy/SKILL.md` and follow its rules.
 - Runtime translations come from bundled locale JSON (`localeLoaders.ts`). Deleting
   a key leaves released app bundles unchanged; later pulls and builds receive it.
 - Prefer existing generic keys when meaning, placeholders, capitalization and UI role
