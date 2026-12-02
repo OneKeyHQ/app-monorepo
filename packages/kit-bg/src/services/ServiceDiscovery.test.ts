@@ -80,6 +80,42 @@ describe('ServiceDiscovery', () => {
     ).resolves.toEqual({ data: entries, hasMore: false });
   });
 
+  it('uses getPage instead of getRawData in getHistoryData when no keyword is given', async () => {
+    const entries = [
+      {
+        id: 'history-1',
+        url: 'https://example.com/1',
+        title: 'Entry 1',
+        logo: 'https://example.com/1.png',
+        createdAt: 100,
+      },
+    ];
+    const getPage = jest.fn().mockResolvedValue({ data: entries, total: 50 });
+    const getRawData = jest.fn();
+    const service = {
+      backgroundApi: {
+        simpleDb: {
+          browserHistory: {
+            getPage,
+            getRawData,
+          },
+        },
+      },
+    } as unknown as ServiceDiscovery;
+
+    const result = await ServiceDiscovery.prototype.getHistoryData.call(
+      service,
+      {
+        sliceCount: 6,
+        generateIcon: false,
+      },
+    );
+
+    expect(result).toEqual(entries);
+    expect(getPage).toHaveBeenCalledWith({ limit: 6, offset: 0 });
+    expect(getRawData).not.toHaveBeenCalled();
+  });
+
   it('drops stored bookmark logos when icons are disabled', async () => {
     const buildWebsiteIconUrl = jest.fn();
     const service = {

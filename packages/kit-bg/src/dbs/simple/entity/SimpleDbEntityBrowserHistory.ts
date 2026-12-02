@@ -133,11 +133,11 @@ function buildRowsWithSortOrder(
 export class SimpleDbEntityBrowserHistory {
   private readonly mutex = new Mutex();
 
-  private legacyMigrationPromise: Promise<void> | undefined;
-
   private legacyMigrated = false;
 
-  private async ensureLegacyMigrated(): Promise<void> {
+  // Caller must hold `this.mutex` so initial legacy migration and `clearRawData`
+  // cannot interleave and repopulate cleared rows.
+  private async ensureLegacyMigratedLocked(): Promise<void> {
     if (this.legacyMigrated) {
       return;
     }
@@ -147,38 +147,38 @@ export class SimpleDbEntityBrowserHistory {
         if (this.legacyMigrated) {
           return;
         }
-        if (!this.legacyMigrationPromise) {
-          this.legacyMigrationPromise = (async () => {
-            const legacyStorage = getLegacySimpleDbStorage();
-            const legacyKey = getSimpleDbEntityKey(
-              LEGACY_SIMPLE_DB_ENTITY_NAME,
-            );
-            const legacyRaw = await legacyStorage.getItem(legacyKey);
-            const legacyEntries = parseLegacyBrowserHistories(legacyRaw);
-            if (legacyEntries && legacyEntries.length > 0) {
-              const existingCount = await browserHistoryTableStore.count();
-              if (existingCount === 0) {
-                const rows = buildRowsWithSortOrder(legacyEntries, 0);
-                await browserHistoryTableStore.upsertMany(rows, {
-                  conflictKey: 'url',
-                });
-              }
-            }
-            if (legacyRaw !== null && legacyRaw !== undefined) {
-              try {
-                await legacyStorage.removeItem(legacyKey);
-              } catch {
-                // Best effort: rows are already persisted in the table store.
-              }
-            }
-            this.legacyMigrated = true;
-          })().finally(() => {
-            this.legacyMigrationPromise = undefined;
-          });
+        const legacyStorage = getLegacySimpleDbStorage();
+        const legacyKey = getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME);
+        const legacyRaw = await legacyStorage.getItem(legacyKey);
+        const legacyEntries = parseLegacyBrowserHistories(legacyRaw);
+        if (legacyEntries && legacyEntries.length > 0) {
+          const existingCount = await browserHistoryTableStore.count();
+          if (existingCount === 0) {
+            const rows = buildRowsWithSortOrder(legacyEntries, 0);
+            await browserHistoryTableStore.upsertMany(rows, {
+              conflictKey: 'url',
+            });
+          }
         }
-        await this.legacyMigrationPromise;
+        if (legacyRaw !== null && legacyRaw !== undefined) {
+          try {
+            await legacyStorage.removeItem(legacyKey);
+          } catch {
+            // Best effort: rows are already persisted in the table store.
+          }
+        }
+        this.legacyMigrated = true;
       },
       onBlocked: () => undefined,
+    });
+  }
+
+  private async ensureLegacyMigrated(): Promise<void> {
+    if (this.legacyMigrated) {
+      return;
+    }
+    await this.mutex.runExclusive(async () => {
+      await this.ensureLegacyMigratedLocked();
     });
   }
 
@@ -219,7 +219,7 @@ export class SimpleDbEntityBrowserHistory {
         ) => IBrowserHistories | Promise<IBrowserHistories>),
   ): Promise<IBrowserHistories | undefined> {
     return this.mutex.runExclusive(async () => {
-      await this.ensureLegacyMigrated();
+      await this.ensureLegacyMigratedLocked();
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
         operation: async () => {
@@ -244,21 +244,27 @@ export class SimpleDbEntityBrowserHistory {
   async clearRawData(): Promise<void> {
     await this.mutex.runExclusive(async () => {
       await browserHistoryTableStore.clear();
-      this.legacyMigrated = true;
-      try {
-        await getLegacySimpleDbStorage().removeItem(
-          getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
-        );
-      } catch {
-        // Best-effort cleanup of any legacy record.
-      }
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          this.legacyMigrated = true;
+          try {
+            await getLegacySimpleDbStorage().removeItem(
+              getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
+            );
+          } catch {
+            // Best-effort cleanup of any legacy record.
+          }
+        },
+        onBlocked: () => undefined,
+      });
     });
   }
 
   @backgroundMethod()
   async addEntries(entries: IBrowserHistory[]): Promise<boolean> {
     return this.mutex.runExclusive(async () => {
-      await this.ensureLegacyMigrated();
+      await this.ensureLegacyMigratedLocked();
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
         operation: async () => {
@@ -285,7 +291,7 @@ export class SimpleDbEntityBrowserHistory {
   @backgroundMethod()
   async removeEntry(id: string): Promise<boolean> {
     return this.mutex.runExclusive(async () => {
-      await this.ensureLegacyMigrated();
+      await this.ensureLegacyMigratedLocked();
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
         operation: async () => {

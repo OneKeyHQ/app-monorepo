@@ -17,6 +17,7 @@ const TABLE_STORE_SQLITE_DB_NAME = 'onekey-table-store-v1.sqlite';
 
 let sharedDbPromise: Promise<DB> | undefined;
 const initializedTables = new Set<string>();
+const tableInitPromises = new Map<string, Promise<void>>();
 
 /**
  * Opens the shared native SQLite database lazily on first use in `bg`.
@@ -83,33 +84,45 @@ async function ensureTableInitialized<TRow extends Record<string, any>>(
     return;
   }
 
-  const primaryKey = assertValidTableIdentifier(schema.primaryKey);
-  const columnDefs = Object.entries(schema.columns).map(([col, colType]) => {
-    const safeCol = assertValidTableIdentifier(col);
-    return safeCol === primaryKey
-      ? `${safeCol} ${colType} PRIMARY KEY`
-      : `${safeCol} ${colType}`;
-  });
+  let initPromise = tableInitPromises.get(tableName);
+  if (!initPromise) {
+    initPromise = (async () => {
+      const primaryKey = assertValidTableIdentifier(schema.primaryKey);
+      const columnDefs = Object.entries(schema.columns).map(
+        ([col, colType]) => {
+          const safeCol = assertValidTableIdentifier(col);
+          return safeCol === primaryKey
+            ? `${safeCol} ${colType} PRIMARY KEY`
+            : `${safeCol} ${colType}`;
+        },
+      );
 
-  await db.execute(
-    `CREATE TABLE IF NOT EXISTS ${tableName} (${columnDefs.join(', ')});`,
-  );
+      await db.execute(
+        `CREATE TABLE IF NOT EXISTS ${tableName} (${columnDefs.join(', ')});`,
+      );
 
-  for (const uniqueCol of schema.uniqueKeys ?? []) {
-    const safeCol = assertValidTableIdentifier(uniqueCol);
-    await db.execute(
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_${tableName}_uniq_${safeCol} ON ${tableName} (${safeCol});`,
-    );
+      for (const uniqueCol of schema.uniqueKeys ?? []) {
+        const safeCol = assertValidTableIdentifier(uniqueCol);
+        await db.execute(
+          `CREATE UNIQUE INDEX IF NOT EXISTS idx_${tableName}_uniq_${safeCol} ON ${tableName} (${safeCol});`,
+        );
+      }
+
+      for (const indexCol of schema.indexes ?? []) {
+        const safeCol = assertValidTableIdentifier(indexCol);
+        await db.execute(
+          `CREATE INDEX IF NOT EXISTS idx_${tableName}_${safeCol} ON ${tableName} (${safeCol});`,
+        );
+      }
+
+      initializedTables.add(tableName);
+    })().finally(() => {
+      tableInitPromises.delete(tableName);
+    });
+    tableInitPromises.set(tableName, initPromise);
   }
 
-  for (const indexCol of schema.indexes ?? []) {
-    const safeCol = assertValidTableIdentifier(indexCol);
-    await db.execute(
-      `CREATE INDEX IF NOT EXISTS idx_${tableName}_${safeCol} ON ${tableName} (${safeCol});`,
-    );
-  }
-
-  initializedTables.add(tableName);
+  await initPromise;
 }
 
 export function createTableStore<TRow extends Record<string, any>>(
@@ -277,18 +290,22 @@ export async function clearAllTableStoresForAppReset(): Promise<void> {
   const tableNames = (tablesResult.rows ?? [])
     .map((row) => row.name)
     .filter((name): name is string => typeof name === 'string');
-  if (tableNames.length === 0) {
-    return;
+  if (tableNames.length > 0) {
+    await db.transaction(async (tx) => {
+      for (const rawName of tableNames) {
+        const safeName = assertValidTableIdentifier(rawName);
+        await tx.execute(`DELETE FROM ${safeName};`);
+      }
+    });
   }
-  await db.transaction(async (tx) => {
-    for (const rawName of tableNames) {
-      const safeName = assertValidTableIdentifier(rawName);
-      await tx.execute(`DELETE FROM ${safeName};`);
-    }
-  });
+  // Truncate WAL and rebuild the database file so erased rows do not linger in
+  // WAL frames or SQLite free pages after App Reset.
+  await db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+  await db.execute('VACUUM;');
 }
 
 export function resetTableStoreSqliteStateForTest(): void {
   sharedDbPromise = undefined;
   initializedTables.clear();
+  tableInitPromises.clear();
 }

@@ -164,4 +164,46 @@ describe('SimpleDbEntityBrowserHistory (tableStore)', () => {
     expect(afterClear.total).toBe(0);
     expect(afterClear.data).toEqual([]);
   });
+
+  it('serializes initial read-triggered legacy migration with concurrent clearRawData', async () => {
+    const legacyPayload = JSON.stringify({
+      data: {
+        data: [
+          {
+            id: 'legacy-race-1',
+            title: 'Legacy Race',
+            url: 'https://legacy-race.example',
+            createdAt: 100,
+          },
+        ],
+      },
+      updatedAt: 100,
+    });
+    mockWebSimpleDbStore.set(legacyKey, legacyPayload);
+
+    let releaseLegacyRead: (() => void) | undefined;
+    const legacyReadStarted = new Promise<void>((resolve) => {
+      mockWebSimpleDbGetItem.mockImplementationOnce(async (key: string) => {
+        resolve();
+        await new Promise<void>((unblock) => {
+          releaseLegacyRead = unblock;
+        });
+        return mockWebSimpleDbStore.get(key) ?? null;
+      });
+    });
+
+    const entity = new SimpleDbEntityBrowserHistory();
+    const readPromise = entity.getRawData();
+    await legacyReadStarted;
+
+    // Trigger clearRawData while legacy migration is mid-flight.
+    const clearPromise = entity.clearRawData();
+    releaseLegacyRead?.();
+
+    await Promise.all([readPromise, clearPromise]);
+
+    const afterClear = await entity.getPage({ limit: 10, offset: 0 });
+    expect(afterClear.total).toBe(0);
+    expect(afterClear.data).toEqual([]);
+  });
 });

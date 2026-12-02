@@ -359,18 +359,33 @@ class ServiceDiscovery extends ServiceBase {
       | undefined,
   ): Promise<IBrowserHistory[]> {
     const { generateIcon, sliceCount, keyword } = options ?? {};
-    const data = await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    let dataSource: IBrowserHistory[] = data?.data ?? [];
-    if (keyword) {
-      const fuse = buildFuse(dataSource, { keys: ['title', 'url'] });
-      dataSource = fuse.search(keyword).map((i) => ({
-        ...i.item,
-        titleMatch: i.matches?.find((v) => v.key === 'title'),
-        urlMatch: i.matches?.find((v) => v.key === 'url'),
-      }));
-    }
-    if (isNumber(sliceCount)) {
-      dataSource = dataSource.slice(0, sliceCount);
+    let dataSource: IBrowserHistory[];
+    if (!keyword && isNumber(sliceCount)) {
+      const limit = Math.max(0, Math.floor(sliceCount));
+      if (limit === 0) {
+        dataSource = [];
+      } else {
+        const page = await this.backgroundApi.simpleDb.browserHistory.getPage({
+          limit,
+          offset: 0,
+        });
+        dataSource = page.data;
+      }
+    } else {
+      const data =
+        await this.backgroundApi.simpleDb.browserHistory.getRawData();
+      dataSource = data?.data ?? [];
+      if (keyword) {
+        const fuse = buildFuse(dataSource, { keys: ['title', 'url'] });
+        dataSource = fuse.search(keyword).map((i) => ({
+          ...i.item,
+          titleMatch: i.matches?.find((v) => v.key === 'title'),
+          urlMatch: i.matches?.find((v) => v.key === 'url'),
+        }));
+      }
+      if (isNumber(sliceCount)) {
+        dataSource = dataSource.slice(0, sliceCount);
+      }
     }
     const histories = await Promise.all(
       dataSource.map(async (i) => ({

@@ -271,7 +271,12 @@ export async function clearAllTableStoresForAppReset(): Promise<void> {
           reject(
             req.error ?? new OneKeyLocalError(`Failed to delete ${dbName}`),
           );
-        req.onblocked = () => resolve();
+        req.onblocked = () =>
+          reject(
+            new OneKeyLocalError(
+              `Blocked while deleting ${dbName} during App Reset`,
+            ),
+          );
       });
     }
   }

@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { createTableStore as createIndexedTableStore } from './createTableStore';
 import {
+  clearAllTableStoresForAppReset,
   createTableStore as createSqliteTableStore,
   resetTableStoreSqliteStateForTest,
 } from './createTableStore.native';
@@ -166,5 +167,21 @@ describe('createTableStore.native (SQLite backend)', () => {
 
     await store.deleteById('2');
     expect(await store.count()).toBe(1);
+  });
+
+  it('deduplicates concurrent table initialization and truncates WAL on App Reset', async () => {
+    const store = createSqliteTableStore(testSchema);
+
+    await Promise.all([store.list({ limit: 5 }), store.count()]);
+
+    const createTableCalls = executedStatements.filter((s) =>
+      s.sql.startsWith('CREATE TABLE IF NOT EXISTS test_items'),
+    );
+    expect(createTableCalls).toHaveLength(1);
+
+    await clearAllTableStoresForAppReset();
+    const sqlTexts = executedStatements.map((s) => s.sql);
+    expect(sqlTexts).toContain('PRAGMA wal_checkpoint(TRUNCATE);');
+    expect(sqlTexts).toContain('VACUUM;');
   });
 });

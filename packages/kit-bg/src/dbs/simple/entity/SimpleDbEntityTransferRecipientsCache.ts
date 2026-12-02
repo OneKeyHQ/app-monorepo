@@ -1,6 +1,7 @@
 import { Mutex } from 'async-mutex';
 
 import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import type { ITransferRecipient } from '@onekeyhq/shared/types/history';
 
 import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
@@ -110,14 +111,17 @@ export class SimpleDbEntityTransferRecipientsCache {
         ...entry,
         updatedAt: Date.now(),
       });
-      const allEntries = await transferRecipientsMapStore.entries();
-      if (allEntries.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
-        const staleKeys = allEntries
-          .toSorted(([, a], [, b]) => a.updatedAt - b.updatedAt)
-          .slice(0, allEntries.length - TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES)
-          .map(([entryKey]) => entryKey);
-        for (const staleKey of staleKeys) {
-          await transferRecipientsMapStore.delete(staleKey);
+      const allKeys = await transferRecipientsMapStore.keys();
+      if (allKeys.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
+        const allEntries = await transferRecipientsMapStore.entries();
+        if (allEntries.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
+          const staleKeys = allEntries
+            .toSorted(([, a], [, b]) => a.updatedAt - b.updatedAt)
+            .slice(0, allEntries.length - TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES)
+            .map(([entryKey]) => entryKey);
+          for (const staleKey of staleKeys) {
+            await transferRecipientsMapStore.delete(staleKey);
+          }
         }
       }
     });
@@ -127,14 +131,21 @@ export class SimpleDbEntityTransferRecipientsCache {
     await this.mutex.runExclusive(async () => {
       await transferRecipientsMapStore.clear();
       // Best-effort cleanup of any legacy record left in SimpleDB storage
-      // (`OneKeySimpleDB` on web/desktop/ext or `onekey-app-storage-v1` on native).
-      try {
-        await getLegacySimpleDbStorage().removeItem(
-          getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
-        );
-      } catch {
-        // Ignore cleanup failures for already-absent or unavailable legacy store.
-      }
+      // (`OneKeySimpleDB` on web/desktop/ext or `onekey-app-storage-v1` on native),
+      // gated by Travel Mode persistence just like `transferRecipientsMapStore`.
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          try {
+            await getLegacySimpleDbStorage().removeItem(
+              getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
+            );
+          } catch {
+            // Ignore cleanup failures for already-absent or unavailable legacy store.
+          }
+        },
+        onBlocked: () => undefined,
+      });
     });
   }
 }
