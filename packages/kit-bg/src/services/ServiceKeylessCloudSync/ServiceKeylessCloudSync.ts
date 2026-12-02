@@ -401,17 +401,18 @@ class ServiceKeylessCloudSync extends ServiceBase {
       ]);
       const source = config?.hardwareCloudSyncKeySource;
       const selected = config?.currentCloudSyncKeylessWalletId;
-      // Disabling software Keyless sync retains the wallet ID, not its key.
       const settledSelection =
-        !source ||
-        (source.type === 'hardware' &&
+        (!source && !selected) ||
+        (source?.type === 'hardware' &&
           !!source.credentialId &&
           selected === source.credentialId &&
           !this.cloudSyncKeyMutex.isLocked());
       return (
         generation === this.hardwareCloudKeyGeneration &&
         importGeneration === this.cloudAccountImportGeneration &&
-        this.isKeylessSyncOffStateSettled() &&
+        !this.hardwareCloudKeyPending &&
+        !this.hardwareCloudKeyCommitting &&
+        !this.hardwareSessionEnding &&
         config?.isCloudSyncEnabled === false &&
         config.isCloudSyncEnabledKeyless === false &&
         settledSelection

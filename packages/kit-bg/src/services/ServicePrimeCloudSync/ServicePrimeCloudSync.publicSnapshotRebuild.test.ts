@@ -25,7 +25,6 @@ import ServicePrimeCloudSync from './ServicePrimeCloudSync';
 import type {
   IDBCloudSyncItem,
   IDBIndexedAccount,
-  IDBWallet,
 } from '../../dbs/local/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
@@ -297,83 +296,6 @@ describe('ServicePrimeCloudSync reserved public snapshot rebuilding', () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
   afterEach(() => jest.restoreAllMocks());
-
-  test.each(['recover', 'wrong-key', 'newer-edit'] as const)(
-    'fills only current pending wallet metadata with the original time (%s)',
-    async (scenario) => {
-      const dataTime = 1_750_000_000_100;
-      const wallet = {
-        id: 'hd-0',
-        hash: 'public-wallet-fixture',
-        name: 'New name',
-      } as IDBWallet;
-      const row: IDBCloudSyncItem = {
-        id: 'wallet-sync-id',
-        dataType: EPrimeCloudSyncDataType.Wallet,
-        rawKey: 'wallet-sync-key',
-        rawData: '{"payload":{"name":"Old name"}}',
-        data: 'old-ciphertext',
-        dataTime: dataTime - 100,
-        isDeleted: false,
-        pwdHash: credential.keylessCredential.pwdHash,
-        localSceneUpdated: true,
-        serverUploaded: true,
-      };
-      const rawData = '{"payload":{"name":"New name"}}';
-      row.rawData = cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
-        baseRawData: row.rawData,
-        walletId: wallet.id,
-        dataTime,
-        rawData,
-      });
-      expect(row.rawData).toContain('Old name');
-      const selected =
-        scenario === 'wrong-key'
-          ? {
-              ...credential,
-              keylessCredential: {
-                ...credential.keylessCredential,
-                pwdHash: 'different-cloud-key',
-              },
-            }
-          : credential;
-      const { service, getWallet } = harness([{ ...row }], selected);
-      getWallet.mockResolvedValue(wallet);
-      const build = jest.fn().mockResolvedValue({
-        ...row,
-        data: 'new-ciphertext',
-        rawData,
-        dataTime,
-      });
-      service.syncManagers.wallet.buildSyncItemByDBQuery = build;
-      const update = jest
-        .spyOn(localDb, 'updateSyncItem')
-        .mockImplementation(async ({ updater }) => {
-          if (scenario === 'newer-edit') row.rawData = 'newer-raw-data';
-          await updater(row);
-        });
-
-      await service.fillingSyncItemsMissingDataFromRawData({
-        skipUploadToServer: true,
-      });
-
-      if (scenario === 'recover') {
-        expect(build).toHaveBeenCalledWith(
-          expect.objectContaining({ dbRecord: wallet, dataTime }),
-        );
-        expect(row).toMatchObject({
-          data: 'new-ciphertext',
-          dataTime,
-          rawData,
-          serverUploaded: false,
-        });
-      } else {
-        expect(row.data).toBe('old-ciphertext');
-        expect(row.serverUploaded).toBe(true);
-      }
-      if (scenario === 'wrong-key') expect(update).not.toHaveBeenCalled();
-    },
-  );
 
   test.each(['replace', 'concurrent-write', 'older-cloud'] as const)(
     'requests just the acknowledged damaged record and checks the version before writing (%s)',

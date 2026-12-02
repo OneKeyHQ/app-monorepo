@@ -6106,72 +6106,6 @@ class ServicePrimeCloudSync extends ServiceBase {
     );
   }
 
-  private async fillPendingWalletMetadata(
-    item: IDBCloudSyncItem,
-    pending: NonNullable<
-      ReturnType<typeof cloudSyncItemBuilder.readPendingWalletMetadata>
-    >,
-    syncCredential: ICloudSyncCredential,
-    pwdHash: string,
-    guard: () => void,
-  ) {
-    if (
-      !pwdHash ||
-      item.pwdHash !== pwdHash ||
-      !item.data ||
-      item.isDeleted ||
-      pending.dataTime <= (item.dataTime ?? 0)
-    )
-      return;
-
-    const wallet = await this.backgroundApi.localDb.getWalletSafe({
-      walletId: pending.walletId,
-    });
-    if (!wallet) return;
-    const rebuilt = await this.syncManagers.wallet.buildSyncItemByDBQuery({
-      dbRecord: wallet,
-      syncCredential,
-      dataTime: pending.dataTime,
-      allowHistoricalTime: true,
-      isDeleted: false,
-    });
-    // A later local change must not inherit this edit's timestamp.
-    if (
-      !rebuilt?.data ||
-      rebuilt.id !== item.id ||
-      rebuilt.pwdHash !== pwdHash ||
-      rebuilt.dataTime !== pending.dataTime ||
-      rebuilt.rawData !== pending.rawData
-    )
-      return;
-
-    guard();
-    await this.backgroundApi.localDb.updateSyncItem({
-      ids: [item.id],
-      isCurrent: () => {
-        guard();
-        return true;
-      },
-      updater: (current) => {
-        if (
-          current.pwdHash === item.pwdHash &&
-          current.data === item.data &&
-          current.dataTime === item.dataTime &&
-          current.rawData === item.rawData &&
-          !current.isDeleted
-        ) {
-          current.rawKey = rebuilt.rawKey;
-          current.rawData = rebuilt.rawData;
-          current.data = rebuilt.data;
-          current.dataTime = rebuilt.dataTime;
-          current.localSceneUpdated = true;
-          current.serverUploaded = false;
-        }
-        return current;
-      },
-    });
-  }
-
   async fillingSyncItemsMissingDataFromRawData({
     skipUploadToServer,
     isCurrent,
@@ -6252,20 +6186,6 @@ class ServicePrimeCloudSync extends ServiceBase {
         continue;
       }
       try {
-        const pending =
-          item.dataType === EPrimeCloudSyncDataType.Wallet
-            ? cloudSyncItemBuilder.readPendingWalletMetadata(item.rawData)
-            : undefined;
-        if (pending) {
-          await this.fillPendingWalletMetadata(
-            item,
-            pending,
-            syncCredential,
-            currentPwdHash,
-            guard,
-          );
-          continue;
-        }
         const shouldRebuildItem =
           !!item.rawData &&
           (!item.data || (!!currentPwdHash && item.pwdHash !== currentPwdHash));

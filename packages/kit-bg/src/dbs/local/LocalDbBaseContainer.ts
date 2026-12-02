@@ -53,6 +53,26 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
 
   private deviceWriteTransactions = new Set<object>();
 
+  private cloudSyncWriteTransactions = new Set<object>();
+
+  protected cloudSyncPoolRevision = 0;
+
+  protected recordCloudSyncPoolWrite(tx?: object) {
+    this.cloudSyncPoolRevision += 1;
+    if (tx && this.transactionAgents.has(tx)) {
+      this.cloudSyncWriteTransactions.add(tx);
+    }
+  }
+
+  protected captureCloudSyncPoolReadGuard(): () => boolean {
+    const revision = this.cloudSyncPoolRevision;
+    const clean = this.cloudSyncWriteTransactions.size === 0;
+    return () =>
+      clean &&
+      this.cloudSyncWriteTransactions.size === 0 &&
+      this.cloudSyncPoolRevision === revision;
+  }
+
   protected getReadyDbForAdmittedOperation(): Promise<ILocalDBAgent> {
     return this.readyDb;
   }
@@ -177,6 +197,7 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       }
 
       let deviceWriteTransaction: object | undefined;
+      let cloudSyncWriteTransaction: object | undefined;
       try {
         // TODO default to readOnly: true
         return await db.withTransaction(
@@ -189,6 +210,9 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
               if (this.deviceWriteTransactions.has(tx)) {
                 deviceWriteTransaction = tx;
               }
+              if (this.cloudSyncWriteTransactions.has(tx)) {
+                cloudSyncWriteTransaction = tx;
+              }
               this.transactionAgents.delete(tx);
             }
           },
@@ -199,6 +223,10 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
           this.deviceWriteTransactions.delete(deviceWriteTransaction);
           // Reads during a pending write must not survive its commit or rollback.
           this.clearDeviceRecordsCache();
+        }
+        if (cloudSyncWriteTransaction) {
+          this.cloudSyncWriteTransactions.delete(cloudSyncWriteTransaction);
+          this.cloudSyncPoolRevision += 1;
         }
       }
     };
@@ -477,6 +505,9 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     ) {
       this.deviceWriteTransactions.add(params.tx);
     }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     const dbTask = async (db: ILocalDBAgent) => {
       // const a = db.txAddRecords['hello-world-test-error-stack-8889273']['name'];
@@ -504,6 +535,9 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     ) {
       this.deviceWriteTransactions.add(params.tx);
     }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     return this.runWithProtectedAgent(async (db) => {
       if (params.name === ELocalDBStoreNames.CloudSyncItem) {
@@ -527,6 +561,9 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     ) {
       this.deviceWriteTransactions.add(params.tx);
     }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     return this.runWithProtectedAgent(
       (db) => db.txRemoveRecords(params),
@@ -539,7 +576,13 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async clearRecords(params: { name: ELocalDBStoreNames }) {
     const deviceWrite =
       params.name === ELocalDBStoreNames.Device ? {} : undefined;
+    const cloudSyncWrite =
+      params.name === ELocalDBStoreNames.CloudSyncItem ? {} : undefined;
     if (deviceWrite) this.deviceWriteTransactions.add(deviceWrite);
+    if (cloudSyncWrite) {
+      this.cloudSyncWriteTransactions.add(cloudSyncWrite);
+      this.cloudSyncPoolRevision += 1;
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     try {
       return await this.runWithProtectedAgent((db) => db.clearRecords(params));
@@ -547,6 +590,10 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       if (deviceWrite) {
         this.deviceWriteTransactions.delete(deviceWrite);
         this.clearDeviceRecordsCache();
+      }
+      if (cloudSyncWrite) {
+        this.cloudSyncWriteTransactions.delete(cloudSyncWrite);
+        this.cloudSyncPoolRevision += 1;
       }
     }
   }

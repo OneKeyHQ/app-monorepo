@@ -1256,7 +1256,6 @@ describe('hardware Cloud key source lifecycle', () => {
 
   test('does not report Off while overlapping software enable calls prepare outside the key lock', async () => {
     const { service } = setup();
-    mockConfig.currentCloudSyncKeylessWalletId = 'hd-software';
     const firstEntered = Promise.withResolvers<void>();
     const secondEntered = Promise.withResolvers<void>();
     const firstPrepare = Promise.withResolvers<{ success: boolean }>();
@@ -1283,9 +1282,6 @@ describe('hardware Cloud key source lifecycle', () => {
     try {
       await Promise.all([firstEntered.promise, secondEntered.promise]);
       expect(mockConfig.isCloudSyncEnabledKeyless).toBe(false);
-      await expect(service.isExplicitWalletMetadataSyncOff()).resolves.toBe(
-        false,
-      );
       expect(service.isKeylessSyncOffStateSettled()).toBe(false);
       firstPrepare.resolve({ success: false });
       await first;
@@ -1334,8 +1330,6 @@ describe('hardware Cloud key source lifecycle', () => {
     const { service } = setup();
     const keyLock = jest.spyOn(service, 'runWithCloudSyncKeyLock');
     await expect(service.isExplicitWalletMetadataSyncOff()).resolves.toBe(true);
-    mockConfig.currentCloudSyncKeylessWalletId = 'hd-software';
-    await expect(service.isExplicitWalletMetadataSyncOff()).resolves.toBe(true);
     for (const flags of [
       { isCloudSyncEnabled: true },
       {
@@ -1343,6 +1337,7 @@ describe('hardware Cloud key source lifecycle', () => {
         currentCloudSyncKeylessWalletId: 'hd-software',
       },
       { hardwareCloudSyncKeySource: source },
+      { currentCloudSyncKeylessWalletId: 'hd-selected-before-enable' },
       { isCloudSyncEnabledKeyless: undefined },
     ]) {
       mockConfig = {

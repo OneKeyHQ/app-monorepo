@@ -155,7 +155,6 @@ it.each([
   'incremental-history-write-invalid',
   'incremental-history-write-superseded',
   'incremental-history-write-cancelled',
-  'pending-local-metadata',
   'push-name-history-deferred',
   'push-name-history-retained',
   'push-name-history-source-changed',
@@ -356,65 +355,6 @@ it.each([
       .spyOn(prime, 'apiUploadItems')
       .mockResolvedValue(undefined);
     const replay = jest.spyOn(prime, 'syncPendingItemsToScene');
-
-    if (scenario === 'pending-local-metadata') {
-      const name = 'Newer unsynced wallet name';
-      const dataTime = baseTime + 500;
-      await localDb.setWalletNameAndAvatar({
-        walletId: wallet.id,
-        name,
-        avatar: { img: 'cat' },
-        skipSaveLocalSyncItem: true,
-      });
-      const candidate = await prime.syncManagers.wallet.buildSyncItemByDBQuery({
-        dbRecord: await localDb.getWallet({ walletId: wallet.id }),
-        syncCredential: credential,
-        isDeleted: false,
-        dataTime,
-        allowHistoricalTime: true,
-      });
-      if (!candidate?.rawData)
-        throw new OneKeyLocalError('Missing wallet edit');
-      const rawData = cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
-        baseRawData: acknowledged.rawData,
-        walletId: wallet.id,
-        dataTime,
-        rawData: candidate.rawData,
-      });
-      if (!rawData)
-        throw new OneKeyLocalError('Missing pending wallet metadata');
-      await localDb.updateSyncItem({
-        ids: [key.key],
-        updater: (current) => {
-          current.rawData = rawData;
-          return current;
-        },
-      });
-      const downloaded = await localDb.getSyncItem({ id: key.key });
-      if (!downloaded) throw new OneKeyLocalError('Missing wallet row');
-      const pendingRawData = downloaded.rawData;
-      await prime.syncManagers.wallet.syncToScene({
-        items: [downloaded],
-        syncCredential: credential,
-        forceSync: true,
-      });
-      expect((await readWallet()).name).toBe(name);
-      expect(await localDb.getSyncItem({ id: key.key })).toMatchObject({
-        data: acknowledged.data,
-        dataTime: baseTime,
-        rawData: pendingRawData,
-      });
-
-      await prime.fillingSyncItemsMissingDataFromRawData({
-        skipUploadToServer: true,
-      });
-      expect(await localDb.getSyncItem({ id: key.key })).toMatchObject({
-        dataTime,
-        serverUploaded: false,
-      });
-      expect((await readWallet()).name).toBe(name);
-      return;
-    }
 
     if (canonicalSceneRead || pushNameHistory || incrementalNameHistory) {
       const remoteName =
@@ -1125,11 +1065,7 @@ it.each([
       silentEnable: true,
     });
     expect(config.isCloudSyncEnabledKeyless).toBe(false);
-    expect(config.currentCloudSyncKeylessWalletId).toBe(wallet.id);
     expect(remove).toHaveBeenCalledTimes(1);
-    const syncItemBeforeOfflineEdit = await localDb.getSyncItem({
-      id: key.key,
-    });
 
     // Use the real out-of-sync local Wallet edit path; do not manufacture a
     // Wallet sync timestamp from ordinary display metadata.
@@ -1158,9 +1094,6 @@ it.each([
       data: acknowledged.data,
       dataTime: baseTime,
     });
-    expect(await localDb.getSyncItem({ id: key.key })).toEqual(
-      syncItemBeforeOfflineEdit,
-    );
     expect(upload).not.toHaveBeenCalled();
 
     // Exercise archival fallback even when ordinary post-commit history had

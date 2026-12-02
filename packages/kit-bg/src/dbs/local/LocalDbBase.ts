@@ -201,7 +201,6 @@ import {
 import {
   getForeignAccountDeletion,
   getOfflinePublicAccountSnapshotFill,
-  advanceLocalAccountEditTime,
   hasPublicAccountSnapshotWriteGuard,
   isLocalAccountRecreation,
   isPreparedAccountDeletion,
@@ -5798,22 +5797,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       return;
     }
 
-    const pendingWalletMetadata =
-      item.dataType === EPrimeCloudSyncDataType.Wallet
-        ? cloudSyncItemBuilder.readPendingWalletMetadata(item.rawData)
-        : undefined;
-    const preservedWalletMetadata =
-      pendingWalletMetadata &&
-      item.pwdHash === updateItem.pwdHash &&
-      updateItem.data &&
-      !updateItem.isDeleted &&
-      (updateItem.dataTime ?? 0) < pendingWalletMetadata.dataTime
-        ? cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
-            baseRawData: updateItem.rawData,
-            ...pendingWalletMetadata,
-          })
-        : undefined;
-
     const tempUpdateItem: IDBCloudSyncItem = {
       // base fields
       id: item.id, // key
@@ -5822,7 +5805,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         : item.rawKey,
       dataType: item.dataType,
       // update fields
-      rawData: preservedWalletMetadata ?? updateItem.rawData,
+      rawData: updateItem.rawData,
 
       data: updateItem.data,
       dataTime:
@@ -6166,6 +6149,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       (item) => !isRejectedPublicAccountSnapshotWrite(item),
     );
     if (!writableItems.length) return;
+    this.recordCloudSyncPoolWrite(tx);
 
     // add new item
     await this.txAddRecords({
@@ -9209,12 +9193,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       current.isDeleted !== source.isDeleted ||
       (source.serverUploaded && !current.serverUploaded) ||
       current.pwdHash !== source.pwdHash ||
-      (!source.data && current.rawData !== source.rawData) ||
-      (current.dataType === EPrimeCloudSyncDataType.Wallet &&
-        !!source.data &&
-        !source.isDeleted &&
-        (cloudSyncItemBuilder.readPendingWalletMetadata(current.rawData)
-          ?.dataTime ?? 0) > (source.dataTime ?? 0))
+      (!source.data && current.rawData !== source.rawData)
     ) {
       throw new OneKeyLocalError({
         message: 'Cloud sync metadata source changed',
@@ -9364,29 +9343,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         return saveLocalOnly();
       }
     }
-    if (
-      params.isExplicitWalletMetadataEdit &&
-      !params.cloudSyncSource &&
-      !params.firstEvmAddress &&
-      (params.name || params.avatar)
-    ) {
-      return this.runLocalAccountMutationWithCloudBudget(
-        'edit_wallet',
-        (options) =>
-          this.setWalletNameAndAvatarInternal(
-            options.omitSync
-              ? { ...params, skipSaveLocalSyncItem: true }
-              : params,
-            {
-              claimWrite: options.claimWrite,
-              offlineLocalMutation: options.offline,
-              localMutationFallback: !options.omitSync,
-              localMutationDataTime: options.requestedAt,
-              skipCloudCredentialWarmup: true,
-            },
-          ),
-      );
-    }
     // Keep credential selection, encryption and the wallet write together.
     // This lock coordinates writers in this runtime, not other Web tabs.
     return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
@@ -9399,9 +9355,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     {
       verifiedCredential,
       claimWrite,
-      offlineLocalMutation = false,
-      localMutationFallback = false,
-      localMutationDataTime,
       skipCloudCredentialWarmup,
       passiveLocalVendor,
       explicitSyncOffEdit,
@@ -9410,9 +9363,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }: {
       verifiedCredential?: ICloudSyncCredential;
       claimWrite?: () => boolean;
-      offlineLocalMutation?: boolean;
-      localMutationFallback?: boolean;
-      localMutationDataTime?: number;
       skipCloudCredentialWarmup?: boolean;
       passiveLocalVendor?: boolean;
       explicitSyncOffEdit?: boolean;
@@ -9556,10 +9506,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         shouldSkipWalletUpdate = !shouldUseSyncPayload;
       } else {
         try {
-          const syncCredential = offlineLocalMutation
-            ? undefined
-            : (verifiedCredential ??
-              (await syncManagers.wallet.getSyncCredential()));
+          const syncCredential =
+            verifiedCredential ??
+            (await syncManagers.wallet.getSyncCredential());
           const hardwareCredential = syncCredential?.keylessCredential;
           if (!verifiedCredential && hardwareCredential?.hardwareSession) {
             if (
@@ -9588,14 +9537,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               : undefined,
             syncCredential,
             isDeleted: false,
-            dataTime: localMutationDataTime,
-            allowHistoricalTime: localMutationDataTime !== undefined,
+            dataTime: undefined,
           });
         } catch (error) {
-          if (localMutationFallback && !offlineLocalMutation)
-            throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
-          if (!verifiedCredential && !offlineLocalMutation) throw error;
-          if (!offlineLocalMutation) throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
+          if (!verifiedCredential) throw error;
+          throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
         }
       }
     }
@@ -9725,39 +9671,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 candidate: syncItem,
                 previous: { ...current },
               };
-            // Keep the old ciphertext; append the unsigned edit to the same row.
-            const { dataTime, rawData: candidateRawData, data } = syncItem;
-            const pending = cloudSyncItemBuilder.readPendingWalletMetadata(
-              current.rawData,
-            );
-            if (
-              params.isExplicitWalletMetadataEdit &&
-              !params.cloudSyncSource &&
-              !data &&
-              candidateRawData &&
-              dataTime &&
-              !current.isDeleted &&
-              dataTime > Math.max(current.dataTime ?? 0, pending?.dataTime ?? 0)
-            ) {
-              const rawData =
-                cloudSyncItemBuilder.buildPendingWalletMetadataRawData({
-                  baseRawData: current.rawData,
-                  walletId,
-                  dataTime,
-                  rawData: candidateRawData,
-                });
-              if (rawData) {
-                await this.txUpdateRecords({
-                  tx,
-                  name: ELocalDBStoreNames.CloudSyncItem,
-                  ids: [current.id],
-                  updater: (record) => {
-                    record.rawData = rawData;
-                    return record;
-                  },
-                });
-              }
-            }
+            // Do not send an unaccepted candidate or replace an opaque row
+            // from within the business transaction.
             syncItem = undefined;
           }
         }
@@ -9781,7 +9696,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
         }
       } catch (error) {
-        if (localMutationFallback) throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
         if (!verifiedCredential) throw error;
         throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
       }
@@ -9933,7 +9847,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       writeWalletMetadata,
       {
         skipCloudCredentialWarmup: skipCloudWarmup || skipCloudCredentialWarmup,
-        confirmRollbackOnError: !!claimWrite || localMutationFallback,
+        confirmRollbackOnError: !!claimWrite,
       },
     );
     await (onCloudWalletWriteFailure
@@ -11025,12 +10939,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       'create_account',
       (options) => this.addAccountsToWalletWithCloudKeyLock(params, options),
       isPublicAccountCreationContext(params.publicAccountCreationContext)
-        ? () =>
-            Promise.all(
-              params.accounts.map((account) =>
-                this.readAccountSyncVersion(account),
-              ),
-            )
+        ? () => this.readAccountSyncVersions(params.accounts)
         : undefined,
     );
   }
@@ -12320,37 +12229,44 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
   }
 
-  private async readAccountSyncVersion(record: IDBAccount | IDBIndexedAccount) {
-    const { account, indexedAccount } =
-      this.backgroundApi.servicePrimeCloudSync.syncManagers;
-    const keyInfo =
-      'idHash' in record
-        ? await indexedAccount.buildSyncKeyInfo({
-            target: await indexedAccount.buildSyncTargetByDBQuery({
-              dbRecord: record,
-            }),
-          })
-        : await account.buildSyncKeyInfo({
-            target: await account.buildSyncTargetByDBQuery({
-              dbRecord: record,
-            }),
-          });
-    if (!keyInfo) return undefined;
-    return (
-      (await this.getRecordById({
-        name: ELocalDBStoreNames.CloudSyncItem,
-        id: keyInfo.key,
-      })) ?? undefined
+  private async readAccountSyncVersions(accounts: IDBAccount[]) {
+    const { account } = this.backgroundApi.servicePrimeCloudSync.syncManagers;
+    const keys = await Promise.all(
+      accounts.map(
+        async (dbRecord) =>
+          (
+            await account.buildSyncKeyInfo({
+              target: await account.buildSyncTargetByDBQuery({ dbRecord }),
+            })
+          )?.key,
+      ),
     );
+    const ids = Array.from(new Set(keys.filter((key): key is string => !!key)));
+    if (!ids.length) return [];
+    return (
+      await this.getRecordsByIds({
+        name: ELocalDBStoreNames.CloudSyncItem,
+        ids,
+      })
+    ).records;
   }
 
   private async runLocalAccountMutationWithCloudBudget<T>(
-    operation: 'create_account' | 'rename_account' | 'edit_wallet',
+    operation: 'create_account',
     write: (options: ILocalMutationCloudOptions) => Promise<T>,
-    observeVersions?: () => Promise<(IDBCloudSyncItem | undefined)[]>,
+    observeVersions?: () => Promise<
+      ReadonlyArray<IDBCloudSyncItem | null | undefined>
+    >,
   ): Promise<T> {
     const requestedAt = this.getLocalCloudMutationTime();
-    const observation = observeVersions?.().catch(() => []);
+    const isInitialPoolSnapshot = this.captureCloudSyncPoolReadGuard();
+    const observation = observeVersions?.()
+      .then((items) =>
+        isInitialPoolSnapshot()
+          ? items.map((item) => (item ? { ...item } : undefined))
+          : [],
+      )
+      .catch(() => []);
     return runLocalMutationWithCloudBudget({
       runWithLock: (task) =>
         this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
@@ -13332,28 +13248,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         isCurrent,
         true,
       );
-    if (params.applyRestoreSyncPolicy || params.cloudSyncSource)
-      return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
-        () => this.setAccountNameInternal(params, isCurrent),
-      );
-    return this.runLocalAccountMutationWithCloudBudget(
-      'rename_account',
-      (options) =>
-        this.setAccountNameInternal(
-          options.omitSync
-            ? { ...params, skipSaveLocalSyncItem: true }
-            : params,
-          isCurrent,
-          true,
-          options,
-        ),
-      async () => {
-        const record = params.indexedAccountId
-          ? await this.getIndexedAccountSafe({ id: params.indexedAccountId })
-          : params.accountId &&
-            (await this.getAccountSafe({ accountId: params.accountId }));
-        return record ? [await this.readAccountSyncVersion(record)] : [];
-      },
+    return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+      () => this.setAccountNameInternal(params, isCurrent),
     );
   }
 
@@ -13361,7 +13257,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     params: IDBSetAccountNameParams,
     isCurrent?: () => boolean,
     skipCloudCredentialWarmup = false,
-    options: ILocalMutationCloudOptions = {},
   ): Promise<void> {
     const assertCurrent = () => {
       if (isCurrent && !isCurrent())
@@ -13394,117 +13289,101 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     let syncItem: IDBCloudSyncItem | undefined;
     let accountName = params.name;
     let shouldSkipAccountUpdate = false;
-    const preparedSyncItem = await this.prepareLocalMutationSync(
-      options,
-      async () => {
-        if (!params.skipSaveLocalSyncItem) {
-          if (params.applyRestoreSyncPolicy) {
-            if (params.accountId) {
-              let shouldUseSyncPayload = false;
-              const account = await this.getAccountSafe({
-                accountId: params.accountId,
-              });
-              if (account) {
-                const target =
-                  await syncManagers.account.buildSyncTargetByDBQuery({
-                    dbRecord: { ...account, name: params.name || account.name },
-                  });
-                await syncManagers.account.buildExistingSyncItemsInfo({
-                  tx: undefined,
-                  targets: [target],
-                  onExistingSyncItemsInfo: async (syncItemsInfo) => {
-                    const existingSyncItemInfo =
-                      syncItemsInfo[params.accountId || ''];
-                    const syncPayload = existingSyncItemInfo?.syncPayload;
-                    if (syncPayload?.name) {
-                      shouldUseSyncPayload = true;
-                      accountName = syncPayload.name;
-                      target.account.name = syncPayload.name;
-                    }
-                  },
-                });
-                syncItem = undefined;
-                shouldSkipAccountUpdate = !shouldUseSyncPayload;
-              }
-            }
-            if (params.indexedAccountId) {
-              let shouldUseSyncPayload = false;
-              const indexedAccount = await this.getIndexedAccountSafe({
-                id: params.indexedAccountId,
-              });
-              if (indexedAccount) {
-                const target =
-                  await syncManagers.indexedAccount.buildSyncTargetByDBQuery({
-                    dbRecord: {
-                      ...indexedAccount,
-                      name: params.name || indexedAccount.name,
-                    },
-                  });
-                await syncManagers.indexedAccount.buildExistingSyncItemsInfo({
-                  tx: undefined,
-                  targets: [target],
-                  onExistingSyncItemsInfo: async (syncItemsInfo) => {
-                    const existingSyncItemInfo =
-                      syncItemsInfo[params.indexedAccountId || ''];
-                    const syncPayload = existingSyncItemInfo?.syncPayload;
-                    if (syncPayload?.name) {
-                      shouldUseSyncPayload = true;
-                      accountName = syncPayload.name;
-                      target.indexedAccount.name = syncPayload.name;
-                    }
-                  },
-                });
-                syncItem = undefined;
-                shouldSkipAccountUpdate = !shouldUseSyncPayload;
-              }
-            }
-          } else {
-            if (params.accountId) {
-              const account = await this.getAccountSafe({
-                accountId: params.accountId,
-              });
-              if (account) {
-                syncItem = await syncManagers.account.buildSyncItemByDBQuery({
-                  syncCredential: options.offline
-                    ? undefined
-                    : await syncManagers.account.getSyncCredential(),
-                  dbRecord: { ...account, name: params.name || account.name },
-                  isDeleted: false,
-                  dataTime: options.requestedAt,
-                  allowHistoricalTime: options.requestedAt !== undefined,
-                });
-              }
-            }
-            if (params.indexedAccountId) {
-              const indexedAccount = await this.getIndexedAccountSafe({
-                id: params.indexedAccountId,
-              });
-              if (indexedAccount) {
-                syncItem =
-                  await syncManagers.indexedAccount.buildSyncItemByDBQuery({
-                    syncCredential: options.offline
-                      ? undefined
-                      : await syncManagers.indexedAccount.getSyncCredential(),
-                    dbRecord: {
-                      ...indexedAccount,
-                      name: params.name || indexedAccount.name,
-                    },
-                    isDeleted: false,
-                    dataTime: options.requestedAt,
-                    allowHistoricalTime: options.requestedAt !== undefined,
-                  });
-              }
-            }
+    if (!params.skipSaveLocalSyncItem) {
+      if (params.applyRestoreSyncPolicy) {
+        if (params.accountId) {
+          let shouldUseSyncPayload = false;
+          const account = await this.getAccountSafe({
+            accountId: params.accountId,
+          });
+          if (account) {
+            const target = await syncManagers.account.buildSyncTargetByDBQuery({
+              dbRecord: { ...account, name: params.name || account.name },
+            });
+            await syncManagers.account.buildExistingSyncItemsInfo({
+              tx: undefined,
+              targets: [target],
+              onExistingSyncItemsInfo: async (syncItemsInfo) => {
+                const existingSyncItemInfo =
+                  syncItemsInfo[params.accountId || ''];
+                const syncPayload = existingSyncItemInfo?.syncPayload;
+                if (syncPayload?.name) {
+                  shouldUseSyncPayload = true;
+                  accountName = syncPayload.name;
+                  target.account.name = syncPayload.name;
+                }
+              },
+            });
+            syncItem = undefined;
+            shouldSkipAccountUpdate = !shouldUseSyncPayload;
           }
         }
-        if (syncItem)
-          advanceLocalAccountEditTime(
-            syncItem,
-            options.observedVersions?.get(syncItem.id),
-          );
-        return syncItem;
-      },
-    );
+        if (params.indexedAccountId) {
+          let shouldUseSyncPayload = false;
+          const indexedAccount = await this.getIndexedAccountSafe({
+            id: params.indexedAccountId,
+          });
+          if (indexedAccount) {
+            const target =
+              await syncManagers.indexedAccount.buildSyncTargetByDBQuery({
+                dbRecord: {
+                  ...indexedAccount,
+                  name: params.name || indexedAccount.name,
+                },
+              });
+            await syncManagers.indexedAccount.buildExistingSyncItemsInfo({
+              tx: undefined,
+              targets: [target],
+              onExistingSyncItemsInfo: async (syncItemsInfo) => {
+                const existingSyncItemInfo =
+                  syncItemsInfo[params.indexedAccountId || ''];
+                const syncPayload = existingSyncItemInfo?.syncPayload;
+                if (syncPayload?.name) {
+                  shouldUseSyncPayload = true;
+                  accountName = syncPayload.name;
+                  target.indexedAccount.name = syncPayload.name;
+                }
+              },
+            });
+            syncItem = undefined;
+            shouldSkipAccountUpdate = !shouldUseSyncPayload;
+          }
+        }
+      } else {
+        if (params.accountId) {
+          const account = await this.getAccountSafe({
+            accountId: params.accountId,
+          });
+          if (account) {
+            syncItem = await syncManagers.account.buildSyncItemByDBQuery({
+              syncCredential: await syncManagers.account.getSyncCredential(),
+              dbRecord: { ...account, name: params.name || account.name },
+              isDeleted: false,
+              dataTime: undefined,
+            });
+          }
+        }
+        if (params.indexedAccountId) {
+          const indexedAccount = await this.getIndexedAccountSafe({
+            id: params.indexedAccountId,
+          });
+          if (indexedAccount) {
+            syncItem = await syncManagers.indexedAccount.buildSyncItemByDBQuery(
+              {
+                syncCredential:
+                  await syncManagers.indexedAccount.getSyncCredential(),
+                dbRecord: {
+                  ...indexedAccount,
+                  name: params.name || indexedAccount.name,
+                },
+                isDeleted: false,
+                dataTime: undefined,
+              },
+            );
+          }
+        }
+      }
+    }
 
     if (shouldSkipAccountUpdate) {
       return;
@@ -13518,18 +13397,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       });
       assertCurrent();
       // add or update sync item
-      if (preparedSyncItem) {
-        try {
-          await this.txAddAndUpdateFreshSyncItems({
-            tx,
-            items: [preparedSyncItem],
-            skipUploadToServer: !!options.claimWrite || options.offline,
-          });
-        } catch (error) {
-          if (options.claimWrite || options.offline)
-            throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
-          throw error;
-        }
+      if (syncItem) {
+        await this.txAddAndUpdateFreshSyncItems({
+          tx,
+          items: [syncItem],
+        });
       }
 
       if (params.indexedAccountId) {
@@ -13560,18 +13432,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
       assertCurrent();
     };
-    if (options.claimWrite && !options.claimWrite())
-      throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
     await this.withTransaction(EIndexedDBBucketNames.account, applyRename, {
       skipCloudCredentialWarmup,
-      confirmRollbackOnError: !!options.claimWrite || options.offline,
     });
 
-    if (options.claimWrite && preparedSyncItem?.data) {
-      void this.backgroundApi.servicePrimeCloudSync
-        .startServerSyncFlowForItems?.({ localItems: [preparedSyncItem] })
-        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
-    }
     void this.emitRenameDBAccountsEvent(params);
   }
 

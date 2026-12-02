@@ -11,10 +11,7 @@ export type ICloudAccountRestoreDeferredReason =
   | 'snapshot_identity_mismatch'
   | 'timestamp_unavailable';
 
-type ILocalAccountMutation =
-  | 'create_account'
-  | 'rename_account'
-  | 'edit_wallet';
+type ILocalAccountMutation = 'create_account';
 
 export class AccountScene extends BaseScene {
   @LogToLocal({ level: 'info' })

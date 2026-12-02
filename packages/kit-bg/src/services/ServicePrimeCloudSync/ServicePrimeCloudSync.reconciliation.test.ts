@@ -200,12 +200,6 @@ jest.mock('./cloudSyncItemBuilder', () => ({
           './cloudSyncItemBuilder',
         )
         .default.normalizeDataTime(value),
-    readPendingWalletMetadata: (rawData?: string) =>
-      jest
-        .requireActual<typeof import('./cloudSyncItemBuilder')>(
-          './cloudSyncItemBuilder',
-        )
-        .default.readPendingWalletMetadata(rawData),
     decryptSyncItem: jest.fn(),
     canLocalItemSyncToScene: jest.fn(),
     setDefaultPropsOfServerToLocalItem: ({
