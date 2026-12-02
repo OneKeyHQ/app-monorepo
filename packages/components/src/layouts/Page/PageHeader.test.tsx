@@ -11,6 +11,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 const mockSetOptions = jest.fn();
 const mockNavigation = { setOptions: mockSetOptions };
 const explicitHeaderStyle = { backgroundColor: '#191919' };
+const search = { placeholder: 'Search approvals' };
 const pageScope = { hostKey: 'main', ownerKey: 'perp' };
 let mockNoGlass = false;
 
@@ -119,6 +120,33 @@ describe('PageHeader', () => {
 
     expect(mockSetOptions).toHaveBeenCalledTimes(1);
     expect(mockSetOptions.mock.calls[0][0]).not.toHaveProperty('headerStyle');
+  });
+
+  it('clears and restores a search bar when the page switches tabs', () => {
+    const { rerender } = render(<PageHeader headerSearchBarOptions={search} />);
+    expect(mockSetOptions.mock.lastCall?.[0]).toHaveProperty(
+      'headerSearchBarOptions.placeholder',
+      search.placeholder,
+    );
+
+    rerender(<PageHeader headerSearchBarOptions={undefined} />);
+    expect(mockSetOptions.mock.lastCall?.[0]).toHaveProperty(
+      'headerSearchBarOptions',
+      undefined,
+    );
+
+    rerender(<PageHeader headerSearchBarOptions={search} />);
+    expect(mockSetOptions.mock.lastCall?.[0]).toHaveProperty(
+      'headerSearchBarOptions.placeholder',
+      search.placeholder,
+    );
+  });
+
+  it('preserves the navigator search options when the page omits the prop', () => {
+    render(<PageHeader title="Settings" />);
+    expect(mockSetOptions.mock.lastCall?.[0]).not.toHaveProperty(
+      'headerSearchBarOptions',
+    );
   });
 
   it('forwards an explicit page header style', () => {
