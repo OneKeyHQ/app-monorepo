@@ -319,7 +319,9 @@ jest.mock('./useEarnNetworkAssets', () => ({
 jest.mock('./useEscapeFoldsList', () => ({
   useEscapeFoldsList: () => undefined,
 }));
-jest.mock('./useWarmOffersDeposit', () => ({ warmFormData: jest.fn() }));
+jest.mock('./warmEarnDepositFormData', () => ({
+  warmEarnDepositFormData: jest.fn(),
+}));
 
 beforeEach(() => {
   mockOnDeposited.mockReset();

@@ -1,7 +1,7 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
-import { warmFormData } from './useWarmOffersDeposit';
+import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 const mockWarmRewards = jest.fn(async () => []);
 const mockStakeConfirmation = jest.fn(async () => ({}));
@@ -22,12 +22,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getBorrowTransactionConfirmation: () => mockBorrowConfirmation(),
     },
   },
-}));
-jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({
-  preloadModalNavigator: jest.fn(),
-}));
-jest.mock('../../../Staking/router', () => ({
-  preloadManagePosition: jest.fn(),
 }));
 jest.mock(
   '../../../Staking/components/UniversalStake/useEarnRewardTokens',
@@ -62,19 +56,19 @@ beforeEach(() => {
 });
 
 it('does not prewarm lending confirmation under an unverified desktop external account ID', () => {
-  warmFormData(params);
+  warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).not.toHaveBeenCalled();
 });
 
 it('keeps prewarming for an internal account and for other platforms', () => {
-  warmFormData({ ...params, accountId: 'account-1' });
+  warmEarnDepositFormData({ ...params, accountId: 'account-1' });
   platformEnv.isDesktop = false;
-  warmFormData(params);
+  warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).toHaveBeenCalledTimes(2);
 });
 
 it('warms EtherFi form data without requesting a zero-amount stake preview', async () => {
-  warmFormData({
+  warmEarnDepositFormData({
     ...params,
     accountId: 'test',
     provider: 'EtherFi',
@@ -84,7 +78,7 @@ it('warms EtherFi form data without requesting a zero-amount stake preview', asy
   expect(mockManagePage).toHaveBeenCalledTimes(1);
   expect(mockWarmRewards).toHaveBeenCalledTimes(1);
   expect(mockStakeConfirmation).not.toHaveBeenCalled();
-  warmFormData({
+  warmEarnDepositFormData({
     ...params,
     accountId: 'test',
     provider: 'Spark',
