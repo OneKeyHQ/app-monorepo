@@ -21,6 +21,7 @@ import {
   Popover,
   ScrollView,
   SizableText,
+  Spinner,
   Stack,
   XStack,
   YStack,
@@ -28,17 +29,13 @@ import {
 } from '@onekeyhq/components';
 import type { IColorTokens, IKeyOfIcons } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
-import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
-import { useUSMarketStatus } from '@onekeyhq/kit/src/hooks/useUSMarketStatus';
+import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EUSMarketSessionKey,
   formatInstantAsLocalHHmm,
-  formatSegmentLocalRange,
   getDeviceUtcOffsetLabel,
-  getUSMarketTradingHours,
   getUSTradingHoursCountdown,
   resolveUSTradingHoursActiveRow,
 } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
@@ -46,6 +43,7 @@ import type {
   IUSMarketSessionSegment,
   IUSMarketTradingHours,
   IUSTradingHoursCountdown,
+  IUSTradingHoursRow,
 } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
@@ -104,7 +102,7 @@ function formatCountdownDuration(
 // opens it share one color per session; `solid` is the same hue's step 9,
 // for the timeline segment and the "Now" tag.
 const SESSION_META: Record<
-  EUSMarketSessionKey,
+  IUSTradingHoursRow,
   {
     icon: IKeyOfIcons;
     titleId: ETranslations;
@@ -151,14 +149,23 @@ const SESSION_META: Record<
     // works in light mode turns too dark on it in dark mode.
     onSolid: '$textOnColor',
   },
+  closed: {
+    icon: 'ClockSnoozeOutline',
+    titleId: ETranslations.trading_hours_market_closed,
+    accent: '$textSubdued',
+    accentBg: '$bgSubdued',
+    solid: '$bgStrong',
+    onSolid: '$text',
+  },
+  halts: {
+    icon: 'PauseOutline',
+    titleId: ETranslations.trading_hours_trading_halts,
+    accent: '$iconCritical',
+    accentBg: '$bgCritical',
+    solid: '$bgCriticalStrong',
+    onSolid: '$textOnColor',
+  },
 };
-
-const SESSION_ORDER = [
-  EUSMarketSessionKey.PreMarket,
-  EUSMarketSessionKey.Regular,
-  EUSMarketSessionKey.PostMarket,
-  EUSMarketSessionKey.Overnight,
-];
 
 const isSameLocalDay = (a: number, b: number) =>
   new Date(a).toDateString() === new Date(b).toDateString();
@@ -226,63 +233,33 @@ interface IClosedTimelineModel {
   progress: number;
   /** The session that ends the closure, when the reopen time is known. */
   nextSessionKey?: EUSMarketSessionKey;
+  hasReopen: boolean;
 }
 
-interface IClosureSpan {
-  startInstant: number;
-  reopenInstant: number;
-}
-
-/**
- * While the market is closed the track shows how far the closure has run and
- * which session ends it. The backend only reports when the market reopens,
- * so the closure's start comes from the clock: the weekend closure's own
- * start, else the start of today's cycle (a holiday). Those clock anchors
- * move as the cycle rolls over or the weekend ends, so a caller that has
- * already seen an earlier start for the same reopen passes it back as
- * `pinned` and the marker never moves backward.
- */
+/** The server supplies the closure's actual start and reopen time. */
 function getClosedTimelineModel({
   tradingHours,
   countdown,
   nowMs,
-  pinned,
 }: {
   tradingHours: IUSMarketTradingHours;
   countdown?: IUSTradingHoursCountdown;
   nowMs: number;
-  pinned?: IClosureSpan;
-}): IClosedTimelineModel & { span?: IClosureSpan } {
-  const reopen =
-    countdown?.kind === 'sessionStarts' && countdown.segment
-      ? { instant: countdown.targetInstant, key: countdown.segment.key }
-      : undefined;
-  if (!reopen || reopen.instant <= nowMs) {
-    // Unknown reopen: no next session to name, so fall back to the cycle.
-    return { progress: tradingHours.nowRatio };
-  }
-  const isInWeekend =
-    nowMs >= tradingHours.weekendStartInstant &&
-    nowMs < tradingHours.weekendEndInstant;
-  let startInstant = Math.min(
-    isInWeekend
-      ? tradingHours.weekendStartInstant
-      : tradingHours.cycleStartInstant,
-    nowMs,
-  );
-  if (pinned?.reopenInstant === reopen.instant) {
-    startInstant = Math.min(startInstant, pinned.startInstant);
-  }
+}): IClosedTimelineModel {
+  const start = tradingHours.closedStartInstant;
+  const end = countdown?.targetInstant;
+  const hasReopen = start !== undefined && end !== undefined && end > nowMs;
   return {
-    progress: (nowMs - startInstant) / (reopen.instant - startInstant),
-    nextSessionKey: reopen.key,
-    span: { startInstant, reopenInstant: reopen.instant },
+    progress: hasReopen ? (nowMs - start) / (end - start) : 0,
+    nextSessionKey: countdown?.segment?.key,
+    hasReopen,
   };
 }
 
 function TradingHoursClosedTimeline({
   progress,
   nextSessionKey,
+  hasReopen,
 }: IClosedTimelineModel) {
   const intl = useIntl();
   const clampedProgress = Math.min(Math.max(progress, 0), 1);
@@ -326,7 +303,7 @@ function TradingHoursClosedTimeline({
                   'aria-valuemax': 100,
                   // Capped at 99: the market is still closed until the
                   // reopen, however close rounding gets.
-                  'aria-valuenow': nextSessionKey
+                  'aria-valuenow': hasReopen
                     ? Math.min(Math.round(clampedProgress * 100), 99)
                     : undefined,
                   testID: 'trading-hours-closure-progress',
@@ -512,7 +489,7 @@ function SessionRange({
   prefix?: string;
   emphasized?: boolean;
 }) {
-  const range = formatSegmentLocalRange(segment);
+  const range = segment.description;
   return (
     <XStack gap="$0.5" alignItems="flex-start">
       <SizableText
@@ -556,99 +533,59 @@ function TradingHoursHeader({ spread }: { spread?: boolean }) {
   );
 }
 
-function TradingHoursContent({
+function TradingHoursContent(props: {
+  stock: IMarketStockInfo;
+  hideHeader?: boolean;
+  dense?: boolean;
+}) {
+  const { tradingHours, now } = useUSMarketTradingHours();
+  return tradingHours ? (
+    <ConfiguredTradingHoursContent
+      {...props}
+      tradingHours={tradingHours}
+      now={now}
+    />
+  ) : (
+    <Stack p="$5" alignItems="center">
+      <Spinner />
+    </Stack>
+  );
+}
+
+function ConfiguredTradingHoursContent({
   stock,
   hideHeader,
   dense,
+  tradingHours,
+  now,
 }: {
   stock: IMarketStockInfo;
-  /** The mobile dialog renders the header in the dialog chrome instead. */
   hideHeader?: boolean;
-  // Desktop popover uses the design's compact padding.
   dense?: boolean;
+  tradingHours: IUSMarketTradingHours;
+  now: Date;
 }) {
   const intl = useIntl();
   const { format } = useFormatDate();
   const [isExpanded, setIsExpanded] = useState(false);
-
-  // Re-anchor all clock-derived values every minute while the panel is open.
-  const [now, setNow] = useState(() => new Date());
-  useInterval(
-    () => setNow(new Date()),
-    timerUtils.getTimeDurationMs({ minute: 1 }),
-  );
   const nowMs = now.getTime();
-
-  const tradingHours = useMemo(() => getUSMarketTradingHours(now), [now]);
-
-  const marketStatus = useUSMarketStatus();
   const activeRow = resolveUSTradingHoursActiveRow({
-    status: marketStatus,
-    isOpen: stock.isOpen,
     isPaused: stock.isPaused,
     tradingHours,
-    now,
   });
-  const isInWeekend =
-    nowMs >= tradingHours.weekendStartInstant &&
-    nowMs < tradingHours.weekendEndInstant;
-  // The session the timeline and the row color follow. A halt keeps pointing
-  // at the clock session it interrupts; a closure (weekend, or a holiday the
-  // backend reports) points at none.
   let sessionKey: EUSMarketSessionKey | undefined;
-  if (activeRow === 'halts') {
-    const isMarketWideClosed =
-      isInWeekend ||
-      (!!marketStatus &&
-        !marketStatus.unavailable &&
-        (!marketStatus.open || marketStatus.session === 'CLOSED'));
-    sessionKey = isMarketWideClosed
-      ? undefined
-      : tradingHours.currentSessionKey;
-  } else if (activeRow !== 'closed') {
-    sessionKey = activeRow;
-  }
+  if (activeRow === 'halts') sessionKey = tradingHours.currentSessionKey;
+  else if (activeRow !== 'closed') sessionKey = activeRow;
   const sessionMeta = sessionKey ? SESSION_META[sessionKey] : undefined;
   const sessionSegment = tradingHours.segments.find(
-    (s) => s.key === sessionKey,
+    (segment) => segment.key === sessionKey,
   );
-  const isAwaitingOpen =
-    activeRow !== 'halts' && !!sessionKey && tradingHours.isNowInSessionGap;
-  // 7×24 instrument while the market is closed (the "24/7" chip state): the
-  // note switches to the dedicated around-the-clock copy, which also makes
-  // the generic footnote redundant.
-  // A US listing is never 7×24; its `isOpen` only disagrees when stale.
   const is247TradableClosed =
     activeRow === 'closed' && stock.isOpen === true && !stock.isUSListing;
-
-  const countdown = useMemo<IUSTradingHoursCountdown | undefined>(
-    () =>
-      getUSTradingHoursCountdown({
-        activeRow,
-        tradingHours,
-        nextOpenTime: stock.nextOpenTime,
-        now,
-      }),
-    [activeRow, tradingHours, stock.nextOpenTime, now],
+  const countdown = useMemo(
+    () => getUSTradingHoursCountdown({ activeRow, tradingHours, now }),
+    [activeRow, tradingHours, now],
   );
-
-  // The minute tick is anchored to when the panel opened, so the state the
-  // countdown runs to would otherwise lag by up to a minute.
-  const countdownTargetInstant = countdown?.targetInstant;
-  useEffect(() => {
-    if (countdownTargetInstant === undefined) {
-      return undefined;
-    }
-    const delay = countdownTargetInstant - Date.now();
-    // Further targets are reached by the minute tick first.
-    if (delay > MINUTE_MS) {
-      return undefined;
-    }
-    // A target that slipped past between render and this effect still
-    // refreshes, right away, instead of waiting for the minute tick.
-    const timer = setTimeout(() => setNow(new Date()), Math.max(delay, 0));
-    return () => clearTimeout(timer);
-  }, [countdownTargetInstant, nowMs]);
 
   let headline: ITradingHoursHeadline;
   if (activeRow === 'halts') {
@@ -667,14 +604,6 @@ function TradingHoursContent({
         id: ETranslations.trading_hours_market_closed,
       }),
     };
-  } else if (isAwaitingOpen) {
-    headline = {
-      icon: 'StopwatchOutline',
-      iconColor: '$iconCaution',
-      title: intl.formatMessage({
-        id: ETranslations.label_market_awaiting_open,
-      }),
-    };
   } else {
     headline = {
       icon: sessionMeta.icon,
@@ -690,6 +619,8 @@ function TradingHoursContent({
     let labelId: ETranslations;
     if (countdown.kind === 'sessionEnds') {
       labelId = ETranslations.market_trading_hours_regular_ends_in__title;
+    } else if (countdown.kind === 'marketOpens') {
+      labelId = ETranslations.market_trading_hours_next_session__title;
     } else if (countdown.kind === 'marketCloses' || !countdown.segment) {
       labelId = ETranslations.market_trading_hours_market_closes_in__title;
     } else {
@@ -747,12 +678,7 @@ function TradingHoursContent({
         id: ETranslations.trading_hours_closed_tradable_description,
       });
     } else {
-      // Without a reopen time of our own (a holiday the clock cannot see),
-      // fall back to the backend's countdown line.
-      const closedNote = intl.formatMessage({
-        id: ETranslations.market_trading_hours_closed__desc,
-      });
-      note = countdownView ? closedNote : (stockStatusNote ?? closedNote);
+      note = tradingHours.rows.find((row) => row.key === 'closed')?.description;
     }
   } else if (activeRow !== 'halts' && stock.isOpen === false) {
     // Per-stock closed while the market-wide session is open.
@@ -761,9 +687,7 @@ function TradingHoursContent({
 
   let marker: ITimelineMarker | undefined;
   if (sessionKey && sessionSegment) {
-    if (tradingHours.isNowInSessionGap) {
-      marker = { type: 'gap', key: sessionKey };
-    } else if (
+    if (
       // A stale backend session no longer contains `now` — show no marker
       // rather than pin one to the segment's edge.
       nowMs >= sessionSegment.startInstant &&
@@ -779,34 +703,19 @@ function TradingHoursContent({
     }
   }
 
-  // The closure start the marker has already used for this reopen; see
-  // `getClosedTimelineModel`.
-  const [pinnedClosure, setPinnedClosure] = useState<IClosureSpan>();
   const closedTimeline = getClosedTimelineModel({
     tradingHours,
     countdown,
     nowMs,
-    pinned: pinnedClosure,
   });
-  const closureSpan = closedTimeline.span;
-  if (
-    closureSpan &&
-    (closureSpan.reopenInstant !== pinnedClosure?.reopenInstant ||
-      closureSpan.startInstant !== pinnedClosure.startInstant)
-  ) {
-    // Adjusting state while rendering: settles after one extra pass.
-    setPinnedClosure(closureSpan);
-  }
 
   // Collapsed row: the running session, or the one that opens next.
-  const isUpcomingRow = activeRow === 'closed' || isAwaitingOpen;
+  const isUpcomingRow = activeRow === 'closed';
   // An upcoming row follows the countdown's segment: past the overnight
   // close that is the NEXT cycle's pre-market, not the one that just ended.
   let rowSegment = sessionSegment;
   if (activeRow === 'closed') {
     rowSegment = countdown?.segment;
-  } else if (isAwaitingOpen) {
-    rowSegment = countdown?.segment ?? sessionSegment;
   }
   const rowPrefix =
     isUpcomingRow &&
@@ -865,9 +774,10 @@ function TradingHoursContent({
           <YStack gap="$1">
             {activeRow === 'halts' ? (
               <SizableText size="$bodyMdMedium" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.trading_hours_trading_halts_description,
-                })}
+                {
+                  tradingHours.rows.find((row) => row.key === 'halts')
+                    ?.description
+                }
               </SizableText>
             ) : null}
             {countdownView ? (
@@ -909,6 +819,7 @@ function TradingHoursContent({
           <TradingHoursClosedTimeline
             progress={closedTimeline.progress}
             nextSessionKey={closedTimeline.nextSessionKey}
+            hasReopen={closedTimeline.hasReopen}
           />
         )}
         <YStack>
@@ -1037,12 +948,12 @@ function TradingHoursContent({
                     isExpanded ? 'auto' : 'no-hide-descendants'
                   }
                 >
-                  {SESSION_ORDER.map((key) => {
+                  {tradingHours.rows.map(({ key, description }) => {
                     const meta = SESSION_META[key];
                     const segment = tradingHours.segments.find(
                       (s) => s.key === key,
                     );
-                    const isActive = key === sessionKey;
+                    const isActive = key === activeRow;
                     return (
                       <XStack
                         key={key}
@@ -1058,9 +969,16 @@ function TradingHoursContent({
                           size="$4"
                           color={isActive ? meta.accent : '$iconSubdued'}
                         />
-                        <SizableText flex={1} size="$bodyMdMedium">
-                          {intl.formatMessage({ id: meta.titleId })}
-                        </SizableText>
+                        <YStack flex={1} gap="$1">
+                          <SizableText size="$bodyMdMedium">
+                            {intl.formatMessage({ id: meta.titleId })}
+                          </SizableText>
+                          {key === 'closed' || key === 'halts' ? (
+                            <SizableText size="$bodySm" color="$textSubdued">
+                              {description}
+                            </SizableText>
+                          ) : null}
+                        </YStack>
                         {segment ? (
                           <SessionRange
                             segment={segment}

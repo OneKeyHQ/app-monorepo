@@ -8,6 +8,11 @@ import {
   fetchMarketTokenListLight,
 } from './marketLightApi';
 
+let mockTimeZone = 'Asia/Shanghai';
+jest.mock('@onekeyhq/shared/src/utils/timeZoneUtils', () => ({
+  getDeviceTimeZone: () => mockTimeZone,
+}));
+
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockFetchBootstrapSeed = jest.fn<
@@ -58,6 +63,7 @@ jest.mock('./marketPerf', () => ({
 
 describe('marketLightApi', () => {
   beforeEach(() => {
+    mockTimeZone = 'Asia/Shanghai';
     jest.clearAllMocks();
     jest.mocked(appApiClient.getClient).mockResolvedValue({
       get: mockGet,
@@ -562,10 +568,63 @@ describe('marketLightApi', () => {
       {
         params: {
           configVersion: 2,
+          timeZone: expect.any(String),
         },
         headers: { 'x-onekey-request-locale': 'zh-cn' },
       },
     );
+  });
+
+  it('refreshes at validUntil and shares the refresh across consumers', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    const response = (validUntil: number) => ({
+      code: 0,
+      message: 'OK',
+      data: { stockTradingHours: { US: { validUntil } } },
+    });
+    try {
+      mockSettingsLocale = 'de';
+      mockGet.mockResolvedValueOnce({ data: response(101) });
+      await fetchMarketBasicConfigLight();
+      await fetchMarketBasicConfigLight();
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(101_000);
+      mockGet.mockResolvedValueOnce({ data: response(200) });
+      await expect(
+        Promise.all([
+          fetchMarketBasicConfigLight(),
+          fetchMarketBasicConfigLight(),
+        ]),
+      ).resolves.toEqual([response(200), response(200)]);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      mockSettingsLocale = 'zh-CN';
+    }
+  });
+
+  it('does not reuse descriptions generated for another device time zone', async () => {
+    const shanghai = { code: 0, data: { marker: 'Shanghai' } };
+    const utc = { code: 0, data: { marker: 'UTC' } };
+    try {
+      mockSettingsLocale = 'it';
+      mockGet
+        .mockResolvedValueOnce({ data: shanghai })
+        .mockResolvedValueOnce({ data: utc });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(shanghai);
+      mockTimeZone = 'Etc/UTC';
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(utc);
+      mockTimeZone = 'Asia/Shanghai';
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(shanghai);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockGet.mock.calls[1]?.[1]?.params).toEqual({
+        configVersion: 2,
+        timeZone: 'Etc/UTC',
+      });
+    } finally {
+      mockSettingsLocale = 'zh-CN';
+      mockTimeZone = 'Asia/Shanghai';
+    }
   });
 
   it('keys the basic config on the settings locale while appLocale lags behind', async () => {

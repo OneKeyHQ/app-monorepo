@@ -29,6 +29,7 @@ import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/per
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import { getDefaultStockTokenVariant } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import { PERPS_ASSET_TYPE_VERSION } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
@@ -380,17 +381,20 @@ class ServiceMarketV2 extends ServiceBase {
     return this.memoizedFetchMarketChains();
   }
 
+  private expiredMarketBasicConfigs = new WeakSet<IMarketBasicConfigResponse>();
+
   // Category names in the config are localized by the server. Some language
   // pickers (e.g. onboarding) switch locale without restarting the app, so the
   // locale must be part of the cache key.
   private memoizedFetchMarketBasicConfig = memoizee(
-    async (locale: string, autoHandleError?: boolean) => {
+    async (locale: string, timeZone: string, autoHandleError?: boolean) => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
       const response = await client.get<IMarketBasicConfigResponse>(
         '/utility/v2/market/basic-config',
         {
           params: {
             configVersion: 2,
+            timeZone,
           },
           headers: { 'x-onekey-request-locale': locale },
           ...(autoHandleError === false ? { autoHandleError: false } : {}),
@@ -407,16 +411,37 @@ class ServiceMarketV2 extends ServiceBase {
   @backgroundMethod()
   async fetchMarketBasicConfig(options?: { autoHandleError?: boolean }) {
     const locale = await this._getMarketTokenBatchCacheLocale();
+    const timeZone = getDeviceTimeZone();
     try {
-      return await this.memoizedFetchMarketBasicConfig(
+      const response = await this.memoizedFetchMarketBasicConfig(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
+      const validUntil = response.data.stockTradingHours?.US.validUntil;
+      if (validUntil !== undefined && validUntil * 1000 <= Date.now()) {
+        // Concurrent consumers must invalidate the same stale response only once.
+        if (!this.expiredMarketBasicConfigs.has(response)) {
+          this.expiredMarketBasicConfigs.add(response);
+          void this.memoizedFetchMarketBasicConfig.delete(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
+        return await this.memoizedFetchMarketBasicConfig(
+          locale,
+          timeZone,
+          options?.autoHandleError,
+        );
+      }
+      return response;
     } catch (error) {
       // memoizee({ promise: true }) retains rejected promises. Drop the
       // failure so reconnect / retry can reach the network again.
       void this.memoizedFetchMarketBasicConfig.delete(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
       if (options?.autoHandleError === false)
