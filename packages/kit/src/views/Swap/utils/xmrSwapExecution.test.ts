@@ -10,6 +10,7 @@ import {
   assertXmrSwapBalance,
   assertXmrSwapSyncReady,
   getXmrSwapOrderDeadline,
+  isXmrSwapBalanceBelowWalletTotal,
   readXmrSwapAmountAtomic,
   readXmrSwapTotalAtomic,
   readXmrSwapTransfer,
@@ -195,5 +196,45 @@ describe('Monero Swap execution', () => {
         intl,
       }),
     ).toThrow('0.25 XMR not yet spendable');
+  });
+
+  it('flags the pay row while the balance it shows is below the wallet total', () => {
+    const walletTotal = '338801130000';
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal,
+        shownBalance: '0.23541174',
+      }),
+    ).toBe(true);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal,
+        shownBalance: '0.33880113',
+      }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ walletTotal, shownBalance: '0' }),
+    ).toBe(true);
+  });
+
+  it('flags nothing while either figure is unknown', () => {
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ shownBalance: '0.23541174' }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal: '',
+        shownBalance: '0.23541174',
+      }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ walletTotal: '338801130000' }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal: '338801130000',
+        shownBalance: '',
+      }),
+    ).toBe(false);
   });
 });
