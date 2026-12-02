@@ -225,6 +225,62 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
     jest.restoreAllMocks();
   });
 
+  it('accepts only an explicit revocation review for a delegation transaction', async () => {
+    const response = buildParsedTx({
+      components: [
+        {
+          type: EParseTxComponentType.Network,
+          networkId: 'evm--1',
+          label: 'Wrong network',
+        },
+        {
+          type: EParseTxComponentType.Address,
+          address: '0xother',
+          label: 'Wrong owner',
+          tags: [],
+        },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
+      ],
+      alerts: ['Review risk'],
+    });
+    const params = {
+      networkId,
+      accountId,
+      accountAddress,
+      unsignedTx: {
+        encodedTx: {},
+        revokeDelegation: { delegateAddress: contractAddress, title: 'Revoke' },
+      },
+    };
+    await expect(
+      buildService(response).buildDecodedTx(params),
+    ).rejects.toMatchObject({
+      key: 'feedback.failed_to_parse_transaction',
+    });
+    const decodedTx = await buildService({
+      ...response,
+      type: EParseTxType.RevokeDelegation,
+    }).buildDecodedTx(params);
+    expect(decodedTx.txDisplay).toMatchObject({
+      title: 'Revoke',
+      alerts: ['Review risk'],
+      components: [
+        { type: EParseTxComponentType.Network, networkId },
+        { type: EParseTxComponentType.Address, address: accountAddress },
+        { type: EParseTxComponentType.Address, address: contractAddress },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
+      ],
+    });
+  });
+
   it('keeps Starknet privacy metadata out of both confirmation and direct remote parsing', async () => {
     const service = buildService(buildParsedTx({ components: [] }));
     const remoteParser = jest.spyOn(service, 'parseTransaction');

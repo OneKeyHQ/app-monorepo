@@ -12015,6 +12015,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const { accounts } = await this.getAllAccounts();
     const matched: IDBAccount[] = [];
     for (const account of accounts) {
+      // The record id takes the queried network's impl, so an account of
+      // another chain with the same address string would match too.
+      if (
+        !accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
+      ) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       const recordId = this.buildAddressRecordId({ account, networkId });
       if (recordId && queryIds.has(recordId)) {
         matched.push(account);

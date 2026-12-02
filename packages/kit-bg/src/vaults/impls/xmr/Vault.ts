@@ -87,6 +87,7 @@ import { fetchLocalWalletNativeTokenQuote } from '../../localWallet/nativeTokenP
 import { resolveLocalWalletNodeUrl } from '../../localWallet/nodeUrl';
 import {
   isLocalWalletCacheEpochCurrent,
+  notifyLocalWalletBalanceChanged,
   readLocalWalletCacheEpoch,
 } from '../../localWallet/privacyChainCacheStore';
 import { ensureLocalWalletPrivacyAvailable } from '../../localWallet/remoteConfig';
@@ -159,11 +160,32 @@ function toXmrUserFacingError(error: unknown): unknown {
       detail: runtime.detail,
     });
   }
-  if (runtime.params?.reason === 'insufficientUnlockedFunds') {
+  if (
+    runtime.params?.reason === 'insufficientUnlockedFunds' ||
+    (typeof runtime.detail === 'string' &&
+      runtime.detail.toLowerCase().includes('not enough funds'))
+  ) {
     return new OneKeyLocalError({
       key: ETranslations.send_error_insufficient_balance,
       info: { token: 'XMR' },
+      message: localWalletText(ETranslations.send_error_insufficient_balance, {
+        token: 'XMR',
+      }),
     });
+  }
+  if (
+    runtime.params?.field === 'recipient.amountAtomic' &&
+    runtime.params?.reason === 'mustBePositive'
+  ) {
+    return new OneKeyLocalError({
+      key: ETranslations.send_amount_too_small,
+      message: localWalletText(ETranslations.send_amount_too_small),
+    });
+  }
+  if (runtime.code === 'TRANSACTION_BUILD_ERROR') {
+    return new OneKeyLocalError(
+      localWalletText(ETranslations.privacy_error_build_failed__msg),
+    );
   }
   if (runtime.code === 'NODE_NOT_CONFIGURED') {
     return new OneKeyLocalError(
@@ -629,10 +651,18 @@ export default class Vault extends VaultBase {
           hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
         }),
       );
-      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
-        () => this.xmrImportKeyImagesFromDevice({ deviceParams }),
-        { deviceParams, debugMethodName: 'xmr.syncKeyImagesBeforeSend' },
-      );
+      const changed =
+        await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+          () => this.localWalletDoDeviceWork({ deviceParams }),
+          { deviceParams, debugMethodName: 'xmr.syncKeyImagesBeforeSend' },
+        );
+      if (changed) {
+        notifyLocalWalletBalanceChanged({
+          backgroundApi: this.backgroundApi,
+          networkId: this.networkId,
+          accountId: this.accountId,
+        });
+      }
       return;
     }
     const { password } =
@@ -640,7 +670,13 @@ export default class Vault extends VaultBase {
         accountId: this.accountId,
         reason: EReasonForNeedPassword.CreateTransaction,
       });
-    await this.xmrImportKeyImages({ password });
+    if (await this.localWalletDoPasswordWork({ password })) {
+      notifyLocalWalletBalanceChanged({
+        backgroundApi: this.backgroundApi,
+        networkId: this.networkId,
+        accountId: this.accountId,
+      });
+    }
   }
 
   override async buildDecodedTx(

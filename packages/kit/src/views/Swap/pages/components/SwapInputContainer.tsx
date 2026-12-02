@@ -42,22 +42,29 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useCurrencyPersistAtom,
-  useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import {
+  getXmrSwapPercentageStages,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapDirectionType,
   ESwapQuoteKind,
   ESwapTabSwitchType,
+  SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapAmountKeyboardBar,
+  useSwapAmountKeyboardBarID,
+} from '../../components/SwapAmountKeyboardBar';
 import { SwapRateDifferenceText } from '../../components/SwapRateDifferenceText';
 import { getTokenIdentityKey } from '../../hooks/swapStockChannelUtils';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
@@ -65,7 +72,9 @@ import {
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   useSwapColdStartDisplayTokens,
 } from '../../hooks/useSwapColdStartDisplayTokens';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import { useSwapSelectedTokenInfo } from '../../hooks/useSwapTokens';
+import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
 import {
   getSwapDisplayAmount,
@@ -86,9 +95,7 @@ import { getSwapTokenDisplayFiatValue } from '../../utils/swapDisplayFiatValue';
 
 import SwapAccountAddressContainer from './SwapAccountAddressContainer';
 import { SwapInitialSelectionTimeoutContext } from './SwapHistoryTradeAgainContext';
-import SwapInputActions, {
-  SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE,
-} from './SwapInputActions';
+import SwapInputActions from './SwapInputActions';
 
 export { PercentageStageOnKeyboard } from '../../components/PercentageStageOnKeyboard';
 
@@ -131,6 +138,10 @@ const SWAP_PAY_CARD_DARK_BG = '$gray3';
 // press goes to the amount.
 const SWAP_PAY_CARD_CONTROLS =
   'button, a, input, textarea, select, [role="button"], [role="link"], [role="switch"], [role="checkbox"], [role="slider"], [tabindex]:not([tabindex="-1"])';
+
+const SWAP_XMR_KEYBOARD_PERCENTAGE_STAGES = getXmrSwapPercentageStages(
+  SwapPercentageInputStageForNative,
+);
 
 // Lets the page transition settle before the input takes the focus.
 const SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS = 350;
@@ -233,7 +244,6 @@ const SwapInputContainer = ({
     : undefined;
   const balanceDisplayToken = token?.symbol ? token : tokenSelectorDisplayToken;
   const isXmrBalance = isXmrSwapNetwork(balanceDisplayToken?.networkId);
-  const [, setInAppNotification] = useInAppNotificationAtom();
   const [balanceDisplayCache] = useSwapBalanceDisplayCacheAtom();
   const currentBalanceDisplayAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount ?? accountInfo);
@@ -397,6 +407,20 @@ const SwapInputContainer = ({
       isXmrBalance,
     ],
   );
+  // The pay side shows spendable XMR only, which can sit below the wallet
+  // total; the info icon after Max opens the wallet's own breakdown.
+  const xmrBalanceDetails = useSwapXmrBalanceDetails({
+    enabled:
+      direction === ESwapDirectionType.FROM &&
+      isXmrBalance &&
+      !!displayBalance &&
+      // Until the lookup settles the account may be the previous network's.
+      swapAddressInfo.isAddressInfoReady &&
+      swapAddressInfo.networkId === balanceDisplayToken?.networkId,
+    accountId: accountInfo?.account?.id,
+    networkId: swapAddressInfo.networkId,
+    balance: displayBalance,
+  });
 
   const fromInputHasError = useMemo(() => {
     const accountError =
@@ -455,6 +479,11 @@ const SwapInputContainer = ({
 
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
+  // iPhones carry the percentage stages on a bar attached to the pay amount's
+  // keyboard.
+  const keyboardBarID = useSwapAmountKeyboardBarID(
+    direction === ESwapDirectionType.FROM,
+  );
 
   const amountInputRef = useRef<IInputRef>(null);
   // Set each render: true while the amount can't be typed, e.g. while a quote
@@ -519,28 +548,19 @@ const SwapInputContainer = ({
     return () => clearTimeout(timer);
   }, [autoFocusOnPageFocus, isRouteFocused]);
 
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
+
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard; with
-    // the stages in the card there is no bar to raise.
-    if (
-      direction === ESwapDirectionType.FROM &&
-      !SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE
-    ) {
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: true,
-      }));
+    if (direction === ESwapDirectionType.FROM) {
+      raisePercentageBar();
     }
   };
 
   const onFromInputBlur = () => {
     // delay to avoid blur when select percentage stage
     if (direction === ESwapDirectionType.FROM) {
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: false,
-      }));
+      lowerPercentageBar();
     }
     setTimeout(() => {
       setPercentageInputStageShow(false);
@@ -696,7 +716,6 @@ const SwapInputContainer = ({
             }
             activeAccount={activeAccount}
             showPercentageInput={showPercentageInputDebounce}
-            percentageInputOnNative={SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE}
             percentageInputDisabled={multiplierStatus !== 'ready'}
             showActionBuy={showActionBuy}
             actionBuyHighlighted={!isFromBalanceLoadedZero}
@@ -720,6 +739,7 @@ const SwapInputContainer = ({
           loading: showBalanceSkeleton,
           ...balanceActionProps,
         }}
+        balanceHelperProps={xmrBalanceDetails}
         valueProps={{
           value: amountPrice,
           color:
@@ -752,6 +772,7 @@ const SwapInputContainer = ({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
+          inputAccessoryViewID: keyboardBarID,
           autoCorrect: false,
           spellCheck: false,
           autoComplete: 'off',
@@ -764,6 +785,14 @@ const SwapInputContainer = ({
         }}
         tokenSelectorTriggerProps={tokenSelectorTriggerProps}
         enableMaxAmount={!!(direction === ESwapDirectionType.FROM)}
+      />
+      <SwapAmountKeyboardBar
+        nativeID={keyboardBarID}
+        disabled={multiplierStatus !== 'ready'}
+        onSelectPercentageStage={onSelectPercentageStage}
+        stageList={
+          isXmrBalance ? SWAP_XMR_KEYBOARD_PERCENTAGE_STAGES : undefined
+        }
       />
     </YStack>
   );
