@@ -83,6 +83,7 @@ import { RecoveryCacheErasureError } from './ServiceCloudBackupV2/RecoveryCacheE
 import { markIdentityRecoveryFailed } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
 import { beginSupabaseAuthAppReset } from './ServicePrime/primeAuthSessionAccess';
+import { walletConnectStorageResetFence } from './ServiceWalletConnect/walletConnectStorageReset';
 
 import type { IAppResetMarker } from './appResetState';
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
@@ -120,10 +121,6 @@ const CREDENTIAL_INDEXED_DATABASES = [
 const REQUIRED_INDEXED_DATABASES = new Set<string>([
   ...WALLET_DATABASES,
   ...CREDENTIAL_INDEXED_DATABASES.map(({ name }) => name),
-]);
-const OPTIONAL_RESET_BUCKETS = new Set([
-  'diagnostic-logs_onekey-bucket',
-  UI_SNAPSHOT_DATABASE,
 ]);
 
 type IResetStageLogger = (
@@ -346,23 +343,45 @@ class ServiceApp extends ServiceBase {
     const walletLogger = this.walletDatabaseResetLogger;
     const logWalletStage: IResetStageLogger = (...args) =>
       (walletLogger?.log ?? log)(...args);
+    const browserDbDeadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
+    const runWalletCleanup = (
+      stage: string,
+      task: (canClear?: () => boolean) => unknown,
+    ) =>
+      platformEnv.isNative
+        ? runCleanup(stage, () => task())
+        : this.runOptionalResetCleanup(
+            log,
+            stage,
+            async (canContinue) => {
+              if (this.completedResetCleanups.has(stage)) return;
+              const canClear = () =>
+                canContinue() && Date.now() < browserDbDeadline;
+              await task(canClear);
+              if (canClear()) this.completedResetCleanups.add(stage);
+            },
+            { deadline: browserDbDeadline, rejoinPending: false },
+          );
     const walletCleanups = [
-      runCleanup('legacyWalletDatabase', async () => {
+      runWalletCleanup('legacyWalletDatabase', async (canClear) => {
         // The browser clear handles missing databases and surfaces open errors.
         const shouldClear = platformEnv.isNative
           ? await this.backgroundApi.serviceV4Migration?.checkIfV4DbExist()
           : Boolean(globalThis.indexedDB);
         if (shouldClear) {
-          await v4dbHubs.v4localDb.reset();
+          await v4dbHubs.v4localDb.reset(canClear);
         }
       }),
     ];
     // The wallet records may still be needed to locate Keyless credentials.
     if (!failedStages.has('keylessStorage')) {
       walletCleanups.push(
-        runCleanup('walletDatabase', () =>
+        runWalletCleanup('walletDatabase', (canClear) =>
           localDb.reset({
-            reportAfterMs: RESET_LOCAL_STAGE_DEADLINE_MS,
+            canClear,
+            reportAfterMs: platformEnv.isNative
+              ? RESET_LOCAL_STAGE_DEADLINE_MS
+              : Math.max(0, browserDbDeadline - Date.now()),
             onBucketStage: (name, event, details) => {
               logWalletStage(`walletDatabase:${name}`, event, details);
               if (event === 'blocked') {
@@ -385,65 +404,39 @@ class ServiceApp extends ServiceBase {
         walletCleanups.push(
           ...names.map((name) => {
             const stage = `legacyV5WalletDatabase:${name}`;
-            return runCleanup(stage, () =>
-              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
-                logWalletStage(stage, 'blocked'),
+            return runWalletCleanup(stage, (canClear) =>
+              IndexedDBPromised.clearDatabaseForReset(
+                indexedDB,
+                name,
+                () => logWalletStage(stage, 'blocked'),
+                canClear,
               ),
             );
           }),
         );
       }
     }
-    await Promise.all(walletCleanups);
-
     if (!platformEnv.isNative) {
-      // Origin deletion closes the handles earlier stages may need on retry.
       if (
         !failedStages.size &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
-        if (buckets) {
-          const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
-          let names: string[] = [];
-          try {
-            names = await this.runResetStage(
-              log,
-              'listStorageBuckets',
-              () => buckets.keys(),
-              { deadline },
-            );
-          } catch (error) {
-            failedStages.set('listStorageBuckets', error);
-          }
-          await Promise.all(
-            names
-              // The wallet reset already attempted these named buckets.
-              .filter((name) => !V5_WALLET_BUCKETS.has(name))
-              .map((name) => {
-                if (OPTIONAL_RESET_BUCKETS.has(name)) {
-                  return this.runOptionalResetCleanup(
-                    log,
-                    `optionalBucket:${name}`,
-                    () => buckets.delete(name),
-                    { rejoinPending: false, deadline },
-                  );
-                }
-                return runCleanup(
-                  `storageBucket:${name}`,
-                  () => buckets.delete(name),
-                  { deadline },
-                );
-              }),
-          );
-        }
+        walletCleanups.push(
+          this.clearRemainingStorageBuckets(log, browserDbDeadline),
+        );
       }
       if (
         !platformEnv.isDesktop &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        await this.clearRemainingBrowserData(log, failedStages);
+        walletCleanups.push(
+          this.clearRemainingBrowserData(log, failedStages, browserDbDeadline),
+        );
       }
+    }
+    await Promise.all(walletCleanups);
+
+    if (!platformEnv.isNative) {
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
           globalThis.localStorage.clear();
@@ -495,9 +488,40 @@ class ServiceApp extends ServiceBase {
 
   private deleteClearedBrowserDatabases?: () => void;
 
+  private async clearRemainingStorageBuckets(
+    log: IResetStageLogger,
+    deadline: number,
+  ) {
+    const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
+    if (!buckets) return;
+    let names: string[] = [];
+    await this.runOptionalResetCleanup(
+      log,
+      'listStorageBuckets',
+      async (canContinue) => {
+        const listed = await buckets.keys();
+        if (canContinue()) names = listed;
+      },
+      { deadline, rejoinPending: false },
+    );
+    await Promise.all(
+      names
+        .filter((name) => !V5_WALLET_BUCKETS.has(name))
+        .map((name) =>
+          this.runOptionalResetCleanup(
+            log,
+            `optionalBucket:${name}`,
+            () => buckets.delete(name),
+            { deadline },
+          ),
+        ),
+    );
+  }
+
   private async clearRemainingBrowserData(
     log: IResetStageLogger,
     failedStages?: Map<string, unknown>,
+    deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS,
   ) {
     const stageFailures = failedStages ?? new Map<string, unknown>();
     const indexedDB = globalThis.indexedDB;
@@ -509,6 +533,13 @@ class ServiceApp extends ServiceBase {
     const requiredCredentialCleanups = indexedDB
       ? CREDENTIAL_INDEXED_DATABASES.map(({ name, stage }) =>
           this.runResetCleanup(log, stageFailures, stage, async () => {
+            if (
+              name === WALLET_CONNECT_INDEXED_DB_NAME &&
+              !platformEnv.isDesktop
+            ) {
+              walletConnectStorageResetFence.isolate();
+              await walletConnectStorageResetFence.drain();
+            }
             await IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
               logRequiredStage(stage, 'blocked', { detail: name }),
             );
@@ -516,7 +547,6 @@ class ServiceApp extends ServiceBase {
           }),
         )
       : [];
-    const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
     const cacheCleanup = this.clearBrowserCacheStorage(log);
     let databases: IDBDatabaseInfo[] = [];
     if (indexedDB?.databases) {
@@ -937,6 +967,7 @@ class ServiceApp extends ServiceBase {
     listenForAppReset(() => {
       resetUtils.startResetting();
       markIdentityRecoveryFailed('appReset:otherWindow');
+      walletConnectStorageResetFence.isolate();
       beginSupabaseAuthAppReset();
       this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
     });
@@ -1029,6 +1060,9 @@ class ServiceApp extends ServiceBase {
         () => log('cloudSync', 'completed'),
         () => log('cloudSync', 'cancel_failed'),
       );
+    }
+    if (!platformEnv.isNative) {
+      walletConnectStorageResetFence.isolate();
     }
     markIdentityRecoveryFailed(marker.operationId);
     appEventBus.emit(EAppEventBusNames.AppResetIsolating, undefined);

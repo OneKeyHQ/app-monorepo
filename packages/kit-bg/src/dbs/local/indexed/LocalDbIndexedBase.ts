@@ -470,8 +470,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
               options?.onBucketStage(name, event, {
                 elapsedMs: Date.now() - start,
               });
-            log('start');
             try {
+              if (options?.canClear?.() === false) {
+                log('timeout');
+                return;
+              }
+              log('start');
               if (storageBuckets) {
                 // Whole-bucket deletion closes the browser's bucket
                 // connections. Do not open or individually delete its IDB first.
@@ -481,9 +485,10 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
                   globalThis.indexedDB,
                   name,
                   () => log('blocked'),
+                  options?.canClear,
                 );
               }
-              log('cleared');
+              if (options?.canClear?.() !== false) log('cleared');
             } catch (error) {
               log('failed');
               throw error;

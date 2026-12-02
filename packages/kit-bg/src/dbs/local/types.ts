@@ -580,6 +580,7 @@ export type IIndexedBucketsMap = Record<
 >;
 
 export type ILocalDBResetOptions = {
+  canClear?: () => boolean;
   reportAfterMs: number;
   onBucketStage: (
     name: string,

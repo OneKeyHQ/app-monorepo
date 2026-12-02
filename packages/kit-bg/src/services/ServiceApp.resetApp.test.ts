@@ -118,7 +118,6 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import { resetIntercomVisitorStorage } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -145,6 +144,7 @@ import { RecoveryCacheErasureError } from './ServiceCloudBackupV2/RecoveryCacheE
 import ServiceCloudBackupV2 from './ServiceCloudBackupV2/ServiceCloudBackupV2';
 import { resetIdentityRecoveryStateForTest } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
+import { walletConnectStorageResetFence } from './ServiceWalletConnect/walletConnectStorageReset';
 
 afterEach(() => {
   resetUtils.endResetting();
@@ -2187,18 +2187,13 @@ describe('ServiceApp privacy database reset ordering', () => {
           },
         },
       }) as unknown as { resetData: (logger: typeof log) => Promise<void> };
-      const outcome = service.resetData(log).catch((error: unknown) => error);
+      const outcome = expect(service.resetData(log)).resolves.toBeUndefined();
       await jest.advanceTimersByTimeAsync(5000);
-
-      expect(await outcome).toMatchObject({
-        message: expect.stringContaining(
-          'timed out at storageBucket:other-bucket',
-        ),
-      });
+      await outcome;
       expect(deleteBucket).not.toHaveBeenCalled();
       for (const stage of [
         'optionalBucket:onekey-ui-snapshot',
-        'storageBucket:other-bucket',
+        'optionalBucket:other-bucket',
       ]) {
         expect(log).toHaveBeenCalledWith(
           stage,
@@ -2275,7 +2270,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(markResetFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects reset if a legacy V5 wallet database cannot be erased', async () => {
+  it('logs a failed legacy V5 wallet database without rejecting reset', async () => {
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
@@ -2306,7 +2301,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           resetData: (logger: typeof log) => Promise<void>;
         }
       ).resetData(log),
-    ).rejects.toThrow('legacyV5WalletDatabase:OneKeyV5: Wallet database busy');
+    ).resolves.toBeUndefined();
     expect(log).toHaveBeenCalledWith(
       'walletDatabase',
       'completed',
@@ -2321,10 +2316,11 @@ describe('ServiceApp privacy database reset ordering', () => {
       globalThis.indexedDB,
       'OneKeyV5',
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
-  it('rejects a legacy browser wallet open error even when migration reports no V4 data', async () => {
+  it('logs a legacy browser wallet open error without blocking reset', async () => {
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
@@ -2352,13 +2348,23 @@ describe('ServiceApp privacy database reset ordering', () => {
       },
     });
 
+    const log = jest.fn();
     await expect(
-      (service as unknown as { resetData: () => Promise<void> }).resetData(),
-    ).rejects.toThrow('legacyWalletDatabase: Legacy database unavailable');
+      (
+        service as unknown as {
+          resetData: (logger: typeof log) => Promise<void>;
+        }
+      ).resetData(log),
+    ).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith(
+      'legacyWalletDatabase',
+      'failed',
+      expect.objectContaining({ detail: 'Legacy database unavailable' }),
+    );
     expect(checkIfV4DbExist).not.toHaveBeenCalled();
   });
 
-  it('rejects reset after the active wallet database times out at 15 seconds', async () => {
+  it('continues after the browser wallet database times out at five seconds', async () => {
     jest.useFakeTimers();
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
@@ -2389,28 +2395,26 @@ describe('ServiceApp privacy database reset ordering', () => {
           resetData: (logger: typeof log) => Promise<void>;
         }
       ).resetData(log);
-      const outcome = reset.catch((error: unknown) => error);
-      await jest.advanceTimersByTimeAsync(5000);
+      const outcome = expect(reset).resolves.toBeUndefined();
+      await jest.advanceTimersByTimeAsync(4999);
       expect(log).not.toHaveBeenCalledWith(
         'walletDatabase',
         'timeout',
         expect.anything(),
       );
-      await jest.advanceTimersByTimeAsync(10_000);
-      expect(await outcome).toMatchObject({
-        message: expect.stringContaining('timed out at walletDatabase'),
-      });
+      await jest.advanceTimersByTimeAsync(1);
+      await outcome;
       expect(log).toHaveBeenCalledWith(
         'walletDatabase',
         'timeout',
-        expect.objectContaining({ deadlineMs: 15_000 }),
+        expect.objectContaining({ deadlineMs: 5000 }),
       );
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('keeps a timed-out wallet reset pending and records the rejoined erase on retry', async () => {
+  it('finishes browser reset and preserves timeout diagnostics when wallet erasure stalls', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
     jest.replaceProperty(platformEnv, 'isWeb', true);
     jest.replaceProperty(platformEnv, 'isDesktop', false);
@@ -2423,24 +2427,15 @@ describe('ServiceApp privacy database reset ordering', () => {
       .mockResolvedValue(undefined);
     const entered = Promise.withResolvers<void>();
     const erase = Promise.withResolvers<void>();
-    const rejoined = Promise.withResolvers<void>();
     const walletReset = jest.mocked(localDb.reset);
     walletReset.mockClear().mockImplementationOnce(async (options) => {
       options?.onBucketStage('OneKeyV5-account', 'start', { elapsedMs: 0 });
       entered.resolve();
       await erase.promise;
       options?.onBucketStage('OneKeyV5-account', 'cleared', {
-        elapsedMs: 15_001,
+        elapsedMs: 5001,
       });
     });
-    const log = jest
-      .spyOn(defaultLogger.setting.page, 'appResetStage')
-      .mockImplementation((entry) => {
-        if (entry.stage === 'walletDatabase' && entry.event === 'start') {
-          if (walletReset.mock.calls.length === 1) rejoined.resolve();
-        }
-        return entry;
-      });
     const service = new ServiceApp({
       backgroundApi: {
         serviceCloudBackupV2: {
@@ -2461,35 +2456,17 @@ describe('ServiceApp privacy database reset ordering', () => {
     const restart = jest
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
-    const first = service.resetApp();
-    const outcome = first.catch((error: unknown) => error);
+    const outcome = expect(service.resetApp()).resolves.toBeUndefined();
     await entered.promise;
-    await jest.advanceTimersByTimeAsync(15_000);
-    expect(await outcome).toMatchObject({
-      message: expect.stringContaining('timed out at walletDatabase'),
-    });
-    const marker = await readAppResetMarker();
-    expect(marker?.operationId).toEqual(expect.any(String));
-    expect(restart).not.toHaveBeenCalled();
-    expect(await getAppResetSummaryLog()).toContain('"outcome":"reset-failed"');
-
-    const retry = service.resetApp();
-    await rejoined.promise;
-    erase.resolve();
-    await expect(retry).resolves.toBeUndefined();
+    await jest.advanceTimersByTimeAsync(5000);
+    await outcome;
     expect(walletReset).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith(
-      expect.objectContaining({
-        operationId: marker?.operationId,
-        stage: 'walletDatabase:OneKeyV5-account',
-        event: 'cleared',
-      }),
-    );
     expect(await getAppResetSummaryLog()).toContain(
-      '"stage":"walletDatabase:OneKeyV5-account","result":"cleared"',
+      '"stage":"walletDatabase","result":"timeout"',
     );
     await expect(readAppResetMarker()).resolves.toBeUndefined();
     expect(restart).toHaveBeenCalledTimes(1);
+    erase.resolve();
   });
 
   it('reports required reset failures without including optional database failures', async () => {
@@ -2538,7 +2515,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(
       (service as unknown as { resetData: () => Promise<void> }).resetData(),
     ).rejects.toThrow(
-      'App reset could not complete appStorage (Storage locked), walletDatabase (Database locked). Retry Reset App.',
+      'App reset could not complete appStorage (Storage locked). Retry Reset App.',
     );
     expect(clear.mock.calls.map(([, name]) => name).toSorted()).toEqual([
       'OneKey',
@@ -2547,6 +2524,37 @@ describe('ServiceApp privacy database reset ordering', () => {
       'WALLET_CONNECT_V2_INDEXED_DB',
       'unknown-sdk-db',
     ]);
+  });
+
+  it('drains WalletConnect storage before clearing it on Web and extension', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
+    const drained = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const isolate = jest.spyOn(walletConnectStorageResetFence, 'isolate');
+    jest
+      .spyOn(walletConnectStorageResetFence, 'drain')
+      .mockImplementation(() => {
+        started.resolve();
+        return drained.promise;
+      });
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockResolvedValue(undefined);
+    const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+      clearRemainingBrowserData: (log: () => void) => Promise<void>;
+    };
+
+    const cleanup = service.clearRemainingBrowserData(jest.fn());
+    await started.promise;
+    expect(isolate).toHaveBeenCalledTimes(1);
+    expect(clear.mock.calls.map(([, name]) => name)).not.toContain(
+      'WALLET_CONNECT_V2_INDEXED_DB',
+    );
+    drained.resolve();
+    await cleanup;
+    expect(clear.mock.calls.map(([, name]) => name)).toContain(
+      'WALLET_CONNECT_V2_INDEXED_DB',
+    );
   });
 
   it.each([
