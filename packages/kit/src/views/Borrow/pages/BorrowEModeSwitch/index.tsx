@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   Page,
   SizableText,
   Skeleton,
@@ -529,7 +529,7 @@ function BorrowEModeSwitchView() {
       />
       <Page.Body px="$5" gap="$5">
         {isError && eModeStatus ? (
-          <Alert
+          <Notice
             type="critical"
             title={intl.formatMessage({
               id: ETranslations.defi_emode_load_error,
@@ -565,9 +565,9 @@ function BorrowEModeSwitchView() {
                 onOpen={onOpenCategoryPicker}
               />
               {viewState === 'error' ? (
-                <Alert
+                <Notice
                   type="critical"
-                  icon="ErrorOutline"
+                  announce
                   title={intl.formatMessage({
                     id: ETranslations.defi_emode_load_error,
                   })}
@@ -581,11 +581,7 @@ function BorrowEModeSwitchView() {
                 />
               ) : null}
               {viewState === 'blocked' ? (
-                <Alert
-                  type="warning"
-                  icon="ErrorOutline"
-                  title={blockerTitle}
-                />
+                <Notice type="warning" announce title={blockerTitle} />
               ) : null}
             </YStack>
             <EModeImpactSection

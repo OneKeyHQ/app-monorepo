@@ -10,9 +10,13 @@ let mockCanSend = true;
 let mockConfirming = true;
 
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({ testID, description }: { testID: string; description: string }) => (
-    <div data-testid={testID}>{description}</div>
-  ),
+  Notice: ({
+    testID,
+    description,
+  }: {
+    testID: string;
+    description: string;
+  }) => <div data-testid={testID}>{description}</div>,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,

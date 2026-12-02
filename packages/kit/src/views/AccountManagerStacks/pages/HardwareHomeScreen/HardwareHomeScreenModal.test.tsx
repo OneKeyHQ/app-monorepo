@@ -123,7 +123,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     ImageCrop: { openPicker: jest.fn() },
     Spinner: () => null,
-    Alert: () => null,
+    Notice: () => null,
     Toast: { success: jest.fn(), error: jest.fn() },
     useMedia: () => ({ gtMd: true }),
   };

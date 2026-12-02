@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/components', () => {
     <div data-testid="scroll">{children}</div>
   );
   return {
-    Alert: ({ title, testID }: { title?: string; testID?: string }) => (
+    Notice: ({ title, testID }: { title?: string; testID?: string }) => (
       <div data-testid={testID}>{title}</div>
     ),
     Dialog: { ScrollView: Scroll },

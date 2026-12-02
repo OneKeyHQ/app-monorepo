@@ -2,13 +2,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import {
-  Alert,
-  SizableText,
-  Toast,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import type { INoticeTypeProps } from '@onekeyhq/components';
+import { Notice, NoticeGroup, Toast } from '@onekeyhq/components';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import {
   useSwapActions,
@@ -103,12 +98,30 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
     [alertsSorted],
   );
 
-  const getAlertType = useCallback((level?: ESwapAlertLevel) => {
-    if (level === ESwapAlertLevel.ERROR) {
-      return 'critical';
-    }
-    return level === ESwapAlertLevel.WARNING ? 'warning' : 'default';
-  }, []);
+  const getAlertTypeProps = useCallback(
+    ({
+      alertLevel,
+      action,
+      icon,
+      isAccountNetworkUnsupported,
+    }: ISwapAlertState): INoticeTypeProps => {
+      // Nothing has failed here: the user has something to do first.
+      if (
+        isAccountNetworkUnsupported ||
+        action?.actionType === ESwapAlertActionType.CREATE_ADDRESS ||
+        action?.actionType === ESwapAlertActionType.LIMIT_NATIVE_WRAPPED
+      ) {
+        return { type: 'warning' };
+      }
+      if (alertLevel === ESwapAlertLevel.ERROR) {
+        return { type: 'critical' };
+      }
+      return alertLevel === ESwapAlertLevel.WARNING
+        ? { type: 'warning' }
+        : { type: 'info', icon };
+    },
+    [],
+  );
 
   const switchToWrappedToken = useCallback(
     (wrappedToken?: ISwapTokenBase) => {
@@ -130,7 +143,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
 
   const createAlert = useCallback(
     (item: ISwapAlertState, index: number) => {
-      const { alertLevel, title, icon, message, action } = item;
+      const { title, message, action } = item;
       if (!message && !title) {
         return null;
       }
@@ -159,85 +172,35 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
         item.action?.actionType === ESwapAlertActionType.LIMIT_NATIVE_WRAPPED &&
         item.action?.actionData?.wrappedToken
       ) {
+        const { wrappedToken } = item.action.actionData;
         return (
-          <Alert
+          <Notice
             key={index}
-            type={getAlertType(alertLevel)}
+            {...getAlertTypeProps(item)}
             title={title}
-            icon={icon}
-            description={message}
-            descriptionComponent={
-              <XStack gap="$1">
-                <SizableText
-                  userSelect="none"
-                  cursor="pointer"
-                  size="$bodyMd"
-                  textDecorationLine="underline"
-                  textDecorationStyle="dotted"
-                  textDecorationColor="$textDisabled"
-                  onPress={() =>
-                    switchToWrappedToken(item.action?.actionData?.wrappedToken)
-                  }
-                  hoverStyle={{
-                    bg: '$bgHover',
-                  }}
-                  pressStyle={{
-                    bg: '$bgActive',
-                  }}
-                >
-                  {intl.formatMessage(
-                    {
-                      id: ETranslations.Limit_native_token_no_sell_switch,
-                    },
-                    {
-                      token: item.action?.actionData?.wrappedToken?.symbol,
-                    },
-                  )}
-                </SizableText>
-                <SizableText size="$bodyMd">
-                  {intl.formatMessage({
-                    id: ETranslations.global_or,
-                  })}
-                </SizableText>
-                <SizableText
-                  userSelect="none"
-                  cursor="pointer"
-                  size="$bodyMd"
-                  textDecorationLine="underline"
-                  textDecorationStyle="dotted"
-                  textDecorationColor="$textDisabled"
-                  onPress={() =>
-                    wrapToWrappedToken(item.action?.actionData?.wrappedToken)
-                  }
-                  hoverStyle={{
-                    bg: '$bgHover',
-                  }}
-                  pressStyle={{
-                    bg: '$bgActive',
-                  }}
-                >
-                  {intl.formatMessage(
-                    {
-                      id: ETranslations.Limit_native_token_no_sell_wrap,
-                    },
-                    {
-                      token: item.action?.actionData?.wrappedToken?.symbol,
-                    },
-                  )}
-                </SizableText>
-              </XStack>
-            }
+            action={{
+              primary: intl.formatMessage(
+                { id: ETranslations.Limit_native_token_no_sell_switch },
+                { token: wrappedToken.symbol },
+              ),
+              onPrimaryPress: () => switchToWrappedToken(wrappedToken),
+              secondary: intl.formatMessage(
+                { id: ETranslations.Limit_native_token_no_sell_wrap },
+                { token: wrappedToken.symbol },
+              ),
+              secondaryVariant: 'secondary',
+              onSecondaryPress: () => wrapToWrappedToken(wrappedToken),
+            }}
           />
         );
       }
 
       return (
-        <Alert
+        <Notice
           key={index}
-          type={getAlertType(alertLevel)}
-          title={title}
-          icon={icon}
-          description={message}
+          {...getAlertTypeProps(item)}
+          title={title || message}
+          description={title ? message : undefined}
           action={
             action?.actionLabel
               ? {
@@ -259,7 +222,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       accountManualCreatingAtom.isLoading,
       accountManualCreatingAtom.key,
       createAddressError,
-      getAlertType,
+      getAlertTypeProps,
       handleAlertAction,
       haveErrorAlert,
       selectTokenDetailLoading.from,
@@ -269,15 +232,10 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
     ],
   );
 
-  const alertNodes = (haveErrorAlert ? alertsSorted.toReversed() : alertsSorted)
-    .map((item, index) => createAlert(item, index))
-    .filter(Boolean);
-  // Some alerts render nothing. An empty container would still take a slot in
-  // the parent's gap and double the space around it.
-  if (!alertNodes.length) {
-    return null;
-  }
-  return <YStack gap="$2.5">{alertNodes}</YStack>;
+  const alertNodes = (
+    haveErrorAlert ? alertsSorted.toReversed() : alertsSorted
+  ).map((item, index) => createAlert(item, index));
+  return <NoticeGroup>{alertNodes}</NoticeGroup>;
 };
 
 export default memo(SwapAlertContainer);

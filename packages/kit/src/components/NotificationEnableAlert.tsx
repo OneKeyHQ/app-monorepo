@@ -3,7 +3,7 @@ import { memo, useCallback, useMemo } from 'react';
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Alert, Stack } from '@onekeyhq/components';
+import { Notice, Stack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useNotificationsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -106,14 +106,13 @@ function BasicNotificationEnableAlert({
   }
 
   return (
-    <Stack px="$2" pt="$2">
-      <Alert
+    <Stack px="$5" pt="$2">
+      <Notice
         type="info"
-        icon="InfoCircleOutline"
+        icon="BellOutline"
         title={intl.formatMessage({
           id: i18nKeyMap[scene],
         })}
-        closable
         onClose={handleClose}
         action={alertAction}
       />

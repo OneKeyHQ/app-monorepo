@@ -4,11 +4,11 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Input,
   Keyboard,
+  Notice,
   Page,
   ScrollView,
   SizableText,
@@ -1167,25 +1167,28 @@ function ProtocolPositionActionDialogContent({
     </YStack>
   );
   const feedbackNode = showFeedbackRegion ? (
-    <YStack gap="$3">
-      {showLiquidationWarning ? (
-        <Alert
-          type="warning"
-          icon="InfoCircleOutline"
-          description={intl.formatMessage({
-            id: ETranslations.defi_liquidation_withdraw_desc,
-          })}
-        />
-      ) : null}
-
+    <YStack gap="$2">
+      {/* First, because a small screen cuts the region off after about one alert. */}
       {inlineErrorMessage ? (
-        <Alert
+        <Notice
           type="critical"
-          icon="ErrorOutline"
+          announce
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
           })}
           description={inlineErrorMessage}
+        />
+      ) : null}
+
+      {showLiquidationWarning ? (
+        <Notice
+          type="warning"
+          title={intl.formatMessage({
+            id: ETranslations.defi_liquidation_reminder,
+          })}
+          description={intl.formatMessage({
+            id: ETranslations.defi_liquidation_withdraw_desc,
+          })}
         />
       ) : null}
 

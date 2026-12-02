@@ -62,7 +62,7 @@ jest.mock('@onekeyhq/components', () => {
     ActionList: Box,
     Dialog: { show: jest.fn() },
     ESwitchSize: { small: 'small' },
-    Alert: ({
+    Notice: ({
       action,
       description,
       testID,

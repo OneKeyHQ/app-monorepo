@@ -2,9 +2,13 @@ import { memo, useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IAlertProps } from '@onekeyhq/components';
-import { Alert, YStack } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
+import { Notice, NoticeGroup } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -16,8 +20,6 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
-
-import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
 
 type IAlertActionButton = {
   label: string;
@@ -45,8 +47,6 @@ export const BorrowAlerts = memo(
     const navigation = useAppNavigation();
     const swapFromToken = swapDefaultSetTokens['evm--1']?.fromToken;
     const swapToToken = swapDefaultSetTokens['sol--101']?.fromToken;
-    const alertItems = alerts ?? [];
-    const hasAlerts = alertItems.length > 0;
 
     const handleReceivePress = useCallback(async () => {
       if (!marketNetworkId || !accountId || !walletId) {
@@ -146,7 +146,7 @@ export const BorrowAlerts = memo(
     );
 
     const resolveAlertAction = useCallback(
-      (buttons?: IBorrowAlertButton[]): IAlertProps['action'] => {
+      (buttons?: IBorrowAlertButton[]): INoticeProps['action'] => {
         if (!buttons?.length) return undefined;
 
         const mappedButtons = buttons
@@ -158,34 +158,34 @@ export const BorrowAlerts = memo(
           return undefined;
         }
 
-        const secondaryButton = mappedButtons[1];
-
-        return {
+        const action = {
           primary: primaryButton.label,
           onPrimaryPress: primaryButton.onPress,
           isPrimaryDisabled: primaryButton.disabled,
-          primaryVariant: 'secondary',
-          ...(secondaryButton?.label
-            ? {
-                secondary: secondaryButton.label,
-                onSecondaryPress: secondaryButton.onPress,
-                isSecondaryDisabled: secondaryButton.disabled,
-                secondaryVariant: 'secondary',
-              }
-            : {}),
+        };
+
+        const secondaryButton = mappedButtons[1];
+        if (!secondaryButton?.label) {
+          return action;
+        }
+
+        return {
+          ...action,
+          secondary: secondaryButton.label,
+          onSecondaryPress: secondaryButton.onPress,
+          isSecondaryDisabled: secondaryButton.disabled,
+          secondaryVariant: 'secondary',
         };
       },
       [resolveAlertButton],
     );
 
-    if (!hasAlerts) return null;
-
     return (
-      <YStack gap="$3">
-        {alertItems.map((alert, index) => (
-          <Alert
+      <NoticeGroup>
+        {alerts?.map((alert, index) => (
+          <Notice
             key={`${alert.title?.text ?? 'alert'}-${index}`}
-            type={alert.badge}
+            type={resolveEarnAlertType(alert.badge, 'default')}
             renderTitle={(props) => <EarnText {...props} text={alert.title} />}
             descriptionComponent={
               alert.description ? (
@@ -199,7 +199,7 @@ export const BorrowAlerts = memo(
             action={resolveAlertAction(alert.buttons)}
           />
         ))}
-      </YStack>
+      </NoticeGroup>
     );
   },
 );
