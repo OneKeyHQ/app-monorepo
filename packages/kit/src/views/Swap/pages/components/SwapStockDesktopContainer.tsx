@@ -794,12 +794,14 @@ function StockPayTokenPopoverContent({
   disableNativeToken,
   disableCurrentToken = true,
   onTokenPress,
+  stockFundingToken,
 }: {
   tokens: IToken[];
   currentSelectToken?: ISwapToken;
   disableNativeToken?: boolean;
   disableCurrentToken?: boolean;
   onTokenPress: (token: IToken) => void;
+  stockFundingToken?: ISwapToken;
 }) {
   const { closePopover } = usePopoverContext();
   return (
@@ -811,6 +813,7 @@ function StockPayTokenPopoverContent({
       enabledNum={[0]}
     >
       <TokenList
+        stockFundingToken={stockFundingToken}
         currentSelectToken={
           disableCurrentToken ? currentSelectToken : undefined
         }
@@ -894,8 +897,13 @@ function StockAmountInput({
     selectPayToken,
     shouldRenderSkeleton,
   } = amountInputState;
+  const stockFundingToken =
+    isBuySide &&
+    (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
+      ? payToken
+      : undefined;
   const canOpenBuyPayTokenSelector =
-    isBuySide && selectablePayTokens.length > 1;
+    isBuySide && (selectablePayTokens.length > 1 || Boolean(stockFundingToken));
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
@@ -1042,15 +1050,14 @@ function StockAmountInput({
           showNetworkIconBorder: false,
           disabled: contentLoading || !canOpenBuyPayTokenSelector,
           popover:
-            !contentLoading &&
-            canOpenBuyPayTokenSelector &&
-            payTokens.length > 1
+            !contentLoading && canOpenBuyPayTokenSelector
               ? {
                   title: intl.formatMessage({
                     id: ETranslations.dexmarket_select_token,
                   }),
                   content: (
                     <StockPayTokenPopoverContent
+                      stockFundingToken={stockFundingToken}
                       tokens={payTokens}
                       currentSelectToken={payToken}
                       disableNativeToken={

@@ -32,6 +32,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapNativeTokenReserveGas } from '@onekeyhq/shared/types/swap/types';
 
@@ -156,8 +157,15 @@ function TokenInputSectionComponent(
     [onTokenChange],
   );
 
+  const stockFundingToken =
+    stockDetailDesktopLayout &&
+    tradeType === ESwapDirection.BUY &&
+    (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
+      ? selectedToken
+      : undefined;
   const isTokenSelectorVisible =
-    tradeType === ESwapDirection.BUY && selectableTokens.length > 1;
+    tradeType === ESwapDirection.BUY &&
+    (selectableTokens.length > 1 || Boolean(stockFundingToken));
 
   const placeholderLabel =
     tradeType === ESwapDirection.BUY
@@ -324,6 +332,7 @@ function TokenInputSectionComponent(
           />
         </YStack>
         <TokenSelectorPopover
+          stockFundingToken={stockFundingToken}
           isOpen={isPopoverOpen}
           onOpenChange={setIsPopoverOpen}
           tokens={selectableTokens}

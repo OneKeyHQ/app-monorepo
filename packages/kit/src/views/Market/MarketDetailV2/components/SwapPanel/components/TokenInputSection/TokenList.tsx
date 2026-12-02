@@ -9,6 +9,7 @@ import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
+import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -44,6 +45,7 @@ interface ITokenListProps {
   disableInternalTokenDetailFetch?: boolean;
   tokenDetailsLoading?: boolean;
   sortTokensByValue?: boolean;
+  stockFundingToken?: ISwapToken;
 }
 
 export function TokenList({
@@ -57,6 +59,7 @@ export function TokenList({
   disableInternalTokenDetailFetch,
   tokenDetailsLoading,
   sortTokensByValue = true,
+  stockFundingToken,
 }: ITokenListProps) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const currencySymbol = '$';
@@ -255,6 +258,9 @@ export function TokenList({
               );
             })}
       </YStack>
+      {stockFundingToken ? (
+        <SwapStockGetMore token={stockFundingToken} />
+      ) : null}
       {disabledOnSwitchToTrade ? null : (
         <SwitchToTradePrompt onTradePress={onTradePress} />
       )}

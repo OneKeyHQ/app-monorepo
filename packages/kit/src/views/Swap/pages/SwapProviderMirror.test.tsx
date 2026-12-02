@@ -200,6 +200,33 @@ describe('Market modal initial token selection', () => {
     ).toEqual(sellAmount);
   });
 
+  it('opens funding over a stock modal without changing its stock pair or amount', () => {
+    const stockStore = jotaiContextStore.getOrCreateStore({
+      storeName: modalStore,
+    });
+    const amount = { value: '12', isInput: true };
+    stockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+    stockStore.set(swapSelectFromTokenAtom(), stockToken);
+    stockStore.set(swapFromTokenAmountAtom(), amount);
+    const storeName = EJotaiContextStoreNames.swapStockFunding;
+    render(
+      <SwapProviderMirror
+        storeName={storeName}
+        initialSelectedTokensOnInit={{
+          toToken: payToken,
+          swapType: ESwapTabSwitchType.SWAP,
+          clearInputAmounts: true,
+        }}
+      />,
+    );
+    const fundingStore = jotaiContextStore.getOrCreateStore({ storeName });
+    expect(fundingStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+    expect(fundingStore.get(swapSelectToTokenAtom())).toEqual(payToken);
+    expect(stockStore.get(swapTypeSwitchAtom())).toBe(ESwapTabSwitchType.STOCK);
+    expect(stockStore.get(swapSelectFromTokenAtom())).toEqual(stockToken);
+    expect(stockStore.get(swapFromTokenAmountAtom())).toEqual(amount);
+  });
+
   it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.LIMIT])(
     'resets a reused %s modal before an asset entry initializes',
     (previousType) => {

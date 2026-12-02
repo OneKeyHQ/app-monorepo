@@ -212,6 +212,11 @@ export interface ISwapTabPrefill {
 }
 
 export interface ISwapInitParams {
+  stockFunding?: {
+    accountKey: string;
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+  };
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
   importFromToken?: ISwapToken;
