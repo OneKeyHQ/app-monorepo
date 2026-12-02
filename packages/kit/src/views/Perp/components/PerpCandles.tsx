@@ -34,6 +34,8 @@ import {
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
@@ -102,6 +104,10 @@ export function PerpCandles({
       environment: 'mainnet',
     }),
     [activeTradeInstrument.coin],
+  );
+  // Compare is a desktop feature of the native chart.
+  const compareSymbolProvider = usePerpsChartCompareSymbolProvider(
+    isDesktopLayout && isTradingViewNative,
   );
   const { displayPair, displayCoin } = useMemo(() => {
     if (
@@ -233,6 +239,7 @@ export function PerpCandles({
     useFullscreenOverlay: !isDesktopLayout,
     onInteractionChange: setIsChartInteracting,
     enableNativeChartSettings: true,
+    compareSymbolProvider,
     enableDrawings: !platformEnv.isNative,
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
