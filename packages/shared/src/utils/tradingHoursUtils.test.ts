@@ -5,6 +5,9 @@ import {
   getDeviceUtcOffsetLabel,
   getUSMarketNextOpenCountdown,
   getUSMarketTradingHours,
+  getUSTradingHoursCountdown,
+  isAlwaysOpenTradingDays,
+  resolveStockTokenStatusVariant,
   resolveUSMarketStatusVariant,
   resolveUSTradingHoursActiveRow,
   usMarketSessionKeyFromBackendSession,
@@ -677,5 +680,267 @@ describe('getUSMarketNextOpenCountdown', () => {
       }),
     ).toBeUndefined();
     expect(getUSMarketNextOpenCountdown({ now })).toBeUndefined();
+  });
+});
+
+describe('resolveStockTokenStatusVariant', () => {
+  // Saturday noon New York: the US market is closed for the weekend.
+  const SATURDAY = new Date('2026-01-17T17:00:00Z');
+  // Monday 22:00 New York: overnight session.
+  const OVERNIGHT = new Date('2026-01-20T03:00:00Z');
+
+  it('recognizes the always-open window spellings', () => {
+    expect(isAlwaysOpenTradingDays('7 × 24')).toBe(true);
+    expect(isAlwaysOpenTradingDays(' 7x24 ')).toBe(true);
+    expect(isAlwaysOpenTradingDays('5 × 24')).toBe(false);
+    expect(isAlwaysOpenTradingDays(undefined)).toBe(false);
+  });
+
+  it('returns undefined without token trading hours', () => {
+    expect(
+      resolveStockTokenStatusVariant({ status: status('REGULAR') }),
+    ).toBeUndefined();
+  });
+
+  it('reads a 7×24 token as tradable through a market closure', () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '7 × 24', isMarketOpen: true },
+        status: status('CLOSED'),
+        now: SATURDAY,
+      }),
+    ).toBe(EUSMarketStatusVariant.TokenTradable);
+  });
+
+  it('lets an explicit closed flag override an always-open schedule', () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '7 × 24', isMarketOpen: false },
+        status: status('REGULAR'),
+      }),
+    ).toBe(EUSMarketStatusVariant.Closed);
+  });
+
+  it('reads a disabled or inactive token as halted on any schedule', () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '7 × 24', isMarketOpen: true },
+        isTradingDisabled: true,
+      }),
+    ).toBe(EUSMarketStatusVariant.Halted);
+  });
+
+  it('reads a paused token as halted', () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '7 × 24', isPaused: true },
+      }),
+    ).toBe(EUSMarketStatusVariant.Halted);
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24', isMarketOpen: true },
+        isPaused: true,
+        status: status('REGULAR'),
+      }),
+    ).toBe(EUSMarketStatusVariant.Halted);
+  });
+
+  it("follows a 24/5 token's own open flag over the market status", () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24', isMarketOpen: true },
+        status: status('OVERNIGHT'),
+        now: OVERNIGHT,
+      }),
+    ).toBe(EUSMarketStatusVariant.TokenTradable);
+    // The token reports itself open while the market status says closed.
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24', isMarketOpen: true },
+        status: status('CLOSED'),
+        now: SATURDAY,
+      }),
+    ).toBe(EUSMarketStatusVariant.TokenTradable);
+    // The token reports itself closed while the market status says open.
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24', isMarketOpen: false },
+        status: status('REGULAR'),
+        now: new Date('2026-01-15T15:00:00Z'),
+      }),
+    ).toBe(EUSMarketStatusVariant.Closed);
+  });
+
+  it('falls back to the US sessions without a token open flag', () => {
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24' },
+        status: status('CLOSED'),
+        now: SATURDAY,
+      }),
+    ).toBe(EUSMarketStatusVariant.Closed);
+    // A session gap keeps token trading available.
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24' },
+        status: status('PRE_MARKET'),
+        now: GAP_NOW,
+      }),
+    ).toBe(EUSMarketStatusVariant.TokenTradable);
+    // Clock fallback while the market status is unavailable.
+    expect(
+      resolveStockTokenStatusVariant({
+        tradingHours: { days: '5 × 24' },
+        now: SATURDAY,
+      }),
+    ).toBe(EUSMarketStatusVariant.Closed);
+  });
+});
+
+describe('getUSTradingHoursCountdown', () => {
+  const countdownAt = (
+    iso: string,
+    activeRow?: Parameters<typeof getUSTradingHoursCountdown>[0]['activeRow'],
+    nextOpenTime?: string,
+  ) => {
+    const now = new Date(iso);
+    const tradingHours = getUSMarketTradingHours(now);
+    return getUSTradingHoursCountdown({
+      activeRow: activeRow ?? tradingHours.currentSessionKey,
+      tradingHours,
+      nextOpenTime,
+      now,
+    });
+  };
+
+  it('counts down to the regular open during pre-market', () => {
+    // Thu 08:00 EST
+    const countdown = countdownAt('2026-01-15T13:00:00Z');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Regular);
+    // 09:31 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-15T14:31:00Z'));
+  });
+
+  it('counts down to the close during the regular session', () => {
+    // Thu 10:00 EST
+    const countdown = countdownAt('2026-01-15T15:00:00Z');
+    expect(countdown?.kind).toBe('sessionEnds');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Regular);
+    // 16:00 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-15T21:00:00Z'));
+  });
+
+  it('counts down to overnight during a weekday post-market', () => {
+    // Thu 17:00 EST
+    const countdown = countdownAt('2026-01-15T22:00:00Z');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Overnight);
+    // 20:05 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-16T01:05:00Z'));
+  });
+
+  it('counts down to the weekly close during Friday post-market', () => {
+    // Fri 17:00 EST
+    const countdown = countdownAt('2026-01-16T22:00:00Z');
+    expect(countdown?.kind).toBe('marketCloses');
+    expect(countdown?.segment).toBeUndefined();
+    // 20:00 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-17T01:00:00Z'));
+  });
+
+  it('counts down to the next cycle pre-market during overnight', () => {
+    // Thu 22:00 EST
+    const countdown = countdownAt('2026-01-16T03:00:00Z');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.PreMarket);
+    // Fri 04:01 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-16T09:01:00Z'));
+  });
+
+  it('counts down to the upcoming session inside a gap', () => {
+    const countdown = countdownAt(GAP_NOW.toISOString());
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Regular);
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-15T14:31:00Z'));
+  });
+
+  it('counts down to the next pre-market inside the cycle-edge gap', () => {
+    // Thu 03:58 EST — past the overnight close, before the 04:01 open
+    const countdown = countdownAt('2026-01-15T08:58:00Z');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.PreMarket);
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-15T09:01:00Z'));
+  });
+
+  it('counts down to the Sunday overnight open through the weekend', () => {
+    // Sat 10:00 EST
+    const countdown = countdownAt('2026-01-17T15:00:00Z', 'closed');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Overnight);
+    // Sun 20:05 EST
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-19T01:05:00Z'));
+  });
+
+  it('keeps the weekend countdown until the overnight session opens', () => {
+    // Sun 20:02 EST — past the closure window, backend still reporting CLOSED
+    const countdown = countdownAt('2026-01-19T01:02:00Z', 'closed');
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Overnight);
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-19T01:05:00Z'));
+    // ...and drops it once overnight has opened.
+    expect(countdownAt('2026-01-19T01:06:00Z', 'closed')).toBeUndefined();
+  });
+
+  it('prefers the backend reopen time while closed', () => {
+    // Thu 10:00 EST holiday; reopens with Thursday's overnight at 20:05 EST
+    const countdown = countdownAt(
+      '2026-01-15T15:00:00Z',
+      'closed',
+      '2026-01-16T01:05:00Z',
+    );
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.Overnight);
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-01-16T01:05:00Z'));
+  });
+
+  it('resolves a reopen in the cycle-edge gap to the next cycle', () => {
+    // Fri 2026-11-27 03:08 EST, the day after Thanksgiving; the backend
+    // reopens pre-market at 04:00 EST, a minute before the 04:01 anchor.
+    const countdown = countdownAt(
+      '2026-11-27T08:08:00Z',
+      'closed',
+      '2026-11-27T09:00:00Z',
+    );
+    expect(countdown?.kind).toBe('sessionStarts');
+    expect(countdown?.segment?.key).toBe(EUSMarketSessionKey.PreMarket);
+    // Friday's pre-market, not Thursday's.
+    expect(countdown?.segment?.startInstant).toBe(
+      Date.parse('2026-11-27T09:01:00Z'),
+    );
+    expect(countdown?.targetInstant).toBe(Date.parse('2026-11-27T09:00:00Z'));
+  });
+
+  it('has no countdown for a weekday closure without a reopen time', () => {
+    expect(countdownAt('2026-01-15T15:00:00Z', 'closed')).toBeUndefined();
+  });
+
+  it('has no countdown while halted', () => {
+    expect(countdownAt('2026-01-15T15:00:00Z', 'halts')).toBeUndefined();
+  });
+
+  it('drops the countdown once a stale session has already ended', () => {
+    // Thu 10:00 EST, backend still reporting pre-market
+    expect(
+      countdownAt('2026-01-15T15:00:00Z', EUSMarketSessionKey.PreMarket),
+    ).toBeUndefined();
+  });
+
+  it('drops the countdown for a stale session that has not started yet', () => {
+    // Thu 04:01:05 EST: pre-market is open, the cycle has rolled over, and
+    // the backend still reports last night's overnight session.
+    expect(
+      countdownAt('2026-01-15T09:01:05Z', EUSMarketSessionKey.Overnight),
+    ).toBeUndefined();
   });
 });

@@ -36,11 +36,35 @@ import {
   classifyThirdPartyHwCreateFailures,
   convertThirdPartyDeviceError,
   filterThirdPartyHwCreateFailureToasts,
+  isThirdPartyHardwareCancelCode,
   isThirdPartyInstallAppUserCancelCode,
   normalizeThirdPartyDeviceErrorCode,
   normalizeThirdPartyHardwareRecoveryHint,
   shouldOfferLedgerCoreAppInstallForCreateFailures,
 } from './thirdPartyDeviceErrorUtils';
+
+describe('isThirdPartyHardwareCancelCode', () => {
+  it('names our abort and a declined pairing, as numbers or strings', () => {
+    expect(
+      isThirdPartyHardwareCancelCode(ThirdPartyHwErrorCode.UserAborted),
+    ).toBe(true);
+    expect(
+      isThirdPartyHardwareCancelCode(
+        String(ThirdPartyHwErrorCode.BlePairingCancelled),
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves a device-side reject and other failures to their own copy', () => {
+    for (const code of [
+      ThirdPartyHwErrorCode.UserRejected,
+      ThirdPartyHwErrorCode.BlePairingTimeout,
+      undefined,
+    ]) {
+      expect(isThirdPartyHardwareCancelCode(code)).toBe(false);
+    }
+  });
+});
 
 describe('convertThirdPartyDeviceError', () => {
   it('shows system Bluetooth removal guidance for a stale Ledger pairing', () => {
@@ -539,7 +563,7 @@ describe('convertThirdPartyDeviceError', () => {
       [
         ThirdPartyHwErrorCode.DeviceNotFound,
         ETranslations.device_stage_disconnected__desc,
-        ETranslations.hardware_third_party_device_not_found,
+        ETranslations.trezor_onboarding_scan_timeout__msg,
       ],
       [
         ThirdPartyHwErrorCode.TransportError,
@@ -562,11 +586,26 @@ describe('convertThirdPartyDeviceError', () => {
       ).toBe(keystoneKey);
       expect(
         convertThirdPartyDeviceError(payload, {
-          vendor: EHardwareVendor.ledger,
+          vendor: EHardwareVendor.trezor,
           silentMode: true,
         }).key,
       ).toBe(otherKey);
     }
+  });
+
+  it('asks to unlock a Ledger or Trezor that was not detected', () => {
+    expect(
+      convertThirdPartyDeviceError(
+        { code: ThirdPartyHwErrorCode.DeviceNotFound, error: 'failed' },
+        { vendor: EHardwareVendor.ledger, silentMode: true },
+      ).key,
+    ).toBe(ETranslations.hardware_third_party_connect_ledger_message);
+    expect(
+      convertThirdPartyDeviceError(
+        { code: ThirdPartyHwErrorCode.DeviceNotFound, error: 'failed' },
+        { vendor: EHardwareVendor.trezor, silentMode: true },
+      ).key,
+    ).toBe(ETranslations.trezor_onboarding_scan_timeout__msg);
   });
 });
 

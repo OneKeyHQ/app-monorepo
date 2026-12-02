@@ -28,11 +28,14 @@ export interface IFormattedOBLevel extends IOBLevel {
 
 export type IOrderBookVariant = 'web' | 'mobileVertical' | 'mobileHorizontal';
 
+export type IOrderBookDisplayMode = 'both' | 'bids' | 'asks';
+
 export interface IAggregatedBookResult {
   bids: IFormattedOBLevel[];
   asks: IFormattedOBLevel[];
   maxBidSize: string;
   maxAskSize: string;
+  bookPrices?: ReadonlySet<string>;
 }
 
 export type ITick<T> = [coord: number, value: T];

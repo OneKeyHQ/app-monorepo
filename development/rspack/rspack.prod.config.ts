@@ -88,6 +88,8 @@ export function createProductionConfig({
         chunks: 'all',
         minSize: isWeb ? 153_600 : 102_400,
         maxSize: isWeb ? 614_400 : 4_194_304,
+        // Keep initial requests coarser while retaining smaller async route chunks.
+        ...(isWeb ? { maxInitialSize: 768_000 } : {}),
         hidePathInfo: true,
         automaticNameDelimiter: '.',
         name: false,
@@ -139,6 +141,21 @@ export function createProductionConfig({
                 priority: 30,
                 reuseExistingChunk: true,
               },
+              ...(isWeb
+                ? {
+                    dateFnsVendor: {
+                      // Keep eager date utilities in one stable package group.
+                      // Otherwise small dependency updates can split the generic
+                      // vendor group into an additional initial request.
+                      // Initial-only keeps async-only locales out of startup.
+                      test: /[\\/]node_modules[\\/]date-fns[\\/]/,
+                      name: 'vendor-date-fns',
+                      chunks: 'initial' as const,
+                      priority: 20,
+                      reuseExistingChunk: true,
+                    },
+                  }
+                : {}),
               cryptoVendor: {
                 // 'initial' for the same reason as lodashVendor: with 'all',
                 // crypto copies used solely by async SDK chunks (e.g. the

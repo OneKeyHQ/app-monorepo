@@ -1,7 +1,14 @@
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Icon,
+  SizableText,
+  Skeleton,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { IIconProps } from '@onekeyhq/components';
+import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export function SupportNavigation({
@@ -11,6 +18,7 @@ export function SupportNavigation({
   onMessages,
   homeLabel,
   messagesLabel,
+  loading,
 }: {
   home: boolean;
   unread: number;
@@ -18,6 +26,7 @@ export function SupportNavigation({
   onMessages: () => void;
   homeLabel?: string;
   messagesLabel?: string;
+  loading?: boolean;
 }) {
   const intl = useIntl();
   const items: {
@@ -62,6 +71,9 @@ export function SupportNavigation({
           accessibilityState={{ selected: item.selected }}
           accessibilityLabel={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
           flex={1}
+          // Web sizes a flex item from its content; equal tabs must not move
+          // when a label loads or changes length.
+          flexBasis={0}
           minHeight={56}
           alignItems="center"
           justifyContent="center"
@@ -78,23 +90,27 @@ export function SupportNavigation({
               color={item.selected ? '$icon' : '$iconSubdued'}
             />
             {item.badge ? (
-              <YStack
-                position="absolute"
+              // Fixed 8 dp: the default size token shrinks on narrow Android
+              // screens.
+              <SupportUnreadDot
+                testID={`${item.id}-unread-dot`}
                 top={-2}
                 right={-5}
                 width={8}
                 height={8}
-                borderRadius={4}
-                bg="$bgCritical"
               />
             ) : null}
           </XStack>
-          <SizableText
-            size={item.selected ? '$bodyMdMedium' : '$bodyMd'}
-            color={item.selected ? '$text' : '$textSubdued'}
-          >
-            {item.label}
-          </SizableText>
+          {loading ? (
+            <Skeleton.BodyMd w={56} />
+          ) : (
+            <SizableText
+              size={item.selected ? '$bodyMdMedium' : '$bodyMd'}
+              color={item.selected ? '$text' : '$textSubdued'}
+            >
+              {item.label}
+            </SizableText>
+          )}
         </YStack>
       ))}
     </XStack>

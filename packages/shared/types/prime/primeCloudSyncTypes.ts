@@ -1,5 +1,3 @@
-import type { IAddressItem } from '@onekeyhq/kit/src/views/AddressBook/type';
-import type { IBrowserBookmark } from '@onekeyhq/kit/src/views/Discovery/types';
 import type {
   IDBAccount,
   IDBCloudSyncItem,
@@ -8,7 +6,14 @@ import type {
   IDBWallet,
   IDBWalletType,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import type { IAddressItem } from '@onekeyhq/shared/types/addressBook';
+import type { IBrowserBookmark } from '@onekeyhq/shared/types/discovery';
 
+import type {
+  ICloudSyncReconciliationContract,
+  ICloudSyncReconciliationRequest,
+} from './cloudSyncReconciliation';
+import type { ICloudPublicAccountSnapshot } from './publicAccountSnapshot';
 import type { IServerNetwork } from '..';
 import type { EPrimeCloudSyncDataType } from '../../src/consts/primeConsts';
 import type { IAvatarInfo } from '../../src/utils/emojiUtils';
@@ -50,6 +55,7 @@ export type ICloudSyncServerDiffItem = {
 };
 
 export type IStartServerSyncFlowParams = {
+  localMutation?: boolean;
   isFlush?: boolean;
   encryptedSecurityPasswordR1ForServer?: string;
   setUndefinedTimeToNow?: boolean;
@@ -57,6 +63,8 @@ export type IStartServerSyncFlowParams = {
   callerName?: string;
   noDebounceUpload?: boolean;
   forceSync?: boolean;
+  // Only explicit user retry/sync actions may bypass automatic backoff.
+  bypassRetryBackoff?: boolean;
 };
 
 export type ICloudSyncServerItem = {
@@ -93,6 +101,7 @@ export type ICloudSyncCheckServerStatusPostData = {
   onlyCheckLocalDataType: EPrimeCloudSyncDataType[];
   nonce: number;
   pwdHash: string | undefined;
+  reconciliation?: ICloudSyncReconciliationRequest;
 };
 
 export type ICloudSyncCheckServerStatusResult = {
@@ -102,6 +111,8 @@ export type ICloudSyncCheckServerStatusResult = {
   obsoleted: string[];
   pwdHash: string;
   serverTime: number;
+  // Absent for legacy full responses; recognized declarations opt into pagination.
+  reconciliation?: ICloudSyncReconciliationContract;
 };
 
 export type ICloudSyncDownloadPostData = {
@@ -199,6 +210,8 @@ export type ICloudSyncTargetIndexedAccount = ICloudSyncTargetBase & {
 export type ICloudSyncTargetAccount = ICloudSyncTargetBase & {
   dataType: EPrimeCloudSyncDataType.Account;
   account: IDBAccount & { name: string };
+  wallet?: IDBWallet;
+  dbDevice?: IDBDevice;
 };
 
 export type ICloudSyncTargetLock = ICloudSyncTargetBase & {
@@ -331,6 +344,7 @@ export type ICloudSyncPayloadDbWalletFields = {
   avatarInfo: IAvatarInfo | undefined;
 };
 export type ICloudSyncPayloadWallet = {
+  firstEvmAddress?: string;
   name: string;
   avatar: IAvatarInfo | undefined;
   //
@@ -355,6 +369,7 @@ export type ICloudSyncPayloadBotWallet = {
 export type ICloudSyncPayloadAccount = {
   name: string;
   accountId: string;
+  publicAccountSnapshot?: ICloudPublicAccountSnapshot;
 };
 export type ICloudSyncPayloadIndexedAccount = {
   name: string;

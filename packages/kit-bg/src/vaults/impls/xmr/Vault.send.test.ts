@@ -6,6 +6,7 @@ jest.mock('../../../dbs/local/localDbInstance');
 import type { IXmrRuntimeApi } from '@onekeyhq/core/src/chains/xmr/sdkXmrRuntime';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { setLocalWalletRemoteConfigs } from '../../localWallet/remoteConfig';
 import { getViewingKeyFingerprint } from '../../localWallet/viewingKeyFingerprint';
@@ -56,6 +57,7 @@ function createVault(options?: {
     epoch: PRIVACY_EPOCH,
     appliedEpoch: PRIVACY_EPOCH,
   };
+  const addSwapHistoryItem = jest.fn(async () => ({ durable: true }));
 
   const runtime = {
     prepared,
@@ -94,6 +96,7 @@ function createVault(options?: {
       serviceCustomRpc: {
         ensureLocalWalletRemoteConfigLoaded: jest.fn(async () => undefined),
       },
+      serviceSwap: { addSwapHistoryItem },
       simpleDb: {
         privacyChainKeys,
         privacyChainState: { getXmrAccountState: async () => ({ ...state }) },
@@ -144,7 +147,7 @@ function createVault(options?: {
     .spyOn(vault, 'buildTxTransferAssetAction')
     .mockImplementation(async ({ transfers }) => ({ transfers }) as never);
 
-  return { vault, runtime, state };
+  return { vault, runtime, state, addSwapHistoryItem };
 }
 
 afterEach(() => {
@@ -153,7 +156,7 @@ afterEach(() => {
 });
 
 describe('xmr send: building', () => {
-  it('uses the existing send i18n key when unlocked funds are insufficient', async () => {
+  it('uses localized insufficient balance copy when unlocked funds are insufficient', async () => {
     const { vault, runtime } = createVault();
     jest.spyOn(runtime, 'prepareTransaction').mockRejectedValue(
       new Error(
@@ -165,11 +168,63 @@ describe('xmr send: building', () => {
     );
     await expect(
       vault.buildUnsignedTx({
-        transfersInfo: [{ from: PRIMARY, to: RECIPIENT, amount: '0.001' }],
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.00000000054724' },
+        ],
+        transferPayload: { isMaxSend: true },
       } as never),
     ).rejects.toMatchObject({
       key: ETranslations.send_error_insufficient_balance,
       info: { token: 'XMR' },
+      message: ETranslations.send_error_insufficient_balance,
+    });
+  });
+
+  it('maps runtime not-enough-funds details and tiny zero amounts to user-facing errors', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValueOnce(
+      new Error(
+        JSON.stringify({
+          code: 'TRANSACTION_BUILD_ERROR',
+          params: {},
+          detail: 'not enough funds (inputs 547, necessary_fee 30000000)',
+        }),
+      ),
+    );
+    await expect(
+      vault.buildUnsignedTx({
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.00000000054724' },
+        ],
+        transferPayload: { isMaxSend: true },
+      } as never),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_error_insufficient_balance,
+      info: { token: 'XMR' },
+      message: ETranslations.send_error_insufficient_balance,
+    });
+
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValueOnce(
+      new Error(
+        JSON.stringify({
+          code: 'INVALID_REQUEST',
+          params: {
+            field: 'recipient.amountAtomic',
+            reason: 'mustBePositive',
+          },
+        }),
+      ),
+    );
+    await expect(
+      vault.buildUnsignedTx({
+        transfersInfo: [
+          { from: PRIMARY, to: RECIPIENT, amount: '0.0000000000005' },
+        ],
+        transferPayload: { isMaxSend: true },
+      } as never),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_amount_too_small,
+      message: ETranslations.send_amount_too_small,
     });
   });
 
@@ -437,6 +492,87 @@ const broadcastEncodedTx: IEncodedTxXmr = {
 };
 
 describe('xmr send: broadcast', () => {
+  it('refuses a swap whose order expires while the signed transaction is verified', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const broadcast = jest.fn(async () => JSON.stringify({ txid: 'deadbeef' }));
+    const { vault, runtime } = createVault({ broadcast });
+    jest
+      .mocked(runtime.verifySignedTransaction)
+      .mockImplementation(async () => {
+        now.mockReturnValue(2000);
+        return 'deadbeef';
+      });
+    await expect(
+      vault.broadcastTransaction({
+        reviewQuoteValidUntil: 2000,
+        signedTx: {
+          txid: 'deadbeef',
+          rawTx: '00ff',
+          encodedTx: broadcastEncodedTx,
+        },
+      } as never),
+    ).rejects.toMatchObject({
+      data: { definitelyNotSubmitted: true },
+    });
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(['accepted', undefined] as const)(
+    'records a swap before returning a successful broadcast (%s)',
+    async (broadcast) => {
+      const { vault, addSwapHistoryItem } = createVault({
+        broadcast: async () => JSON.stringify({ txid: 'deadbeef', broadcast }),
+      });
+      jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+      const pendingHistoryItem = {
+        status: ESwapTxHistoryStatus.PENDING,
+        txInfo: {
+          sender: PRIMARY,
+          receiver: RECIPIENT,
+          gasFeeFiatValue: '0.01',
+        },
+        swapInfo: { orderId: 'service-order' },
+        ctx: { rocketXOrderId: 'provider-order' },
+      };
+      await expect(
+        vault.broadcastTransaction({
+          signedTx: {
+            txid: 'deadbeef',
+            rawTx: '00ff',
+            encodedTx: broadcastEncodedTx,
+            swapInfo: { xmrPendingHistoryItem: pendingHistoryItem },
+          },
+        } as never),
+      ).resolves.toMatchObject({ txid: 'deadbeef' });
+      expect(addSwapHistoryItem).toHaveBeenCalledWith({
+        ...pendingHistoryItem,
+        txInfo: {
+          ...pendingHistoryItem.txInfo,
+          txId: 'deadbeef',
+          gasFeeInNative: '0.00003',
+        },
+        date: { created: expect.any(Number), updated: expect.any(Number) },
+      });
+    },
+  );
+
+  it('refuses to fund a swap if another send is now pending', async () => {
+    const broadcast = jest.fn(async () => JSON.stringify({ txid: 'deadbeef' }));
+    const { vault } = createVault({ broadcast });
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(true);
+    await expect(
+      vault.broadcastTransaction({
+        signedTx: {
+          txid: 'deadbeef',
+          rawTx: '00ff',
+          encodedTx: broadcastEncodedTx,
+          swapInfo: {},
+        },
+      } as never),
+    ).rejects.toThrow(ETranslations.privacy_error_pending_send__msg);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
   it('blocks a saved send after the server disables privacy', async () => {
     const broadcast = jest.fn(async () => JSON.stringify({ txid: 'deadbeef' }));
     const { vault } = createVault({ broadcast });
@@ -621,6 +757,44 @@ describe('xmr send: broadcast', () => {
         },
       } as never),
     ).rejects.toThrow(ETranslations.privacy_error_broadcast_unknown__msg);
+  });
+
+  it.each([
+    [
+      'unknown outcome',
+      async () => JSON.stringify({ txid: 'deadbeef', broadcast: 'unknown' }),
+    ],
+    ['lost worker reply', () => Promise.reject(new Error('socket closed'))],
+  ])('persists a pending swap order on %s', async (_outcome, broadcast) => {
+    const { vault, addSwapHistoryItem } = createVault({
+      broadcast,
+    });
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    const pendingHistoryItem = {
+      status: ESwapTxHistoryStatus.PENDING,
+      txInfo: { sender: PRIMARY, receiver: RECIPIENT },
+      swapInfo: { orderId: 'service-order' },
+      ctx: { rocketXOrderId: 'provider-order' },
+    };
+    await expect(
+      vault.broadcastTransaction({
+        signedTx: {
+          txid: 'deadbeef',
+          rawTx: '00ff',
+          encodedTx: broadcastEncodedTx,
+          swapInfo: { xmrPendingHistoryItem: pendingHistoryItem },
+        },
+      } as never),
+    ).rejects.toThrow(ETranslations.privacy_error_broadcast_unknown__msg);
+    expect(addSwapHistoryItem).toHaveBeenCalledWith({
+      ...pendingHistoryItem,
+      txInfo: {
+        ...pendingHistoryItem.txInfo,
+        txId: 'deadbeef',
+        gasFeeInNative: '0.00003',
+      },
+      date: { created: expect.any(Number), updated: expect.any(Number) },
+    });
   });
 
   // The pending row needs the amount, and the total its change (wallet2

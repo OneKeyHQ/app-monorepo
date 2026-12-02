@@ -10,6 +10,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { useShouldUseSplitView } from '../../hooks/useShouldUseSplitView';
+import { useColdStart } from '../../routes/config/coldStartOnboardingState';
 import { JotaiContextRootProvidersAutoMount } from '../../states/jotai/utils/JotaiContextStoreMirrorTracker';
 import { Bootstrap } from '../Bootstrap';
 
@@ -33,6 +34,7 @@ import { KeylessWebAutoConnectHashCleanupContainer } from './KeylessWebAutoConne
 import { LinuxUdevGuideDialogContainer } from './LinuxUdevGuideDialogContainer/LinuxUdevGuideDialogContainer';
 import { LocalDbDowngradeDialogContainer } from './LocalDbDowngradeDialogContainer';
 import { LocalSecretEnvelopeErrorDialogContainer } from './LocalSecretEnvelopeErrorDialogContainer';
+import { MarketWidgetSync } from './MarketWidgetSync';
 import { NavigationContainer } from './NavigationContainer';
 import PageTrackerContainer from './PageTrackerContainer';
 import { PerpsUnifoldDepositTerminalDeliveryContainer } from './PerpsUnifoldDepositTerminalDeliveryContainer';
@@ -72,13 +74,19 @@ function GlobalRootAppNavigationUpdate() {
 }
 
 function DetailRouter() {
+  const coldStart = useColdStart();
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      seedColdStartOnboarding={
+        coldStart?.state.phase === 'waiting-for-onboarding'
+      }
+    >
       <InAppNotification />
       <GlobalRootAppNavigationUpdate />
       <JotaiContextRootProvidersAutoMount />
       <IntercomNotificationContainer />
       <Bootstrap />
+      <MarketWidgetSync />
       <FullWindowOverlayContainer />
       <AirGapQrcodeDialogContainer />
       <CreateAddressContainer />
@@ -144,7 +152,6 @@ export function Container() {
     return (
       <RootSiblingParent>
         <AppLockBoundary>
-          {/* Page.Every must register before routers render their active page. */}
           <GlobalWalletConnectModalContainer />
           <TableSplitViewContainer
             mainRouter={
@@ -166,7 +173,6 @@ export function Container() {
   return (
     <RootSiblingParent>
       <AppLockBoundary>
-        {/* Page.Every must register before routers render their active page. */}
         <GlobalWalletConnectModalContainer />
         <DetailRouter />
       </AppLockBoundary>

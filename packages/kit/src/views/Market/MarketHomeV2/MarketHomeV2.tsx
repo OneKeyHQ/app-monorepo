@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import { findNodeHandle } from 'react-native';
 
 import {
   DelayedFreeze,
   Page,
   YStack,
-  isLiquidGlassAvailable,
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
@@ -62,6 +61,7 @@ import { useMarketHomeSelection } from './hooks/useMarketHomeSelection';
 import { DesktopLayout } from './layouts/DesktopLayout';
 import { shouldRestoreSpotCategoryFromAtom } from './layouts/marketTabSelectionGuards';
 import { MobileLayout } from './layouts/MobileLayout';
+import { MARKET_MOBILE_SEARCH_HEADER_HEIGHT } from './layouts/mobileLayoutUtils';
 import {
   ensureMarketTopCoinsCategory,
   getMarketHomeFallbackSpotCategories,
@@ -69,7 +69,6 @@ import {
 } from './utils';
 
 import type { ILiquidityFilter, IMarketCategoryItem } from './types';
-import type { ViewInstance } from 'react-native';
 
 markMarketPerf('market-home-module-eval');
 preloadMarketHomeTokenListSeed();
@@ -364,14 +363,40 @@ const useMarketHomeLayoutProps = () => {
   );
 };
 
+function MarketHomeSearchInput() {
+  return (
+    <LegacyUniversalSearchInput
+      size="medium"
+      initialTab="market"
+      tabRoute={ETabRoutes.Market}
+      containerProps={{
+        width: '100%',
+        $gtLg: undefined,
+      }}
+    />
+  );
+}
+
+// The top of the mobile layout's collapsible header, so the search row scrolls
+// away together with the banners. Hoisted to keep the memoized layout's props
+// stable.
+const collapsibleSearchHeader = (
+  <YStack
+    bg="$bgApp"
+    height={MARKET_MOBILE_SEARCH_HEADER_HEIGHT}
+    px="$5"
+    width="100%"
+  >
+    <MarketHomeSearchInput />
+  </YStack>
+);
+
 function MarketHomeLayoutContent({
   isLayoutActive,
-  externalTopOverlayTag,
-  externalTopOverlayHeight,
+  searchHeader,
 }: {
   isLayoutActive: boolean;
-  externalTopOverlayTag?: number;
-  externalTopOverlayHeight?: number;
+  searchHeader?: ReactNode;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
@@ -388,7 +413,8 @@ function MarketHomeLayoutContent({
     return (
       <LazyPageContainer eager={platformEnv.isWeb}>
         {md || platformEnv.isNative ? (
-          <YStack flex={1} pt={externalTopOverlayHeight ?? 0}>
+          <YStack flex={1}>
+            {searchHeader}
             <MarketHomeLoadingFallback />
           </YStack>
         ) : null}
@@ -402,9 +428,7 @@ function MarketHomeLayoutContent({
         <MobileLayout
           {...layoutProps}
           isFocused={isFocused}
-          {...(platformEnv.isNativeIOS
-            ? { externalTopOverlayTag, externalTopOverlayHeight }
-            : {})}
+          searchHeader={searchHeader}
         />
       ) : (
         <DesktopLayout {...layoutProps} isLayoutActive={isLayoutActive} />
@@ -415,18 +439,15 @@ function MarketHomeLayoutContent({
 
 function BaseMarketHomeLayout({
   freeze,
-  externalTopOverlayTag,
-  externalTopOverlayHeight,
+  searchHeader,
 }: {
   freeze: boolean;
-  externalTopOverlayTag?: number;
-  externalTopOverlayHeight?: number;
+  searchHeader?: ReactNode;
 }) {
   const content = (
     <MarketHomeLayoutContent
       isLayoutActive={!freeze}
-      externalTopOverlayTag={externalTopOverlayTag}
-      externalTopOverlayHeight={externalTopOverlayHeight}
+      searchHeader={searchHeader}
     />
   );
   if (!platformEnv.isDesktop) {
@@ -464,27 +485,12 @@ function BaseMarketHome() {
   // The search row sits beside the iPadOS window controls.
   // The row already keeps 20pt ($5 / $pagePadding) from the window edge.
   const windowControlsOffset = useWindowControlsLeadingOffset(20);
-  const searchGlassActive = isLiquidGlassAvailable();
-  const scrollEdgeHeaderEnabled = Boolean(
-    platformEnv.isNativeIOS && searchGlassActive,
-  );
-  const headerRef = useRef<ViewInstance>(null);
-  const [headerHeight, setHeaderHeight] = useState(0);
-  const [headerTag, setHeaderTag] = useState(0);
-  const handleHeaderRef = useCallback((view: ViewInstance | null) => {
-    headerRef.current = view;
-    if (view === null) {
-      setHeaderTag(0);
-      setHeaderHeight(0);
-    }
-  }, []);
-  const headerReady =
-    scrollEdgeHeaderEnabled && headerHeight > 0 && headerTag > 0;
+  // Beside the window controls the search row stays pinned: once it scrolled
+  // away, the sticky tab bar would slide under the controls.
+  const isSearchPinned = windowControlsOffset > 0;
   let searchTop = top;
   if (platformEnv.isNativeAndroid) {
     searchTop = top + 5;
-  } else if (searchGlassActive) {
-    searchTop = top + 6;
   }
   if (!top) {
     searchTop =
@@ -496,51 +502,17 @@ function BaseMarketHome() {
       {platformEnv.isNative ? (
         <>
           <Page.Header headerShown={false} />
-          <YStack
-            ref={handleHeaderRef}
-            collapsable={false}
-            onLayout={(event) => {
-              if (!scrollEdgeHeaderEnabled) return;
-              const tag = findNodeHandle(headerRef.current) ?? 0;
-              if (
-                tag <= 0 ||
-                !('target' in event.nativeEvent) ||
-                event.nativeEvent.target !== tag
-              ) {
-                return;
-              }
-              const height = event.nativeEvent.layout.height;
-              if (height > 0 && height !== headerHeight) {
-                setHeaderHeight(height);
-              }
-              if (tag > 0 && tag !== headerTag) {
-                setHeaderTag(tag);
-              }
-            }}
-            bg={headerReady ? undefined : '$bgApp'}
-            position={headerReady ? 'absolute' : undefined}
-            top={headerReady ? 0 : undefined}
-            left={headerReady ? 0 : undefined}
-            right={headerReady ? 0 : undefined}
-            zIndex={headerReady ? 10 : undefined}
-            pt={searchTop}
-            pb="$2"
-            px="$5"
-            width="100%"
-          >
-            <YStack pl={windowControlsOffset}>
-              <LegacyUniversalSearchInput
-                size="medium"
-                glass
-                initialTab="market"
-                tabRoute={ETabRoutes.Market}
-                containerProps={{
-                  width: '100%',
-                  $gtLg: undefined,
-                }}
-              />
+          {isSearchPinned ? (
+            <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
+              <YStack pl={windowControlsOffset}>
+                <MarketHomeSearchInput />
+              </YStack>
             </YStack>
-          </YStack>
+          ) : (
+            // Only the gap above the search row stays fixed; the row itself
+            // is the top of the collapsible header below.
+            <YStack bg="$bgApp" height={searchTop} width="100%" />
+          )}
         </>
       ) : (
         <TabPageHeader
@@ -551,8 +523,11 @@ function BaseMarketHome() {
       <Page.Body testID={MarketTestIDs.marketPage}>
         <BaseMarketHomeLayout
           freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
-          externalTopOverlayTag={headerReady ? headerTag : undefined}
-          externalTopOverlayHeight={headerReady ? headerHeight : undefined}
+          searchHeader={
+            platformEnv.isNative && !isSearchPinned
+              ? collapsibleSearchHeader
+              : undefined
+          }
         />
       </Page.Body>
     </Page>
@@ -589,14 +564,10 @@ function BaseMarketHomeWithProvider({
   isFocused = true,
   tabsRef,
   nestedPager = false,
-  externalTopOverlayTag,
-  externalTopOverlayHeight,
 }: {
   isFocused?: boolean;
   tabsRef?: React.RefObject<IAppPagerRef | null>;
   nestedPager?: boolean;
-  externalTopOverlayTag?: number;
-  externalTopOverlayHeight?: number;
 }) {
   const { layoutProps, shouldWaitForSpotCategoryReady } =
     useMarketHomeLayoutProps();
@@ -607,7 +578,7 @@ function BaseMarketHomeWithProvider({
     (platformEnv.isNative && isBannerPending)
   ) {
     return platformEnv.isNative ? (
-      <YStack flex={1} pt={externalTopOverlayHeight ?? 0}>
+      <YStack flex={1}>
         <MarketHomeLoadingFallback />
       </YStack>
     ) : null;
@@ -624,9 +595,6 @@ function BaseMarketHomeWithProvider({
       isFocused={isFocused}
       tabsRef={tabsRef}
       nestedPager={nestedPager}
-      {...(platformEnv.isNativeIOS
-        ? { externalTopOverlayTag, externalTopOverlayHeight }
-        : {})}
     />
   );
 }
@@ -635,14 +603,10 @@ export function MarketHomeWithProvider({
   isFocused = true,
   tabsRef,
   nestedPager = false,
-  externalTopOverlayTag,
-  externalTopOverlayHeight,
 }: {
   isFocused?: boolean;
   tabsRef?: React.RefObject<IAppPagerRef | null>;
   nestedPager?: boolean;
-  externalTopOverlayTag?: number;
-  externalTopOverlayHeight?: number;
 }) {
   return (
     <AccountSelectorProviderMirror
@@ -661,8 +625,6 @@ export function MarketHomeWithProvider({
             isFocused={isFocused}
             tabsRef={tabsRef}
             nestedPager={nestedPager}
-            externalTopOverlayTag={externalTopOverlayTag}
-            externalTopOverlayHeight={externalTopOverlayHeight}
           />
         </MarketBannerProvider>
       </MarketWatchListProviderMirrorV2>

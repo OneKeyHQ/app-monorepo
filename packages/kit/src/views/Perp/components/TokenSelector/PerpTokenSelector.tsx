@@ -79,7 +79,6 @@ import {
   updateTokenSelectorFavoriteCoins,
 } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import {
-  SPOT_SELECTOR_MIN_VOLUME,
   compareSpotMarketCapValues,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
@@ -124,11 +123,13 @@ import {
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
   isPerpTokenSelectorFavoritesTabUserSort,
@@ -146,7 +147,7 @@ import {
 import { SortableHeaderCell } from './SortableHeaderCell';
 
 export const SPOT_DEX_INDEX = -1;
-export const DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH = 800;
+const DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH = 800;
 const DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT = 440;
 const TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT = 48;
 const TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE = 20;
@@ -382,18 +383,11 @@ function TokenListHeader({
 }
 
 export interface IPerpTokenSelection {
-  coin: string;
   mode: 'perp' | 'spot';
-  spotUniverse?: ISpotUniverse;
+  coin: string;
 }
 
-function BasePerpTokenSelectorContent({
-  onSelectToken,
-}: {
-  // Receives the pick instead of switching the trade instrument, for pickers
-  // that choose a token for something else, such as a split-view chart.
-  onSelectToken?: (selection: IPerpTokenSelection) => void | Promise<void>;
-}) {
+function BasePerpTokenSelectorContent() {
   const intl = useIntl();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -609,13 +603,7 @@ function BasePerpTokenSelectorContent({
         if (isSpotToken && !spotUniverse) {
           return;
         }
-        if (onSelectToken) {
-          await onSelectToken({
-            coin: symbol,
-            mode: isSpotToken ? 'spot' : 'perp',
-            spotUniverse,
-          });
-        } else if (spotUniverse) {
+        if (spotUniverse) {
           await actions.current.switchTradeInstrument({
             mode: 'spot',
             coin: symbol,
@@ -637,7 +625,6 @@ function BasePerpTokenSelectorContent({
       closePopover,
       actions,
       displayActiveTab,
-      onSelectToken,
       selectorConfig,
       spotUniverses,
     ],
@@ -942,7 +929,7 @@ function BasePerpTokenSelectorContent({
       const prevDayPx = Number(ctx?.prevDayPx || 0);
       const change24hPercent =
         prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-      const volume24h = Number(ctx?.dayNtlVlm || 0);
+      const volume24h = getSpotTokenSelectorVolume24h(ctx);
       const marketCapValue = getSpotMarketCapValue(
         ctx,
         u.baseName,
@@ -999,10 +986,10 @@ function BasePerpTokenSelectorContent({
       });
     };
 
-    const hasVolumeData = mappedEntries.some((e) => e.volume24h > 0);
-    const entries = mappedEntries.filter(
-      (e) => !hasVolumeData || e.volume24h >= SPOT_SELECTOR_MIN_VOLUME,
-    );
+    const entries = filterPerpTokenSelectorSpotItemsByVolume({
+      items: mappedEntries,
+      getVolume24h: (e) => e.volume24h,
+    });
     const sortedEntries = sortEntries(entries);
     const sortedFavoriteEntries = sortEntries(mappedEntries);
 
@@ -1864,7 +1851,7 @@ function BasePerpTokenSelectorContent({
   );
 }
 
-export const PerpTokenSelectorContent = memo(BasePerpTokenSelectorContent);
+const PerpTokenSelectorContent = memo(BasePerpTokenSelectorContent);
 
 function BasePerpTokenSelector() {
   const intl = useIntl();
@@ -1972,6 +1959,13 @@ function BasePerpTokenSelector() {
           <Badge
             testID={PerpTestIDs.TokenSelector}
             gap="$3"
+            onHoverIn={
+              platformEnv.isWeb && !isOpen
+                ? () => {
+                    void prewarmTokenSelectorImages();
+                  }
+                : undefined
+            }
             bg="$bgApp"
             px="$2"
             py="$1.5"
@@ -2047,6 +2041,7 @@ function BasePerpTokenSelector() {
       builderFeeRate,
       intl,
       handleOpenChange,
+      prewarmTokenSelectorImages,
     ],
   );
   return (

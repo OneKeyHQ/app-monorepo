@@ -5,6 +5,7 @@ import {
   buildStockMarketRow,
   buildTokenMarketRow,
   buildTopCoinMarketRow,
+  buildWatchlistContextMenu,
 } from './marketNativeListRows';
 
 import type { IMarketNativeListPresentation } from './marketNativeListRows';
@@ -88,6 +89,19 @@ const perp: IMarketPerpsToken = {
 };
 
 describe('market native list rows', () => {
+  it('shows a placeholder for a missing watchlist price', () => {
+    const row = buildTokenMarketRow({
+      item: { ...token, assetId: 'aave', price: NaN },
+      presentation,
+      watchlist: true,
+      responsive: true,
+    });
+    expect(row.price).toBe('--');
+    expect(row.metrics?.find((metric) => metric.key === 'price')?.text).toBe(
+      '--',
+    );
+  });
+
   it('keeps token identity independent of whitespace in display metadata', () => {
     const row = buildTokenMarketRow({
       item: { ...token, id: 'token-id ', symbol: 'TINY ' },
@@ -271,6 +285,37 @@ describe('market native list rows', () => {
     );
     expect(row.longPressActionKey).toBe('watchlist-menu');
     expect(row.pressInActionKey).toBe('prewarm-detail');
+  });
+
+  it('builds the native menus from their entries in order', () => {
+    const titles = { moveToTop: 'Move to top', add: 'Add', remove: 'Remove' };
+    expect(buildWatchlistContextMenu(['moveToTop', 'remove'], titles)).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-move-to-top',
+          title: 'Move to top',
+          iosSystemImage: 'arrow.up.to.line',
+          icon: 'AlignTopOutline',
+        },
+        {
+          actionKey: 'watchlist-remove',
+          title: 'Remove',
+          iosSystemImage: 'star.slash',
+          icon: 'DeleteOutline',
+          destructive: true,
+        },
+      ],
+    });
+    expect(buildWatchlistContextMenu(['add'], titles)).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-add',
+          title: 'Add',
+          iosSystemImage: 'star',
+          icon: 'StarOutline',
+        },
+      ],
+    });
   });
 
   it('opens the favorite menu on long press outside the watchlist', () => {

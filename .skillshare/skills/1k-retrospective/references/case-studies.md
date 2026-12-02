@@ -1,6 +1,6 @@
 # Bug Fix Case Studies
 
-Cases are appended by AI after each bug fix. Do NOT reorder or delete entries — the `1k-retrospective` skill reads this file to analyze patterns and propose rule updates.
+Record only bug fixes with non-obvious, reusable lessons that help diagnose or prevent similar failures. Ordinary fixes do not require an entry; follow the selection criteria in `.cursor/rules/self-testing.mdc`. Do NOT reorder or delete entries — the `1k-retrospective` skill reads this file to analyze patterns and propose rule updates.
 
 ---
 
@@ -1696,23 +1696,51 @@ Cases are appended by AI after each bug fix. Do NOT reorder or delete entries �
 **Fix**: Deliver reply events from bg to main, defer background refreshes, and deduplicate reply IDs. The Android bridge invalidates only SDK attribute dedup before the normal authenticated update; main awaits its callback and reads the cache alongside SDK unread events. Failed refreshes are requeued, and older binaries without the bridge report failure. Pinned-SDK component checks, a bridge harness with framework/transport stubs, regression tests and mutation checks passed; rebuilt Android device verification remains pending.
 **Catchable by**: Sections 4 and 6: Verify the remote effect behind SDK success callbacks, model pinned-SDK deduplication, and cover delayed responses, failure retry and missing native capabilities. Remove the native dedup reset or retry flag to confirm the corresponding regression checks fail.
 
-## Case: Native privacy token sync status displaced the gas icon (OK-67223)
-**Date**: 2026-11-13 | **Platforms**: iOS and Android main UI runtimes; the table-layout selection is iOS-only. Background scanning and native-resource ownership are unchanged.
-**Symptom**: Privacy token rows showed sync status differently from desktop, and the iOS gas icon was not kept next to the token symbol.
-**Root Cause**: The adapter passed sync status as a badge while retaining a separate asset subtitle. The existing iOS linear DataRow renderer aligned its title icon against the combined text area instead of the primary line.
-**Fix**: Put native sync status on the asset's second line, remove its duplicate badge, and preserve the balance and trailing spinner. Use the published SDK's existing table renderer only for single-network iOS privacy lists outside token selection and cross-network grouping. Keep layout selection independent of sync state and preserve the normal row background. Adapter regression tests cover platform and list-context guards; iPhone simulator checks cover actual Home preparing/error states and production-adapter Gallery syncing/paused/synced states. Live scanning completion was not verified because of a separate WebEmbed readiness failure.
-**Catchable by**: Sections 3, 6 and 8: Verify the real native renderer's title-icon alignment and status transitions, not just the adapter payload or desktop layout; cover excluded list contexts and stable layout selection across sync states.
+## Case: Hardware gas-price EVM transaction with an access list failed to send (OK-67031)
+**Date**: 2026-11-12 | **Platforms**: All clients with OneKey hardware or Trezor. Hardware signing runs in bg on iOS, Android and extension and in the single runtime on desktop and web; the CLI hardware signer shares the builder.
+**Symptom**: On a gas-price network, a dApp transaction carrying `accessList` (an empty array included) was signed on the device and then failed to send. Found by code reading and a unit-level simulation; not reproduced on a device.
+**Root Cause**: The gas-price hardware sign message has no access-list field, so the device signs a legacy payload. Since the Trezor integration the builder assembled an EIP-2930 transaction locally whenever `accessList` was truthy, attaching the legacy signature to different bytes that recover to another sender. The existing test asserted the type 1 assembly itself and never compared it with what the device signs.
+**Fix**: Drop `accessList` and `txType` on the gas-price hardware path so the locally assembled transaction is the legacy one the device signed. Tests compare the serialized bytes with the list-less legacy transaction for non-empty and empty lists.
+**Catchable by**: NEW — not covered (when a signer has its own message format, assert that the bytes assembled locally are the bytes it signs, including empty-array and optional-field inputs)
 
-## Case: Empty privacy-management progress subtitle misaligned single-line status (OK-67119)
-**Date**: 2026-11-13 | **Platforms**: Shared Settings privacy-management UI on desktop, web, extension, iOS and Android. Background scanning is unchanged.
-**Symptom**: Preparing and paused status titles appeared above the vertical center of the refresh icon and action in Settings, even after the separate Token Details banner had been aligned.
-**Root Cause**: The management row always rendered an empty subtitle with a 40px minimum height to prevent loading-height jumps. That invisible subtitle displaced the visible title, and the earlier fix only covered the Token Details component.
-**Fix**: Render the subtitle only when progress or error text exists and reserve the existing 80px minimum on the whole row. Regression coverage exercises preparing, syncing, paused and preparing transitions without an empty subtitle. The actual desktop paused row retained its 80px height with matching title/icon vertical centers; preparing was covered by tests rather than a separate live screenshot.
-**Catchable by**: Sections 4, 6 and 8: Trace every page named by the issue, distinguish empty from visible detail text, and verify both alignment and stable row height during state changes instead of accepting a similar component's screenshot.
+## Case: Market search and sticky headers used inconsistent background materials (OK-67414)
+**Date**: 2026-11-17 | **Platforms**: iOS main UI, with page-owned native search and pager views; bg is uninvolved. The shared native layout is also regression-tested on Android.
+**Symptom**: Scrolling Market on iOS 26+ exposed a visible background boundary between the search row and the sticky tabs, filters and column headers.
+**Root Cause**: Market enabled search glass and native scroll-edge blur with transparent header surfaces alongside opaque app backgrounds. The measured search row also became an absolute external overlay, coupling list and loading-state spacing to native capability and overlay geometry.
+**Fix**: Use solid app backgrounds for the search row, native tabs and sticky subheaders; disable the Market search glass and pager scroll-edge effect. Keep the search row in normal layout and remove its external-overlay measurement, prop forwarding and compensating insets.
+**Catchable by**: Sections 3, 6 and 8: Verify initial rendering, sticky scrolling and tab switches on iOS. Regression tests assert opaque headers and no overlay/scroll-edge props, retain the search row during banner/category loading, and check empty/retry viewport resizing and Android geometry. The 33 focused tests and iOS 26.5 simulator checks passed for the implementation.
 
-## Case: Android modal closed while a collapsible pager header was collapsed
-**Date**: 2026-11-13 | **Platforms**: Android UI thread (native-stack vertical dismiss gesture). JS runtimes, native-resource ownership and background flows are unchanged; iOS uses a different dismiss path and is unchanged.
-**Symptom**: On the send flow's Select Address page, swiping a short or empty recipient list up and then down closed the whole send modal. Long lists did the same when the upward swipe only collapsed the header, and a downward drag from the sticky tab bar was taken as well.
-**Root Cause**: The patched native-stack dismiss gesture decides at touch slop by asking the views under the finger `canScrollVertically(-1)`. `CollapsiblePagerHost` keeps its collapsed-header offset apart from the page's scroll offset, so a collapsed header above a list at its own top reported no upward scroll. A short list can never scroll itself, so every upward swipe left it in that state.
-**Fix**: The dismiss gesture reads the pager's header offset by name and leaves the drag to the page while that offset exceeds the touch slop. A first version that treated any non-zero offset as collapsed regressed: a fling could stop the header 2px short of fully expanded, which looked expanded but made the next pull only finish the expansion. On one emulator, identical scripted gestures dragged or closed the modal in the unfixed build and expanded the header in the fixed build for a long list, an empty list and the tab bar; 9px and 58px residual offsets and normal dismissal were also checked. A signed build on a real device remains unverified.
-**Catchable by**: Sections 4 and 8: When a gesture arbitrates with `canScrollVertically`, check scroll state that a container keeps outside its scroll view, test short and empty content, and verify the next gesture after a fling leaves a small residual offset.
+## Case: Address risk top exposure value truncated (OK-67492)
+**Date**: 2026-11-17 | **Platforms**: All clients (shared React page); verified on the iOS simulator.
+**Symptom**: On the address risk check result, the Top exposure value was cut off, e.g. `Phishing address 41.2…` in English.
+**Root Cause**: The three stats split the row equally although Top exposure holds a category plus a percentage while the other two hold single numbers. The first fix widened that column to 1:1:2, which then squeezed the count labels below the German and Spanish label widths on 375-point screens (found in review).
+**Fix**: On narrow screens show the two counts side by side and give Top exposure its own full-width row; keep the single 1:1:2 row on wider screens.
+**Catchable by**: Section 3: UI changes verified on mobile (narrowest) and desktop (widest) — include the longest translated labels, not only English and Chinese.
+
+## Case: Address risk signal count pushed out of the risk intelligence card (OK-67493)
+**Date**: 2026-11-17 | **Platforms**: All clients (shared React component); verified on the iOS simulator in English and Chinese.
+**Symptom**: In the address risk check Risk intelligence list, a long category description such as `Fake airdrop claim, Wallet drainer, Approval phishing` left only `3` of `3 signals` / `3 个信号` visible; the rest of the count was outside the card.
+**Root Cause**: The left text column had `minWidth={0}` but no flex, so a long description kept its intrinsic width and the right-hand count was the item that got compressed.
+**Fix**: Let the left column take the remaining width (`flex={1}`) and wrap, and stop the count from shrinking (`flexShrink={0}`).
+**Catchable by**: Section 3: UI changes verified on mobile (narrowest) — use the longest realistic content in each row, not only short sample text.
+
+## Case: Page requests could carry WalletConnect session fields (OK-67092)
+**Date**: 2026-11-12 | **Platforms**: All. Page requests reach bg through the bridge entry; the WalletConnect SDK proxy runs in bg and calls the provider directly.
+**Symptom**: A security audit found that a dApp page could send the WalletConnect-only request flag and session fields, so its request was handled as part of a WalletConnect session.
+**Root Cause**: The bridge overwrites only `origin` and `internal`. #13744 assumed that only the WalletConnect request proxy sets these fields, but the page entry passed them through unchanged.
+**Fix**: `BackgroundApiBase._bridgeReceiveHandler` drops the WalletConnect flag and session fields from page requests before dispatch; the SDK proxy path keeps them. The web-embed channel mark on opaque origins is honored only on native, where the WebView host sets it. Entry tests cover a forged request, an ordinary request and the proxy path.
+**Catchable by**: NEW — not covered: treat every field of a page bridge payload except `origin` and `internal` as page-controlled; strip host-only fields at the page entry or pass them out of band.
+
+## Case: Prebuilt yttrium binaries were not pinned by content (OK-67096)
+**Date**: 2026-11-12 | **Platforms**: iOS and Android builds. The library loads into the app process whenever WalletKit initializes; Mac Catalyst does not link it.
+**Symptom**: A security audit found that the YttriumWrapper pod downloads its prebuilt library from a GitHub release asset in `prepare_command`, and that the Android AAR comes from JitPack, with neither checked by content.
+**Root Cause**: Podfile.lock pins only podspec text and Gradle verifies no checksums by default, so a replaced asset under the same version would be built in.
+**Fix**: The Podfile `post_install` compares a digest of every installed YttriumWrapper file, except on Mac Catalyst; Gradle dependency verification pins the AAR, POM and module. The first version also added a generic pinning script and a JitPack group filter, which review trimmed as more than the risk needed, and it missed that Mac Catalyst excludes the pod.
+**Catchable by**: Section 3: check every build configuration that installs or excludes a native dependency (Mac Catalyst). Section 4: every file touched maps to the task.
+
+## Case: Partner referral rates were displayed as standard level rates (OK-65957)
+**Date**: 2026-11-16 | **Platforms**: Desktop, web, extension, iOS and Android referral UI. The change reads API responses in the UI and does not change background or native-resource ownership.
+**Symptom**: Users with a Partner Plan could see standard level rates instead of their effective rates, and protected or fixed levels showed ordinary upgrade or retention prompts.
+**Root Cause**: Referral summaries were derived from standard level configuration without the server-resolved personal rates or independent level policy. The existing summary also filtered out explicit zero rates, which are valid partner overrides.
+**Fix**: Read effective personal configs separately from standard level rules, retain explicit zero overrides, display Partner Plan and Floor/Fixed states independently, and refresh Floor expiry in place. Regression coverage includes partial rate responses, stale level detail, cancellation, and expiry; four added runtime modules are registered for native bundles. Device and desktop visual acceptance remain pending.
+**Catchable by**: Sections 4 and 6: Trace API fields through every display consumer and test partner rates below standard rates, explicit zeroes, independent configuration removal, and policy expiry.

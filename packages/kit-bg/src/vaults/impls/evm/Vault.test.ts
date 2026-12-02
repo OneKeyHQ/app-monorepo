@@ -1,13 +1,22 @@
 import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
 import { JsonRPCResponseError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { GAS_ACCOUNT_SUBMIT_REJECTED_CODES } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
+import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
+import { convertDecodedTxActionsToSignatureConfirmTxDisplayComponents } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
+import {
+  EParseTxComponentType,
+  EParseTxType,
+} from '@onekeyhq/shared/types/signatureConfirm';
+import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
+import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
-import { ESignedTxBroadcastStatus } from '../../types';
+import { ESignedTxBroadcastStatus, type IApproveInfo } from '../../types';
 
 // Importing the vault pulls in the localDb singleton, whose constructor opens
 // IndexedDB at module load and crashes under jest's node environment.
@@ -34,6 +43,310 @@ const baseEncodedTx: IEncodedTxEvm = {
   value: '0x0',
   data: '0x',
 };
+
+describe('EIP-7702 revocation', () => {
+  const delegateAddress = baseEncodedTx.to;
+  const title = 'Revoke delegation';
+  const encodedTx: IEncodedTxEvm = {
+    ...baseEncodedTx,
+    to: baseEncodedTx.from,
+    nonce: 17,
+    txType: 4,
+    chainId: '8453',
+    authorizationList: [
+      {
+        chainId: '8453',
+        nonce: '0x12',
+        address: '0x0000000000000000000000000000000000000000',
+      },
+    ],
+  };
+  const unsignedTx = {
+    encodedTx,
+    revokeDelegation: { delegateAddress, title },
+  };
+
+  it('persists the review label and revocation type in local history', async () => {
+    const vault = buildVault();
+    jest
+      .spyOn(vault, 'getAccountAddress')
+      .mockResolvedValue(baseEncodedTx.from);
+    const decoded = await vault.buildDecodedTx({ unsignedTx });
+    expect(decoded).toMatchObject({
+      owner: baseEncodedTx.from,
+      to: baseEncodedTx.from,
+      nonce: 17,
+      txParseType: EParseTxType.RevokeDelegation,
+      actions: [{ unknownAction: { to: delegateAddress, label: title } }],
+    });
+  });
+
+  it('rejects a transfer-only fee quote and accepts a self-paid authorization quote', async () => {
+    const vault = buildVault();
+    const estimateFeeByApi = jest.fn();
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: baseEncodedTx.from,
+      encodedTx,
+      gasAccountEnabled: true,
+    };
+    const quote = (gasLimit: string) => ({
+      data: { data: { gasEIP1559: [{ gasLimit }] } },
+    });
+    estimateFeeByApi
+      .mockResolvedValueOnce(quote('25464'))
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            ...quote('46000').data.data,
+            payer: 'megafuel',
+            megafuelEligible: { sponsorable: true, sponsorName: 'Sponsor' },
+            gasAccountEligible: true,
+            gasAccountQuote: { quoteId: 'unused' },
+          },
+        },
+      });
+    await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+    await expect(vault.estimateFee(params)).resolves.toMatchObject({
+      data: {
+        data: {
+          ...quote('46000').data.data,
+          payer: 'user',
+          megafuelEligible: undefined,
+          gasAccountEligible: false,
+          gasAccountQuote: undefined,
+        },
+      },
+    });
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('uses refunded gas for the mainnet self-revoke preview and the full limit for the balance check and signature', async () => {
+    const vault = buildVault();
+    vault.networkId = presetNetworksMap.eth.id;
+    const mainnetTx = {
+      ...encodedTx,
+      chainId: '1',
+      authorizationList: [{ ...encodedTx.authorizationList![0], chainId: '1' }],
+    };
+    const rates = {
+      baseFeePerGas: '20',
+      maxPriorityFeePerGas: '2',
+      maxFeePerGas: '40',
+    };
+    const estimateFeeByApi = jest.fn().mockResolvedValue({
+      data: { data: { gasEIP1559: [rates, { ...rates, maxFeePerGas: '45' }] } },
+    });
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: mainnetTx.from,
+      encodedTx: mainnetTx,
+    };
+    const {
+      data: { data: quote },
+    } = await vault.estimateFee(params);
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      encodedTx: undefined,
+      gasAccountEnabled: false,
+    });
+    expect(quote.payer).toBe('user');
+    expect(quote.gasEIP1559).toEqual(
+      [rates, { ...rates, maxFeePerGas: '45' }].map((rate) => ({
+        ...rate,
+        gasLimit: '46000',
+        gasLimitForDisplay: '36800',
+      })),
+    );
+    const feeInfo = {
+      common: {
+        nativeSymbol: 'ETH',
+        feeSymbol: 'Gwei',
+        feeDecimals: 9,
+        nativeDecimals: 18,
+      },
+      gasEIP1559: quote.gasEIP1559![0],
+    };
+    const fee = calculateFeeForSend({ feeInfo, nativeTokenPrice: 0 });
+    expect(fee.totalNativeMinForDisplay).toBe('0.0008096');
+    expect(fee.totalNative).toBe('0.00184');
+    expect(
+      await vault._attachFeeInfoToEncodedTx({ encodedTx: mainnetTx, feeInfo }),
+    ).toMatchObject({
+      gasLimit: '0xb3b0',
+    });
+
+    estimateFeeByApi.mockResolvedValueOnce({
+      data: { data: { gasEIP1559: [{}] } },
+    });
+    await expect(vault.estimateFee(params)).rejects.toThrow(
+      'Invalid EIP-1559 fee rates',
+    );
+
+    // A non-empty call can execute code; a price-only quote is insufficient.
+    const call = { ...mainnetTx, data: '0x01' };
+    await expect(
+      vault.estimateFee({ ...params, encodedTx: call }),
+    ).rejects.toThrow('Fee estimate');
+    expect(estimateFeeByApi).toHaveBeenLastCalledWith({
+      ...params,
+      encodedTx: call,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('preserves authorization for both review and fee estimation', async () => {
+    const vault = buildVault();
+    const expected = { encodedTx: { ...encodedTx, type: '0x4' } };
+    await expect(
+      vault.buildParseTransactionParams({ encodedTx }),
+    ).resolves.toEqual(expected);
+    await expect(vault.buildEstimateFeeParams({ encodedTx })).resolves.toEqual(
+      expected,
+    );
+    await expect(
+      vault.updateUnsignedTx({ unsignedTx, nonceInfo: { nonce: 18 } }),
+    ).rejects.toThrow('nonce');
+  });
+});
+
+describe('EvmVault Swap approval confirmation', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const spender = '0x3333333333333333333333333333333333333333';
+  const token = {
+    address: baseEncodedTx.to,
+    name: 'Test token',
+    symbol: 'TEST',
+    networkId: presetNetworksMap.base.id,
+    decimals: 2,
+    isNative: false,
+  };
+  const quoteApproval: IApproveInfo = {
+    owner,
+    spender,
+    amount: '2',
+    tokenInfo: { ...token, balanceMultiplier: '2' },
+  };
+
+  it.each<{
+    label: string;
+    isInternalSwap: boolean;
+    overrides: Partial<typeof quoteApproval>;
+    expected: string;
+  }>([
+    {
+      label: 'matching Swap',
+      isInternalSwap: true,
+      overrides: {},
+      expected: '4',
+    },
+    {
+      label: 'Wallet fallback for a matching Swap without a multiplier',
+      isInternalSwap: true,
+      overrides: { tokenInfo: token },
+      expected: '6',
+    },
+    {
+      label: 'matching identity multiplier with Wallet editing disabled',
+      isInternalSwap: true,
+      overrides: { tokenInfo: { ...token, balanceMultiplier: '1' } },
+      expected: '2.0',
+    },
+    {
+      label: 'different owner',
+      isInternalSwap: true,
+      overrides: { owner: spender },
+      expected: '6',
+    },
+    {
+      label: 'different spender',
+      isInternalSwap: true,
+      overrides: { spender: owner },
+      expected: '6',
+    },
+    {
+      label: 'different network',
+      isInternalSwap: true,
+      overrides: {
+        tokenInfo: { ...token, networkId: 'evm--1', balanceMultiplier: '2' },
+      },
+      expected: '6',
+    },
+    {
+      label: 'different token',
+      isInternalSwap: true,
+      overrides: {
+        tokenInfo: { ...token, address: spender, balanceMultiplier: '2' },
+      },
+      expected: '6',
+    },
+    {
+      label: 'external approval',
+      isInternalSwap: false,
+      overrides: {},
+      expected: '6',
+    },
+  ])(
+    'displays decoded calldata with the $label multiplier',
+    async ({ isInternalSwap, overrides, expected }) => {
+      const vault = buildVault();
+      jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+      jest.spyOn(vault, 'getAccountAddress').mockResolvedValue(owner);
+      Object.defineProperty(vault, 'backgroundApi', {
+        value: {
+          serviceToken: {
+            getToken: jest
+              .fn()
+              .mockResolvedValue({ ...token, balanceMultiplier: '3' }),
+          },
+        },
+      });
+      const encodedTx = await vault.buildEncodedTx({
+        approveInfo: quoteApproval,
+      });
+      const decoded = await vault.buildDecodedTx({
+        unsignedTx: {
+          encodedTx,
+          isInternalSwap,
+          approveInfo: { ...quoteApproval, ...overrides },
+        },
+      });
+      expect(decoded.actions[0]?.tokenApprove?.amount).toBe(expected);
+      const components =
+        convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+          decodedTx: decoded,
+          unsignedTx: { encodedTx },
+        });
+      expect(components).toContainEqual(
+        expect.objectContaining({
+          type: EParseTxComponentType.Approve,
+          amountParsed: expected,
+          isEditable: false,
+        }),
+      );
+      expect(decoded.encodedTx).toEqual(encodedTx);
+      const decoder = new ethers.utils.Interface([
+        'function approve(address spender, uint256 value)',
+      ]);
+      expect(
+        decoder.decodeFunctionData('approve', encodedTx.data ?? '0x')[1],
+      ).toEqual(ethers.BigNumber.from(200));
+    },
+  );
+});
 
 describe('EvmVault.buildUnsignedTx nonce chaining', () => {
   it('assigns nonce prevNonce + 1 when prevNonce is 0', async () => {
@@ -363,5 +676,104 @@ describe('EvmVault.isSignedTxRejectedByBroadcast', () => {
     await expect(
       vault.isSignedTxRejectedByBroadcast(serverError(40_209)),
     ).resolves.toBe(false);
+  });
+});
+
+// OK-67032: an access list is part of the signed bytes, so fee estimation
+// and replacement must describe the same transaction that gets signed.
+describe('EvmVault access list', () => {
+  const accessList = [
+    {
+      address: `0x${'00'.repeat(20)}`,
+      storageKeys: [`0x${'22'.repeat(32)}`, `0x${'11'.repeat(32)}`],
+    },
+  ];
+  const sentTx: IEncodedTxEvm = {
+    ...baseEncodedTx,
+    data: '0x12345678',
+    nonce: 3,
+    gasLimit: '0x5208',
+    maxFeePerGas: '0x77359400',
+    maxPriorityFeePerGas: '0x3b9aca00',
+  };
+
+  describe('buildEstimateFeeParams', () => {
+    it('sends the access list with the fee estimate', async () => {
+      const { encodedTx } = await buildVault().buildEstimateFeeParams({
+        encodedTx: { ...sentTx, accessList },
+      });
+      expect(encodedTx?.accessList).toEqual(accessList);
+    });
+
+    it('leaves out an empty access list', async () => {
+      const { encodedTx } = await buildVault().buildEstimateFeeParams({
+        encodedTx: { ...sentTx, accessList: [] },
+      });
+      expect(encodedTx).not.toHaveProperty('accessList');
+    });
+
+    // The estimate has to price the transaction the signer will send, and
+    // these two never carry the list.
+    it('leaves out the access list for a QR wallet, which signs without it', async () => {
+      const vault = buildVault();
+      vault.walletId = 'qr-00000000-0000-0000-0000-000000000000';
+      const { encodedTx } = await vault.buildEstimateFeeParams({
+        encodedTx: { ...sentTx, accessList },
+      });
+      expect(encodedTx).not.toHaveProperty('accessList');
+    });
+
+    it('leaves out the access list on a chain that rejects access lists', async () => {
+      const vault = buildVault();
+      vault.networkId = 'evm--324';
+      const { encodedTx } = await vault.buildEstimateFeeParams({
+        encodedTx: { ...sentTx, accessList },
+      });
+      expect(encodedTx).not.toHaveProperty('accessList');
+    });
+  });
+
+  describe('buildReplaceEncodedTx', () => {
+    const buildDecodedTx = (encodedTx: IEncodedTxEvm) =>
+      ({ encodedTx, nonce: 3 }) as unknown as IDecodedTx;
+
+    it('keeps the access list when speeding up', async () => {
+      const replacement = await buildVault().buildReplaceEncodedTx({
+        decodedTx: buildDecodedTx({ ...sentTx, accessList }),
+        replaceType: EReplaceTxType.SpeedUp,
+      });
+      expect(replacement.accessList).toEqual(accessList);
+    });
+
+    it('takes the access list from the encrypted original when one is stored', async () => {
+      const vault = buildVault();
+      vault.backgroundApi = {
+        servicePassword: {
+          decryptByInstanceId: jest
+            .fn()
+            .mockResolvedValue(JSON.stringify({ ...sentTx, accessList })),
+        },
+      } as unknown as EvmVault['backgroundApi'];
+
+      const replacement = await vault.buildReplaceEncodedTx({
+        decodedTx: {
+          ...buildDecodedTx({
+            ...sentTx,
+            accessList: [{ address: `0x${'99'.repeat(20)}`, storageKeys: [] }],
+          }),
+          encodedTxEncrypted: 'encrypted',
+        },
+        replaceType: EReplaceTxType.SpeedUp,
+      });
+      expect(replacement.accessList).toEqual(accessList);
+    });
+
+    it('drops the access list when cancelling', async () => {
+      const replacement = await buildVault().buildReplaceEncodedTx({
+        decodedTx: buildDecodedTx({ ...sentTx, accessList }),
+        replaceType: EReplaceTxType.Cancel,
+      });
+      expect(replacement).not.toHaveProperty('accessList');
+    });
   });
 });

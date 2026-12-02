@@ -110,6 +110,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@adraffy/ens-normalize@npm:^1.10.1":
+  version: 1.11.1
+  resolution: "@adraffy/ens-normalize@npm:1.11.1"
+  checksum: 10/dd19274d9fcaf99bf08a62b64e54f4748de11b235767addbd3f7385ae1b7777bd704d17ff003ffaa3295a0b9d035929381cf3b38329c96260bff96aab8ad7b37
+  languageName: node
+  linkType: hard
+
 "@adraffy/ens-normalize@npm:^1.11.0":
   version: 1.11.0
   resolution: "@adraffy/ens-normalize@npm:1.11.0"
@@ -2824,34 +2831,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backpackapp-io/react-native-toast@npm:0.14.0":
-  version: 0.14.0
-  resolution: "@backpackapp-io/react-native-toast@npm:0.14.0"
-  dependencies:
-    "@backpackapp-io/react-native-toast": "npm:^0.13.0"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-gesture-handler: ">=2.2.1"
-    react-native-reanimated: ">=2.8.0"
-    react-native-safe-area-context: ">=4.2.4"
-  checksum: 10/9696d0c3ee8e337187dbd86dc0ea8d8d038ee287a578c217b6d133018672bcdf7a245647273c85c81a39f2916e4dc32c87a3a242eafa118ed2732372aa1aa36e
-  languageName: node
-  linkType: hard
-
-"@backpackapp-io/react-native-toast@npm:^0.13.0":
-  version: 0.13.0
-  resolution: "@backpackapp-io/react-native-toast@npm:0.13.0"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-gesture-handler: ">=2.2.1"
-    react-native-reanimated: ">=2.8.0"
-    react-native-safe-area-context: ">=4.2.4"
-  checksum: 10/be8fb1eb3089865c47ccb079043e8c5e143be5a7cefae78fa47ad6ae2713bd7612d25b00a5912ec5aae04d44d8ef5ba1526ae8da97bbf02939eae10ee7fed998
-  languageName: node
-  linkType: hard
-
 "@bcoe/v8-coverage@npm:^0.2.3":
   version: 0.2.3
   resolution: "@bcoe/v8-coverage@npm:0.2.3"
@@ -4055,10 +4034,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@endo/immutable-arraybuffer@npm:^1.1.2":
-  version: 1.1.2
-  resolution: "@endo/immutable-arraybuffer@npm:1.1.2"
-  checksum: 10/99159e4a04aad1dbe633b54b90f4591ff527c301ff2dc6585b65949e9c98b8942d726a23815470e6e4641c447bc94368cc96282f8fb50fb78f326b670c48cd16
+"@endo/immutable-arraybuffer@npm:^2.0.0":
+  version: 2.0.0
+  resolution: "@endo/immutable-arraybuffer@npm:2.0.0"
+  checksum: 10/c5d8be59a61d858f6cadd86e09486d8bf49c5b2699e5e03de1c7f9eba0880b774f39e09d0241b27ad45c9c5a45e77c8e66a3ee29a1c96796c53cbfbfd8e8d65f
   languageName: node
   linkType: hard
 
@@ -7656,6 +7635,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@lavamoat/react-native-lockdown@npm:3.0.0":
+  version: 3.0.0
+  resolution: "@lavamoat/react-native-lockdown@npm:3.0.0"
+  dependencies:
+    ses: "npm:2.3.0"
+  peerDependencies:
+    "@react-native/js-polyfills": "*"
+  checksum: 10/b3966456d2ca8b75161e063e07e5b84fe177df3309dddaa2251e3d4566d3f86aee0aeeb0a4c173bd3bc494eb21419a7f62da479a9e0e14dc6dc8ea87339e1224
+  languageName: node
+  linkType: hard
+
 "@ledgerhq/context-module@npm:2.2.0":
   version: 2.2.0
   resolution: "@ledgerhq/context-module@npm:2.2.0"
@@ -8908,6 +8898,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@noble/ciphers@npm:^2.0.1, @noble/ciphers@npm:^2.2.0":
+  version: 2.4.0
+  resolution: "@noble/ciphers@npm:2.4.0"
+  checksum: 10/7ab9e5d892293d047232b4340956d93b022e6cf8cc2fd547df9cd4be5d286cd962d69947bcc99a2d99db02098225c4627cfd26ae78517f17a7bcfbc077ab1c6d
+  languageName: node
+  linkType: hard
+
+"@noble/ciphers@npm:~2.2.0":
+  version: 2.2.0
+  resolution: "@noble/ciphers@npm:2.2.0"
+  checksum: 10/d75348aa682b41ad3e24cdd0a56c6d9ca033fb629ab93f37d6690be41c4882359b27598a11af0f5439ba82df4f9e3875dea1f875064310f68fef63cf24e3481a
+  languageName: node
+  linkType: hard
+
 "@noble/curves@npm:1.9.7":
   version: 1.9.7
   resolution: "@noble/curves@npm:1.9.7"
@@ -8980,10 +8984,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:2.2.0, @noble/hashes@npm:^2.0.1":
+"@noble/hashes@npm:2.2.0, @noble/hashes@npm:^2.0.1, @noble/hashes@npm:~2.2.0":
   version: 2.2.0
   resolution: "@noble/hashes@npm:2.2.0"
   checksum: 10/b1b78bedc2a01394be047429f3d888905015fe8a09f1b7e43e0b5736b54133df62f73dcc73ede43af38e96e86156afb45b86973fdeaa95d9f0880333c3fc0907
+  languageName: node
+  linkType: hard
+
+"@noble/hashes@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@noble/hashes@npm:2.4.0"
+  checksum: 10/88d4cdd6cef00f412a39f65bda1d24cba2264c6cacdd1c6c48d7ed66fd9be865ffb7231024fb81177975c684b8a463879b89c5ae6960370b05a546c0fd8afa2c
   languageName: node
   linkType: hard
 
@@ -8994,10 +9005,45 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@noble/hashes@npm:~1.6.0":
+  version: 1.6.1
+  resolution: "@noble/hashes@npm:1.6.1"
+  checksum: 10/74d9ad7b1437a22ba3b877584add3367587fbf818113152f293025d20d425aa74c191d18d434797312f2270458bc9ab3241c34d14ec6115fb16438b3248f631f
+  languageName: node
+  linkType: hard
+
 "@noble/hashes@npm:~1.7.1":
   version: 1.7.1
   resolution: "@noble/hashes@npm:1.7.1"
   checksum: 10/ca3120da0c3e7881d6a481e9667465cc9ebbee1329124fb0de442e56d63fef9870f8cc96f264ebdb18096e0e36cebc0e6e979a872d545deb0a6fed9353f17e05
+  languageName: node
+  linkType: hard
+
+"@noble/hashes@npm:~2.0.0":
+  version: 2.0.1
+  resolution: "@noble/hashes@npm:2.0.1"
+  checksum: 10/f4d00e7564eb4ff4e6d16be151dd0e404aede35f91e4372b0a8a6ec888379c1dd1e02c721b480af8e7853bea9637185b5cb9533970c5b77d60c254ead0cfd8f7
+  languageName: node
+  linkType: hard
+
+"@noble/post-quantum@npm:^0.5.4":
+  version: 0.5.4
+  resolution: "@noble/post-quantum@npm:0.5.4"
+  dependencies:
+    "@noble/curves": "npm:~2.0.0"
+    "@noble/hashes": "npm:~2.0.0"
+  checksum: 10/9849fbc36c05fde8b1786d4ff94314c39cdeb3c4313945d86f3f0fdc3aa71447c0bf406106d2479afffc137cbc2e1aeebe4af8eb37aaf81625d7f6c22c3a6356
+  languageName: node
+  linkType: hard
+
+"@noble/post-quantum@npm:^0.6.1":
+  version: 0.6.1
+  resolution: "@noble/post-quantum@npm:0.6.1"
+  dependencies:
+    "@noble/ciphers": "npm:~2.2.0"
+    "@noble/curves": "npm:~2.2.0"
+    "@noble/hashes": "npm:~2.2.0"
+  checksum: 10/befe191f3a648082938e45b837fbec42f55b3f57e3bfb9efcbcf1227f633013abaa57d0a1c449e0c0fe0d5bd066bed8d433e462d3c5f019cbb3b31bfa0770fbc
   languageName: node
   linkType: hard
 
@@ -9194,15 +9240,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/cardano-coin-selection-asmjs@npm:1.1.11":
-  version: 1.1.11
-  resolution: "@onekeyfe/cardano-coin-selection-asmjs@npm:1.1.11"
+"@onekeyfe/cardano-coin-selection-asmjs@npm:1.1.13":
+  version: 1.1.13
+  resolution: "@onekeyfe/cardano-coin-selection-asmjs@npm:1.1.13"
   dependencies:
     "@emurgo/cardano-message-signing-asmjs": "npm:^1.0.1"
     "@emurgo/cardano-serialization-lib-asmjs": "npm:13.2.0"
   peerDependencies:
     bignumber.js: ^9.0.1
-  checksum: 10/8b69186ce6c184dae548a1186c6a36b55c14b108d429cc3f186fcafc6c89da631d2f4f7880fd1b5de3a63745b15ebd249cfd2ac416255b50ab848b4431dc8960
+  checksum: 10/fc41fa931b264bb5bd52a610476da64281beb15020365764456710879bde2b285635bca931ab3f569f4687d0376e50ab9db92c330f7a33291dd6e975603469d4
   languageName: node
   linkType: hard
 
@@ -9213,9 +9259,9 @@ __metadata:
     "@babel/parser": "npm:7.27.2"
     "@babel/traverse": "npm:7.27.1"
     "@napi-rs/keyring": "npm:^1.3.0"
-    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.10"
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-transport-usb": "npm:1.2.10"
+    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11"
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-transport-usb": "npm:1.2.11"
     "@onekeyhq/core": "workspace:*"
     "@onekeyhq/shared": "workspace:*"
     "@types/proper-lockfile": "npm:^4"
@@ -9277,18 +9323,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/cross-inpage-provider-core@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/cross-inpage-provider-core@npm:2.2.78"
+"@onekeyfe/cross-inpage-provider-core@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/cross-inpage-provider-core@npm:2.2.79"
   dependencies:
     "@noble/hashes": "npm:^1.7.1"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-events": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-events": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
     events: "npm:^3.3.0"
     lodash-es: "npm:^4.17.21"
     ms: "npm:^2.1.3"
-  checksum: 10/e40b4fea3c4531eb21d7faec158249e214c7fcbef3cfa303767c914aa6629a60dd80c85f5c7249c83a88450dba9a1c1948934f3da7b9fbb9add98b2268b5b011
+  checksum: 10/cdda7c470df191115e8134b13be2bf2f382f8a74cb27e7f68ce91ab1f82a1d87e109ee06c5cc49abdf67eee4be2e7659ea6afe40a673a4a378996a3e2abb9539
   languageName: node
   linkType: hard
 
@@ -9301,12 +9347,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/cross-inpage-provider-errors@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/cross-inpage-provider-errors@npm:2.2.78"
+"@onekeyfe/cross-inpage-provider-errors@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/cross-inpage-provider-errors@npm:2.2.79"
   dependencies:
     fast-safe-stringify: "npm:^2.0.6"
-  checksum: 10/078513650f8a54609b73a0df34c4b8c849e270c4fc7d666d6026c25cf0705f9df155577d5f5625971406f43d9177020f06327aeabdebabc7033dfcff1056ff89
+  checksum: 10/429ffdffa6ace31b450f45dbb1cf0eb5bb32e611903d849c28d4b00e33805aa1c504c165217916c24fb1f912fdde57b2e2c35a3a3f423ed378a5c163a09886a0
   languageName: node
   linkType: hard
 
@@ -9317,26 +9363,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/cross-inpage-provider-events@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/cross-inpage-provider-events@npm:2.2.78"
-  checksum: 10/39ad61ec5545e709f30524e8bc2cbc6535b80d83e7b4dfcbd29ae3ff60edb3ea59149bb8fd245018a69d451f127a77b80a38bbc1c58caeed601472bdb1734d6b
+"@onekeyfe/cross-inpage-provider-events@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/cross-inpage-provider-events@npm:2.2.79"
+  checksum: 10/a5c0eabee570e9cc2ad34dc651b7a35fe46cf52c2347b5232bb21bf8e1de4fd26843f611ad7cceb8f1cd171a9087bc3203cfc317f682c45b415fef21814e4c4f
   languageName: node
   linkType: hard
 
-"@onekeyfe/cross-inpage-provider-injected@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/cross-inpage-provider-injected@npm:2.2.78"
+"@onekeyfe/cross-inpage-provider-injected@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/cross-inpage-provider-injected@npm:2.2.79"
   dependencies:
     "@noble/curves": "npm:1.8.0"
     "@noble/hashes": "npm:1.7.2"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/desktop-bridge-injected": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-    "@onekeyfe/inpage-providers-hub": "npm:2.2.78"
-    "@onekeyfe/native-bridge-injected": "npm:2.2.78"
-    "@onekeyfe/onekey-private-provider": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/desktop-bridge-injected": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+    "@onekeyfe/inpage-providers-hub": "npm:2.2.79"
+    "@onekeyfe/native-bridge-injected": "npm:2.2.79"
+    "@onekeyfe/onekey-private-provider": "npm:2.2.79"
     bignumber.js: "npm:^9.1.2"
     buffer: "npm:^6.0.3"
     cipher-base: "npm:^1.0.6"
@@ -9346,7 +9392,7 @@ __metadata:
     sha.js: "npm:^2.4.12"
   peerDependencies:
     electron: "*"
-  checksum: 10/be416458d163f1e319d1937b6f0d8f293da8d598ea71e69f27a590bfceec410c2bed224520919e7abe6c4196496a5f84b64811eba3893036cca0506e57a821d9
+  checksum: 10/785ddf01e44d1fa33d6ef1264c71c1551e9793440f40cdf6cb70dbc3205bf3f47917df6e05a527c7e79a47e769e9d66001129db0c625fbb67c1451ca2d0ac6ec
   languageName: node
   linkType: hard
 
@@ -9357,22 +9403,22 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/cross-inpage-provider-types@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/cross-inpage-provider-types@npm:2.2.78"
-  checksum: 10/09b6aeca13d416c5c909d3943db8c5e66fa23ee103784e46493ebc82b2eff431fbab61b2391cc8f2c63a0469593a4ee5d47fbd72923bb1fd864c6564e26b5ca2
+"@onekeyfe/cross-inpage-provider-types@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/cross-inpage-provider-types@npm:2.2.79"
+  checksum: 10/6d13460069e6fc88ce759c33aa8a5284775413039967243cc27c390552f3216906486ed779b0112ee880af6a0c75baa6acb9eb262f9e5c7c8b29da82867c741b
   languageName: node
   linkType: hard
 
-"@onekeyfe/desktop-bridge-injected@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/desktop-bridge-injected@npm:2.2.78"
+"@onekeyfe/desktop-bridge-injected@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/desktop-bridge-injected@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
   peerDependencies:
     electron: "*"
-  checksum: 10/a92344116657e5a514f031eaf4d403040d560352d40359c0024f1e82af4fd71ae942e4e98aed5367180ca36e3399a4bc455579a213fc3dd57fb68b49db1ecc9b
+  checksum: 10/e784b309cdb0207c7d5e71959612e6ca8c37a1aa3caf0796f23d75e3f8215178181f8a937bbc4921871713c8c94ccbd25ac4d5963381b3a446994c12fe166d0a
   languageName: node
   linkType: hard
 
@@ -9387,6 +9433,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@onekeyfe/electron-qr-scanner@npm:44.0.2":
+  version: 44.0.2
+  resolution: "@onekeyfe/electron-qr-scanner@npm:44.0.2"
+  checksum: 10/c76d9055512f16412e1f503ec12ddf9060e556246b0f91359a82b23b9b0fa43e3274fd32aa6f085f32ae847d45f022c6c71cad5f4265eec964b7dd3866b24568
+  languageName: node
+  linkType: hard
+
 "@onekeyfe/electron-windows-hello@npm:44.0.2-alpha.1":
   version: 44.0.2-alpha.1
   resolution: "@onekeyfe/electron-windows-hello@npm:44.0.2-alpha.1"
@@ -9394,203 +9447,205 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/extension-bridge-hosted@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/extension-bridge-hosted@npm:2.2.78"
+"@onekeyfe/extension-bridge-hosted@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/extension-bridge-hosted@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
     uuid: "npm:^8.3.2"
-  checksum: 10/6da6575eb565a2ef78152111cf07aca2b9ce8d43f1a9b372a797f03594dd143dd1413924bed2a643349b4377e071694d4f48e9088b65df03e258e9470d4e8d82
+  checksum: 10/18279af173c1fbf942c6de4f2cec63350ef15ec77ef10ae7393a51ea46e48ee4cd02f19166791708673705c348832163834b49990b30d52940148f618ab97cae
   languageName: node
   linkType: hard
 
-"@onekeyfe/extension-bridge-injected@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/extension-bridge-injected@npm:2.2.78"
+"@onekeyfe/extension-bridge-injected@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/extension-bridge-injected@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-  checksum: 10/371bb78dbf6a7ee025627db19004c1330edb06d5db0ba69ec25851ce9ef40022e249070c0e6589cde04e707a2698bb23ba6dc6486ffe6458c78818ea02146838
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+  checksum: 10/9506966ec3d0523e4e337c47e341b96aa4e7c0539bca9a257d04274926c9d9a8abb23be5c174d1671c913c845879bcfb0f60c0a63d35e2db56e830795eb0e6fe
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-ble-sdk@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-ble-sdk@npm:1.2.10"
+"@onekeyfe/hd-ble-sdk@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-ble-sdk@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport-react-native": "npm:1.2.10"
-  checksum: 10/a93029dc1edf1c43605aa1cc6c7a8603f9f3e0a0aa7eaedd104e1f1d1e640784745236c4b9220fd519069b0c679618d6c482447fb441014c004de1f44632c41c
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport-react-native": "npm:1.2.11"
+  checksum: 10/c32de418e6d76d23de31d58fe6448a66fcbce9afd00bfc04e83fbeb4916005402768c7824b886fb25929b10448dfd155139d425b2280129be9623cb64b0791cb
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-common-connect-sdk@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-common-connect-sdk@npm:1.2.10"
+"@onekeyfe/hd-common-connect-sdk@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-common-connect-sdk@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport-emulator": "npm:1.2.10"
-    "@onekeyfe/hd-transport-http": "npm:1.2.10"
-    "@onekeyfe/hd-transport-lowlevel": "npm:1.2.10"
-    "@onekeyfe/hd-transport-usb": "npm:1.2.10"
-    "@onekeyfe/hd-transport-web-device": "npm:1.2.10"
-  checksum: 10/47e1731685bcc4ebaf6557bccf193738d363736a529e9ec50836514305c35310a9dbe30e90cd3b31769dffadb07c0a2b512a02ad36f004eeb7c76725ce477dee
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport-emulator": "npm:1.2.11"
+    "@onekeyfe/hd-transport-http": "npm:1.2.11"
+    "@onekeyfe/hd-transport-lowlevel": "npm:1.2.11"
+    "@onekeyfe/hd-transport-usb": "npm:1.2.11"
+    "@onekeyfe/hd-transport-web-device": "npm:1.2.11"
+    events: "npm:^3.3.0"
+  checksum: 10/dfa0051941bb5a7ea5c5e9606ae3094fcf4c2521e83972a0f0070c96f781ab81402f1ad748025f65e6f1cafb8fa0da79ef655aae64a57f5bce47f93c664fada5
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-core@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-core@npm:1.2.10"
+"@onekeyfe/hd-core@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-core@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     axios: "npm:1.15.2"
     bignumber.js: "npm:^9.0.2"
     buffer: "npm:^6.0.3"
     bytebuffer: "npm:^5.0.1"
+    events: "npm:^3.3.0"
     jpeg-js: "npm:^0.4.4"
     jszip: "npm:^3.10.1"
     parse-uri: "npm:^1.0.7"
     semver: "npm:^7.3.7"
   peerDependencies:
     "@noble/hashes": ^1.1.3
-  checksum: 10/35697be680e3fa19612b6e7b31acbb9a718793771d2df9cd5966c45762147d4c8092760e607d963976cde32a810f69a7abb5d21853e89180b3d183620cbaa33b
+  checksum: 10/8fcaeddc684e720e3a74b3bfa8f8942374386c1d9e41614eb635118db1db8ea5f6e8dc346dbf701baa05e6f634b3b7864b73d4bbf8c52b096b11fe240e9cb848
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-shared@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-shared@npm:1.2.10"
-  checksum: 10/6544ec7e6a2f3cb393a9667079c3838cc3edfff2afa2011c9e40298cf072ae8b761c07dee9c75a0601ff6bd4743246d36a33b23628db711a95b1c675c4ae87ff
+"@onekeyfe/hd-shared@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-shared@npm:1.2.11"
+  checksum: 10/b8a0648ad6a87d7b486c26307e2a9d39720b1d89a37d16d372326c871b8f8a070940cbb8e6b721c83a4e73ce298be65b497b188863cbc74f060f5ed77270c0b1
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-electron@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-electron@npm:1.2.10"
+"@onekeyfe/hd-transport-electron@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-electron@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     "@stoprocent/noble": "npm:2.3.16"
     p-retry: "npm:^4.6.2"
   peerDependencies:
     electron: ">=25.0.0"
     electron-log: ">=4.0.0"
-  checksum: 10/40cd16355e4c273d9250396a46617bf0866cb19724e9e279c7f184a17c39e21e3d4e7f0bb231aee6530f494e4b164c378dc22bd8824b1798fec88bea66d15c5e
+  checksum: 10/6f71b047e9300d9f4f664dc134864d31b08c7ff092222fd6cce41cb39ba0f06cdf703561eb41476f2a185d4a90b85721de80d76e5850e355a243ec712cf4c1f3
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-emulator@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-emulator@npm:1.2.10"
+"@onekeyfe/hd-transport-emulator@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-emulator@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     axios: "npm:1.15.2"
     secure-json-parse: "npm:^4.0.0"
-  checksum: 10/4856b3727c657e810fe93f3f63efd4007461f4813b3ca6c2e4d5b392ff0c1939f7fca8e319cfde80ed79a3cb0e289ef9d1f1f12a64f47a6a201380ac1ba4921d
+  checksum: 10/bcdf7d968eaa648c30b2e44bc45eeeafd48532ab311461a72e906d9dfb6cd02ace924695a5f9e574379a2f7af7ed2d42334aa7847fc2a1d008a43914ab170538
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-http@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-http@npm:1.2.10"
+"@onekeyfe/hd-transport-http@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-http@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     axios: "npm:1.15.2"
     secure-json-parse: "npm:^4.0.0"
-  checksum: 10/40fe1f69e78b80b2706a18096f38488626e97a9d28c9897389a1078f89f35ab1338a6827573007f849d70be24c946a150dca129ee0c074c351f6364a6a6017f2
+  checksum: 10/4b1fa627ba946f70050707b28d617aa8b4851bbece7be631395a00ef0d077a40d5246b8a8aa5206544b14fffef65b6f581c7e0bc1d98c25ee5ab904cf8db15ff
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-lowlevel@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-lowlevel@npm:1.2.10"
+"@onekeyfe/hd-transport-lowlevel@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-lowlevel@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
-  checksum: 10/0596b70940024d758570072064e7f1dca0ca422f16bd2eaefbd0d8a95095fa2d73c16a43c403994b7afd65c4295857d26d96e6b4069cc66f3e75ddb957670d74
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
+  checksum: 10/3392d4697526a6bc8cbe5b6c410672f6c1681ba0bcc37151fe030dfee56df2cf53693916b5584b88b402a47911dd5a055b6c5cc47b56092e6fc5b00e9559bcea
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-react-native@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-react-native@npm:1.2.10"
+"@onekeyfe/hd-transport-react-native@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-react-native@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
     react-native-ble-plx: "npm:3.5.1"
-  checksum: 10/310ad67cf52d1862dbd13605b55ff775942bd345668329fd62c25756cffd25c064760a4f08ab561a8bba6d5bc9092a9bae09c4b44e33ebe288408f2c2c3280fb
+  checksum: 10/fa177531a9bf58a25aaad6481c8580a527b5903b6d4dcc8a21ca5b7011b028d654d30f65504d36e0cda6646e71123c3693d20794ca68da329bc98659ec86fb01
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-usb@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-usb@npm:1.2.10"
+"@onekeyfe/hd-transport-usb@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-usb@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     bytebuffer: "npm:^5.0.1"
     usb: "npm:^2.14.0"
-  checksum: 10/161e23a48bcab78b46cd2ce7c12e635a1c816ddd13f842b86956250b01cd5bbd97f70615cd1e5bdb99f4a65d2c84813ea03ed195648298885dc4612f5bd68afa
+  checksum: 10/a28ce023abe756aa0cf5f53fbb633c05ddc9429c9aa4e0852a889b78857bc717a951786728682e4090ec91451a943221be237d3daa8dbe0e909c94d26d9a3af5
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-transport-web-device@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport-web-device@npm:1.2.10"
+"@onekeyfe/hd-transport-web-device@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport-web-device@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
-  checksum: 10/5ba1af23eb5b3c19c9605df6eee95c75b17752c31ed2aca011333f0134bc2f857d5bde8f2c78871f510e764946200a09d9ecb322db34a6c465657d25bc8131aa
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/hd-transport@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-transport@npm:1.2.10"
-  dependencies:
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
     bytebuffer: "npm:^5.0.1"
-    long: "npm:^4.0.0"
-    protobufjs: "npm:^6.11.2"
-  checksum: 10/2d22447adc3574c6246a4255efae7a849dcc1f1b78b44cea467912fbb7527e058b21090cc703c1ba2cad04ed1b0e0bd264edcff98e52b7c8b9e3ef0cb03c30d4
+  checksum: 10/3fff8f5e0701a7bf88094906ce27797e1e2ebc9429a081b457b83382b5c5d225b920b532a333293f1bb38fa0eab6aae0bee7babc38efa1fc9164917114b23e65
   languageName: node
   linkType: hard
 
-"@onekeyfe/hd-web-sdk@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hd-web-sdk@npm:1.2.10"
+"@onekeyfe/hd-transport@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-transport@npm:1.2.11"
+  dependencies:
+    buffer: "npm:^6.0.3"
+    bytebuffer: "npm:^5.0.1"
+  checksum: 10/aac9767152493b199a4f88115cc045f8ebd5f3320179c6257e03977f818c8a46185bba7b7361c714424e8fcc54c836b11d8a9058a26b9d74788c7c5d6115b51c
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/hd-web-sdk@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hd-web-sdk@npm:1.2.11"
   dependencies:
     "@onekeyfe/cross-inpage-provider-core": "npm:2.2.67"
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport-http": "npm:1.2.10"
-    "@onekeyfe/hd-transport-web-device": "npm:1.2.10"
-  checksum: 10/b8b4acec3d8cbef9f1969dc72492414e6626bfb0772ebd0ebca049633761967896299551b0d43611885b83ad138f1e62bc0f1fd3fdf156a28f3ec5a30010c90e
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport-http": "npm:1.2.11"
+    "@onekeyfe/hd-transport-web-device": "npm:1.2.11"
+  checksum: 10/23ad227e15c73a7668e22cd21bf602203f81a89f96bb45f20ccaa1913f3611ad486a949959cf9fed30d2e8bd80c7f304268c7d072fcaaf6beee75806cfdaced1
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-adapter-core@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-adapter-core@npm:1.2.10"
+"@onekeyfe/hwk-adapter-core@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-adapter-core@npm:1.2.11"
   dependencies:
     "@noble/hashes": "npm:^1.7.1"
-  checksum: 10/366d9908fa934dc6bee0ff2479413aa616c49eaefe241b5d75daa93c5ca0fba205ce93e4031bdda584f260345f8ff25443b5115d82010fe2cbade4dc795c0a5a
+  checksum: 10/13cd2a2ce1ab6e2a65d9464e12fd61b9178ef854e649f99fc841f25c5a3d91e7a53dd658b0f27c01a1592add178343af5d941ecf8b662799c192a96e5580c8df
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-desktop-noble-ble@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-desktop-noble-ble@npm:1.2.10"
+"@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-desktop-noble-ble@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
   peerDependencies:
     "@stoprocent/noble": "*"
     electron: "*"
@@ -9599,43 +9654,43 @@ __metadata:
       optional: true
     electron:
       optional: true
-  checksum: 10/7564468ef03d5c03bc5f217d2fb03aaf1d717540de83cc43b9820bfaef4e17e1a763279b569e31775d15f19289aa1e1931bb4a4d49dc521f11911815ed0a5275
+  checksum: 10/82d84c0034e1e66d76ebb7fa3f940c216667a55074bd905ea9eb9403c62b6cb442e77e0e6f0ab50b9932c20a9e7f8483a9327525184fe75bd4118feb8fa45655
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-keystone-adapter@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-keystone-adapter@npm:1.2.10"
+"@onekeyfe/hwk-keystone-adapter@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-keystone-adapter@npm:1.2.11"
   dependencies:
     "@keystonehq/bc-ur-registry": "npm:0.8.0"
     "@keystonehq/bc-ur-registry-eth": "npm:0.22.1"
     "@keystonehq/keystone-sdk": "npm:0.12.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
     bitcoinjs-lib: "npm:@onekeyfe/bitcoinjs-lib@7.0.2"
     bs58: "npm:5.0.0"
     bs58check: "npm:3.0.1"
     hdkey: "npm:2.1.0"
     uuid: "npm:8.3.2"
-  checksum: 10/1ba8452f51946bb14ac90558f6bc4021b86c817eff10ef098ad9c0fb8c9d5c4dec4721dc4fd0b0f00ab003ac018a1b6c9bc0fb75880dfcb395b03eb9ed21976b
+  checksum: 10/4df5a27e0f36f35c96923464f44e08b578f551c2d34d2898f5697f51e83fbf877d255115a9a2f9c5f78c9d7ab6a598b185bfc94b8cfc13437e94070752a82988
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-keystone-connector-usb@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-keystone-connector-usb@npm:1.2.10"
+"@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-keystone-connector-usb@npm:1.2.11"
   dependencies:
     "@keystonehq/hw-transport-error": "npm:0.0.2"
     "@keystonehq/hw-transport-usb": "npm:0.2.0"
     "@keystonehq/hw-transport-webusb": "npm:0.5.3"
     "@ngraveio/bc-ur": "npm:1.1.13"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-  checksum: 10/78a18076279f5e9d07ee0151aa995a79fa9f55d0cea321633847f7e176ceb35df90eb0d96d76fd3651bcbd56429fe10e067c8efaf2971f8fb8d64fc4edeb78df
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+  checksum: 10/38609ebe8296d34736a5740f02d7dc1019de22f47b25300d6cc939144a3b58bd19ecf3c845a91647dfa5ac7c2dece2c121a816940f5d06256e70a54c479a5507
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-adapter@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-ledger-adapter@npm:1.2.10"
+"@onekeyfe/hwk-ledger-adapter@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-ledger-adapter@npm:1.2.11"
   dependencies:
     "@ledgerhq/context-module": "npm:2.2.0"
     "@ledgerhq/device-management-kit": "npm:1.9.0"
@@ -9645,164 +9700,165 @@ __metadata:
     "@ledgerhq/device-signer-kit-tron": "npm:0.2.0"
     "@ledgerhq/device-signer-kit-zcash": "npm:0.7.1"
     "@ledgerhq/hw-transport": "npm:6.35.0"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
     bitcoinjs-lib: "npm:@onekeyfe/bitcoinjs-lib@7.0.2"
     bs58: "npm:6.0.0"
     rxjs: "npm:7.8.2"
-  checksum: 10/7c49c83d83d678480f56f0df2d3aa4a9451387d7137422989729ccbad4e0b70fe3fb3f87c83eb3758dd762ef8e61797409e0eaf80064ef25d67d17ecbea62c9f
+  checksum: 10/01e7d801fc123d14be6e861d79be2fa2dd819c78c1e4dabc759dc6aea011576defaeac2079ba1313e443dd2a4e3e998110c11c624e811179ab562c6e91fc5a33
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-ble@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-ledger-connector-ble@npm:1.2.10"
+"@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-ledger-connector-ble@npm:1.2.11"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
     "@ledgerhq/device-signer-kit-bitcoin": "npm:1.3.3"
     "@ledgerhq/device-signer-kit-ethereum": "npm:1.16.0"
     "@ledgerhq/device-signer-kit-solana": "npm:1.10.0"
     "@ledgerhq/device-transport-kit-react-native-ble": "npm:1.3.2"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11"
     rxjs: "npm:7.8.2"
   peerDependencies:
     react-native: "*"
-  checksum: 10/7ebe8c8211e9092f43abc54f7d89e1fb9618926c188837d3bbd0d48c5d019f258de2df1d274ae2f8331c4c2d5c6a7260577088dabb78334a640e52984f500e22
+  checksum: 10/5a9cc0acd929bd8f4a4e05cad6f9f07016efce17d1d741c6afc9ae513e29384ca58ab8cb69ab6392b8fefa268f130e4a48b6926857c694002901d76e72e71f62
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.10"
+"@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-ledger-connector-electron-ble@npm:1.2.11"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11"
     purify-ts: "npm:2.1.0"
     rxjs: "npm:7.8.2"
-  checksum: 10/acf294e14a5de4ede18ad78d2e994ccf944423aa72e9af4692d1ec83d65f3213b8eb8ffae38aa30809dc7a7ed4fb07651c060f2b3173326d9f76e11b0d2d5363
+  checksum: 10/68e88e7bc001872ff279554973ff77fbbf1c41faaea433731770cb3736c194456fad9e55c039027e45dfe1c23a5d6374049760f4d3563aae9d77766238fc225d
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.10"
+"@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-ledger-connector-webhid@npm:1.2.11"
   dependencies:
     "@ledgerhq/device-management-kit": "npm:1.9.0"
     "@ledgerhq/device-signer-kit-bitcoin": "npm:1.3.3"
     "@ledgerhq/device-signer-kit-ethereum": "npm:1.16.0"
     "@ledgerhq/device-signer-kit-solana": "npm:1.10.0"
     "@ledgerhq/device-transport-kit-web-hid": "npm:1.2.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11"
     rxjs: "npm:7.8.2"
-  checksum: 10/68a41614a0129d3580eb1087db641cf7dc04b7969f44c4c515f70565cef4d10cdd9f0713b2e5e427a0ef4a264319e1330d37d94f7d81a2471875fc77371751c0
+  checksum: 10/17c01752e1360d40478b116b9d5b1de6a256966c2810aede3944fe44409112ce89d3f0f8d7cc8e61bfcebffa535e6282fc4b2d03af540e193d4d235d331c319a
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-adapter@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-adapter@npm:1.2.10"
+"@onekeyfe/hwk-trezor-adapter@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-adapter@npm:1.2.11"
   dependencies:
     "@noble/curves": "npm:^1.9.7"
     "@noble/hashes": "npm:^1.3.3"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-core": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-core": "npm:1.2.11"
     tslib: "npm:^2.6.2"
-  checksum: 10/cc8d259d14706da54dad355dd465298b9410f375dce33208f162ac68ffea19171b67915bab38e2d2e513b2d04289b280f5b7a59bc3d45a333870565c53629e9a
+  checksum: 10/857ac121516f40b0f449e104641c27ecebf9ed4822751811d01cb4fe78f094b103468457b51d212f3a40d1cc572921daa397f57a0707aaf572bc67c43393d25e
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.10"
+"@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-connector-electron-ble@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11"
     buffer: "npm:^6.0.3"
-  checksum: 10/12fa4e538fe3cc66f36ce942b744e167de5bf6ce1824b9edae2743e3e227be0b3a458903c781f6d0c250dfb07d9136a3c3da1992bbcf57ddeb62b22af8075d57
+  checksum: 10/87145f0ce9d5ac3a184792bb33d0580ec3a23e23df4821540d307cac11c2659e75792504abaa678f5b7c6bbc6c83c7cd3de71d825b9b5f800011529fc16ba590
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.10"
+"@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-connector-rn-ble@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11"
     buffer: "npm:^6.0.3"
     react-native-ble-plx: "npm:^3.5.1"
-  checksum: 10/9f4d4616bd4f11752b7413cb4aed5fa9286cf1aba88d7e1bec8ad2a89662643b73f225b8f9d31d1d29819ee899d26ce037c5fdc57fa95ab3c5ce0166825f2c16
+  checksum: 10/35ed308a17030670bceeeb6a5dcc3eba104f9a94aa999e2f3375126dffeb81b7c791398fe95017fb190b5ec7d9a65f675b5acb02626ae4bbfbc5d2b13e4ab862
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.10"
+"@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-connector-webusb@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector": "npm:1.2.10"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector": "npm:1.2.11"
     buffer: "npm:^6.0.3"
-  checksum: 10/6b1a7899fc01176604c2ed0499d9a2a39aca2ff502b5e9df4faaf9a76b99b4542d86246db32b934bad398ff9e68a178f057e03049eccccb9c56b8786cfd87263
+  checksum: 10/a8c380bf297cdc1106647c9056e9977421f3161d70688ea27c9dbb6fa436d29f0e10909f636455c1ddaaebdd63d6f2e8057c8f4a89029a02a68cd7de5ddd1fa3
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-connector@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-connector@npm:1.2.10"
+"@onekeyfe/hwk-trezor-connector@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-connector@npm:1.2.11"
   dependencies:
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-core": "npm:1.2.10"
-  checksum: 10/f661448850561773ad88e852fe160e81ae0ab4b3d9d952f9acd3e352d15e2899fe3d1d8caae8e072dd42d85b30d54bf67319d6696c9a3d4d69751ff42bc4d524
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-core": "npm:1.2.11"
+  checksum: 10/c8b13833c3cfb9e8dd8f96f612bf230762f308d50daa32043dc08e914510ddc232a90f213830cba4e95b3212dd75bca6c35f27b78454cb2ede10e67f69eae1dd
   languageName: node
   linkType: hard
 
-"@onekeyfe/hwk-trezor-core@npm:1.2.10":
-  version: 1.2.10
-  resolution: "@onekeyfe/hwk-trezor-core@npm:1.2.10"
-  checksum: 10/7730a20c8bde19af76b613a89dbad8e6e8e85907d5804e64f1d50e75d0a8c0f94093a47d3dd8eecf29c29e6309814638d56d3751ee74cd6517d7ad8468be1bd9
+"@onekeyfe/hwk-trezor-core@npm:1.2.11":
+  version: 1.2.11
+  resolution: "@onekeyfe/hwk-trezor-core@npm:1.2.11"
+  checksum: 10/ee65c9118ed7d60c2b19f835df517e1c1043ca4635969a962070944ead2623b5bd5e3fe92288975f4066ee8d70054803bf13f69f8bbbebf12a0c5b3ede5d9706
   languageName: node
   linkType: hard
 
-"@onekeyfe/inpage-providers-hub@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/inpage-providers-hub@npm:2.2.78"
+"@onekeyfe/inpage-providers-hub@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/inpage-providers-hub@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/onekey-algo-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-alph-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-aptos-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-bfc-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-btc-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-cardano-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-conflux-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-cosmos-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-eth-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-neo-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-nostr-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-polkadot-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-private-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-scdo-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-solana-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-stellar-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-sui-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-ton-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-tron-provider": "npm:2.2.78"
-    "@onekeyfe/onekey-webln-provider": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/onekey-algo-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-alph-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-aptos-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-bfc-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-btc-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-cardano-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-conflux-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-cosmos-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-eth-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-neo-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-nostr-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-polkadot-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-private-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-scdo-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-solana-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-starknet-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-stellar-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-sui-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-ton-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-tron-provider": "npm:2.2.79"
+    "@onekeyfe/onekey-webln-provider": "npm:2.2.79"
     cipher-base: "npm:^1.0.6"
     lodash-es: "npm:^4.17.21"
     preact: "npm:^10.25.1"
-  checksum: 10/a893eb18cc632315877a71a7d92a2808a12fc961c4179a278d9b0a18bb35c539b7aca729d62ca5751a83d1a40c33b8727fbe375c477d6220f073130fba0bfcf4
+  checksum: 10/02b3b4948e9e704ec0a5cb7c6c64be755bba3445689590a34db2d0284fa1ce7e4a9decf257096d825939837dd78993e407d48373b5bb8f80ee721f4bd5cb1e23
   languageName: node
   linkType: hard
 
-"@onekeyfe/kaspa-core-lib@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "@onekeyfe/kaspa-core-lib@npm:1.0.2"
+"@onekeyfe/kaspa-core-lib@npm:^1.0.3":
+  version: 1.0.3
+  resolution: "@onekeyfe/kaspa-core-lib@npm:1.0.3"
   dependencies:
     "@noble/hashes": "npm:1.1.5"
     "@noble/secp256k1": "npm:1.7.1"
@@ -9813,7 +9869,7 @@ __metadata:
     inherits: "npm:=2.0.1"
     lodash: "npm:^4.17.20"
     url: "npm:*"
-  checksum: 10/8c69bc4905970d01bef403b3571086bed110222cfecf3f2ea55fbec9f6acf7a7c1f86f950a87825f9791a555421ece79e38315a415acfcd9ef2e44646cbd8e25
+  checksum: 10/822ebea357e49722b8c13613024607eb434f4dbc6f67e8c09c6a35d7c73f4f5c218920e51790e0ee96013414c73fbc942c28b86b4b83da7aeb5984856a47207f
   languageName: node
   linkType: hard
 
@@ -9831,310 +9887,322 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/native-bridge-injected@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/native-bridge-injected@npm:2.2.78"
+"@onekeyfe/native-bridge-injected@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/native-bridge-injected@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-  checksum: 10/17af711a4f9a31abbe399b021056899cb298fe16c29757f0820772a1e126bf8baeb1205ec06233f2b0fda5219be7d005da7aade37bc82d25e88157216818566b
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+  checksum: 10/2edfe5e70efe713cc63670ccbf338ae3179f279deb34da719aef31eefab8e0128998c53736c78e62faf034c71466b027d5e1a68fd80be2cc7e2d6cef3da2f8db
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-algo-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-algo-provider@npm:2.2.78"
+"@onekeyfe/onekey-algo-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-algo-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/cbab77353861a40058d0cbc308b72f46f9085de920d34699ea44967c134ce2aeff74999e50531673ab16bf28affca909063f48fd01243aaf915a385014319a18
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/acdd9f92ec1d769cdbbaadb06aec76ccfb29b6badbc68e937812dc9fe7d4edf32159794b648d65c41bf560397d5498a451e58dd3d0919a38be8434e1a5d87106
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-alph-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-alph-provider@npm:2.2.78"
+"@onekeyfe/onekey-alph-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-alph-provider@npm:2.2.79"
   dependencies:
     "@alephium/get-extension-wallet": "npm:^3.0.4"
     "@alephium/web3": "npm:^3.0.4"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     cipher-base: "npm:^1.0.6"
     elliptic: "npm:^6.6.1"
     pbkdf2: "npm:^3.1.3"
     sha.js: "npm:^2.4.12"
-  checksum: 10/ce1429f1016b890b865197509f7b5cde7193099926c9b341bd5dd74e6f22e3906b7ebc0b46c3a1ee08e366a49276b45156ad3fb7f8c3c413d9943981dbd91e3f
+  checksum: 10/4990ce9fee30905f2d5e1e30cc049c5d5ed0f199e66b51557646e843320b9a929031db2bd356c75572fc6133673efc0c51bbfa1bffad3def89d2dacfa33f20b5
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-aptos-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-aptos-provider@npm:2.2.78"
+"@onekeyfe/onekey-aptos-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-aptos-provider@npm:2.2.79"
   dependencies:
     "@aptos-labs/wallet-standard": "npm:^0.5.1"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     "@wallet-standard/core": "npm:1.0.3"
     eth-rpc-errors: "npm:^4.0.3"
   peerDependencies:
     "@aptos-labs/ts-sdk": ^1.30.0
-  checksum: 10/6522f9ae326195e5e13e9441809ac95e3c695d5b959da2228273002bfeac10cc0c3a51973e53b7d3afd3f1ed4383babcabd8781b93313d15b73d9858bd265662
+  checksum: 10/32b6526ad25c3cd0e980ecd48071d43dfd9ae7b8284ac503ba1b42230f96f14b8be38017ced09b8a51826dc00edf314e9abc761d097e0c8dda840cd7aebf5124
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-bfc-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-bfc-provider@npm:2.2.78"
+"@onekeyfe/onekey-bfc-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-bfc-provider@npm:2.2.79"
   dependencies:
     "@benfen/bfc.js": "npm:0.2.7"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     eth-rpc-errors: "npm:^4.0.3"
     mitt: "npm:^3.0.0"
-  checksum: 10/56822c3628f4dc05586d1e87f8baece492342573fae9cf9e47719c67d85fa5039044a2b472013e3328911dee41da9476ef493700f4e59c7e0e7806f55aa7b30e
+  checksum: 10/a5a504763ee802d162d256330b2b596ab29eef444f2cbca7e2cc1d6aadfe61616f954f47100cfe9e525b2b8939ffa44ab4f51a2a50901b11fcefc7d5c7c77717
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-btc-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-btc-provider@npm:2.2.78"
+"@onekeyfe/onekey-btc-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-btc-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/a75768b146278080dc87cff1328a40c95b159f9183c793fbc69307008bdcc01129f3a5a295f96f1119010eb56c4c4e242949617e94b9dbc87a9ee8fe84149b3f
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/b5c06b3cbd1b55dcf699a49862881830e248e0c07f75c9ce75b6e1e9c5d9478b3af7c3202dcfe9a03ed071f1c9de43336ac9f74c97f32902aed6ebf806d96891
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-cardano-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-cardano-provider@npm:2.2.78"
+"@onekeyfe/onekey-cardano-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-cardano-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/baa865c472c6d34a6d159dab20d7e749fb357bf91b06757f7df9835e8a5a237104a6b8942a94e5bf83163cdae24b44a0fbc4fc4e456513d828b4023f76b63a40
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/1ea5ee579b7e7cfcc44f5072286d40e816693fbf86eaf8192341a5cce13a0e626b506489e52bc142a07e70a19c4d86fb87d1594bba64bfccc76af941e5954bab
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-conflux-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-conflux-provider@npm:2.2.78"
+"@onekeyfe/onekey-conflux-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-conflux-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/d5788d8f76709c53d46c4563a7baeb0e06ff2b1839136e292728429a92ca0edad965aca77ef6eb158ee91c5d541c96d682fa7999a56a4c6e2a1de72c8d1c38d4
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/d93507eb8075cbbd0f9b907b55bbbb6bdd0059c3700dd3200961581955a2a534fb49b88dcd7d08ba422f5c0866ce03caceeb89455d155a6381fb06db40a04eb8
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-cosmos-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-cosmos-provider@npm:2.2.78"
+"@onekeyfe/onekey-cosmos-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-cosmos-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     eth-rpc-errors: "npm:^4.0.3"
     lodash-es: "npm:^4.17.21"
     long: "npm:^4.0.0"
     mitt: "npm:^3.0.0"
-  checksum: 10/7f200fc135015039a3ac5b186e753d1a5a0b2e6efb1961d3aa0de0b45d221895ad835d9785ebb99b9bc2c1ba916827b55c9bc2464a226a9170fb404b5a646bf8
+  checksum: 10/2f4cf590a1822baf8261042bc9f4912685e76312fe1bb53efed24827f6b93a95ec2e0b263af165288af1747c34681a39fa124797e3edb63a3dc69607c0bf24ef
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-cross-webview@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-cross-webview@npm:2.2.78"
+"@onekeyfe/onekey-cross-webview@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-cross-webview@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
   peerDependencies:
     electron: "*"
     react-native-webview: "*"
-  checksum: 10/21daf91fa700d2a0a7dc1cc20789ed8a106135f2aa2c86c00fd89689f91189d43258108e6461bc071332b1539946f64e81e292180556f922845f721597730b83
+  checksum: 10/2e1d5218a03be569c1ddd4e5b3b3fdb70b2d702654905b1f0aef37dbcc8b83de9c79f2c2ba29ffdc11305d290553a7ebfa004e497bd6760edcd5ce52a64844bc
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-eth-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-eth-provider@npm:2.2.78"
+"@onekeyfe/onekey-eth-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-eth-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     eth-rpc-errors: "npm:^4.0.3"
     uuid: "npm:^8.3.2"
-  checksum: 10/475c3e59e5a9cfcccfd43e5704c78f01a1aa03461c7b9af5d635c3e8cd5e7c39304dfc196300e0ec257ebb89bde945e075098229d81c194288f8603913753efa
+  checksum: 10/3198cf727d1ce818391a2fec296d898a63f1cec07729f4c2929ea099b558b4edf5a97c25826353ee8fd7cd1a3a1839b6757d7bdf9638d9809715cfd4c7b8952b
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-neo-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-neo-provider@npm:2.2.78"
+"@onekeyfe/onekey-neo-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-neo-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/76869ee875faa2e51975f26a030f2f52fb636f3b17e8c69f803c5d15a99ad97058ab006eda6487b463d8de7084b9dd4e94c8ee9107258cbf70dd7380d8992de8
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/99edf285a64f6c39d73f9e4df27a3ffcfd64e3f6d4bc3d3af0ee7d51fa848ba77e5ee98a74d288c8c06026b378ba8b46d2739ffcc1362513e7bbf8ba815e007e
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-nostr-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-nostr-provider@npm:2.2.78"
+"@onekeyfe/onekey-nostr-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-nostr-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/d93f2e3ab3f1397af77a917025d09660ee4564689a536c046b1e75e8fddaa625d36043c1359f4a06afad12641aa910eb81143b0b10410dbaadf59ffe68541529
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/28ff0c61ebe368978ad198f9a61aa94e280fda30462988b86f967ad5984b1582e8fb15bf535292c9de434165144d3004a9078205a9a782e7caf214f8aaf56659
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-polkadot-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-polkadot-provider@npm:2.2.78"
+"@onekeyfe/onekey-polkadot-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-polkadot-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     "@polkadot/extension-inject": "npm:^0.46.3"
     eth-rpc-errors: "npm:^4.0.3"
     mitt: "npm:^3.0.0"
-  checksum: 10/0aa61ec20e3682e1b430d2957b0ee07a2302a2896f69e3018be351933d0f8fd4b1e0e4b480d46c57396e32cc5630f7fced7ef68aa3f2c1b29d185188257eefeb
+  checksum: 10/d8017888d0eba0ba3c70af52861628e6c0390faa0d74d1301a1cd4b4f9628242e682ec9776f758e6dc229b402b4de1bf066d3ee51329cb70d720444b4abfed99
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-private-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-private-provider@npm:2.2.78"
+"@onekeyfe/onekey-private-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-private-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/cc587ce266a10f6a1e126d835da00f908ffa1014510d975703e91074fefbb66ab399cbdcec6af33d9e5b6886bb27f32565ffd15a0595b66c341d3a8d682a372a
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/b5fee9a1fcab094d6515048dd6dca8359613ea7c00ee7162252386bbbfab220347150a65e59c4bd3cfb3a58c2330bcc0c54257cc880c2ed6746d9b54dfd76f87
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-scdo-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-scdo-provider@npm:2.2.78"
+"@onekeyfe/onekey-scdo-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-scdo-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/598477683c02516ce7ba3f1102d11cab2fa0a04d09b0cf07af179245d3f789c978199bf4fd8ac8b3ae485ab33a7435b993f9640f2b5ddbd5da3493c3917ccb1f
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/846a26801e5d1a8c29ef30d7c12bbb2869bbd2afed8b152be90f6e1998e64ac531575596943a01345b7ae1ec2e1a1a07b478806e25911a803735f0c48330bb88
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-solana-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-solana-provider@npm:2.2.78"
+"@onekeyfe/onekey-solana-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-solana-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     "@solana/wallet-standard-features": "npm:^1.4.0"
     "@solana/web3.js": "npm:^1.98.0"
     "@wallet-standard/base": "npm:^1.1.0"
     "@wallet-standard/features": "npm:^1.1.0"
     bs58: "npm:^5.0.0"
-  checksum: 10/c958a4f226855668ac4f57bcc506c96d67a815a94081a7d8d238cfeaac2f1a1c13506c7802a31d309cea55fbf0d3828c54354a091eedcf97ef1854c9ad63fcba
+  checksum: 10/c25c07de49fb4304bb3a39c54f3837e09eac9abc56ab499a0460ae852c2509b1a8b3980eade664ce33ab161b98642597e1d526a74086cc4d6fd6c394e1c8a276
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-stellar-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-stellar-provider@npm:2.2.78"
+"@onekeyfe/onekey-starknet-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-starknet-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/b19370f637e83e0afd56694bfcf223654dfa51db18be399a2681e7adfbae3f4947141fa2e7a3758a5a4aa8e5fe98e98e538e08d73733f8177722b5a83552db81
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/f720b2da9bed33960713482ba23ffc17e2cf12b114a6ccc227169f5d37f30afb125bac4eb3ee647bfa7f6f47637212a1ec76c6b7cf0bc2311a44528137e39bc6
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-sui-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-sui-provider@npm:2.2.78"
+"@onekeyfe/onekey-stellar-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-stellar-provider@npm:2.2.79"
+  dependencies:
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/f5053806a28e3cceff5c101f71b7eee6783c6baa7e631c01c40f255f7e23e8a1944f2ebdf60e88bf280d380c288c14b250ad314530ede8f7dc2e9d4476457298
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/onekey-sui-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-sui-provider@npm:2.2.79"
   dependencies:
     "@mysten/wallet-standard": "npm:^0.14.0"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     eth-rpc-errors: "npm:^4.0.3"
     mitt: "npm:^3.0.0"
-  checksum: 10/8fa2cf3237b6a2e975e4477df3a5fffcb9bb2c3b33459fc7fa7bc75ea0f38aba7dee185e9c4b6b0702a695c0ff9f207904db97e97155bf7a6c7b397a5f3d4983
+  checksum: 10/37c669b77d861ad2b52ff183d6077def75e55fb3a10d21a1b7f0453ec5e529a2dd518a6b8c0614c7f5ebddfa241a9c8531fe65b76aef69e7afcdb0af5918b9d6
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-ton-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-ton-provider@npm:2.2.78"
+"@onekeyfe/onekey-ton-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-ton-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     "@tonconnect/protocol": "npm:^2.3.0"
-  checksum: 10/c32d62cc804161e27dd6745c4cb28501264c62188892c5745788fe5c660561d1f34343f15d5fda710d1a0192f55fcb47d02ea7e3d7c51007c35eccb7395bdb63
+  checksum: 10/8a859614bb58e26f7e4ff0c79f684704bed93fc178eb7b46add4e5a8571b1df4e018c90c7a111c1b2ee19deade2fe9e41ce8decc81b2082d40ec64157f8dc780
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-tron-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-tron-provider@npm:2.2.78"
+"@onekeyfe/onekey-tron-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-tron-provider@npm:2.2.79"
   dependencies:
     "@noble/secp256k1": "npm:1.7.1"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
     lodash-es: "npm:^4.17.21"
     querystring: "npm:^0.2.1"
     sunweb: "npm:^1.0.7"
     tronweb: "npm:^6.0.1"
     uuid: "npm:^8.3.2"
-  checksum: 10/3252f04c14b95e62b213795a0ac02cd1aef57201b0594170d18188d8bdad9aed3be8dd2323b0618097f6cbd49c096ac128c54bc8de41981baa86c86d0b7683f4
+  checksum: 10/97ed4eb011a08b46987e6655d4e20d13636b8eb1821598be6a9fad82fa2cba158e11cd04953cd9a6394f85b2357a0fe0e977acd64c743a782cb09c8e06d21d4b
   languageName: node
   linkType: hard
 
-"@onekeyfe/onekey-webln-provider@npm:2.2.78":
-  version: 2.2.78
-  resolution: "@onekeyfe/onekey-webln-provider@npm:2.2.78"
+"@onekeyfe/onekey-webln-provider@npm:2.2.79":
+  version: 2.2.79
+  resolution: "@onekeyfe/onekey-webln-provider@npm:2.2.79"
   dependencies:
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-injected": "npm:2.2.78"
-  checksum: 10/b7ac2395d110bbfc2c8fa63b52090249fb49a771bafd21df5d9949ebdd843cbda3c9e6f6e7172773bac1c845f8b2e23f981f145b02d279752e90b014c3729b1c
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-injected": "npm:2.2.79"
+  checksum: 10/54c8aa4a6ebea9b638cab317e3bb4639e6b89c7d9395dd3f6c0175591f90752d5d068d40ab47a4073b405d5861d0e98a4f8efefa62ca9a2251f2a1ee13a7d0b9
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-app-update@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-app-update@npm:6.7.0-62"
+"@onekeyfe/react-native-app-update@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-app-update@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-bundle-crypto": "*"
     "@onekeyfe/react-native-native-logger": "*"
@@ -10142,30 +10210,30 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/50b9db8400d171aac15ed7dcbca77d9e43c6363a3e6344214a8fa9eb0da9c63b984b23f76cdc4a5be5bf0f4b4b5a7545ae1c0f4d33d9f9118b25d4243357ba28
+  checksum: 10/ddf004b1efe9fb1d514fa0a5db62eda4199cfbd172991e6dddf2a12e15772ea2cbbb5ab74b5e8cf228e4c75c1022567bad975d4cc887352dbb9ba394824c46d6
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-auto-size-input@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.7.0-62"
+"@onekeyfe/react-native-auto-size-input@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/949b41c21b71adb0f4c0647c1caa29797deb15b85af877b7e9609f042faf94a911d2db611a2c98eab61f947b7a463e37b5382abdf142e897ccf37c18f4a1138d
+  checksum: 10/5e31e4b7ec9e89c199ab42f81045cb5a38ede263cbe3167cafd80d018c04a2ecb41dd493089e72fd7a3887eee97f5601b6402e67c6fd5234aa4b05b7e8e6aa83
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-background-thread@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-background-thread@npm:6.7.0-62"
+"@onekeyfe/react-native-background-thread@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-background-thread@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-bundle-update": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/b5193014baed560f694cfb70508d61ad45572a9287c21b8b4b299eb20483f137ec76d8c154b1ce8a1ed8040ec8e27525a445690cf4ce5e54522000c27fd89337
+  checksum: 10/7604ad98d0ab9e118ba17346fb95b0a68396c1c91bb85ccb64355b47e5ed39097dd5114738ff9d7fca5c9bba9cf7563e827ab3472f3dbe5b28f1fe8fad263851
   languageName: node
   linkType: hard
 
@@ -10179,9 +10247,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bottom-tabs@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-bottom-tabs@npm:6.7.0-62"
+"@onekeyfe/react-native-bottom-tabs@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-bottom-tabs@npm:6.8.0-55"
   dependencies:
     react-freeze: "npm:^1.0.0"
     sf-symbols-typescript: "npm:^2.0.0"
@@ -10190,25 +10258,25 @@ __metadata:
     "@onekeyfe/react-native-image": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/5bca5895639994d49870b8046481b04bd6c7c67076366350fdba12998e4330fd97b1d7e94770dd2f56c255dab86b3118674202d6c52fb9f7480dd21716b05fed
+  checksum: 10/933aefaac0e6b671757df686ac8b7ce1f562de28465fcb98ee1c973f8717be4a59ccd195022867a12f15c9c88ebc03efc3f9638d5c63c74e9746664d999a559d
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bundle-crypto@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-bundle-crypto@npm:6.7.0-62"
+"@onekeyfe/react-native-bundle-crypto@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-bundle-crypto@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/73d45bbf8ff1202018bca58229cc3b1586b0ca22b5f5f98becc79e0aa2fedb6cc6c3415730ac9be14d7c5b77e862f7ee59b1137fdf5784ee699938037a590599
+  checksum: 10/0916a38d999e015d155003e3f50e67270139bcb28d7be7cf247eea13ed24f7e2a6eb08722af0469aa111b6e1ea252ff36af9713aaa2c968bca5c93f2be6615b7
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-bundle-update@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-bundle-update@npm:6.7.0-62"
+"@onekeyfe/react-native-bundle-update@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-bundle-update@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-bundle-crypto": "*"
     "@onekeyfe/react-native-native-logger": "*"
@@ -10216,144 +10284,144 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/76c039b33952d8968dfe3d28e445e6e6987ed2747cfee0bcdc7c0383f13c2a4c321e4a9904ddc8a6e62adae9978b40b48578dc6b3be8d5b55a6728a0dba305a0
+  checksum: 10/844f9f56d80571c91fe4a28ac82f92705d8cd3e968ad8a9bc22e598a1cdc1b42061a7ff259d6d80049123559eb7e76fb67a7d0958b8d59debc48c3cf34115433
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-capture-protection@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-capture-protection@npm:6.7.0-62"
+"@onekeyfe/react-native-capture-protection@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-capture-protection@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/cc068b1d129b02d26a599781c54c517f48b127d22f6fd0ab83d97b6228e170b7080eda90617eb2a6d0e9d81eeb141222f9e3a647bbbc937961333e07140759d9
+  checksum: 10/d8061d0dab76ad0284a89eda71d03e31a87c02678f1811c5d78ae2f10a9cd0d624d1d6a5e8e2cc18f1cefb99a22bb0f438657aad2aff4bcb387d1f823b6c12e0
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-chart-webview@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-chart-webview@npm:6.7.0-62"
+"@onekeyfe/react-native-chart-webview@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-chart-webview@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/5d16049f1d64d95fa359c3f719f4a7585037234dc1cdb62088c2a1c323a4185979b077f532de029e6eff8d2f0bce0735b64fbd3daad74ee1e565614e1e5e7da4
+  checksum: 10/2bb0eb8d30a2718660d257a75d06e2f0ef85f91066d928712add1611aebd6d0164a77507ece8ebccbbd4b04834ca5b4b1b8e7a310b72ec7d87ddb3ea561dc917
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-check-biometric-auth-changed@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-check-biometric-auth-changed@npm:6.7.0-62"
+"@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-check-biometric-auth-changed@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/1b16d0d1c71cd7b768b42743e43c09df4225965e46a44fdbb16f3e41320f82be5fbcdde3c600b19e05e0dbfba09f3b8127adbd0ffbb7cba62bdd37ce922ae2e5
+  checksum: 10/dde3850fe20b507f1f6f8f14a71cbde584061c1321c50de42b1a60a076201820cc799f4de3c2a0df2e20e478ef47a441238922014dacab5d6069b8653b333c9d
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-cloud-kit-module@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-cloud-kit-module@npm:6.7.0-62"
+"@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-cloud-kit-module@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/41d4d6d85772fb4fb9a99397e684dd0eb7aeaef28ba11de123456f23ca4750f4d0a77b13bd65b535d45d0a6932e9f38ccaa3b98ac34d62986f386776fed8e02e
+  checksum: 10/5d9fb7657e92acb49eb3b512e332a71b9711663eade7b7a2a4b34105bc9a571f9f7214e91044eb3ad795b323606a724b744d5dc355470917d78f52c5b89ec132
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-device-utils@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-device-utils@npm:6.7.0-62"
+"@onekeyfe/react-native-device-utils@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-device-utils@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/03f594165476244043ea434125a1cc65b94844fa4266054e130ea2e50866b6c79fb72d646bb8ca9c44c3445f4c3a510d1f61027e3774e6100c2d78433ca16428
+  checksum: 10/f4fc359510385c03d19fff07c4f4e04fa744482191a5398ea97e4e66755e0f14c895d1f7de5455fc1fdd4670e696f02cf28d77bdcbd4fe9a3b33902a75a753ac
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-image-crop-picker@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-image-crop-picker@npm:6.7.0-62"
+"@onekeyfe/react-native-image-crop-picker@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-image-crop-picker@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/057a81eeee121f1a6975c75eaeab582835827186583654928ba5ae12e15a77c218a1415a9d7bab020f7a73e17bfa8c42b2a622782842abef4300caed0c773fab
+  checksum: 10/ee12a8a01c4b3bd3b3316a9cd395405705e47c9eaccd6ff7d64f8b88c6ff6ce94448a3c9a143a7862279d8147e0a1ded9d538fff45e5aab4c3a1110ef5bd6685
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-image@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-image@npm:6.7.0-62"
+"@onekeyfe/react-native-image@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-image@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-skeleton": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/ff5d5d84d384ce16ffe03280d223e7ba63244f6665d66d120518b83cb46f3f99e2e732afc2816fa903a2a2bffafed8668ec0668a224172b32fffa7ae6da0b90a
+  checksum: 10/f5070601955ba5c59947e4762c359c68baa343e0cddebd800e00df6327686f8f0422ce260436e1740dc086ac1428c4a9d0cbe36450b1e415513c07662ca0494a
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-keychain-module@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-keychain-module@npm:6.7.0-62"
+"@onekeyfe/react-native-keychain-module@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-keychain-module@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/ba2387d1d5cca97f98e444b92b03de0194cd0e28872edea2856425a2237403a0ac92a48a6c0f00d9ff5562caea28550939ce7415474a1ee8d6c05f126aea4a40
+  checksum: 10/efd5b75cfd712b09c87f49ca99d79be7147c35aa201dfb619ddcbe2530fca3681a1e8205e76d30e064bb1e72351c801214d3a6d196108ed9a376ead466e46257
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-lite-card@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-lite-card@npm:6.7.0-62"
+"@onekeyfe/react-native-lite-card@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-lite-card@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/7e2249da0051e3e1a241577e46eeccc24781cf5d60f14abc5c46bc54a591bbb20ab295290a7e5639da93e264083d201b6ed68a36c601ca7cbcd00b63ec88b620
+  checksum: 10/4f3dc66fe30e66541c1cc3b8eddc0eeadcd975abea0a07a9c1729a5cf36c4d1bf96108218e9ca311bf09d049e295b1d0ab9dbd3640a25f8f2f5b83561ff905c0
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-list@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-native-list@npm:6.7.0-62"
+"@onekeyfe/react-native-native-list@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-native-list@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/a8da8b6ffbcea4df97711a225865c1d6778139a86b53d19ba3259be71ab435993ae85da13bdb1faa89d4b887837ef3cbdce98796bbb4e171388b9469ca3fc210
+  checksum: 10/679d2c40481bec1881d9b8189e9f2a8c6ac5390267e7057ac7d30864bbf3d34f0a85a0e4fc530269ea3be0688aa419db26c7bbdc4bff639ae9dcf8dedac6ab39
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-logger@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-native-logger@npm:6.7.0-62"
+"@onekeyfe/react-native-native-logger@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-native-logger@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/a6c442c76b92ce08069cdf6c575693179127864e9ef0525e1cdb42551f1fa2ac6af8048f9139cff38baeb86d102a9033dcd52b334e689b5c089b7624b5c63e71
+  checksum: 10/88deaa77b05c8dd503d6618c04947a1ce561b395f1e26e812ed9b1bfa6798b74ddb11c73ebf02d07b08ab4391626270273d003011f13913c04337461138b1768
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-overlay@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-native-overlay@npm:6.7.0-62"
+"@onekeyfe/react-native-native-overlay@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-native-overlay@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-dom: "*"
@@ -10361,166 +10429,180 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10/8ee251aa9c7f1199ae5a11e4e1893a17ecc1b8e16569074815600b32d9ab867dc1457346a2726e7d2a35c114b6ac0c4bc2a7a9fd981b7ddb529a0f311d211a87
+  checksum: 10/86d69c6056537d25864be5e2de7a2cbd99cad41dd8b55574f6f66d30463b4fa5260ce10685e7ea1711a22a5746f6238ddeaaa7950e6310b3b88b635aedbfdbbc
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-network-throttle@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-network-throttle@npm:6.7.0-62"
+"@onekeyfe/react-native-network-throttle@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-network-throttle@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/71cd6c8f319e3940112073b6a867409bb1cc1c67e7163d085be5f749e1092605fa582e4f50b55c2f7eedf377113ae5bab45ed6aaeba1981bdcb899609f9230ad
+  checksum: 10/e6ec74ffdceb10f819076b6b0a9a0c648362406a753096028dc566d5585d39862ce499d7b532037385130440536413a4b3975e4e0d301dc7db8b6f8b1e41d273
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-perf-memory@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-perf-memory@npm:6.7.0-62"
-  peerDependencies:
-    "@onekeyfe/react-native-native-logger": "*"
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/107e3373d15acbba6337803eaedc7a05c6d286cc0d1bbadb3b4ee35253504ba17441d95dd7f7a26799cfbefd93671a3573d0eae0023daf6e0736d6710beb1692
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-perf-stats@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-perf-stats@npm:6.7.0-62"
+"@onekeyfe/react-native-perf-memory@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-perf-memory@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/a5041a571dd7b3227bb01895fc03d0124950fb97e2770c602c66b042a51dc466f3f746349b9a16e253282bff5f40a00ead414939d969f191dd06a9dfdbd508be
+  checksum: 10/17d6d9a5838547f72afd72ac1565f6480c9181b0c6cabe312a7aba89ba8a0c564c4c6d3b8be1bf111d54a7cb0febecca28a0dbcf3356a3ff106084c213051cf7
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-perp-depth-bar@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-perp-depth-bar@npm:6.7.0-62"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/7a9dd02d479a425de73faaf46b360b2aa9a26cfca7f56436e270aefe73d961231dc62f8048583cf55361ff107dca945cb5d8476d6b5c34c86dafb5f2b5cf49bf
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-photo-library@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-photo-library@npm:6.7.0-62"
+"@onekeyfe/react-native-perf-stats@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-perf-stats@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/0d588d3ab17532fbbed7195f73e0e7843a70d5627cee486ff7014fd4c7bca3f931ec4002f6b5fa121576b79c7177e999ac8785296c4008d47fbb0078e0510a1b
+  checksum: 10/bd20a4fb7bd2f44e207225b616f8ac393f2ba4559947ccfaae19c786e4611440eee7b083f149ae06f856413b953c03c662b9f4dd16fddf0bb16605ec80534a68
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-range-downloader@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-range-downloader@npm:6.7.0-62"
+"@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-perp-depth-bar@npm:6.8.0-55"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/9e70d11a4c67898bc72e21a2acf73f695d5944037ed408fe778476d65b98f97a730d542358e27a9ab0433059675d9e190192e86e53183fbfad4b2eaef8a39a8e
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-photo-library@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-photo-library@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/ee93e1fe191035ad3665b8cfe375f570c97451136dd446dbefc45ac3488a4150389825cc575919377e0250b8ef911bcd9c9f8b8671d54c5d5f5ec9fc2a0b889f
+  checksum: 10/652159f855aeac1f22d7024bc64f328fd0b544006a5817bd49a47d88bcdd3266458f3f4486b78548e95ddd419e3a2aed48797e3f93b6798aa6e3ab8279091753
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-scroll-guard@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-scroll-guard@npm:6.7.0-62"
+"@onekeyfe/react-native-qr-scanner@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-qr-scanner@npm:6.8.0-55"
+  dependencies:
+    "@ngraveio/bc-ur": "npm:1.1.13"
+    zxing-wasm: "npm:3.1.3"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/fedbcffe03a93ca13df3c47b10c55b15039f3d74bce1973fb05b06f98cc1050e4ef4d16b022ef48949e6f923fbf6635662cee6e302df3d802cf7fabcf90a9204
+  checksum: 10/065178111dbdcd44f6675075968b0901168014688afbbfab98027b8531cbe2011ecac1d7af70c34d9ff3e63ef1b3ab175073c7c7a9b8abb23df88fbe98eb03ef
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-segment-slider@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-segment-slider@npm:6.7.0-62"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/6362bb5ea35d0d1733b54d06c993e293d5d8d81ff2632c5d8e8fce8f6130b2efe411118b6486feadd68573a7f149e0b8bd535f9611fe05400e5c4a4fca3804e5
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-skeleton@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-skeleton@npm:6.7.0-62"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-    react-native-nitro-modules: 0.37.0
-  checksum: 10/391d831b39b2996420acbe1adc5a681677d76bb51bffd9b17c836ac39a6f7b95d0f96748c736fb784e2e674959290393f4deedf755501eeed03b8e0b5fe7c8a9
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-sni-connect@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-sni-connect@npm:6.7.0-62"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-  checksum: 10/0009e4a0b651e85cd6d5119d55834cb33880d43186d39a60b888cb9010375ea1dc0526b763a38c863c78910317ff34e6169f01e667fc9486bd6d9d868631f691
-  languageName: node
-  linkType: hard
-
-"@onekeyfe/react-native-splash-screen@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-splash-screen@npm:6.7.0-62"
+"@onekeyfe/react-native-range-downloader@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-range-downloader@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/b8572e6da6fa4516c66dc0254ebd75a8d56e2a068b1dc867d2a910f75ea8f0b0c1cdc9bd3b4d0bca00f54f6462ea45e57471284a0947520d6e5c096114fee9da
+  checksum: 10/f926422fd6cfc0748993caee86f2cb2df9e2b318e3717b9c48afc530fa0cd4ab22f9de326f494018c1387b688d3c797cff206a1732a177fdbf4f2ebc23b5ab3c
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-split-bundle-loader@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-split-bundle-loader@npm:6.7.0-62"
+"@onekeyfe/react-native-scroll-guard@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-scroll-guard@npm:6.8.0-55"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/34d258abd9e770063825de8f4986af009592f0b0dedc9e341419bedab82063613679647d67e6cecf3b0b09c26a656978bb4287603a74ddf15e791368bddb10c4
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-segment-slider@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-segment-slider@npm:6.8.0-55"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/bee81f9e315a004a850a8da23cecf1da79168cc573c7c16b627e67db930af08e1f8a3e0256ac6b3996278504a31203a3599344c159cd73248e1bdf7e01fabc2f
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-skeleton@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-skeleton@npm:6.8.0-55"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/d58d7386b2280cff065f2863e875039a0e3fd443b919ab392fc59b0b7b0a6dc767761308f44f21bd66662fd0979875fbecf9864ec8f30c40a71080259fdfe3a3
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-sni-connect@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-sni-connect@npm:6.8.0-55"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+  checksum: 10/7caec5d39c8ab815634d8db5d73ed2a92563e7955aa0e0f09d1130d280fa2fd6c27b43e7cae996503b63cf0fb226dabb3f15dcdb795c8dee5dc5384432b5d05d
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-splash-screen@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-splash-screen@npm:6.8.0-55"
+  peerDependencies:
+    "@onekeyfe/react-native-native-logger": "*"
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/e77bfb5ad92b62712f1e3ec3005e95b94b3a76e165240bb409886a5f399a9aa188ea36dfdaa20b6f07a41968886bb394818dc755d47f56cb1c379b23a27bebdf
+  languageName: node
+  linkType: hard
+
+"@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-split-bundle-loader@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-bundle-update": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/1e19972abb1c95173b9625a4cd305589fadaa8a5cfaf97b373230ee85d64b0afd0881f99735c3c8e38bcfb62d30df169cd99ff56b663f73323454e7bf0adeb66
+  checksum: 10/a10d8756d8ad212fcd1b515ce4b36ce34ad62235224459bb9a2398fdcc16c189ec658702b1a1231ee92b5967323a23ac78866a8963ed6dcafebea1b23f32e2f1
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-text-input@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-text-input@npm:6.7.0-62"
+"@onekeyfe/react-native-text-input@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-text-input@npm:6.8.0-55"
   dependencies:
     invariant: "npm:^2.2.4"
     nullthrows: "npm:^1.1.1"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/d092e59c2bf3fe9957d80d8930f37765190de0f07a37d3e0bc5200ed94050f205da6fe1a09f25623ad7b2a6d24a4065f19439e51e3be80303ed241d5704f103e
+  checksum: 10/c3efd23ecb3f31e481b20d4dc631320d9251d2a5d2a2b60c36afc87996beb31b39a868cc0c0fd49252d09a8985e400caca6b9ef4a3d4dccb2fe3369af831cd9f
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-text@npm:6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-text@npm:6.7.0-62"
+"@onekeyfe/react-native-text@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-text@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/7fc21f3d26f37d59c12f6622d18245bbd6f4a4ce23d44d18de6a9bda18f4adf558a83c4297a3d3006c484f4012d8f4cc6f02d8ccaa66c567ec5765833bf3c71a
+  checksum: 10/f93dcedcd95f82fd2b435c77da1ce9d8a57ef38c876b7548d85b7f5b1b77f1cd5ddbc5838a7ed80a81dac478d6fd598381e107113566610a36f968239c65f5f8
   languageName: node
   linkType: hard
 
@@ -10567,31 +10649,31 @@ __metadata:
     "@mysten/sui": "npm:2.17.0"
     "@ngraveio/bc-ur": "npm:^1.1.13"
     "@nktkas/hyperliquid": "npm:0.33.3"
-    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-injected": "npm:2.2.78"
-    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.78"
-    "@onekeyfe/extension-bridge-hosted": "npm:2.2.78"
-    "@onekeyfe/hd-ble-sdk": "npm:1.2.10"
-    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.10"
-    "@onekeyfe/hd-core": "npm:1.2.10"
-    "@onekeyfe/hd-shared": "npm:1.2.10"
-    "@onekeyfe/hd-transport": "npm:1.2.10"
-    "@onekeyfe/hd-transport-electron": "npm:1.2.10"
-    "@onekeyfe/hd-web-sdk": "npm:1.2.10"
-    "@onekeyfe/hwk-adapter-core": "npm:1.2.10"
-    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-keystone-adapter": "npm:1.2.10"
-    "@onekeyfe/hwk-keystone-connector-usb": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-connector-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-connector-electron-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-ledger-connector-webhid": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector-electron-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.10"
-    "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.10"
-    "@onekeyfe/onekey-cross-webview": "npm:2.2.78"
+    "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-errors": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-injected": "npm:2.2.79"
+    "@onekeyfe/cross-inpage-provider-types": "npm:2.2.79"
+    "@onekeyfe/extension-bridge-hosted": "npm:2.2.79"
+    "@onekeyfe/hd-ble-sdk": "npm:1.2.11"
+    "@onekeyfe/hd-common-connect-sdk": "npm:1.2.11"
+    "@onekeyfe/hd-core": "npm:1.2.11"
+    "@onekeyfe/hd-shared": "npm:1.2.11"
+    "@onekeyfe/hd-transport": "npm:1.2.11"
+    "@onekeyfe/hd-transport-electron": "npm:1.2.11"
+    "@onekeyfe/hd-web-sdk": "npm:1.2.11"
+    "@onekeyfe/hwk-adapter-core": "npm:1.2.11"
+    "@onekeyfe/hwk-desktop-noble-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-keystone-adapter": "npm:1.2.11"
+    "@onekeyfe/hwk-keystone-connector-usb": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-adapter": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-connector-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-connector-electron-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-ledger-connector-webhid": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-adapter": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector-electron-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.11"
+    "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.11"
+    "@onekeyfe/onekey-cross-webview": "npm:2.2.79"
     "@open-wc/webpack-import-meta-loader": "npm:^0.4.7"
     "@pmmmwh/react-refresh-webpack-plugin": "npm:^0.5.11"
     "@polkadot/extension-inject": "npm:0.54.1"
@@ -10763,7 +10845,7 @@ __metadata:
     react-native-confirmation-code-field: "npm:9.0.0"
     react-native-copy-asset: "npm:^3.0.2"
     react-native-draggable-flatlist: "npm:4.0.3"
-    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.7.0-62"
+    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-55"
     react-native-harness: "npm:1.0.0-alpha.25"
     react-native-reanimated: "npm:4.7.1"
     react-native-screens: "npm:~4.30.0"
@@ -10781,7 +10863,6 @@ __metadata:
     shamir-secret-sharing: "npm:^0.0.4"
     socket.io: "npm:^4.7.5"
     socket.io-client: "npm:^4.7.5"
-    sonner: "npm:^1.4.41"
     stream-browserify: "npm:^3.0.0"
     style-loader: "npm:^3.3.3"
     systeminformation: "npm:5.33.16"
@@ -10815,11 +10896,11 @@ __metadata:
   resolution: "@onekeyhq/components@workspace:packages/components"
   dependencies:
     "@floating-ui/dom": "npm:^1.8.0"
-    "@onekeyfe/react-native-bottom-tabs": "npm:6.7.0-62"
-    "@onekeyfe/react-native-image": "npm:6.7.0-62"
-    "@onekeyfe/react-native-native-overlay": "npm:6.7.0-62"
-    "@onekeyfe/react-native-scroll-guard": "npm:6.7.0-62"
-    "@onekeyfe/react-native-segment-slider": "npm:6.7.0-62"
+    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-55"
+    "@onekeyfe/react-native-image": "npm:6.8.0-55"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
+    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-55"
+    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-55"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
     "@react-navigation/bottom-tabs": "npm:7.10.1"
     "@react-navigation/elements": "npm:2.9.5"
@@ -10853,6 +10934,7 @@ __metadata:
     "@ckb-lumos/ckb-indexer": "npm:^0.23.0"
     "@ckb-lumos/common-scripts": "npm:^0.23.0"
     "@conflux-dev/conflux-address-js": "npm:^1.3.16"
+    "@emurgo/cardano-serialization-lib-asmjs": "npm:13.2.0"
     "@glif/filecoin-address": "npm:^2.0.43"
     "@glif/filecoin-message": "npm:2.0.44"
     "@magiceden-oss/open_creator_protocol": "npm:^0.3.2"
@@ -10863,9 +10945,9 @@ __metadata:
     "@noble/hashes": "npm:^1.4.0"
     "@noble/secp256k1": "npm:1.7.1"
     "@onekeyfe/bitcoinforksjs-lib": "npm:7.0.0-rc.1"
-    "@onekeyfe/cardano-coin-selection-asmjs": "npm:1.1.11"
+    "@onekeyfe/cardano-coin-selection-asmjs": "npm:1.1.13"
     "@onekeyfe/coinselect": "npm:3.1.17"
-    "@onekeyfe/kaspa-core-lib": "npm:^1.0.2"
+    "@onekeyfe/kaspa-core-lib": "npm:^1.0.3"
     "@onekeyfe/kaspa-wasm": "npm:^1.0.2"
     "@onekeyfe/monero-runtime": "npm:0.1.0"
     "@onekeyfe/zcash-keys": "npm:0.1.0"
@@ -10899,6 +10981,7 @@ __metadata:
     js-conflux-sdk: "npm:^2.1.12"
     near-api-js: "npm:^2.1.4"
     ripple-keypairs: "npm:^1.3.1"
+    starknet: "npm:10.8.0"
     tonweb-mnemonic: "npm:^1.0.1"
     tronweb: "npm:^6.1.0"
     web3-utils: "npm:^4.3.3"
@@ -10914,6 +10997,7 @@ __metadata:
     "@electron/rebuild": "npm:4.0.1"
     "@electron/remote": "npm:^2.0.1"
     "@onekeyfe/electron-mac-icloud": "npm:1.2.6"
+    "@onekeyfe/electron-qr-scanner": "npm:44.0.2"
     "@onekeyfe/electron-windows-hello": "npm:44.0.2-alpha.1"
     "@sentry/electron": "npm:7.8.0"
     "@stoprocent/noble": "npm:2.3.16"
@@ -10922,7 +11006,7 @@ __metadata:
     adm-zip: "npm:0.6.1"
     concurrently: "npm:9.2.1"
     cross-env: "npm:7.0.3"
-    electron: "npm:44.5.1"
+    electron: "npm:44.11.5"
     electron-builder: "npm:26.4.0"
     electron-check-biometric-auth-changed: "npm:1.0.0"
     electron-context-menu: "npm:5.1.0"
@@ -10952,15 +11036,22 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit-bg@workspace:packages/kit-bg"
   dependencies:
+    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-55"
+    "@panva/hpke-noble": "npm:1.0.6"
+    "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2"
     "@types/yauzl": "npm:2.10.3"
     "@zip.js/zip.js": "npm:2.10.0"
     eth-url-parser: "npm:^1.0.4"
     fflate: "npm:0.8.2"
+    hpke: "npm:1.0.6"
     idb: "npm:^7.1.1"
     ipaddr.js: "npm:^2.3.0"
     miscreant: "npm:^0.3.2"
+    ohttp-ts: "npm:0.3.0"
+    starknet: "npm:10.8.0"
     web-streams-polyfill: "npm:4.2.0"
     yauzl: "npm:2.10.0"
+    zod: "npm:^3.23.0"
   languageName: unknown
   linkType: soft
 
@@ -10968,17 +11059,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit@workspace:packages/kit"
   dependencies:
-    "@onekeyfe/react-native-native-list": "npm:6.7.0-62"
-    "@onekeyfe/react-native-text": "npm:6.7.0-62"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-55"
+    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-55"
+    "@onekeyfe/react-native-text": "npm:6.8.0-55"
     "@onekeyhq/components": "npm:*"
     "@types/d3-scale": "npm:^4.0.3"
     "@types/d3-shape": "npm:^3.1.1"
     "@types/mime": "npm:^3"
     "@types/socket.io-client": "npm:^3.0.0"
     "@types/url-parse": "npm:^1.4.8"
-    barcode-detector: "npm:^3.0.0"
     date-fns: "npm:2.30.0"
-    expo-camera: "npm:~58.0.10"
     fuse.js: "npm:^7.0.0"
     lightweight-charts: "npm:5.2.0"
     mime: "npm:^3.0.0"
@@ -10997,55 +11087,55 @@ __metadata:
   resolution: "@onekeyhq/mobile@workspace:apps/mobile"
   dependencies:
     "@babel/core": "npm:7.29.7"
-    "@backpackapp-io/react-native-toast": "npm:0.14.0"
     "@expo-google-fonts/inter": "npm:^0.2.3"
     "@formatjs/intl-getcanonicallocales": "npm:^1.9.2"
     "@formatjs/intl-locale": "npm:^2.4.47"
     "@formatjs/intl-pluralrules": "npm:^4.3.3"
     "@gorhom/bottom-sheet": "npm:5.2.14"
+    "@lavamoat/react-native-lockdown": "npm:3.0.0"
     "@notifee/react-native": "npm:9.1.8"
-    "@onekeyfe/react-native-app-update": "npm:6.7.0-62"
-    "@onekeyfe/react-native-auto-size-input": "npm:6.7.0-62"
-    "@onekeyfe/react-native-background-thread": "npm:6.7.0-62"
+    "@onekeyfe/react-native-app-update": "npm:6.8.0-55"
+    "@onekeyfe/react-native-auto-size-input": "npm:6.8.0-55"
+    "@onekeyfe/react-native-background-thread": "npm:6.8.0-55"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
-    "@onekeyfe/react-native-bottom-tabs": "npm:6.7.0-62"
-    "@onekeyfe/react-native-bundle-crypto": "npm:6.7.0-62"
-    "@onekeyfe/react-native-bundle-update": "npm:6.7.0-62"
-    "@onekeyfe/react-native-capture-protection": "npm:6.7.0-62"
-    "@onekeyfe/react-native-chart-webview": "npm:6.7.0-62"
-    "@onekeyfe/react-native-check-biometric-auth-changed": "npm:6.7.0-62"
-    "@onekeyfe/react-native-cloud-kit-module": "npm:6.7.0-62"
-    "@onekeyfe/react-native-device-utils": "npm:6.7.0-62"
-    "@onekeyfe/react-native-image": "npm:6.7.0-62"
-    "@onekeyfe/react-native-image-crop-picker": "npm:6.7.0-62"
-    "@onekeyfe/react-native-keychain-module": "npm:6.7.0-62"
-    "@onekeyfe/react-native-lite-card": "npm:6.7.0-62"
-    "@onekeyfe/react-native-native-list": "npm:6.7.0-62"
-    "@onekeyfe/react-native-native-logger": "npm:6.7.0-62"
-    "@onekeyfe/react-native-native-overlay": "npm:6.7.0-62"
-    "@onekeyfe/react-native-network-throttle": "npm:6.7.0-62"
-    "@onekeyfe/react-native-perf-memory": "npm:6.7.0-62"
-    "@onekeyfe/react-native-perf-stats": "npm:6.7.0-62"
-    "@onekeyfe/react-native-perp-depth-bar": "npm:6.7.0-62"
-    "@onekeyfe/react-native-photo-library": "npm:6.7.0-62"
-    "@onekeyfe/react-native-range-downloader": "npm:6.7.0-62"
-    "@onekeyfe/react-native-scroll-guard": "npm:6.7.0-62"
-    "@onekeyfe/react-native-segment-slider": "npm:6.7.0-62"
-    "@onekeyfe/react-native-skeleton": "npm:6.7.0-62"
-    "@onekeyfe/react-native-sni-connect": "npm:6.7.0-62"
-    "@onekeyfe/react-native-splash-screen": "npm:6.7.0-62"
-    "@onekeyfe/react-native-split-bundle-loader": "npm:6.7.0-62"
-    "@onekeyfe/react-native-text": "npm:6.7.0-62"
-    "@onekeyfe/react-native-text-input": "npm:6.7.0-62"
+    "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-55"
+    "@onekeyfe/react-native-bundle-crypto": "npm:6.8.0-55"
+    "@onekeyfe/react-native-bundle-update": "npm:6.8.0-55"
+    "@onekeyfe/react-native-capture-protection": "npm:6.8.0-55"
+    "@onekeyfe/react-native-chart-webview": "npm:6.8.0-55"
+    "@onekeyfe/react-native-check-biometric-auth-changed": "npm:6.8.0-55"
+    "@onekeyfe/react-native-cloud-kit-module": "npm:6.8.0-55"
+    "@onekeyfe/react-native-device-utils": "npm:6.8.0-55"
+    "@onekeyfe/react-native-image": "npm:6.8.0-55"
+    "@onekeyfe/react-native-image-crop-picker": "npm:6.8.0-55"
+    "@onekeyfe/react-native-keychain-module": "npm:6.8.0-55"
+    "@onekeyfe/react-native-lite-card": "npm:6.8.0-55"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-55"
+    "@onekeyfe/react-native-native-logger": "npm:6.8.0-55"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
+    "@onekeyfe/react-native-network-throttle": "npm:6.8.0-55"
+    "@onekeyfe/react-native-perf-memory": "npm:6.8.0-55"
+    "@onekeyfe/react-native-perf-stats": "npm:6.8.0-55"
+    "@onekeyfe/react-native-perp-depth-bar": "npm:6.8.0-55"
+    "@onekeyfe/react-native-photo-library": "npm:6.8.0-55"
+    "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-55"
+    "@onekeyfe/react-native-range-downloader": "npm:6.8.0-55"
+    "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-55"
+    "@onekeyfe/react-native-segment-slider": "npm:6.8.0-55"
+    "@onekeyfe/react-native-skeleton": "npm:6.8.0-55"
+    "@onekeyfe/react-native-sni-connect": "npm:6.8.0-55"
+    "@onekeyfe/react-native-splash-screen": "npm:6.8.0-55"
+    "@onekeyfe/react-native-split-bundle-loader": "npm:6.8.0-55"
+    "@onekeyfe/react-native-text": "npm:6.8.0-55"
+    "@onekeyfe/react-native-text-input": "npm:6.8.0-55"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/kit": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@onramper/onramper-react-native": "npm:1.3.1"
     "@phantom/react-native-juicebox-sdk": "npm:0.3.17"
-    "@react-native-async-storage/async-storage": "npm:@onekeyfe/react-native-async-storage@6.7.0-62"
+    "@react-native-async-storage/async-storage": "npm:@onekeyfe/react-native-async-storage@6.8.0-55"
     "@react-native-community/datetimepicker": "npm:9.1.0"
     "@react-native-community/netinfo": "npm:12.0.1"
-    "@react-native-community/slider": "npm:5.2.0"
     "@react-native-documents/picker": "npm:^12.0.1"
     "@react-native-google-signin/google-signin": "npm:16.1.0"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
@@ -11090,38 +11180,36 @@ __metadata:
     expo-web-browser: "npm:~58.0.6"
     hermes-compiler: "npm:260318099.0.4"
     https-browserify: "npm:^1.0.0"
-    jcore-react-native: "https://github.com/OneKeyHQ/jcore-react-native.git#4bfbbddbbeb9f295d3ee3eda9e39129a14e99d2c"
-    jpush-react-native: "https://github.com/OneKeyHQ/jpush-react-native.git#33eca9ebd18aba2ed6810f26f00add94211d9156"
+    jpush-react-native: "npm:@onekeyfe/react-native-jpush@6.8.0-55"
     lottie-react: "npm:^2.4.0"
     lottie-react-native: "npm:~7.3.8"
     path-browserify: "npm:^1.0.1"
     react: "npm:19.3.0"
     react-native: "npm:0.88.0"
-    react-native-aes-crypto: "npm:@onekeyfe/react-native-aes-crypto@6.7.0-62"
+    react-native-aes-crypto: "npm:@onekeyfe/react-native-aes-crypto@6.8.0-55"
     react-native-awesome-slider: "npm:^2.9.0"
     react-native-ble-plx: "npm:3.5.1"
-    react-native-camera-kit: "npm:17.0.1"
     react-native-canvas: "npm:^0.1.39"
-    react-native-cloud-fs: "npm:@onekeyfe/react-native-cloud-fs@6.7.0-62"
+    react-native-cloud-fs: "npm:@onekeyfe/react-native-cloud-fs@6.8.0-55"
     react-native-collapsible-tab-view: "npm:8.0.1"
     react-native-crypto: "npm:^2.2.0"
-    react-native-dns-lookup: "npm:@onekeyfe/react-native-dns-lookup@6.7.0-62"
-    react-native-fast-pbkdf2: "npm:@onekeyfe/react-native-pbkdf2@6.7.0-62"
+    react-native-dns-lookup: "npm:@onekeyfe/react-native-dns-lookup@6.8.0-55"
+    react-native-fast-pbkdf2: "npm:@onekeyfe/react-native-pbkdf2@6.8.0-55"
     react-native-fs: "npm:@dr.pogodin/react-native-fs@2.34.0"
     react-native-gesture-handler: "npm:~2.33.1"
-    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.7.0-62"
+    react-native-get-random-values: "npm:@onekeyfe/react-native-get-random-values@6.8.0-55"
     react-native-image-colors: "npm:^2.5.0"
     react-native-keyboard-controller: "npm:1.22.7"
     react-native-level-fs: "npm:3.0.1"
     react-native-mmkv: "npm:4.3.2"
     react-native-modal: "npm:^13.0.1"
-    react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.7.0-62"
+    react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.8.0-55"
     react-native-network-logger: "npm:2.0.1"
     react-native-nitro-modules: "npm:0.37.0"
-    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.7.0-62"
+    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.8.0-55"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
-    react-native-ping: "npm:@onekeyfe/react-native-ping@6.7.0-62"
+    react-native-ping: "npm:@onekeyfe/react-native-ping@6.8.0-55"
     react-native-purchases: "npm:10.4.3"
     react-native-qrcode-styled: "npm:0.4.0"
     react-native-quick-base64: "npm:^3.0.0"
@@ -11131,13 +11219,13 @@ __metadata:
     react-native-screens: "npm:~4.30.0"
     react-native-svg: "npm:15.16.0"
     react-native-svg-transformer: "npm:^1.5.3"
-    react-native-tcp-socket: "npm:@onekeyfe/react-native-tcp-socket@6.7.0-62"
+    react-native-tcp-socket: "npm:@onekeyfe/react-native-tcp-socket@6.8.0-55"
     react-native-video: "npm:7.0.0-beta.11"
     react-native-view-shot: "npm:5.1.0"
     react-native-webview: "npm:13.16.1"
-    react-native-webview-cleaner: "npm:@onekeyfe/react-native-webview-cleaner@6.7.0-62"
+    react-native-webview-cleaner: "npm:@onekeyfe/react-native-webview-cleaner@6.8.0-55"
     react-native-worklets: "npm:0.13.0"
-    react-native-zip-archive: "npm:@onekeyfe/react-native-zip-archive@6.7.0-62"
+    react-native-zip-archive: "npm:@onekeyfe/react-native-zip-archive@6.8.0-55"
     readable-stream: "npm:^3.6.0"
     realm: "npm:20.2.0"
     realm-flipper-plugin-device: "npm:^1.1.0"
@@ -11151,7 +11239,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/playground@workspace:apps/playground"
   dependencies:
-    "@onekeyfe/react-native-native-overlay": "npm:6.7.0-62"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@originjs/vite-plugin-commonjs": "npm:^1.0.3"
@@ -11192,7 +11280,7 @@ __metadata:
     react-native-uuid: "npm:2.0.1"
     redux-persist: "npm:^6.0.0"
     rimraf: "npm:3.0.2"
-    ses: "npm:2.1.0"
+    ses: "npm:2.3.0"
     stackblur-canvas: "npm:^2.7.0"
     webextension-polyfill: "npm:^0.8.0"
     zod: "npm:^3.23.0"
@@ -12437,6 +12525,20 @@ __metadata:
   version: 1.73.0
   resolution: "@oxlint/plugins@npm:1.73.0"
   checksum: 10/a18851c1c3757f3d208a08a52a963e2005ecc5647c8829429d95a39f926513a6bd598bb395b530affb2d7635fdc89be6f05fec30c22f0e12fb9da9581b10fa44
+  languageName: node
+  linkType: hard
+
+"@panva/hpke-noble@npm:1.0.6":
+  version: 1.0.6
+  resolution: "@panva/hpke-noble@npm:1.0.6"
+  dependencies:
+    "@noble/ciphers": "npm:^2.0.1"
+    "@noble/curves": "npm:^2.0.1"
+    "@noble/hashes": "npm:^2.0.1"
+    "@noble/post-quantum": "npm:^0.5.4"
+  peerDependencies:
+    hpke: ^1.0.0
+  checksum: 10/98da7088364a168a8529883a723655abae80a77b9279700df5dae1290d84fbcdcf8e0dcc9a3fdd8779f43f3b1e081918c59e59bbc00abf961c490cf346bdcb33
   languageName: node
   linkType: hard
 
@@ -14502,15 +14604,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@react-native-async-storage/async-storage@npm:@onekeyfe/react-native-async-storage@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-async-storage@npm:6.7.0-62"
+"@react-native-async-storage/async-storage@npm:@onekeyfe/react-native-async-storage@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-async-storage@npm:6.8.0-55"
   dependencies:
     merge-options: "npm:^3.0.4"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/4ec5e03bd4178f23aa24eb85273dfc1cc3e326c004d969ff41c46680850f29c60f8a189e2b4df7a665e989541eb662b50a07a25863aba03ec7a064dea553000d
+  checksum: 10/abd1f0a3c54a30f4b0176677d9c51ba3c7a5d18d276b619d4ca472a444189a316d924cef9f5eb7b4123906e8fdbee7406d5fd93f8778b57d55ab99bf38cf4a5e
   languageName: node
   linkType: hard
 
@@ -14718,13 +14820,6 @@ __metadata:
     react: "*"
     react-native: ">=0.59"
   checksum: 10/4eb5ee009bca74c601c65370ad95ea6f42357bb822bed15e404b1720d891ce43098432cc724dbb8a9e0d9e5f48ba70e2280732e484ba1b5f5434d4d8bacc671b
-  languageName: node
-  linkType: hard
-
-"@react-native-community/slider@npm:5.2.0":
-  version: 5.2.0
-  resolution: "@react-native-community/slider@npm:5.2.0"
-  checksum: 10/81078cef11297f3d4f49ecf0871a5479ca91ca78229556bff49c75c449bd00b853b552d32324230f70840b8a9004e898085a1a793ec0da64f3145d6247ea150f
   languageName: node
   linkType: hard
 
@@ -16251,7 +16346,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/base@npm:1.2.6, @scure/base@npm:^1.1.5, @scure/base@npm:^1.1.7, @scure/base@npm:~1.2.5":
+"@scure/base@npm:1.2.6, @scure/base@npm:^1.1.5, @scure/base@npm:^1.1.7, @scure/base@npm:~1.2.1, @scure/base@npm:~1.2.5":
   version: 1.2.6
   resolution: "@scure/base@npm:1.2.6"
   checksum: 10/c1a7bd5e0b0c8f94c36fbc220f4a67cc832b00e2d2065c7d8a404ed81ab1c94c5443def6d361a70fc382db3496e9487fb9941728f0584782b274c18a4bed4187
@@ -16262,6 +16357,13 @@ __metadata:
   version: 2.2.0
   resolution: "@scure/base@npm:2.2.0"
   checksum: 10/b52ec9cd54bad77e22f881b6924ccab692dc1c6dd10287d1787bf263e9f1e560d6d2bda906538fb9a39615d61a1b5c2f53f57a511667fd10e93b9cdaa6fb5d2a
+  languageName: node
+  linkType: hard
+
+"@scure/base@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@scure/base@npm:2.4.0"
+  checksum: 10/acf3f04119fdba33365e387110edc01585616fe81e96b1b9685fc2e3970736c204613f94614d7b8f4a63d1d31b8b155405eed0ac7afb27d57cdaaf5ea76eb857
   languageName: node
   linkType: hard
 
@@ -16319,7 +16421,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/bip32@npm:1.7.0, @scure/bip32@npm:^1.7.0":
+"@scure/bip32@npm:1.7.0, @scure/bip32@npm:^1.5.0, @scure/bip32@npm:^1.7.0":
   version: 1.7.0
   resolution: "@scure/bip32@npm:1.7.0"
   dependencies:
@@ -16349,6 +16451,17 @@ __metadata:
     "@noble/hashes": "npm:~1.7.1"
     "@scure/base": "npm:~1.2.2"
   checksum: 10/474ee315a8631aa1a7d378b0521b4494e09a231519ec53d879088cb88c8ff644a89b27a02a8bf0b5a9b1c4c0417acc70636ccdb121b800c34594ae53c723f8d7
+  languageName: node
+  linkType: hard
+
+"@scure/bip32@npm:^2.0.0":
+  version: 2.4.0
+  resolution: "@scure/bip32@npm:2.4.0"
+  dependencies:
+    "@noble/curves": "npm:2.4.0"
+    "@noble/hashes": "npm:2.4.0"
+    "@scure/base": "npm:2.4.0"
+  checksum: 10/433010a5e29b3983877e472d6ebc90472a6fcab37c90f0ae9a4524cc702ad3de17298da4bc3239fe31e17328e9cf97cf11e14406c247449e451ba8d4e4dcf30f
   languageName: node
   linkType: hard
 
@@ -16393,7 +16506,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/bip39@npm:1.6.0, @scure/bip39@npm:^1.6.0":
+"@scure/bip39@npm:1.6.0, @scure/bip39@npm:^1.4.0, @scure/bip39@npm:^1.6.0":
   version: 1.6.0
   resolution: "@scure/bip39@npm:1.6.0"
   dependencies:
@@ -16423,6 +16536,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@scure/bip39@npm:^2.0.0":
+  version: 2.4.0
+  resolution: "@scure/bip39@npm:2.4.0"
+  dependencies:
+    "@noble/hashes": "npm:2.4.0"
+  checksum: 10/6934cc6ac8a205d941e3d49f0cb49352f8d3b1e1188007589f2f4970618a9e4b8f7c4ce537d63f00638063c3a25623508402a16f7a97092d10a4ebac2963b0ae
+  languageName: node
+  linkType: hard
+
 "@scure/bip39@npm:^2.0.1":
   version: 2.2.0
   resolution: "@scure/bip39@npm:2.2.0"
@@ -16430,6 +16552,16 @@ __metadata:
     "@noble/hashes": "npm:2.2.0"
     "@scure/base": "npm:2.2.0"
   checksum: 10/f8f05c9f1337f694e1b490dcc795ac0da87e3cb4e5377889c19caa910c46567aa6b4071f2fc102fffb76020c221e09ffe9e1dde471728224335713c55cbfb182
+  languageName: node
+  linkType: hard
+
+"@scure/starknet@npm:1.1.0":
+  version: 1.1.0
+  resolution: "@scure/starknet@npm:1.1.0"
+  dependencies:
+    "@noble/curves": "npm:~1.7.0"
+    "@noble/hashes": "npm:~1.6.0"
+  checksum: 10/88d846584ccf7ab213472382461d8db5a5b50e1b638205122935e3aff214cbba0703f75ed4d63ed4b1f820fe3c5b08b86013c9c0cc855fd197e36bda4d86f274
   languageName: node
   linkType: hard
 
@@ -17589,6 +17721,65 @@ __metadata:
     lodash: "npm:^4.17.21"
     ws: "npm:7.2.3"
   checksum: 10/cc22a60fdac4782e0b8ab1b2d1324abbc9247876205e3bf9e92e3bb1e2e609256afad6ebca4e7ced4a385c17c9fa44a8d387a5b23b0ac740bddc46e3804f172d
+  languageName: node
+  linkType: hard
+
+"@starknet-io/get-starknet-wallet-standard-v6@npm:@starknet-io/get-starknet-wallet-standard@6.0.6":
+  version: 6.0.6
+  resolution: "@starknet-io/get-starknet-wallet-standard@npm:6.0.6"
+  dependencies:
+    "@starknet-io/types-js": "npm:0.10.4"
+    "@wallet-standard/base": "npm:^1.1.1"
+    "@wallet-standard/features": "npm:^1.1.1"
+    ox: "npm:^1.6.2"
+  checksum: 10/925a44ffa27886628fc1a82d47aae843bf909dd5099e70fbeab9e14a57b40f52e4a7f36a0bfb8589fddbb9a4a07b1572c248c61fcd0fc6d72490a9de95792971
+  languageName: node
+  linkType: hard
+
+"@starknet-io/get-starknet-wallet-standard@npm:^5.0.0":
+  version: 5.0.0
+  resolution: "@starknet-io/get-starknet-wallet-standard@npm:5.0.0"
+  dependencies:
+    "@starknet-io/types-js": "npm:^0.7.10"
+    "@wallet-standard/base": "npm:^1.1.0"
+    "@wallet-standard/features": "npm:^1.1.0"
+    ox: "npm:^0.4.4"
+  checksum: 10/3cba448993cd041875577b96611e0adaed5409898d77dbe5d6fe3580283dd59b48aff4a13c5efaf483ac5e7263caecdb56b102dba1bbbc7886e6a405c40b0c77
+  languageName: node
+  linkType: hard
+
+"@starknet-io/starknet-types-0101@npm:@starknet-io/types-js@0.10.2":
+  version: 0.10.2
+  resolution: "@starknet-io/types-js@npm:0.10.2"
+  checksum: 10/5aeef6137960308c5649b04e2d389db76cc0940b790a079e58127fb3e8958b99272440993bd3fc72ac3f59fdee61fb2344f9b82e7455b4b8cfa6ec4eb165c4ae
+  languageName: node
+  linkType: hard
+
+"@starknet-io/starknet-types-0103@npm:@starknet-io/types-js@0.10.3":
+  version: 0.10.3
+  resolution: "@starknet-io/types-js@npm:0.10.3"
+  checksum: 10/f112f7d45c078a72f3ed7479d3b3eb41b282ad804010150855fbb17e149bee26de4055137b7da8557b3900c7e0a5094d4d3d465ae11c92f123fe22cfaea79d3a
+  languageName: node
+  linkType: hard
+
+"@starknet-io/starknet-types-0104@npm:@starknet-io/types-js@0.10.4, @starknet-io/types-js@npm:0.10.4":
+  version: 0.10.4
+  resolution: "@starknet-io/types-js@npm:0.10.4"
+  checksum: 10/b97c297d69aaf43a8d7151d29e6e87dc223083747d5ad851537a31c9cd37c92649aacb1c50315dca750b12a62c5a8f475be8c2507d7e336d8cdaadfd2243ac9e
+  languageName: node
+  linkType: hard
+
+"@starknet-io/starknet-types-09@npm:@starknet-io/types-js@0.9.2":
+  version: 0.9.2
+  resolution: "@starknet-io/types-js@npm:0.9.2"
+  checksum: 10/e71cc4f69c52e763273013801801fba33831c6bff9cc99fa065648647afba895944fc3b6ee438b004dac81367ccbf572396fd4c8b8f38ea16ecd838da87bd192
+  languageName: node
+  linkType: hard
+
+"@starknet-io/types-js@npm:^0.7.10":
+  version: 0.7.10
+  resolution: "@starknet-io/types-js@npm:0.7.10"
+  checksum: 10/e7e10878d6d576dcd30c6910a819e8e9cbd72102c71a93be7e0282f229d75c5765d2b5d152f7ae0693987cdb00e3d04f02bad371d91f420ddbbed435aadfbe3e
   languageName: node
   linkType: hard
 
@@ -22595,6 +22786,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@wallet-standard/base@npm:^1.1.1":
+  version: 1.1.1
+  resolution: "@wallet-standard/base@npm:1.1.1"
+  checksum: 10/e17022e4252f60baa7b80d8726f10875b6eea6830b94a96d737a181011954d43322c723d11b11bb6c2482c8f40fbc62173ac886ca2e4574f3263f55c97cb563f
+  languageName: node
+  linkType: hard
+
 "@wallet-standard/core@npm:1.0.3":
   version: 1.0.3
   resolution: "@wallet-standard/core@npm:1.0.3"
@@ -22647,6 +22845,15 @@ __metadata:
   dependencies:
     "@wallet-standard/base": "npm:^1.1.0"
   checksum: 10/e046f813ec4bfea172aeb6c11358a962afe8f9a6961453e621d624f89d8b5fc8a44404dacfe18d33be815df6e9117bbf914009f5a9f9ea91ff90a136043fcac8
+  languageName: node
+  linkType: hard
+
+"@wallet-standard/features@npm:^1.1.1":
+  version: 1.1.1
+  resolution: "@wallet-standard/features@npm:1.1.1"
+  dependencies:
+    "@wallet-standard/base": "npm:^1.1.1"
+  checksum: 10/4333c975376df31b153f3a00eb50da1ee3e7234921af7d91d27d903ff01e041f05b434a1aa16847efc18f7221847b616bc3d3ca38f408318434342a056461d9f
   languageName: node
   linkType: hard
 
@@ -23327,6 +23534,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"abi-wan-kanabi@npm:2.2.4":
+  version: 2.2.4
+  resolution: "abi-wan-kanabi@npm:2.2.4"
+  dependencies:
+    ansicolors: "npm:^0.3.2"
+    cardinal: "npm:^2.1.1"
+    fs-extra: "npm:^10.0.0"
+    yargs: "npm:^17.7.2"
+  bin:
+    generate: dist/generate.js
+  checksum: 10/988c9c1cb926307c45ffc568d1b53c226bc986be8017e4f138a520c82ef5b72b3e762084bea2fa2730b3838d6956349a20c9fdcc6f494d5474e80214cc4cd00b
+  languageName: node
+  linkType: hard
+
 "abitype@npm:1.1.0":
   version: 1.1.0
   resolution: "abitype@npm:1.1.0"
@@ -23339,6 +23560,21 @@ __metadata:
     zod:
       optional: true
   checksum: 10/fe445c095dcb255e32c50bb1342a49d32c03def8549347bfe7f73f54ebdc3198adf2af6366af89e1e9bd3d04beab3f22f35e099754655a6becd45e09ca30d375
+  languageName: node
+  linkType: hard
+
+"abitype@npm:^1.0.6, abitype@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "abitype@npm:1.3.0"
+  peerDependencies:
+    typescript: ">=5.0.4"
+    zod: ^3.22.0 || ^4.0.0
+  peerDependenciesMeta:
+    typescript:
+      optional: true
+    zod:
+      optional: true
+  checksum: 10/0155710d8269818a4d89e2c4f58cf2422e960ecd112b886db249519a78b098f9bc39f93fd147a9ab61689cafb196f8d10c5f8e862eb15a77f0dd69420b282c26
   languageName: node
   linkType: hard
 
@@ -25045,15 +25281,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"barcode-detector@npm:^3.0.0":
-  version: 3.2.2
-  resolution: "barcode-detector@npm:3.2.2"
-  dependencies:
-    zxing-wasm: "npm:3.1.3"
-  checksum: 10/94d8bd78e8fa1e977126c11a286d5756fd2f9357352160c1f49c2f00847b1ccd9af69ef73763639cf3cc3ee9deddfab651e3f844eaa97d7b8f1e041bba2060bd
-  languageName: node
-  linkType: hard
-
 "base-64@npm:^0.1.0":
   version: 0.1.0
   resolution: "base-64@npm:0.1.0"
@@ -26470,6 +26697,18 @@ __metadata:
     borc: "npm:^2.1.1"
     pbkdf2: "npm:^3.0.17"
   checksum: 10/6d8c3d2e43750472c901ea18d66d95f54b2274c239bd1c60b7f180cf687457256e7fed2bd009306d04e6d76e93c00804477280a6774be54a92bbdb8b17986c1f
+  languageName: node
+  linkType: hard
+
+"cardinal@npm:^2.1.1":
+  version: 2.1.1
+  resolution: "cardinal@npm:2.1.1"
+  dependencies:
+    ansicolors: "npm:~0.3.2"
+    redeyed: "npm:~2.1.0"
+  bin:
+    cdl: ./bin/cdl.js
+  checksum: 10/caf0d34739ef7b1d80e1753311f889997b62c4490906819eb5da5bd46e7f5e5caba7a8a96ca401190c7d9c18443a7749e5338630f7f9a1ae98d60cac49b9008e
   languageName: node
   linkType: hard
 
@@ -28493,10 +28732,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"decode-uri-component@npm:^0.2.2":
-  version: 0.2.2
-  resolution: "decode-uri-component@npm:0.2.2"
-  checksum: 10/17a0e5fa400bf9ea84432226e252aa7b5e72793e16bf80b907c99b46a799aeacc139ec20ea57121e50c7bd875a1a4365928f884e92abf02e21a5a13790a0f33e
+"decode-uri-component@npm:0.5.1":
+  version: 0.5.1
+  resolution: "decode-uri-component@npm:0.5.1"
+  checksum: 10/4485b391d837a3d1dcbfdd37306dadbf3bf5d963737878d52fc68a94736cb81abaa9fd71ae9c131320a750f6e6c07d936f7c3f6083441ba40dea25eaf577ea6c
   languageName: node
   linkType: hard
 
@@ -29488,9 +29727,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"electron@npm:44.5.1":
-  version: 44.5.1
-  resolution: "electron@npm:44.5.1"
+"electron@npm:44.11.5":
+  version: 44.11.5
+  resolution: "electron@npm:44.11.5"
   dependencies:
     "@electron-internal/extract-zip": "npm:^1.0.1"
     "@electron/get": "npm:^5.0.0"
@@ -29498,7 +29737,7 @@ __metadata:
   bin:
     electron: cli.js
     install-electron: install.js
-  checksum: 10/32893c149eeda3941e40d8bae7a42368301fd4d03dbe60a753055340be55637e3664f1a3a5c775c09ad1e3f57b70ae452c1fe83b2dbf403b7c992419e8d23f8c
+  checksum: 10/e7892f2f61c13a79d35ce6d3e38200ca67d32560febacaaa8a1ffa8b1fa32ce72459740ab9f760018946c25bc959ec5e9c8a9fc904d618a783490bca633cd0cc
   languageName: node
   linkType: hard
 
@@ -31846,23 +32085,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"expo-camera@npm:58.0.10":
-  version: 58.0.10
-  resolution: "expo-camera@npm:58.0.10"
-  dependencies:
-    barcode-detector: "npm:^3.0.0"
-  peerDependencies:
-    expo: "*"
-    react: "*"
-    react-native: "*"
-    react-native-web: "*"
-  peerDependenciesMeta:
-    react-native-web:
-      optional: true
-  checksum: 10/b2280f2004ecac79bae384c822eaf43b44551e60c7e1db9a5af7c0337ea0ffd1f71a43ae40637145de7b51851c029adf75e41e583a587e908adbbd96d41a9f4d
-  languageName: node
-  linkType: hard
-
 "expo-clipboard@npm:~58.0.3":
   version: 58.0.3
   resolution: "expo-clipboard@npm:58.0.3"
@@ -32961,23 +33183,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"follow-redirects@npm:^1.0.0":
-  version: 1.15.3
-  resolution: "follow-redirects@npm:1.15.3"
+"follow-redirects@npm:1.16.2":
+  version: 1.16.2
+  resolution: "follow-redirects@npm:1.16.2"
   peerDependenciesMeta:
     debug:
       optional: true
-  checksum: 10/60d98693f4976892f8c654b16ef6d1803887a951898857ab0cdc009570b1c06314ad499505b7a040ac5b98144939f8597766e5e6a6859c0945d157b473aa6f5f
-  languageName: node
-  linkType: hard
-
-"follow-redirects@npm:^1.16.0":
-  version: 1.16.1
-  resolution: "follow-redirects@npm:1.16.1"
-  peerDependenciesMeta:
-    debug:
-      optional: true
-  checksum: 10/269c9f38e4bb413d7ab224fb5aa733118288a18e84d4d0a22821a850574624a55d45f2c6735fc09fc1cceedb6343a5539daf6d2dd70bce8980c8336d230a2f50
+  checksum: 10/3303addfa9aaf145022c2faa76ecba8052fe325bce00f3992ca2b13f3295590d6a64828c128cfcbc9678569f2f98fbd190d6ca5f505857b07eea9867008a38a3
   languageName: node
   linkType: hard
 
@@ -34320,6 +34532,13 @@ __metadata:
     readable-stream: "npm:^2.0.1"
     wbuf: "npm:^1.1.0"
   checksum: 10/6910e4b9d943a78fd8e84ac42729fdab9bd406789d6204ad160af9dc5aa4750fc01f208249bf7116c11dc0678207a387b4ade24e4b628b95385b251ceeeb719c
+  languageName: node
+  linkType: hard
+
+"hpke@npm:1.0.6":
+  version: 1.0.6
+  resolution: "hpke@npm:1.0.6"
+  checksum: 10/18573f5ee68ac2afafe158250cc068ce041103cbfe75eefddc67e082129704fe808f034e8c86bd76eb3571e459f007966539bd2816cf07a53f4fa267c952002c
   languageName: node
   linkType: hard
 
@@ -36158,15 +36377,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jcore-react-native@https://github.com/OneKeyHQ/jcore-react-native.git#4bfbbddbbeb9f295d3ee3eda9e39129a14e99d2c":
-  version: 2.3.2
-  resolution: "jcore-react-native@https://github.com/OneKeyHQ/jcore-react-native.git#commit=4bfbbddbbeb9f295d3ee3eda9e39129a14e99d2c"
-  peerDependencies:
-    react-native: ">= 0.60"
-  checksum: 10/f101f871f043f355968154d826d5ccb83547089367959bf005b443b9825f4ee2bdfcdedb4d2552bc27a17937bf7ae6d843f897f4ab872331efae717d5de2fa9b
-  languageName: node
-  linkType: hard
-
 "jest-changed-files@npm:^29.7.0":
   version: 29.7.0
   resolution: "jest-changed-files@npm:29.7.0"
@@ -37036,29 +37246,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"joi@npm:17.13.7":
-  version: 17.13.7
-  resolution: "joi@npm:17.13.7"
+"joi@npm:17.13.9":
+  version: 17.13.9
+  resolution: "joi@npm:17.13.9"
   dependencies:
     "@hapi/hoek": "npm:^9.3.0"
     "@hapi/topo": "npm:^5.1.0"
     "@sideway/address": "npm:^4.1.5"
     "@sideway/formula": "npm:^3.0.1"
     "@sideway/pinpoint": "npm:^2.0.0"
-  checksum: 10/fad61c93d40faa1ec3c96c600ac2f865eaa6ee7dd2a3f342c2bb8fa613463ec1e3f2b8541959e010d63a350214412ec14982e062bc90e20ea5d39426dd331b5a
-  languageName: node
-  linkType: hard
-
-"joi@npm:^17.2.1":
-  version: 17.13.3
-  resolution: "joi@npm:17.13.3"
-  dependencies:
-    "@hapi/hoek": "npm:^9.3.0"
-    "@hapi/topo": "npm:^5.1.0"
-    "@sideway/address": "npm:^4.1.5"
-    "@sideway/formula": "npm:^3.0.1"
-    "@sideway/pinpoint": "npm:^2.0.0"
-  checksum: 10/4c150db0c820c3a52f4a55c82c1fc5e144a5b5f4da9ffebc7339a15469d1a447ebb427ced446efcb9709ab56bd71a06c4c67c9381bc1b9f9ae63fc7c89209bdf
+  checksum: 10/879e9664049463d8fd9387be3813c5c8a29987de82b045688b1b3a69473cb3895200e4fe76d9b329f3522228722f94c5e9117fa45094e3d7443b0a501b161764
   languageName: node
   linkType: hard
 
@@ -37091,13 +37288,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jpush-react-native@https://github.com/OneKeyHQ/jpush-react-native.git#33eca9ebd18aba2ed6810f26f00add94211d9156":
-  version: 3.2.1
-  resolution: "jpush-react-native@https://github.com/OneKeyHQ/jpush-react-native.git#commit=33eca9ebd18aba2ed6810f26f00add94211d9156"
+"jpush-react-native@npm:@onekeyfe/react-native-jpush@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-jpush@npm:6.8.0-55"
   peerDependencies:
-    jcore-react-native: ">= 1.9.3"
-    react-native: ">= 0.50"
-  checksum: 10/3f5f6a0089d428f3c9d3c1a139d0b686e8468b8c205ae67e97e3f07226ec789e7b12cc08001a2809c8fcb907c4065fd1f4ea9bee04f9490141cab407c41d2830
+    "@onekeyfe/react-native-native-logger": "*"
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/84a2afc100785a531ebdcf51557ecda5d0dad30dfa46d9dafb2e3a3fc9112db9289b1125824cff733024a084e4a69fbf472b6d4fb201c8a16e4bb1cd72bece1b
   languageName: node
   linkType: hard
 
@@ -38366,6 +38565,13 @@ __metadata:
   bin:
     loose-envify: cli.js
   checksum: 10/6517e24e0cad87ec9888f500c5b5947032cdfe6ef65e1c1936a0c48a524b81e65542c9c3edc91c97d5bddc806ee2a985dbc79be89215d613b1de5db6d1cfe6f4
+  languageName: node
+  linkType: hard
+
+"lossless-json@npm:^4.2.0":
+  version: 4.3.1
+  resolution: "lossless-json@npm:4.3.1"
+  checksum: 10/15d41ebc7b2c4a20e62b1041542f21895a457d8fa26120c5d68837b1e6426e944588ea56cd67763607b8481915e317c0cfa346436e60b0b2188a24db4932b936
   languageName: node
   linkType: hard
 
@@ -40101,10 +40307,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-forge@npm:1.4.0":
-  version: 1.4.0
-  resolution: "node-forge@npm:1.4.0"
-  checksum: 10/d70fd769768e646eda73343d4d4105ccb6869315d975905a22117431c04ae5b6df6c488e34ed275b1a66b50195a09b84b5c8aeca3b8605c20605fcb8e9f109d9
+"node-forge@npm:1.4.1":
+  version: 1.4.1
+  resolution: "node-forge@npm:1.4.1"
+  checksum: 10/1fd7578cfc50c2900cbc9d5742ce273449e2ff5b57b00ec9ca4d3d931b397ffc646177749ec649cc87910fc93ceed084611f8d62b6fe727a2bfc5169f50f3f6d
   languageName: node
   linkType: hard
 
@@ -40622,6 +40828,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"ohttp-ts@npm:0.3.0":
+  version: 0.3.0
+  resolution: "ohttp-ts@npm:0.3.0"
+  dependencies:
+    hpke: "npm:1.0.6"
+    quicvarint: "npm:0.1.6"
+  checksum: 10/e0379243f43da9ca2b2834d3616446b6243af23909ecb933ea68d2472290df397c371e2a69ba07b9030fb72536ad55e7e75ddbf79c9d48f4dd6f3a2a41805912
+  languageName: node
+  linkType: hard
+
 "omggif@npm:^1.0.10, omggif@npm:^1.0.9":
   version: 1.0.10
   resolution: "omggif@npm:1.0.10"
@@ -40831,6 +41047,49 @@ __metadata:
     typescript:
       optional: true
   checksum: 10/c485c810d5b1e78fcb89d6f19dbf01ae90ad39d7746593620ccf4bf5ddb799b369dc3b56d625c80b9546ab2eb7231b841b46c4c6776f87926bde07999e0b82be
+  languageName: node
+  linkType: hard
+
+"ox@npm:^0.4.4":
+  version: 0.4.4
+  resolution: "ox@npm:0.4.4"
+  dependencies:
+    "@adraffy/ens-normalize": "npm:^1.10.1"
+    "@noble/curves": "npm:^1.6.0"
+    "@noble/hashes": "npm:^1.5.0"
+    "@scure/bip32": "npm:^1.5.0"
+    "@scure/bip39": "npm:^1.4.0"
+    abitype: "npm:^1.0.6"
+    eventemitter3: "npm:5.0.1"
+  peerDependencies:
+    typescript: ">=5.4.0"
+  peerDependenciesMeta:
+    typescript:
+      optional: true
+  checksum: 10/7e6624a91b2064c160af1bde0febb8044a35a4353885afa1cf2993f4755cad5f485857469393455a4fce3f4bc0e95f18b3dd34d5f59fd07c25fcc7ddb3047bf4
+  languageName: node
+  linkType: hard
+
+"ox@npm:^1.6.2":
+  version: 1.7.5
+  resolution: "ox@npm:1.7.5"
+  dependencies:
+    "@adraffy/ens-normalize": "npm:^1.11.0"
+    "@noble/ciphers": "npm:^2.2.0"
+    "@noble/curves": "npm:^2.2.0"
+    "@noble/hashes": "npm:^2.2.0"
+    "@noble/post-quantum": "npm:^0.6.1"
+    "@scure/bip32": "npm:^2.0.0"
+    "@scure/bip39": "npm:^2.0.0"
+    abitype: "npm:^1.3.0"
+    eventemitter3: "npm:5.0.1"
+    zod: "npm:^4.4.3"
+  peerDependencies:
+    typescript: ">=5.4.0"
+  peerDependenciesMeta:
+    typescript:
+      optional: true
+  checksum: 10/473f354149e325c0e5a19f2f1201ba3854e2df8d38efc55a142d1c5e1f79c66bb322f9d5500291240b62a2fa07238a69dc5206d1de4f681673b429a8de881059
   languageName: node
   linkType: hard
 
@@ -43107,6 +43366,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"quicvarint@npm:0.1.6":
+  version: 0.1.6
+  resolution: "quicvarint@npm:0.1.6"
+  checksum: 10/6277d3da0c060bc44922f15127003ebc673a0801e50495a4d7b0bd76db1eb4eecaf5cd42c5017362aa12f061915651ea0fe17dd1932b4ea18364db958256eb27
+  languageName: node
+  linkType: hard
+
 "r-json@npm:^1.2.10":
   version: 1.3.0
   resolution: "r-json@npm:1.3.0"
@@ -43403,13 +43669,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-aes-crypto@npm:@onekeyfe/react-native-aes-crypto@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-aes-crypto@npm:6.7.0-62"
+"react-native-aes-crypto@npm:@onekeyfe/react-native-aes-crypto@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-aes-crypto@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/49c9dee9f98d184aba6b2f8f8dafe8874e18f4eb759b5a8e914e4d9ea5b28ed0a625ec334f0be2dbe2677d0ee795c26c7aeed1a50bddd1c1aff1f87e950f249a
+  checksum: 10/98a626a78e6e7e4f913bc3c9fb7bf5475b0f2a41a0a6f8468556b27ad2c39deadb0fe31e7523d10c9e09977ad8361b634ce145cd2e95e927e9ff11ef6948d451
   languageName: node
   linkType: hard
 
@@ -43444,16 +43710,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-camera-kit@npm:17.0.1":
-  version: 17.0.1
-  resolution: "react-native-camera-kit@npm:17.0.1"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-  checksum: 10/3c91c005c380e6c8c064adc61faf2d18d3e1579e3c5759ee32451b963d97ee166a72194b63a1488d76ecc4ce7015b255dc0f91f13a9db21acbec2f33a6b4e4ed
-  languageName: node
-  linkType: hard
-
 "react-native-canvas@npm:^0.1.39":
   version: 0.1.39
   resolution: "react-native-canvas@npm:0.1.39"
@@ -43465,13 +43721,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-cloud-fs@npm:@onekeyfe/react-native-cloud-fs@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-cloud-fs@npm:6.7.0-62"
+"react-native-cloud-fs@npm:@onekeyfe/react-native-cloud-fs@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-cloud-fs@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/b11fe0ed4b64162f1bae478fb3b1bb272543cab9a25dcffc7d3e635237fac2f7d361ee030c20b057374585ec5b8537f8687b82c5711a81936c2d3a0120db2ef3
+  checksum: 10/d805a08c196940d14ce9140465e85ebf0325d3dcdd1680c5eaff8a4feca7b6e7f03008fb3bdab9173f788ac4bb5fe41954c6850e485f6d2aae38cd986c6ccff1
   languageName: node
   linkType: hard
 
@@ -43545,13 +43801,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-dns-lookup@npm:@onekeyfe/react-native-dns-lookup@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-dns-lookup@npm:6.7.0-62"
+"react-native-dns-lookup@npm:@onekeyfe/react-native-dns-lookup@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-dns-lookup@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/2cad8e227feb13b32bb7b67f1d9fab7172aeba3039ab40ea169f25878713e018f17874350ec508cd7c804797b8e398a904865dd1f2d9a65fafb53e30f9ebde32
+  checksum: 10/71d6d9ffa03540f946f43215b200776ee952efebca0af851b67cbc39fbef7c2c3ddacb046f5f4c61e2a2bd50852168acbb412055f13918ca7187a96b4e9b3d0a
   languageName: node
   linkType: hard
 
@@ -43568,13 +43824,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-fast-pbkdf2@npm:@onekeyfe/react-native-pbkdf2@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-pbkdf2@npm:6.7.0-62"
+"react-native-fast-pbkdf2@npm:@onekeyfe/react-native-pbkdf2@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-pbkdf2@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/a35d065153fe9b408e7e89ac3e9e0f8386e311f36a004b5696b65542a794c018704b88cba0480d20b16ad68cd7227e58c48367e70fc0d42dcaae9cb6ef490f45
+  checksum: 10/aac3a66a78e8be9efbbc6830c8099895dc1065f34cc8a0bee2b3e293dc63094233d33956bfb42f5e39bfb2db98a89b7e7b87fe5285634f6763e238aa6acc6acf
   languageName: node
   linkType: hard
 
@@ -43606,9 +43862,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-get-random-values@npm:@onekeyfe/react-native-get-random-values@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-get-random-values@npm:6.7.0-62"
+"react-native-get-random-values@npm:@onekeyfe/react-native-get-random-values@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-get-random-values@npm:6.8.0-55"
   dependencies:
     expo-crypto: "npm:57.0.1"
     fast-base64-decode: "npm:2.0.0"
@@ -43618,7 +43874,7 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/d91bb00d163d5569e87459021c763b9ca9ba9b6cd64414e0d0820c76af939b5d7ec55b8d92dd0cef0d39add69d1e387243ae266edc7d13dcab27eb1b376e3bde
+  checksum: 10/1b55b06c54a7413d36bb60743d04de257dd44de6180d0ec6c05e457612b2f2d1dbe61eb6c988b982b1d522f09111ba867a1f2e9d87ae385c9eb4ecdb7ecc3aaf
   languageName: node
   linkType: hard
 
@@ -43754,13 +44010,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-network-info@npm:@onekeyfe/react-native-network-info@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-network-info@npm:6.7.0-62"
+"react-native-network-info@npm:@onekeyfe/react-native-network-info@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-network-info@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/92706b521e53540bf3bd080066cbb11028264f3779ac8d1d70831ee9353ae5cea5d06ac20ef513ccdcba37e686bd2171225b3ef9448469d25078a0b79f38c50c
+  checksum: 10/e79737d6576d0e8c852ab3ce29f6a7bb66fab8e007b3648296e90a6ccc4f0ea5aae6d2d69beb4f0839574ce3595a91f040b1061baf6d0641a6ddc2e7cf82d5ab
   languageName: node
   linkType: hard
 
@@ -43784,15 +44040,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-pager-view@npm:6.7.0-62"
+"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-pager-view@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/043d87372f0b3f2c112141e13e52784a1d2c8067dd995755a2568a3fb4e6dd414a947a500197390a2ebb785debe39fd00f60fae1e0eb0df2653718c33b182f0b
+  checksum: 10/2ec32e21468451b32762af3773a78f9a0d7fdc2d3ff5c32c3513c703bd19c7e56f90a585d53fae41d99062c240665cfb77741449a00f1abf2133dd6a9bc72802
   languageName: node
   linkType: hard
 
@@ -43821,13 +44077,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-ping@npm:@onekeyfe/react-native-ping@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-ping@npm:6.7.0-62"
+"react-native-ping@npm:@onekeyfe/react-native-ping@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-ping@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/b9d5cb97e0efe8f8ef6189225e10478c3b95cbe32b45c72a8cd39bcb001dcd5124139619afa3d86bf76046da86bf3242534f3f5bb3d46d698e822edfa1399150
+  checksum: 10/c263831456f5f62cb53ebd31d240616cde6cc5fb3d3f052df90040c7757efe6155dc93bebc4a79e5745bf9c0d2e4d4b3e2a25fbb3f385ddbda30f5ad4149e348
   languageName: node
   linkType: hard
 
@@ -44010,13 +44266,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-tcp-socket@npm:@onekeyfe/react-native-tcp-socket@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-tcp-socket@npm:6.7.0-62"
+"react-native-tcp-socket@npm:@onekeyfe/react-native-tcp-socket@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-tcp-socket@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/1817d317a97b9ae85a521b72a00155f03e349ae5e397168ee70ca7e5651f98d67ed1a5f0beaa39a7002b5069a835af845c83b12109d0818b01af4121603dbd2b
+  checksum: 10/0dd5f3c600dcde0ed9b40bd1860d6ccb8abc56abac099a30eb0a158bd779bd444780a320a170e675e6c2d15cbaeb104c9fb20104876e76ee134fe435dfe9fdf2
   languageName: node
   linkType: hard
 
@@ -44104,13 +44360,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-webview-cleaner@npm:@onekeyfe/react-native-webview-cleaner@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-webview-cleaner@npm:6.7.0-62"
+"react-native-webview-cleaner@npm:@onekeyfe/react-native-webview-cleaner@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-webview-cleaner@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/cf1923b56371f0b99eadb4477a5505a7b8600b94a8e8e44e462e13457b87ffb48ea64f814314fdec8b2552a589a212e3087e3718ee9f181bca7ad140afcf4aad
+  checksum: 10/03d96f916530bae8c64e5254ee2c184d5427f77cd47add3dcfd8e14b44506691fc1c6e3601b577b56c376545f2ec9f4e493662aad1402029afba08c32d767289
   languageName: node
   linkType: hard
 
@@ -44156,14 +44412,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-zip-archive@npm:@onekeyfe/react-native-zip-archive@6.7.0-62":
-  version: 6.7.0-62
-  resolution: "@onekeyfe/react-native-zip-archive@npm:6.7.0-62"
+"react-native-zip-archive@npm:@onekeyfe/react-native-zip-archive@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-zip-archive@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/0cc7f6af3fa245f79016f1728ab74daba1c6e9ecf7bb5d119ab834eeb743819fcc1d8b16459132e10b87dd2b82a10e08acc698f7c70ee72b4304d3802ea5f10a
+  checksum: 10/e41c231216b73822042522c08053fd28013c7aef77e95ff42c075a2feeea1966b7807fda48d3a93aef97bc79a95d9e14b7a93e583d3deb27c8affe55bb480e76
   languageName: node
   linkType: hard
 
@@ -44557,6 +44813,15 @@ __metadata:
     indent-string: "npm:^4.0.0"
     strip-indent: "npm:^3.0.0"
   checksum: 10/fa1ef20404a2d399235e83cc80bd55a956642e37dd197b4b612ba7327bf87fa32745aeb4a1634b2bab25467164ab4ed9c15be2c307923dd08b0fe7c52431ae6b
+  languageName: node
+  linkType: hard
+
+"redeyed@npm:~2.1.0":
+  version: 2.1.1
+  resolution: "redeyed@npm:2.1.1"
+  dependencies:
+    esprima: "npm:~4.0.0"
+  checksum: 10/86880f97d54bb55bbf1c338e27fe28f18f52afc2f5afa808354a09a3777aa79b4f04e04844350d7fec80aa2d299196bde256b21f586e7e5d9b63494bd4a9db27
   languageName: node
   linkType: hard
 
@@ -45992,14 +46257,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ses@npm:2.1.0":
-  version: 2.1.0
-  resolution: "ses@npm:2.1.0"
+"ses@npm:2.3.0":
+  version: 2.3.0
+  resolution: "ses@npm:2.3.0"
   dependencies:
     "@endo/cache-map": "npm:^1.1.0"
     "@endo/env-options": "npm:^1.1.11"
-    "@endo/immutable-arraybuffer": "npm:^1.1.2"
-  checksum: 10/a7b4cca1a4dadfa1a319f49e7addf52cb5efb5cb2767534d2a8bed682c2d8b81a96a320407ba5af5a762f24c07cb08a10d41acbe1ae5057595ad909a6b0a5cdf
+    "@endo/immutable-arraybuffer": "npm:^2.0.0"
+  checksum: 10/67fd3dcf5171ea64edd83e66b9f2eb4904ba56177f5f3c6beea32762cf46ea1db188a42691b1a6f747bef21b63ba30916b117feaa2f12e1e9d56636c04926297
   languageName: node
   linkType: hard
 
@@ -46618,16 +46883,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sonner@npm:^1.4.41":
-  version: 1.4.41
-  resolution: "sonner@npm:1.4.41"
-  peerDependencies:
-    react: ^18.0.0
-    react-dom: ^18.0.0
-  checksum: 10/f300db8b2603e72fad94d895935c17f13c93b91396333a7f77f028c1d0f605d9929ea0c36ead1df0b4ded66dfaa7a20c58cd9bd31b70f6efcd0fbcce91e4487f
-  languageName: node
-  linkType: hard
-
 "sort-keys-length@npm:^1.0.0":
   version: 1.0.1
   resolution: "sort-keys-length@npm:1.0.1"
@@ -46959,6 +47214,26 @@ __metadata:
   version: 2.1.0
   resolution: "standard-as-callback@npm:2.1.0"
   checksum: 10/88bec83ee220687c72d94fd86a98d5272c91d37ec64b66d830dbc0d79b62bfa6e47f53b71646011835fc9ce7fae62739545d13124262b53be4fbb3e2ebad551c
+  languageName: node
+  linkType: hard
+
+"starknet@npm:10.8.0":
+  version: 10.8.0
+  resolution: "starknet@npm:10.8.0"
+  dependencies:
+    "@noble/curves": "npm:~1.7.0"
+    "@noble/hashes": "npm:~1.6.0"
+    "@scure/base": "npm:~1.2.1"
+    "@scure/starknet": "npm:1.1.0"
+    "@starknet-io/get-starknet-wallet-standard": "npm:^5.0.0"
+    "@starknet-io/get-starknet-wallet-standard-v6": "npm:@starknet-io/get-starknet-wallet-standard@6.0.6"
+    "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2"
+    "@starknet-io/starknet-types-0103": "npm:@starknet-io/types-js@0.10.3"
+    "@starknet-io/starknet-types-0104": "npm:@starknet-io/types-js@0.10.4"
+    "@starknet-io/starknet-types-09": "npm:@starknet-io/types-js@0.9.2"
+    abi-wan-kanabi: "npm:2.2.4"
+    lossless-json: "npm:^4.2.0"
+  checksum: 10/2ab767235d53ef1888f71d163553de351772921ae28fbbc166b105a96f7053a9c54d7714049464679d2227d952505d6a51427765133af836c27a782acbbc4107
   languageName: node
   linkType: hard
 
@@ -51960,6 +52235,13 @@ __metadata:
   version: 3.25.76
   resolution: "zod@npm:3.25.76"
   checksum: 10/f0c963ec40cd96858451d1690404d603d36507c1fc9682f2dae59ab38b578687d542708a7fdbf645f77926f78c9ed558f57c3d3aa226c285f798df0c4da16995
+  languageName: node
+  linkType: hard
+
+"zod@npm:^4.4.3":
+  version: 4.6.5
+  resolution: "zod@npm:4.6.5"
+  checksum: 10/db004952e4dc6eab38b70f0cdef9251a65da84f5d08c5a0ef85e2590cfa9c477544ce734161ff5c05f89a15f0967137607a7feb16716195e04965f030db47213
   languageName: node
   linkType: hard
 

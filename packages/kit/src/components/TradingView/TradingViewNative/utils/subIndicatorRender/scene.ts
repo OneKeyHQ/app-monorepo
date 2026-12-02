@@ -29,6 +29,11 @@ import type {
   ITradingViewNativeChartScenePaintStyle,
 } from '../chartScene';
 
+const CIRCLE_SERIES_MIN_RADIUS = 1;
+const CIRCLE_SERIES_MAX_RADIUS = 2.5;
+// Share of the candle body width a circle takes, so adjacent circles never touch.
+const CIRCLE_SERIES_BODY_WIDTH_RATIO = 0.35;
+
 interface ISubIndicatorSceneItem {
   item:
     | ITradingViewNativeSubIndicatorRenderBand
@@ -44,6 +49,7 @@ interface IAppendSubIndicatorCommandsOptions {
   chartWidth: number;
   commands: ITradingViewNativeChartSceneCommand[];
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
+  dividerRightEdgeX?: number;
   endIndex: number;
   getPointX: (index: number) => number;
   layouts: readonly ITradingViewNativeSubIndicatorPaneLayout[];
@@ -324,6 +330,55 @@ function appendBarSeriesCommands({
   }
 }
 
+function appendCircleSeriesCommands({
+  candleBodyWidth,
+  commands,
+  endIndex,
+  getPointX,
+  layout,
+  series,
+  startIndex,
+}: Pick<
+  IAppendSubIndicatorCommandsOptions,
+  'candleBodyWidth' | 'commands' | 'endIndex' | 'getPointX' | 'startIndex'
+> & {
+  layout: ITradingViewNativeSubIndicatorPaneLayout;
+  series: ITradingViewNativeSubIndicatorRenderSeries;
+}) {
+  'worklet';
+
+  if (!layout.range) {
+    return;
+  }
+  const baselineY = getTradingViewNativeSubIndicatorY({
+    bottom: layout.plotBottom,
+    range: layout.range,
+    top: layout.plotTop,
+    value: series.style.baseline,
+  });
+  const radius = Math.min(
+    Math.max(
+      candleBodyWidth * CIRCLE_SERIES_BODY_WIDTH_RATIO,
+      CIRCLE_SERIES_MIN_RADIUS,
+    ),
+    CIRCLE_SERIES_MAX_RADIUS,
+  );
+  const lastIndex = Math.min(endIndex, series.values.length);
+  for (let index = Math.max(startIndex, 0); index < lastIndex; index += 1) {
+    const value = series.values[index];
+    if (value !== null && value !== undefined && Number.isFinite(value)) {
+      commands.push({
+        customPaintId: getSeriesPointPaintId({ index, layout, series }),
+        cx: getPointX(index),
+        cy: baselineY,
+        kind: 'circle',
+        paint: 'axisText',
+        radius,
+      });
+    }
+  }
+}
+
 function appendPlotFillCommands({
   commands,
   endIndex,
@@ -515,6 +570,16 @@ function appendSceneItem({
   }
   if (series.style.type === 'line') {
     appendLineSeriesCommands({
+      commands,
+      endIndex,
+      getPointX,
+      layout,
+      series,
+      startIndex,
+    });
+  } else if (series.style.type === 'circles') {
+    appendCircleSeriesCommands({
+      candleBodyWidth,
       commands,
       endIndex,
       getPointX,
@@ -738,6 +803,7 @@ export function appendTradingViewNativeSubIndicatorCommands({
   chartWidth,
   commands,
   customPaintStyles,
+  dividerRightEdgeX,
   endIndex,
   getPointX,
   layouts,
@@ -751,7 +817,7 @@ export function appendTradingViewNativeSubIndicatorCommands({
       kind: 'line',
       paint: 'gridSolidLine',
       x1: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-      x2: priceAxisX,
+      x2: dividerRightEdgeX ?? priceAxisX,
       y1: layout.top,
       y2: layout.top,
     });

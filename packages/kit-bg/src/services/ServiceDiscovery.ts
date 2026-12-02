@@ -1,10 +1,6 @@
 import { isNil, isNumber } from 'lodash';
 import WebViewCleaner from 'react-native-webview-cleaner';
 
-import type {
-  IBrowserBookmark,
-  IBrowserHistory,
-} from '@onekeyhq/kit/src/views/Discovery/types';
 import {
   backgroundClass,
   backgroundMethod,
@@ -33,6 +29,8 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EHostSecurityLevel,
+  type IBrowserBookmark,
+  type IBrowserHistory,
   type ICategory,
   type IDApp,
   type IDiscoveryHomePageData,
@@ -71,22 +69,24 @@ class ServiceDiscovery extends ServiceBase {
   }
 
   @backgroundMethod()
-  async fetchHistoryData(page = 1, pageSize = 15) {
-    const start = (page - 1) * pageSize;
-    const end = start + pageSize;
+  async fetchHistoryData(
+    page = 1,
+    pageSize = 15,
+  ): Promise<{ data: IBrowserHistory[]; hasMore: boolean }> {
+    const end = page * pageSize;
     const result =
       await this.backgroundApi.simpleDb.browserHistory.getRawData();
     const history = result?.data;
     if (!Array.isArray(history)) {
-      return [];
+      return { data: [], hasMore: false };
     }
-    const data = history.slice(0, Math.min(history.length, end));
-    return Promise.all(
-      data.map(async (i) => ({
+    const data = await Promise.all(
+      history.slice(0, end).map(async (i) => ({
         ...i,
         logo: i.logo || (await this.buildWebsiteIconUrl(i.url)),
       })),
     );
+    return { data, hasMore: end < history.length };
   }
 
   @backgroundMethod()

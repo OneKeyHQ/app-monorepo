@@ -24,6 +24,7 @@ import type {
   MarketChangeModel,
   MarketRow,
   MarketRowStyle,
+  NativeListContextMenu,
   NativeListSnapshot,
   NativeListTheme,
   RowModel,
@@ -395,6 +396,46 @@ function resolveLongPressActionKey({
   return undefined;
 }
 
+export const WATCHLIST_MOVE_TO_TOP_ACTION = 'watchlist-move-to-top';
+export const WATCHLIST_ADD_ACTION = 'watchlist-add';
+export const WATCHLIST_REMOVE_ACTION = 'watchlist-remove';
+
+const WATCHLIST_MENU_ACTIONS = {
+  moveToTop: {
+    actionKey: WATCHLIST_MOVE_TO_TOP_ACTION,
+    iosSystemImage: 'arrow.up.to.line',
+    icon: 'AlignTopOutline',
+  },
+  add: {
+    actionKey: WATCHLIST_ADD_ACTION,
+    iosSystemImage: 'star',
+    icon: 'StarOutline',
+  },
+  remove: {
+    actionKey: WATCHLIST_REMOVE_ACTION,
+    iosSystemImage: 'star.slash',
+    icon: 'DeleteOutline',
+    destructive: true,
+  },
+} as const;
+
+export type IWatchlistMenuEntry = keyof typeof WATCHLIST_MENU_ACTIONS;
+
+// The Market long-press menus as native menus. Where NativeList presents one
+// (iOS 16+ and Android) it replaces the row's `longPressActionKey`; otherwise
+// that key keeps opening the inline action bar.
+export function buildWatchlistContextMenu(
+  entries: readonly IWatchlistMenuEntry[],
+  titles: Readonly<Record<IWatchlistMenuEntry, string>>,
+): NativeListContextMenu {
+  return {
+    actions: entries.map((entry) => ({
+      ...WATCHLIST_MENU_ACTIONS[entry],
+      title: titles[entry],
+    })),
+  };
+}
+
 export function buildTokenMarketRow({
   item,
   presentation,
@@ -410,7 +451,11 @@ export function buildTokenMarketRow({
 }): IResponsiveMarketRow {
   const key = marketTokenKey(item);
   const isPerp = Boolean(item.perpsCoin);
-  const price = formatNumber(item.price, 'price', { currency: '$' });
+  const price = formatNumber(
+    Number.isFinite(item.price) ? item.price : undefined,
+    'price',
+    { currency: '$' },
+  );
   const rawChange = item.priceChangeRaw === '-' ? '-' : item.change24h;
   const change = buildChange(rawChange, presentation);
   const dexLabel = item.perpsCoin
@@ -875,6 +920,7 @@ const MARKET_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
   'metrics',
   'style',
   'accessibilityLabel',
+  'contextMenu',
 ]);
 
 export function buildMarketNativeRowPatches(

@@ -6,6 +6,10 @@ import { EGalleryRoutes } from '@onekeyhq/shared/src/routes';
 const ComponentsScreen = LazyLoadPage(
   () => import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components'),
 );
+const SesHardenRuntimeCheckGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Setting/pages/DevSesHardenRuntimeCheck'),
+);
 const PrivacyTokenDetailsGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyTokenDetails'),
@@ -26,6 +30,11 @@ const SendGallery = LazyLoadPage(
 const ErrorToastGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ErrorToastGallery'),
+);
+
+const ToastGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ToastGallery'),
 );
 
 const FirmwareArtifactGallery = LazyLoadPage(
@@ -352,6 +361,10 @@ export const galleryScreenList: {
 }[] = [
   { name: EGalleryRoutes.Components, component: ComponentsScreen },
   {
+    name: EGalleryRoutes.ComponentSesHardenRuntimeCheck,
+    component: SesHardenRuntimeCheckGallery,
+  },
+  {
     name: EGalleryRoutes.ComponentPrivacyTokenDetails,
     component: PrivacyTokenDetailsGallery,
   },
@@ -423,6 +436,7 @@ export const galleryScreenList: {
   { name: EGalleryRoutes.ComponentJotaiGlobal, component: JotaiGlobalGallery },
   { name: EGalleryRoutes.ComponentLocalDB, component: LocalDBGallery },
   { name: EGalleryRoutes.ComponentErrorToast, component: ErrorToastGallery },
+  { name: EGalleryRoutes.ComponentToast, component: ToastGallery },
   {
     name: EGalleryRoutes.ComponentFirmwareArtifact,
     component: FirmwareArtifactGallery,
