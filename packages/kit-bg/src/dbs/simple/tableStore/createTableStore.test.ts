@@ -130,6 +130,30 @@ describe('createTableStore (IndexedDB backend)', () => {
     await store.deleteById('2');
     expect(await store.count()).toBe(2);
   });
+
+  it('supports streaming substring search with limit and offset', async () => {
+    await store.upsertMany([
+      { id: '1', url: 'https://alpha.example', sortOrder: 10 },
+      { id: '2', url: 'https://onekey.so/swap', sortOrder: 20 },
+      { id: '3', url: 'https://onekey.so/earn', sortOrder: 30 },
+    ]);
+
+    expect(
+      await store.list({
+        search: { columns: ['url'], query: 'ONEKEY' },
+        limit: 1,
+        offset: 0,
+      }),
+    ).toEqual([{ id: '3', url: 'https://onekey.so/earn', sortOrder: 30 }]);
+
+    expect(
+      await store.list({
+        search: { columns: ['url'], query: 'onekey' },
+        limit: 1,
+        offset: 1,
+      }),
+    ).toEqual([{ id: '2', url: 'https://onekey.so/swap', sortOrder: 20 }]);
+  });
 });
 
 describe('createTableStore.native (SQLite backend)', () => {
@@ -183,5 +207,22 @@ describe('createTableStore.native (SQLite backend)', () => {
     const sqlTexts = executedStatements.map((s) => s.sql);
     expect(sqlTexts).toContain('PRAGMA wal_checkpoint(TRUNCATE);');
     expect(sqlTexts).toContain('VACUUM;');
+  });
+
+  it('builds escaped parameterized LIKE predicates for search pushdown', async () => {
+    const store = createSqliteTableStore(testSchema);
+
+    await store.list({
+      search: { columns: ['url'], query: '100%_test' },
+      limit: 25,
+      offset: 5,
+    });
+
+    const selectStmt = executedStatements.find((s) =>
+      s.sql.includes("LOWER(url) LIKE ? ESCAPE '\\'"),
+    );
+    expect(selectStmt).toBeDefined();
+    expect(selectStmt?.sql).toContain('LIMIT ? OFFSET ?');
+    expect(selectStmt?.params).toEqual(['%100\\%\\_test%', 25, 5]);
   });
 });

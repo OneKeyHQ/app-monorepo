@@ -71,7 +71,7 @@ class ServiceDiscovery extends ServiceBase {
   @backgroundMethod()
   async fetchHistoryData(
     page = 1,
-    pageSize = 15,
+    pageSize = 25,
   ): Promise<{ data: IBrowserHistory[]; hasMore: boolean }> {
     const end = page * pageSize;
     const { data: history, total } =
@@ -359,33 +359,40 @@ class ServiceDiscovery extends ServiceBase {
       | undefined,
   ): Promise<IBrowserHistory[]> {
     const { generateIcon, sliceCount, keyword } = options ?? {};
+    const limit = isNumber(sliceCount)
+      ? Math.max(0, Math.floor(sliceCount))
+      : undefined;
     let dataSource: IBrowserHistory[];
-    if (!keyword && isNumber(sliceCount)) {
-      const limit = Math.max(0, Math.floor(sliceCount));
-      if (limit === 0) {
-        dataSource = [];
-      } else {
-        const page = await this.backgroundApi.simpleDb.browserHistory.getPage({
+    if (limit === 0) {
+      dataSource = [];
+    } else if (keyword) {
+      // Pre-filter in SQLite/IndexedDB so non-matching rows never enter JS
+      // memory, then run Fuse on the bounded candidates for match highlights
+      // and ranking parity.
+      const candidates =
+        await this.backgroundApi.simpleDb.browserHistory.search({
+          keyword,
           limit,
-          offset: 0,
         });
-        dataSource = page.data;
+      const fuse = buildFuse(candidates, { keys: ['title', 'url'] });
+      dataSource = fuse.search(keyword).map((i) => ({
+        ...i.item,
+        titleMatch: i.matches?.find((v) => v.key === 'title'),
+        urlMatch: i.matches?.find((v) => v.key === 'url'),
+      }));
+      if (limit !== undefined) {
+        dataSource = dataSource.slice(0, limit);
       }
+    } else if (limit !== undefined) {
+      const page = await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit,
+        offset: 0,
+      });
+      dataSource = page.data;
     } else {
       const data =
         await this.backgroundApi.simpleDb.browserHistory.getRawData();
       dataSource = data?.data ?? [];
-      if (keyword) {
-        const fuse = buildFuse(dataSource, { keys: ['title', 'url'] });
-        dataSource = fuse.search(keyword).map((i) => ({
-          ...i.item,
-          titleMatch: i.matches?.find((v) => v.key === 'title'),
-          urlMatch: i.matches?.find((v) => v.key === 'url'),
-        }));
-      }
-      if (isNumber(sliceCount)) {
-        dataSource = dataSource.slice(0, sliceCount);
-      }
     }
     const histories = await Promise.all(
       dataSource.map(async (i) => ({

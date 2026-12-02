@@ -49,7 +49,7 @@ describe('ServiceDiscovery', () => {
   });
 
   it('reports more history only when there are entries past the loaded page', async () => {
-    const entries = Array.from({ length: 30 }, (_, index) => ({
+    const entries = Array.from({ length: 50 }, (_, index) => ({
       id: `history-${index}`,
       url: `https://example.com/${index}`,
       title: `Entry ${index}`,
@@ -74,10 +74,50 @@ describe('ServiceDiscovery', () => {
 
     await expect(
       ServiceDiscovery.prototype.fetchHistoryData.call(service, 1),
-    ).resolves.toEqual({ data: entries.slice(0, 15), hasMore: true });
+    ).resolves.toEqual({ data: entries.slice(0, 25), hasMore: true });
     await expect(
       ServiceDiscovery.prototype.fetchHistoryData.call(service, 2),
     ).resolves.toEqual({ data: entries, hasMore: false });
+  });
+
+  it('uses browserHistory.search instead of getRawData when keyword is given and preserves Fuse highlights', async () => {
+    const candidates = [
+      {
+        id: 'history-1',
+        url: 'https://app.uniswap.org',
+        title: 'Uniswap Interface',
+        logo: 'https://app.uniswap.org/favicon.ico',
+        createdAt: 200,
+      },
+    ];
+    const search = jest.fn().mockResolvedValue(candidates);
+    const getRawData = jest.fn();
+    const service = {
+      backgroundApi: {
+        simpleDb: {
+          browserHistory: {
+            search,
+            getRawData,
+          },
+        },
+      },
+    } as unknown as ServiceDiscovery;
+
+    const result = await ServiceDiscovery.prototype.getHistoryData.call(
+      service,
+      {
+        keyword: 'uniswap',
+        sliceCount: 200,
+        generateIcon: false,
+      },
+    );
+
+    expect(search).toHaveBeenCalledWith({ keyword: 'uniswap', limit: 200 });
+    expect(getRawData).not.toHaveBeenCalled();
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe('history-1');
+    expect(result[0].titleMatch?.key).toBe('title');
+    expect(result[0].urlMatch?.key).toBe('url');
   });
 
   it('uses getPage instead of getRawData in getHistoryData when no keyword is given', async () => {

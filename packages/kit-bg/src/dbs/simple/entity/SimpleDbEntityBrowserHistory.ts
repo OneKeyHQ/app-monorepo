@@ -202,6 +202,28 @@ export class SimpleDbEntityBrowserHistory {
   }
 
   @backgroundMethod()
+  async search({
+    keyword,
+    limit,
+    offset = 0,
+  }: {
+    keyword: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<IBrowserHistory[]> {
+    await this.ensureLegacyMigrated();
+    const rows = await browserHistoryTableStore.list({
+      search: {
+        columns: ['title', 'url'],
+        query: keyword,
+      },
+      limit,
+      offset,
+    });
+    return rows.map(toBrowserHistory);
+  }
+
+  @backgroundMethod()
   async getRawData(): Promise<IBrowserHistories | null> {
     await this.ensureLegacyMigrated();
     const rows = await browserHistoryTableStore.list();

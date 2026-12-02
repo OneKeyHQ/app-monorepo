@@ -194,6 +194,14 @@ export function createTableStore<TRow extends Record<string, any>>(
           ? Math.floor(options.offset)
           : 0;
 
+      const searchQuery = options?.search?.query;
+      const searchColumns =
+        searchQuery && options?.search?.columns?.length
+          ? options.search.columns.map((col) => assertValidTableIdentifier(col))
+          : undefined;
+      const normalizedNeedle =
+        searchColumns && searchQuery ? searchQuery.toLowerCase() : undefined;
+
       if (limit === 0) {
         return [];
       }
@@ -215,15 +223,37 @@ export function createTableStore<TRow extends Record<string, any>>(
             return [];
           }
 
-          if (offset > 0) {
+          if (!searchColumns && offset > 0) {
             cursor = await cursor.advance(offset);
           }
 
           const results: TRow[] = [];
+          let matchedSkipped = 0;
           while (cursor) {
-            results.push(cursor.value as TRow);
-            if (limit !== undefined && results.length >= limit) {
-              break;
+            const row = cursor.value as TRow;
+            if (searchColumns && normalizedNeedle !== undefined) {
+              const matched = searchColumns.some((col) => {
+                const value = row[col];
+                return (
+                  typeof value === 'string' &&
+                  value.toLowerCase().includes(normalizedNeedle)
+                );
+              });
+              if (matched) {
+                if (matchedSkipped < offset) {
+                  matchedSkipped += 1;
+                } else {
+                  results.push(row);
+                  if (limit !== undefined && results.length >= limit) {
+                    break;
+                  }
+                }
+              }
+            } else {
+              results.push(row);
+              if (limit !== undefined && results.length >= limit) {
+                break;
+              }
             }
             cursor = await cursor.continue();
           }

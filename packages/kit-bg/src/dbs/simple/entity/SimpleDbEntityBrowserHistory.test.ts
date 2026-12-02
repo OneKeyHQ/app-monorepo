@@ -206,4 +206,38 @@ describe('SimpleDbEntityBrowserHistory (tableStore)', () => {
     expect(afterClear.total).toBe(0);
     expect(afterClear.data).toEqual([]);
   });
+
+  it('searches history by case-insensitive title or url with limit and offset', async () => {
+    const entity = new SimpleDbEntityBrowserHistory();
+    await entity.addEntries([
+      {
+        id: '1',
+        title: 'Alpha Swap',
+        url: 'https://alpha.example',
+        createdAt: 10,
+      },
+      {
+        id: '2',
+        title: 'Beta Docs',
+        url: 'https://docs.uniswap.org',
+        createdAt: 20,
+      },
+      {
+        id: '3',
+        title: 'Uniswap App',
+        url: 'https://app.uniswap.org',
+        createdAt: 30,
+      },
+    ]);
+
+    const topMatch = await entity.search({ keyword: 'UNISWAP', limit: 1 });
+    expect(topMatch.map((i) => i.id)).toEqual(['3']);
+
+    const secondMatch = await entity.search({
+      keyword: 'uniswap',
+      limit: 1,
+      offset: 1,
+    });
+    expect(secondMatch.map((i) => i.id)).toEqual(['2']);
+  });
 });

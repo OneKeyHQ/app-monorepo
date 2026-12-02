@@ -61,6 +61,13 @@ function toSqlScalar(value: unknown): Scalar {
   return JSON.stringify(value);
 }
 
+function escapeSqlLikePattern(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('%', '\\%')
+    .replaceAll('_', '\\_');
+}
+
 function fromSqlRow<TRow extends Record<string, any>>(
   rawRow: Record<string, Scalar>,
   columns: readonly (keyof TRow & string)[],
@@ -228,6 +235,17 @@ export function createTableStore<TRow extends Record<string, any>>(
       const orderBy = options?.orderBy ?? schema.defaultOrderBy;
       const clauses: string[] = [];
       const params: Scalar[] = [];
+      const searchQuery = options?.search?.query;
+      const searchColumns = options?.search?.columns;
+      if (searchQuery && searchColumns && searchColumns.length > 0) {
+        const likePattern = `%${escapeSqlLikePattern(searchQuery.toLowerCase())}%`;
+        const predicates = searchColumns.map((col) => {
+          const safeCol = assertValidTableIdentifier(col);
+          params.push(likePattern);
+          return `LOWER(${safeCol}) LIKE ? ESCAPE '\\'`;
+        });
+        clauses.push(`WHERE (${predicates.join(' OR ')})`);
+      }
       if (orderBy) {
         const safeCol = assertValidTableIdentifier(orderBy.column);
         const dir = orderBy.direction === 'asc' ? 'ASC' : 'DESC';

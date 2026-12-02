@@ -18,10 +18,16 @@ export interface ITableSchema<TRow extends Record<string, any>> {
   defaultOrderBy?: ITableOrderBy<TRow>;
 }
 
+export interface ITableTextSearch<TRow extends Record<string, any>> {
+  columns: readonly (keyof TRow & string)[];
+  query: string;
+}
+
 export interface ITableListOptions<TRow extends Record<string, any>> {
   orderBy?: ITableOrderBy<TRow>;
   limit?: number;
   offset?: number;
+  search?: ITableTextSearch<TRow>;
 }
 
 export interface ITableUpsertOptions<TRow extends Record<string, any>> {
