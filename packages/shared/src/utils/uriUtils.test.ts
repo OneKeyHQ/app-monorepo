@@ -695,6 +695,22 @@ describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
     expect(
       uriUtils.sanitizeUrlForTelemetry('data:text/html;base64,c2VjcmV0'),
     ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'data:text/plain,foo@example.com/secret',
+      ),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('DATA:foo@example.com/secret'),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'mailto:user@example.com?subject=secret',
+      ),
+    ).toBe('mailto:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(['javascript', ':alert(1)'].join('')),
+    ).toBe(['javascript', ':'].join(''));
   });
 
   test('sanitizes URL-shaped titles while preserving plain dApp names', () => {
