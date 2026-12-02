@@ -242,64 +242,56 @@ export async function navigateToPerps({
         );
       };
       if (!proxy) return;
-      try {
-        const { capturePerpsInstrumentChangeGuard } =
-          await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
-        const isInstrumentCurrent = capturePerpsInstrumentChangeGuard({
-          mode: 'perp',
-          coin,
-        });
-        const previousTarget =
-          await proxy.serviceHyperliquid.getActiveTradeInstrumentTarget();
-        if (!isCurrentTarget() || !isInstrumentCurrent()) {
-          await clearPreparedTarget();
-          return;
-        }
-        await proxy.serviceHyperliquid.changeActiveAsset({ coin });
-        const target =
-          await proxy.serviceHyperliquid.getActiveTradeInstrumentTarget();
-        const unchangedSpotTarget =
-          previousTarget.mode === 'spot' &&
-          target.mode === 'spot' &&
-          previousTarget.spotAsset?.coin === target.spotAsset?.coin;
-        if (
-          !isCurrentRequest() ||
-          target.perpAsset?.coin !== coin ||
-          (target.mode !== 'perp' &&
-            !(unchangedSpotTarget && isCurrentTarget()))
-        )
-          return;
-        if (!isInstrumentCurrent()) return;
-        // A modal cancels the page push, but a committed BG target still needs
-        // its UI context aligned. Never restore a superseded instrument.
-        appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
-          mode: 'perp',
-          coin,
-        });
-        if (!isCurrentTarget()) return;
-        if (await isPerpsSimpleModeEnabled(gtMd)) {
-          if (!isCurrentTarget() || !isInstrumentCurrent()) return;
-          const details = {
-            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-            params: { coin },
-          } as const;
-          if (dismissOverlays) {
-            // Search and notification overlays have already left the stack.
-            rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
-              screen: EModalRoutes.PerpModal,
-              params: details,
-            });
-          } else {
-            navigation.pushModal(EModalRoutes.PerpModal, details);
-          }
-        }
-        return true;
-      } catch (error) {
-        defaultLogger.app.error.log(
-          `Failed to change active asset: ${String(error)}`,
-        );
-        throw error;
+      const { capturePerpsInstrumentChangeGuard } =
+        await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
+      const isInstrumentCurrent = capturePerpsInstrumentChangeGuard({
+        mode: 'perp',
+        coin,
+      });
+      const previousTarget =
+        await proxy.serviceHyperliquid.getActiveTradeInstrumentTarget();
+      if (!isCurrentTarget() || !isInstrumentCurrent()) {
+        await clearPreparedTarget();
+        return;
       }
+      await proxy.serviceHyperliquid.changeActiveAsset({ coin });
+      const target =
+        await proxy.serviceHyperliquid.getActiveTradeInstrumentTarget();
+      const unchangedSpotTarget =
+        previousTarget.mode === 'spot' &&
+        target.mode === 'spot' &&
+        previousTarget.spotAsset?.coin === target.spotAsset?.coin;
+      if (
+        !isCurrentRequest() ||
+        target.perpAsset?.coin !== coin ||
+        (target.mode !== 'perp' && !(unchangedSpotTarget && isCurrentTarget()))
+      )
+        return;
+      if (!isInstrumentCurrent()) return;
+      // A modal cancels the page push, but a committed BG target still needs
+      // its UI context aligned. Never restore a superseded instrument.
+      appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
+        mode: 'perp',
+        coin,
+      });
+      if (!isCurrentTarget()) return;
+      if (await isPerpsSimpleModeEnabled(gtMd)) {
+        if (!isCurrentTarget() || !isInstrumentCurrent()) return;
+        const details = {
+          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+          params: { coin },
+        } as const;
+        if (dismissOverlays) {
+          // Search and notification overlays have already left the stack.
+          rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
+            screen: EModalRoutes.PerpModal,
+            params: details,
+          });
+        } else {
+          navigation.pushModal(EModalRoutes.PerpModal, details);
+        }
+      }
+      return true;
     } catch (error) {
       Toast.error({
         title: intl.formatMessage({
