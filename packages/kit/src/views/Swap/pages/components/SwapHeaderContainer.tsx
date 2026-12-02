@@ -495,7 +495,9 @@ const SwapHeaderContainer = ({
             routeSwapType={defaultSwapType}
             iconSize="$5"
             iconColor="$iconStrong"
-            hideKLine
+            // A Market page already shows the chart beside its form; the home
+            // column (the one that passes a title) has none.
+            hideKLine={!singleSwapBridgeTitle}
           />
         ) : null}
       </XStack>

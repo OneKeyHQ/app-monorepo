@@ -185,9 +185,17 @@ function TradePanelLoading() {
             color and opacity keep them looking like the form's. */}
         <HeaderButtonGroup gap="$4" flexShrink={0}>
           <HeaderIconButton
+            icon="TradingViewCandlesOutline"
+            iconSize="$5"
+            iconProps={{ color: '$iconStrong' }}
+            size="medium"
+            disabled
+            opacity={1}
+          />
+          <HeaderIconButton
             icon="SliderHorOutline"
             iconSize="$5"
-            iconProps={{ color: '$icon' }}
+            iconProps={{ color: '$iconStrong' }}
             size="medium"
             disabled
             opacity={1}
@@ -195,7 +203,7 @@ function TradePanelLoading() {
           <HeaderIconButton
             icon="ClockTimeHistoryOutline"
             iconSize="$5"
-            iconProps={{ color: '$icon' }}
+            iconProps={{ color: '$iconStrong' }}
             size="medium"
             disabled
             opacity={1}
