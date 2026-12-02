@@ -10419,9 +10419,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-overlay@npm:6.8.0-54":
-  version: 6.8.0-54
-  resolution: "@onekeyfe/react-native-native-overlay@npm:6.8.0-54"
+"@onekeyfe/react-native-native-overlay@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-native-overlay@npm:6.8.0-55"
   peerDependencies:
     react: "*"
     react-dom: "*"
@@ -10429,7 +10429,7 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10/c80cca5eab904377c83a4974119dfd2227cab941713b87f8d7113eee5cfb1c1905501e25c6cafed1a6110b82843af889f39d8a219b1164ab0a38cec25fd4f1e0
+  checksum: 10/86d69c6056537d25864be5e2de7a2cbd99cad41dd8b55574f6f66d30463b4fa5260ce10685e7ea1711a22a5746f6238ddeaaa7950e6310b3b88b635aedbfdbbc
   languageName: node
   linkType: hard
 
@@ -10898,7 +10898,7 @@ __metadata:
     "@floating-ui/dom": "npm:^1.8.0"
     "@onekeyfe/react-native-bottom-tabs": "npm:6.8.0-54"
     "@onekeyfe/react-native-image": "npm:6.8.0-54"
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-54"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
     "@onekeyfe/react-native-scroll-guard": "npm:6.8.0-54"
     "@onekeyfe/react-native-segment-slider": "npm:6.8.0-54"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
@@ -11112,7 +11112,7 @@ __metadata:
     "@onekeyfe/react-native-lite-card": "npm:6.8.0-54"
     "@onekeyfe/react-native-native-list": "npm:6.8.0-54"
     "@onekeyfe/react-native-native-logger": "npm:6.8.0-54"
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-54"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
     "@onekeyfe/react-native-network-throttle": "npm:6.8.0-54"
     "@onekeyfe/react-native-perf-memory": "npm:6.8.0-54"
     "@onekeyfe/react-native-perf-stats": "npm:6.8.0-54"
@@ -11239,7 +11239,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/playground@workspace:apps/playground"
   dependencies:
-    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-54"
+    "@onekeyfe/react-native-native-overlay": "npm:6.8.0-55"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@originjs/vite-plugin-commonjs": "npm:^1.0.3"
