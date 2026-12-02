@@ -4,18 +4,20 @@ import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   TradingViewNative,
-  TradingViewNativeLayoutsProvider,
   TradingViewNativeMultiChart,
   getTradingViewNativeSourceKey,
   replaceTradingViewNativeMultiChartLayout,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type {
-  ITradingViewNativeLayoutsMultiChart,
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
   ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+// Imported from its own module, not the chart's index: pages that only use
+// the index's helpers must not load the chart settings code it brings.
+import { TradingViewNativeLayoutsProvider } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider';
+import type { ITradingViewNativeLayoutsMultiChart } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider';
 import {
   getTradingViewNativeMultiChartActivePanelId,
   getTradingViewNativeMultiChartPanelIds,

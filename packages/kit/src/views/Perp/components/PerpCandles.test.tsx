@@ -8,12 +8,12 @@ import type {
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import {
-  type ITradingViewNativeLayoutsProviderProps,
   type ITradingViewNativeMultiChartProps,
   type ITradingViewNativeProps,
   type ITradingViewNativeSource,
   TradingViewNative,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type { ITradingViewNativeLayoutsProviderProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider';
 import type { ITradingViewPerpsV2Props } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -230,6 +230,20 @@ jest.mock(
   }),
 );
 
+// Chart layouts are covered beside the component; here the page only has to
+// hand them its split view and its token.
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({
+    TradingViewNativeLayoutsProvider: (
+      props: ITradingViewNativeLayoutsProviderProps,
+    ) => {
+      mockLayoutsProviderProps = props;
+      return props.children;
+    },
+  }),
+);
+
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   getTradingViewNativeSourceKey: jest.requireActual<
     typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource')
@@ -251,14 +265,6 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
       );
     mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
-  },
-  // Chart layouts are covered beside the component; here the page only has
-  // to hand them its split view and its token.
-  TradingViewNativeLayoutsProvider: (
-    props: ITradingViewNativeLayoutsProviderProps,
-  ) => {
-    mockLayoutsProviderProps = props;
-    return props.children;
   },
   replaceTradingViewNativeMultiChartLayout: (...args: unknown[]) => {
     mockReplaceMultiChartLayout(...args);

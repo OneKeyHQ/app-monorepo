@@ -122,9 +122,17 @@ jest.mock('../useTradingViewNativeSettings', () => {
     stores,
     useTradingViewNativeChartSettings: () => stores.chartSettings.use(),
     useTradingViewNativeIndicatorSettings: () => stores.indicatorSettings.use(),
-    useTradingViewNativeLayouts: () => stores.layouts.use(),
   };
 });
+
+jest.mock('./useTradingViewNativeLayouts', () => ({
+  useTradingViewNativeLayouts: () =>
+    jest
+      .requireMock<{
+        stores: { layouts: { use: () => readonly [unknown, unknown] } };
+      }>('../useTradingViewNativeSettings')
+      .stores.layouts.use(),
+}));
 
 type IStore<T> = {
   get: () => T;

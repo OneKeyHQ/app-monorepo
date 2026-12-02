@@ -427,3 +427,16 @@ export function createTradingViewNativeLayouts(): ITradingViewNativeLayouts {
     revision: 0,
   };
 }
+
+/** The revision of stored layouts, which may come from an older app. */
+export function getTradingViewNativeLayoutsRevision(layouts: unknown): number {
+  const revision =
+    layouts && typeof layouts === 'object'
+      ? (layouts as { revision?: unknown }).revision
+      : undefined;
+  return typeof revision === 'number' &&
+    Number.isSafeInteger(revision) &&
+    revision > 0
+    ? revision
+    : 0;
+}

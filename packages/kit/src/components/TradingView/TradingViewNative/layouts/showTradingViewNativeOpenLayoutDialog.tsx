@@ -21,8 +21,6 @@ import type {
   ITradingViewNativeLayoutSummary,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { useTradingViewNativeLayouts } from '../useTradingViewNativeSettings';
-
 import {
   canDeleteTradingViewNativeLayout,
   filterTradingViewNativeLayouts,
@@ -32,6 +30,7 @@ import {
   normalizeTradingViewNativeLayouts,
   sortTradingViewNativeLayouts,
 } from './layoutModel';
+import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 
 import type { ITradingViewNativeLayoutSort } from './layoutModel';
 import type { IntlShape } from 'react-intl';

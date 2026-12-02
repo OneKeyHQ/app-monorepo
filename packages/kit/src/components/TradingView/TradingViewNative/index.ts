@@ -3,11 +3,6 @@ export {
   TradingViewNativeMultiChart,
   replaceTradingViewNativeMultiChartLayout,
 } from './multiChart/TradingViewNativeMultiChart';
-export { TradingViewNativeLayoutsProvider } from './layouts/TradingViewNativeLayoutsProvider';
-export type {
-  ITradingViewNativeLayoutsMultiChart,
-  ITradingViewNativeLayoutsProviderProps,
-} from './layouts/TradingViewNativeLayoutsProvider';
 export type {
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,

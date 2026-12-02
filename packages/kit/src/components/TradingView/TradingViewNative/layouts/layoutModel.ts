@@ -1,6 +1,7 @@
 import {
   TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
   createTradingViewNativeLayouts,
+  getTradingViewNativeLayoutsRevision,
 } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeLayoutSummary,
@@ -86,12 +87,7 @@ export function normalizeTradingViewNativeLayouts(
     autoSave:
       typeof value.autoSave === 'boolean' ? value.autoSave : fallback.autoSave,
     layouts,
-    revision:
-      typeof value.revision === 'number' &&
-      Number.isSafeInteger(value.revision) &&
-      value.revision > 0
-        ? value.revision
-        : 0,
+    revision: getTradingViewNativeLayoutsRevision(value),
   };
 }
 

@@ -219,6 +219,12 @@ under separate owners:
   layout, exports the chart's candles and indicator plots as CSV, lists the
   layouts opened last and opens the full list, where layouts are searched,
   sorted and deleted. Swap and iOS/Android pages show no menu.
+  - The provider only shows the charts and remounts them on `revision`. Its
+    flows (`TradingViewNativeLayoutsManager`) read and normalize every chart
+    setting, as the charts do, so they load lazily beside the charts and stay
+    out of the page's startup bundle; the menu appears once they have loaded.
+    Pages import the provider from its own module: the `TradingViewNative`
+    index is part of Swap's startup bundle.
   - The namespace's chart state is the open layout as it is now: chart
     settings, indicators, every interval and pane height of the namespace,
     the page's split view (`multiChart`) and its symbol (`onSourceChange`; a

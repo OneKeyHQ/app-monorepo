@@ -1,7 +1,5 @@
 import { useEffect, useMemo } from 'react';
 
-import { useTradingViewNativeLayouts } from '../useTradingViewNativeSettings';
-
 import {
   getActiveTradingViewNativeLayout,
   normalizeTradingViewNativeLayouts,
@@ -10,6 +8,7 @@ import {
   getTradingViewNativeLayoutNamespace,
   setTradingViewNativeLayoutPolicy,
 } from './layoutStorage';
+import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 
 import type { ITradingViewNativeStorageNamespace } from '../types';
 

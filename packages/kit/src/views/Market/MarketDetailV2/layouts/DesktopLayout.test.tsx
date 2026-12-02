@@ -100,7 +100,13 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => {
       }, []);
       return null;
     },
-    // Chart layouts are covered beside the chart; the page only wraps it.
+  };
+});
+
+// Chart layouts are covered beside the chart; the page only wraps it.
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({
     TradingViewNativeLayoutsProvider: ({
       children,
       namespace,
@@ -111,8 +117,8 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => {
       mockLayoutsNamespace(namespace);
       return children;
     },
-  };
-});
+  }),
+);
 
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketAssetKLineData',
