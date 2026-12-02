@@ -73,6 +73,22 @@ const storage: ISecureStorage = {
     }>('ExpoSecureStore');
     return nativeModule?.hasStoredValueWithKeyAsync?.(key, keychainOptions);
   },
+  async removeStoredSecureItemsWithPrefix(keyPrefix) {
+    const nativeModule = requireOptionalNativeModule<{
+      deleteStoredValuesWithKeyPrefixAsync?: (
+        keyPrefix: string,
+        options: typeof keychainOptions,
+      ) => Promise<void>;
+    }>('ExpoSecureStore');
+    if (!nativeModule?.deleteStoredValuesWithKeyPrefixAsync) {
+      return false;
+    }
+    await nativeModule.deleteStoredValuesWithKeyPrefixAsync(
+      keyPrefix,
+      keychainOptions,
+    );
+    return true;
+  },
   async verifySecureStorageOperational(): Promise<boolean> {
     // Use an isolated keychainService so this probe creates/uses its own
     // KeyStore alias and never touches or overwrites the default key_v1 alias.

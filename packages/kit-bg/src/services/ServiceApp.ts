@@ -296,6 +296,16 @@ class ServiceApp extends ServiceBase {
     // The old host records may be the only evidence of an unfinished wipe.
     await this.markPrivacyResetFailures(log, privacyChainDropFailed);
 
+    // The Binance deposit session key sits in secure storage, which no stage
+    // below clears, under a name kept in secure storage as well. It goes
+    // before app storage, which holds the session that names the current
+    // key. Wallet erasure continues if this fails, but the reset does not
+    // pass: a retry finds the key through the name that was kept and erases
+    // it.
+    await runCleanup('binanceDeposit', () =>
+      this.backgroundApi.serviceBinanceDeposit.eraseForReset(),
+    );
+
     if (platformEnv.isNative) {
       try {
         await this.runResetStage(
@@ -310,7 +320,18 @@ class ServiceApp extends ServiceBase {
       }
     }
 
-    await runCleanup('appStorage', () => appStorage.clear());
+    if (platformEnv.isNative) {
+      await runCleanup('earnStorage', async () => {
+        const { resetNativeEarnStorageForAppReset } =
+          await import('../dbs/simple/base/nativeEarnStorage');
+        await resetNativeEarnStorageForAppReset();
+      });
+    }
+    // Preserve AppStorage and its recovery marker if the preview file
+    // could not be erased. Otherwise a later launch could import it again.
+    if (!failedStages.has('earnStorage')) {
+      await runCleanup('appStorage', () => appStorage.clear());
+    }
     await runCleanup('biometricStorage', () =>
       biologyAuthUtils.deletePassword(),
     );

@@ -1212,7 +1212,10 @@ export const {
 });
 
 export const { atom: swapProErrorAlertAtom, use: useSwapProErrorAlertAtom } =
-  contextAtom<{ title: string; message?: string } | undefined>(undefined);
+  contextAtom<
+    | { type: 'warning' | 'critical'; title: string; message?: string }
+    | undefined
+  >(undefined);
 
 function readSwapLimitSelectedPair(get: import('jotai').Getter) {
   if (get(swapProTradeTypeAtom()) === ESwapProTradeType.LIMIT) {

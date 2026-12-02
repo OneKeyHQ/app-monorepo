@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import {
   NavigationContext,
   NavigationRouteContext,
@@ -62,8 +63,11 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import {
   EGasAccountRequestStage,
   getGasAccountErrorCode,
@@ -80,7 +84,11 @@ import type {
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
-import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalSendParamList,
+  IPreSendActionContext,
+} from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsEmptyData } from '@onekeyhq/shared/src/utils/evmUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -132,8 +140,16 @@ type IProps = {
   onCancel?: () => void;
   onBeforeSend?: (params?: {
     preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
+    unsignedTxs?: readonly IUnsignedTxPro[];
   }) => void | Promise<void>;
-  onBeforePreActions?: () => void | Promise<void>;
+  preserveBatchTxIds?: boolean;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -148,6 +164,7 @@ type IProps = {
   // Review-only: hide the confirm action entirely (batch psbt drill-down
   // for an already-signed item — re-signing must not be offered).
   readOnly?: boolean;
+  decodeFailed?: boolean;
   // Label the cancel button "Back" when the page was pushed onto a stack
   // that cancel simply returns to.
   cancelAsBack?: boolean;
@@ -173,7 +190,9 @@ function TxConfirmActions(props: IProps) {
     onSafePreSendFail,
     onCancel,
     onBeforeSend,
+    preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,
@@ -186,6 +205,7 @@ function TxConfirmActions(props: IProps) {
     feeInfoEditable,
     popStack = true,
     readOnly,
+    decodeFailed,
     cancelAsBack,
     isQueueMode,
     unsignedTxQueue,
@@ -580,15 +600,66 @@ function TxConfirmActions(props: IProps) {
 
     let preSendTx: { txid: string; orderId?: string } | undefined;
     if (gasAccountSubmitIdRef.current !== submitId) return;
-    let hadPreSendTx = false;
+    let preActionsMayHaveAffectedSend = false;
+    let preActionsStarted = false;
+    let preActionsInFlight = false;
     try {
       if (onSafePreSendFail && preActionsMayHaveSideEffects.current) {
         throw new OneKeyLocalError(
           'The previous pre-send action may have completed; this confirmation cannot be retried.',
         );
       }
-      await onBeforePreActions?.();
+      await onBeforePreActions?.({
+        mayPayForPreSend: Boolean(
+          tronResourceRentalInfo?.isResourceRentalNeeded &&
+          tronResourceRentalInfo?.isResourceRentalEnabled,
+        ),
+      });
       if (gasAccountSubmitIdRef.current !== submitId) return;
+      try {
+        onPreActionsLifecycle?.({ attemptId: submitId, status: 'started' });
+      } catch {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+        throw new SafePreActionsGuardError(
+          'Unable to begin pre-action tracking',
+        );
+      }
+      if (gasAccountSubmitIdRef.current !== submitId) {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+        return;
+      }
+      preActionsStarted = true;
+      preActionsInFlight = true;
       const resp =
         await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending(
           {
@@ -606,10 +677,19 @@ function TxConfirmActions(props: IProps) {
         );
 
       preSendTx = resp?.preSendTx;
+      preActionsInFlight = false;
+      const preActionsOutcome = preSendTx
+        ? 'sideEffect'
+        : (resp?.preActionsOutcome ?? 'noSideEffect');
+      preActionsMayHaveAffectedSend = preActionsOutcome !== 'noSideEffect';
+      if (preActionsMayHaveAffectedSend)
+        preActionsMayHaveSideEffects.current = true;
+      onPreActionsLifecycle?.({
+        attemptId: submitId,
+        status: preActionsOutcome,
+      });
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
-      hadPreSendTx = Boolean(resp?.preSendTx);
-      if (hadPreSendTx) preActionsMayHaveSideEffects.current = true;
       if (resp?.reviewQuoteExpiredBeforeSubmit) {
         await onBeforePreActions?.();
         throw new OneKeyLocalError(
@@ -627,12 +707,34 @@ function TxConfirmActions(props: IProps) {
         navigation.popStack();
       }
     } catch (e: any) {
+      if (preActionsInFlight) {
+        try {
+          onPreActionsLifecycle?.({ attemptId: submitId, status: 'unknown' });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+      }
       if (handleInfiniFailureExit(e)) return;
-      if (onSafePreSendFail) preActionsMayHaveSideEffects.current = true;
+      const isSafeGuardFailure =
+        e instanceof SafePreActionsGuardError &&
+        !preActionsStarted &&
+        !preActionsMayHaveSideEffects.current;
+      if (onSafePreSendFail && !isSafeGuardFailure)
+        preActionsMayHaveSideEffects.current = true;
       if (handleBeforeSendAbort(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      onFail?.(e as Error);
+      (isSafeGuardFailure ? (onSafePreSendFail ?? onFail) : onFail)?.(
+        e as Error,
+      );
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -675,7 +777,9 @@ function TxConfirmActions(props: IProps) {
       if (handleInfiniFailureExit(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(e as Error);
+      (preActionsMayHaveAffectedSend
+        ? onFail
+        : (onSafePreSendFail ?? onFail))?.(e as Error);
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -756,13 +860,24 @@ function TxConfirmActions(props: IProps) {
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
       try {
-        await onBeforeSend?.({ preSendTx });
+        await onBeforeSend?.({
+          preSendTx,
+          unsignedTxs: newUnsignedTxs,
+          ...(nativeTokenTransferAmountToUpdate.isMaxSend
+            ? {
+                nativeMaxSendAmount:
+                  nativeTokenTransferAmountToUpdate.amountToUpdate,
+              }
+            : undefined),
+        });
       } catch (error) {
         if (handleInfiniFailureExit(error)) return;
         const sendError = error as Error;
         updateSendTxStatus({ isSubmitting: false });
         if (handleBeforeSendAbort(sendError)) return;
-        (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(sendError);
+        (preActionsMayHaveAffectedSend
+          ? onFail
+          : (onSafePreSendFail ?? onFail))?.(sendError);
         isSubmitted.current = false;
         gasAccountSubmitIdRef.current = null;
         void dappApprove.reject({ error: sendError });
@@ -868,6 +983,7 @@ function TxConfirmActions(props: IProps) {
           accountId,
           networkId,
           unsignedTxs: newUnsignedTxs,
+          preserveBatchTxIds,
           feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
           sourceInfo,
@@ -1115,7 +1231,24 @@ function TxConfirmActions(props: IProps) {
       // Toast.error({
       //   title: (e as Error).message,
       // });
-      onFail?.(e as Error);
+      // Local password/device cancellation happens before broadcasting. A
+      // batch or pre-send transaction may already have produced side effects.
+      const cancelledBeforeBroadcast =
+        !transactionSubmitted &&
+        !preActionsMayHaveAffectedSend &&
+        newUnsignedTxs.length === 1 &&
+        !accountUtils.isExternalAccount({ accountId }) &&
+        ((e as IOneKeyError)?.className ===
+          EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+          (e as IOneKeyError)?.className ===
+            EOneKeyErrorClassNames.HardwareUserCancelFromOutside ||
+          isHardwareErrorByCode({
+            error: e as IOneKeyError,
+            code: HardwareErrorCode.ActionCancelled,
+          }));
+      (cancelledBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
+        e as Error,
+      );
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       if (shouldRejectDappAction()) {
@@ -1141,7 +1274,9 @@ function TxConfirmActions(props: IProps) {
     nativeTokenTransferAmountToUpdate.isMaxSend,
     nativeTokenTransferAmountToUpdate.amountToUpdate,
     onBeforeSend,
+    preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,
@@ -1490,6 +1625,11 @@ function TxConfirmActions(props: IProps) {
       );
     }
 
+    if (unsignedTx?.revokeDelegation) {
+      return intl.formatMessage({
+        id: ETranslations.approval__eip7702_revoke__action,
+      });
+    }
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
     }
@@ -1510,6 +1650,7 @@ function TxConfirmActions(props: IProps) {
 
     return intl.formatMessage({ id: ETranslations.global_confirm });
   }, [
+    unsignedTx?.revokeDelegation,
     gasAccountRetryState,
     gasAccountRetryRemainingSec,
     intl,
@@ -1517,6 +1658,13 @@ function TxConfirmActions(props: IProps) {
     sendFeeStatus.discountPercent,
     signOnly,
   ]);
+
+  let cancelText;
+  if (unsignedTx?.revokeDelegation) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_not_now });
+  } else if (cancelAsBack) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_back });
+  }
 
   return (
     <Page.Footer
@@ -1533,8 +1681,10 @@ function TxConfirmActions(props: IProps) {
           readOnly
             ? undefined
             : {
-                disabled: isSubmitDisabled,
-                loading: sendTxStatus.isSubmitting || isConfirmInitializing,
+                disabled: decodeFailed || isSubmitDisabled,
+                loading:
+                  sendTxStatus.isSubmitting ||
+                  (!decodeFailed && isConfirmInitializing),
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
               }
         }
@@ -1548,11 +1698,7 @@ function TxConfirmActions(props: IProps) {
         }}
         onConfirmText={confirmText}
         onConfirm={readOnly ? undefined : handleOnConfirm}
-        onCancelText={
-          cancelAsBack
-            ? intl.formatMessage({ id: ETranslations.global_back })
-            : undefined
-        }
+        onCancelText={cancelText}
         onCancel={handleOnCancel}
         $gtMd={{
           flexDirection: 'row',

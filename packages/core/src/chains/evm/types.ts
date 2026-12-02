@@ -18,6 +18,7 @@ export type IEncodedTxEvm = {
 
   // EIP-2930
   txType?: number;
+  authorizationList?: { chainId: string; address: string; nonce: string }[];
   accessList?: {
     address: string;
     storageKeys: string[];

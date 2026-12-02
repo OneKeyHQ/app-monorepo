@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import { Dialog, SizableText } from '@onekeyhq/components';
+import { isEarnDepositOffer } from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -287,6 +288,19 @@ export const useMarketTradeActions = (
         networkId,
         includeWithdrawOnly: true,
       });
+
+    const depositOffer = platformEnv.isDesktop
+      ? protocolList.find(isEarnDepositOffer)
+      : undefined;
+    if (depositOffer) {
+      EarnNavigation.pushToEarnOffersDeposit(navigation, {
+        networkId: depositOffer.network.networkId,
+        symbol: normalizedSymbol,
+        logoURI: image,
+        allNetworks: protocolList.length > 1,
+      });
+      return;
+    }
 
     // If only one protocol, navigate directly to details page
     if (protocolList.length === 1) {

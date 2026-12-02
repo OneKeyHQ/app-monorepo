@@ -6,6 +6,7 @@ import type {
   IEncodedTx,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import type { IDBWalletId } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type {
@@ -743,6 +744,8 @@ export interface IFetchSwapQuoteParams {
   toTokenAmount?: string;
   userMarketPriceRate?: string;
   quoteRequestId?: string;
+  /** Keep this request active when a different caller cancels its legacy session. */
+  cancelOnGlobalStop?: boolean;
 }
 
 export interface IFetchQuoteResult {
@@ -1215,6 +1218,8 @@ export interface ISwapTxHistory {
   quoteSource?: ESwapQuoteSource;
   protocol?: EProtocolOfExchange;
   status: ESwapTxHistoryStatus;
+  /** A verified failed source transaction cannot later be made pending by stale polling. */
+  sourceTxFailed?: true;
   extraStatus?: ESwapExtraStatus;
   crossChainStatus?: ESwapCrossChainStatus;
   stateDetail?: string;

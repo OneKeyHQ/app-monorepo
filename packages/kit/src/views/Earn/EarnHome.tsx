@@ -4,12 +4,11 @@ import BigNumber from 'bignumber.js';
 
 import {
   RefreshControl,
-  XStack,
   YStack,
   useMedia,
   useThemeName,
 } from '@onekeyhq/components';
-import type { ITabContainerRef } from '@onekeyhq/components';
+import type { IScrollViewProps, ITabContainerRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -41,15 +40,12 @@ import useListenTabFocusState from '../../hooks/useListenTabFocusState';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
 import { useEarnActions } from '../../states/jotai/contexts/earn';
 import { BorrowNavigation } from '../Borrow/borrowUtils';
-import { BorrowHome } from '../Borrow/pages/BorrowHome';
 import { isBorrowTag } from '../Staking/utils/utils';
 
+import { EarnDesktopHome } from './components/desktopHome/EarnDesktopHome';
 import { EarnBlockedOverview } from './components/EarnBlockedOverview';
-import { EarnHomeTabs } from './components/EarnHomeTabs';
-import { EarnMainTabs } from './components/EarnMainTabs';
 import { EarnMobileHomeContent } from './components/EarnMobileHomeContent';
 import { EarnPageContainer } from './components/EarnPageContainer';
-import { Overview } from './components/Overview';
 import {
   type IEarnPageBannerLoadStatus,
   getEarnFocusState,
@@ -67,7 +63,6 @@ import {
   useStakingPendingTxsByInfo,
 } from './hooks/useStakingPendingTxs';
 
-import type { IEarnBorrowPagerViewRef } from './components/EarnBorrowPagerView';
 import type { IStakePendingTx } from './hooks/useStakingPendingTxs';
 
 const BORROW_PENDING_REFRESH_DELAY = timerUtils.getTimeDurationMs({
@@ -106,10 +101,13 @@ function BasicEarnHome({
   overrideDefaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
   useSwipePager?: boolean;
-  earnBorrowPagerRef?: React.RefObject<IEarnBorrowPagerViewRef | null>;
 }) {
   const route = useAppRoute<ITabEarnParamList, ETabEarnRoutes.EarnHome>();
   const actions = useEarnActions();
+  const media = useMedia();
+  // Web, desktop and the extension get the desktop home at every width; it
+  // lays itself out in one column below 768px. The native apps keep theirs.
+  const isDesktopHome = !platformEnv.isNative;
 
   const { isFetchingBlockResult, refreshBlockResult, blockResult } =
     useBlockRegion();
@@ -150,7 +148,7 @@ function BasicEarnHome({
 
   const { run: refetchEarnPageBannerList } = usePromiseResult(
     async () => {
-      if (!platformEnv.isNative || showContent === false) {
+      if ((!platformEnv.isNative && !isDesktopHome) || showContent === false) {
         return;
       }
       const requestTheme = earnBannerTheme;
@@ -216,6 +214,7 @@ function BasicEarnHome({
       }
       if (list) {
         const preservesLayout =
+          platformEnv.isDesktop ||
           !hasResolvedLayout ||
           Boolean(visibleList.length) === Boolean(list.length);
         if (!preservesLayout) {
@@ -248,7 +247,7 @@ function BasicEarnHome({
       // Skeleton but remains retryable, so a later successful request can still
       // show banners.
     },
-    [earnBannerTheme, showContent],
+    [earnBannerTheme, isDesktopHome, showContent],
     {
       revalidateOnFocus: true,
     },
@@ -293,7 +292,8 @@ function BasicEarnHome({
       return undefined; // Use default from Overview
     }
 
-    const { investments } = portfolioData;
+    const investments =
+      portfolioData.availableInvestments ?? portfolioData.investments;
     const total = investments.reduce((sum, inv) => {
       // Filter assets with fiatValueUsd < 0.01
       const valueUsd = Number(inv.totalFiatValueUsd ?? 0);
@@ -312,7 +312,8 @@ function BasicEarnHome({
       return undefined;
     }
 
-    const { investments } = portfolioData;
+    const investments =
+      portfolioData.availableInvestments ?? portfolioData.investments;
     const total = investments.reduce((sum, inv) => {
       const valueUsd = Number(inv.totalFiatValueUsd ?? 0);
       if (valueUsd >= 0.01) {
@@ -329,13 +330,20 @@ function BasicEarnHome({
       return filteredTotalFiatValue;
     }
 
-    // Keep the last account-scoped aggregate stable while individual
-    // investments refresh. A first load without this cache remains progressive.
-    if (portfolioData.cachedOverviewTotalFiatValue !== undefined) {
+    if (platformEnv.isDesktop && portfolioData.principalRead === 'complete') {
+      // This account's settled sum stays stable as individual vaults refresh.
+      return portfolioData.earnTotalFiatValue.toFixed();
+    }
+
+    // A desktop first read values only the positions that have answered.
+    if (
+      !platformEnv.isDesktop &&
+      portfolioData.cachedOverviewTotalFiatValue !== undefined
+    ) {
       return portfolioData.cachedOverviewTotalFiatValue || '0';
     }
 
-    return portfolioData.investments
+    return (portfolioData.availableInvestments ?? portfolioData.investments)
       .reduce((sum, inv) => {
         if (inv.assets.length === 0 && inv.airdropAssets.length > 0) {
           return sum;
@@ -347,7 +355,10 @@ function BasicEarnHome({
     filteredTotalFiatValue,
     hasPortfolioRows,
     portfolioData.cachedOverviewTotalFiatValue,
+    portfolioData.earnTotalFiatValue,
     portfolioData.investments,
+    portfolioData.availableInvestments,
+    portfolioData.principalRead,
   ]);
 
   const displayEarnings24h = useMemo(() => {
@@ -355,11 +366,24 @@ function BasicEarnHome({
       return filteredEarnings24h;
     }
 
-    if (portfolioData.cachedOverviewEarnings24h !== undefined) {
+    // Airdrop details can include withdrawing principal, but they never
+    // contribute to estimated earnings. Ordinary vault reads own this sum.
+    if (
+      platformEnv.isDesktop &&
+      (portfolioData.principalRead === 'complete' ||
+        portfolioData.principalRead === 'airdropIncomplete')
+    ) {
+      return portfolioData.earnTotalEarnings24hFiatValue.toFixed();
+    }
+
+    if (
+      !platformEnv.isDesktop &&
+      portfolioData.cachedOverviewEarnings24h !== undefined
+    ) {
       return portfolioData.cachedOverviewEarnings24h || '0';
     }
 
-    return portfolioData.investments
+    return (portfolioData.availableInvestments ?? portfolioData.investments)
       .reduce((sum, inv) => {
         if (inv.assets.length === 0 && inv.airdropAssets.length > 0) {
           return sum;
@@ -371,6 +395,9 @@ function BasicEarnHome({
     filteredEarnings24h,
     hasPortfolioRows,
     portfolioData.cachedOverviewEarnings24h,
+    portfolioData.earnTotalEarnings24hFiatValue,
+    portfolioData.principalRead,
+    portfolioData.availableInvestments,
     portfolioData.investments,
   ]);
 
@@ -380,6 +407,15 @@ function BasicEarnHome({
       EAvailableAssetsTypeEnum.FixedRate,
       EAvailableAssetsTypeEnum.Staking,
     ] as const;
+
+    if (platformEnv.isDesktop) {
+      await Promise.all(
+        [...types, EAvailableAssetsTypeEnum.StableCoins].map((type) =>
+          actions.current.readDesktopAssetCategory(type, 'refresh'),
+        ),
+      );
+      return;
+    }
 
     await Promise.all(
       types.map(async (type) => {
@@ -406,6 +442,16 @@ function BasicEarnHome({
     );
   }, [actions]);
 
+  // The desktop home's lending supply and loans, which the portfolio refresh
+  // below does not cover
+  const desktopRefreshHandlerRef = useRef<(() => Promise<void>) | null>(null);
+  const handleRegisterDesktopRefresh = useCallback(
+    (handler: (() => Promise<void>) | null) => {
+      desktopRefreshHandlerRef.current = handler;
+    },
+    [],
+  );
+
   const refreshEarnData = useCallback(
     async ({ silent }: { silent?: boolean } = {}) => {
       if (!silent) {
@@ -418,6 +464,7 @@ function BasicEarnHome({
           prefetchEarnAvailableAssets(),
           refetchFAQ(),
           refetchEarnPageBannerList(),
+          desktopRefreshHandlerRef.current?.(),
         ]);
         actions.current.triggerRefresh();
         await refreshEarnDataRaw();
@@ -435,6 +482,9 @@ function BasicEarnHome({
       refreshEarnDataRaw,
     ],
   );
+  const handleDesktopRefresh = useCallback(() => {
+    void refreshEarnData();
+  }, [refreshEarnData]);
 
   const pendingTxsFilter = useCallback((tx: IStakePendingTx) => {
     // Pendle redeem/unstake is recorded as Sell, but it should still trigger
@@ -504,7 +554,7 @@ function BasicEarnHome({
     [],
   );
 
-  const { filteredTxs: borrowPendingTxs = [] } = useStakingPendingTxsByInfo({
+  useStakingPendingTxsByInfo({
     networkIds: borrowNetworkIds,
     tagMatcher: borrowPendingTagMatcher,
     onRefresh: handleBorrowPendingRefresh,
@@ -512,14 +562,6 @@ function BasicEarnHome({
     precomputed: sharedPendingTxsMeta,
     isActive: isPendingTxsActive,
   });
-  const prevBorrowPendingIdsRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const nextIds = borrowPendingTxs.map((tx) => tx.id).join(',');
-    if (prevBorrowPendingIdsRef.current !== nextIds) {
-      prevBorrowPendingIdsRef.current = nextIds;
-    }
-  }, [borrowPendingTxs]);
 
   const navigation = useAppNavigation();
 
@@ -528,9 +570,24 @@ function BasicEarnHome({
     ? 'earn'
     : route.params?.mode || 'earn';
   const isEarnMode = defaultMode === 'earn';
-  const isBorrowMode = defaultMode === 'borrow';
   const isEarnContentActive =
     isEarnDataActive && showContent !== false && isEarnMode;
+  const guideScrollRef = useRef<((offset: number) => void) | null>(null);
+  const handleRegisterGuideScroll = useCallback(
+    (handler: ((offset: number) => void) | null) => {
+      guideScrollRef.current = handler;
+    },
+    [],
+  );
+  const handleDesktopGuideScroll = useCallback<
+    NonNullable<IScrollViewProps['onScroll']>
+  >(
+    (event) => {
+      if (!platformEnv.isDesktop || !isEarnContentActive) return;
+      guideScrollRef.current?.(event.nativeEvent.contentOffset.y);
+    },
+    [isEarnContentActive],
+  );
   const isAssetsTabActive = defaultTab === undefined || defaultTab === 'assets';
   const earnModeSwitchTypeRef = useRef<IEarnModeSwitchType>('default');
   const hasLoggedEarnModeSwitchRef = useRef(false);
@@ -582,6 +639,13 @@ function BasicEarnHome({
       mode: 'earn' | 'borrow';
       switchType?: IEarnModeSwitchType;
     }) => {
+      if (mode === 'borrow') {
+        // The notification's Borrow button: the home's Loans tab, in front
+        // of any page open over it (demo 11-10: the market's own page, where
+        // it went, is retired)
+        void EarnNavigation.popToEarnHome(navigation, { mode: 'borrow' });
+        return;
+      }
       if (mode !== defaultMode) {
         handleModeChange(mode, switchType ?? 'default');
       }
@@ -590,9 +654,8 @@ function BasicEarnHome({
     return () => {
       appEventBus.off(EAppEventBusNames.SwitchEarnMode, handleSwitchEarnMode);
     };
-  }, [defaultMode, handleModeChange]);
+  }, [defaultMode, handleModeChange, navigation]);
 
-  const media = useMedia();
   const earnFocusTabRoutes = useMemo(
     () =>
       platformEnv.isNative
@@ -632,6 +695,7 @@ function BasicEarnHome({
       }
 
       void prefetchEarnAvailableAssets();
+      if (platformEnv.isDesktop) return;
 
       const simpleKey = `availableAssets-${EAvailableAssetsTypeEnum.SimpleEarn}`;
       const fixedKey = `availableAssets-${EAvailableAssetsTypeEnum.FixedRate}`;
@@ -672,6 +736,37 @@ function BasicEarnHome({
   const handleOpenBorrowHome = useCallback(() => {
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
+
+  // The desktop home has no Borrow pane or Positions tab: links that asked
+  // for them (notifications, the detail page's way back) open the Loans tab
+  // (demo 11-10: the market's own page is retired on web) and My portfolio.
+  const [loansRequestAt, setLoansRequestAt] = useState<number>();
+  const requestedMode = route.params?.mode;
+  const requestedTab = route.params?.tab;
+  // A token's breadcrumb asks for its row
+  const requestedOpenSymbol = route.params?.openSymbol;
+  const requestedOpenAt = route.params?.openAt;
+  const desktopOpenRequest = useMemo(
+    () =>
+      requestedOpenSymbol && requestedOpenAt
+        ? { symbol: requestedOpenSymbol, at: requestedOpenAt }
+        : undefined,
+    [requestedOpenAt, requestedOpenSymbol],
+  );
+  useEffect(() => {
+    if (!isDesktopHome) {
+      return;
+    }
+    if (requestedMode === 'borrow') {
+      navigation.setParams({ mode: 'earn', tab: undefined });
+      setLoansRequestAt(Date.now());
+      return;
+    }
+    if (requestedTab === 'portfolio') {
+      navigation.setParams({ mode: 'earn', tab: undefined });
+      EarnNavigation.pushToEarnPositions(navigation);
+    }
+  }, [isDesktopHome, navigation, requestedMode, requestedTab]);
 
   const handleOpenPortfolio = useCallback(() => {
     EarnNavigation.pushToEarnPositions(navigation);
@@ -766,12 +861,13 @@ function BasicEarnHome({
   return (
     <LazyPageContainer>
       <EarnPageContainer
-        showTabPageHeader={media.gtMd}
+        showTabPageHeader
         sceneName={EAccountSelectorSceneName.home}
         tabRoute={ETabRoutes.Earn}
         contentContainerStyle={{
           py: 0,
         }}
+        onScroll={platformEnv.isDesktop ? handleDesktopGuideScroll : undefined}
         refreshControl={
           <RefreshControl
             refreshing={isManualRefreshing}
@@ -779,41 +875,24 @@ function BasicEarnHome({
           />
         }
       >
-        <EarnHomeTabs
-          defaultMode={defaultMode}
-          onModeChange={handleModeChange}
-          earn={
-            <YStack
-              {...(platformEnv.isDesktop ? undefined : { flex: 1 })}
-              gap={20}
-            >
-              <YStack>
-                <XStack px="$pagePadding">
-                  <Overview
-                    onRefresh={refreshEarnData}
-                    isLoading={isOverviewRefreshing}
-                    displayTotalFiatValue={displayTotalFiatValue}
-                    displayEarnings24h={displayEarnings24h}
-                  />
-                </XStack>
-              </YStack>
-              <EarnMainTabs
-                faqList={faqList || []}
-                isFaqLoading={isFaqLoading}
-                defaultTab={defaultTab}
-                portfolioData={portfolioData}
-                isActive={isEarnContentActive}
-              />
-            </YStack>
-          }
-          borrow={
-            <BorrowHome
-              isActive={isBorrowMode}
-              pendingTxs={borrowPendingTxs}
-              onRegisterBorrowRefresh={handleRegisterBorrowRefresh}
-              onBorrowNetworksChange={handleBorrowNetworksChange}
-            />
-          }
+        <EarnDesktopHome
+          portfolioData={portfolioData}
+          displayTotalFiatValue={displayTotalFiatValue}
+          displayEarnings24h={displayEarnings24h}
+          bannerList={earnPageBannerList}
+          isBannerLoading={earnPageBannerState.status === 'loading'}
+          faqList={faqList || []}
+          isFaqLoading={isFaqLoading}
+          isActive={isEarnContentActive}
+          isRefreshing={isOverviewRefreshing}
+          onOpenPortfolio={handleOpenPortfolio}
+          onRefresh={handleDesktopRefresh}
+          onRegisterRefresh={handleRegisterDesktopRefresh}
+          onRegisterBorrowRefresh={handleRegisterBorrowRefresh}
+          onBorrowNetworksChange={handleBorrowNetworksChange}
+          onRegisterGuideScroll={handleRegisterGuideScroll}
+          openRequest={desktopOpenRequest}
+          loansRequestAt={loansRequestAt}
         />
       </EarnPageContainer>
     </LazyPageContainer>
@@ -828,7 +907,6 @@ export function EarnHomeWithProvider({
   defaultTab,
   tabsRef,
   useSwipePager,
-  earnBorrowPagerRef,
 }: {
   showHeader?: boolean;
   showContent?: boolean;
@@ -837,7 +915,6 @@ export function EarnHomeWithProvider({
   defaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
   useSwipePager?: boolean;
-  earnBorrowPagerRef?: React.RefObject<IEarnBorrowPagerViewRef | null>;
 }) {
   return (
     <AccountSelectorProviderMirror
@@ -856,7 +933,6 @@ export function EarnHomeWithProvider({
           overrideDefaultTab={defaultTab}
           tabsRef={tabsRef}
           useSwipePager={useSwipePager}
-          earnBorrowPagerRef={earnBorrowPagerRef}
         />
       </EarnProviderMirror>
     </AccountSelectorProviderMirror>

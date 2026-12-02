@@ -515,9 +515,8 @@ const InAppNotification = () => {
         title,
         message: description,
         icon: isSystemTopic ? undefined : (icon as IKeyOfIcons),
-        iconImageUri: isSystemTopic
-          ? undefined
-          : remotePushMessageInfo?.extras?.image,
+        // The push image shows once, as the thumbnail; the badge keeps the
+        // topic icon.
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,

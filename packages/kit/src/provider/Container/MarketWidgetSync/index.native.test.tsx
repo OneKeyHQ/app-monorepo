@@ -171,6 +171,34 @@ describe('native market widget sync host', () => {
     );
   });
 
+  it('writes all favorites when one native address lookup fails', async () => {
+    mockGetNativeTokenAddress.mockRejectedValueOnce(new Error('Lookup failed'));
+    mockWatchlist = [
+      { chainId: 'evm--1', contractAddress: '', isNative: true },
+      { chainId: 'evm--56', contractAddress: '', isNative: true },
+      { assetId: 'bitcoin', chainId: '', contractAddress: '' },
+    ];
+
+    render(<MarketWidgetSync />);
+
+    await waitFor(() => expect(mockSetConfiguration).toHaveBeenCalledTimes(1));
+    expect(mockSetConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assets: [
+          expect.objectContaining({
+            chainId: 'evm--1',
+            requestTokenAddress: '',
+          }),
+          expect.objectContaining({
+            chainId: 'evm--56',
+            requestTokenAddress: '0xeeee',
+          }),
+          expect.objectContaining({ assetId: 'bitcoin' }),
+        ],
+      }),
+    );
+  });
+
   it('does not query background services on older binaries without the native module', async () => {
     mockSupported = false;
     render(<MarketWidgetSync />);
