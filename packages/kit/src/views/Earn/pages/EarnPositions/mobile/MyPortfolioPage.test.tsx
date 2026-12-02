@@ -11,6 +11,23 @@ import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
 
 const mockNavigation = { pushModal: jest.fn() };
 
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('../../../components/desktopHome/useEarnBorrowMarketList', () => ({
+  useEarnBorrowMarketList: () => ({ markets: [], isReady: true }),
+}));
+jest.mock('../../../components/desktopHome/useEarnDesktopHomeData', () => ({
+  useEarnDesktopAccountMarkets: () => ({ entries: [], isLoaded: true }),
+}));
+jest.mock('./useRepeatedProtocolNetworkNames', () => ({
+  useRepeatedProtocolNetworkNames: () => new Map(),
+}));
+jest.mock('../EarnLendingActions', () => ({
+  PortfolioLendingActionsProvider: ({ children }: PropsWithChildren) =>
+    children,
+}));
+jest.mock('../desktop/DeFiAssetsDesktopTab', () => ({
+  DeFiAssetsDesktopTab: () => null,
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -38,6 +55,12 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Container,
     YStack: Container,
     SizableText: Container,
+    View: Container,
+    Accordion: Object.assign(
+      ({ value, children }: PropsWithChildren<{ value: string }>) =>
+        value ? children : null,
+      { Item: Container, Content: Container, HeightAnimator: Container },
+    ),
     Badge: Object.assign(Container, { Text: Container }),
     Icon: () => null,
     RefreshControl: () => null,
@@ -78,6 +101,9 @@ jest.mock('../../../hooks/useSettledHeaderHeight', () => ({
 }));
 jest.mock('../../../components/PortfolioTabContent', () => ({
   PortfolioPendingTxsProvider: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('../../../components/NetworkFilterPill', () => ({
+  NetworkFilterPill: () => null,
 }));
 jest.mock('../../../components/NetworkFilterControl', () => ({
   NetworkFilterControl: () => null,
@@ -128,11 +154,16 @@ it('opens a matured Pendle holding in its account-scoped portfolio detail tab', 
         ),
       errors: [],
     },
+    hasError: false,
+    readOnlyPositions: new Set(),
     isLoading: false,
     refresh: jest.fn(),
   });
 
   render(<MyPortfolioPage />);
+  expect(
+    screen.queryByRole('button', { name: /PT-USDG-28MAY2026/ }),
+  ).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Pendle' }));
   fireEvent.click(screen.getByRole('button', { name: /PT-USDG-28MAY2026/ }));
 

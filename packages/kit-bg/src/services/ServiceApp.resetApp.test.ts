@@ -29,6 +29,10 @@ jest.mock('../dbs/simple/simpleDb', () => ({
   default: {},
 }));
 
+jest.mock('../dbs/simple/base/nativeEarnStorage', () => ({
+  resetNativeEarnStorageForAppReset: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../dbs/local/localSecretEnvelope', () => ({
   DEFAULT_SECURE_STORAGE_LSE_GLOBAL_KEY_REF: 'onekey_lse_secure_storage_v1',
   deleteMmkvProfileKeyForLocalSecretEnvelope: jest.fn(),
@@ -127,6 +131,7 @@ import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import localDb from '../dbs/local/localDb';
+import { resetNativeEarnStorageForAppReset } from '../dbs/simple/base/nativeEarnStorage';
 
 import {
   readAppResetMarker,
@@ -1019,7 +1024,7 @@ describe('ServiceApp.resetApp', () => {
     expect(resetLocalDb).toHaveBeenCalledTimes(1);
   });
 
-  test.each(['appStorage', 'biometricStorage'] as const)(
+  test.each(['appStorage', 'biometricStorage', 'earnStorage'] as const)(
     'continues later cleanup and skips the deleted Realm on retry after %s fails',
     async (stage) => {
       platformEnv.isNative = true;
@@ -1063,7 +1068,12 @@ describe('ServiceApp.resetApp', () => {
       const deletePassword = jest
         .spyOn(biologyAuthUtils, 'deletePassword')
         .mockResolvedValue(undefined);
-      const failingCleanup = stage === 'appStorage' ? clear : deletePassword;
+      const failingCleanup = {
+        appStorage: clear,
+        biometricStorage: deletePassword,
+        earnStorage: jest.mocked(resetNativeEarnStorageForAppReset),
+      }[stage];
+      jest.mocked(resetNativeEarnStorageForAppReset).mockClear();
       failingCleanup.mockRejectedValueOnce(new Error('Storage unavailable'));
       const restartApp = jest
         .spyOn(service, 'restartApp')
@@ -1074,6 +1084,9 @@ describe('ServiceApp.resetApp', () => {
       expect(checkIfV4DbExist).toHaveBeenCalledTimes(1);
       expect(resetLocalDb).toHaveBeenCalledTimes(1);
       expect(restartApp).not.toHaveBeenCalled();
+      if (stage === 'earnStorage') {
+        expect(clear).not.toHaveBeenCalled();
+      }
 
       await expect(service.resetApp()).resolves.toBeUndefined();
 

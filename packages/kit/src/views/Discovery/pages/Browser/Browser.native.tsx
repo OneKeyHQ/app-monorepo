@@ -92,7 +92,6 @@ import {
 import MobileBrowserContent from './MobileBrowserContent';
 import { withBrowserProvider } from './WithBrowserProvider';
 
-import type { IEarnBorrowPagerViewRef } from '../../../Earn/components/EarnBorrowPagerView';
 import type { RouteProp } from '@react-navigation/core';
 import type { WebView } from 'react-native-webview';
 
@@ -589,7 +588,6 @@ function MobileBrowser() {
 
   // Refs for inner tab containers (Earn) to sync after freeze/unfreeze
   const earnTabsRef = useRef<ITabContainerRef>(null);
-  const earnBorrowPagerRef = useRef<IEarnBorrowPagerViewRef>(null);
 
   const handleExploreTabSwipe = useCallback(() => {
     exploreTabSwitchTypeRef.current = 'swipe';
@@ -705,7 +703,6 @@ function MobileBrowser() {
               onPageSelectedBySwipe={handleExploreTabSwipe}
               pageScrollPosition={outerPageScrollPosition}
               earnTabsRef={earnTabsRef}
-              earnBorrowPagerRef={earnBorrowPagerRef}
               onVisiblePagesChange={handleVisiblePagesChange}
               onTransitioningChange={setIsOuterPageTransitioning}
               earnContent={
@@ -725,7 +722,6 @@ function MobileBrowser() {
                     defaultTab={earnTab}
                     tabsRef={earnTabsRef}
                     useSwipePager={useOuterPager}
-                    earnBorrowPagerRef={earnBorrowPagerRef}
                   />
                 ) : null
               }

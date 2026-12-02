@@ -21,6 +21,11 @@ jest.mock('@onekeyhq/shared/src/routes', () => ({
   },
 }));
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isDesktop: true, isRuntimeBrowser: true },
+}));
+
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
 
@@ -50,6 +55,7 @@ jest.mock('@onekeyhq/components', () => {
           'data-testid': testID,
           'data-icon': name,
           'data-opacity': rest.opacity,
+          'data-color': rest.color,
           ...aria,
           role,
           tabIndex,
@@ -117,7 +123,11 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/hooks/useBorrowEModeStatus', () => ({
 
 import { fireEvent, render } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowEModeStatus } from '@onekeyhq/shared/types/staking';
+
+import { EModeCategorySelect } from '../BorrowEModeSwitch/EModeCategorySelect';
+import { buildEModeRows } from '../BorrowEModeSwitch/emodeUtils';
 
 import BorrowEModeCategorySelectModal from './BorrowEModeCategorySelectModal';
 
@@ -230,6 +240,7 @@ const markOf = (container: HTMLElement, eModeId: number) =>
 
 describe('BorrowEModeCategorySelectModal', () => {
   beforeEach(() => {
+    platformEnv.isDesktop = true;
     pop.mockClear();
     mockUseBorrowEModeStatus.mockClear();
   });
@@ -269,6 +280,50 @@ describe('BorrowEModeCategorySelectModal', () => {
     const { container } = renderModal();
 
     expect(rowOf(container, 2).textContent).toContain('defi_emode_need_action');
+    expect(
+      rowOf(container, 2).querySelector('[data-color="$textCaution"]')
+        ?.textContent,
+    ).toBe('defi_emode_need_action');
+  });
+
+  it('keeps the combined subtitle on non-desktop platforms', () => {
+    platformEnv.isDesktop = false;
+    const { container } = renderModal();
+
+    expect(rowOf(container, 2).textContent).toContain(
+      'defi_emode_max_ltv({"ltv":"90"}) · defi_emode_need_action',
+    );
+    expect(
+      rowOf(container, 2).querySelector('[data-color="$textCaution"]'),
+    ).toBeNull();
+  });
+
+  it('shows the caution on the selected target but not the current category', () => {
+    const rows = buildEModeRows(eModeStatus, 'Off');
+    const props = {
+      rows,
+      scope,
+      currentEModeId: 1,
+      value: 2,
+      userSelection: 2,
+      onChange: jest.fn(),
+      onOpen: jest.fn(),
+    };
+    const { container, rerender } = render(<EModeCategorySelect {...props} />);
+
+    expect(
+      container.querySelector('[data-color="$textCaution"]')?.textContent,
+    ).toBe('defi_emode_need_action');
+    rerender(<EModeCategorySelect {...props} currentEModeId={2} />);
+    expect(container.textContent).toContain('global_current');
+    expect(container.querySelector('[data-color="$textCaution"]')).toBeNull();
+
+    platformEnv.isDesktop = false;
+    rerender(<EModeCategorySelect {...props} />);
+    expect(container.textContent).toContain(
+      'defi_emode_max_ltv({"ltv":"90"}) · defi_emode_need_action',
+    );
+    expect(container.querySelector('[data-color="$textCaution"]')).toBeNull();
   });
 
   // Which assets a category covers is shown by EModeAssetsTable once a category
