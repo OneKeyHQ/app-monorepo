@@ -22249,6 +22249,7 @@
     "packages/kit-bg/src/services/ServiceWalletConnect/index.ts": 19306,
     "packages/kit-bg/src/services/ServiceWalletConnect/walletConnectClient.ts": 623,
     "packages/kit-bg/src/services/ServiceWalletConnect/walletConnectSdkEvents.ts": 16779,
+    "packages/kit-bg/src/services/ServiceWalletConnect/walletConnectStorageReset.ts": 24470,
     "packages/kit-bg/src/services/ServiceWalletConnectPay/ServiceWalletConnectPay.ts": 16974,
     "packages/kit-bg/src/services/ServiceWalletConnectPay/evmPayUtils.ts": 5528,
     "packages/kit-bg/src/services/ServiceWalletConnectPay/index.ts": 17573,
