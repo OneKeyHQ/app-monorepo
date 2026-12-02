@@ -87,6 +87,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     loadStatus,
     refreshStatus,
     partialError,
+    failedNetworkIds,
     providerInfo,
     freshNetworks,
     suspend,
@@ -207,11 +208,23 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       ),
     [selectableNetworks],
   );
-  const defaultNetwork = visibleNetworks[0];
+  const defaultNetwork = useMemo(
+    () =>
+      visibleNetworks.find(
+        ({ network, tokens }) =>
+          !failedNetworkIds?.includes(network.networkId) &&
+          tokens.some(
+            (token) =>
+              isDefaultSelected(token) &&
+              new BigNumber(token.valueUsd).lt(threshold),
+          ),
+      ) ?? visibleNetworks[0],
+    [failedNetworkIds, threshold, visibleNetworks],
+  );
   const chosenNetwork = networks.find(
     (entry) => entry.network.networkId === networkId,
   );
-  // A provisional cache default follows the displayed order after refresh.
+  // The automatic default can change when cached eligibility is refreshed.
   // Explicit user/route choices and execution keep their selected network.
   const keepChosenNetwork =
     chosenNetwork &&
@@ -232,7 +245,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   const currentNetworkId = current?.network.networkId;
   const assetsUnavailable =
     data.loadFailed ||
-    !!(currentNetworkId && data.failedNetworkIds?.includes(currentNetworkId));
+    !!(currentNetworkId && failedNetworkIds?.includes(currentNetworkId));
   const currentOwner = current ? getDustSweepNetworkOwner(current) : undefined;
   const selection =
     selectionState?.scope === loadParams &&
