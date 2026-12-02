@@ -24,6 +24,10 @@ import type {
   IOneKeyIdAuthFailureStep,
   IOneKeyIdAuthFailureTrigger,
 } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import type {
+  IPrimeGiftDiscoveryChannel,
+  IPrimeGiftDiscoveryOptionSet,
+} from '@onekeyhq/shared/types/prime/primeGiftTypes';
 import type { IPrimeInfiniPaymentSource } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -436,6 +440,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode,
     source,
     entry,
+    claimSource,
   }: {
     result: 'success' | 'failed' | 'unknown';
     isPrimeActiveBeforeRedeem: boolean;
@@ -443,6 +448,9 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode?: number;
     source?: IPrimeGiftAnalyticsSource;
     entry?: 'primeGift';
+    // Claim-source option id, so every gift claim can be joined to its answer.
+    // `source` here is already the entry, hence the different name.
+    claimSource?: IPrimeGiftDiscoveryChannel;
   }) {
     return {
       result,
@@ -450,7 +458,40 @@ export class PrimeSubscriptionScene extends BaseScene {
       addedDays,
       errorCode,
       ...(source && entry ? { source, entry } : {}),
+      ...(source && entry && claimSource ? { claimSource } : {}),
     };
+  }
+
+  /** The claim-source question became visible after device verification. */
+  @LogToServer()
+  public primeClaimSourceShown({
+    entry,
+    optionSet,
+  }: {
+    entry: IPrimeGiftAnalyticsSource;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+  }) {
+    return { entry, optionSet };
+  }
+
+  /**
+   * User pressed claim with an answer selected. `source` is the option id,
+   * never localized text. `position` is the 1-based slot of the answer in
+   * the shuffled list, used to check order bias.
+   */
+  @LogToServer()
+  public primeClaimSourceSubmitted({
+    source,
+    position,
+    optionSet,
+    entry,
+  }: {
+    source: IPrimeGiftDiscoveryChannel;
+    position: number;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+    entry: IPrimeGiftAnalyticsSource;
+  }) {
+    return { source, position, optionSet, entry };
   }
 
   /** Banner became actually visible for an eligible unclaimed gift. */
