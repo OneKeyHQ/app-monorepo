@@ -6,6 +6,7 @@ import { ActionList, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalAddressBookRoutes,
@@ -19,7 +20,8 @@ import type { IListItemIconButtonProps } from './type';
 export function BasicListItemIconButton({
   id,
   address,
-}: Pick<IListItemIconButtonProps['item'], 'id' | 'address'>) {
+  networkId,
+}: Pick<IListItemIconButtonProps['item'], 'id' | 'address' | 'networkId'>) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const appNavigation = useAppNavigation();
@@ -52,33 +54,35 @@ export function BasicListItemIconButton({
           },
           testID: `address-menu-edit-${safeAddress}`,
         },
-        {
-          label: intl.formatMessage({ id: ETranslations.global_portfolio }),
-          icon: 'PeopleOutline',
-          onPress: async () => {
-            if (id) {
-              const addressBookItem =
-                await backgroundApiProxy.serviceAddressBook.findItemById({
-                  id,
-                });
-              if (addressBookItem) {
-                // appNavigation.pushModal(EModalRoutes.MainModal, {
-                //   screen: ETabHomeRoutes.TabHomeUrlAccountPage,
-                //   params: {
-                //     address: addressBookItem.address,
-                //     networkId: addressBookItem.networkId,
-                //   },
-                // });
-                appNavigation.switchTab(ETabRoutes.Home);
-                void urlAccountNavigation.pushUrlAccountPage(appNavigation, {
-                  address: addressBookItem.address,
-                  networkId: addressBookItem.networkId,
-                });
-              }
-            }
-          },
-          testID: `address-menu-portfolio-${safeAddress}`,
-        },
+        ...(getRetiredPresetNetwork(networkId)
+          ? []
+          : [
+              {
+                label: intl.formatMessage({
+                  id: ETranslations.global_portfolio,
+                }),
+                icon: 'PeopleOutline' as const,
+                onPress: async () => {
+                  if (id) {
+                    const addressBookItem =
+                      await backgroundApiProxy.serviceAddressBook.findItemById({
+                        id,
+                      });
+                    if (addressBookItem) {
+                      appNavigation.switchTab(ETabRoutes.Home);
+                      void urlAccountNavigation.pushUrlAccountPage(
+                        appNavigation,
+                        {
+                          address: addressBookItem.address,
+                          networkId: addressBookItem.networkId,
+                        },
+                      );
+                    }
+                  }
+                },
+                testID: `address-menu-portfolio-${safeAddress}`,
+              },
+            ]),
       ]}
       renderTrigger={
         <ListItem.IconButton
@@ -90,7 +94,4 @@ export function BasicListItemIconButton({
   );
 }
 
-export const ListItemIconButton = memo(
-  BasicListItemIconButton,
-  (prev, next) => prev.id === next.id && prev.address === next.address,
-);
+export const ListItemIconButton = memo(BasicListItemIconButton);

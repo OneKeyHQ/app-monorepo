@@ -13,6 +13,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -54,6 +55,7 @@ interface ISwapOldSwapBridgeLimitContainerProps {
   onSelectPercentageStage: (stage: number) => void;
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
+  privacyRegion: IPrivacyRegionCheck;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
@@ -92,6 +94,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   onSelectPercentageStage,
   onBalanceMaxPress,
   onPreSwap,
+  privacyRegion,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
@@ -191,6 +194,7 @@ const SwapOldSwapBridgeLimitContainer = ({
       ) : null}
       <SwapActionsState
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
@@ -262,6 +266,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         />
         <SwapActionsState
           onPreSwap={onPreSwap}
+          privacyRegion={privacyRegion}
           onOpenRecipientAddress={onToAnotherAddressModal}
           onSelectPercentageStage={onSelectPercentageStage}
         />
@@ -375,6 +380,7 @@ const SwapOldSwapBridgeLimitContainer = ({
             {!isWrapped ? <LimitInfoContainer /> : null}
             <SwapActionsState
               onPreSwap={onPreSwap}
+              privacyRegion={privacyRegion}
               onOpenRecipientAddress={onToAnotherAddressModal}
               onSelectPercentageStage={onSelectPercentageStage}
             />
