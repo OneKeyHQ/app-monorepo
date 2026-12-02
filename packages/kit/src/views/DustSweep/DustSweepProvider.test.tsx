@@ -41,16 +41,14 @@ import {
 
 import type { IDustSweepState } from './stateMachine';
 
+type IStoredPreferences = { threshold: IDustSweepThreshold | 1 };
+
 let mockDeferPreferences = false;
 const mockWritePreferences = jest.fn();
-let mockSetPreferences: Dispatch<
-  SetStateAction<{ threshold: IDustSweepThreshold }>
->;
+let mockSetPreferences: Dispatch<SetStateAction<IStoredPreferences>>;
 
 function useMockPreferences() {
-  const result = useState<{ threshold: IDustSweepThreshold }>({
-    threshold: 10,
-  });
+  const result = useState<IStoredPreferences>({ threshold: 10 });
   mockSetPreferences = result[1];
   return mockDeferPreferences
     ? ([result[0], mockWritePreferences] as const)
@@ -748,7 +746,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
   it('settles a live account with no picker-eligible assets without an asset error', async () => {
     mockLoadNetworks.mockResolvedValueOnce({
-      networks: [network('evm--1', ['100', '200'])],
+      networks: [network('evm--1', ['500', '600'])],
       partialError: false,
       providerInfo,
     });
@@ -1196,7 +1194,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       } else if (choice === 'selection') {
         act(() => result.current.toggle(ethereum.tokens[0].key));
       }
-      const updatedEthereum = network('evm--1', ['100']);
+      const updatedEthereum = network('evm--1', ['500']);
       await act(async () => {
         fresh.resolve({
           networks: [updatedEthereum, base],
@@ -1223,7 +1221,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       .mockReturnValueOnce(fresh.promise)
       .mockReturnValueOnce(retry.promise);
     setDustSweepNetworksCache(routeParams, {
-      networks: [network('evm--1', ['100'])],
+      networks: [network('evm--1', ['500'])],
       partialError: false,
     });
     const { result } = renderController();
@@ -1941,8 +1939,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   it('hides networks with nothing to sweep or a $0.00 balance from the picker', async () => {
     const empty = network('evm--10', []);
     const dust = network('evm--56', ['0.004']);
-    // Every token is at or above the largest $100 preset, so none can be swept.
-    const large = network('evm--137', ['100', '250']);
+    // Every token is at or above the largest $500 preset, so none can be swept.
+    const large = network('evm--137', ['500', '750']);
     mockLoadNetworks.mockResolvedValue({
       networks: [base, empty, dust, large],
       partialError: false,
@@ -1958,7 +1956,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
   it('selects no network when every loaded network is excluded from the picker', async () => {
     mockLoadNetworks.mockResolvedValue({
-      networks: [network('evm--10', []), network('evm--137', ['100', '250'])],
+      networks: [network('evm--10', []), network('evm--137', ['500', '750'])],
       partialError: false,
     });
     const { result } = renderController();
@@ -1970,8 +1968,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it('keeps the picker list unchanged when the threshold changes', async () => {
-    // Not selected, and nothing under $1, but has dust under $10 and $100.
-    const small = network('evm--42161', ['1.5']);
+    // Nothing under $10, but has a token under the higher presets.
+    const small = network('evm--42161', ['10']);
     mockLoadNetworks.mockResolvedValue({
       networks: [base, small],
       partialError: false,
@@ -1980,7 +1978,9 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
     expect(result.current.current?.network.networkId).toBe('evm--8453');
 
-    act(() => result.current.selectThreshold(1));
+    act(() => result.current.selectThreshold(100));
+    expect(result.current.networks).toEqual([base, small]);
+    act(() => result.current.selectThreshold(10));
     expect(
       result.current.networks.map((entry) => entry.network.networkId),
     ).toEqual(['evm--8453', 'evm--42161']);
@@ -2007,6 +2007,52 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.selected).toEqual(base.tokens);
   });
 
+  it('falls back to $10 when a legacy $1 preference hydrates', async () => {
+    const entry = network('evm--8453', ['0.5', '2', '10']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    act(() => mockSetPreferences({ threshold: 1 }));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 2));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 2));
+  });
+
+  it('updates visible, selected and submitted assets when switching USD presets', async () => {
+    const entry = network('evm--8453', ['0.5', '10', '100', '499', '500']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 1));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 1));
+
+    act(() => result.current.selectThreshold(100));
+    expect(result.current.threshold).toBe(100);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 2));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 2));
+
+    act(() => result.current.selectThreshold(500));
+    expect(result.current.threshold).toBe(500);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 4));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 4));
+
+    act(() => {
+      result.current.start();
+    });
+    expect(result.current.session.state.snapshot?.tokens).toEqual(
+      entry.tokens.slice(0, 4),
+    );
+  });
+
   it('keeps the last rapid threshold selection despite stale preference echoes', async () => {
     mockDeferPreferences = true;
     const { result } = renderController();
@@ -2014,7 +2060,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
     act(() => {
       result.current.selectThreshold(100);
-      result.current.selectThreshold(1);
+      result.current.selectThreshold(500);
       result.current.selectThreshold(10);
     });
     expect(result.current.threshold).toBe(10);
@@ -2024,7 +2070,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     act(() => mockSetPreferences({ threshold: 100 }));
     expect(result.current.threshold).toBe(10);
     expect(result.current.visible).toEqual([base.tokens[0]]);
-    act(() => mockSetPreferences({ threshold: 1 }));
+    act(() => mockSetPreferences({ threshold: 500 }));
     expect(result.current.threshold).toBe(10);
     expect(result.current.selected).toEqual([base.tokens[0]]);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
@@ -2035,18 +2081,18 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
 
-    act(() => mockSetPreferences({ threshold: 100 }));
-    expect(result.current.threshold).toBe(100);
+    act(() => mockSetPreferences({ threshold: 500 }));
+    expect(result.current.threshold).toBe(500);
     expect(result.current.visible).toEqual(base.tokens);
     expect(result.current.selected).toEqual(base.tokens);
 
-    act(() => result.current.selectThreshold(1));
-    expect(result.current.threshold).toBe(1);
-    expect(result.current.visible).toEqual([]);
-    expect(result.current.selectedValueUsd).toBe('0');
-    act(() => mockSetPreferences({ threshold: 10 }));
-    expect(result.current.threshold).toBe(1);
-    expect(result.current.visible).toEqual([]);
+    act(() => result.current.selectThreshold(10));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual([base.tokens[0]]);
+    expect(result.current.selectedValueUsd).toBe('2');
+    act(() => mockSetPreferences({ threshold: 100 }));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual([base.tokens[0]]);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
   });
 
@@ -2196,7 +2242,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     );
     expect(result.current.includeHidden).toBe(true);
     expect(result.current.hidden).toHaveLength(0);
-    act(() => result.current.selectThreshold(1));
+    act(() => result.current.selectThreshold(100));
     expect(result.current.includeHidden).toBe(true);
     act(() => result.current.selectNetwork('evm--1'));
     expect(result.current.includeHidden).toBe(true);

@@ -15,7 +15,10 @@ import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useDustSweepPreferencesPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { EDustSweepItemStatus } from '@onekeyhq/shared/types/swap/dustSweep';
+import {
+  DUST_SWEEP_THRESHOLDS,
+  EDustSweepItemStatus,
+} from '@onekeyhq/shared/types/swap/dustSweep';
 import type {
   IDustSweepRouteParams,
   IDustSweepSnapshot,
@@ -36,7 +39,6 @@ import { useDustSweepSession } from './hooks/useDustSweepSession';
 import { EDustSweepPhase } from './stateMachine';
 import {
   DUST_SWEEP_MIN_SLIPPAGE,
-  DUST_SWEEP_THRESHOLDS,
   filterDustSweepCandidates,
   isDustSweepBelowGasThreshold,
   isValidDustSweepSlippage,
@@ -54,7 +56,10 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   const [preferences, setPreferences] = useDustSweepPreferencesPersistAtom();
   const [localThreshold, setLocalThreshold] = useState<IDustSweepThreshold>();
   // Native persistence echoes asynchronously; keep this page's choice immediate.
-  const threshold = localThreshold ?? preferences.threshold;
+  const threshold =
+    localThreshold ??
+    DUST_SWEEP_THRESHOLDS.find((value) => value === preferences.threshold) ??
+    DUST_SWEEP_THRESHOLDS[0];
   const loadParams = useMemo(
     () => ({
       walletId: params.walletId,
