@@ -116,6 +116,7 @@ describe('usePrivacyRegionCheck', () => {
     await act(async () => {
       actionCheck.resolve(false);
       await expect(decision).resolves.toBe('allowed');
+      expect(result.current.isActionAllowed(allowedCheckId)).toBe(true);
     });
     expect(result.current.isBlocked).toBe(false);
     expect(result.current.allowedCheckId).toBe(allowedCheckId);
@@ -134,6 +135,7 @@ describe('usePrivacyRegionCheck', () => {
       await expect(result.current.checkBeforeAction()).resolves.toBe(
         'restricted',
       );
+      expect(result.current.isActionAllowed(allowedCheckId)).toBe(false);
     });
     expect(result.current.status).toBe('restricted');
     expect(result.current.allowedCheckId).toBeUndefined();
@@ -142,6 +144,36 @@ describe('usePrivacyRegionCheck', () => {
     expect(result.current.status).toBe('allowed');
     expect(result.current.allowedCheckId).toBeDefined();
     expect(result.current.allowedCheckId).not.toBe(allowedCheckId);
+  });
+
+  it('checks live action eligibility while preserving the quote during redetection', async () => {
+    const redetect = Promise.withResolvers<boolean>();
+    check
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(redetect.promise)
+      .mockResolvedValueOnce(false);
+    const { result } = renderHook(() => usePrivacyRegionCheck(true));
+    await waitFor(() => expect(result.current.status).toBe('allowed'));
+    const { allowedCheckId, getPendingCheck, isActionAllowed } = result.current;
+    expect(isActionAllowed(allowedCheckId)).toBe(true);
+    expect(getPendingCheck()).toBeUndefined();
+
+    await act(async () => {
+      const pendingRedetect = result.current.redetect();
+      expect(isActionAllowed(allowedCheckId)).toBe(false);
+      const pendingCheck = getPendingCheck();
+      redetect.resolve(true);
+      await expect(pendingCheck).resolves.toBe('restricted');
+      await pendingRedetect;
+      expect(isActionAllowed(allowedCheckId)).toBe(false);
+      expect(getPendingCheck()).toBeUndefined();
+
+      await result.current.redetect();
+      expect(isActionAllowed(allowedCheckId)).toBe(false);
+    });
+
+    expect(result.current.status).toBe('allowed');
+    expect(isActionAllowed(result.current.allowedCheckId)).toBe(true);
   });
 
   it('an action starts a new check and ignores the earlier background response', async () => {

@@ -10,9 +10,14 @@ type IPrivacyRegionStatus = 'allowed' | 'restricted' | 'failed';
 type IPrivacyRegionState = {
   enabled: boolean;
   generation: number;
-  lastResultId: number;
   isChecking: boolean;
-  status?: IPrivacyRegionStatus;
+  result?: IPrivacyRegionResult;
+};
+
+type IPrivacyRegionResult = {
+  id: number;
+  generation: number;
+  status: IPrivacyRegionStatus;
   allowedCheckId?: number;
 };
 
@@ -35,14 +40,12 @@ export function usePrivacyRegionCheck(enabled: boolean) {
   const [state, setState] = useState<IPrivacyRegionState>({
     enabled,
     generation: 0,
-    lastResultId: 0,
     isChecking: enabled,
   });
   if (state.enabled !== enabled) {
     setState({
       enabled,
       generation: state.generation + 1,
-      lastResultId: state.lastResultId,
       isChecking: enabled,
     });
   }
@@ -51,6 +54,7 @@ export function usePrivacyRegionCheck(enabled: boolean) {
   const scopeRef = useRef({ enabled, generation });
   scopeRef.current = { enabled, generation };
   const requestRef = useRef<IPrivacyRegionRequest | undefined>(undefined);
+  const lastResultRef = useRef<IPrivacyRegionResult | undefined>(undefined);
 
   const check = useCallback(
     (requestedGeneration: number, forAction = false) => {
@@ -89,20 +93,25 @@ export function usePrivacyRegionCheck(enabled: boolean) {
           ) {
             return undefined;
           }
-          setState((current) => {
-            if (current.generation !== requestedGeneration) return current;
-            const lastResultId = current.lastResultId + 1;
-            return {
-              ...current,
-              lastResultId,
-              status,
-              isChecking: false,
-              allowedCheckId:
-                status === 'allowed'
-                  ? (current.allowedCheckId ?? lastResultId)
-                  : undefined,
-            };
-          });
+          const previous = lastResultRef.current;
+          const id = (previous?.id ?? 0) + 1;
+          const previousAllowedCheckId =
+            previous?.generation === requestedGeneration
+              ? previous.allowedCheckId
+              : undefined;
+          const result: IPrivacyRegionResult = {
+            id,
+            generation: requestedGeneration,
+            status,
+            allowedCheckId:
+              status === 'allowed' ? (previousAllowedCheckId ?? id) : undefined,
+          };
+          lastResultRef.current = result;
+          setState((current) =>
+            current.generation === requestedGeneration
+              ? { ...current, result, isChecking: false }
+              : current,
+          );
           return status;
         });
       requestRef.current = {
@@ -135,16 +144,42 @@ export function usePrivacyRegionCheck(enabled: boolean) {
     () => check(scopeRef.current.generation, true),
     [check],
   );
-  const status = enabled && state.enabled ? state.status : undefined;
+  const getPendingCheck = useCallback(() => {
+    const request = requestRef.current;
+    return request?.generation === scopeRef.current.generation
+      ? request.promise
+      : undefined;
+  }, []);
+  const isActionAllowed = useCallback(
+    (allowedCheckId: number | undefined) => {
+      const scope = scopeRef.current;
+      const result = lastResultRef.current;
+      // Quote identity stays stable while checking; action eligibility follows
+      // the live request even before React commits the next render.
+      return (
+        allowedCheckId !== undefined &&
+        mounted.current &&
+        scope.enabled &&
+        requestRef.current?.generation !== scope.generation &&
+        result?.generation === scope.generation &&
+        result.allowedCheckId === allowedCheckId
+      );
+    },
+    [mounted],
+  );
+  const result = enabled && state.enabled ? state.result : undefined;
+  const status = result?.status;
   const isChecking = enabled && (state.isChecking || status === undefined);
 
   return {
     status,
     isChecking,
     isBlocked: enabled && (isChecking || status !== 'allowed'),
-    allowedCheckId: status === 'allowed' ? state.allowedCheckId : undefined,
+    allowedCheckId: result?.allowedCheckId,
     redetect,
     checkBeforeAction,
+    getPendingCheck,
+    isActionAllowed,
   };
 }
 

@@ -1337,6 +1337,8 @@ function SendAmountInputContainer({
   const {
     allowedCheckId: privateSendAllowedRegionCheckId,
     checkBeforeAction: checkPrivateSendRegionBeforeAction,
+    getPendingCheck: getPendingPrivateSendRegionCheck,
+    isActionAllowed: isPrivateSendRegionActionAllowed,
     isBlocked: isPrivateSendRegionBlocked,
     status: privateSendRegionStatus,
   } = privateSendRegion;
@@ -3290,7 +3292,7 @@ function SendAmountInputContainer({
         typeof valueDropPercent === 'number' &&
         valueDropPercent < privateSendValueDropWarningPercent
       ) {
-        return true;
+        return 'not-needed';
       }
       if (
         typeof valueDropPercent === 'number' &&
@@ -3315,12 +3317,12 @@ function SendAmountInputContainer({
           });
         }
       }
-      return new Promise<boolean>((resolve) => {
+      return new Promise<'confirmed' | 'cancelled'>((resolve) => {
         let settled = false;
         const settle = (confirmed: boolean) => {
           if (settled) return;
           settled = true;
-          resolve(confirmed);
+          resolve(confirmed ? 'confirmed' : 'cancelled');
         };
         const dialog = Dialog.show({
           title: intl.formatMessage({
@@ -3501,6 +3503,9 @@ function SendAmountInputContainer({
                 privateSendQuoteRequestKey &&
               privateSendQuoteStateRef.current.selectedQuote ===
                 privateSendQuote;
+            const isPrivateSendActionCurrent = () =>
+              isPrivateSendIntentCurrent() &&
+              isPrivateSendRegionActionAllowed(privateSendAllowedRegionCheckId);
             if (!isPrivateSendIntentCurrent()) return;
             if (
               !privateSendToken ||
@@ -3548,7 +3553,7 @@ function SendAmountInputContainer({
 
             if (
               (await checkPrivateSendRegionBeforeAction()) !== 'allowed' ||
-              !isPrivateSendIntentCurrent()
+              !isPrivateSendActionCurrent()
             ) {
               return;
             }
@@ -3672,10 +3677,23 @@ function SendAmountInputContainer({
                   buildSwapRes.result.supportUrl ?? privateSendHelpCenterUrl,
               },
             };
-            const confirmedValueDrop = await confirmPrivateSendValueDrop(
+            const valueDropConfirmation = await confirmPrivateSendValueDrop(
               normalizedBuildSwapRes.result,
             );
-            if (!confirmedValueDrop || !isPrivateSendIntentCurrent()) {
+            if (
+              valueDropConfirmation === 'cancelled' ||
+              !isPrivateSendIntentCurrent()
+            ) {
+              return;
+            }
+            const actionRegionCheck =
+              valueDropConfirmation === 'confirmed'
+                ? checkPrivateSendRegionBeforeAction()
+                : getPendingPrivateSendRegionCheck();
+            if (
+              (actionRegionCheck && (await actionRegionCheck) !== 'allowed') ||
+              !isPrivateSendActionCurrent()
+            ) {
               return;
             }
             const privateSendOrderSendAmount =
@@ -3838,6 +3856,7 @@ function SendAmountInputContainer({
             await signatureConfirm.navigationToTxConfirm({
               transfersInfo,
               sameModal: true,
+              isNavigationCurrent: isPrivateSendActionCurrent,
               onSuccess: async (data: ISendTxOnSuccessData[]) => {
                 try {
                   await addPrivateSendHistoryItem(data);
@@ -3995,7 +4014,9 @@ function SendAmountInputContainer({
       onFail,
       onSuccess,
       checkPrivateSendRegionBeforeAction,
+      getPendingPrivateSendRegionCheck,
       isPrivateSendQuoteScopeMatched,
+      isPrivateSendRegionActionAllowed,
       privateSendAllowedRegionCheckId,
       privateSendAmount,
       privateSendQuote,

@@ -1561,6 +1561,29 @@ const SwapActionsState = ({
     [actionLabel, isActionDisabled, shouldShowQuoteActionLoading, themeVariant],
   );
 
+  const xmrWalletId = xmrAddressInfo.accountInfo?.wallet?.id;
+  const xmrFromAmount = isXmrSource ? fromTokenAmount.value : undefined;
+  const xmrPrivacyNotice = useMemo(
+    () =>
+      shouldShowXmrPrivacyNotice && xmrNetworkId && xmrAccountId ? (
+        <SwapXmrPrivacyNotice
+          accountId={xmrAccountId}
+          networkId={xmrNetworkId}
+          walletId={xmrWalletId}
+          fromAmount={xmrFromAmount}
+          onBalanceVerified={requestSelectedTokenBalanceRefresh}
+        />
+      ) : null,
+    [
+      requestSelectedTokenBalanceRefresh,
+      shouldShowXmrPrivacyNotice,
+      xmrAccountId,
+      xmrFromAmount,
+      xmrNetworkId,
+      xmrWalletId,
+    ],
+  );
+
   const actionRowComponent = useMemo(
     () => (
       <Stack
@@ -1579,6 +1602,7 @@ const SwapActionsState = ({
         <Stack gap="$2">
           {/* In desktop modal: show savings above button; otherwise show below */}
           {isDesktopModalPage ? costSavingsAboveButtonComponent : null}
+          {xmrPrivacyNotice}
           <Button
             ref={actionButtonRef}
             testID={SwapTestIDs.swapButton}
@@ -1613,6 +1637,7 @@ const SwapActionsState = ({
       shouldShowRecipientInActionRow,
       costSavingsAboveButtonComponent,
       costSavingsBelowButtonComponent,
+      xmrPrivacyNotice,
     ],
   );
 
@@ -1692,6 +1717,7 @@ const SwapActionsState = ({
               </Stack>
             </XStack>
           </SwapSmoothReveal>
+          {xmrPrivacyNotice}
           <XStack width="100%" alignItems="center" gap="$4">
             <XStack
               flex={1}
@@ -1751,6 +1777,7 @@ const SwapActionsState = ({
       onDesktopActionTagLayout,
       onSelectPercentageStage,
       recipientFooterComponent,
+      xmrPrivacyNotice,
     ],
   );
 
@@ -1781,15 +1808,6 @@ const SwapActionsState = ({
           status={privacyRegionStatus}
           isChecking={privacyRegion.isChecking}
           onRedetect={privacyRegion.redetect}
-        />
-      ) : null}
-      {shouldShowXmrPrivacyNotice && xmrNetworkId && xmrAccountId ? (
-        <SwapXmrPrivacyNotice
-          accountId={xmrAccountId}
-          networkId={xmrNetworkId}
-          walletId={xmrAddressInfo.accountInfo?.wallet?.id}
-          fromAmount={isXmrSource ? fromTokenAmount.value : undefined}
-          onBalanceVerified={requestSelectedTokenBalanceRefresh}
         />
       ) : null}
       {isDesktopModalPage ? (
