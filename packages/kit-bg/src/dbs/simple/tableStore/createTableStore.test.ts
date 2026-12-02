@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import 'fake-indexeddb/auto';
 
 import { createTableStore as createIndexedTableStore } from './createTableStore';
@@ -6,8 +9,26 @@ import {
   createTableStore as createSqliteTableStore,
   resetTableStoreSqliteStateForTest,
 } from './createTableStore.native';
+import { KNOWN_TABLE_STORE_NAMES } from './types';
 
-import type { ITableSchema } from './types';
+import type { IKnownTableStoreName, ITableSchema } from './types';
+
+function collectSourceFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectSourceFiles(fullPath));
+    } else if (
+      /\.[cm]?[jt]sx?$/.test(entry.name) &&
+      !entry.name.includes('.test.') &&
+      !entry.name.includes('.spec.')
+    ) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
 
 const executedStatements: Array<{ sql: string; params: unknown[] }> = [];
 const mockSqliteRows = new Map<string, Record<string, unknown>>();
@@ -77,7 +98,7 @@ interface ITestRow {
 }
 
 const testSchema: ITableSchema<ITestRow> = {
-  tableName: 'test_items',
+  tableName: 'test_items' as IKnownTableStoreName,
   primaryKey: 'id',
   columns: {
     id: 'TEXT',
@@ -224,5 +245,25 @@ describe('createTableStore.native (SQLite backend)', () => {
     expect(selectStmt).toBeDefined();
     expect(selectStmt?.sql).toContain('LIMIT ? OFFSET ?');
     expect(selectStmt?.params).toEqual(['%100\\%\\_test%', 25, 5]);
+  });
+});
+
+describe('KNOWN_TABLE_STORE_NAMES registry sync', () => {
+  it('matches every production createTableStore tableName in kit-bg', () => {
+    const kitBgSrcDir = path.resolve(__dirname, '../../../..');
+    const discovered = new Set<string>();
+    const callPattern =
+      /\bcreateTableStore(?:<[^>]*>)?\s*\(\s*\{[\s\S]*?\btableName\s*:\s*(['"])([^'"]+)\1/g;
+
+    for (const filePath of collectSourceFiles(kitBgSrcDir)) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      for (const match of content.matchAll(callPattern)) {
+        discovered.add(match[2]);
+      }
+    }
+
+    expect([...discovered].toSorted()).toEqual(
+      [...KNOWN_TABLE_STORE_NAMES].toSorted(),
+    );
   });
 });

@@ -1,5 +1,7 @@
 export const KNOWN_TABLE_STORE_NAMES = ['browser_history'] as const;
 
+export type IKnownTableStoreName = (typeof KNOWN_TABLE_STORE_NAMES)[number];
+
 export type ITableColumnType = 'TEXT' | 'INTEGER' | 'REAL';
 
 export type ITableSortDirection = 'asc' | 'desc';
@@ -10,7 +12,11 @@ export interface ITableOrderBy<TRow extends Record<string, any>> {
 }
 
 export interface ITableSchema<TRow extends Record<string, any>> {
-  tableName: string;
+  /**
+   * Table name registered in `KNOWN_TABLE_STORE_NAMES` so cold-start App Reset
+   * can erase it even before the table store is lazily opened.
+   */
+  tableName: IKnownTableStoreName;
   primaryKey: keyof TRow & string;
   columns: Record<keyof TRow & string, ITableColumnType>;
   uniqueKeys?: readonly (keyof TRow & string)[];

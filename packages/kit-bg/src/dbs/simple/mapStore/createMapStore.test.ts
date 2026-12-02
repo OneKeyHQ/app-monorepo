@@ -1,13 +1,36 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import 'fake-indexeddb/auto';
 
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { createMapStore as createIndexedMapStore } from './createMapStore';
 import { createMapStore as createNativeMapStore } from './createMapStore.native';
+import { KNOWN_MAP_STORE_NAMESPACES } from './types';
+
+import type { IKnownMapStoreNamespace } from './types';
+
+function collectSourceFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectSourceFiles(fullPath));
+    } else if (
+      /\.[cm]?[jt]sx?$/.test(entry.name) &&
+      !entry.name.includes('.test.') &&
+      !entry.name.includes('.spec.')
+    ) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
 
 describe('createMapStore (IndexedDB backend)', () => {
   const store = createIndexedMapStore<{ enabled: boolean; count: number }>({
-    namespace: 'test-indexed-prefs',
+    namespace: 'test-indexed-prefs' as IKnownMapStoreNamespace,
   });
 
   beforeEach(async () => {
@@ -29,7 +52,7 @@ describe('createMapStore (IndexedDB backend)', () => {
     expect(await store.keys()).toEqual(['k2']);
 
     const cappedStore = createIndexedMapStore<string>({
-      namespace: 'test-indexed-capped',
+      namespace: 'test-indexed-capped' as IKnownMapStoreNamespace,
       maxValueBytes: 16,
     });
     await expect(cappedStore.set('big', 'x'.repeat(32))).rejects.toThrow(
@@ -53,7 +76,7 @@ describe('createMapStore (IndexedDB backend)', () => {
 
 describe('createMapStore.native (isolated MMKV backend)', () => {
   const store = createNativeMapStore<{ flag: boolean }>({
-    namespace: 'test-native-prefs',
+    namespace: 'test-native-prefs' as IKnownMapStoreNamespace,
   });
 
   beforeEach(async () => {
@@ -76,7 +99,7 @@ describe('createMapStore.native (isolated MMKV backend)', () => {
     expect(await store.get('a')).toBeUndefined();
 
     const cappedStore = createNativeMapStore<string>({
-      namespace: 'test-native-capped',
+      namespace: 'test-native-capped' as IKnownMapStoreNamespace,
       maxValueBytes: 16,
     });
     await expect(cappedStore.set('big', 'x'.repeat(32))).rejects.toThrow(
@@ -95,5 +118,25 @@ describe('createMapStore.native (isolated MMKV backend)', () => {
     }
     expect(await store.get('existing')).toBeUndefined();
     expect(await store.get('late')).toBeUndefined();
+  });
+});
+
+describe('KNOWN_MAP_STORE_NAMESPACES registry sync', () => {
+  it('matches every production createMapStore namespace in kit-bg', () => {
+    const kitBgSrcDir = path.resolve(__dirname, '../../../..');
+    const discovered = new Set<string>();
+    const callPattern =
+      /\bcreateMapStore(?:<[^>]*>)?\s*\(\s*\{[\s\S]*?\bnamespace\s*:\s*(['"])([^'"]+)\1/g;
+
+    for (const filePath of collectSourceFiles(kitBgSrcDir)) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      for (const match of content.matchAll(callPattern)) {
+        discovered.add(match[2]);
+      }
+    }
+
+    expect([...discovered].toSorted()).toEqual(
+      [...KNOWN_MAP_STORE_NAMESPACES].toSorted(),
+    );
   });
 });

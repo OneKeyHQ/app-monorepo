@@ -6,13 +6,18 @@ export const KNOWN_MAP_STORE_NAMESPACES = [
   'transfer-recipients-cache',
 ] as const;
 
+export type IKnownMapStoreNamespace =
+  (typeof KNOWN_MAP_STORE_NAMESPACES)[number];
+
 export interface IMapStoreOptions {
   /**
    * Lowercase, hyphen/underscore-safe namespace for the isolated store.
+   * Must be registered in `KNOWN_MAP_STORE_NAMESPACES` so cold-start App Reset
+   * can erase it even before the store is lazily opened.
    * - Native: opens lazy MMKV instance `onekey-map-<namespace>`
    * - Desktop / Web / Extension: opens IndexedDB `onekey-map-<namespace>-v1`
    */
-  namespace: string;
+  namespace: IKnownMapStoreNamespace;
   /**
    * Hard per-value serialized byte limit (default 64 KiB) to prevent abusing
    * `mapStore` as a bulk table/cache store. Use `tableStore` for row/list data
