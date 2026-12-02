@@ -40,6 +40,7 @@ import {
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
+import { usePrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import {
   getRootRoutersLength,
   useRouteIsFocused,
@@ -69,6 +70,7 @@ import {
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { isSwapOrBridgeQuoteType } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { MarketWatchListProviderMirrorV2 } from '@onekeyhq/kit/src/views/Market/MarketWatchListProviderMirrorV2';
 import {
@@ -86,6 +88,7 @@ import {
   EJotaiContextStoreNames,
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
+  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
@@ -326,6 +329,9 @@ const SwapMainLoad = ({
   >(undefined);
   // Retained Market routes must invalidate delayed review and close callbacks.
   const reviewGenerationRef = useRef(0);
+  const activeReviewRef = useRef<
+    { isPrivate: boolean; isCheckingPrivacy: boolean } | undefined
+  >(undefined);
   const reviewQuoteAbortRef = useRef<AbortController | undefined>(undefined);
   const reviewSlippageEditedRef = useRef(false);
   const intl = useIntl();
@@ -408,6 +414,13 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  const [{ swapIncognitoMode }] = useSettingsAtom();
+  const isSwapOrBridge = isSwapOrBridgeQuoteType(swapTypeSwitch);
+  const privacyRegion = usePrivacyRegionCheck(
+    isSwapOrBridge && swapIncognitoMode,
+  );
+  const { checkBeforeAction: checkPrivacyRegion, status: privacyRegionStatus } =
+    privacyRegion;
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   useSwapLimitOrdersVisibilityRefresh({
     enabled: isFocused && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
@@ -478,6 +491,7 @@ const SwapMainLoad = ({
   hasInFlightReviewWorkRef.current = hasInFlightReviewWork;
 
   const resetPendingReview = useCallback(() => {
+    activeReviewRef.current = undefined;
     invalidateSwapReview();
     endGasAccountReviewSession();
     setSwapBuildTxFetching(false);
@@ -494,6 +508,7 @@ const SwapMainLoad = ({
   ]);
   const dialogClose = useCallback(
     (reason: ISwapReviewCloseReason = 'user') => {
+      activeReviewRef.current = undefined;
       if (reason !== 'user') {
         reviewAnalyticsRef.current?.close(reason);
       }
@@ -508,6 +523,18 @@ const SwapMainLoad = ({
     },
     [invalidateSwapReview, resetPendingReview],
   );
+  useEffect(() => {
+    if (
+      activeReviewRef.current?.isPrivate &&
+      (privacyRegionStatus === 'restricted' ||
+        privacyRegionStatus === 'failed') &&
+      canRefreshSwapReviewSteps(swapStepData.steps) &&
+      !hasSubmittedSwapReviewOrder(swapStepData.preSwapData) &&
+      !hasInFlightReviewWork
+    ) {
+      dialogClose('reviewChanged');
+    }
+  }, [dialogClose, hasInFlightReviewWork, privacyRegionStatus, swapStepData]);
   const shouldCloseReviewOnFocusLoss = useCallback(
     () =>
       shouldCloseSwapReviewOnFocusLoss({
@@ -832,8 +859,13 @@ const SwapMainLoad = ({
     fromAmount: fromTokenAmount.value,
     toAmount: swapToAmount.value,
   };
-  const reviewInputIdentityRef = useRef(reviewInputIdentity);
-  reviewInputIdentityRef.current = reviewInputIdentity;
+  const reviewInput = {
+    identity: reviewInputIdentity,
+    quote: currentQuoteRes,
+    quoteRequestId: quoteActionLock.quoteRequestId,
+  };
+  const reviewInputRef = useRef(reviewInput);
+  reviewInputRef.current = reviewInput;
 
   const onSelectToken = useCallback(
     (type: ESwapDirectionType, autoSearch?: boolean) => {
@@ -1308,8 +1340,61 @@ const SwapMainLoad = ({
       reviewStepTexts,
     ],
   );
+  const startCheckedReview = useCallback(
+    async (
+      values: Parameters<typeof preSwapStepsStart>[0],
+      {
+        onCancelConfirmation,
+        isExplicitConfirmation,
+      }: {
+        onCancelConfirmation?: () => void;
+        isExplicitConfirmation?: boolean;
+      } = {},
+    ) => {
+      const review = activeReviewRef.current;
+      if (!review || !values) return;
+      if (review.isPrivate) {
+        if (review.isCheckingPrivacy) return;
+        review.isCheckingPrivacy = true;
+        const input = reviewInputRef.current.identity;
+        try {
+          const verdict = await checkPrivacyRegion();
+          if (activeReviewRef.current !== review) return;
+          if (verdict === 'restricted' || verdict === 'failed') {
+            dialogClose('reviewChanged');
+            return;
+          }
+          if (
+            verdict !== 'allowed' ||
+            quoteResultRef.current !== values.quoteResult ||
+            preSwapDataRef.current !== values.preSwapData ||
+            !isEqual(reviewInputRef.current.identity, input) ||
+            !isEqual(swapStepsRef.current, values.steps) ||
+            values.isQuoteValid?.() === false
+          ) {
+            onCancelConfirmation?.();
+            return;
+          }
+        } finally {
+          review.isCheckingPrivacy = false;
+        }
+      }
+      if (isExplicitConfirmation) markCurrentGasAccountReviewSubmitted();
+      await preSwapStepsStart(values);
+    },
+    [
+      checkPrivacyRegion,
+      dialogClose,
+      markCurrentGasAccountReviewSubmitted,
+      preSwapStepsStart,
+    ],
+  );
+
   const onActionHandler = useCallback(
-    (isQuoteValid?: ISwapReviewQuoteValidity) => {
+    (
+      isQuoteValid?: ISwapReviewQuoteValidity,
+      onCancelConfirmation?: () => void,
+    ) => {
       const data = preSwapDataRef.current;
       const selected = selectedReviewTokensRef.current;
       if (
@@ -1332,21 +1417,18 @@ const SwapMainLoad = ({
         preSwapDataRef.current &&
         quoteResultRef.current
       ) {
-        markCurrentGasAccountReviewSubmitted();
-        void preSwapStepsStart({
-          steps: swapStepsRef.current,
-          preSwapData: preSwapDataRef.current,
-          quoteResult: quoteResultRef.current,
-          isQuoteValid,
-        });
+        void startCheckedReview(
+          {
+            steps: swapStepsRef.current,
+            preSwapData: preSwapDataRef.current,
+            quoteResult: quoteResultRef.current,
+            isQuoteValid,
+          },
+          { onCancelConfirmation, isExplicitConfirmation: true },
+        );
       }
     },
-    [
-      dialogClose,
-      intl,
-      markCurrentGasAccountReviewSubmitted,
-      preSwapStepsStart,
-    ],
+    [dialogClose, intl, startCheckedReview],
   );
 
   const onActionHandlerBefore = useCallback(
@@ -1374,7 +1456,7 @@ const SwapMainLoad = ({
             ? netCost.dividedBy(rawToAmount)
             : undefined;
           if (calculateNetworkCostExceedPercent?.lte(0.1)) {
-            onActionHandler(isQuoteValid);
+            onActionHandler(isQuoteValid, onCancelConfirmation);
             return;
           }
           percentage =
@@ -1413,7 +1495,7 @@ const SwapMainLoad = ({
               quoteResultRef.current === reviewQuote
             ) {
               confirmed = true;
-              onActionHandler(isQuoteValid);
+              onActionHandler(isQuoteValid, onCancelConfirmation);
             }
           },
           onClose: () => {
@@ -1421,7 +1503,7 @@ const SwapMainLoad = ({
           },
         });
       } else {
-        onActionHandler(isQuoteValid);
+        onActionHandler(isQuoteValid, onCancelConfirmation);
       }
     },
     [intl, onActionHandler],
@@ -1478,7 +1560,7 @@ const SwapMainLoad = ({
   }, [navigation]);
 
   const onPreSwap = useCallback(
-    (stockReviewToken?: ISwapToken, reviewTokens?: ISwapReviewTokens) => {
+    async (stockReviewToken?: ISwapToken, reviewTokens?: ISwapReviewTokens) => {
       if (reviewDialogTimerRef.current !== undefined) {
         return;
       }
@@ -1510,7 +1592,23 @@ const SwapMainLoad = ({
       ) {
         return;
       }
-      const initialReviewIdentity = reviewInputIdentityRef.current;
+      const initialReviewIdentity = reviewInputRef.current.identity;
+      const isPrivate =
+        isSwapOrBridge && (quoteActionLock.incognito ?? swapIncognitoMode);
+      if (isPrivate) {
+        const verdict = await checkPrivacyRegion();
+        if (
+          verdict !== 'allowed' ||
+          !isFocusedRef.current ||
+          activeReviewRef.current ||
+          reviewInputRef.current.quote !== currentQuoteRes ||
+          reviewInputRef.current.quoteRequestId !==
+            quoteActionLock.quoteRequestId ||
+          !isEqual(initialReviewIdentity, reviewInputRef.current.identity)
+        ) {
+          return;
+        }
+      }
       const isScaledLimit =
         currentQuoteRes.protocol === EProtocolOfExchange.LIMIT &&
         hasScaledSwapLimitPair(fromSelectToken, toSelectToken);
@@ -1532,6 +1630,8 @@ const SwapMainLoad = ({
       reviewSlippageEditedRef.current = false;
       beginSwapReview();
       const reviewGeneration = reviewGenerationRef.current;
+      const review = { isPrivate, isCheckingPrivacy: false };
+      activeReviewRef.current = review;
       const refreshReviewQuote = async () => {
         const oldQuote = quoteResultRef.current;
         const oldData = preSwapDataRef.current;
@@ -1539,7 +1639,7 @@ const SwapMainLoad = ({
         const reviewToToken = oldData?.toToken;
         const isCurrent = () =>
           reviewGeneration === reviewGenerationRef.current &&
-          isEqual(initialReviewIdentity, reviewInputIdentityRef.current) &&
+          isEqual(initialReviewIdentity, reviewInputRef.current.identity) &&
           quoteResultRef.current === oldQuote &&
           canRefreshSwapReviewSteps(swapStepsRef.current);
         if (
@@ -1729,7 +1829,10 @@ const SwapMainLoad = ({
       );
       setSwapBuildTxFetching(true);
       reviewDialogTimerRef.current = setTimeout(() => {
-        if (reviewGeneration !== reviewGenerationRef.current) {
+        if (
+          reviewGeneration !== reviewGenerationRef.current ||
+          activeReviewRef.current !== review
+        ) {
           return;
         }
         reviewDialogTimerRef.current = undefined;
@@ -1740,6 +1843,7 @@ const SwapMainLoad = ({
         dialogRef.current = reviewDialogController.show({
           onCloseStart: () => {
             if (reviewGeneration === reviewGenerationRef.current) {
+              activeReviewRef.current = undefined;
               reviewQuoteAbortRef.current?.abort();
               invalidateSwapReview();
             }
@@ -1763,7 +1867,10 @@ const SwapMainLoad = ({
                   analyticsCreateFrom={analyticsCreateFrom}
                   isSwapPro={focusSwapPro}
                   preSwapBeforeStepActions={preSwapBeforeStepActions}
-                  preSwapStepsStart={preSwapStepsStart}
+                  preSwapStepsStart={(values) => {
+                    if (activeReviewRef.current !== review) return;
+                    return startCheckedReview(values);
+                  }}
                   rebuildReviewWithSlippage={rebuildReviewWithSlippage}
                   refreshReviewQuote={
                     !focusSwapPro &&
@@ -1781,7 +1888,10 @@ const SwapMainLoad = ({
                     showSwapProReviewCustomNetworkFeeOption
                   }
                   onDone={closeReview}
-                  onConfirm={handleConfirm}
+                  onConfirm={(isQuoteValid, onCancelConfirmation) => {
+                    if (activeReviewRef.current !== review) return;
+                    void handleConfirm(isQuoteValid, onCancelConfirmation);
+                  }}
                 />
               </SwapProviderMirror>
             </AccountSelectorProviderMirror>
@@ -1813,7 +1923,10 @@ const SwapMainLoad = ({
       onPreSwapClose,
       intl,
       preSwapBeforeStepActions,
-      preSwapStepsStart,
+      startCheckedReview,
+      checkPrivacyRegion,
+      isSwapOrBridge,
+      swapIncognitoMode,
       rebuildReviewWithSlippage,
       swapProReviewDefaultCustomPriorityFee,
       swapProReviewDefaultNetworkFeeLevel,
@@ -2178,6 +2291,7 @@ const SwapMainLoad = ({
           onSelectPercentageStage={onSelectPercentageStage}
           onBalanceMaxPress={onBalanceMaxPress}
           onPreSwap={onPreSwap}
+          privacyRegion={privacyRegion}
           onToAnotherAddressModal={onToAnotherAddressModal}
           onOpenProviderList={onOpenProviderList}
           refreshAction={refreshAction}
@@ -2226,6 +2340,7 @@ const SwapMainLoad = ({
         onSelectPercentageStage={onSelectPercentageStage}
         onBalanceMaxPress={onBalanceMaxPress}
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
         onToAnotherAddressModal={onToAnotherAddressModal}
         onOpenProviderList={onOpenProviderList}
         refreshAction={refreshAction}
@@ -2261,6 +2376,7 @@ const SwapMainLoad = ({
     onSelectPercentageStage,
     onBalanceMaxPress,
     onPreSwap,
+    privacyRegion,
     onToAnotherAddressModal,
     onOpenProviderList,
     refreshAction,

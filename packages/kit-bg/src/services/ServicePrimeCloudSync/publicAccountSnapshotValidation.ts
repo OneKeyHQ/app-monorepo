@@ -15,7 +15,10 @@ import coreChainApi, {
 } from '@onekeyhq/core/src/instance/coreChainApi';
 import { EAddressEncodings } from '@onekeyhq/core/src/types';
 import type { ICoreApiNetworkInfo } from '@onekeyhq/core/src/types';
-import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import {
+  getPresetNetworks,
+  getRetiredPresetNetwork,
+} from '@onekeyhq/shared/src/config/presetNetworks';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -79,7 +82,9 @@ async function publicNetworkInfo(
   networkId: string,
   vault: VaultBase,
 ): Promise<ICoreApiNetworkInfo> {
-  let network = getPresetNetworks().find((item) => item.id === networkId);
+  let network =
+    getRetiredPresetNetwork(networkId) ??
+    getPresetNetworks().find((item) => item.id === networkId);
   const networkImpl = networkUtils.getNetworkImpl({ networkId });
   if (!network) {
     // Read the receiver's definitions directly. ServiceNetwork.getNetwork can
