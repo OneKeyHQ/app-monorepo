@@ -99,8 +99,9 @@ const WithdrawPage = () => {
   const effectiveTokenInfo = shareInput.tokenInfo;
   const token = effectiveTokenInfo?.token;
   const tokenSymbol = token?.symbol || protocolInfo?.symbol || symbol || '';
+  const isUSDaiProvider = earnUtils.isUSDaiProvider({ providerName });
   const requestSymbol =
-    amountUnit === 'shares'
+    amountUnit === 'shares' || isUSDaiProvider
       ? protocolInfo?.symbol || symbol || ''
       : tokenSymbol;
   const active = protocolInfo?.activeBalance;
@@ -166,8 +167,10 @@ const WithdrawPage = () => {
   const outputTokenAddress = resolveStakeTokenAddress(selectedAsset?.info);
   const withdrawAssetsReady =
     isCancelWithdrawal ||
-    amountUnit !== 'shares' ||
-    Boolean(shareInput.ready && requestSymbol && selectedAsset?.info);
+    (amountUnit !== 'shares' && !isUSDaiProvider) ||
+    (isUSDaiProvider
+      ? Boolean(shareInput.ready && requestSymbol)
+      : Boolean(shareInput.ready && requestSymbol && selectedAsset?.info));
 
   const handleOpenReceiveTokenSelector = useCallback(() => {
     if (!accountId || !requestSymbol || !withdrawAssetsReady) return;
@@ -321,7 +324,8 @@ const WithdrawPage = () => {
       taskAccountAddress?: string;
       workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
     }) => {
-      if (amountUnit === 'shares' && !withdrawAssetsReady) return false;
+      if ((amountUnit === 'shares' || isUSDaiProvider) && !withdrawAssetsReady)
+        return false;
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
@@ -404,6 +408,7 @@ const WithdrawPage = () => {
       vault,
       requestSymbol,
       amountUnit,
+      isUSDaiProvider,
       isCancelWithdrawal,
       outputTokenAddress,
       withdrawAssetsReady,
@@ -418,7 +423,7 @@ const WithdrawPage = () => {
   );
 
   const balance = useMemo(() => {
-    if (amountUnit === 'shares') {
+    if (amountUnit === 'shares' || (isUSDaiProvider && !isCancelWithdrawal)) {
       return shareInput.ready ? (shareInput.balance ?? '0') : '0';
     }
     if (fromPage === EModalStakingRoutes.WithdrawOptions) {
@@ -437,6 +442,8 @@ const WithdrawPage = () => {
     overflow,
     initialAmount,
     amountUnit,
+    isUSDaiProvider,
+    isCancelWithdrawal,
     shareInput.ready,
     shareInput.balance,
   ]);

@@ -99,6 +99,8 @@ const isBitwayProvider = createProviderCheck(EEarnProviderEnum.Bitway);
 
 const isUnitasProvider = createProviderCheck(EEarnProviderEnum.Unitas);
 
+const isUSDaiProvider = createProviderCheck(EEarnProviderEnum.USDai);
+
 const isListaProvider = createProviderCheck(EEarnProviderEnum.Lista);
 
 const isStakefishProvider = createProviderCheck(EEarnProviderEnum.Stakefish);
@@ -251,16 +253,18 @@ const isVaultBasedProvider = ({ providerName }: { providerName: string }) => {
     isListaProvider({ providerName }) ||
     isMomentumProvider({ providerName }) ||
     isBitwayProvider({ providerName }) ||
-    isUnitasProvider({ providerName })
+    isUnitasProvider({ providerName }) ||
+    isUSDaiProvider({ providerName })
   );
 };
 
-// Unitas (OK-61790): every withdraw is a queued path; waiting for the server
-// declared withdrawType keeps the receipt approve step ahead of the redeem order.
+// Unitas (OK-61790) & USD.AI: withdrawals go through a queued path returned by
+// transactionConfirmation, so wait for the confirmed withdrawType before submitting.
 const requiresEarnWithdrawPath = ({ providerName }: { providerName: string }) =>
   isSparkProvider({ providerName }) ||
   isBitwayProvider({ providerName }) ||
-  isUnitasProvider({ providerName });
+  isUnitasProvider({ providerName }) ||
+  isUSDaiProvider({ providerName });
 
 // Unitas (OK-66931): the protocol submits the deposit itself once the allowance
 // lands, so the approve is the only step the user signs and the button says so.
@@ -574,6 +578,7 @@ export default {
   isNativeProvider,
   isBitwayProvider,
   isUnitasProvider,
+  isUSDaiProvider,
   isListaProvider,
   isLidoProvider,
   isBabylonProvider,

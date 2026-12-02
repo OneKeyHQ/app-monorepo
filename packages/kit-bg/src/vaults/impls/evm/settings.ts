@@ -1,6 +1,7 @@
 import { ECoreApiExportedSecretKeyType } from '@onekeyhq/core/src/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
+  ArbitrumUSDai,
   BaseUSDC,
   BinanceSmartChainBTW,
   BinanceSmartChainLISTA,
@@ -325,6 +326,20 @@ const stakingConfig: IStakingConfig = {
       [EEarnProviderEnum.Pendle]: {
         supportedSymbols: [],
         configs: {},
+      },
+      [EEarnProviderEnum.USDai]: {
+        supportedSymbols: ['USDai'],
+        configs: {
+          USDai: {
+            enabled: true,
+            tokenAddress: ArbitrumUSDai,
+            displayProfit: true,
+            stakingWithApprove: true,
+            withdrawWithTx: true,
+            claimWithTx: true,
+            allowPartialWithdraw: true,
+          },
+        },
       },
     },
   },

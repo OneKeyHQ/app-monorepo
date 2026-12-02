@@ -187,4 +187,71 @@ describe('独立赎回页份额身份', () => {
     expect(result).toEqual({ ready: true, tokenInfo, initialAmount: '0' });
     expect(result.tokenInfo).toBe(tokenInfo);
   });
+
+  it('USD.AI 独立赎回页解析 sUSDai 金库份额且不要求 withdrawApprove', () => {
+    const sUSDaiAddress = '0x0b2b2b2076d95dda7817e785989fe353fe955ef9';
+    const usdAiAddress = '0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef';
+    const sUSDaiToken: IEarnToken = {
+      ...shareToken,
+      networkId: 'evm--42161',
+      uniqueKey: sUSDaiAddress,
+      address: sUSDaiAddress,
+      symbol: 'sUSDai',
+      name: 'Staked USDai',
+    };
+    const usdAiToken: IEarnToken = {
+      ...depositToken,
+      networkId: 'evm--42161',
+      uniqueKey: usdAiAddress,
+      address: usdAiAddress,
+      symbol: 'USDai',
+      name: 'USDai',
+    };
+    const result = resolveWithdrawShareToken({
+      accountId: 'account-id',
+      networkId: 'evm--42161',
+      provider: 'usdai',
+      protocolInfo: {
+        networkId: 'evm--42161',
+        provider: 'usdai',
+        symbol: 'USDai',
+        vault: sUSDaiAddress,
+        stakeTag: 'usdai-usdai',
+        providerDetail: { name: 'USD.AI', logoURI: '' },
+        maxUnstakeAmount: '25',
+        withdrawAction: {
+          // Match withReceipt(): runtime withdrawButton returns { info, price },
+          // which shares the CancelWithdrawal action payload type.
+          type: EStakingActionType.CancelWithdrawal,
+          disabled: false,
+          text: { text: 'Withdraw' },
+          data: {
+            balance: '25',
+            token: { info: sUSDaiToken, price: '1.12977' },
+          },
+        },
+      },
+      tokenInfo: {
+        accountId: 'account-id',
+        networkId: 'evm--42161',
+        provider: 'usdai',
+        vault: sUSDaiAddress,
+        token: usdAiToken,
+        price: '1',
+        balanceParsed: '28.24425',
+      },
+      initialAmount: '10',
+    });
+
+    expect(result).toMatchObject({
+      ready: true,
+      balance: '25',
+      initialAmount: undefined,
+      tokenInfo: {
+        token: sUSDaiToken,
+        price: '1.12977',
+        balanceParsed: '25',
+      },
+    });
+  });
 });

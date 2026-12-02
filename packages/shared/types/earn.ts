@@ -20,6 +20,7 @@ export enum EEarnProviderEnum {
   EtherFi = 'EtherFi',
   Bitway = 'Bitway',
   Unitas = 'Unitas',
+  USDai = 'USDai',
 }
 
 export type ISupportedSymbol =
@@ -42,6 +43,7 @@ export type ISupportedSymbol =
   | 'LISTA'
   | 'USDe'
   | 'sUSDe'
+  | 'USDai'
   | 'sUSDai'
   | 'cUSD'
   | 'srUSDe'
