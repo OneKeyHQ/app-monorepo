@@ -79,6 +79,7 @@ import type {
   ITransferRecipient,
 } from '@onekeyhq/shared/types/history';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -2023,6 +2024,22 @@ class ServiceHistory extends ServiceBase {
       finalPendingTxs = updateResult.allFinalPendingTxs;
       confirmedTxsToSave = updateResult.allConfirmedTxsToSave;
       onChainHistoryTxs = updateResult.allMergedOnChainHistoryTxs;
+    }
+
+    const confirmedRevocations = confirmedTxs.filter(
+      ({ decodedTx }) =>
+        decodedTx.txParseType === EParseTxType.RevokeDelegation,
+    );
+    if (confirmedRevocations.length) {
+      for (const { decodedTx } of confirmedRevocations) {
+        void this.backgroundApi.serviceApproval
+          .checkRevokeDelegationResult({
+            networkId: decodedTx.networkId,
+            owner: decodedTx.owner,
+          })
+          .catch(() => undefined);
+      }
+      appEventBus.emit(EAppEventBusNames.RefreshApprovalList, undefined);
     }
 
     // Merge the locally pending transactions, confirmed transactions, and on-chain history to return
