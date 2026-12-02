@@ -2621,6 +2621,7 @@ export function useSwapProErrorAlert({
     }
     if (alertAction === ESwapProErrorAlertAction.UNSUPPORTED) {
       setSwapProErrorAlert({
+        type: 'warning',
         title: intl.formatMessage({
           id: ETranslations.swap_page_alert_account_does_not_support_swap,
         }),
@@ -2630,6 +2631,7 @@ export function useSwapProErrorAlert({
       currentQuoteRes?.errorMessage
     ) {
       setSwapProErrorAlert({
+        type: 'critical',
         title: currentQuoteRes.errorMessage,
       });
     } else {

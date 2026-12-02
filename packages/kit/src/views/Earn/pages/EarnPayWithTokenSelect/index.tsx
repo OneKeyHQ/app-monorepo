@@ -16,12 +16,12 @@ import { useIntl } from 'react-intl';
 
 import {
   ActionList,
-  Alert,
   Button,
   Divider,
   Empty,
   Icon,
   ListView,
+  Notice,
   Page,
   SizableText,
   Skeleton,
@@ -1089,7 +1089,7 @@ function EarnPayWithTokenSelectPage() {
               pb={useDesktopTokenSelector ? '$0' : '$2'}
               mx={useDesktopTokenSelector ? '$4' : '$0'}
             >
-              <Alert
+              <Notice
                 fullBleed
                 type="default"
                 title={intl.formatMessage({

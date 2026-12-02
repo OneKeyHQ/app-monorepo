@@ -354,8 +354,7 @@ function BulkExportHistoryContent({
         selectedNetworkIds,
         networkSubtitleMap,
         topAlert: {
-          icon: 'InfoCircleOutline',
-          description: intl.formatMessage({
+          title: intl.formatMessage({
             id: ETranslations.export_range_multiple_networks__desc,
           }),
         },

@@ -26,7 +26,6 @@ import {
 
 import {
   Accordion,
-  Alert,
   Badge,
   Button,
   DashText,
@@ -38,6 +37,7 @@ import {
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   NATIVE_HIT_SLOP,
+  Notice,
   NumberSizeableText,
   Page,
   ScrollView,
@@ -4618,10 +4618,10 @@ function SendAmountInputContainer({
     };
     if (autoSwitchInfo) {
       return (
-        <Alert
+        <Notice
           type="info"
           icon="SwitchHorOutline"
-          closable
+          announce
           onClose={dismissAutoSwitchInfo}
           title={intl.formatMessage({
             id: ETranslations.send_address_format_auto_switched__msg,
@@ -4646,9 +4646,9 @@ function SendAmountInputContainer({
       !isAddressTypeHidden
     ) {
       return (
-        <Alert
-          type="warning"
-          icon="ErrorOutline"
+        <Notice
+          type="critical"
+          announce
           title={intl.formatMessage({
             id: ETranslations.send_insufficient_balance_all_formats__msg,
           })}
