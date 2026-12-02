@@ -1,6 +1,7 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IPrimeGiftAnalyticsSource } from '@onekeyhq/shared/src/logger/scopes/prime/scenes/subscription';
+import type { IPrimeGiftDiscoveryChannel } from '@onekeyhq/shared/types/prime/primeGiftTypes';
 import type { IPrimeRedemptionResult } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import {
@@ -33,6 +34,7 @@ export async function requestPrimeRedemption({
   isPrimeActiveBeforeRedeem,
   primeGiftSerialNo,
   giftSource,
+  discoveryChannel,
   fallbackMessage,
 }: {
   code: string;
@@ -40,10 +42,15 @@ export async function requestPrimeRedemption({
   isPrimeActiveBeforeRedeem: boolean;
   primeGiftSerialNo?: string;
   giftSource?: IPrimeGiftAnalyticsSource;
+  discoveryChannel?: IPrimeGiftDiscoveryChannel;
   fallbackMessage: string;
 }): Promise<IPrimeRedemptionRequestResult> {
   const giftAnalytics = giftSource
-    ? { source: giftSource, entry: 'primeGift' as const }
+    ? {
+        source: giftSource,
+        entry: 'primeGift' as const,
+        claimSource: discoveryChannel,
+      }
     : {};
   try {
     if (giftSource) {
