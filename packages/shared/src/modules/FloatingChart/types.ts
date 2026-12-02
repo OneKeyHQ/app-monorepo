@@ -8,6 +8,17 @@ export interface IFloatingChartInterval {
   calendar?: 'week' | 'month';
 }
 
+/**
+ * Where the exchange's own chart starts an instrument whose earlier data it
+ * does not show. The app's chart follows the same rule.
+ */
+export interface IFloatingChartHistoryBoundary {
+  /** Candles that closed before this time, in milliseconds, are left out. */
+  startTime: number;
+  /** Caps the prices of the candle open at `startTime`. */
+  openingPriceCap: number;
+}
+
 /** What the floating chart shows. */
 export interface IFloatingChartInstrument {
   /** Hyperliquid coin id, e.g. `BTC`, `xyz:NVDA` or `@107`. */
@@ -15,8 +26,7 @@ export interface IFloatingChartInstrument {
   title: string;
   badge: string;
   interval: IFloatingChartInterval;
-  /** Candles that opened before this time, in milliseconds, are left out. */
-  historyStart?: number;
+  historyBoundary?: IFloatingChartHistoryBoundary;
 }
 
 /** How the floating chart looks. Colors are hex, e.g. `#1b1b1b` or `#1b1b1bcc`. */

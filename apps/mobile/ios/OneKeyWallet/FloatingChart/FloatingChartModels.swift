@@ -41,13 +41,21 @@ struct FloatingChartInstrument: Decodable, Equatable {
     let calendar: Calendar?
   }
 
+  /// Where the exchange's own chart starts an instrument whose earlier data
+  /// it does not show. The app's chart follows the same rule.
+  struct HistoryBoundary: Decodable, Equatable {
+    /// Candles that closed before this time, in milliseconds, are left out.
+    let startTime: Double
+    /// Caps the prices of the candle open at `startTime`.
+    let openingPriceCap: Double
+  }
+
   /// Hyperliquid coin id, e.g. `BTC`, `xyz:NVDA` or `@107`.
   let coin: String
   let title: String
   let badge: String
   let interval: Interval
-  /// Candles that opened before this time, in milliseconds, are left out.
-  let historyStart: Double?
+  let historyBoundary: HistoryBoundary?
 }
 
 struct FloatingChartAppearance: Decodable, Equatable {
@@ -92,6 +100,8 @@ struct FloatingChartConfig: Decodable, Equatable {
 struct FloatingChartCandle: Equatable {
   /// Open time in milliseconds.
   var time: Int64
+  /// Close time in milliseconds.
+  var closeTime: Int64
   var open: Double
   var high: Double
   var low: Double
@@ -104,7 +114,7 @@ struct FloatingChartCandle: Equatable {
 
 extension FloatingChartCandle: Decodable {
   private enum Keys: String, CodingKey {
-    case time = "t", open = "o", high = "h", low = "l", close = "c", trades = "n"
+    case time = "t", closeTime = "T", open = "o", high = "h", low = "l", close = "c", trades = "n"
   }
 
   init(from decoder: Decoder) throws {
@@ -116,6 +126,7 @@ extension FloatingChartCandle: Decodable {
       return value
     }
     time = try container.decode(Int64.self, forKey: .time)
+    closeTime = try container.decodeIfPresent(Int64.self, forKey: .closeTime) ?? time
     open = try number(.open)
     high = try number(.high)
     low = try number(.low)
@@ -134,12 +145,12 @@ struct FloatingChartSeries {
   static let visibleLimit = 64
 
   let interval: FloatingChartInstrument.Interval
-  let historyStart: Int64
+  let historyBoundary: FloatingChartInstrument.HistoryBoundary?
   private(set) var source: [FloatingChartCandle] = []
 
-  init(interval: FloatingChartInstrument.Interval, historyStart: Double? = nil) {
+  init(interval: FloatingChartInstrument.Interval, historyBoundary: FloatingChartInstrument.HistoryBoundary? = nil) {
     self.interval = interval
-    self.historyStart = Int64(historyStart ?? 0)
+    self.historyBoundary = historyBoundary
   }
 
   var sourceLimit: Int {
@@ -155,7 +166,7 @@ struct FloatingChartSeries {
   }
 
   mutating func apply(_ candle: FloatingChartCandle) {
-    guard candle.time >= historyStart else { return }
+    guard let candle = Self.bounded(candle, historyBoundary) else { return }
     // Nearly always the last candle or the one after it.
     var index = source.count
     while index > 0, source[index - 1].time >= candle.time { index -= 1 }
@@ -168,6 +179,27 @@ struct FloatingChartSeries {
     if source.count > sourceLimit { source.removeFirst(source.count - sourceLimit) }
   }
 
+  /// The candle as the exchange's chart shows it: nil when it closed before
+  /// the boundary, its prices capped when it opened before it.
+  static func bounded(_ candle: FloatingChartCandle,
+                      _ boundary: FloatingChartInstrument.HistoryBoundary?) -> FloatingChartCandle? {
+    guard let boundary else { return candle }
+    let start = Int64(boundary.startTime)
+    guard candle.closeTime >= start else { return nil }
+    guard candle.time < start else { return candle }
+    let cap = boundary.openingPriceCap
+    var capped = candle
+    capped.open = min(candle.open, cap)
+    capped.high = min(candle.high, cap)
+    capped.low = min(candle.low, cap)
+    if candle.close > cap {
+      capped.close = cap
+      // With the decimals the exchange sent, which the price keeps.
+      capped.closeText = String(format: "%.\(FloatingChartFormat.decimals(candle.closeText))f", cap)
+    }
+    return capped
+  }
+
   var candles: [FloatingChartCandle] {
     guard let calendar = interval.calendar else { return source }
     var result: [FloatingChartCandle] = []
@@ -178,6 +210,7 @@ struct FloatingChartSeries {
         result[last].low = min(result[last].low, day.low)
         result[last].close = day.close
         result[last].closeText = day.closeText
+        result[last].closeTime = day.closeTime
       } else {
         var bucket = day
         bucket.time = start

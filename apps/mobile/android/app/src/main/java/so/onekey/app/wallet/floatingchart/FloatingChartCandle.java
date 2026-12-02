@@ -6,6 +6,8 @@ import org.json.JSONObject;
 final class FloatingChartCandle {
     /** Open time in milliseconds. */
     final long time;
+    /** Close time in milliseconds. */
+    final long closeTime;
     final double open;
     final double high;
     final double low;
@@ -15,8 +17,10 @@ final class FloatingChartCandle {
     /** Only ever grows for one candle, so it tells which copy is newer. */
     final long trades;
 
-    FloatingChartCandle(long time, double open, double high, double low, double close, String closeText, long trades) {
+    FloatingChartCandle(long time, long closeTime, double open, double high, double low, double close,
+                        String closeText, long trades) {
         this.time = time;
+        this.closeTime = closeTime;
         this.open = open;
         this.high = high;
         this.low = low;
@@ -29,7 +33,8 @@ final class FloatingChartCandle {
         double high = price(json, "h");
         double low = price(json, "l");
         if (high < low) throw new JSONException("Invalid range");
-        return new FloatingChartCandle(json.getLong("t"), price(json, "o"), high, low, price(json, "c"),
+        long time = json.getLong("t");
+        return new FloatingChartCandle(time, json.optLong("T", time), price(json, "o"), high, low, price(json, "c"),
             json.getString("c"), json.optLong("n", 0));
     }
 

@@ -1,5 +1,7 @@
 package so.onekey.app.wallet.floatingchart;
 
+import androidx.annotation.Nullable;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -47,14 +49,34 @@ final class FloatingChartConfig {
         }
     }
 
+    /**
+     * Where the exchange's own chart starts an instrument whose earlier data it
+     * does not show. The app's chart follows the same rule.
+     */
+    static final class HistoryBoundary {
+        /** Candles that closed before this time, in milliseconds, are left out. */
+        final long startTime;
+        /** Caps the prices of the candle open at {@link #startTime}. */
+        final double openingPriceCap;
+
+        HistoryBoundary(long startTime, double openingPriceCap) {
+            this.startTime = startTime;
+            this.openingPriceCap = openingPriceCap;
+        }
+
+        static boolean same(@Nullable HistoryBoundary first, @Nullable HistoryBoundary second) {
+            if (first == null || second == null) return first == second;
+            return first.startTime == second.startTime && first.openingPriceCap == second.openingPriceCap;
+        }
+    }
+
     static final class Instrument {
         /** Hyperliquid coin id, e.g. {@code BTC}, {@code xyz:NVDA} or {@code @107}. */
         final String coin;
         final String title;
         final String badge;
         final Interval interval;
-        /** Candles that opened before this time, in milliseconds, are left out. */
-        final long historyStart;
+        @Nullable final HistoryBoundary historyBoundary;
 
         Instrument(JSONObject json) throws JSONException {
             coin = json.getString("coin");
@@ -64,12 +86,14 @@ final class FloatingChartConfig {
             JSONObject value = json.getJSONObject("interval");
             interval = new Interval(value.getString("label"), value.getString("source"),
                 value.getInt("sourceSeconds"), value.optString("calendar", ""));
-            historyStart = json.optLong("historyStart", 0);
+            JSONObject boundary = json.optJSONObject("historyBoundary");
+            historyBoundary = boundary == null ? null
+                : new HistoryBoundary(boundary.getLong("startTime"), boundary.getDouble("openingPriceCap"));
         }
 
         boolean sameAs(Instrument other) {
             return coin.equals(other.coin) && title.equals(other.title) && badge.equals(other.badge)
-                && interval.sameAs(other.interval) && historyStart == other.historyStart;
+                && interval.sameAs(other.interval) && HistoryBoundary.same(historyBoundary, other.historyBoundary);
         }
     }
 

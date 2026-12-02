@@ -29,9 +29,9 @@ struct FloatingChartTests {
   private static let hour = FloatingChartInstrument.Interval(
     label: "1H", source: "1h", sourceSeconds: 3600, calendar: nil)
 
-  private static func candle(_ time: Int64, open: Double = 10, high: Double = 12, low: Double = 8, close: Double = 11,
-                             trades: Int = 1) -> FloatingChartCandle {
-    FloatingChartCandle(time: time, open: open, high: high, low: low, close: close,
+  private static func candle(_ time: Int64, closeTime: Int64? = nil, open: Double = 10, high: Double = 12,
+                             low: Double = 8, close: Double = 11, trades: Int = 1) -> FloatingChartCandle {
+    FloatingChartCandle(time: time, closeTime: closeTime ?? time, open: open, high: high, low: low, close: close,
                         closeText: String(close), trades: trades)
   }
 
@@ -62,8 +62,14 @@ struct FloatingChartTests {
 
   private static func testConfig() throws {
     let config = try JSONDecoder().decode(FloatingChartConfig.self, from: Data(configJSON().utf8))
-    expect(config.instrument.interval == hour && config.instrument.historyStart == nil,
+    expect(config.instrument.interval == hour && config.instrument.historyBoundary == nil,
       "Optional fields can be left out")
+    let bounded = configJSON().replacingOccurrences(
+      of: #""badge":"Perp","#,
+      with: #""badge":"Perp","historyBoundary":{"startTime":1739556000000,"openingPriceCap":98998},"#)
+    let boundary = try JSONDecoder().decode(FloatingChartConfig.self, from: Data(bounded.utf8)).instrument
+      .historyBoundary
+    expect(boundary == .init(startTime: 1_739_556_000_000, openingPriceCap: 98_998), "The history boundary is read")
     do {
       let broken = configJSON().replacingOccurrences(of: "\"#30A46C\"", with: "\"green\"")
       _ = try JSONDecoder().decode(FloatingChartConfig.self, from: Data(broken.utf8))
@@ -74,8 +80,8 @@ struct FloatingChartTests {
   private static func testCandles() throws {
     let json = #"{"t":1796137200000,"T":1796140799999,"s":"BTC","i":"1h","o":"61070.0","c":"60823.0","h":"61073.0","l":"60419.0","v":"5651.63796","n":27692}"#
     let candle = try JSONDecoder().decode(FloatingChartCandle.self, from: Data(json.utf8))
-    expect(candle.time == 1_796_137_200_000 && candle.close == 60823 && candle.closeText == "60823.0"
-      && candle.trades == 27692, "A candle keeps its close as sent")
+    expect(candle.time == 1_796_137_200_000 && candle.closeTime == 1_796_140_799_999 && candle.close == 60823
+      && candle.closeText == "60823.0" && candle.trades == 27692, "A candle keeps its close as sent")
     for broken in [json.replacingOccurrences(of: "61073.0", with: "1.0"),
                    json.replacingOccurrences(of: "\"61070.0\"", with: "\"x\"")] {
       do {
@@ -99,9 +105,49 @@ struct FloatingChartTests {
     expect(series.candles.count == FloatingChartSeries.visibleLimit && series.candles.last?.time == 200,
       "Only the latest candles are kept")
 
-    var bounded = FloatingChartSeries(interval: hour, historyStart: 10)
-    bounded.merge([candle(9), candle(10)])
-    expect(bounded.candles.map(\.time) == [10], "Candles before the history start are left out")
+    testHistoryBoundary()
+  }
+
+  /// The @142 boundary of the app's chart (hyperliquidCandleUtils.test.ts).
+  private static func testHistoryBoundary() {
+    let day: Int64 = 86_400_000
+    let start: Int64 = 1_739_556_000_000
+    let boundary = FloatingChartInstrument.HistoryBoundary(startTime: Double(start), openingPriceCap: 98_998)
+    // 2025-02-14, the day the boundary falls on.
+    let boundaryDay: Int64 = 1_739_491_200_000
+    let crossing = candle(boundaryDay, closeTime: boundaryDay + day - 1, open: 240_000, high: 240_000,
+                          low: 96_000, close: 97_578)
+    let capped = FloatingChartSeries.bounded(crossing, boundary)
+    expect(capped?.open == 98_998 && capped?.high == 98_998 && capped?.low == 96_000 && capped?.close == 97_578
+      && capped?.closeText == "97578.0", "The candle open at the boundary has its prices capped")
+    var above = crossing
+    above.low = 120_000
+    above.close = 200_000
+    above.closeText = "200000.5"
+    let allCapped = FloatingChartSeries.bounded(above, boundary)
+    expect(allCapped?.low == 98_998 && allCapped?.close == 98_998 && allCapped?.closeText == "98998.0",
+      "A capped close keeps the decimals it was sent with")
+    var earlier = crossing
+    earlier.closeTime = start - 1
+    expect(FloatingChartSeries.bounded(earlier, boundary) == nil, "A candle that closed before the boundary is left out")
+    earlier.closeTime = start
+    expect(FloatingChartSeries.bounded(earlier, boundary) != nil, "A candle that ends at the boundary is kept")
+    let later = candle(start, closeTime: start + day - 1, open: 240_000, high: 240_000)
+    expect(FloatingChartSeries.bounded(later, boundary) == later && FloatingChartSeries.bounded(crossing, nil) == crossing,
+      "Later candles and other instruments keep their prices")
+
+    let month = FloatingChartInstrument.Interval(label: "1M", source: "1d", sourceSeconds: 86_400, calendar: .month)
+    var series = FloatingChartSeries(interval: month, historyBoundary: boundary)
+    series.merge([
+      candle(boundaryDay - day, closeTime: boundaryDay - 1, open: 6_969_696, high: 6_969_696, low: 6_969_696,
+             close: 6_969_696),
+      crossing,
+      candle(boundaryDay + day, closeTime: boundaryDay + 2 * day - 1, open: 97_578, high: 99_000, low: 97_000,
+             close: 98_500),
+    ])
+    let candles = series.candles
+    expect(candles.count == 1 && candles[0].open == 98_998 && candles[0].high == 99_000 && candles[0].low == 96_000
+      && candles[0].close == 98_500, "The month opens with the capped boundary day, as on the app's chart")
   }
 
   private static func testCalendarBuckets() {
@@ -189,8 +235,9 @@ struct FloatingChartTests {
       let open = price
       price += (next() - 0.47) * 420
       let close = price.rounded()
+      let time = 1_796_137_200_000 - Int64(59 - index) * 3_600_000
       return FloatingChartCandle(
-        time: 1_796_137_200_000 - Int64(59 - index) * 3_600_000, open: open,
+        time: time, closeTime: time + 3_599_999, open: open,
         high: max(open, close) + next() * 180, low: min(open, close) - next() * 180, close: close,
         closeText: String(format: "%.1f", close), trades: 1)
     }

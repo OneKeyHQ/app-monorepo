@@ -98,7 +98,7 @@ final class FloatingChartFeed {
         run(() -> {
             historyGeneration++;
             instrument = next;
-            series = new FloatingChartSeries(next.interval, next.historyStart);
+            series = new FloatingChartSeries(next.interval, next.historyBoundary);
             previousDayPrice = 0;
             markPrice = 0;
             connectAttempts = 0;

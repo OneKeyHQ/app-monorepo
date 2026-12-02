@@ -1,6 +1,10 @@
 package so.onekey.app.wallet.floatingchart;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -22,10 +26,20 @@ public final class FloatingChartContractTest {
     /** 2026-11-30, a Monday. */
     private static final long MONDAY = 1_795_996_800_000L;
     private static final FloatingChartConfig.Interval HOUR = new FloatingChartConfig.Interval("1H", "1h", 3600, "");
+    private static final long START = 1_739_556_000_000L;
+    /** 2025-02-14, the day the boundary falls on. */
+    private static final long BOUNDARY_DAY = 1_739_491_200_000L;
+    private static final FloatingChartConfig.HistoryBoundary BOUNDARY =
+        new FloatingChartConfig.HistoryBoundary(START, 98_998);
 
     private static FloatingChartCandle candle(long time, double open, double high, double low, double close,
                                               long trades) {
-        return new FloatingChartCandle(time, open, high, low, close, String.valueOf(close), trades);
+        return new FloatingChartCandle(time, time, open, high, low, close, String.valueOf(close), trades);
+    }
+
+    private static FloatingChartCandle closingAt(long time, long closeTime, double open, double high, double low,
+                                                 double close) {
+        return new FloatingChartCandle(time, closeTime, open, high, low, close, String.valueOf(close), 1);
     }
 
     private static FloatingChartCandle candle(long time) {
@@ -63,10 +77,18 @@ public final class FloatingChartContractTest {
     public void parsesConfig() throws JSONException {
         FloatingChartConfig parsed = FloatingChartConfig.parse(config().toString());
         assertEquals("BTC", parsed.instrument.coin);
-        assertEquals(0, parsed.instrument.historyStart);
+        assertNull(parsed.instrument.historyBoundary);
         assertTrue(parsed.instrument.interval.sameAs(HOUR));
         assertEquals(0x8030A46C, parsed.appearance.positive);
         assertEquals(Locale.US, parsed.appearance.locale);
+
+        JSONObject bounded = config();
+        bounded.getJSONObject("instrument").put("historyBoundary",
+            new JSONObject().put("startTime", START).put("openingPriceCap", 98_998));
+        FloatingChartConfig.HistoryBoundary boundary =
+            FloatingChartConfig.parse(bounded.toString()).instrument.historyBoundary;
+        assertTrue(FloatingChartConfig.HistoryBoundary.same(BOUNDARY, boundary));
+        assertFalse(FloatingChartConfig.parse(bounded.toString()).instrument.sameAs(parsed.instrument));
 
         JSONObject broken = config();
         broken.getJSONObject("appearance").getJSONObject("colors").put("text", "green");
@@ -89,6 +111,7 @@ public final class FloatingChartContractTest {
             + "\"o\":\"61070.0\",\"c\":\"60823.0\",\"h\":\"61073.0\",\"l\":\"60419.0\",\"v\":\"1\",\"n\":27692}");
         FloatingChartCandle parsed = FloatingChartCandle.parse(json);
         assertEquals(1_796_137_200_000L, parsed.time);
+        assertEquals(1_796_140_799_999L, parsed.closeTime);
         assertEquals("60823.0", parsed.closeText);
         assertEquals(27692, parsed.trades);
         assertThrows(JSONException.class, () -> FloatingChartCandle.parse(new JSONObject(json.toString()).put("h", "1")));
@@ -97,7 +120,7 @@ public final class FloatingChartContractTest {
 
     @Test
     public void keepsTheLatestCandles() {
-        FloatingChartSeries series = new FloatingChartSeries(HOUR, 0);
+        FloatingChartSeries series = new FloatingChartSeries(HOUR, null);
         series.merge(Arrays.asList(candle(2, 10, 12, 8, 9, 5), candle(1), candle(3)));
         assertEquals(Arrays.asList(1L, 2L, 3L), times(series.candles()));
         series.apply(candle(3, 10, 13, 8, 12, 2));
@@ -109,9 +132,46 @@ public final class FloatingChartContractTest {
         assertEquals(FloatingChartSeries.VISIBLE_LIMIT, series.candles().size());
         assertEquals(200, series.candles().get(FloatingChartSeries.VISIBLE_LIMIT - 1).time);
 
-        FloatingChartSeries bounded = new FloatingChartSeries(HOUR, 10);
-        bounded.merge(Arrays.asList(candle(9), candle(10)));
-        assertEquals(Collections.singletonList(10L), times(bounded.candles()));
+    }
+
+    /** The @142 boundary of the app's chart (hyperliquidCandleUtils.test.ts). */
+    @Test
+    public void followsTheHistoryBoundary() {
+        FloatingChartCandle crossing = closingAt(BOUNDARY_DAY, BOUNDARY_DAY + DAY - 1, 240_000, 240_000, 96_000, 97_578);
+        FloatingChartCandle capped = FloatingChartSeries.bounded(crossing, BOUNDARY);
+        assertEquals(98_998, capped.open, 0);
+        assertEquals(98_998, capped.high, 0);
+        assertEquals(96_000, capped.low, 0);
+        assertEquals(97_578, capped.close, 0);
+        assertEquals("97578.0", capped.closeText);
+
+        FloatingChartCandle above = new FloatingChartCandle(BOUNDARY_DAY, BOUNDARY_DAY + DAY - 1, 240_000, 240_000,
+            120_000, 200_000, "200000.5", 1);
+        FloatingChartCandle allCapped = FloatingChartSeries.bounded(above, BOUNDARY);
+        assertEquals(98_998, allCapped.low, 0);
+        assertEquals(98_998, allCapped.close, 0);
+        // A capped close keeps the decimals it was sent with.
+        assertEquals("98998.0", allCapped.closeText);
+
+        assertNull(FloatingChartSeries.bounded(closingAt(BOUNDARY_DAY, START - 1, 1, 1, 1, 1), BOUNDARY));
+        assertNotNull(FloatingChartSeries.bounded(closingAt(BOUNDARY_DAY, START, 1, 1, 1, 1), BOUNDARY));
+        FloatingChartCandle later = closingAt(START, START + DAY - 1, 240_000, 240_000, 96_000, 97_578);
+        assertSame(later, FloatingChartSeries.bounded(later, BOUNDARY));
+        assertSame(crossing, FloatingChartSeries.bounded(crossing, null));
+
+        FloatingChartSeries series = new FloatingChartSeries(
+            new FloatingChartConfig.Interval("1M", "1d", 86_400, "month"), BOUNDARY);
+        series.merge(Arrays.asList(
+            closingAt(BOUNDARY_DAY - DAY, BOUNDARY_DAY - 1, 6_969_696, 6_969_696, 6_969_696, 6_969_696),
+            crossing,
+            closingAt(BOUNDARY_DAY + DAY, BOUNDARY_DAY + 2 * DAY - 1, 97_578, 99_000, 97_000, 98_500)));
+        List<FloatingChartCandle> candles = series.candles();
+        // The month opens with the capped boundary day, as on the app's chart.
+        assertEquals(1, candles.size());
+        assertEquals(98_998, candles.get(0).open, 0);
+        assertEquals(99_000, candles.get(0).high, 0);
+        assertEquals(96_000, candles.get(0).low, 0);
+        assertEquals(98_500, candles.get(0).close, 0);
     }
 
     @Test
@@ -122,7 +182,7 @@ public final class FloatingChartContractTest {
         assertEquals(MONDAY - 29 * DAY, FloatingChartSeries.bucketStart(MONDAY, "month"));
 
         FloatingChartSeries series = new FloatingChartSeries(
-            new FloatingChartConfig.Interval("1W", "1d", 86_400, "week"), 0);
+            new FloatingChartConfig.Interval("1W", "1d", 86_400, "week"), null);
         series.merge(Arrays.asList(candle(MONDAY, 10, 15, 9, 12, 1), candle(MONDAY + DAY, 12, 20, 11, 18, 1),
             candle(MONDAY + 2 * DAY, 18, 19, 5, 6, 1), candle(MONDAY + 7 * DAY)));
         List<FloatingChartCandle> candles = series.candles();

@@ -57,7 +57,6 @@ export function buildPerpsFloatingChartInstrument({
     interval: getPerpsFloatingChartInterval(
       readStoredTradingViewActiveInterval('perps'),
     ),
-    historyStart: getHyperliquidCandleHistoryBoundary(coin, 'mainnet')
-      ?.startTime,
+    historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };
 }

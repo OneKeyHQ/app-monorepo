@@ -69,7 +69,7 @@ describe('perps floating chart instrument', () => {
       title: 'BTCUSDC',
       badge: 'Perp',
       interval: { label: '4H', source: '4h', sourceSeconds: 14_400 },
-      historyStart: undefined,
+      historyBoundary: undefined,
     });
     expect(
       buildPerpsFloatingChartInstrument({
@@ -79,5 +79,17 @@ describe('perps floating chart instrument', () => {
         isSpot: true,
       }),
     ).toMatchObject({ coin: '@107', title: 'HYPE/USDC', badge: 'Spot' });
+  });
+
+  it('starts where the exchange chart starts the instrument', () => {
+    // The spot pair's earlier trades are left out of every Hyperliquid chart.
+    expect(
+      buildPerpsFloatingChartInstrument({
+        coin: '@142',
+        displayName: 'UBTC/USDC',
+        badge: 'Spot',
+        isSpot: true,
+      }).historyBoundary,
+    ).toEqual({ startTime: 1_739_556_000_000, openingPriceCap: 98_998 });
   });
 });

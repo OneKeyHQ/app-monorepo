@@ -62,7 +62,7 @@ final class FloatingChartFeed: NSObject {
   func start(_ instrument: FloatingChartInstrument) {
     stop()
     self.instrument = instrument
-    series = FloatingChartSeries(interval: instrument.interval, historyStart: instrument.historyStart)
+    series = FloatingChartSeries(interval: instrument.interval, historyBoundary: instrument.historyBoundary)
     startedAt = Date()
     connect()
     let timer = DispatchSource.makeTimerSource(queue: queue)
