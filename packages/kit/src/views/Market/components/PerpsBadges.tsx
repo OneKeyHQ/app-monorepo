@@ -64,11 +64,13 @@ const LeverageBadge = memo(
     compact,
     borderRadius = '$1',
     minWidth,
+    textSize = 10,
   }: {
     leverage: number;
     compact?: boolean;
     borderRadius?: IXStackProps['borderRadius'];
     minWidth?: IXStackProps['minWidth'];
+    textSize?: 9 | 10;
   }) => (
     <XStack
       borderRadius={borderRadius}
@@ -78,7 +80,11 @@ const LeverageBadge = memo(
       alignItems="center"
       px={compact ? '$1' : '$1.5'}
     >
-      <SizableText fontSize={10} color="$textInfo" lineHeight={16}>
+      <SizableText
+        fontSize={textSize}
+        color="$textInfo"
+        lineHeight={textSize === 9 ? 14 : 16}
+      >
         {leverage}x
       </SizableText>
     </XStack>

@@ -74,27 +74,9 @@ export function usePerpsMidByCoin(coin: string): string | undefined {
   return mid;
 }
 
-export const {
-  atom: perpsAllAssetsFilteredAtom,
-  use: usePerpsAllAssetsFilteredAtom,
-} = contextAtom<{
-  assetsByDex: HL.IPerpsUniverse[][];
-  query: string;
-}>({
-  assetsByDex: [],
-  query: '',
-});
-
-export const {
-  atom: perpsAllAssetsFilteredLengthAtom,
-  use: usePerpsAllAssetsFilteredLengthAtom,
-} = contextAtomComputed((get) => {
-  const perpsAllAssetsFiltered = get(perpsAllAssetsFilteredAtom());
-  return perpsAllAssetsFiltered.assetsByDex.reduce(
-    (sum, assets) => sum + assets.length,
-    0,
-  );
-});
+export const { use: usePerpsTokenSelectorUniverseAtom } = contextAtom<
+  HL.IPerpsUniverse[][]
+>([]);
 
 export type IPerpsAllAssetCtxsAtomValue = {
   assetCtxsByDex: HL.IPerpsAssetCtx[][];

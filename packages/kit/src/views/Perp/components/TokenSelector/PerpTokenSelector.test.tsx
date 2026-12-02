@@ -6,24 +6,27 @@ import type {
   KeyboardEvent,
   ReactElement,
   ReactNode,
+  Ref,
   SetStateAction,
 } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpTokenSelectorConfig } from '@onekeyhq/shared/types/hyperliquid';
 
-import { PerpTokenSelector } from './PerpTokenSelector';
+import {
+  PerpTokenSelector,
+  PerpTokenSelectorSidebar,
+} from './PerpTokenSelector';
 
 import type { ITokenSelectorListItem } from './PerpTokenSelector';
 
 type IFavorites = { favorites: string[] };
 type IOrder = { sequence: ITokenSelectorFavoriteOrderEntry[] };
 type ITestState = {
-  query: string;
-  setQuery: Dispatch<SetStateAction<string>>;
+  routeFocused: boolean;
   config: IPerpTokenSelectorConfig;
   setConfig: Dispatch<SetStateAction<IPerpTokenSelectorConfig>>;
   favorites: IFavorites;
@@ -44,13 +47,19 @@ const mockAssets = ['BTC', 'ETH', 'SOL'].map((name, assetId) => ({
 }));
 const mockContexts = { assetCtxsByDex: [[{ markPx: '1' }]] };
 const mockEmpty = {};
+let mockUniverse = [mockAssets];
+const mockSetUniverse = jest.fn();
+const mockSetAliases = jest.fn();
 const mockSpotFavorites = { favorites: [] };
 const mockTabs = [{ tabId: 'stocks', name: 'Stocks', tokens: ['ETH'] }];
 const mockSwitch = jest.fn().mockResolvedValue(undefined);
+const mockScrollIntoView = jest.fn();
+const mockClosePopover = jest.fn();
 const mockFavorite = jest.fn().mockResolvedValue(undefined);
 const mockActions = {
   current: {
     setTradeRouteViewState: jest.fn(),
+    setTokenSelectorOpen: jest.fn(),
     markAllAssetCtxsRequired: jest.fn(),
     markAllAssetCtxsNotRequired: jest.fn(),
     switchTradeInstrument: mockSwitch,
@@ -82,6 +91,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     simpleDb: { perp: { getExpectMaxBuilderFee: async () => 1 } },
     serviceHyperliquid: {
+      getTradingUniverse: async () => ({ universesByDex: mockUniverse }),
+      getTokenSearchAliases: async () => mockEmpty,
+      refreshTradingMeta: async () => undefined,
       getSpotMeta: async () => ({ universes: [] }),
       refreshSpotMeta: async () => undefined,
       updateTokenSelectorFavorite: async (...args: unknown[]) => {
@@ -94,21 +106,12 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => mockActions,
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
-  usePerpsAllAssetsFilteredAtom: () => {
-    const { query } = useMockState();
-    return [
-      {
-        query,
-        assetsByDex: [
-          mockAssets.filter((asset) =>
-            asset.name.toLowerCase().includes(query.toLowerCase()),
-          ),
-        ],
-      },
-    ];
-  },
+  useTradeRouteViewStateAtom: () => [
+    { routeFocused: useMockState().routeFocused },
+  ],
+  usePerpsTokenSelectorUniverseAtom: () => [mockUniverse, mockSetUniverse],
   usePerpsAllAssetCtxsAtom: () => [mockContexts],
-  usePerpsTokenSearchAliasesAtom: () => [mockEmpty],
+  usePerpsTokenSearchAliasesAtom: () => [mockEmpty, mockSetAliases],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [{ mobileTradingMode: 'pro' }],
@@ -137,10 +140,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/spot', () => ({
   useSpotActiveAssetCtxAtom: () => [undefined],
 }));
 jest.mock('../../hooks', () => ({
-  usePerpTokenSelector: () => {
-    const state = useMockState();
-    return { searchQuery: state.query, setSearchQuery: state.setQuery };
-  },
+  ...jest.requireActual<typeof import('../../hooks/usePerpTokenSelector')>(
+    '../../hooks/usePerpTokenSelector',
+  ),
   usePerpActiveTabValidation: jest.fn(),
   usePrewarmPerpsTokenSelectorImages: () => jest.fn(),
   usePerpsFavorites: ({ mode }: { mode: string }) => {
@@ -161,12 +163,12 @@ jest.mock('../../hooks', () => ({
     };
   },
 }));
+let mockCurrentMarket = { mode: 'perp', coin: 'BTC' };
 jest.mock('../../hooks/useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => ({
-    coin: 'BTC',
-    displayName: 'BTC',
-    baseName: 'BTC',
-    mode: 'perp',
+    ...mockCurrentMarket,
+    displayName: mockCurrentMarket.coin,
+    baseName: mockCurrentMarket.coin,
   }),
 }));
 jest.mock('../../hooks/usePerpsActiveAssetCtxDisplay', () => ({
@@ -190,7 +192,6 @@ jest.mock('../../utils/mobileLayoutTrace', () => ({
 jest.mock('../../utils/tokenSelectorPerf', () => ({
   startTokenSelectorPerfMeasure: () => undefined,
 }));
-jest.mock('./SortableHeaderCell', () => ({ SortableHeaderCell: () => null }));
 jest.mock('./FavoritesEmptyState', () => ({
   FavoritesEmptyState: () => <div>Empty favorites</div>,
 }));
@@ -209,16 +210,22 @@ jest.mock('./PerpTokenSelectorRow', () => ({
   TradingModeBadge: () => null,
   PerpTokenSelectorRow: ({
     mockedToken,
+    desktopLayout,
+    isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
     mockedToken: ITokenSelectorListItem;
+    desktopLayout: string;
+    isCurrentMarket?: boolean;
     isKeyboardSelected: boolean;
     registerKeyboardRow: (coin: string, node: unknown) => void;
   }) => (
     <div
       ref={(node) => registerKeyboardRow(mockedToken.tokenName ?? '', node)}
       data-testid={`row-${mockedToken.tokenName ?? ''}`}
+      data-layout={desktopLayout}
+      aria-current={isCurrentMarket}
       data-selected={isKeyboardSelected}
     >
       {mockedToken.tokenName}
@@ -230,13 +237,15 @@ jest.mock('@onekeyhq/components', () => {
     children,
     onPress,
     role,
+    testID,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     role?: string;
+    testID?: string;
   }) =>
     onPress ? (
-      <button type="button" onClick={onPress}>
+      <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ) : (
@@ -246,13 +255,69 @@ jest.mock('@onekeyhq/components', () => {
     Badge: Object.assign(Primitive, { Text: Primitive }),
     XStack: Primitive,
     YStack: Primitive,
-    ScrollView: Primitive,
+    Stack: Primitive,
+    IconButton: Primitive,
+    ScrollView: ({
+      children,
+      testID,
+      ref,
+      onLayout,
+      onContentSizeChange,
+      onScroll,
+    }: {
+      children: ReactNode;
+      testID?: string;
+      ref?: Ref<HTMLDivElement>;
+      onLayout?: (event: {
+        nativeEvent: { layout: { width: number } };
+      }) => void;
+      onContentSizeChange?: (width: number) => void;
+      onScroll?: (event: {
+        nativeEvent: { contentOffset: { x: number } };
+      }) => void;
+    }) => (
+      <div
+        ref={ref}
+        data-testid={testID}
+        onScroll={({ currentTarget }) => {
+          onLayout?.({
+            nativeEvent: { layout: { width: currentTarget.clientWidth } },
+          });
+          onContentSizeChange?.(currentTarget.scrollWidth);
+          onScroll?.({
+            nativeEvent: { contentOffset: { x: currentTarget.scrollLeft } },
+          });
+        }}
+      >
+        {children}
+      </div>
+    ),
     SizableText: Primitive,
     DebugRenderTracker: Primitive,
-    Icon: () => null,
+    Icon: ({ name, color }: { name: string; color?: string }) => (
+      <span aria-hidden="true" data-icon={name} data-color={color} />
+    ),
+    Skeleton: () => <span aria-hidden="true" />,
     Spinner: () => null,
-    Popover: ({ renderContent }: { renderContent: ReactNode }) => renderContent,
-    usePopoverContext: () => ({ closePopover: jest.fn() }),
+    Popover: ({
+      open,
+      onOpenChange,
+      renderTrigger,
+      renderContent,
+    }: {
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+      renderTrigger: ReactNode;
+      renderContent: ReactNode;
+    }) => (
+      <>
+        <button type="button" onClick={() => onOpenChange(!open)}>
+          {renderTrigger}
+        </button>
+        {open ? <div role="dialog">{renderContent}</div> : null}
+      </>
+    ),
+    usePopoverContext: () => ({ closePopover: mockClosePopover }),
     useMedia: () => ({ gtMd: true }),
     ListView: ({
       data,
@@ -272,11 +337,15 @@ jest.mock('@onekeyhq/components', () => {
       </div>
     ),
     SearchBar: ({
+      autoFocus,
+      id,
       onChange,
       onChangeText,
       onKeyPress,
       onSubmitEditing,
     }: {
+      autoFocus?: boolean;
+      id?: string;
       onChange: (event: { nativeEvent: { text: string } }) => void;
       onChangeText: (text: string) => void;
       onKeyPress: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -290,6 +359,8 @@ jest.mock('@onekeyhq/components', () => {
       );
       return (
         <input
+          id={id}
+          autoFocus={autoFocus}
           aria-label="Search asset"
           onChange={(event) => {
             const text = event.target.value;
@@ -315,15 +386,18 @@ jest.mock('@onekeyhq/components', () => {
 });
 
 function TestSelector({
-  query = '',
   tab = 'perps',
+  sidebar = false,
+  ticker = !sidebar,
+  routeFocused = true,
   favorites = ['BTC', 'ETH', 'SOL'],
 }: {
-  query?: string;
   tab?: string;
   favorites?: string[];
+  sidebar?: boolean;
+  ticker?: boolean;
+  routeFocused?: boolean;
 }) {
-  const [search, setQuery] = useState(query);
   const [config, setConfig] = useState<IPerpTokenSelectorConfig>({
     activeTab: tab,
     field: 'volume24h',
@@ -333,8 +407,7 @@ function TestSelector({
   const [order, setOrder] = useState<IOrder>({ sequence: [] });
   const value = useMemo(
     () => ({
-      query: search,
-      setQuery,
+      routeFocused,
       config,
       setConfig,
       favorites: favoriteState,
@@ -342,19 +415,35 @@ function TestSelector({
       order,
       setOrder,
     }),
-    [search, config, favoriteState, order],
+    [config, favoriteState, order, routeFocused],
   );
   return (
     <mockState.Provider value={value}>
-      <PerpTokenSelector />
+      {ticker ? <PerpTokenSelector /> : null}
+      {sidebar ? <PerpTokenSelectorSidebar /> : null}
     </mockState.Provider>
   );
 }
-async function mount(props: Parameters<typeof TestSelector>[0] = {}) {
+async function mount({
+  query,
+  ...props
+}: Parameters<typeof TestSelector>[0] & { query?: string } = {}) {
   await act(async () => {
     render(<TestSelector {...props} />);
   });
-  return screen.getByRole('textbox', { name: 'Search asset' });
+  if (!props.sidebar) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /BTCUSDC/ }));
+    });
+  }
+  const input = screen.getByRole('textbox', { name: 'Search asset' });
+  if (query) {
+    fireEvent.change(input, { target: { value: query } });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+  }
+  return input;
 }
 function selected() {
   return screen.getByRole('status').textContent;
@@ -365,9 +454,10 @@ function key(input: HTMLElement, value: string, extra = {}) {
 
 describe('PerpTokenSelector keyboard and pointer interactions', () => {
   beforeEach(() => {
+    mockCurrentMarket = { mode: 'perp', coin: 'BTC' };
     jest.useFakeTimers();
     jest.clearAllMocks();
-    HTMLElement.prototype.scrollIntoView = jest.fn();
+    HTMLElement.prototype.scrollIntoView = mockScrollIntoView;
   });
   afterEach(() => {
     jest.clearAllTimers();
@@ -393,6 +483,201 @@ describe('PerpTokenSelector keyboard and pointer interactions', () => {
       expect(mockSwitch).toHaveBeenCalledWith({ mode: 'perp', coin: 'BTC' });
     },
   );
+
+  it('replaces the sidebar loading rows with markets and keeps empty search results distinct', async () => {
+    const loadedUniverse = mockUniverse;
+    mockUniverse = [];
+    try {
+      const view = render(<TestSelector sidebar />);
+      expect(screen.getByRole('progressbar')).toBeTruthy();
+      mockUniverse = loadedUniverse;
+      view.rerender(<TestSelector sidebar />);
+      expect(screen.getByTestId('row-BTC')).toBeTruthy();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      fireEvent.change(screen.getByRole('textbox'), {
+        target: { value: 'no-match' },
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(screen.getByText('perp.token_selector_empty')).toBeTruthy();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+    } finally {
+      mockUniverse = loadedUniverse;
+    }
+  });
+
+  it('scrolls overflowing sidebar categories without changing the selected category', async () => {
+    await mount({ sidebar: true });
+    const id = 'perp-selector-category-tabs-scroll';
+    const bar = screen.getByTestId(id);
+    const scrollTo = jest.fn();
+    Object.defineProperties(bar, {
+      clientWidth: { value: 252 },
+      scrollWidth: { value: 400, configurable: true },
+      scrollTo: { value: scrollTo },
+    });
+    fireEvent.scroll(bar);
+    expect(screen.queryByTestId(`${id}-left`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`${id}-right`));
+    expect(scrollTo).toHaveBeenCalledWith({ x: 148, animated: true });
+    fireEvent.scroll(bar, { target: { scrollLeft: 148 } });
+    expect(screen.queryByTestId(`${id}-right`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`${id}-left`));
+    expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: true });
+    expect(screen.getByTestId('row-BTC')).toBeTruthy();
+    Object.defineProperty(bar, 'scrollWidth', { value: 252 });
+    fireEvent.scroll(bar, { target: { scrollLeft: 0 } });
+    expect(screen.queryByTestId(`${id}-left`)).toBeNull();
+    expect(screen.queryByTestId(`${id}-right`)).toBeNull();
+  });
+
+  it('opens the ticker popover alongside the sidebar and keeps each search independent', async () => {
+    const sidebarInput = await mount({
+      sidebar: true,
+      ticker: true,
+      query: 'ETH',
+    });
+    const trigger = screen.getByRole('button', { name: /BTCUSDC/ });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const dialog = within(screen.getByRole('dialog'));
+    const popoverInput = dialog.getByRole('textbox');
+    expect(document.activeElement).toBe(popoverInput);
+    expect(dialog.getByTestId('row-BTC')).toBeTruthy();
+    fireEvent.change(popoverInput, { target: { value: 'SOL' } });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(dialog.getByTestId('row-SOL')).toBeTruthy();
+    expect(dialog.queryByTestId('row-ETH')).toBeNull();
+    await act(async () => {
+      key(popoverInput, 'Enter');
+    });
+    expect(mockSwitch).toHaveBeenCalledWith({ mode: 'perp', coin: 'SOL' });
+    expect(mockClosePopover).toHaveBeenCalled();
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('textbox')).toBe(sidebarInput);
+    expect(screen.getByTestId('row-ETH').dataset.layout).toBe('sidebar');
+    expect(screen.queryByTestId('row-SOL')).toBeNull();
+  });
+
+  it('highlights the active sort direction in the sidebar triangle pair', async () => {
+    await mount({ sidebar: true });
+    const changeHeader = screen.getByRole('button', {
+      name: 'perp.token_selector_last_price / perp.token_selector_24h_change',
+    });
+    const colors = () =>
+      Array.from(changeHeader.querySelectorAll('[data-icon]'), (icon) =>
+        icon.getAttribute('data-color'),
+      );
+    expect(colors()).toEqual(['$iconSubdued', '$iconSubdued']);
+    fireEvent.click(changeHeader);
+    expect(colors()).toEqual(['$iconSubdued', '$icon']);
+    fireEvent.click(changeHeader);
+    expect(colors()).toEqual(['$icon', '$iconSubdued']);
+  });
+
+  it('marks the current sidebar market independently of keyboard focus and matches the full instrument', async () => {
+    const view = render(<TestSelector sidebar />);
+    const currentRows = () =>
+      view
+        .getAllByTestId(/^row-/)
+        .filter((row) => row.getAttribute('aria-current') === 'true');
+    await act(async () => {});
+    expect(currentRows()).toEqual([view.getByTestId('row-BTC')]);
+    key(view.getByRole('textbox'), 'ArrowDown');
+    expect(currentRows()).toEqual([view.getByTestId('row-BTC')]);
+    mockCurrentMarket = { mode: 'perp', coin: 'ETH' };
+    view.rerender(<TestSelector sidebar />);
+    expect(currentRows()).toEqual([view.getByTestId('row-ETH')]);
+    for (const market of [
+      { mode: 'spot', coin: 'ETH' },
+      { mode: 'perp', coin: 'xyz:ETH' },
+    ]) {
+      mockCurrentMarket = market;
+      view.rerender(<TestSelector sidebar />);
+      expect(currentRows()).toHaveLength(0);
+    }
+  });
+
+  it('only paints a keyboard target in the sidebar while using the keyboard', async () => {
+    const input = await mount({ sidebar: true });
+    const highlighted = () =>
+      screen
+        .getAllByTestId(/^row-/)
+        .filter((row) => row.dataset.selected === 'true');
+    expect(highlighted()).toHaveLength(0);
+    key(input, 'ArrowDown');
+    expect(highlighted()).toEqual([screen.getByTestId('row-ETH')]);
+    const sol = screen.getByTestId('row-SOL');
+    fireEvent.mouseMove(sol);
+    expect(selected()).toBe('SOL');
+    expect(sol.dataset.selected).toBeUndefined();
+    fireEvent.mouseLeave(sol);
+    expect(highlighted()).toHaveLength(0);
+    key(input, 'ArrowUp');
+    expect(highlighted()).toHaveLength(1);
+    fireEvent.blur(input);
+    expect(highlighted()).toHaveLength(0);
+  });
+
+  it('preserves the sidebar search and results while a modal covers the route', async () => {
+    const view = render(<TestSelector sidebar />);
+    const input = screen.getByRole('textbox', { name: 'Search asset' });
+    fireEvent.change(input, { target: { value: 'ETH' } });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    for (const routeFocused of [false, true]) {
+      view.rerender(<TestSelector sidebar routeFocused={routeFocused} />);
+      expect(screen.getByRole('textbox', { name: 'Search asset' })).toBe(input);
+      expect((input as HTMLInputElement).value).toBe('ETH');
+      expect(screen.getByTestId('row-ETH').dataset.layout).toBe('sidebar');
+      expect(screen.queryByTestId('row-BTC')).toBeNull();
+      expect(mockActions.current.setTokenSelectorOpen).toHaveBeenLastCalledWith(
+        {
+          owner: expect.any(String),
+          open: routeFocused,
+        },
+      );
+    }
+  });
+
+  it('keeps the sidebar search and results available after switching instruments', async () => {
+    const input = await mount({ sidebar: true });
+    expect(
+      screen.getByRole('button', {
+        name: 'perp.token_selector_asset / perp.token_selector_volume',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: 'perp.token_selector_last_price / perp.token_selector_24h_change',
+      }),
+    ).toBeTruthy();
+    expect(screen.getByTestId('row-BTC').dataset.layout).toBe('sidebar');
+    expect(document.activeElement).not.toBe(input);
+    expect(mockScrollIntoView).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'ETH' } });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => {
+      key(input, 'Enter');
+    });
+    expect(mockSwitch).toHaveBeenCalledWith({ mode: 'perp', coin: 'ETH' });
+    expect(selected()).toBe('ETH');
+    expect(screen.getByRole('textbox', { name: 'Search asset' })).toBe(input);
+    expect(mockClosePopover).not.toHaveBeenCalled();
+    expect(mockActions.current.setTokenSelectorOpen).toHaveBeenCalledWith({
+      owner: expect.any(String),
+      open: true,
+    });
+  });
 
   it('defaults to the first category and completed search result', async () => {
     const input = await mount();

@@ -152,6 +152,12 @@ body {
   border-radius: 2px;
 }
 
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:hover,
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(var(--textDisabled), var(--textDisabled)),
+    var(--bgApp);
+}
+
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-corner {
   background: var(--bgApp);
 }
