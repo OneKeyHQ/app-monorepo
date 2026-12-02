@@ -689,6 +689,39 @@ describe('public account snapshot Cloud scene integration', () => {
     },
   );
 
+  test('explicit re-add defers when a pending removal belongs to a different Cloud key', async () => {
+    const h = harness();
+    const snapshot = publicAccountTestSnapshot();
+    const record = await encryptedItem(h.manager, snapshot);
+    record.pwdHash = 'foreign-cloud-fixture';
+    record.pendingPublicAccountDeletionAt = 1_750_000_000_050;
+    h.pool.set(record.id, record);
+    const saved = { ...record };
+    const requestedAt = 1_750_000_000_100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
+    const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+    const onDeferred = jest.fn();
+    await withPublicAccountCreationContext(async (creationContext) => {
+      await expect(
+        h.manager.buildSyncItemForExplicitAccountCreation({
+          target: {
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
+          },
+          syncCredential: credential,
+          creationContext,
+          requestedAt,
+          onDeferred,
+        }),
+      ).resolves.toBeUndefined();
+    });
+    expect(onDeferred).toHaveBeenCalledWith(record.id);
+    expect(h.pool.get(record.id)).toEqual(saved);
+  });
+
   test.each([true, false])(
     'explicit re-add rebuilds an unsupported snapshot only when newer: %s',
     async (isNewer) => {
@@ -769,18 +802,43 @@ describe('public account snapshot Cloud scene integration', () => {
     expect(h.pool.get(old.id)).toBe(old);
   });
 
-  test.each([false, true])(
-    'only advances an explicit re-add past its initial tombstone version (changed: %s)',
-    async (changed) => {
+  test.each([
+    { kind: 'uploaded-tombstone', changed: false },
+    { kind: 'uploaded-tombstone', changed: true },
+    { kind: 'local-tombstone', changed: false },
+    { kind: 'local-tombstone', changed: true },
+    { kind: 'pending-deletion', changed: false },
+    { kind: 'pending-deletion', changed: true },
+  ] as const)(
+    'only advances an explicit re-add past its initial $kind version (changed: $changed)',
+    async ({ kind, changed }) => {
       const h = harness();
       const snapshot = publicAccountTestSnapshot();
       const observed = await encryptedItem(h.manager, snapshot);
-      observed.isDeleted = true;
       const requestedAt = 1_750_000_000_000;
-      h.pool.set(observed.id, {
-        ...observed,
-        dataTime: requestedAt + (changed ? 1 : 0),
-      });
+      if (kind === 'pending-deletion') {
+        observed.isDeleted = false;
+        observed.dataTime = requestedAt - 10;
+        observed.pendingPublicAccountDeletionAt = requestedAt + 5;
+      } else {
+        observed.isDeleted = true;
+        observed.serverUploaded = kind === 'uploaded-tombstone';
+      }
+      const expectedFloor = Math.max(
+        observed.dataTime ?? 0,
+        observed.pendingPublicAccountDeletionAt ?? 0,
+      );
+      h.pool.set(
+        observed.id,
+        changed
+          ? {
+              ...observed,
+              ...(kind === 'pending-deletion'
+                ? { pendingPublicAccountDeletionAt: expectedFloor + 1 }
+                : { dataTime: expectedFloor + 1 }),
+            }
+          : { ...observed },
+      );
       h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
         requestedAt,
       );
@@ -803,9 +861,10 @@ describe('public account snapshot Cloud scene integration', () => {
         expect(restored).toBeUndefined();
       } else {
         expect(restored?.item).toMatchObject({
-          dataTime: requestedAt + 1,
+          dataTime: expectedFloor + 1,
           isDeleted: false,
         });
+        expect(restored?.item.pendingPublicAccountDeletionAt).toBeUndefined();
         expect(restored?.item.data).toBeTruthy();
       }
     },

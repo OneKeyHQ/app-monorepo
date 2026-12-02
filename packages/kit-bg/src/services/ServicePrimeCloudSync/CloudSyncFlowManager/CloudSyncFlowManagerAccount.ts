@@ -370,6 +370,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       existing.pwdHash &&
       cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash
     ) {
+      if (existing.pendingPublicAccountDeletionAt) {
+        reportDeferred('credential_mismatch');
+        return undefined;
+      }
       return buildLocalCreation('credential_mismatch');
     }
     const decrypted = await cloudSyncItemBuilder

@@ -163,24 +163,25 @@ function sameVersion(
   );
 }
 
-// Only a confirmed same-key version observed before preparation can advance
+// Only a same-key encrypted version observed before preparation can advance
 // the action time. Guard the exact version so an intervening download wins.
 export function advanceLocalAccountEditTime(
   item: IDBCloudSyncItem | undefined,
   observed: IDBCloudSyncItem | undefined,
   current = observed,
 ) {
-  const time = observed?.dataTime ?? 0;
+  const time = Math.max(
+    observed?.dataTime ?? 0,
+    observed?.pendingPublicAccountDeletionAt ?? 0,
+  );
   if (
     !item?.data ||
     !item.dataTime ||
     !item.pwdHash ||
     !observed?.data ||
-    !observed.serverUploaded ||
     observed.id !== item.id ||
     observed.dataType !== item.dataType ||
     observed.pwdHash !== item.pwdHash ||
-    observed.pendingPublicAccountDeletionAt ||
     time < item.dataTime ||
     time <= 0 ||
     !Number.isSafeInteger(time + 1) ||
