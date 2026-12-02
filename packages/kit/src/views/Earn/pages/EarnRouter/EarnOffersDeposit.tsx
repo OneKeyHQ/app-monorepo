@@ -112,7 +112,7 @@ import {
   matchesOfferAssetPick,
 } from './useEarnNetworkAssets';
 import { useEscapeFoldsList } from './useEscapeFoldsList';
-import { warmFormData } from './useWarmOffersDeposit';
+import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
@@ -612,7 +612,8 @@ export function useWarmOfferForm(args: {
 }) {
   const buildParams = useOfferFormParams(args);
   return useCallback(
-    (offer: IEarnDesktopHoldOffer) => warmFormData(buildParams(offer)),
+    (offer: IEarnDesktopHoldOffer) =>
+      warmEarnDepositFormData(buildParams(offer)),
     [buildParams],
   );
 }
@@ -1289,7 +1290,7 @@ function EarnOffersDepositContent({
     logoOf,
   });
   const warmListedOffers = useCallback(() => {
-    offers.forEach((offer) => warmFormData(buildOfferParams(offer)));
+    offers.forEach((offer) => warmEarnDepositFormData(buildOfferParams(offer)));
   }, [buildOfferParams, offers]);
   const [listedWithout, setListedWithout] = useState<string>();
   const shownRowKeyRef = useRef<string | undefined>(undefined);
@@ -1337,7 +1338,8 @@ function EarnOffersDepositContent({
     setPickedKey(offer.key);
   }, []);
   const warmOffer = useCallback(
-    (offer: IEarnDesktopHoldOffer) => warmFormData(buildOfferParams(offer)),
+    (offer: IEarnDesktopHoldOffer) =>
+      warmEarnDepositFormData(buildOfferParams(offer)),
     [buildOfferParams],
   );
 
