@@ -154,8 +154,8 @@ jest.mock('../../hooks/usePrimeGiftClaimSource', () => ({
     selectedChannel: undefined,
     select: jest.fn(),
     hasStoredAnswer: false,
-    submit: (trigger: string) => {
-      mockClaimSourceSubmit(trigger);
+    submit: () => {
+      mockClaimSourceSubmit();
       return mockClaimSource.submitResult;
     },
   }),
@@ -547,5 +547,4 @@ it('disables claiming until a source is chosen and attaches the answer to the cl
   fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
   expect(mockRedeem).toHaveBeenCalledWith({ discoveryChannel: 'friend' });
   expect(mockClaimSourceSubmit).toHaveBeenCalledTimes(1);
-  expect(mockClaimSourceSubmit).toHaveBeenCalledWith('claim');
 });

@@ -250,9 +250,6 @@ export default function PrimeGiftPage() {
             redemptionCode={claim.code}
             onViewCode={() => {
               trackCode('view');
-              // The code can be copied and redeemed elsewhere, so revealing
-              // it commits the answer too.
-              claimSource.submit('viewCode');
             }}
             onCopyCode={() => {
               trackCode('copy');
@@ -282,7 +279,7 @@ export default function PrimeGiftPage() {
             onSubmit={() => {
               if (primary.action === 'login') void claim.login();
               else if (primary.action === 'claim') {
-                const answer = claimSource.submit('claim');
+                const answer = claimSource.submit();
                 if (!answer.ok) return;
                 void claim.claim({
                   discoveryChannel: answer.discoveryChannel,

@@ -88,17 +88,17 @@ it('requires an answer, then reports it once with its shuffled position', () => 
     entry: 'deviceDetails',
     optionSet: 'zh-CN',
   });
-  expect(result.current.submit('claim')).toEqual({ ok: false });
+  expect(result.current.submit()).toEqual({ ok: false });
   expect(mockSubmitted).not.toHaveBeenCalled();
 
   act(() => result.current.select('xiaohongshu'));
   const position = result.current.options.indexOf('xiaohongshu') + 1;
-  expect(result.current.submit('claim')).toEqual({
+  expect(result.current.submit()).toEqual({
     ok: true,
     discoveryChannel: 'xiaohongshu',
   });
   // A retry after a failed claim must not double count the answer.
-  expect(result.current.submit('claim')).toEqual({
+  expect(result.current.submit()).toEqual({
     ok: true,
     discoveryChannel: 'xiaohongshu',
   });
@@ -108,7 +108,6 @@ it('requires an answer, then reports it once with its shuffled position', () => 
     position,
     optionSet: 'zh-CN',
     entry: 'deviceDetails',
-    trigger: 'claim',
   });
   expect(mockAnswers).toEqual({
     'user-a': { discoveryChannel: 'xiaohongshu' },
@@ -134,7 +133,7 @@ it('skips the question for a OneKey ID that already answered', () => {
   );
   expect(result.current.isQuestionVisible).toBe(false);
   expect(result.current.isAnswered).toBe(true);
-  expect(result.current.submit('claim')).toEqual({
+  expect(result.current.submit()).toEqual({
     ok: true,
     discoveryChannel: 'friend',
   });
@@ -157,7 +156,7 @@ it('drops a selection made by another account', () => {
   userId = 'user-b';
   rerender();
   expect(result.current.selectedChannel).toBeUndefined();
-  expect(result.current.submit('claim')).toEqual({ ok: false });
+  expect(result.current.submit()).toEqual({ ok: false });
 });
 
 it('keeps the shuffled order stable across renders', () => {
@@ -176,35 +175,6 @@ it('keeps the shuffled order stable across renders', () => {
   expect(result.current.options).toBe(first);
   expect(first.at(-1)).toBe('other');
   expect(result.current.optionSet).toBe('pt-BR');
-});
-
-it('commits the answer when the code is revealed, then not again on claim', () => {
-  const { result } = renderHook(
-    () =>
-      usePrimeGiftClaimSource({
-        source: 'onboarding',
-        onekeyUserId: 'user-a',
-        isClaimable: true,
-      }),
-    { wrapper: wrapper('en') },
-  );
-  expect(result.current.hasStoredAnswer).toBe(false);
-  act(() => result.current.select('reddit'));
-  expect(result.current.submit('viewCode')).toEqual({
-    ok: true,
-    discoveryChannel: 'reddit',
-  });
-  expect(mockSubmitted).toHaveBeenCalledTimes(1);
-  expect(mockSubmitted.mock.calls[0][0]).toMatchObject({
-    source: 'reddit',
-    trigger: 'viewCode',
-  });
-  expect(mockAnswers).toEqual({ 'user-a': { discoveryChannel: 'reddit' } });
-  expect(result.current.submit('claim')).toEqual({
-    ok: true,
-    discoveryChannel: 'reddit',
-  });
-  expect(mockSubmitted).toHaveBeenCalledTimes(1);
 });
 
 it('reports a stored answer before verification', () => {
