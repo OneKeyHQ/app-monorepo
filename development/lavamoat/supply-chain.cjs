@@ -63,7 +63,7 @@ function publishedFileHashes(directory, expected, options = {}) {
       if (entry.isSymbolicLink()) {
         fail(`Unexpected symlink in checksum-less package: ${relative}`);
       } else if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules') {
+        if (relative !== 'node_modules') {
           stack.push(fullPath);
         }
       } else if (

@@ -365,6 +365,8 @@
         "external:../../node_modules/@ethereumjs/util/dist/index.js": true,
         "external:../../node_modules/@metamask/eth-sig-util/dist/index.js": true,
         "external:../../node_modules/asmcrypto.js/asmcrypto.all.js": true,
+        "external:../../node_modules/viem/_esm/index.js": true,
+        "external:../../node_modules/viem/_esm/utils/index.js": true,
         "external:../../packages/kit-bg/src/webembeds/instance/webembedApiProxy.ts": true
       }
     },
@@ -7032,6 +7034,669 @@
     "external:../../node_modules/ua-parser-js/src/main/ua-parser.mjs": {
       "globals": {
         "navigator": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/accounts/utils/publicKeyToAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/address/getAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/address.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/base.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/version.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/blob.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/constants/kzg.js": true,
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/chain.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/cursor.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/data.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/encoding.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/node.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatGwei.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/errors/transaction.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatEther.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatGwei.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/index.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
+        "external:../../node_modules/viem/_esm/actions/getContract.js": true,
+        "external:../../node_modules/viem/_esm/actions/wallet/waitForCallsStatus.js": true,
+        "external:../../node_modules/viem/_esm/clients/createClient.js": true,
+        "external:../../node_modules/viem/_esm/clients/createPublicClient.js": true,
+        "external:../../node_modules/viem/_esm/clients/createTestClient.js": true,
+        "external:../../node_modules/viem/_esm/clients/createWalletClient.js": true,
+        "external:../../node_modules/viem/_esm/clients/decorators/public.js": true,
+        "external:../../node_modules/viem/_esm/clients/decorators/test.js": true,
+        "external:../../node_modules/viem/_esm/clients/decorators/wallet.js": true,
+        "external:../../node_modules/viem/_esm/clients/transports/createTransport.js": true,
+        "external:../../node_modules/viem/_esm/clients/transports/custom.js": true,
+        "external:../../node_modules/viem/_esm/clients/transports/fallback.js": true,
+        "external:../../node_modules/viem/_esm/clients/transports/http.js": true,
+        "external:../../node_modules/viem/_esm/clients/transports/webSocket.js": true,
+        "external:../../node_modules/viem/_esm/constants/abis.js": true,
+        "external:../../node_modules/viem/_esm/constants/address.js": true,
+        "external:../../node_modules/viem/_esm/constants/bytes.js": true,
+        "external:../../node_modules/viem/_esm/constants/contracts.js": true,
+        "external:../../node_modules/viem/_esm/constants/number.js": true,
+        "external:../../node_modules/viem/_esm/constants/strings.js": true,
+        "external:../../node_modules/viem/_esm/constants/unit.js": true,
+        "external:../../node_modules/viem/_esm/errors/abi.js": true,
+        "external:../../node_modules/viem/_esm/errors/address.js": true,
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/errors/block.js": true,
+        "external:../../node_modules/viem/_esm/errors/calls.js": true,
+        "external:../../node_modules/viem/_esm/errors/chain.js": true,
+        "external:../../node_modules/viem/_esm/errors/contract.js": true,
+        "external:../../node_modules/viem/_esm/errors/data.js": true,
+        "external:../../node_modules/viem/_esm/errors/encoding.js": true,
+        "external:../../node_modules/viem/_esm/errors/ens.js": true,
+        "external:../../node_modules/viem/_esm/errors/estimateGas.js": true,
+        "external:../../node_modules/viem/_esm/errors/fee.js": true,
+        "external:../../node_modules/viem/_esm/errors/log.js": true,
+        "external:../../node_modules/viem/_esm/errors/node.js": true,
+        "external:../../node_modules/viem/_esm/errors/request.js": true,
+        "external:../../node_modules/viem/_esm/errors/rpc.js": true,
+        "external:../../node_modules/viem/_esm/errors/stateOverride.js": true,
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true,
+        "external:../../node_modules/viem/_esm/errors/transport.js": true,
+        "external:../../node_modules/viem/_esm/errors/typedData.js": true,
+        "external:../../node_modules/viem/_esm/errors/unit.js": true,
+        "external:../../node_modules/viem/_esm/types/eip1193.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeAbiParameters.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeDeployData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeErrorResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeEventLog.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeFunctionData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeFunctionResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeAbiParameters.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeDeployData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeErrorResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeEventTopics.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeFunctionData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeFunctionResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodePacked.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/getAbiItem.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/parseEventLogs.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/prepareEncodeFunctionData.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/getAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/getContractAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddressEqual.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToCommitments.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToProofs.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/commitmentsToVersionedHashes.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/commitmentToVersionedHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/fromBlobs.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/sidecarsToVersionedHashes.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/toBlobs.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/toBlobSidecars.js": true,
+        "external:../../node_modules/viem/_esm/utils/ccip.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/assertCurrentChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/defineChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/extractChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/getChainContractAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/concat.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/pad.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/slice.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/trim.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/ens/labelhash.js": true,
+        "external:../../node_modules/viem/_esm/utils/ens/namehash.js": true,
+        "external:../../node_modules/viem/_esm/utils/ens/toCoinType.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getContractError.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/block.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/log.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transactionReceipt.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transactionRequest.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/isHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/ripemd160.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/sha256.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventSelector.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionSelector.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toSignatureHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/kzg/defineKzg.js": true,
+        "external:../../node_modules/viem/_esm/utils/kzg/setupKzg.js": true,
+        "external:../../node_modules/viem/_esm/utils/nonceManager.js": true,
+        "external:../../node_modules/viem/_esm/utils/promise/withCache.js": true,
+        "external:../../node_modules/viem/_esm/utils/promise/withRetry.js": true,
+        "external:../../node_modules/viem/_esm/utils/promise/withTimeout.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/compactSignatureToSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/hashMessage.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/hashTypedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/isErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/isErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseCompactSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverMessageAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverPublicKey.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverTransactionAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverTypedDataAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeCompactSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/signatureToCompactSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/toPrefixedMessage.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyMessage.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyTypedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/stringify.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertRequest.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getSerializedTransactionType.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getTransactionType.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/parseTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeAccessList.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/typedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatEther.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatGwei.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatUnits.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseEther.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseGwei.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseUnits.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/signature.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/errors/struct.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/address/getAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/address.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true,
+        "external:../../node_modules/viem/_esm/utils/lru.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/address/isAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/address/getAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/lru.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/authorization/hashAuthorization.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/data/concat.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/authorization/recoverAuthorizationAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/authorization/hashAuthorization.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverAddress.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/authorization/serializeAuthorizationList.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeTransaction.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/blobsToCommitments.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/blobsToProofs.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/commitmentsToVersionedHashes.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/blob/commitmentToVersionedHash.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/commitmentToVersionedHash.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/sha256.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/toBlobs.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/constants/blob.js": true,
+        "external:../../node_modules/viem/_esm/errors/blob.js": true,
+        "external:../../node_modules/viem/_esm/utils/cursor.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/blob/toBlobSidecars.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToCommitments.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToProofs.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/toBlobs.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/cursor.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/cursor.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/data/pad.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/data.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/data/size.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/data/slice.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/data.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": {
+      "globals": {
+        "TextDecoder": true
+      },
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/encoding.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/trim.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/encoding/fromRlp.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/errors/encoding.js": true,
+        "external:../../node_modules/viem/_esm/utils/cursor.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": {
+      "globals": {
+        "TextEncoder": true
+      },
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/pad.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": {
+      "globals": {
+        "TextEncoder": true
+      },
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/encoding.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/pad.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/encoding/toRlp.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/utils/cursor.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/hash/isHash.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha3.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/hash/sha256.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha256.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/index.js": {
+      "meta": {
+        "webpack-optimization": [
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js' and webpack collapsed that to a direct import.",
+          "Dependency 'external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js' reexports from 'external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js' and webpack collapsed that to a direct import."
+        ]
+      },
+      "packages": {
+        "external:../../node_modules/viem/_esm/accounts/utils/parseAccount.js": true,
+        "external:../../node_modules/viem/_esm/accounts/utils/publicKeyToAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeAbiParameters.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeErrorResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeEventLog.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeFunctionData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/decodeFunctionResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeAbiParameters.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeDeployData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeErrorResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeEventTopics.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeFunctionData.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodeFunctionResult.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/encodePacked.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/formatAbiItem.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/formatAbiItemWithArgs.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/getAbiItem.js": true,
+        "external:../../node_modules/viem/_esm/utils/abi/parseEventLogs.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/getAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/getContractAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddressEqual.js": true,
+        "external:../../node_modules/viem/_esm/utils/authorization/hashAuthorization.js": true,
+        "external:../../node_modules/viem/_esm/utils/authorization/recoverAuthorizationAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/authorization/serializeAuthorizationList.js": true,
+        "external:../../node_modules/viem/_esm/utils/authorization/verifyAuthorization.js": true,
+        "external:../../node_modules/viem/_esm/utils/buildRequest.js": true,
+        "external:../../node_modules/viem/_esm/utils/ccip.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/assertCurrentChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/defineChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/extractChain.js": true,
+        "external:../../node_modules/viem/_esm/utils/chain/getChainContractAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/concat.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/pad.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/slice.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/trim.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toBytes.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getCallError.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getContractError.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getEstimateGasError.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getNodeError.js": true,
+        "external:../../node_modules/viem/_esm/utils/errors/getTransactionError.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/block.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/extract.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/formatter.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/log.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transactionReceipt.js": true,
+        "external:../../node_modules/viem/_esm/utils/formatters/transactionRequest.js": true,
+        "external:../../node_modules/viem/_esm/utils/getAction.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/isHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/ripemd160.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/sha256.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventSelector.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toEventSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionSelector.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toFunctionSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toSignature.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/toSignatureHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/nonceManager.js": true,
+        "external:../../node_modules/viem/_esm/utils/regex.js": true,
+        "external:../../node_modules/viem/_esm/utils/rpc/compat.js": true,
+        "external:../../node_modules/viem/_esm/utils/rpc/http.js": true,
+        "external:../../node_modules/viem/_esm/utils/rpc/socket.js": true,
+        "external:../../node_modules/viem/_esm/utils/rpc/webSocket.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/hashMessage.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/hashTypedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/isErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/isErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/parseErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverMessageAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverPublicKey.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverTypedDataAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeErc6492Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/serializeErc8010Signature.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyMessage.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/verifyTypedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/stringify.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertRequest.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getSerializedTransactionType.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getTransactionType.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/parseTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeAccessList.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/typedData.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatEther.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatGwei.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatUnits.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseEther.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseGwei.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/parseUnits.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/exports/index.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbi.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiItem.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameter.js": true,
+        "external:../../node_modules/viem/node_modules/abitype/dist/esm/human-readable/parseAbiParameters.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/signature/recoverAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/accounts/utils/publicKeyToAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverPublicKey.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/signature/recoverPublicKey.js": {
+      "packages": {
+        "@onekeyhq/core>starknet>@noble/curves": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/signature/recoverTransactionAddress.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/utils/hash/keccak256.js": true,
+        "external:../../node_modules/viem/_esm/utils/signature/recoverAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/parseTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeTransaction.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/assertTransaction.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/constants/kzg.js": true,
+        "external:../../node_modules/viem/_esm/constants/number.js": true,
+        "external:../../node_modules/viem/_esm/errors/address.js": true,
+        "external:../../node_modules/viem/_esm/errors/base.js": true,
+        "external:../../node_modules/viem/_esm/errors/blob.js": true,
+        "external:../../node_modules/viem/_esm/errors/chain.js": true,
+        "external:../../node_modules/viem/_esm/errors/node.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/size.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/slice.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/getSerializedTransactionType.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/slice.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/getTransactionType.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/parseTransaction.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/address.js": true,
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/toBlobSidecars.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/isHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/pad.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/trim.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/fromRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/hash/isHash.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getSerializedTransactionType.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/serializeAccessList.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/address.js": true,
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/address/isAddress.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/transaction/serializeTransaction.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/errors/transaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/authorization/serializeAuthorizationList.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToCommitments.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/blobsToProofs.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/commitmentsToVersionedHashes.js": true,
+        "external:../../node_modules/viem/_esm/utils/blob/toBlobSidecars.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/concat.js": true,
+        "external:../../node_modules/viem/_esm/utils/data/trim.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toHex.js": true,
+        "external:../../node_modules/viem/_esm/utils/encoding/toRlp.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/assertTransaction.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/getTransactionType.js": true,
+        "external:../../node_modules/viem/_esm/utils/transaction/serializeAccessList.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/unit/formatEther.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/constants/unit.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatUnits.js": true
+      }
+    },
+    "external:../../node_modules/viem/_esm/utils/unit/formatGwei.js": {
+      "packages": {
+        "external:../../node_modules/viem/_esm/constants/unit.js": true,
+        "external:../../node_modules/viem/_esm/utils/unit/formatUnits.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/@noble/hashes/esm/_md.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/utils.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha2.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/_md.js": true,
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/_u64.js": true,
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/utils.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha256.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha2.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/@noble/hashes/esm/sha3.js": {
+      "packages": {
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/_u64.js": true,
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/utils.js": true
+      }
+    },
+    "external:../../node_modules/viem/node_modules/@noble/hashes/esm/utils.js": {
+      "globals": {
+        "TextDecoder": true,
+        "TextEncoder": true
+      },
+      "packages": {
+        "external:../../node_modules/viem/node_modules/@noble/hashes/esm/cryptoNode.js": true
       }
     },
     "external:../../node_modules/xmlhttprequest-ssl/lib/XMLHttpRequest.js": {
