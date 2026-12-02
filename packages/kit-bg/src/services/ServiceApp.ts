@@ -669,6 +669,35 @@ class ServiceApp extends ServiceBase {
     );
   }
 
+  private async clearRequiredBrowserCredentials(
+    log: IResetStageLogger,
+    stageFailures: Map<string, unknown>,
+  ) {
+    const indexedDB = globalThis.indexedDB;
+    const activeLogger = this.walletDatabaseResetLogger;
+    const logRequiredStage: IResetStageLogger = (...args) =>
+      (activeLogger?.log ?? log)(...args);
+    // Clear known browser credential databases independently of enumeration
+    // so a listing failure or timeout cannot leave keys or sessions behind.
+    if (!indexedDB) return;
+    await Promise.all(
+      CREDENTIAL_INDEXED_DATABASES.map(({ name, stage }) =>
+        this.runResetCleanup(log, stageFailures, stage, async () => {
+          const clear = () =>
+            IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
+              logRequiredStage(stage, 'blocked', { detail: name }),
+            );
+          if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
+            await clearWalletConnectStorageForReset(clear);
+          } else {
+            await clear();
+          }
+          logRequiredStage(stage, 'cleared', { detail: name });
+        }),
+      ),
+    );
+  }
+
   private async clearRemainingBrowserData(
     log: IResetStageLogger,
     failedStages?: Map<string, unknown>,
@@ -676,27 +705,10 @@ class ServiceApp extends ServiceBase {
   ) {
     const stageFailures = failedStages ?? new Map<string, unknown>();
     const indexedDB = globalThis.indexedDB;
-    const activeLogger = this.walletDatabaseResetLogger;
-    const logRequiredStage: IResetStageLogger = (...args) =>
-      (activeLogger?.log ?? log)(...args);
-    // Clear known browser credential databases independently of enumeration
-    // so a listing failure or timeout cannot leave keys or sessions behind.
-    const requiredCredentialCleanups = indexedDB
-      ? CREDENTIAL_INDEXED_DATABASES.map(({ name, stage }) =>
-          this.runResetCleanup(log, stageFailures, stage, async () => {
-            const clear = () =>
-              IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
-                logRequiredStage(stage, 'blocked', { detail: name }),
-              );
-            if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
-              await clearWalletConnectStorageForReset(clear);
-            } else {
-              await clear();
-            }
-            logRequiredStage(stage, 'cleared', { detail: name });
-          }),
-        )
-      : [];
+    const requiredCredentialCleanups = this.clearRequiredBrowserCredentials(
+      log,
+      stageFailures,
+    );
     const cacheCleanup = this.clearBrowserCacheStorage(log);
     const databases = indexedDB?.databases
       ? ((await this.runOptionalResetCleanup(
@@ -707,7 +719,7 @@ class ServiceApp extends ServiceBase {
         )) ?? [])
       : [UI_SNAPSHOT_DATABASE, BROWSER_LOG_DATABASE].map((name) => ({ name }));
     await Promise.all([
-      ...requiredCredentialCleanups,
+      requiredCredentialCleanups,
       cacheCleanup,
       ...databases.map(async ({ name }) => {
         if (
@@ -1295,9 +1307,10 @@ class ServiceApp extends ServiceBase {
     }
 
     if (
-      !platformEnv.isDesktop &&
       !platformEnv.isNative &&
-      (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+      (platformEnv.isDesktop ||
+        platformEnv.isRuntimeBrowser ||
+        platformEnv.isExtensionBackground)
     ) {
       try {
         await this.runResetStage(
@@ -1374,11 +1387,14 @@ class ServiceApp extends ServiceBase {
       );
     }
     if (recoveryErasureFailed) throw new RecoveryCacheErasureError();
+    if (platformEnv.isDesktop) {
+      // The cold sweep can be cancelled, so clear credentials before reloading.
+      await this.clearRequiredBrowserCredentials(log, failedStages);
+      this.throwIfResetStagesFailed(failedStages);
+    }
     // Local cleanup ran in parallel; unloading would interrupt pending logout.
     await remoteAuth;
     if (platformEnv.isDesktop) {
-      // Reload to stop renderer-owned writers before sweeping remaining
-      // IndexedDB data. This phase uses the same clear as Web and extension.
       const nextMarker: IAppResetMarker = {
         ...marker,
         desktopIndexedDBCleanup: true,

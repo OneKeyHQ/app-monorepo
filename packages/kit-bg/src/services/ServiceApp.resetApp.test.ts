@@ -2849,6 +2849,41 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
   });
 
+  it('clears Desktop credential stores before a planned restart', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceCloudBackupV2: {
+          prepareLocalRecoveryForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        serviceNotification: { unregisterClient: jest.fn() },
+      },
+    });
+    jest
+      .spyOn(
+        service as unknown as { resetData: () => Promise<void> },
+        'resetData',
+      )
+      .mockResolvedValue(undefined);
+    const restart = jest
+      .spyOn(service, 'restartApp')
+      .mockImplementation(async () => {
+        expect(clear.mock.calls.map(([, name]) => name)).toEqual([
+          INDEXED_DB_CRYPTO_KEY_DB_NAME,
+          'WALLET_CONNECT_V2_INDEXED_DB',
+        ]);
+        await expect(readAppResetMarker()).resolves.toMatchObject({
+          desktopIndexedDBCleanup: true,
+        });
+      });
+    await service.resetApp();
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [INDEXED_DB_CRYPTO_KEY_DB_NAME, 'cryptoKeyIndexedDB'],
     ['WALLET_CONNECT_V2_INDEXED_DB', 'walletConnectIndexedDB'],
