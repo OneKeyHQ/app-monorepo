@@ -167,11 +167,13 @@ function CheckAndUpdatePage({
   // write its late result, error, or timeout over the state a newer retry
   // round owns — step state alone can't tell two rounds apart.
   const firmwareCheckRunIdRef = useRef(0);
+  const isMountedRef = useRef(true);
   const firmwareCheckDelayTimerRef = useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
   useEffect(
     () => () => {
+      isMountedRef.current = false;
       if (firmwareCheckDelayTimerRef.current) {
         clearTimeout(firmwareCheckDelayTimerRef.current);
         firmwareCheckDelayTimerRef.current = null;
@@ -934,11 +936,17 @@ function CheckAndUpdatePage({
             // firmware check below finishes (OK-62089 / OK-62484).
             void endBurst();
           }
+          if (!isMountedRef.current) {
+            return;
+          }
           if (firmwareCheckDelayTimerRef.current) {
             clearTimeout(firmwareCheckDelayTimerRef.current);
           }
           firmwareCheckDelayTimerRef.current = setTimeout(() => {
             firmwareCheckDelayTimerRef.current = null;
+            if (!isMountedRef.current) {
+              return;
+            }
             void checkFirmwareUpdate();
           }, 150);
         } else {
