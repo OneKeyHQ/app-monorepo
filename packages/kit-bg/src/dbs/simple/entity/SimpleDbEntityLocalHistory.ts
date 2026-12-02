@@ -4,6 +4,7 @@ import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDeco
 import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import type { IDecodedTxAction } from '@onekeyhq/shared/types/tx';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
@@ -770,9 +771,13 @@ export class SimpleDbEntityLocalHistory extends SimpleDbEntityBase<ILocalHistory
       xpub,
       networkId,
     });
-    return pendingTxs
-      .map((tx) => tx.decodedTx.nonce)
-      .filter((nonce) => typeof nonce === 'number');
+    return pendingTxs.flatMap(({ decodedTx }) => {
+      const { nonce } = decodedTx;
+      if (typeof nonce !== 'number') return [];
+      return decodedTx.txParseType === EParseTxType.RevokeDelegation
+        ? [nonce, nonce + 1]
+        : [nonce];
+    });
   }
 
   @backgroundMethod()
