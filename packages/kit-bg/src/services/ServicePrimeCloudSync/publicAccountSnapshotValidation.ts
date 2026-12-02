@@ -20,13 +20,13 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IQrWalletAirGapAccount } from '@onekeyhq/shared/types/account';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import { getVaultSettingsNetworkInfo } from '../../vaults/settings';
 
 import { getPublicAccountSnapshotTaprootDescriptor } from './publicAccountSnapshot';
 import { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
+import { extractQrWalletAirGapAccounts } from './qrWalletSyncUtils';
 
 import type { IDBWallet } from '../../dbs/local/types';
 import type { VaultBase } from '../../vaults/base/VaultBase';
@@ -85,31 +85,6 @@ const QR_AIRGAP_CHAINS_BY_IMPL: Record<string, readonly string[]> = {
   tron: ['TRX', 'TRON'],
 };
 
-function extractWalletAirGapAccounts(
-  wallet?: Pick<IDBWallet, 'airGapAccountsInfo' | 'airGapAccountsInfoRaw'>,
-): readonly IQrWalletAirGapAccount[] {
-  if (!wallet) return [];
-  if (Array.isArray(wallet.airGapAccountsInfo?.accounts)) {
-    return wallet.airGapAccountsInfo.accounts;
-  }
-  if (
-    typeof wallet.airGapAccountsInfoRaw === 'string' &&
-    wallet.airGapAccountsInfoRaw
-  ) {
-    try {
-      const parsed = JSON.parse(wallet.airGapAccountsInfoRaw) as {
-        accounts?: unknown;
-      };
-      if (Array.isArray(parsed?.accounts)) {
-        return parsed.accounts as IQrWalletAirGapAccount[];
-      }
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
-
 function normalizeSecp256k1CompressedHex(pub: string): string | undefined {
   const clean = hexUtils.stripHexPrefix(pub);
   if (!/^((02|03)[0-9a-fA-F]{64}|04[0-9a-fA-F]{128})$/.test(clean)) {
@@ -166,7 +141,7 @@ function matchesLocalQrAirGapTrustAnchor(
   snapshot: ICloudPublicAccountSnapshot,
   wallet?: Pick<IDBWallet, 'airGapAccountsInfo' | 'airGapAccountsInfoRaw'>,
 ): boolean {
-  const airGapAccounts = extractWalletAirGapAccounts(wallet);
+  const airGapAccounts = extractQrWalletAirGapAccounts(wallet);
   if (!airGapAccounts.length) return true;
   const { account } = snapshot;
   const allowedChains = QR_AIRGAP_CHAINS_BY_IMPL[account.impl];

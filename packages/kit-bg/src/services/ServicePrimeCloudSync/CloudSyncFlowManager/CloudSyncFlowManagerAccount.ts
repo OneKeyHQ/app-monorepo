@@ -1,4 +1,3 @@
-import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
 import {
   EPrimeCloudSyncDataType,
   PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
@@ -43,6 +42,7 @@ import {
   rememberPublicAccountSnapshotWrite,
   removeUnsyncedPublicAccountSnapshot,
 } from '../publicAccountSnapshotWriteGuard';
+import { isEligibleSyncedQrWallet } from '../qrWalletSyncUtils';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -86,8 +86,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           : undefined);
       if (
         !device ||
-        (isQr && device.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) ||
-        (device.vendor ?? EHardwareVendor.onekey) !== EHardwareVendor.onekey
+        (isQr
+          ? !isEligibleSyncedQrWallet({
+              wallet,
+              dbDevice: device,
+              requireDevice: false,
+            })
+          : (device.vendor ?? EHardwareVendor.onekey) !==
+            EHardwareVendor.onekey)
       )
         return undefined;
     }

@@ -305,6 +305,12 @@ export class CloudSyncFlowManagerWallet extends CloudSyncFlowManagerBase<
   }): Promise<boolean> {
     const { target, payload, item, isCurrent } = params;
     const walletId = target.wallet.id;
+    // Compatibility boundary: QR wallets currently dual-write legacy Wallet records so
+    // older clients that predate EPrimeCloudSyncDataType.QrWallet can still sync wallet
+    // name/avatar edits. On upgraded clients, QrWallet is authoritative for both lifecycle
+    // (tombstones) and newer metadata; skip legacy Wallet replay whenever a deleted or
+    // newer QrWallet record exists for the same device. Legacy Wallet dual-writing for QR
+    // can be retired once pre-QrWallet client versions are phased out.
     if (
       accountUtils.isQrWallet({ walletId }) &&
       target.dbDevice?.deviceId &&

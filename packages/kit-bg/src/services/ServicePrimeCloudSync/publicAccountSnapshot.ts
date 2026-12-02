@@ -6,11 +6,9 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import { EDBAccountType } from '../../dbs/local/consts';
@@ -27,6 +25,7 @@ import {
   isQrPublicAccountSnapshotImpl,
   normalizePublicAccountSnapshotV3,
 } from './publicAccountSnapshotV3';
+import { isEligibleSyncedQrWallet } from './qrWalletSyncUtils';
 
 import type { IDBAccount, IDBDevice, IDBWallet } from '../../dbs/local/types';
 
@@ -54,23 +53,11 @@ export function isEligibleQrPublicAccountWallet(
   wallet: IDBWallet | undefined,
   dbDevice?: Pick<IDBDevice, 'deviceId' | 'vendor'>,
 ): wallet is IDBWallet {
-  if (
-    !wallet ||
-    wallet.isMocked ||
-    wallet.isTemp ||
-    !accountUtils.isQrWallet({ walletId: wallet.id })
-  ) {
-    return false;
-  }
-  if (
-    dbDevice &&
-    (dbDevice.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID ||
-      (dbDevice.vendor ?? EHardwareVendor.onekey) !== EHardwareVendor.onekey)
-  ) {
+  if (!isEligibleSyncedQrWallet({ wallet, dbDevice, requireDevice: false })) {
     return false;
   }
   try {
-    return Boolean(normalizePublicAccountWalletXfp(wallet.xfp || ''));
+    return Boolean(normalizePublicAccountWalletXfp(wallet?.xfp || ''));
   } catch {
     return false;
   }

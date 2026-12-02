@@ -44,6 +44,7 @@ import {
 } from '../CloudSyncFlowManager/CloudSyncFlowManagerQrWallet';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { readReconciliationFullSummary } from '../cloudSyncReconciliation';
+import { withPublicAccountCreationContext } from '../publicAccountCreationContext';
 import { publicAccountAllChainFixtures } from '../publicAccountSnapshot.allChains.test-utils';
 import ServicePrimeCloudSync from '../ServicePrimeCloudSync';
 
@@ -663,8 +664,8 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       rawDeviceId: 'ONEKEY_PRO_RAW_001',
       passphraseState: '',
     });
-    expect(proKey?.rawKeyBody).toBe('qr:pro__ONEKEY_PRO_RAW_001:');
-    expect(proKey?.rawKey).toBe('QrWallet >> qr:pro__ONEKEY_PRO_RAW_001:');
+    expect(proKey?.rawKeyBody).toBe('qr:ONEKEY_PRO_RAW_001:');
+    expect(proKey?.rawKey).toBe('QrWallet >> qr:ONEKEY_PRO_RAW_001:');
 
     const proHiddenKey = cloudSyncItemBuilder.buildQrWalletSyncKey({
       deviceType: EDeviceType.Pro,
@@ -672,9 +673,19 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       passphraseState: 'deadbeef',
     });
     expect(proHiddenKey?.rawKey).toBe(
-      'QrWallet >> qr:pro__ONEKEY_PRO_RAW_001:deadbeef',
+      'QrWallet >> qr:ONEKEY_PRO_RAW_001:deadbeef',
     );
     expect(proHiddenKey?.key).not.toBe(proKey?.key);
+
+    // Same rawDeviceId with a different deviceType keeps the exact same stable sync key.
+    const sameDevicePro2Key = cloudSyncItemBuilder.buildQrWalletSyncKey({
+      deviceName: 'OneKey Pro 2S',
+      deviceType: EDeviceType.Pro2,
+      rawDeviceId: 'ONEKEY_PRO_RAW_001',
+      passphraseState: '',
+    });
+    expect(sameDevicePro2Key?.rawKey).toBe(proKey?.rawKey);
+    expect(sameDevicePro2Key?.key).toBe(proKey?.key);
 
     const pro2Key = cloudSyncItemBuilder.buildQrWalletSyncKey({
       deviceName: 'OneKey Pro 2S',
@@ -682,8 +693,8 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       rawDeviceId: 'ONEKEY_PRO2S_RAW_002',
       passphraseState: '',
     });
-    expect(pro2Key?.rawKey.startsWith('QrWallet >> qr:')).toBe(true);
-    expect(pro2Key?.rawKey).not.toContain('qr:pro__');
+    expect(pro2Key?.rawKey).toBe('QrWallet >> qr:ONEKEY_PRO2S_RAW_002:');
+    expect(pro2Key?.key).not.toBe(proKey?.key);
 
     // QA fixture deviceId must never build a sync key.
     expect(() =>
@@ -1357,10 +1368,13 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       fullXfp: FULL_XFP_STANDARD,
       airGapAccounts: [SAMPLE_BTC_AIRGAP, SAMPLE_EVM_AIRGAP],
     });
-    await deviceA.db.addAccountsToWallet({
-      walletId: revivedScan.wallet.id,
-      accounts: [buildEvmDbAccount(revivedScan.wallet.id, 0)],
-    });
+    await withPublicAccountCreationContext((publicAccountCreationContext) =>
+      deviceA.db.addAccountsToWallet({
+        walletId: revivedScan.wallet.id,
+        accounts: [buildEvmDbAccount(revivedScan.wallet.id, 0)],
+        publicAccountCreationContext,
+      }),
+    );
 
     const revivedQrItem = await deviceA.db.getSyncItemSafe({
       id: qrTombstone.id,
@@ -1828,10 +1842,10 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
     expect(accountItemAfterSecond?.isDeleted).toBe(true);
   });
 
-  test('F9: rescanning QR device when deviceType changes updates sync key and tombstones stale model key', async () => {
+  test('R1: rescanning QR device when deviceType changes updates payload in place under the same stable sync key', async () => {
     const harness = createHarness();
 
-    // Pre-existing device has Pro model and synced QrWallet item under qr:pro__...
+    // Pre-existing device has Pro model and synced QrWallet item under stable key qr:<rawDeviceId>:.
     const initial = await harness.db.createQrWallet({
       qrDevice: makeQrDeviceInput({
         name: 'OneKey Pro-1001',
@@ -1842,15 +1856,15 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       fullXfp: FULL_XFP_STANDARD,
       airGapAccounts: [SAMPLE_EVM_AIRGAP],
     });
-    const staleKeyInfo = cloudSyncItemBuilder.buildQrWalletSyncKey({
+    const initialKeyInfo = cloudSyncItemBuilder.buildQrWalletSyncKey({
       deviceType: EDeviceType.Pro,
       rawDeviceId: 'QR_MODEL_CHANGE_RAW',
       passphraseState: '',
     });
-    const initialStaleItem = await harness.db.getSyncItemSafe({
-      id: staleKeyInfo.key,
+    const initialItem = await harness.db.getSyncItemSafe({
+      id: initialKeyInfo.key,
     });
-    expect(initialStaleItem?.isDeleted).toBe(false);
+    expect(initialItem?.isDeleted).toBe(false);
 
     // Rescan same rawDeviceId reporting EDeviceType.Pro2.
     await harness.db.createQrWallet({
@@ -1869,31 +1883,31 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
       rawDeviceId: 'QR_MODEL_CHANGE_RAW',
       passphraseState: '',
     });
-    expect(pro2KeyInfo.key).not.toBe(staleKeyInfo.key);
+    expect(pro2KeyInfo.key).toBe(initialKeyInfo.key);
 
     const updatedDevice = await harness.db.getDeviceSafe(
       initial.wallet.associatedDevice!,
     );
     expect(updatedDevice?.deviceType).toBe(EDeviceType.Pro2);
 
-    // New Pro2 key is live; old Pro key is tombstoned with authenticated deletion payload!
-    const livePro2Item = await harness.db.getSyncItemSafe({
-      id: pro2KeyInfo.key,
-    });
-    expect(livePro2Item?.isDeleted).toBe(false);
-    expect(livePro2Item?.data).toBeTruthy();
+    // Only one live QrWallet sync item exists; no tombstone or retired key is emitted.
+    const allQrItems = (await harness.db.getAllSyncItems()).syncItems.filter(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    );
+    expect(allQrItems).toHaveLength(1);
+    expect(allQrItems[0].id).toBe(initialKeyInfo.key);
+    expect(allQrItems[0].isDeleted).toBe(false);
+    expect(allQrItems[0].data).toBeTruthy();
 
-    const tombstonedStaleItem = await harness.db.getSyncItemSafe({
-      id: staleKeyInfo.key,
-    });
-    expect(tombstonedStaleItem?.isDeleted).toBe(true);
-    const decStale = await cloudSyncItemBuilder.decryptSyncItem({
-      item: cloneDeep(tombstonedStaleItem!),
+    const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+      item: cloneDeep(allQrItems[0]),
       syncCredential: TEST_SYNC_CREDENTIAL,
     });
-    expect(decStale.rawDataJson?.payload).toMatchObject({
-      isDeleted: true,
-      deletedAt: tombstonedStaleItem?.dataTime,
+    expect(decrypted.rawDataJson?.payload).toMatchObject({
+      qrDevice: {
+        deviceType: EDeviceType.Pro2,
+        deviceId: 'QR_MODEL_CHANGE_RAW',
+      },
     });
   });
 
@@ -2386,143 +2400,141 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
     expect((await targetHarness.db.getAllWallets()).wallets).toHaveLength(2);
   });
 
-  test('N1: retiring a stale QR model key (unlocked or deferred) acknowledges the old key without deleting peer wallet or accounts', async () => {
+  test('R2: merged QR cache re-upload aborts atomically without overwriting a concurrent local deletion tombstone', async () => {
     const deviceA = createHarness();
     const deviceB = createHarness();
 
-    // 1. Device A creates a QR wallet under Pro model, syncs to Device B, and B holds an account.
-    const initialA = await deviceA.db.createQrWallet({
+    // 1. Device A creates a QR wallet with EVM only.
+    await deviceA.db.createQrWallet({
       qrDevice: makeQrDeviceInput({
-        name: 'OneKey Pro-7777',
-        deviceId: 'PRO_RETIRE_KEY_RAW',
+        name: 'OneKey Pro-R2',
+        deviceId: 'PRO_R2_RACE_RAW',
         deviceType: EDeviceType.Pro,
         xfp: FULL_XFP_STANDARD.split('--')[0],
       }),
       fullXfp: FULL_XFP_STANDARD,
       airGapAccounts: [SAMPLE_EVM_AIRGAP],
     });
-    const oldItemA = (await deviceA.db.getAllSyncItems()).syncItems.find(
+    const itemA = (await deviceA.db.getAllSyncItems()).syncItems.find(
       (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
     )!;
-    const deliveredOldB = await deliverRemoteItemToDb(deviceB.db, oldItemA);
-    await deviceB.qrWalletManager.syncToScene({
-      syncCredential: TEST_SYNC_CREDENTIAL,
-      items: [deliveredOldB],
-    });
-    const walletB = (await deviceB.db.getAllWallets()).wallets.find(
-      (w) => w.type === WALLET_TYPE_QR,
-    )!;
-    const accB = buildEvmDbAccount(walletB.id, 0);
-    deviceB.db.put(ELocalDBStoreNames.Account, accB);
 
-    // 2. Device A rescans with updated model (Pro2) while unlocked -> retires old Pro key with deleteReason='key-retired'.
-    await deviceA.db.createQrWallet({
+    // 2. Device B already has the same QR wallet locally with BTC only (so applying A's item triggers a merge re-upload).
+    const createdB = await deviceB.db.createQrWallet({
       qrDevice: makeQrDeviceInput({
-        name: 'OneKey Pro2-7777',
-        deviceId: 'PRO_RETIRE_KEY_RAW',
-        deviceType: EDeviceType.Pro2,
-        xfp: FULL_XFP_STANDARD.split('--')[0],
-      }),
-      fullXfp: FULL_XFP_STANDARD,
-      airGapAccounts: [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
-    });
-
-    const retiredOldA = await deviceA.db.getSyncItemSafe({ id: oldItemA.id });
-    expect(retiredOldA?.isDeleted).toBe(true);
-    const decryptedRetired = await cloudSyncItemBuilder.decryptSyncItem({
-      item: { ...retiredOldA!, rawData: '' },
-      syncCredential: TEST_SYNC_CREDENTIAL,
-    });
-    expect(
-      decryptedRetired.rawDataJson?.dataType ===
-        EPrimeCloudSyncDataType.QrWallet
-        ? decryptedRetired.rawDataJson.payload.deleteReason
-        : undefined,
-    ).toBe('key-retired');
-
-    // 3. Peer Device B replays the retired old key -> acknowledged, wallet & account remain intact!
-    const deliveredRetiredB = await deliverRemoteItemToDb(
-      deviceB.db,
-      retiredOldA!,
-    );
-    await deviceB.qrWalletManager.syncToScene({
-      syncCredential: TEST_SYNC_CREDENTIAL,
-      items: [deliveredRetiredB],
-    });
-    expect(
-      (await deviceB.db.getSyncItemSafe({ id: deliveredRetiredB.id }))
-        ?.localSceneUpdated,
-    ).toBe(true);
-    expect(
-      await deviceB.db.getWalletSafe({ walletId: walletB.id }),
-    ).toBeDefined();
-    expect(
-      await deviceB.db.getAccountSafe({ accountId: accB.id }),
-    ).toBeDefined();
-
-    // 4. Deferred path: lock Cloud key on Device A, rescan changing model again (Pro2 -> Pro), unlock & resolve.
-    const pro2ItemBeforeLock = (
-      await deviceA.db.getAllSyncItems()
-    ).syncItems.find(
-      (i) =>
-        i.dataType === EPrimeCloudSyncDataType.QrWallet &&
-        !i.isDeleted &&
-        i.id !== oldItemA.id,
-    )!;
-    expect(pro2ItemBeforeLock.id).toBeTruthy();
-
-    deviceA.db.credentialLocked = true;
-    await deviceA.db.createQrWallet({
-      qrDevice: makeQrDeviceInput({
-        name: 'OneKey Pro-7777',
-        deviceId: 'PRO_RETIRE_KEY_RAW',
+        name: 'OneKey Pro-R2',
+        deviceId: 'PRO_R2_RACE_RAW',
         deviceType: EDeviceType.Pro,
         xfp: FULL_XFP_STANDARD.split('--')[0],
       }),
       fullXfp: FULL_XFP_STANDARD,
-      airGapAccounts: [SAMPLE_EVM_AIRGAP, SAMPLE_BTC_AIRGAP],
+      airGapAccounts: [SAMPLE_BTC_AIRGAP],
     });
-    const pendingRetireA = await deviceA.db.getSyncItemSafe({
-      id: pro2ItemBeforeLock.id,
-    });
-    expect(pendingRetireA?.pendingPublicAccountDeletionAt).toBeDefined();
-    expect(pendingRetireA?.pendingPublicAccountDeletionHash).toBeTruthy();
 
-    deviceA.db.credentialLocked = false;
-    await deviceA.servicePrimeCloudSync.fillingSyncItemsMissingDataFromRawData({
-      skipUploadToServer: true,
-    });
-    const resolvedRetireA = await deviceA.db.getSyncItemSafe({
-      id: pro2ItemBeforeLock.id,
-    });
-    expect(resolvedRetireA?.isDeleted).toBe(true);
-    const decryptedDeferred = await cloudSyncItemBuilder.decryptSyncItem({
-      item: { ...resolvedRetireA!, rawData: '' },
-      syncCredential: TEST_SYNC_CREDENTIAL,
-    });
-    expect(
-      decryptedDeferred.rawDataJson?.dataType ===
-        EPrimeCloudSyncDataType.QrWallet
-        ? decryptedDeferred.rawDataJson.payload.deleteReason
-        : undefined,
-    ).toBe('key-retired');
+    const deliveredAOnB = await deliverRemoteItemToDb(deviceB.db, itemA);
 
-    // Replaying the deferred retired key on Device B still keeps Device B's wallet & account intact!
-    const deliveredDeferredB = await deliverRemoteItemToDb(
+    // 3. Intercept commitMergedQrWalletSyncItem to simulate the user deleting the wallet right before the merged write commits.
+    const originalCommit = deviceB.db.commitMergedQrWalletSyncItem.bind(
       deviceB.db,
-      resolvedRetireA!,
     );
+    let intercepted = false;
+    jest
+      .spyOn(deviceB.db, 'commitMergedQrWalletSyncItem')
+      .mockImplementation(async (params) => {
+        if (!intercepted) {
+          intercepted = true;
+          await deviceB.db.removeWallet({ walletId: createdB.wallet.id });
+        }
+        return originalCommit(params);
+      });
+
     await deviceB.qrWalletManager.syncToScene({
       syncCredential: TEST_SYNC_CREDENTIAL,
-      items: [deliveredDeferredB],
+      items: [deliveredAOnB],
     });
+
+    expect(intercepted).toBe(true);
+    const finalSyncItemOnB = await deviceB.db.getSyncItemSafe({
+      id: deliveredAOnB.id,
+    });
+    // User's deletion tombstone must remain intact and NOT be overwritten by the stale merged live item.
+    expect(finalSyncItemOnB?.isDeleted).toBe(true);
     expect(
-      await deviceB.db.getWalletSafe({ walletId: walletB.id }),
-    ).toBeDefined();
-    expect(
-      await deviceB.db.getAccountSafe({ accountId: accB.id }),
-    ).toBeDefined();
-    expect(initialA.wallet.id).toBeTruthy();
+      await deviceB.db.getWalletSafe({ walletId: createdB.wallet.id }),
+    ).toBeUndefined();
+  });
+
+  test('R4: concurrent syncToScene calls on the singleton QR manager isolate callbacks and localOnly context', async () => {
+    const sourceA = createHarness();
+    const sourceB = createHarness();
+    const target = createHarness();
+
+    await sourceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-R4-A',
+        deviceId: 'PRO_R4_DEVICE_A',
+        deviceType: EDeviceType.Pro,
+        xfp: 'd5b86988',
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP],
+    });
+    await sourceB.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-R4-B',
+        deviceId: 'PRO_R4_DEVICE_B',
+        deviceType: EDeviceType.Pro,
+        xfp: '11223344',
+      }),
+      fullXfp: FULL_XFP_HIDDEN,
+      airGapAccounts: [SAMPLE_BTC_AIRGAP],
+    });
+
+    const itemA = (await sourceA.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+    const itemB = (await sourceB.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+
+    const deliveredA = await deliverRemoteItemToDb(target.db, itemA);
+    const deliveredB = await deliverRemoteItemToDb(target.db, itemB);
+
+    let materializedCall1 = 0;
+    let changedCall1 = 0;
+    let materializedCall2 = 0;
+    let changedCall2 = 0;
+
+    await Promise.all([
+      target.qrWalletManager.syncToScene({
+        syncCredential: TEST_SYNC_CREDENTIAL,
+        items: [deliveredA],
+        localOnly: true,
+        onQrWalletsMaterialized: () => {
+          materializedCall1 += 1;
+        },
+        onQrWalletsChanged: () => {
+          changedCall1 += 1;
+        },
+      }),
+      target.qrWalletManager.syncToScene({
+        syncCredential: TEST_SYNC_CREDENTIAL,
+        items: [deliveredB],
+        localOnly: false,
+        onQrWalletsMaterialized: () => {
+          materializedCall2 += 1;
+        },
+        onQrWalletsChanged: () => {
+          changedCall2 += 1;
+        },
+      }),
+    ]);
+
+    expect(materializedCall1).toBe(1);
+    expect(changedCall1).toBe(1);
+    expect(materializedCall2).toBe(1);
+    expect(changedCall2).toBe(1);
+    expect((await target.db.getAllWallets()).wallets).toHaveLength(2);
   });
 
   test('N2: peers deriving QR accounts in opposite orders converge in one round without ping-pong re-uploads', async () => {

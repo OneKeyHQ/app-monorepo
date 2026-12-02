@@ -8,18 +8,9 @@ import {
 } from '@onekeyhq/shared/src/consts/primeConsts';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { HwWalletAvatarImages } from '@onekeyhq/shared/src/utils/avatarUtils';
-import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { resolveQrWalletDeviceType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
-import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IQrWalletAirGapAccount } from '@onekeyhq/shared/types/account';
-import {
-  EHardwareVendor,
-  type IOneKeyDeviceFeatures,
-} from '@onekeyhq/shared/types/device';
 import type {
-  EOneKeyAppFirmwareType,
   ICloudSyncCredential,
   ICloudSyncDBRecords,
   ICloudSyncPayloadQrWallet,
@@ -27,6 +18,15 @@ import type {
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
+import {
+  extractQrWalletAirGapAccounts,
+  isCustomQrWalletAvatar,
+  isEligibleSyncedQrWallet,
+  mergeQrWalletAirGapAccounts,
+  parseQrDeviceFeaturesJson,
+  parseWalletAvatarJson,
+  serializeQrWalletAirGapAccounts,
+} from '../qrWalletSyncUtils';
 
 import {
   CloudSyncFlowManagerBase,
@@ -39,165 +39,23 @@ import type {
   IDBWallet,
 } from '../../../dbs/local/types';
 
-export function isCustomQrWalletAvatar(
-  avatarInfo: IAvatarInfo | undefined,
-): boolean {
-  if (!avatarInfo) {
-    return false;
-  }
-  if (avatarInfo.img) {
-    return !Object.prototype.hasOwnProperty.call(
-      HwWalletAvatarImages,
-      avatarInfo.img,
-    );
-  }
-  return Boolean(avatarInfo.emoji);
-}
+export {
+  extractQrWalletAirGapAccounts,
+  isCustomQrWalletAvatar,
+  isEligibleSyncedQrWallet,
+  mergeQrWalletAirGapAccounts,
+  parseQrDeviceFeaturesJson,
+  parseQrWalletAirGapAccountsRaw,
+  parseWalletAvatarJson,
+  serializeQrWalletAirGapAccounts,
+  type IQrWalletSceneApplyOutcome,
+} from '../qrWalletSyncUtils';
 
-export function parseWalletAvatarJson(
-  avatarRaw: string | undefined,
-): IAvatarInfo | undefined {
-  if (!avatarRaw) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(avatarRaw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      Object.keys(parsed).length > 0
-    ) {
-      return parsed as IAvatarInfo;
-    }
-  } catch {
-    // Ignore malformed legacy avatar JSON.
-  }
-  return undefined;
-}
-
-export function parseQrDeviceFeaturesJson(featuresRaw: string | undefined):
-  | (IOneKeyDeviceFeatures & {
-      $app_firmware_type?: EOneKeyAppFirmwareType;
-    })
-  | undefined {
-  if (!featuresRaw) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(featuresRaw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      Object.keys(parsed).length > 0
-    ) {
-      return parsed as IOneKeyDeviceFeatures & {
-        $app_firmware_type?: EOneKeyAppFirmwareType;
-      };
-    }
-  } catch {
-    // Ignore malformed device features JSON.
-  }
-  return undefined;
-}
-
-export function parseQrWalletAirGapAccountsRaw(
-  raw: string | undefined,
-): IQrWalletAirGapAccount[] {
-  if (!raw) {
-    return [];
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      'accounts' in parsed &&
-      Array.isArray((parsed as { accounts?: unknown }).accounts)
-    ) {
-      return (parsed as { accounts: unknown[] }).accounts.filter(
-        (item): item is IQrWalletAirGapAccount =>
-          Boolean(
-            item &&
-            typeof item === 'object' &&
-            'path' in item &&
-            typeof (item as { path?: unknown }).path === 'string' &&
-            Boolean((item as { path: string }).path) &&
-            'chain' in item &&
-            typeof (item as { chain?: unknown }).chain === 'string' &&
-            Boolean((item as { chain: string }).chain),
-          ),
-      );
-    }
-  } catch {
-    // Ignore malformed air-gap accounts JSON.
-  }
-  return [];
-}
-
-export const QR_WALLET_PENDING_KEY_RETIREMENT_MARKER = 'qr-wallet-key-retired';
-
-export function mergeQrWalletAirGapAccounts(
-  existing: readonly IQrWalletAirGapAccount[] | undefined,
-  incoming: readonly IQrWalletAirGapAccount[] | undefined,
-): IQrWalletAirGapAccount[] {
-  const byKey = new Map<string, IQrWalletAirGapAccount>();
-  for (const list of [existing ?? [], incoming ?? []]) {
-    for (const item of list) {
-      if (
-        !item ||
-        typeof item.chain !== 'string' ||
-        !item.chain ||
-        typeof item.path !== 'string' ||
-        !item.path
-      ) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      const key = `${item.chain}:${item.path}`;
-      const previous = byKey.get(key);
-      if (!previous) {
-        byKey.set(key, { ...item });
-      } else {
-        byKey.set(key, {
-          ...previous,
-          ...item,
-          publicKey: item.publicKey || previous.publicKey,
-          extendedPublicKey:
-            item.extendedPublicKey || previous.extendedPublicKey,
-          xfp: item.xfp || previous.xfp,
-          chainCode: item.chainCode || previous.chainCode,
-          note: item.note ?? previous.note,
-        });
-      }
-    }
-  }
-  // Canonicalize entry order by chain:path so peers converge instead of re-uploading reordered unions.
-  return Array.from(byKey.entries())
-    .toSorted(([a], [b]) => {
-      if (a < b) return -1;
-      if (a > b) return 1;
-      return 0;
-    })
-    .map(([, value]) => value);
-}
-
-export function serializeQrWalletAirGapAccounts(
-  accounts: readonly IQrWalletAirGapAccount[] | undefined,
-): string {
-  return stringUtils.stableStringify({
-    accounts: mergeQrWalletAirGapAccounts([], accounts),
-  });
-}
-
-export type IQrWalletSceneApplyOutcome = {
-  changed: boolean;
-  materializedWalletIds: string[];
-  removedWalletIds: string[];
-  previousWalletName?: string;
-  updatedWalletId?: string;
-  mergedExtraAirGapAccounts?: boolean;
+type IQrWalletSceneSyncContext = {
+  syncCredential: ICloudSyncCredential | undefined;
+  localOnly: boolean | undefined;
+  onQrWalletsMaterialized?: () => void;
+  onQrWalletsChanged?: () => void;
 };
 
 export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
@@ -209,42 +67,18 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   // Retain tombstones so removed QR wallets cannot resurrect on replay or init.
   override removeSyncItemIfServerDeleted = false;
 
-  private sceneMaterializedCallback: (() => void) | undefined;
-
-  private sceneChangedCallback: (() => void) | undefined;
-
-  private currentSceneSyncContext:
-    | {
-        syncCredential: ICloudSyncCredential | undefined;
-        localOnly: boolean | undefined;
-      }
-    | undefined;
+  // Per-invocation read-only context attached only to a throwaway Object.create(this)
+  // delegate inside syncToScene(), keeping the singleton manager stateless.
+  private readonly scopedSceneContext?: IQrWalletSceneSyncContext;
 
   override async isSupportSync(
     target: ICloudSyncTargetQrWallet,
   ): Promise<boolean> {
-    const { wallet, dbDevice } = target;
-    if (
-      wallet.type !== WALLET_TYPE_QR &&
-      !accountUtils.isQrWallet({ walletId: wallet.id })
-    ) {
-      return false;
-    }
-    if (wallet.isMocked || wallet.isTemp) {
-      return false;
-    }
-    if (
-      !dbDevice?.deviceId ||
-      dbDevice.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID
-    ) {
-      return false;
-    }
-    if (dbDevice.vendor && dbDevice.vendor !== EHardwareVendor.onekey) {
-      return false;
-    }
-    return Boolean(
-      wallet.xfp && accountUtils.isValidWalletXfp({ xfp: wallet.xfp }),
-    );
+    return isEligibleSyncedQrWallet({
+      wallet: target.wallet,
+      dbDevice: target.dbDevice,
+      requireDevice: true,
+    });
   }
 
   override async buildSyncRawKey({
@@ -278,8 +112,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
       wallet.avatarInfo ?? parseWalletAvatarJson(wallet.avatar);
     const airGapAccounts = mergeQrWalletAirGapAccounts(
       [],
-      wallet.airGapAccountsInfo?.accounts ??
-        parseQrWalletAirGapAccountsRaw(wallet.airGapAccountsInfoRaw),
+      extractQrWalletAirGapAccounts(wallet),
     );
     const normalizedFirstEvm =
       typeof wallet.firstEvmAddress === 'string' &&
@@ -317,9 +150,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         EPrimeCloudSyncDataType.QrWallet,
         IDBWallet
       >['buildSyncItem']
-    >[0] & {
-      deleteReason?: 'key-retired';
-    },
+    >[0],
   ): Promise<IDBCloudSyncItem | undefined> {
     if (!params.isDeleted) {
       return super.buildSyncItem({
@@ -358,7 +189,6 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         ...(typeof finalDataTime === 'number'
           ? { deletedAt: finalDataTime }
           : {}),
-        ...(params.deleteReason ? { deleteReason: params.deleteReason } : {}),
       };
       const item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
         key,
@@ -402,26 +232,25 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     onQrWalletsMaterialized?: () => void;
     onQrWalletsChanged?: () => void;
   }) {
-    const prevMaterialized = this.sceneMaterializedCallback;
-    const prevChanged = this.sceneChangedCallback;
-    const prevContext = this.currentSceneSyncContext;
-    this.sceneMaterializedCallback = onQrWalletsMaterialized;
-    this.sceneChangedCallback = onQrWalletsChanged;
-    this.currentSceneSyncContext = { syncCredential, localOnly };
-    try {
-      await super.syncToScene({
-        syncCredential,
-        items,
-        forceSync,
-        isCurrent,
-        localOnly,
-        onWalletNameHistoryDeferred,
-      });
-    } finally {
-      this.sceneMaterializedCallback = prevMaterialized;
-      this.sceneChangedCallback = prevChanged;
-      this.currentSceneSyncContext = prevContext;
-    }
+    const scopedManager = Object.assign(
+      Object.create(this) as CloudSyncFlowManagerQrWallet,
+      {
+        scopedSceneContext: {
+          syncCredential,
+          localOnly,
+          onQrWalletsMaterialized,
+          onQrWalletsChanged,
+        },
+      },
+    );
+    await super.syncToScene.call(scopedManager, {
+      syncCredential,
+      items,
+      forceSync,
+      isCurrent,
+      localOnly,
+      onWalletNameHistoryDeferred,
+    });
   }
 
   override async syncToSceneEachItem(params: {
@@ -471,13 +300,13 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
       !item.isDeleted &&
       outcome.mergedExtraAirGapAccounts &&
       outcome.updatedWalletId &&
-      this.currentSceneSyncContext?.syncCredential &&
-      !this.currentSceneSyncContext.localOnly
+      this.scopedSceneContext?.syncCredential &&
+      !this.scopedSceneContext.localOnly
     ) {
       if (isCurrent && !isCurrent()) {
         return false;
       }
-      const activeCredential = this.currentSceneSyncContext.syncCredential;
+      const activeCredential = this.scopedSceneContext.syncCredential;
       const mergedWallet = await this.backgroundApi.localDb.getWalletSafe({
         walletId: outcome.updatedWalletId,
       });
@@ -514,9 +343,13 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
         ) {
           reuploadItem.localSceneUpdated = true;
           reuploadItem.serverUploaded = false;
-          await this.backgroundApi.localDb.addAndUpdateSyncItems({
-            items: [reuploadItem],
-            skipUploadToServer: false,
+          await this.backgroundApi.localDb.commitMergedQrWalletSyncItem({
+            rawDeviceId: payload.qrDevice.deviceId,
+            walletId: outcome.updatedWalletId,
+            expectedSourceItemId: item.id,
+            expectedSourceDataTime: baseTime,
+            reuploadItem,
+            isCurrent,
           });
         }
       }
@@ -542,10 +375,10 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     }
 
     if (outcome.changed) {
-      this.sceneChangedCallback?.();
+      this.scopedSceneContext?.onQrWalletsChanged?.();
     }
     if (outcome.materializedWalletIds.length > 0) {
-      this.sceneMaterializedCallback?.();
+      this.scopedSceneContext?.onQrWalletsMaterialized?.();
     }
     return true;
   }

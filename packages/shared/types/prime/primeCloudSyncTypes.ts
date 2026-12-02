@@ -376,7 +376,6 @@ export type ICloudSyncPayloadWallet = {
 export type ICloudSyncPayloadQrWallet = {
   isDeleted?: true;
   deletedAt?: number;
-  deleteReason?: 'key-retired';
   qrDevice: {
     deviceId: string;
     deviceType: IOneKeyDeviceType;

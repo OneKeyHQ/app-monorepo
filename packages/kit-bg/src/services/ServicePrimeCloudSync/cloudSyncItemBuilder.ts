@@ -184,7 +184,9 @@ class CloudSyncItemBuilder {
       deviceName,
       deviceType,
     });
-    const rawKeyBody = `qr:${normalizedDeviceType}__${rawDeviceId}:${passphraseState || ''}`;
+    // Stable device-scoped primary key: deviceType lives in the encrypted payload so
+    // model inference or firmware updates never cause sync key drift.
+    const rawKeyBody = `qr:${rawDeviceId}:${passphraseState || ''}`;
     const rawKey = `${EPrimeCloudSyncDataType.QrWallet} >> ${rawKeyBody}`;
     const key = sha512ProSync({ data: rawKey });
     return {

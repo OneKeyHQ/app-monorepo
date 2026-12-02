@@ -26,6 +26,7 @@ import {
   publicAccountSnapshotToAccount,
   publicAccountSyncIdentityEqual,
 } from './publicAccountSnapshot';
+import { isEligibleSyncedQrWallet } from './qrWalletSyncUtils';
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type {
@@ -258,10 +259,14 @@ export async function importPublicAccountSnapshots({
             ready: Boolean(
               isCurrent() &&
               device &&
-              (kind !== 'qr' ||
-                device.deviceId !== DEV_UNKNOWN_AVATAR_DEVICE_ID) &&
-              (device.vendor ?? EHardwareVendor.onekey) ===
-                EHardwareVendor.onekey,
+              (kind === 'qr'
+                ? isEligibleSyncedQrWallet({
+                    wallet,
+                    dbDevice: device,
+                    requireDevice: false,
+                  })
+                : (device.vendor ?? EHardwareVendor.onekey) ===
+                  EHardwareVendor.onekey),
             ),
           };
         }

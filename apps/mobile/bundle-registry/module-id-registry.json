@@ -22174,6 +22174,7 @@
     "packages/kit-bg/src/services/ServicePrimeCloudSync/publicAccountSnapshotV3.ts": 10979,
     "packages/kit-bg/src/services/ServicePrimeCloudSync/publicAccountSnapshotValidation.ts": 18153,
     "packages/kit-bg/src/services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard.ts": 13936,
+    "packages/kit-bg/src/services/ServicePrimeCloudSync/qrWalletSyncUtils.ts": 10810,
     "packages/kit-bg/src/services/ServicePrimeFreeTrial/ServicePrimeFreeTrial.ts": 16895,
     "packages/kit-bg/src/services/ServicePrimeFreeTrial/index.ts": 23987,
     "packages/kit-bg/src/services/ServicePrimeTransfer/PrimeTransferPreparation.ts": 16983,
