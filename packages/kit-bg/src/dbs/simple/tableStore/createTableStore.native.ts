@@ -1,0 +1,265 @@
+import { open } from '@op-engineering/op-sqlite';
+
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+
+import { assertValidTableIdentifier } from './types';
+
+import type {
+  ITableListOptions,
+  ITableSchema,
+  ITableStore,
+  ITableUpsertOptions,
+} from './types';
+import type { DB, Scalar } from '@op-engineering/op-sqlite';
+
+const TABLE_STORE_SQLITE_DB_NAME = 'onekey-table-store-v1.sqlite';
+
+let sharedDbPromise: Promise<DB> | undefined;
+const initializedTables = new Set<string>();
+
+/**
+ * Opens the shared native SQLite database lazily on first use in `bg`.
+ *
+ * Memory & write-amplification guardrails:
+ * - `WAL` + `synchronous = NORMAL`: fast concurrent reads and reduced disk syncs.
+ * - `mmap_size = 0`: explicitly disables whole-file mmap.
+ * - `cache_size = -4000`: caps SQLite page cache at ~4 MiB regardless of DB size.
+ * - `temp_store = FILE`: keeps large sorts off anonymous RAM.
+ */
+async function getSharedSqliteDb(): Promise<DB> {
+  if (!sharedDbPromise) {
+    sharedDbPromise = (async () => {
+      const db = open({ name: TABLE_STORE_SQLITE_DB_NAME });
+      await db.execute('PRAGMA journal_mode = WAL;');
+      await db.execute('PRAGMA synchronous = NORMAL;');
+      await db.execute('PRAGMA mmap_size = 0;');
+      await db.execute('PRAGMA cache_size = -4000;');
+      await db.execute('PRAGMA temp_store = FILE;');
+      await db.execute('PRAGMA busy_timeout = 3000;');
+      return db;
+    })().catch((error) => {
+      sharedDbPromise = undefined;
+      throw error;
+    });
+  }
+  return sharedDbPromise;
+}
+
+function toSqlScalar(value: unknown): Scalar {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+function fromSqlRow<TRow extends Record<string, any>>(
+  rawRow: Record<string, Scalar>,
+  columns: readonly (keyof TRow & string)[],
+): TRow {
+  const result: Record<string, unknown> = {};
+  for (const col of columns) {
+    const val = rawRow[col];
+    if (val !== null && val !== undefined) {
+      result[col] = val;
+    }
+  }
+  return result as TRow;
+}
+
+async function ensureTableInitialized<TRow extends Record<string, any>>(
+  db: DB,
+  schema: ITableSchema<TRow>,
+): Promise<void> {
+  const tableName = assertValidTableIdentifier(schema.tableName);
+  if (initializedTables.has(tableName)) {
+    return;
+  }
+
+  const primaryKey = assertValidTableIdentifier(schema.primaryKey);
+  const columnDefs = Object.entries(schema.columns).map(([col, colType]) => {
+    const safeCol = assertValidTableIdentifier(col);
+    return safeCol === primaryKey
+      ? `${safeCol} ${colType} PRIMARY KEY`
+      : `${safeCol} ${colType}`;
+  });
+
+  await db.execute(
+    `CREATE TABLE IF NOT EXISTS ${tableName} (${columnDefs.join(', ')});`,
+  );
+
+  for (const uniqueCol of schema.uniqueKeys ?? []) {
+    const safeCol = assertValidTableIdentifier(uniqueCol);
+    await db.execute(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_${tableName}_uniq_${safeCol} ON ${tableName} (${safeCol});`,
+    );
+  }
+
+  for (const indexCol of schema.indexes ?? []) {
+    const safeCol = assertValidTableIdentifier(indexCol);
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_${tableName}_${safeCol} ON ${tableName} (${safeCol});`,
+    );
+  }
+
+  initializedTables.add(tableName);
+}
+
+export function createTableStore<TRow extends Record<string, any>>(
+  schema: ITableSchema<TRow>,
+): ITableStore<TRow> {
+  const tableName = assertValidTableIdentifier(schema.tableName);
+  const primaryKey = assertValidTableIdentifier(schema.primaryKey);
+  const columnNames = Object.keys(schema.columns).map((col) =>
+    assertValidTableIdentifier(col),
+  ) as (keyof TRow & string)[];
+  const placeholders = columnNames.map(() => '?').join(', ');
+  const insertSql = `INSERT OR REPLACE INTO ${tableName} (${columnNames.join(', ')}) VALUES (${placeholders});`;
+
+  async function runWithPersistence<T>(
+    operation: (db: DB) => Promise<T>,
+    onBlocked: () => T,
+  ): Promise<T> {
+    const environment = await travelModeManager.getRuntimeEnvironment();
+    return environment.persistence.run({
+      operation: async () => {
+        const db = await getSharedSqliteDb();
+        await ensureTableInitialized(db, schema);
+        return operation(db);
+      },
+      onBlocked,
+    });
+  }
+
+  return {
+    async upsertMany(
+      rows: readonly TRow[],
+      options?: ITableUpsertOptions<TRow>,
+    ): Promise<void> {
+      if (rows.length === 0) {
+        return;
+      }
+      const conflictKey = options?.conflictKey
+        ? assertValidTableIdentifier(options.conflictKey)
+        : undefined;
+      await runWithPersistence(
+        async (db) => {
+          await db.transaction(async (tx) => {
+            for (const row of rows) {
+              if (conflictKey && conflictKey !== primaryKey) {
+                const conflictVal = toSqlScalar(row[conflictKey]);
+                if (conflictVal !== null) {
+                  await tx.execute(
+                    `DELETE FROM ${tableName} WHERE ${conflictKey} = ? AND ${primaryKey} != ?;`,
+                    [conflictVal, toSqlScalar(row[primaryKey])],
+                  );
+                }
+              }
+              await tx.execute(
+                insertSql,
+                columnNames.map((col) => toSqlScalar(row[col])),
+              );
+            }
+          });
+        },
+        () => undefined,
+      );
+    },
+
+    async replaceAll(rows: readonly TRow[]): Promise<void> {
+      await runWithPersistence(
+        async (db) => {
+          await db.transaction(async (tx) => {
+            await tx.execute(`DELETE FROM ${tableName};`);
+            for (const row of rows) {
+              await tx.execute(
+                insertSql,
+                columnNames.map((col) => toSqlScalar(row[col])),
+              );
+            }
+          });
+        },
+        () => undefined,
+      );
+    },
+
+    async deleteById(id: string | number): Promise<void> {
+      await runWithPersistence(
+        async (db) => {
+          await db.execute(
+            `DELETE FROM ${tableName} WHERE ${primaryKey} = ?;`,
+            [id],
+          );
+        },
+        () => undefined,
+      );
+    },
+
+    async list(options?: ITableListOptions<TRow>): Promise<TRow[]> {
+      const orderBy = options?.orderBy ?? schema.defaultOrderBy;
+      const clauses: string[] = [];
+      const params: Scalar[] = [];
+      if (orderBy) {
+        const safeCol = assertValidTableIdentifier(orderBy.column);
+        const dir = orderBy.direction === 'asc' ? 'ASC' : 'DESC';
+        clauses.push(`ORDER BY ${safeCol} ${dir}`);
+      }
+      if (typeof options?.limit === 'number') {
+        clauses.push('LIMIT ?');
+        params.push(Math.max(0, Math.floor(options.limit)));
+        if (typeof options?.offset === 'number' && options.offset > 0) {
+          clauses.push('OFFSET ?');
+          params.push(Math.floor(options.offset));
+        }
+      }
+      const query = `SELECT ${columnNames.join(', ')} FROM ${tableName}${
+        clauses.length > 0 ? ` ${clauses.join(' ')}` : ''
+      };`;
+
+      return runWithPersistence(
+        async (db) => {
+          const result = await db.execute(query, params);
+          return (result.rows ?? []).map((rawRow) =>
+            fromSqlRow<TRow>(rawRow, columnNames),
+          );
+        },
+        () => [],
+      );
+    },
+
+    async count(): Promise<number> {
+      return runWithPersistence(
+        async (db) => {
+          const result = await db.execute(
+            `SELECT COUNT(*) AS cnt FROM ${tableName};`,
+          );
+          const rawCount = result.rows?.[0]?.cnt;
+          return typeof rawCount === 'number'
+            ? rawCount
+            : Number(rawCount ?? 0);
+        },
+        () => 0,
+      );
+    },
+
+    async clear(): Promise<void> {
+      await runWithPersistence(
+        async (db) => {
+          await db.execute(`DELETE FROM ${tableName};`);
+        },
+        () => undefined,
+      );
+    },
+  };
+}
+
+export function resetTableStoreSqliteStateForTest(): void {
+  sharedDbPromise = undefined;
+  initializedTables.clear();
+}

@@ -490,7 +490,11 @@
     // worklet hooks (regression: REACT-NATIVE-4FJ / 3RG)
     "onekey/no-non-worklet-call-in-worklet": "error",
     // Prevent DEP0005 warnings from new Buffer()/Buffer() in source.
-    "onekey/no-deprecated-buffer-constructor": "error"
+    "onekey/no-deprecated-buffer-constructor": "error",
+    // Freeze shared MMKV stores (`onekey-app-storage-v1` and `onekey-jotai-states`)
+    // so they can only shrink as data is migrated to SQLite/DB, cold storage, or isolated MMKV instances.
+    "onekey/no-new-simple-db-entity": "error",
+    "onekey/no-new-persisted-jotai-atom": "error"
   },
   // Package-specific rules (migrated from ESLint overrides)
   "overrides": [
@@ -751,8 +755,11 @@
     },
     {
       // Test files - relax some rules
-      "files": ["test/**/*.js", "test/**/*.ts", "**/*.test.ts"],
-      "rules": {}
+      "files": ["test/**/*.js", "test/**/*.ts", "**/*.test.ts", "**/*.test.tsx"],
+      "rules": {
+        "onekey/no-new-simple-db-entity": "off",
+        "onekey/no-new-persisted-jotai-atom": "off"
+      }
     },
     {
       // JS/JSX files - disable TypeScript-specific rules

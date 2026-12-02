@@ -32,6 +32,7 @@ export const FEATURE_SNAPSHOT_CACHE_NAMESPACES = [
   'tokenlist-owner-slim',
   'tokenlist-owner-worth',
   'home-header-layout',
+  'transfer-recipients-cache',
 ] as const;
 
 export type ISnapshotCacheNamespace =

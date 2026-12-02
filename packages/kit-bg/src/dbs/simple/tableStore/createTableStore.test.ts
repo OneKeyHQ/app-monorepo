@@ -1,0 +1,170 @@
+import 'fake-indexeddb/auto';
+
+import { createTableStore as createIndexedTableStore } from './createTableStore';
+import {
+  createTableStore as createSqliteTableStore,
+  resetTableStoreSqliteStateForTest,
+} from './createTableStore.native';
+
+import type { ITableSchema } from './types';
+
+const executedStatements: Array<{ sql: string; params: unknown[] }> = [];
+const mockSqliteRows = new Map<string, Record<string, unknown>>();
+
+jest.mock('@op-engineering/op-sqlite', () => ({
+  open: jest.fn(() => {
+    const runSql = async (sql: string, params: unknown[] = []) => {
+      executedStatements.push({ sql, params });
+      if (sql.startsWith('INSERT OR REPLACE INTO ')) {
+        const id = String(params[0]);
+        mockSqliteRows.set(id, {
+          id: params[0],
+          url: params[1],
+          sortOrder: params[2],
+        });
+        return { rows: [], rowsAffected: 1 };
+      }
+      if (sql.includes('WHERE url = ? AND id != ?')) {
+        const [url, keepId] = params;
+        for (const [k, row] of mockSqliteRows.entries()) {
+          if (row.url === url && row.id !== keepId) {
+            mockSqliteRows.delete(k);
+          }
+        }
+        return { rows: [], rowsAffected: 1 };
+      }
+      if (sql.includes('WHERE id = ?')) {
+        mockSqliteRows.delete(String(params[0]));
+        return { rows: [], rowsAffected: 1 };
+      }
+      if (sql.startsWith('DELETE FROM ')) {
+        mockSqliteRows.clear();
+        return { rows: [], rowsAffected: 1 };
+      }
+      if (sql.startsWith('SELECT COUNT(*) AS cnt')) {
+        return { rows: [{ cnt: mockSqliteRows.size }], rowsAffected: 0 };
+      }
+      if (sql.startsWith('SELECT ')) {
+        const sorted = [...mockSqliteRows.values()].toSorted(
+          (a, b) => Number(b.sortOrder) - Number(a.sortOrder),
+        );
+        const limit = typeof params[0] === 'number' ? params[0] : sorted.length;
+        const offset = typeof params[1] === 'number' ? params[1] : 0;
+        return {
+          rows: sorted.slice(offset, offset + limit),
+          rowsAffected: 0,
+        };
+      }
+      return { rows: [], rowsAffected: 0 };
+    };
+
+    return {
+      execute: jest.fn(runSql),
+      transaction: jest.fn(
+        async (fn: (tx: { execute: typeof runSql }) => Promise<void>) => {
+          await fn({ execute: runSql });
+        },
+      ),
+    };
+  }),
+}));
+
+interface ITestRow {
+  id: string;
+  url: string;
+  sortOrder: number;
+}
+
+const testSchema: ITableSchema<ITestRow> = {
+  tableName: 'test_items',
+  primaryKey: 'id',
+  columns: {
+    id: 'TEXT',
+    url: 'TEXT',
+    sortOrder: 'INTEGER',
+  },
+  uniqueKeys: ['url'],
+  indexes: ['sortOrder'],
+  defaultOrderBy: { column: 'sortOrder', direction: 'desc' },
+};
+
+describe('createTableStore (IndexedDB backend)', () => {
+  const store = createIndexedTableStore(testSchema);
+
+  beforeEach(async () => {
+    await store.clear();
+  });
+
+  it('supports conflictKey upsert, reverse cursor pagination, deleteById, and count', async () => {
+    await store.upsertMany(
+      [
+        { id: '1', url: 'https://a.example', sortOrder: 10 },
+        { id: '2', url: 'https://b.example', sortOrder: 20 },
+        { id: '3', url: 'https://c.example', sortOrder: 30 },
+      ],
+      { conflictKey: 'url' },
+    );
+
+    expect(await store.count()).toBe(3);
+    expect(await store.list({ limit: 2, offset: 0 })).toEqual([
+      { id: '3', url: 'https://c.example', sortOrder: 30 },
+      { id: '2', url: 'https://b.example', sortOrder: 20 },
+    ]);
+    expect(await store.list({ limit: 2, offset: 2 })).toEqual([
+      { id: '1', url: 'https://a.example', sortOrder: 10 },
+    ]);
+
+    // Deduplicates by conflictKey (`url`) even when `id` changes.
+    await store.upsertMany(
+      [{ id: '4', url: 'https://a.example', sortOrder: 40 }],
+      { conflictKey: 'url' },
+    );
+    expect(await store.count()).toBe(3);
+    expect((await store.list({ limit: 1 }))[0]).toEqual({
+      id: '4',
+      url: 'https://a.example',
+      sortOrder: 40,
+    });
+
+    await store.deleteById('2');
+    expect(await store.count()).toBe(2);
+  });
+});
+
+describe('createTableStore.native (SQLite backend)', () => {
+  beforeEach(() => {
+    executedStatements.length = 0;
+    mockSqliteRows.clear();
+    resetTableStoreSqliteStateForTest();
+  });
+
+  it('applies memory-bounded PRAGMAs and executes parameterized row operations', async () => {
+    const store = createSqliteTableStore(testSchema);
+
+    await store.upsertMany(
+      [
+        { id: '1', url: 'https://a.example', sortOrder: 10 },
+        { id: '2', url: 'https://b.example', sortOrder: 20 },
+      ],
+      { conflictKey: 'url' },
+    );
+
+    const sqlTexts = executedStatements.map((s) => s.sql);
+    expect(sqlTexts).toContain('PRAGMA journal_mode = WAL;');
+    expect(sqlTexts).toContain('PRAGMA mmap_size = 0;');
+    expect(sqlTexts).toContain('PRAGMA cache_size = -4000;');
+
+    await store.upsertMany(
+      [{ id: '3', url: 'https://a.example', sortOrder: 30 }],
+      { conflictKey: 'url' },
+    );
+
+    expect(await store.count()).toBe(2);
+    expect(await store.list({ limit: 1 })).toEqual([
+      { id: '3', url: 'https://a.example', sortOrder: 30 },
+    ]);
+
+    await store.deleteById('2');
+    expect(await store.count()).toBe(1);
+  });
+});

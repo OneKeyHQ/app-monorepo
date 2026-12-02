@@ -74,19 +74,18 @@ class ServiceDiscovery extends ServiceBase {
     pageSize = 15,
   ): Promise<{ data: IBrowserHistory[]; hasMore: boolean }> {
     const end = page * pageSize;
-    const result =
-      await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    const history = result?.data;
-    if (!Array.isArray(history)) {
-      return { data: [], hasMore: false };
-    }
+    const { data: history, total } =
+      await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit: end,
+        offset: 0,
+      });
     const data = await Promise.all(
-      history.slice(0, end).map(async (i) => ({
+      history.map(async (i) => ({
         ...i,
         logo: i.logo || (await this.buildWebsiteIconUrl(i.url)),
       })),
     );
-    return { data, hasMore: end < history.length };
+    return { data, hasMore: end < total };
   }
 
   @backgroundMethod()

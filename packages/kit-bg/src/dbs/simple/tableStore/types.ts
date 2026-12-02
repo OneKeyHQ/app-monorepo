@@ -1,0 +1,61 @@
+export type ITableColumnType = 'TEXT' | 'INTEGER' | 'REAL';
+
+export type ITableSortDirection = 'asc' | 'desc';
+
+export interface ITableOrderBy<TRow extends Record<string, any>> {
+  column: keyof TRow & string;
+  direction: ITableSortDirection;
+}
+
+export interface ITableSchema<TRow extends Record<string, any>> {
+  tableName: string;
+  primaryKey: keyof TRow & string;
+  columns: Record<keyof TRow & string, ITableColumnType>;
+  uniqueKeys?: readonly (keyof TRow & string)[];
+  indexes?: readonly (keyof TRow & string)[];
+  defaultOrderBy?: ITableOrderBy<TRow>;
+}
+
+export interface ITableListOptions<TRow extends Record<string, any>> {
+  orderBy?: ITableOrderBy<TRow>;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ITableUpsertOptions<TRow extends Record<string, any>> {
+  /**
+   * Optional unique column (other than `primaryKey`) to deduplicate against.
+   * When set, any existing row matching the incoming row's `conflictKey` value
+   * is replaced atomically in the same transaction.
+   */
+  conflictKey?: keyof TRow & string;
+}
+
+/**
+ * Isomorphic row-oriented table store abstraction for `kit-bg`:
+ * - iOS / Android (`*.native.ts`): backed by `@op-engineering/op-sqlite`
+ *   in the `bg` runtime with bounded page cache and `mmap_size = 0`.
+ * - Desktop / Web / Extension (`*.ts`): backed by browser-native IndexedDB
+ *   via `IndexedDBPromised` (object store + indexes + cursor pagination,
+ *   avoiding SQLite WASM bundle overhead and COOP/COEP header requirements).
+ */
+export interface ITableStore<TRow extends Record<string, any>> {
+  upsertMany(
+    rows: readonly TRow[],
+    options?: ITableUpsertOptions<TRow>,
+  ): Promise<void>;
+  replaceAll(rows: readonly TRow[]): Promise<void>;
+  deleteById(id: string | number): Promise<void>;
+  list(options?: ITableListOptions<TRow>): Promise<TRow[]>;
+  count(): Promise<number>;
+  clear(): Promise<void>;
+}
+
+const VALID_SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function assertValidTableIdentifier(name: string): string {
+  if (!VALID_SQL_IDENTIFIER.test(name)) {
+    throw new TypeError(`Invalid table store identifier: ${name}`);
+  }
+  return name;
+}
