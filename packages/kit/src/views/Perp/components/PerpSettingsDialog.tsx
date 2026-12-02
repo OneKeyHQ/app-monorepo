@@ -20,6 +20,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { IActivityHubOpenReferral } from '@onekeyhq/kit/src/components/ActivityHub';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { setPerpsChartLinesSetting } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   usePerpsAbstractionModeAtom,
@@ -351,7 +352,8 @@ function PerpSettingsMainContent({
   const [, setPerpsLayoutState] = usePerpsLayoutStateAtom();
   const intl = useIntl();
   const { gtMd } = useMedia();
-  // The resizable split layout is used by every non-native large-screen target.
+  // Every non-native large-screen target has the resizable split layout and a
+  // chart with its own display switches.
   const isDesktopLayout = gtMd && !platformEnv.isNative;
 
   const handleResetLayout = useCallback(() => {
@@ -431,10 +433,11 @@ function PerpSettingsMainContent({
           size={ESwitchSize.small}
           value={perpsCustomSettings.showChartLines ?? true}
           onChange={(value) => {
-            setPerpsCustomSettings((prev) => ({
-              ...prev,
-              showChartLines: value,
-            }));
+            setPerpsCustomSettings((prev) =>
+              setPerpsChartLinesSetting(prev, value, {
+                hasLiquidationLineSwitch: isDesktopLayout,
+              }),
+            );
           }}
         />
       </ListItem>

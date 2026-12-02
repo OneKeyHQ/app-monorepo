@@ -137,6 +137,8 @@ export const PerpTestIDs = {
   NativeChartPanel: 'perp-native-chart-panel',
   NativeChartPanelToken: 'perp-native-chart-panel-token',
   NativeChartPanelHeader: 'perp-native-chart-panel-header',
+  ChartTradeSettingsTrigger: 'perp-chart-trade-settings-trigger',
+  ChartTradeSettingsOption: (key: string) => `perp-chart-trade-settings-${key}`,
   ResetLayoutButton: 'perp-reset-layout-button',
   MobileChart: 'perp-mobile-chart',
   MobileChartOverlay: 'perp-mobile-chart-overlay',

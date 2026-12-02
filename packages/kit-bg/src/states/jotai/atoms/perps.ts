@@ -1232,6 +1232,11 @@ export interface IPerpsCustomSettings {
   showTradeMarks: boolean;
   animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
+  // Unset follows `showChartLines`, which covered the liquidation line before
+  // it had a switch of its own.
+  showLiquidationLine?: boolean;
+  // Unset means enabled.
+  enableChartQuickOrder?: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   hideSmallSpotHoldings: boolean;
