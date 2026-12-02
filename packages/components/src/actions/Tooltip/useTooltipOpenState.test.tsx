@@ -89,6 +89,43 @@ describe('useTooltipOpenState', () => {
       jest.useRealTimers();
     });
 
+    it('does not reopen from a queued hover after an explicit close', () => {
+      const { result } = renderHook(() =>
+        useTooltipOpenState({ hovering: true }),
+      );
+      act(() => result.current.handleTriggerMouseEnter());
+      act(() => {
+        void result.current.openTooltip();
+      });
+      expect(result.current.isOpen).toBe(true);
+      act(() => {
+        void result.current.closeTooltip();
+      });
+      act(() => jest.advanceTimersByTime(500));
+      expect(result.current.isOpen).toBe(false);
+      act(() => result.current.handleTriggerMouseLeave());
+      act(() => result.current.handleTriggerMouseEnter());
+      act(() => jest.advanceTimersByTime(250));
+      expect(result.current.isOpen).toBe(true);
+    });
+
+    it('stays open when the pointer crosses from the trigger to the content', () => {
+      const { result } = renderHook(() =>
+        useTooltipOpenState({ hovering: true }),
+      );
+      act(() => result.current.handleTriggerMouseEnter());
+      act(() => jest.advanceTimersByTime(250));
+      expect(result.current.isOpen).toBe(true);
+      act(() => result.current.handleTriggerMouseLeave());
+      act(() => jest.advanceTimersByTime(100));
+      act(() => result.current.handleContentMouseEnter());
+      act(() => jest.advanceTimersByTime(400));
+      expect(result.current.isOpen).toBe(true);
+      act(() => result.current.handleContentMouseLeave());
+      act(() => jest.advanceTimersByTime(300));
+      expect(result.current.isOpen).toBe(false);
+    });
+
     it('closes on nested scroll and requires a fresh hover after scrolling', () => {
       const { result } = renderHook(() =>
         useTooltipOpenState({ hovering: true, closeOnScroll: true }),

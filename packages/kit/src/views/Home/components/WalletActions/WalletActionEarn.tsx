@@ -8,8 +8,10 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import { isEarnDepositOffer } from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { RawActions } from './RawActions';
 
@@ -86,6 +88,15 @@ export function WalletActionEarn(props: {
       source,
       isSoftwareWalletOnlyUser,
     });
+
+    if (platformEnv.isDesktop && protocolList.some(isEarnDepositOffer)) {
+      EarnNavigation.pushToEarnOffersDeposit(navigation, {
+        networkId,
+        symbol,
+        logoURI,
+      });
+      return;
+    }
 
     const protocols = protocolList.map((protocol) => ({
       provider: protocol.provider.name,
