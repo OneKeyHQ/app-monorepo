@@ -7,6 +7,7 @@ import {
   INDEX_PLACEHOLDER,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
+import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 
 import { EDBAccountType } from '../../../dbs/local/consts';
 
@@ -74,7 +75,7 @@ const settings: IVaultSettings & {
   watchingAccountEnabled: true,
   externalAccountEnabled: false,
   hardwareAccountEnabled: true,
-  supportedDeviceTypes: [EDeviceType.Pro2],
+  supportedDeviceTypes: [EDeviceType.Pro2, NEO_DEVICE_TYPE],
 
   supportExportedSecretKeys: [ECoreApiExportedSecretKeyType.privateKey],
 
