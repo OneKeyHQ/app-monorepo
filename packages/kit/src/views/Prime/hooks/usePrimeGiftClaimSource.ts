@@ -76,48 +76,58 @@ export function usePrimeGiftClaimSource({
 
   const submittedKeyRef = useRef<string | undefined>(undefined);
   /**
-   * Call when the user presses claim. Returns `ok: false` while the question
-   * still needs an answer; otherwise the answer to attach to the claim.
+   * Commits the answer when the user presses claim or first reveals the
+   * redemption code. Returns `ok: false` while the question still needs an
+   * answer; otherwise the answer to attach to the claim.
    */
-  const submit = useCallback(():
-    | { ok: true; discoveryChannel?: IPrimeGiftDiscoveryChannel }
-    | { ok: false } => {
-    if (!selectedChannel || !onekeyUserId) {
-      if (isQuestionVisible) return { ok: false };
-      return { ok: true, discoveryChannel: storedChannel };
-    }
-    // Retries after a failed claim keep one submission per answer.
-    const key = `${onekeyUserId}:${selectedChannel}`;
-    if (submittedKeyRef.current !== key) {
-      submittedKeyRef.current = key;
-      defaultLogger.prime.subscription.primeClaimSourceSubmitted({
-        source: selectedChannel,
-        position: options.indexOf(selectedChannel) + 1,
-        optionSet,
-        entry: source,
-      });
-      void setAnswers((current) => ({
-        ...current,
-        [onekeyUserId]: { discoveryChannel: selectedChannel },
-      }));
-    }
-    return { ok: true, discoveryChannel: selectedChannel };
-  }, [
-    selectedChannel,
-    onekeyUserId,
-    isQuestionVisible,
-    storedChannel,
-    source,
-    optionSet,
-    options,
-    setAnswers,
-  ]);
+  const submit = useCallback(
+    (
+      trigger: 'claim' | 'viewCode',
+    ):
+      | { ok: true; discoveryChannel?: IPrimeGiftDiscoveryChannel }
+      | { ok: false } => {
+      if (!selectedChannel || !onekeyUserId) {
+        if (isQuestionVisible) return { ok: false };
+        return { ok: true, discoveryChannel: storedChannel };
+      }
+      // Revealing the code, then claiming, or retrying a failed claim keeps
+      // one submission per answer.
+      const key = `${onekeyUserId}:${selectedChannel}`;
+      if (submittedKeyRef.current !== key) {
+        submittedKeyRef.current = key;
+        defaultLogger.prime.subscription.primeClaimSourceSubmitted({
+          source: selectedChannel,
+          position: options.indexOf(selectedChannel) + 1,
+          optionSet,
+          entry: source,
+          trigger,
+        });
+        void setAnswers((current) => ({
+          ...current,
+          [onekeyUserId]: { discoveryChannel: selectedChannel },
+        }));
+      }
+      return { ok: true, discoveryChannel: selectedChannel };
+    },
+    [
+      selectedChannel,
+      onekeyUserId,
+      isQuestionVisible,
+      storedChannel,
+      source,
+      optionSet,
+      options,
+      setAnswers,
+    ],
+  );
 
   return {
     optionSet,
     options,
     isQuestionVisible,
     isAnswered,
+    // This OneKey ID answered before, so the question will be skipped.
+    hasStoredAnswer: Boolean(storedChannel),
     selectedChannel,
     select,
     submit,

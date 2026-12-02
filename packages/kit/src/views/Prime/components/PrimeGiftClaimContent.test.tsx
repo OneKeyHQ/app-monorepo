@@ -371,6 +371,22 @@ describe('PrimeGiftClaimContent claim-source question', () => {
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
   });
 
+  it('does not promise a question before verification when this account already answered', () => {
+    renderContent({
+      isDeviceVerified: false,
+      isEligible: false,
+      claimSource: {
+        options: [...options],
+        isQuestionVisible: false,
+        hasStoredAnswer: true,
+        onSelect: jest.fn(),
+      },
+    });
+    const step = screen.getByTestId('prime-gift-check-claim').textContent;
+    expect(step).toContain(messages.prime_gift_eligibility_pending__desc);
+    expect(step).not.toContain(messages.prime_gift_claim_source_pending__desc);
+  });
+
   it('shows the ineligible reason on the verify step and keeps step 3 closed', () => {
     renderContent({
       isEligible: false,

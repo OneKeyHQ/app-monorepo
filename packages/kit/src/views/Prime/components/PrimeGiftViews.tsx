@@ -113,6 +113,8 @@ export type IPrimeGiftClaimSourceProps = {
   selected?: IPrimeGiftDiscoveryChannel;
   // The question is shown; false when this OneKey ID already answered.
   isQuestionVisible: boolean;
+  // This OneKey ID answered before, so no question will follow verification.
+  hasStoredAnswer?: boolean;
   onSelect: (channel: IPrimeGiftDiscoveryChannel) => void;
 };
 
@@ -275,7 +277,9 @@ function ClaimStepRow({
   let status: string | undefined;
   if (!isDeviceVerified) {
     status = intl.formatMessage({
-      id: ETranslations.prime_gift_claim_source_pending__desc,
+      id: claimSource?.hasStoredAnswer
+        ? ETranslations.prime_gift_eligibility_pending__desc
+        : ETranslations.prime_gift_claim_source_pending__desc,
     });
   } else if (isQuestionVisible) {
     status = intl.formatMessage({

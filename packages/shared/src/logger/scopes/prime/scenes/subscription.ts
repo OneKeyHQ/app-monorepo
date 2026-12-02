@@ -475,9 +475,10 @@ export class PrimeSubscriptionScene extends BaseScene {
   }
 
   /**
-   * User pressed claim with an answer selected. `source` is the option id,
-   * never localized text. `position` is the 1-based slot of the answer in
-   * the shuffled list, used to check order bias.
+   * An answer was committed: on claim, or earlier when the redemption code is
+   * first revealed (it can be copied and redeemed elsewhere). `source` is the
+   * option id, never localized text. `position` is the 1-based slot of the
+   * answer in the shuffled list, used to check order bias.
    */
   @LogToServer()
   public primeClaimSourceSubmitted({
@@ -485,13 +486,15 @@ export class PrimeSubscriptionScene extends BaseScene {
     position,
     optionSet,
     entry,
+    trigger,
   }: {
     source: IPrimeGiftDiscoveryChannel;
     position: number;
     optionSet: IPrimeGiftDiscoveryOptionSet;
     entry: IPrimeGiftAnalyticsSource;
+    trigger: 'claim' | 'viewCode';
   }) {
-    return { source, position, optionSet, entry };
+    return { source, position, optionSet, entry, trigger };
   }
 
   /** Banner became actually visible for an eligible unclaimed gift. */
