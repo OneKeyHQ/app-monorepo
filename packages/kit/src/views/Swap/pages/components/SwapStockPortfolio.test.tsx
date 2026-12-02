@@ -50,15 +50,19 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Stack,
     Skeleton: Stack,
     Stack,
-    Tabs: {
-      FlatList: Stack,
-      ScrollView: Stack,
-    },
     XStack: Stack,
     YStack: Stack,
     useMedia: () => ({ gtLg: mockLargeLayout }),
   };
 });
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScroll',
+  () => ({
+    MarketDetailList: ({ children }: PropsWithChildren) => (
+      <div>{children}</div>
+    ),
+  }),
+);
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   Currency: ({ children }: PropsWithChildren) => <span>{children}</span>,
 }));

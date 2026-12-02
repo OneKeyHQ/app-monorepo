@@ -87,10 +87,15 @@ jest.mock('@onekeyhq/components', () => {
     Stack,
     XStack: Stack,
     YStack: Stack,
-    Tabs: { FlatList: Stack, ScrollView: Stack },
     useMedia: () => ({ gtLg: true }),
   };
 });
+
+jest.mock('../components/InformationTabs/layout/MarketDetailScroll', () => ({
+  MarketDetailList: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
