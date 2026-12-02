@@ -51,6 +51,7 @@ export function isInactiveHardwareWalletAccount(
     !!item.pwdHash &&
     item.pwdHash !== activePwdHash &&
     (item.dataType === EPrimeCloudSyncDataType.Wallet ||
+      item.dataType === EPrimeCloudSyncDataType.QrWallet ||
       item.dataType === EPrimeCloudSyncDataType.Account)
   );
 }

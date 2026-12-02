@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IPerpsBboWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -11,11 +12,14 @@ import {
   isHyperliquidSpotStableCoin,
   isSpotInstrument,
   parseDexCoin,
+  resolveBboOrderPrice,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type {
   IPerpsFrontendOrder,
   ITwapState,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
+
+import { isPerpsBboInteractive } from '../../utils/l2BookFreshness';
 
 import type { IColumnConfig } from './List/CommonTableListView';
 import type { IntlShape } from 'react-intl';
@@ -423,6 +427,67 @@ export function canChasePerpsOrder(order: IPerpsFrontendOrder): boolean {
     remainingSize.isFinite() &&
     remainingSize.gt(0),
   );
+}
+
+export type IChaseOrderQuote = {
+  price: string;
+  time: number;
+  source: 'live' | 'rest';
+  receivedAt: number;
+};
+
+export function getChaseQueuePrice(
+  order: IPerpsFrontendOrder,
+  szDecimals: number,
+  bid?: string,
+  ask?: string,
+) {
+  if (!bid || !ask) return undefined;
+  return resolveBboOrderPrice({
+    bid,
+    ask,
+    side: order.side === 'B' ? 'long' : 'short',
+    type: 'queue',
+    offsetTicks: 0,
+    szDecimals,
+  })?.toFixed();
+}
+
+export function resolveLiveChaseOrderQuote({
+  bbo,
+  order,
+  szDecimals,
+  minBboTime,
+}: {
+  bbo: IPerpsBboWithLocalReceivedAt | null;
+  order: IPerpsFrontendOrder;
+  szDecimals: number;
+  minBboTime?: number;
+}): IChaseOrderQuote | undefined {
+  if (
+    bbo?.coin !== order.coin ||
+    (minBboTime !== undefined && bbo.time < minBboTime) ||
+    bbo.localReceivedAt === undefined ||
+    !isPerpsBboInteractive({
+      bboTime: bbo.time,
+      bboReceivedAt: bbo.localReceivedAt,
+    })
+  )
+    return undefined;
+
+  const price = getChaseQueuePrice(
+    order,
+    szDecimals,
+    bbo.bbo[0]?.px,
+    bbo.bbo[1]?.px,
+  );
+  if (!price) return undefined;
+  return {
+    price,
+    time: bbo.time,
+    source: 'live',
+    receivedAt: bbo.localReceivedAt,
+  };
 }
 
 export function formatSpotHoldingPnlText(
