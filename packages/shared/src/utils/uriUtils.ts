@@ -789,6 +789,9 @@ function safeGetWalletConnectVerifiedOrigin({
   }
 }
 
+const OPAQUE_URL_SCHEME_REGEXP =
+  /^(?:data|javascript|vbscript|mailto|tel|about|blob):/i;
+
 const SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP =
   /^(?:[^\s/@]+@)?(?:localhost(?::\d+)?|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?::\d+)?)(?:[/?#][^\s]*)?$/;
 
@@ -800,6 +803,14 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return '';
+  }
+
+  // Redact opaque schemes before scheme-less host matching so inline payloads
+  // containing `@` and `/` (e.g. `data:text/plain,foo@example.com/secret`)
+  // never get mistaken for `user:pass@host/path`.
+  const opaqueSchemeMatch = OPAQUE_URL_SCHEME_REGEXP.exec(trimmed);
+  if (opaqueSchemeMatch) {
+    return opaqueSchemeMatch[0].toLowerCase();
   }
 
   if (URL_PROTOCOL_PREFIX_REGEXP.test(trimmed)) {
