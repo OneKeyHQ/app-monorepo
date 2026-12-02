@@ -23,6 +23,10 @@ import {
 } from '@onekeyhq/components';
 import type { useInPageDialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -39,10 +43,6 @@ import {
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
 import { EarnAmountText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnAmountText';
-import {
-  EarnText,
-  getCheckAmountAlertProps,
-} from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useManagePage } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { buildBorrowTag } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import {

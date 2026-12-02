@@ -11,9 +11,9 @@ import {
   Stack,
   YStack,
 } from '@onekeyhq/components';
+import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';

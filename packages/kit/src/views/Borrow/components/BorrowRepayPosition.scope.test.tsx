@@ -123,14 +123,11 @@ jest.mock(
     ),
   }),
 );
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
-  () => ({
-    EarnText: ({ text }: { text?: { text?: string } }) => (
-      <span>{text?.text}</span>
-    ),
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
+  EarnText: ({ text }: { text?: { text?: string } }) => (
+    <span>{text?.text}</span>
+  ),
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip',
   () => ({ EarnTooltip: () => null }),

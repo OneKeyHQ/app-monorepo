@@ -18,6 +18,10 @@ import {
   runAfterActionListClose,
   usePopoverContext,
 } from '@onekeyhq/components';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -30,10 +34,6 @@ import type {
 import { ListItem } from '../../../components/ListItem';
 import { Token } from '../../../components/Token';
 import { EarnIcon } from '../../Staking/components/ProtocolDetails/EarnIcon';
-import {
-  EarnText,
-  resolveEarnAlertType,
-} from '../../Staking/components/ProtocolDetails/EarnText';
 import { BorrowNavigation } from '../borrowUtils';
 import { BorrowTestIDs } from '../testIDs';
 

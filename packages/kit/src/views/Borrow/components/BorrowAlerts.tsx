@@ -5,6 +5,10 @@ import { useIntl } from 'react-intl';
 import type { INoticeProps } from '@onekeyhq/components';
 import { Notice, NoticeGroup } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -16,11 +20,6 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
-
-import {
-  EarnText,
-  resolveEarnAlertType,
-} from '../../Staking/components/ProtocolDetails/EarnText';
 
 type IAlertActionButton = {
   label: string;

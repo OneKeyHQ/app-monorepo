@@ -45,12 +45,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
   useBrowserAction: () => ({ current: { handleOpenWebSite: jest.fn() } }),
 }));
 
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
-  () => ({
-    EarnText: () => null,
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
+  EarnText: () => null,
+}));
 
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput',
