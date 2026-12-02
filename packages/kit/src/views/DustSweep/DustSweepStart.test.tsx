@@ -27,6 +27,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDustSweepPreferencesPersistAtom: () => useMockPreferences(),
+  useDustSweepPreferencesV2PersistAtom: () => useMockPreferences(),
 }));
 jest.mock('@onekeyhq/shared/src/errors', () => ({ OneKeyLocalError: Error }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({

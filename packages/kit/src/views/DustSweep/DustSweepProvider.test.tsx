@@ -41,14 +41,26 @@ import {
 
 import type { IDustSweepState } from './stateMachine';
 
-type IStoredPreferences = { threshold: IDustSweepThreshold | 1 };
+type ILegacyPreferences = { threshold: 1 | 10 | 100 };
+type IStoredPreferences = { threshold?: IDustSweepThreshold };
 
 let mockDeferPreferences = false;
 const mockWritePreferences = jest.fn();
+const mockWriteLegacyPreferences = jest.fn();
+const mockAddHidden = jest.fn();
 let mockSetPreferences: Dispatch<SetStateAction<IStoredPreferences>>;
+let mockSetLegacyPreferences: Dispatch<SetStateAction<ILegacyPreferences>>;
+
+function useMockLegacyPreferences() {
+  const [preferences, setPreferences] = useState<ILegacyPreferences>({
+    threshold: 10,
+  });
+  mockSetLegacyPreferences = setPreferences;
+  return [preferences, mockWriteLegacyPreferences] as const;
+}
 
 function useMockPreferences() {
-  const result = useState<IStoredPreferences>({ threshold: 10 });
+  const result = useState<IStoredPreferences>({});
   mockSetPreferences = result[1];
   return mockDeferPreferences
     ? ([result[0], mockWritePreferences] as const)
@@ -61,7 +73,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  useDustSweepPreferencesPersistAtom: () => useMockPreferences(),
+  useDustSweepPreferencesPersistAtom: () => useMockLegacyPreferences(),
+  useDustSweepPreferencesV2PersistAtom: () => useMockPreferences(),
 }));
 jest.mock('@onekeyhq/shared/src/errors', () => ({
   OneKeyLocalError: Error,
@@ -71,7 +84,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     dex: {
       dustSweep: {
         dustSweepPageVisited: jest.fn(),
-        dustSweepAddHidden: jest.fn(),
+        dustSweepAddHidden: (params: unknown) => {
+          mockAddHidden(params);
+        },
       },
     },
   },
@@ -2001,7 +2016,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(mockWritePreferences).toHaveBeenCalledTimes(1);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
 
-    act(() => mockSetPreferences({ threshold: 1 }));
+    act(() => mockSetLegacyPreferences({ threshold: 1 }));
     expect(result.current.threshold).toBe(100);
     expect(result.current.visible).toEqual(base.tokens);
     expect(result.current.selected).toEqual(base.tokens);
@@ -2016,7 +2031,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     const { result } = renderController();
     await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
 
-    act(() => mockSetPreferences({ threshold: 1 }));
+    act(() => mockSetLegacyPreferences({ threshold: 1 }));
     expect(result.current.threshold).toBe(10);
     expect(result.current.visible).toEqual(entry.tokens.slice(0, 2));
     expect(result.current.selected).toEqual(entry.tokens.slice(0, 2));
@@ -2051,6 +2066,27 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.session.state.snapshot?.tokens).toEqual(
       entry.tokens.slice(0, 4),
     );
+  });
+
+  it('keeps the old threshold compatible when saving $500 for the new bundle', async () => {
+    mockDeferPreferences = true;
+    const entry = network('evm--8453', ['25', '250']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    act(() => mockSetLegacyPreferences({ threshold: 100 }));
+    expect(result.current.threshold).toBe(100);
+    expect(result.current.selected).toEqual([entry.tokens[0]]);
+
+    act(() => result.current.selectThreshold(500));
+    expect(result.current.selected).toEqual(entry.tokens);
+    expect(mockWritePreferences).toHaveBeenCalledTimes(1);
+    expect(mockWritePreferences).toHaveBeenCalledWith({ threshold: 500 });
+    expect(mockWriteLegacyPreferences).not.toHaveBeenCalled();
   });
 
   it('keeps the last rapid threshold selection despite stale preference echoes', async () => {
@@ -2290,6 +2326,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
     // Added tokens are listed but not selected; Select all still covers them.
     act(() => result.current.addHidden());
+    expect(mockAddHidden).toHaveBeenCalledWith({ hiddenCount: 2 });
     expect(result.current.selected.map((token) => token.key)).toEqual([
       suspiciousVisibleKey,
     ]);

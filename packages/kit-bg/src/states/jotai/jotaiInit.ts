@@ -5,6 +5,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
 
 import { EAtomNames } from './atomNames';
 import {
@@ -115,6 +116,41 @@ async function migrateToMMKVIfNeeded() {
   ).migrateFromAsyncStorage(allKeys, probeKey);
 }
 
+async function migrateDustSweepThreshold(storage: Map<string, unknown>) {
+  const legacyKey = buildJotaiStorageKey(
+    EAtomNames.dustSweepPreferencesPersistAtom,
+  );
+  const legacy = storage.get(legacyKey);
+  if (
+    !legacy ||
+    typeof legacy !== 'object' ||
+    !('threshold' in legacy) ||
+    legacy.threshold !== 500
+  ) {
+    return;
+  }
+
+  const versionedKey = buildJotaiStorageKey(
+    EAtomNames.dustSweepPreferencesV2PersistAtom,
+  );
+  const current = storage.get(versionedKey);
+  const currentThreshold =
+    current && typeof current === 'object' && 'threshold' in current
+      ? current.threshold
+      : undefined;
+  if (
+    !DUST_SWEEP_THRESHOLDS.some((threshold) => threshold === currentThreshold)
+  ) {
+    const migrated = { threshold: legacy.threshold };
+    // Preserve the choice before repairing the key that older versions read.
+    await onekeyJotaiStorage.setItem(versionedKey, migrated);
+    storage.set(versionedKey, migrated);
+  }
+  const compatible = { threshold: 10 };
+  await onekeyJotaiStorage.setItem(legacyKey, compatible);
+  storage.set(legacyKey, compatible);
+}
+
 let jotaiInitPromise: ReturnType<typeof jotaiInitImpl> | undefined;
 
 async function jotaiInitImpl() {
@@ -140,6 +176,14 @@ async function jotaiInitImpl() {
     import('./atoms'),
     preloadAtomStorageValues(isTravelModeActive),
   ]);
+  if (!isTravelModeActive) {
+    try {
+      await migrateDustSweepThreshold(preloadedStorage);
+    } catch (error) {
+      // The current bundle can use a compatible default and retry next launch.
+      console.error('Failed to migrate Dust Sweep preferences', error);
+    }
+  }
 
   let cloudSyncEnvironment: 'prod' | 'test' = 'prod';
   if (!isTravelModeActive) {

@@ -12,7 +12,10 @@ import type { PropsWithChildren } from 'react';
 import BigNumber from 'bignumber.js';
 
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useDustSweepPreferencesPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDustSweepPreferencesPersistAtom,
+  useDustSweepPreferencesV2PersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -53,13 +56,14 @@ function isDefaultSelected(token: IDustSweepToken) {
 
 function useDustSweepController(params: IDustSweepRouteParams) {
   const isFocused = useRouteIsFocused();
-  const [preferences, setPreferences] = useDustSweepPreferencesPersistAtom();
+  const [legacyPreferences] = useDustSweepPreferencesPersistAtom();
+  const [preferences, setPreferences] = useDustSweepPreferencesV2PersistAtom();
   const [localThreshold, setLocalThreshold] = useState<IDustSweepThreshold>();
   // Native persistence echoes asynchronously; keep this page's choice immediate.
   const threshold =
     localThreshold ??
     DUST_SWEEP_THRESHOLDS.find((value) => value === preferences.threshold) ??
-    DUST_SWEEP_THRESHOLDS[0];
+    (legacyPreferences.threshold === 100 ? 100 : DUST_SWEEP_THRESHOLDS[0]);
   const loadParams = useMemo(
     () => ({
       walletId: params.walletId,
@@ -355,7 +359,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       networkChoiceScope.current = loadParams;
       setLocalThreshold(value);
       setSelection(undefined);
-      void setPreferences((previous) => ({ ...previous, threshold: value }));
+      void setPreferences({ threshold: value });
     },
     [selecting, setPreferences, loadParams],
   );
@@ -407,9 +411,6 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     setIncludeHidden(true);
     defaultLogger.dex.dustSweep.dustSweepAddHidden({
       hiddenCount: hidden.length,
-      hiddenTotalUsd: hidden
-        .reduce((sum, token) => sum.plus(token.valueUsd), new BigNumber(0))
-        .toNumber(),
     });
   }, [selecting, includeHidden, hidden, loadParams]);
   // Keep unconverted choices even if the balance index still lists spent tokens.
