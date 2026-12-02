@@ -1252,6 +1252,9 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
+  // Liquidation map on the chart. Off unless switched on, and only offered
+  // in dev mode while it draws mock data.
+  showLiquidationMap?: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

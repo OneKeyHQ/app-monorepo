@@ -70,6 +70,15 @@ const mockSetSelectedPanelId = jest.fn<void, [string]>();
 let mockPendingActiveSource: ITradingViewNativeSource | undefined;
 const mockReferenceLineAction = jest.fn();
 const mockPriceSelect = jest.fn();
+const mockLiquidationMapPriceUpdate = jest.fn();
+const mockLiquidationMapHover = jest.fn();
+const mockLiquidationMapCard = jest.fn();
+const mockLiquidationMapCardProps = { groups: [], ref: { current: null } };
+const mockLiquidationMap = {
+  id: 'perp-liquidation-map',
+  type: 'liquidationMap' as const,
+  props: { groups: [], longColor: '#ff0000', shortColor: '#00ff00' },
+};
 const mockMarkAllAssetCtxsRequired = jest.fn();
 const mockMarkAllAssetCtxsNotRequired = jest.fn();
 const mockSetTradeRouteViewState = jest.fn();
@@ -356,6 +365,26 @@ jest.mock('../hooks/usePerpsNativeChartLines', () => ({
 
 jest.mock('../hooks/usePerpsNativeChartMarks', () => ({
   usePerpsNativeChartMarks: () => [],
+}));
+
+jest.mock('./PerpLiquidationMapToggle', () => ({
+  PerpLiquidationMapToggle: () => null,
+}));
+
+jest.mock('./PerpLiquidationMapCard', () => ({
+  PerpLiquidationMapCard: (props: unknown) => {
+    mockLiquidationMapCard(props);
+    return null;
+  },
+}));
+
+jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
+  usePerpsNativeChartLiquidationMap: () => ({
+    card: mockLiquidationMapCardProps,
+    chartComponents: [mockLiquidationMap],
+    onLiquidationMapHover: mockLiquidationMapHover,
+    onPriceUpdate: mockLiquidationMapPriceUpdate,
+  }),
 }));
 
 jest.mock('../hooks/usePerpsChartOrderMenu', () => ({
@@ -1018,6 +1047,39 @@ describe('split view', () => {
     try {
       renderTradingViewCandles();
       expect(getChartProps('ETH')).toBeUndefined();
+    } finally {
+      nativePlatform.restore();
+    }
+  });
+
+  it('draws the liquidation map on every panel of the desktop layout', () => {
+    renderTradingViewCandles();
+
+    for (const coin of ['BTC', 'ETH']) {
+      const chart = getChartProps(coin);
+      expect(chart?.chartComponents).toContain(mockLiquidationMap);
+      expect(chart?.onPriceUpdate).toBe(mockLiquidationMapPriceUpdate);
+      // Its switch sits with the chart tools of the panel's toolbar.
+      expect(chart?.nativeControlsTools).toBeDefined();
+      // The chart reports the hovered range to the card beside it.
+      expect(chart?.onLiquidationMapHover).toBe(mockLiquidationMapHover);
+    }
+    expect(mockLiquidationMapCard).toHaveBeenCalledWith(
+      mockLiquidationMapCardProps,
+    );
+  });
+
+  it('leaves the liquidation map out of the native layout chart', () => {
+    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      renderTradingViewCandles();
+      const chart = getChartProps('BTC');
+      expect(chart).toBeDefined();
+      expect(chart?.chartComponents).not.toContain(mockLiquidationMap);
+      expect(chart?.onPriceUpdate).toBeUndefined();
+      expect(chart?.nativeControlsTools).toBeUndefined();
+      expect(chart?.onLiquidationMapHover).toBeUndefined();
+      expect(mockLiquidationMapCard).not.toHaveBeenCalled();
     } finally {
       nativePlatform.restore();
     }
