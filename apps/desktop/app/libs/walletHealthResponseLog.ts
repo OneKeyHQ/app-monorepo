@@ -2,8 +2,10 @@ import {
   ONEKEY_HEALTH_CHECK_URL,
   buildServiceEndpoint,
 } from '@onekeyhq/shared/src/config/appConfig';
-import { getCfRay } from '@onekeyhq/shared/src/request/helpers/cfRay';
-import { safeSniLogValue } from '@onekeyhq/shared/src/request/helpers/sniLogRedaction';
+import {
+  getCfRay,
+  safeSniLogValue,
+} from '@onekeyhq/shared/src/request/helpers/sniLogRedaction';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import type { OnHeadersReceivedListenerDetails } from 'electron';

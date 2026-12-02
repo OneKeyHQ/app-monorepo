@@ -10,10 +10,9 @@ import { OneKeyLocalError } from '../../errors';
 import { defaultLogger } from '../../logger/logger';
 import { withCustomUAHeaders } from '../customUA';
 
-import { getCfRay } from './cfRay';
 import { getSelectedIpForHost } from './ipTableAdapter';
 import { isSniFailClosedError } from './sniFailClosedError';
-import { safeSniLogValue } from './sniLogRedaction';
+import { getCfRay, safeSniLogValue } from './sniLogRedaction';
 import { isProxyActiveForUrl, isSniSupported, sniRequest } from './sniRequest';
 
 import type {
