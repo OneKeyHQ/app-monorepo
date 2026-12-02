@@ -418,6 +418,7 @@ class ServiceToken extends ServiceBase {
     params: IFetchAccountTokensParams & {
       mergeTokens?: boolean;
       dbAccount?: IDBAccount;
+      expectedAccountAddress?: string;
     },
   ): Promise<IFetchAccountTokensResp> {
     this.claimHomeTokenRequest(params.homeRequest);
@@ -450,6 +451,7 @@ class ServiceToken extends ServiceBase {
     params: IFetchAccountTokensParams & {
       mergeTokens?: boolean;
       dbAccount?: IDBAccount;
+      expectedAccountAddress?: string;
     },
     controller: AbortController,
     cacheRequest?: ReturnType<AccountTokensSnapshotCache['begin']>,
@@ -460,6 +462,7 @@ class ServiceToken extends ServiceBase {
       accountId,
       indexedAccountId,
       dbAccount,
+      expectedAccountAddress,
       isAllNetworks,
       isManualRefresh,
       allNetworksAccountId,
@@ -490,6 +493,8 @@ class ServiceToken extends ServiceBase {
     // method; the wallet API always rejects the all-network mock id, so a
     // direct request with it is a caller bug — drop it before the network layer.
     if (networkUtils.isAllNetwork({ networkId })) {
+      if (expectedAccountAddress !== undefined)
+        throw new OneKeyLocalError('Token balance requires a concrete network');
       defaultLogger.token.request.fetchAccountTokensBlockedAllNetworkRequest({
         params,
       });
@@ -509,11 +514,14 @@ class ServiceToken extends ServiceBase {
       ? this._currentUrlAccountId
       : this._currentAccountId;
 
-    if (isAllNetworks && currentNetworkId !== getNetworkIdsMap().onekeyall)
+    if (isAllNetworks && currentNetworkId !== getNetworkIdsMap().onekeyall) {
+      if (expectedAccountAddress !== undefined)
+        throw new OneKeyLocalError('Token balance request is unavailable');
       return {
         ...getEmptyTokenData(),
         networkId: currentNetworkId,
       };
+    }
 
     const homeContext = homeRequest
       ? await this.getHomeTokenContext(homeRequest)
@@ -532,6 +540,30 @@ class ServiceToken extends ServiceBase {
       this.backgroundApi.serviceAccount.getAccountAddressForApi(accountParams),
     ]);
     throwIfRequestAborted();
+    const assertExpectedAddress = (actual: string | undefined) => {
+      if (expectedAccountAddress === undefined) return;
+      const matches =
+        expectedAccountAddress &&
+        actual &&
+        (networkUtils.isEvmNetwork({ networkId })
+          ? actual.toLowerCase() === expectedAccountAddress.toLowerCase()
+          : actual === expectedAccountAddress);
+      if (!matches) throw new OneKeyLocalError('Token balance account changed');
+    };
+    const verifyCurrentAddress = async () => {
+      if (expectedAccountAddress === undefined) return;
+      const actual =
+        await this.backgroundApi.serviceAccount.getAccountAddressForApi({
+          accountId,
+          networkId,
+        });
+      assertExpectedAddress(actual);
+      throwIfRequestAborted();
+    };
+    assertExpectedAddress(accountAddress);
+    if (expectedAccountAddress !== undefined && dbAccount) {
+      await verifyCurrentAddress();
+    }
     if (!accountAddress && !xpub) {
       console.log(
         `fetchAccountTokens ERROR: accountAddress and xpub are both empty`,
@@ -827,6 +859,7 @@ class ServiceToken extends ServiceBase {
     }
 
     throwIfRequestAborted();
+    if (expectedAccountAddress !== undefined) await verifyCurrentAddress();
     if (saveToLocal) {
       let tokenListValue = new BigNumber(0);
       tokenListValue = tokenListValue
@@ -955,6 +988,7 @@ class ServiceToken extends ServiceBase {
       await vault.overlaySessionTokenListResponse(resp, fetchTokenListParams);
       throwIfRequestAborted();
     }
+    if (expectedAccountAddress !== undefined) await verifyCurrentAddress();
     if (
       cacheRequest &&
       publicSnapshot &&

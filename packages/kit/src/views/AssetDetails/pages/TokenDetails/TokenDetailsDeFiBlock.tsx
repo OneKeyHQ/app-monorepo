@@ -15,8 +15,10 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import { isEarnDepositOffer } from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -227,6 +229,19 @@ export function TokenDetailsDeFiBlock({
       source: 'tokenDetails',
       isSoftwareWalletOnlyUser,
     });
+
+    const depositOffer = platformEnv.isDesktop
+      ? protocolList.find(isEarnDepositOffer)
+      : undefined;
+    if (depositOffer) {
+      EarnNavigation.pushToEarnOffersDeposit(navigation, {
+        networkId: protocolFilterNetworkId ?? depositOffer.network.networkId,
+        symbol,
+        logoURI: tokenLogoURI,
+        allNetworks: !protocolFilterNetworkId,
+      });
+      return;
+    }
 
     if (protocolList.length === 1) {
       const protocol = protocolList[0];

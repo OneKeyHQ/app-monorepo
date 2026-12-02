@@ -172,6 +172,21 @@ function listShellInputRepoFiles(repoRoot, inputScopes) {
   ].toSorted();
 }
 
+function isIgnoredShellInputFile(relativePath) {
+  const baseName = path.posix.basename(relativePath);
+  return (
+    baseName.toLowerCase() === 'readme.md' || /\.test\.[^/]+$/iu.test(baseName)
+  );
+}
+
+function isOtherPlatformNativePath(patchPath, platform) {
+  return platform === 'android'
+    ? /(?:^|\/)(?:apple|ios|React\/Fabric|ReactApple)(?:\/|$)|(?:^|\/)RCT[^/]+\.h$|\.(?:m|mm|podspec|swift)$/iu.test(
+        patchPath,
+      )
+    : /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu.test(patchPath);
+}
+
 function getNativePatchInputPaths(
   platform,
   repoRoot = REPO_ROOT,
@@ -190,13 +205,14 @@ function getNativePatchInputPaths(
       path.resolve(repoRoot, relativePath),
       'utf8',
     );
-    return source.split('\n').some((line) => {
+    return source.split(/\r?\n/u).some((line) => {
       const match = line.match(/^diff --git a\/(.+) b\/(.+)$/u);
       return match
         ? [match[1], match[2]].some(
             (patchPath) =>
               platformPathPattern.test(patchPath) ||
-              sharedNativePathPattern.test(patchPath),
+              (!isOtherPlatformNativePath(patchPath, platform) &&
+                sharedNativePathPattern.test(patchPath)),
           )
         : false;
     });
@@ -220,10 +236,11 @@ function getNativeContractPatchInputPaths(platform, repoRoot, repoFiles) {
       path.resolve(repoRoot, relativePath),
       'utf8',
     );
-    return source.split('\n').some((line) => {
+    return source.split(/\r?\n/u).some((line) => {
       const match = line.match(/^diff --git a\/(.+) b\/(.+)$/u);
       return match
         ? [match[1], match[2]].some((patchPath) => {
+            if (isOtherPlatformNativePath(patchPath, platform)) return false;
             const extension = path.extname(patchPath).toLowerCase();
             return (
               sourceExtensions.has(extension) ||
@@ -328,6 +345,7 @@ function getShellInputPaths(platform, repoRoot = REPO_ROOT) {
     )
     .filter(
       (relativePath) =>
+        !isIgnoredShellInputFile(relativePath) &&
         !ignoredDirectories.some((ignoredDirectory) =>
           relativePath.startsWith(ignoredDirectory),
         ),
@@ -376,7 +394,7 @@ function readCocoaPodsLockScalar(rawValue) {
 function getCocoaPodsLockSections(source) {
   const sections = new Map();
   let activeSection;
-  for (const line of source.split('\n')) {
+  for (const line of source.split(/\r?\n/u)) {
     const section = line.match(/^([A-Z][A-Z ]+):$/u);
     if (section) {
       activeSection = section[1];
@@ -484,7 +502,7 @@ function getPackageSourceFiles(packageRoot, platform) {
       (filePath) =>
         NATIVE_ABI_SOURCE_EXTENSIONS.has(
           path.extname(filePath).toLowerCase(),
-        ) && isFileForPlatform(filePath, platform),
+        ) && isFileForPlatform(path.relative(packageRoot, filePath), platform),
     )
     .toSorted(compareStrings);
 }
@@ -998,10 +1016,10 @@ function getNativeContractDescriptor(platform, repoRoot = REPO_ROOT) {
   return {
     app: getAppNativeAbiDescriptor(platform, repoRoot),
     iconResources: hashRepoFiles(
-      listShellInputRepoFiles(repoRoot, [
-        'packages/components/svg',
-        'development/onekey-icons',
-      ]),
+      listShellInputRepoFiles(
+        repoRoot,
+        devVendorConfig.nativeIconResourceDirectories,
+      ).filter((relativePath) => !isIgnoredShellInputFile(relativePath)),
       repoRoot,
     ),
     dependencies: dependencyNames.map((name) =>
@@ -1164,6 +1182,9 @@ function computeShellInputKey({
     [
       'onekey-mobile-dev-shell-input-v3',
       `compatibility=${shellCompatibilityKey}`,
+      ...(devVendorConfig.SHELL_BUILD_RULES_VERSION > 1
+        ? [`build-rules=${String(devVendorConfig.SHELL_BUILD_RULES_VERSION)}`]
+        : []),
       // Rebuild the exact iOS artifact when packaging requirements change without an ABI change.
       ...(platform === 'ios' ? ['simulator-signing=1'] : []),
       ...(nativeBuildDigest ? [`native-build=${nativeBuildDigest}`] : []),
@@ -1270,7 +1291,7 @@ function getStubPath(projectRoot, platform, moduleId) {
 }
 
 function getRuntimeCacheKey(projectRoot, platform, repoRoot = REPO_ROOT) {
-  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}`;
+  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}:${devVendorConfig.outputRoot(projectRoot)}`;
 }
 
 function getFileIdentity(filePath) {
@@ -1874,6 +1895,7 @@ module.exports = {
   composeDevVendorBundle,
   getDevVendorStubModuleId,
   getFingerprintInputPaths,
+  getHermesCompilerExecutable,
   getNativeContractInputPaths,
   getNativeContractDescriptor,
   getNativePackageAbiInputPaths,

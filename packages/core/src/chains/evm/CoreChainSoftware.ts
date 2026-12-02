@@ -33,6 +33,8 @@ import {
   packUnsignedTxForSignEvm,
 } from './sdkEvm';
 
+import type { IEncodedTxEvm } from './types';
+
 const curve: ICurveName = 'secp256k1';
 
 export default class CoreChainSoftware extends CoreChainApiBase {
@@ -87,6 +89,18 @@ export default class CoreChainSoftware extends CoreChainApiBase {
       payload,
       curve,
     });
+
+    const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+    if (unsignedTx.revokeDelegation) {
+      const { signDelegationRevocation } =
+        await import('./sdkEvm/revokeDelegation');
+      return signDelegationRevocation(
+        encodedTx,
+        payload.account.address,
+        payload.networkInfo.chainId,
+        signer,
+      );
+    }
 
     const { digest, tx } = packUnsignedTxForSignEvm(unsignedTx);
 

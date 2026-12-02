@@ -42,6 +42,7 @@ import {
   rememberPublicAccountSnapshotWrite,
   removeUnsyncedPublicAccountSnapshot,
 } from '../publicAccountSnapshotWriteGuard';
+import { isEligibleSyncedQrWallet } from '../qrWalletSyncUtils';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -66,17 +67,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
     });
-    if (
-      !walletId ||
-      (!accountUtils.isHwWallet({ walletId }) &&
-        !accountUtils.isHdWallet({ walletId }))
-    )
-      return undefined;
+    if (!walletId) return undefined;
+    const isHw = accountUtils.isHwWallet({ walletId });
+    const isQr = accountUtils.isQrWallet({ walletId });
+    const isHd = accountUtils.isHdWallet({ walletId });
+    if (!isHw && !isQr && !isHd) return undefined;
     const wallet =
       target.wallet ??
       (await this.backgroundApi.localDb.getWalletSafe({ walletId }));
     if (!wallet || wallet.isMocked || wallet.isTemp) return undefined;
-    if (accountUtils.isHwWallet({ walletId })) {
+    if (isHw || isQr) {
       const device =
         target.dbDevice ??
         (wallet.associatedDevice
@@ -86,7 +86,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           : undefined);
       if (
         !device ||
-        (device.vendor ?? EHardwareVendor.onekey) !== EHardwareVendor.onekey
+        (isQr
+          ? !isEligibleSyncedQrWallet({
+              wallet,
+              dbDevice: device,
+              requireDevice: false,
+            })
+          : (device.vendor ?? EHardwareVendor.onekey) !==
+            EHardwareVendor.onekey)
       )
         return undefined;
     }

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { isValidElement } from 'react';
+import { cloneElement, isValidElement } from 'react';
 import type { CSSProperties, PropsWithChildren, ReactElement } from 'react';
 
 import { act, render } from '@testing-library/react';
@@ -8,6 +8,7 @@ import { act, render } from '@testing-library/react';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  MobileMarketNativePerpsList,
   MobileMarketNativeStockList,
   MobileMarketNativeTokenList,
   MobileMarketNativeTopCoinsList,
@@ -17,6 +18,7 @@ import {
 
 import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 import type {
+  MarketRow,
   NativeListRef,
   NativeListSnapshot,
   RowActionEvent,
@@ -41,6 +43,8 @@ const mockActions = {
     refreshWatchListV2: jest.fn().mockResolvedValue(undefined),
     moveToTopV2: jest.fn(),
     removeFromWatchListV2: jest.fn().mockResolvedValue(undefined),
+    addPerpsIntoWatchListV2: jest.fn().mockResolvedValue(undefined),
+    removePerpsFromWatchListV2: jest.fn().mockResolvedValue(undefined),
   },
 };
 const mockListingActions = {
@@ -131,6 +135,21 @@ let mockStoredWatchlistEmpty = false;
 let mockWatchlistMounted = true;
 let mockWatchlistLoading = false;
 const mockData: IMarketToken[] = [];
+const mockPerpsTokens = [
+  {
+    name: 'xyz:SKHX',
+    displayName: 'SKHX',
+    dexLabel: 'xyz',
+    maxLeverage: 10,
+    tokenImageUrl: 'https://example.com/skhx.png',
+    markPrice: '924',
+    prevDayPrice: '900',
+    change24hPercent: 2,
+    volume24h: '1000',
+    openInterest: '1',
+    fundingRate: '0',
+  },
+];
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockTheme = Object.fromEntries(
   [
@@ -301,6 +320,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
         assetId: item.assetId,
         stockId: item.stockId,
         isNative: item.isNative,
+        perpsCoin: item.perpsCoin,
       })),
     },
   ],
@@ -343,7 +363,14 @@ jest.mock(
 jest.mock('../../../hooks/usePerpsNavigation', () => ({
   usePerpsNavigation: () => ({ navigateToPerps: jest.fn() }),
 }));
-jest.mock('../MarketPerpsList/hooks/useMarketPerpsTokenList', () => ({}));
+jest.mock('../MarketPerpsList/hooks/useMarketPerpsTokenList', () => ({
+  useMarketPerpsTokenList: () => ({
+    tokens: mockPerpsTokens,
+    isLoading: false,
+    isError: false,
+    refresh: mockRefresh,
+  }),
+}));
 jest.mock('../MarketRecommendList', () => ({
   MarketRecommendList: () => <div>Recommended tokens</div>,
 }));
@@ -834,9 +861,13 @@ describe('MobileMarketNativeWatchlist action anchor', () => {
           listContainerProps={{ paddingBottom: 20 }}
         />,
       );
+      const rowKey = mockNativeSnapshot?.rows.find(
+        (row) => row.type === 'market',
+      )?.key;
+      expect(rowKey).toBeDefined();
       await act(async () => {
         mockRowAction?.({
-          rowKey: 'evm--1:0x1234:0',
+          rowKey,
           actionKey: 'watchlist-menu',
           anchor: {
             token: 'binding-3',
@@ -875,6 +906,130 @@ describe('MobileMarketNativeWatchlist action anchor', () => {
   );
 });
 
+it('keeps actions bound to the selected row when addresses match across networks', async () => {
+  jest.clearAllMocks();
+  const original = [...mockWatchlistData];
+  mockWatchlistData.push({
+    ...original[0],
+    id: 'second',
+    networkId: 'evm--42161',
+    symbol: 'OTHER',
+  });
+  try {
+    render(
+      <MobileMarketNativeWatchlist
+        listContainerProps={{ paddingBottom: 20 }}
+      />,
+    );
+    const rows =
+      mockNativeSnapshot?.rows.filter((row) => row.type === 'market') ?? [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].key).not.toBe(rows[1].key);
+    const toggleRow = async (rowKey: string) => {
+      await act(async () =>
+        mockRowAction?.({ rowKey, actionKey: 'watchlist-menu' }),
+      );
+      const element = mockPortalRender.mock.calls.at(-1)?.[1] as ReactElement<{
+        onToggleWatchlist: () => Promise<void>;
+      }>;
+      await act(async () => element.props.onToggleWatchlist());
+    };
+    await toggleRow(rows[0].key);
+    await toggleRow(rows[1].key);
+    expect(mockActions.current.removeFromWatchListV2).toHaveBeenNthCalledWith(
+      1,
+      'evm--1',
+      '0x1234',
+      { assetId: undefined, stockId: undefined },
+    );
+    expect(mockActions.current.removeFromWatchListV2).toHaveBeenNthCalledWith(
+      2,
+      'evm--42161',
+      '0x1234',
+      { assetId: undefined, stockId: undefined },
+    );
+  } finally {
+    mockWatchlistData.splice(0, mockWatchlistData.length, ...original);
+  }
+});
+
+describe('MobileMarketNativeWatchlist system context menu', () => {
+  const renderWatchlist = () =>
+    render(
+      <MobileMarketNativeWatchlist
+        listContainerProps={{ paddingBottom: 20 }}
+      />,
+    );
+  const watchlistRows = () => (mockNativeSnapshot?.rows ?? []) as MarketRow[];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockWatchlistData.push({
+      ...mockWatchlistData[0],
+      id: 'second',
+      symbol: 'SEC',
+      address: '0x5678',
+    });
+  });
+  afterEach(() => {
+    mockWatchlistData.splice(1);
+    mockIsNativeAndroid = false;
+  });
+
+  it.each([false, true])(
+    'gives rows the native menu and hides Move to top on the first row (android=%s)',
+    (isAndroid) => {
+      mockIsNativeAndroid = isAndroid;
+      renderWatchlist();
+      const [first, second] = watchlistRows();
+      // Older native binaries ignore the menu and keep the long-press key.
+      expect(first.longPressActionKey).toBe('watchlist-menu');
+      expect(first.contextMenu?.actions.map((item) => item.actionKey)).toEqual([
+        'watchlist-remove',
+      ]);
+      expect(second.longPressActionKey).toBe('watchlist-menu');
+      expect(second.contextMenu).toEqual({
+        actions: [
+          {
+            actionKey: 'watchlist-move-to-top',
+            title: ETranslations.market_move_to_top,
+            iosSystemImage: 'arrow.up.to.line',
+            icon: 'AlignTopOutline',
+          },
+          {
+            actionKey: 'watchlist-remove',
+            title: ETranslations.market_remove_from_watchlist,
+            iosSystemImage: 'star.slash',
+            icon: 'DeleteOutline',
+            destructive: true,
+          },
+        ],
+      });
+    },
+  );
+
+  it('runs the chosen entry without mounting the inline action bar', async () => {
+    renderWatchlist();
+    const rowKey = watchlistRows()[1].key;
+    await act(async () =>
+      mockRowAction?.({ rowKey, actionKey: 'watchlist-move-to-top' }),
+    );
+    expect(mockActions.current.moveToTopV2).toHaveBeenCalledWith(
+      expect.objectContaining({ chainId: 'evm--1', contractAddress: '0x5678' }),
+    );
+    await act(async () =>
+      mockRowAction?.({ rowKey, actionKey: 'watchlist-remove' }),
+    );
+    expect(mockActions.current.removeFromWatchListV2).toHaveBeenCalledWith(
+      'evm--1',
+      '0x5678',
+      { assetId: undefined, stockId: undefined },
+    );
+    expect(mockPortalRender).not.toHaveBeenCalled();
+    expect(mockSetAnchorState).not.toHaveBeenCalled();
+  });
+});
+
 it.each([{ assetId: 'bitcoin' }, { stockId: 'AAPL' }])(
   'preserves listing identity through native watchlist menu actions: %j',
   async (identity) => {
@@ -892,9 +1047,10 @@ it.each([{ assetId: 'bitcoin' }, { stockId: 'AAPL' }])(
           listContainerProps={{ paddingBottom: 20 }}
         />,
       );
-      const rowKey = identity.assetId
-        ? `asset:${identity.assetId}`
-        : `stock:${identity.stockId}`;
+      const rowKey = mockNativeSnapshot?.rows.find(
+        (row) => row.type === 'market',
+      )?.key;
+      expect(rowKey).toBeDefined();
       await act(async () =>
         mockRowAction?.({ rowKey, actionKey: 'watchlist-menu' }),
       );
@@ -1081,4 +1237,199 @@ describe('native market listing favorites', () => {
     expect(mockNativeListMounts).toBe(mountCount + 1);
     mockStockItems = previousItems;
   });
+});
+
+describe('native menus of the non-Favorites lists', () => {
+  const listContainerProps = { paddingBottom: 20 };
+  const trendingToken: IMarketToken = {
+    ...mockWatchlistData[0],
+    id: 'trending',
+    symbol: 'TREND',
+    address: '0x9999',
+  };
+  const favorite = (identity: Partial<IMarketToken>): IMarketToken => ({
+    ...mockWatchlistData[0],
+    networkId: '',
+    address: '',
+    ...identity,
+  });
+  const lists = [
+    {
+      name: 'token',
+      list: (
+        <MobileMarketNativeTokenList
+          networkId="evm--1"
+          listContainerProps={listContainerProps}
+        />
+      ),
+      stored: trendingToken,
+      add: () => mockListingActions.addIntoWatchListV2,
+      remove: () => mockListingActions.removeFromWatchListV2,
+      added: [
+        [
+          expect.objectContaining({
+            chainId: 'evm--1',
+            contractAddress: '0x9999',
+          }),
+        ],
+      ],
+      removed: ['evm--1', '0x9999', { assetId: undefined, stockId: undefined }],
+    },
+    {
+      name: 'stock',
+      list: (
+        <MobileMarketNativeStockList
+          selectedCategoryId="all"
+          listContainerProps={listContainerProps}
+        />
+      ),
+      stored: favorite({ stockId: 'AAPL' }),
+      add: () => mockListingActions.addIntoWatchListV2,
+      remove: () => mockListingActions.removeFromWatchListV2,
+      added: [[expect.objectContaining({ stockId: 'AAPL' })]],
+      removed: ['', '', { assetId: undefined, stockId: 'AAPL' }],
+    },
+    {
+      name: 'top-coin',
+      list: (
+        <MobileMarketNativeTopCoinsList
+          dataCacheRef={{ current: undefined }}
+          selectedCategoryId="all"
+          listContainerProps={listContainerProps}
+        />
+      ),
+      stored: favorite({ assetId: 'bitcoin' }),
+      add: () => mockListingActions.addIntoWatchListV2,
+      remove: () => mockListingActions.removeFromWatchListV2,
+      added: [[expect.objectContaining({ assetId: 'bitcoin' })]],
+      removed: ['', '', { assetId: 'bitcoin', stockId: undefined }],
+    },
+    {
+      name: 'perps',
+      list: (
+        <MobileMarketNativePerpsList
+          dataCacheRef={{ current: undefined }}
+          selectedCategoryId="all"
+          listContainerProps={listContainerProps}
+        />
+      ),
+      stored: favorite({ perpsCoin: 'xyz:SKHX' }),
+      add: () => mockActions.current.addPerpsIntoWatchListV2,
+      remove: () => mockActions.current.removePerpsFromWatchListV2,
+      added: ['xyz:SKHX'],
+      removed: ['xyz:SKHX'],
+    },
+  ];
+  const firstRow = () => mockNativeSnapshot?.rows[0] as MarketRow;
+  const menuKeys = () =>
+    firstRow().contextMenu?.actions.map((item) => item.actionKey);
+  const choose = (actionKey: string) =>
+    act(async () => mockRowAction?.({ rowKey: firstRow().key, actionKey }));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockData.push(trendingToken);
+  });
+  afterEach(() => {
+    mockData.splice(0);
+    mockWatchlistData.splice(1);
+    mockWatchlistMounted = true;
+    mockTravelMode = false;
+    mockIsNativeAndroid = false;
+  });
+
+  it.each(
+    lists.flatMap((item) =>
+      [false, true].map((isAndroid) => ({ ...item, isAndroid })),
+    ),
+  )(
+    'adds a $name row through its native menu (android=$isAndroid)',
+    async ({ list, add, remove, added, isAndroid }) => {
+      mockIsNativeAndroid = isAndroid;
+      render(list);
+      // Older native binaries ignore the menu and keep the long-press key.
+      expect(firstRow().longPressActionKey).toBe('favorite-menu');
+      expect(firstRow().contextMenu).toEqual({
+        actions: [
+          {
+            actionKey: 'watchlist-add',
+            title: ETranslations.market_add_to_watchlist,
+            iosSystemImage: 'star',
+            icon: 'StarOutline',
+          },
+        ],
+      });
+      await choose('watchlist-add');
+      expect(add()).toHaveBeenCalledWith(...added);
+      expect(remove()).not.toHaveBeenCalled();
+      expect(mockPortalRender).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(lists)(
+    'removes a favorited $name row through its native menu',
+    async ({ list, stored, add, remove, removed }) => {
+      mockWatchlistData.push(stored);
+      render(list);
+      expect(menuKeys()).toEqual(['watchlist-remove']);
+      expect(firstRow().contextMenu?.actions[0]).toMatchObject({
+        title: ETranslations.market_remove_from_watchlist,
+        destructive: true,
+      });
+      await choose('watchlist-remove');
+      expect(remove()).toHaveBeenCalledWith(...removed);
+      expect(add()).not.toHaveBeenCalled();
+      expect(mockPortalRender).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(lists)(
+    'shows no menu on a $name row in travel mode or before favorites load',
+    async ({ list, add, remove }) => {
+      mockWatchlistMounted = false;
+      const { unmount } = render(list);
+      expect(firstRow()).not.toHaveProperty('contextMenu');
+      unmount();
+
+      mockWatchlistMounted = true;
+      mockTravelMode = true;
+      render(list);
+      expect(firstRow()).not.toHaveProperty('contextMenu');
+      // A menu opened before travel mode switched on no longer acts.
+      await choose('watchlist-add');
+      await choose('watchlist-remove');
+      expect(add()).not.toHaveBeenCalled();
+      expect(remove()).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(lists)(
+    'patches only the menu of a $name row when its favorite changes',
+    ({ list, stored }) => {
+      const { rerender } = render(list);
+      const before = mockNativeSnapshot;
+      const rowKey = firstRow().key;
+      mockApplyPatches.mockClear();
+      mockWatchlistData.push(stored);
+      // The mocked store has no subscription; new props re-render the list.
+      rerender(
+        cloneElement(list, { listContainerProps: { ...listContainerProps } }),
+      );
+      expect(mockNativeSnapshot).toBe(before);
+      expect(mockApplyPatches).toHaveBeenCalledTimes(1);
+      expect(mockApplyPatches.mock.calls[0][0]).toEqual([
+        {
+          type: 'market',
+          key: rowKey,
+          changes: {
+            contextMenu: {
+              actions: [
+                expect.objectContaining({ actionKey: 'watchlist-remove' }),
+              ],
+            },
+          },
+        },
+      ]);
+    },
+  );
 });

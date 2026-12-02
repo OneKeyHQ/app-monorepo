@@ -125,7 +125,12 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
     signerAddress: string;
   };
 
-  constructor(accountId: string, backgroundApi: IBackgroundApi) {
+  constructor(
+    accountId: string,
+    backgroundApi: IBackgroundApi,
+    readonly expectedUserAddress?: string,
+    private readonly assertBeforeSign?: () => void,
+  ) {
     this.accountId = accountId;
     this.backgroundApi = backgroundApi;
   }
@@ -167,12 +172,23 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
         message: `Failed to get address for account ${this.accountId}`,
       });
     }
+    if (
+      this.expectedUserAddress &&
+      address.toLowerCase() !== this.expectedUserAddress.toLowerCase()
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
     const unsignedMessage: IUnsignedMessage = {
       type: EMessageTypesEth.TYPED_DATA_V4,
       message: JSON.stringify(typedDataPayload),
       payload: [address, JSON.stringify(typedDataPayload)],
     };
 
+    this.assertBeforeSign?.();
     const result = await this.backgroundApi.serviceSend.signMessage({
       unsignedMessage,
       accountId: this.accountId,
@@ -249,19 +265,26 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
   @backgroundMethod()
   async getOnekeyWallet(params: {
     userAccountId: string;
+    expectedUserAddress?: string;
+    assertBeforeSign?: () => void;
   }): Promise<WalletHyperliquidOnekey> {
-    if (!this.onekeyWalletCache.has(params.userAccountId)) {
-      const wallet = new WalletHyperliquidOnekey(
+    const expectedUserAddress = params.expectedUserAddress?.toLowerCase();
+    if (params.assertBeforeSign) {
+      return new WalletHyperliquidOnekey(
         params.userAccountId,
         this.backgroundApi,
+        expectedUserAddress,
+        params.assertBeforeSign,
+      );
+    }
+    let wallet = this.onekeyWalletCache.get(params.userAccountId);
+    if (!wallet || wallet.expectedUserAddress !== expectedUserAddress) {
+      wallet = new WalletHyperliquidOnekey(
+        params.userAccountId,
+        this.backgroundApi,
+        expectedUserAddress,
       );
       this.onekeyWalletCache.set(params.userAccountId, wallet);
-    }
-    const wallet = this.onekeyWalletCache.get(params.userAccountId);
-    if (!wallet) {
-      throw new OneKeyLocalError({
-        message: `Failed to get wallet for account ${params.userAccountId}`,
-      });
     }
     return wallet;
   }

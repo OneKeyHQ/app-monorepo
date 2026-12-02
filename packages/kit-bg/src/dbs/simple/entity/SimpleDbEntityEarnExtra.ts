@@ -4,7 +4,7 @@ import type {
   IEarnPageBannerListItem,
 } from '@onekeyhq/shared/types/earn';
 
-import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
 
 export interface IEarnExtraData {
   ethenaKycAddresses?: string[];
@@ -27,7 +27,7 @@ type IEarnPageBannerListCache = {
   isThemeScoped: boolean;
 };
 
-export class SimpleDbEntityEarnExtra extends SimpleDbEntityBase<IEarnExtraData> {
+export class SimpleDbEntityEarnExtra extends SimpleDbEntityEarnStorage<IEarnExtraData> {
   entityName = 'earnExtraData';
 
   override enableCache = false;
@@ -106,6 +106,14 @@ export class SimpleDbEntityEarnExtra extends SimpleDbEntityBase<IEarnExtraData> 
         ...v?.pageBannerListByTheme,
         [theme]: pageBannerList,
       },
+    }));
+  }
+
+  async clearPageBannerListCache() {
+    await this.setRawData((data) => ({
+      ...data,
+      pageBannerList: undefined,
+      pageBannerListByTheme: undefined,
     }));
   }
 

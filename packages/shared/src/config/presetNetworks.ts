@@ -1868,6 +1868,7 @@ const sol: IServerNetwork = {
   'id': 'sol--101',
   'impl': 'sol',
   'isTestnet': false,
+  'backendIndex': true,
   'logoURI': 'https://uni.onekey-asset.com/static/chain/sol.png',
   'name': 'Solana',
   'shortcode': 'sol',

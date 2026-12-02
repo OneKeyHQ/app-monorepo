@@ -70,10 +70,20 @@ export function MarketWidgetSync() {
               asset.isNative &&
               !asset.contractAddress
             ) {
-              asset.requestTokenAddress =
-                await backgroundApiProxy.serviceToken.getNativeTokenAddress({
-                  networkId: asset.chainId,
-                });
+              try {
+                asset.requestTokenAddress =
+                  await backgroundApiProxy.serviceToken.getNativeTokenAddress({
+                    networkId: asset.chainId,
+                  });
+              } catch (error: unknown) {
+                // Keep the favorite and its original address if enrichment fails.
+                logMarketWidgetEvent(
+                  'configuration.native_address_failed',
+                  {},
+                  undefined,
+                  error,
+                );
+              }
             }
           }),
         );

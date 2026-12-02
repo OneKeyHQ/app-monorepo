@@ -29,6 +29,10 @@ jest.mock('../dbs/simple/simpleDb', () => ({
   default: {},
 }));
 
+jest.mock('../dbs/simple/base/nativeEarnStorage', () => ({
+  resetNativeEarnStorageForAppReset: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../dbs/local/localSecretEnvelope', () => ({
   DEFAULT_SECURE_STORAGE_LSE_GLOBAL_KEY_REF: 'onekey_lse_secure_storage_v1',
   deleteMmkvProfileKeyForLocalSecretEnvelope: jest.fn(),
@@ -127,6 +131,7 @@ import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import localDb from '../dbs/local/localDb';
+import { resetNativeEarnStorageForAppReset } from '../dbs/simple/base/nativeEarnStorage';
 
 import {
   readAppResetMarker,
@@ -992,6 +997,9 @@ describe('ServiceApp.resetApp', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn(async () => []),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
     jest
@@ -1016,7 +1024,7 @@ describe('ServiceApp.resetApp', () => {
     expect(resetLocalDb).toHaveBeenCalledTimes(1);
   });
 
-  test.each(['appStorage', 'biometricStorage'] as const)(
+  test.each(['appStorage', 'biometricStorage', 'earnStorage'] as const)(
     'continues later cleanup and skips the deleted Realm on retry after %s fails',
     async (stage) => {
       platformEnv.isNative = true;
@@ -1039,6 +1047,9 @@ describe('ServiceApp.resetApp', () => {
           servicePrivacyChain: {
             dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
           },
+          serviceBinanceDeposit: {
+            eraseForReset: jest.fn().mockResolvedValue(undefined),
+          },
           serviceKeylessWallet: { eraseKeylessStorageForAppReset },
           serviceV4Migration: { checkIfV4DbExist },
           serviceLogger: { stopPersistenceForReset },
@@ -1057,7 +1068,12 @@ describe('ServiceApp.resetApp', () => {
       const deletePassword = jest
         .spyOn(biologyAuthUtils, 'deletePassword')
         .mockResolvedValue(undefined);
-      const failingCleanup = stage === 'appStorage' ? clear : deletePassword;
+      const failingCleanup = {
+        appStorage: clear,
+        biometricStorage: deletePassword,
+        earnStorage: jest.mocked(resetNativeEarnStorageForAppReset),
+      }[stage];
+      jest.mocked(resetNativeEarnStorageForAppReset).mockClear();
       failingCleanup.mockRejectedValueOnce(new Error('Storage unavailable'));
       const restartApp = jest
         .spyOn(service, 'restartApp')
@@ -1068,6 +1084,9 @@ describe('ServiceApp.resetApp', () => {
       expect(checkIfV4DbExist).toHaveBeenCalledTimes(1);
       expect(resetLocalDb).toHaveBeenCalledTimes(1);
       expect(restartApp).not.toHaveBeenCalled();
+      if (stage === 'earnStorage') {
+        expect(clear).not.toHaveBeenCalled();
+      }
 
       await expect(service.resetApp()).resolves.toBeUndefined();
 
@@ -1095,6 +1114,9 @@ describe('ServiceApp.resetApp', () => {
         serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
         serviceKeylessWallet: { eraseKeylessStorageForAppReset },
         serviceLogger: {
@@ -1416,6 +1438,9 @@ describe('ServiceApp privacy database reset ordering', () => {
             stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
           },
           servicePrivacyChain: { dropAllLocalWalletData },
+          serviceBinanceDeposit: {
+            eraseForReset: jest.fn().mockResolvedValue(undefined),
+          },
         },
       });
 
@@ -1442,6 +1467,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: { stopPersistenceForReset: jest.fn() },
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue(['xmr--0']),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
       },
     });
@@ -1834,6 +1862,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
     jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
@@ -1865,6 +1896,9 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
       },
     });
 
@@ -1892,5 +1926,86 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(service.resetApp()).rejects.toThrow(
       'App reset could not drain recovery tasks: backup lock busy. Retry Reset App.',
     );
+  });
+});
+
+describe('ServiceApp Binance deposit reset', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function createService(eraseForReset: jest.Mock) {
+    return new ServiceApp({
+      backgroundApi: {
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        servicePrivacyChain: {
+          dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceBinanceDeposit: { eraseForReset },
+      },
+    });
+  }
+
+  function mockStorageClears() {
+    const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    return clear;
+  }
+
+  const resetData = (service: ServiceApp) =>
+    (service as unknown as { resetData: () => Promise<void> }).resetData();
+
+  it('erases the deposit session key before app storage is cleared', async () => {
+    const clear = mockStorageClears();
+    const eraseForReset = jest.fn().mockResolvedValue(undefined);
+    const service = createService(eraseForReset);
+
+    await resetData(service).catch(() => undefined);
+
+    expect(eraseForReset).toHaveBeenCalledTimes(1);
+    expect(eraseForReset.mock.invocationCallOrder[0]).toBeLessThan(
+      clear.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still clears app storage when the erasure fails, and does not pass the reset', async () => {
+    const clear = mockStorageClears();
+    const eraseForReset = jest
+      .fn()
+      .mockRejectedValue(
+        new Error('Binance deposit session key erasure failed'),
+      );
+    const service = createService(eraseForReset);
+
+    // Wallet erasure goes on; the reset is reported as failed so that it is
+    // run again.
+    await expect(resetData(service)).rejects.toThrow(
+      'Binance deposit session key erasure failed',
+    );
+
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('erases again on a retry, and not once it has passed', async () => {
+    mockStorageClears();
+    const eraseForReset = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Binance deposit session key erasure failed'),
+      )
+      .mockResolvedValue(undefined);
+    const service = createService(eraseForReset);
+
+    await resetData(service).catch(() => undefined);
+    await resetData(service).catch(() => undefined);
+    await resetData(service).catch(() => undefined);
+
+    // Failed, retried and passed: a stage that passed is not run again.
+    expect(eraseForReset).toHaveBeenCalledTimes(2);
   });
 });

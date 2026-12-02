@@ -276,6 +276,10 @@ function makeService() {
         deviceParams: undefined,
       }),
     },
+    // Not a Binance deposit: the signing step asks and is let through.
+    serviceBinanceDeposit: {
+      assertSigningPayload: jest.fn(async () => undefined),
+    },
     serviceHardwareUI: {
       withHardwareProcessing: jest.fn((callback: () => Promise<ISignedTxPro>) =>
         callback(),

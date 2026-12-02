@@ -2,7 +2,10 @@ import { useRef } from 'react';
 
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IAddressInfo } from '@onekeyhq/shared/types/address';
-import type { IContractApproval } from '@onekeyhq/shared/types/approval';
+import type {
+  IContractApproval,
+  IEip7702Delegation,
+} from '@onekeyhq/shared/types/approval';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { ContextJotaiActionsBase } from '../../utils/ContextJotaiActionsBase';
@@ -21,9 +24,14 @@ import {
 
 class ContextJotaiActionsApprovalList extends ContextJotaiActionsBase {
   updateApprovalList = contextAtomMethod(
-    (get, set, value: { data: IContractApproval[] }) => {
+    (
+      get,
+      set,
+      value: { data: IContractApproval[]; delegations?: IEip7702Delegation[] },
+    ) => {
       set(approvalListAtom(), {
         approvals: value.data,
+        delegations: value.delegations ?? [],
       });
     },
   );
