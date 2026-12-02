@@ -259,6 +259,25 @@ export function createTableStore<TRow extends Record<string, any>>(
   };
 }
 
+export async function clearAllTableStoresForAppReset(): Promise<void> {
+  const db = await getSharedSqliteDb();
+  const tablesResult = await db.execute(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
+  );
+  const tableNames = (tablesResult.rows ?? [])
+    .map((row) => row.name)
+    .filter((name): name is string => typeof name === 'string');
+  if (tableNames.length === 0) {
+    return;
+  }
+  await db.transaction(async (tx) => {
+    for (const rawName of tableNames) {
+      const safeName = assertValidTableIdentifier(rawName);
+      await tx.execute(`DELETE FROM ${safeName};`);
+    }
+  });
+}
+
 export function resetTableStoreSqliteStateForTest(): void {
   sharedDbPromise = undefined;
   initializedTables.clear();

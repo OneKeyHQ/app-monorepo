@@ -21840,6 +21840,8 @@
     "packages/kit-bg/src/dbs/simple/entity/accountSelectorPersistenceGuard.ts": 12685,
     "packages/kit-bg/src/dbs/simple/entity/identityExitJournal.ts": 17657,
     "packages/kit-bg/src/dbs/simple/entity/keylessOAuthSessionPersistenceJournal.ts": 649,
+    "packages/kit-bg/src/dbs/simple/mapStore/createMapStore.native.ts": 21845,
+    "packages/kit-bg/src/dbs/simple/mapStore/types.ts": 11032,
     "packages/kit-bg/src/dbs/simple/simpleDb.ts": 19588,
     "packages/kit-bg/src/dbs/simple/tableStore/createTableStore.native.ts": 12266,
     "packages/kit-bg/src/dbs/simple/tableStore/types.ts": 13884,

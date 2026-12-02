@@ -4,6 +4,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import {
   DEFAULT_MAP_STORE_MAX_VALUE_BYTES,
+  KNOWN_MAP_STORE_NAMESPACES,
   assertValidMapNamespace,
   serializeMapStoreValue,
 } from './types';
@@ -11,6 +12,7 @@ import {
 import type { IMapStore, IMapStoreOptions } from './types';
 
 type IMmkvInstance = ReturnType<typeof createMMKV>;
+const registeredNativeMapNamespaces = new Set<string>();
 
 /**
  * Native (`iOS` / `Android`) durable small-KV store backed by a dedicated,
@@ -30,6 +32,7 @@ export function createMapStore<TValue>(
   const maxValueBytes =
     options.maxValueBytes ?? DEFAULT_MAP_STORE_MAX_VALUE_BYTES;
   const mmkvId = `onekey-map-${namespace}`;
+  registeredNativeMapNamespaces.add(namespace);
 
   let instance: IMmkvInstance | undefined;
 
@@ -133,4 +136,15 @@ export function createMapStore<TValue>(
       );
     },
   };
+}
+
+export async function clearAllMapStoresForAppReset(): Promise<void> {
+  const namespaces = new Set<string>([
+    ...KNOWN_MAP_STORE_NAMESPACES,
+    ...registeredNativeMapNamespaces,
+  ]);
+  for (const namespace of namespaces) {
+    const mmkv = createMMKV({ id: `onekey-map-${namespace}` });
+    mmkv.clearAll();
+  }
 }

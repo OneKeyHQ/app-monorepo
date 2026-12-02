@@ -1,8 +1,10 @@
-import appStorage from '@onekeyhq/shared/src/storage/appStorage';
-import { createNamespacedSnapshotCache } from '@onekeyhq/shared/src/storage/SnapshotCache';
+import { Mutex } from 'async-mutex';
+
+import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
 import type { ITransferRecipient } from '@onekeyhq/shared/types/history';
 
 import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
+import { createMapStore } from '../mapStore/createMapStore';
 
 export interface ITransferRecipientsCacheEntry {
   accountId: string;
@@ -20,6 +22,10 @@ export const TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES = 30;
 const TRANSFER_RECIPIENTS_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const LEGACY_SIMPLE_DB_ENTITY_NAME = 'transferRecipientsCache';
 
+function getLegacySimpleDbStorage() {
+  return storageHub.$webStorageSimpleDB || storageHub.appStorage;
+}
+
 export function buildTransferRecipientsCacheKey({
   accountId,
   networkId,
@@ -33,7 +39,7 @@ export function buildTransferRecipientsCacheKey({
 }
 
 /**
- * Dedicated per-key snapshot cache for `/transfer-recipient` responses.
+ * Dedicated per-key map store for `/transfer-recipient` responses.
  *
  * Why migrated out of `onekey-app-storage-v1` (SimpleDbEntityBase):
  * - Previously stored all accounts' recipient lists in one JSON blob inside the
@@ -41,25 +47,24 @@ export function buildTransferRecipientsCacheKey({
  *   all sibling entries and competed with durable user settings/state.
  *
  * Trade-offs:
- * - Dedicated lazy MMKV instance vs SQLite: this cache is small (<= 30 entries),
- *   strictly key-addressed (`accountId__networkId__limit`), and needs no
- *   relational queries or pagination. `createNamespacedSnapshotCache` opens an
- *   isolated MMKV file (`onekey-display-snapshot-transfer-recipients-cache`)
- *   lazily on first use (0 startup cost), writes per key, enforces bounded LRU
- *   + TTL retention, and honors Travel Mode masking.
+ * - Background-owned `createMapStore` vs UI-owned `SnapshotCache` vs SQLite:
+ *   - `SnapshotCache` is owned by the UI runtime (its web/extension backend is
+ *     primed by UI entry points, not the extension background worker, and its
+ *     key charset rejects apostrophes present in HD derivation account IDs).
+ *   - `createMapStore` is background-owned (`kit-bg`): on native it opens a
+ *     dedicated lazy MMKV instance (`onekey-map-transfer-recipients-cache`) on
+ *     first use (0 startup cost), accepts arbitrary string keys (including HD
+ *     derivation paths), writes per key, and honors Travel Mode masking; on
+ *     Desktop/Web/Extension it reads/writes directly through `IndexedDBPromised`
+ *     so Extension MV3 Service Worker restarts retain cached entries.
  * - No read-time legacy migration: entries are purely rebuildable cold-start
  *   UI caches refreshed from `/transfer-recipient`; skipping migration avoids
- *   touching `onekey-app-storage-v1` on the hot path, while `clear()` removes
- *   the legacy key on a best-effort basis.
- * - Stable facade: keeps `SimpleDbEntityTransferRecipientsCache` methods intact
- *   so `ServiceHistory` / `ServiceSetting` require zero contract changes, and
- *   serves as the reference example for shrinking `FROZEN_SIMPLE_DB_ENTITY_NAMES`.
+ *   touching legacy SimpleDB on the hot path, while `clear()` removes the
+ *   legacy key from `$webStorageSimpleDB || appStorage` on a best-effort basis.
  */
-const transferRecipientsSnapshotCache =
-  createNamespacedSnapshotCache<ITransferRecipientsCacheEntry>({
+const transferRecipientsMapStore =
+  createMapStore<ITransferRecipientsCacheEntry>({
     namespace: 'transfer-recipients-cache',
-    maxEntries: TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES,
-    maxAgeMs: TRANSFER_RECIPIENTS_CACHE_MAX_AGE_MS,
   });
 
 /**
@@ -70,6 +75,8 @@ const transferRecipientsSnapshotCache =
  * on a skeleton for the whole server round trip (OK-63452).
  */
 export class SimpleDbEntityTransferRecipientsCache {
+  private readonly mutex = new Mutex();
+
   async getEntry({
     accountId,
     networkId,
@@ -84,29 +91,50 @@ export class SimpleDbEntityTransferRecipientsCache {
       networkId,
       limit,
     });
-    return transferRecipientsSnapshotCache.get(key)?.data;
+    const entry = await transferRecipientsMapStore.get(key);
+    if (!entry) {
+      return undefined;
+    }
+    if (Date.now() - entry.updatedAt > TRANSFER_RECIPIENTS_CACHE_MAX_AGE_MS) {
+      return undefined;
+    }
+    return entry;
   }
 
   async setEntry(
     entry: Omit<ITransferRecipientsCacheEntry, 'updatedAt'>,
   ): Promise<void> {
     const key = buildTransferRecipientsCacheKey(entry);
-    transferRecipientsSnapshotCache.set(key, {
-      ...entry,
-      updatedAt: Date.now(),
+    await this.mutex.runExclusive(async () => {
+      await transferRecipientsMapStore.set(key, {
+        ...entry,
+        updatedAt: Date.now(),
+      });
+      const allEntries = await transferRecipientsMapStore.entries();
+      if (allEntries.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
+        const staleKeys = allEntries
+          .toSorted(([, a], [, b]) => a.updatedAt - b.updatedAt)
+          .slice(0, allEntries.length - TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES)
+          .map(([entryKey]) => entryKey);
+        for (const staleKey of staleKeys) {
+          await transferRecipientsMapStore.delete(staleKey);
+        }
+      }
     });
   }
 
   async clear(): Promise<void> {
-    transferRecipientsSnapshotCache.clear();
-    // Best-effort cleanup of any legacy record left in `onekey-app-storage-v1`
-    // from builds prior to this migration.
-    try {
-      await appStorage.removeItem(
-        getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
-      );
-    } catch {
-      // Ignore cleanup failures for already-absent or unavailable legacy store.
-    }
+    await this.mutex.runExclusive(async () => {
+      await transferRecipientsMapStore.clear();
+      // Best-effort cleanup of any legacy record left in SimpleDB storage
+      // (`OneKeySimpleDB` on web/desktop/ext or `onekey-app-storage-v1` on native).
+      try {
+        await getLegacySimpleDbStorage().removeItem(
+          getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
+        );
+      } catch {
+        // Ignore cleanup failures for already-absent or unavailable legacy store.
+      }
+    });
   }
 }

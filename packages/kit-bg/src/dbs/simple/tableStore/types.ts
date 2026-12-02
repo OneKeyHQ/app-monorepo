@@ -1,3 +1,5 @@
+export const KNOWN_TABLE_STORE_NAMES = ['browser_history'] as const;
+
 export type ITableColumnType = 'TEXT' | 'INTEGER' | 'REAL';
 
 export type ITableSortDirection = 'asc' | 'desc';

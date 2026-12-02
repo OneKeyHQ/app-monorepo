@@ -1,7 +1,8 @@
+import { Mutex } from 'async-mutex';
 import { isFunction, isString, uniqBy } from 'lodash';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import type { IBrowserHistory } from '@onekeyhq/shared/types/discovery';
 
@@ -23,6 +24,12 @@ interface IBrowserHistoryRow {
 
 const LEGACY_SIMPLE_DB_ENTITY_NAME = 'browserHistory';
 
+function getLegacySimpleDbStorage() {
+  // Match SimpleDbEntityBase: Desktop/Web/Extension stored SimpleDb entities
+  // in `$webStorageSimpleDB` (`OneKeySimpleDB`), while native used `appStorage`.
+  return storageHub.$webStorageSimpleDB || storageHub.appStorage;
+}
+
 /**
  * Row-oriented table store for browser visit history.
  *
@@ -41,11 +48,11 @@ const LEGACY_SIMPLE_DB_ENTITY_NAME = 'browserHistory';
  *     pagination, multi-tab transactions, and MV3 Service Worker support with
  *     zero WASM bundle overhead and no COOP/COEP header requirements.
  * - One-time idempotent legacy migration: on first access, any existing legacy
- *   record in `onekey-app-storage-v1` is copied into the table store and then
- *   removed from `appStorage`, preserving user history seamlessly.
- * - Stable facade: keeps `getRawData` / `setRawData` / `clearRawData` /
- *   `addEntries` / `removeEntry` compatible for existing callers while adding
- *   paged `getPage` for `ServiceDiscovery.fetchHistoryData`.
+ *   record in the legacy SimpleDB store (`$webStorageSimpleDB || appStorage`)
+ *   is copied into the table store and then removed, preserving user history.
+ * - Mutex serialization: all mutations (`addEntries`, `removeEntry`,
+ *   `setRawData`, `clearRawData`) run exclusively so a concurrent clear cannot
+ *   be repopulated by an in-flight `addEntries` read-then-write.
  */
 const browserHistoryTableStore = createTableStore<IBrowserHistoryRow>({
   tableName: 'browser_history',
@@ -124,6 +131,8 @@ function buildRowsWithSortOrder(
 }
 
 export class SimpleDbEntityBrowserHistory {
+  private readonly mutex = new Mutex();
+
   private legacyMigrationPromise: Promise<void> | undefined;
 
   private legacyMigrated = false;
@@ -140,10 +149,11 @@ export class SimpleDbEntityBrowserHistory {
         }
         if (!this.legacyMigrationPromise) {
           this.legacyMigrationPromise = (async () => {
+            const legacyStorage = getLegacySimpleDbStorage();
             const legacyKey = getSimpleDbEntityKey(
               LEGACY_SIMPLE_DB_ENTITY_NAME,
             );
-            const legacyRaw = await appStorage.getItem(legacyKey);
+            const legacyRaw = await legacyStorage.getItem(legacyKey);
             const legacyEntries = parseLegacyBrowserHistories(legacyRaw);
             if (legacyEntries && legacyEntries.length > 0) {
               const existingCount = await browserHistoryTableStore.count();
@@ -156,7 +166,7 @@ export class SimpleDbEntityBrowserHistory {
             }
             if (legacyRaw !== null && legacyRaw !== undefined) {
               try {
-                await appStorage.removeItem(legacyKey);
+                await legacyStorage.removeItem(legacyKey);
               } catch {
                 // Best effort: rows are already persisted in the table store.
               }
@@ -208,69 +218,82 @@ export class SimpleDbEntityBrowserHistory {
           rawData: IBrowserHistories | null | undefined,
         ) => IBrowserHistories | Promise<IBrowserHistories>),
   ): Promise<IBrowserHistories | undefined> {
-    await this.ensureLegacyMigrated();
-    const environment = await travelModeManager.getRuntimeEnvironment();
-    return environment.persistence.run({
-      operation: async () => {
-        const nextData = isFunction(dataOrBuilder)
-          ? await dataOrBuilder(await this.getRawData())
-          : dataOrBuilder;
-        const rows = buildRowsWithSortOrder(nextData?.data ?? [], 0);
-        await browserHistoryTableStore.replaceAll(rows);
-        return { data: rows.map(toBrowserHistory) };
-      },
-      onBlocked: () => undefined,
+    return this.mutex.runExclusive(async () => {
+      await this.ensureLegacyMigrated();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const currentRows = isFunction(dataOrBuilder)
+            ? await browserHistoryTableStore.list()
+            : undefined;
+          const nextData = isFunction(dataOrBuilder)
+            ? await dataOrBuilder({
+                data: (currentRows ?? []).map(toBrowserHistory),
+              })
+            : dataOrBuilder;
+          const rows = buildRowsWithSortOrder(nextData?.data ?? [], 0);
+          await browserHistoryTableStore.replaceAll(rows);
+          return { data: rows.map(toBrowserHistory) };
+        },
+        onBlocked: () => undefined,
+      });
     });
   }
 
   @backgroundMethod()
   async clearRawData(): Promise<void> {
-    await browserHistoryTableStore.clear();
-    this.legacyMigrated = true;
-    try {
-      await appStorage.removeItem(
-        getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
-      );
-    } catch {
-      // Best-effort cleanup of any legacy record.
-    }
+    await this.mutex.runExclusive(async () => {
+      await browserHistoryTableStore.clear();
+      this.legacyMigrated = true;
+      try {
+        await getLegacySimpleDbStorage().removeItem(
+          getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
+        );
+      } catch {
+        // Best-effort cleanup of any legacy record.
+      }
+    });
   }
 
   @backgroundMethod()
   async addEntries(entries: IBrowserHistory[]): Promise<boolean> {
-    await this.ensureLegacyMigrated();
-    const environment = await travelModeManager.getRuntimeEnvironment();
-    return environment.persistence.run({
-      operation: async () => {
-        const newestEntries = uniqBy(entries.toReversed(), ({ url }) => url);
-        if (newestEntries.length === 0) {
+    return this.mutex.runExclusive(async () => {
+      await this.ensureLegacyMigrated();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const newestEntries = uniqBy(entries.toReversed(), ({ url }) => url);
+          if (newestEntries.length === 0) {
+            return true;
+          }
+          const [topRow] = await browserHistoryTableStore.list({ limit: 1 });
+          const baseSortOrder = Math.max(
+            Date.now() * 1000,
+            (topRow?.sortOrder ?? 0) + 1,
+          );
+          const rows = buildRowsWithSortOrder(newestEntries, baseSortOrder);
+          await browserHistoryTableStore.upsertMany(rows, {
+            conflictKey: 'url',
+          });
           return true;
-        }
-        const [topRow] = await browserHistoryTableStore.list({ limit: 1 });
-        const baseSortOrder = Math.max(
-          Date.now() * 1000,
-          (topRow?.sortOrder ?? 0) + 1,
-        );
-        const rows = buildRowsWithSortOrder(newestEntries, baseSortOrder);
-        await browserHistoryTableStore.upsertMany(rows, {
-          conflictKey: 'url',
-        });
-        return true;
-      },
-      onBlocked: () => false,
+        },
+        onBlocked: () => false,
+      });
     });
   }
 
   @backgroundMethod()
   async removeEntry(id: string): Promise<boolean> {
-    await this.ensureLegacyMigrated();
-    const environment = await travelModeManager.getRuntimeEnvironment();
-    return environment.persistence.run({
-      operation: async () => {
-        await browserHistoryTableStore.deleteById(id);
-        return true;
-      },
-      onBlocked: () => false,
+    return this.mutex.runExclusive(async () => {
+      await this.ensureLegacyMigrated();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          await browserHistoryTableStore.deleteById(id);
+          return true;
+        },
+        onBlocked: () => false,
+      });
     });
   }
 }

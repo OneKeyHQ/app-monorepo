@@ -1,7 +1,8 @@
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
-import { assertValidTableIdentifier } from './types';
+import { KNOWN_TABLE_STORE_NAMES, assertValidTableIdentifier } from './types';
 
 import type {
   ITableListOptions,
@@ -11,6 +12,7 @@ import type {
 } from './types';
 
 const TABLE_STORE_IDB_VERSION = 1;
+const registeredTableStores = new Map<string, () => Promise<void>>();
 
 /**
  * Desktop / Web / Extension table store backed by browser-native IndexedDB
@@ -76,6 +78,19 @@ export function createTableStore<TRow extends Record<string, any>>(
     });
   }
 
+  const clearTable = async (): Promise<void> => {
+    await runWithPersistence(
+      async (db) => {
+        // Use IndexedDBPromised.clear() so space-freeing cleanup still succeeds
+        // when the storage-full guard is active.
+        await db.clear(tableName);
+      },
+      () => undefined,
+    );
+  };
+
+  registeredTableStores.set(tableName, clearTable);
+
   return {
     async upsertMany(
       rows: readonly TRow[],
@@ -119,6 +134,10 @@ export function createTableStore<TRow extends Record<string, any>>(
     },
 
     async replaceAll(rows: readonly TRow[]): Promise<void> {
+      if (rows.length === 0) {
+        await clearTable();
+        return;
+      }
       await runWithPersistence(
         async (db) => {
           const tx = db.transaction([tableName], 'readwrite');
@@ -136,9 +155,9 @@ export function createTableStore<TRow extends Record<string, any>>(
     async deleteById(id: string | number): Promise<void> {
       await runWithPersistence(
         async (db) => {
-          const tx = db.transaction([tableName], 'readwrite');
-          await tx.objectStore(tableName).delete(id);
-          await tx.done;
+          // Use IndexedDBPromised.delete() so single-row deletion works under
+          // the storage-full guard.
+          await db.delete(tableName, id);
         },
         () => undefined,
       );
@@ -208,15 +227,32 @@ export function createTableStore<TRow extends Record<string, any>>(
       );
     },
 
-    async clear(): Promise<void> {
-      await runWithPersistence(
-        async (db) => {
-          const tx = db.transaction([tableName], 'readwrite');
-          await tx.objectStore(tableName).clear();
-          await tx.done;
-        },
-        () => undefined,
-      );
-    },
+    clear: clearTable,
   };
+}
+
+export async function clearAllTableStoresForAppReset(): Promise<void> {
+  const cleared = new Set<string>();
+  for (const [name, clearFn] of registeredTableStores.entries()) {
+    await clearFn();
+    cleared.add(name);
+  }
+  const idbFactory = globalThis.indexedDB;
+  if (!idbFactory) {
+    return;
+  }
+  for (const name of KNOWN_TABLE_STORE_NAMES) {
+    if (!cleared.has(name)) {
+      const dbName = `onekey-table-store-${name}-v${TABLE_STORE_IDB_VERSION}`;
+      await new Promise<void>((resolve, reject) => {
+        const req = idbFactory.deleteDatabase(dbName);
+        req.onsuccess = () => resolve();
+        req.onerror = () =>
+          reject(
+            req.error ?? new OneKeyLocalError(`Failed to delete ${dbName}`),
+          );
+        req.onblocked = () => resolve();
+      });
+    }
+  }
 }

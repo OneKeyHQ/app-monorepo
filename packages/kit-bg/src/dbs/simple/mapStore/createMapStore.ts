@@ -1,8 +1,10 @@
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import {
   DEFAULT_MAP_STORE_MAX_VALUE_BYTES,
+  KNOWN_MAP_STORE_NAMESPACES,
   assertValidMapNamespace,
   serializeMapStoreValue,
 } from './types';
@@ -11,6 +13,7 @@ import type { IMapStore, IMapStoreOptions } from './types';
 
 const MAP_STORE_IDB_VERSION = 1;
 const MAP_STORE_OBJECT_STORE_NAME = 'entries';
+const registeredMapStores = new Map<string, () => Promise<void>>();
 
 interface IMapStoreRecord {
   key: string;
@@ -66,6 +69,17 @@ export function createMapStore<TValue>(
     });
   }
 
+  const clearStore = async (): Promise<void> => {
+    await runWithPersistence(
+      async (db) => {
+        await db.clear(MAP_STORE_OBJECT_STORE_NAME);
+      },
+      () => undefined,
+    );
+  };
+
+  registeredMapStores.set(namespace, clearStore);
+
   return {
     async get(key: string): Promise<TValue | undefined> {
       return runWithPersistence(
@@ -114,9 +128,7 @@ export function createMapStore<TValue>(
     async delete(key: string): Promise<void> {
       await runWithPersistence(
         async (db) => {
-          const tx = db.transaction([MAP_STORE_OBJECT_STORE_NAME], 'readwrite');
-          await tx.objectStore(MAP_STORE_OBJECT_STORE_NAME).delete(key);
-          await tx.done;
+          await db.delete(MAP_STORE_OBJECT_STORE_NAME, key);
         },
         () => undefined,
       );
@@ -158,15 +170,32 @@ export function createMapStore<TValue>(
       );
     },
 
-    async clear(): Promise<void> {
-      await runWithPersistence(
-        async (db) => {
-          const tx = db.transaction([MAP_STORE_OBJECT_STORE_NAME], 'readwrite');
-          await tx.objectStore(MAP_STORE_OBJECT_STORE_NAME).clear();
-          await tx.done;
-        },
-        () => undefined,
-      );
-    },
+    clear: clearStore,
   };
+}
+
+export async function clearAllMapStoresForAppReset(): Promise<void> {
+  const cleared = new Set<string>();
+  for (const [namespace, clearFn] of registeredMapStores.entries()) {
+    await clearFn();
+    cleared.add(namespace);
+  }
+  const idbFactory = globalThis.indexedDB;
+  if (!idbFactory) {
+    return;
+  }
+  for (const namespace of KNOWN_MAP_STORE_NAMESPACES) {
+    if (!cleared.has(namespace)) {
+      const dbName = `onekey-map-${namespace}-v${MAP_STORE_IDB_VERSION}`;
+      await new Promise<void>((resolve, reject) => {
+        const req = idbFactory.deleteDatabase(dbName);
+        req.onsuccess = () => resolve();
+        req.onerror = () =>
+          reject(
+            req.error ?? new OneKeyLocalError(`Failed to delete ${dbName}`),
+          );
+        req.onblocked = () => resolve();
+      });
+    }
+  }
 }

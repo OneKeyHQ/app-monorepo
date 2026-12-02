@@ -4,19 +4,48 @@ import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
 
 import { SimpleDbEntityBrowserHistory } from './SimpleDbEntityBrowserHistory';
 
+const mockWebSimpleDbStore = new Map<string, string>();
 const mockAppStorageStore = new Map<string, string>();
-const mockGetItem = jest.fn(
+
+const mockWebSimpleDbGetItem = jest.fn(
+  async (key: string) => mockWebSimpleDbStore.get(key) ?? null,
+);
+const mockWebSimpleDbRemoveItem = jest.fn(async (key: string) => {
+  mockWebSimpleDbStore.delete(key);
+});
+const mockAppStorageGetItem = jest.fn(
   async (key: string) => mockAppStorageStore.get(key) ?? null,
 );
-const mockRemoveItem = jest.fn(async (key: string) => {
+const mockAppStorageRemoveItem = jest.fn(async (key: string) => {
   mockAppStorageStore.delete(key);
 });
 
+const mockStorageHub: {
+  $webStorageSimpleDB:
+    | {
+        getItem: (key: string) => Promise<string | null>;
+        removeItem: (key: string) => Promise<void>;
+      }
+    | undefined;
+  appStorage: {
+    getItem: (key: string) => Promise<string | null>;
+    removeItem: (key: string) => Promise<void>;
+  };
+} = {
+  $webStorageSimpleDB: {
+    getItem: (key: string) => mockWebSimpleDbGetItem(key),
+    removeItem: (key: string) => mockWebSimpleDbRemoveItem(key),
+  },
+  appStorage: {
+    getItem: (key: string) => mockAppStorageGetItem(key),
+    removeItem: (key: string) => mockAppStorageRemoveItem(key),
+  },
+};
+
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
-  default: {
-    getItem: (key: string) => mockGetItem(key),
-    removeItem: (key: string) => mockRemoveItem(key),
+  get storageHub() {
+    return mockStorageHub;
   },
 }));
 
@@ -25,14 +54,19 @@ describe('SimpleDbEntityBrowserHistory (tableStore)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockWebSimpleDbStore.clear();
     mockAppStorageStore.clear();
+    mockStorageHub.$webStorageSimpleDB = {
+      getItem: (key: string) => mockWebSimpleDbGetItem(key),
+      removeItem: (key: string) => mockWebSimpleDbRemoveItem(key),
+    };
     const entity = new SimpleDbEntityBrowserHistory();
     await entity.clearRawData();
     jest.clearAllMocks();
   });
 
-  it('migrates legacy appStorage entries once and removes the legacy key', async () => {
-    mockAppStorageStore.set(
+  it('migrates legacy records from $webStorageSimpleDB on web/desktop/ext and removes the legacy key', async () => {
+    mockWebSimpleDbStore.set(
       legacyKey,
       JSON.stringify({
         data: {
@@ -66,16 +100,42 @@ describe('SimpleDbEntityBrowserHistory (tableStore)', () => {
         createdAt: 200,
       },
     ]);
-    expect(mockRemoveItem).toHaveBeenCalledWith(legacyKey);
+    expect(mockWebSimpleDbRemoveItem).toHaveBeenCalledWith(legacyKey);
+    expect(mockAppStorageGetItem).not.toHaveBeenCalled();
 
-    // Subsequent reads do not touch legacy appStorage again.
-    mockGetItem.mockClear();
+    // Subsequent reads do not touch legacy storage again.
+    mockWebSimpleDbGetItem.mockClear();
     const full = await entity.getRawData();
     expect(full?.data.map((i) => i.id)).toEqual(['legacy-2', 'legacy-1']);
-    expect(mockGetItem).not.toHaveBeenCalled();
+    expect(mockWebSimpleDbGetItem).not.toHaveBeenCalled();
   });
 
-  it('adds deduplicated entries newest-first, removes by id, and supports paged reads', async () => {
+  it('falls back to appStorage on native when $webStorageSimpleDB is undefined', async () => {
+    mockStorageHub.$webStorageSimpleDB = undefined;
+    mockAppStorageStore.set(
+      legacyKey,
+      JSON.stringify({
+        data: {
+          data: [
+            {
+              id: 'native-1',
+              title: 'Native',
+              url: 'https://native.example',
+              createdAt: 100,
+            },
+          ],
+        },
+        updatedAt: 100,
+      }),
+    );
+
+    const entity = new SimpleDbEntityBrowserHistory();
+    const raw = await entity.getRawData();
+    expect(raw?.data.map((i) => i.id)).toEqual(['native-1']);
+    expect(mockAppStorageRemoveItem).toHaveBeenCalledWith(legacyKey);
+  });
+
+  it('adds deduplicated entries newest-first, removes by id, and serializes clearRawData after addEntries', async () => {
     const entity = new SimpleDbEntityBrowserHistory();
 
     await entity.addEntries([
@@ -93,5 +153,15 @@ describe('SimpleDbEntityBrowserHistory (tableStore)', () => {
     const afterRemove = await entity.getPage({ limit: 10, offset: 0 });
     expect(afterRemove.total).toBe(1);
     expect(afterRemove.data[0].id).toBe('3');
+
+    // Overlapping addEntries followed by clearRawData must leave history empty.
+    const addPromise = entity.addEntries([
+      { id: '4', title: 'Race', url: 'https://race.example', createdAt: 40 },
+    ]);
+    const clearPromise = entity.clearRawData();
+    await Promise.all([addPromise, clearPromise]);
+    const afterClear = await entity.getPage({ limit: 10, offset: 0 });
+    expect(afterClear.total).toBe(0);
+    expect(afterClear.data).toEqual([]);
   });
 });

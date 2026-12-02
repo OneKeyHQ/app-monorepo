@@ -2,6 +2,10 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 export const DEFAULT_MAP_STORE_MAX_VALUE_BYTES = 64 * 1024;
 
+export const KNOWN_MAP_STORE_NAMESPACES = [
+  'transfer-recipients-cache',
+] as const;
+
 export interface IMapStoreOptions {
   /**
    * Lowercase, hyphen/underscore-safe namespace for the isolated store.

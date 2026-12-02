@@ -1,45 +1,38 @@
+import 'fake-indexeddb/auto';
+
 import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
 
 import {
   SimpleDbEntityTransferRecipientsCache,
-  buildTransferRecipientsCacheKey,
+  TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES,
 } from './SimpleDbEntityTransferRecipientsCache';
 
-const mockCacheStore = new Map<string, { data: unknown; updatedAt: number }>();
-const mockCacheGet = jest.fn((key: string) => mockCacheStore.get(key));
-const mockCacheSet = jest.fn((key: string, data: unknown) => {
-  mockCacheStore.set(key, { data, updatedAt: Date.now() });
-});
-const mockCacheClear = jest.fn(() => {
-  mockCacheStore.clear();
-});
 const mockRemoveItem = jest.fn(async (_key: string) => undefined);
-
-jest.mock('@onekeyhq/shared/src/storage/SnapshotCache', () => ({
-  createNamespacedSnapshotCache: jest.fn(() => ({
-    get: (key: string) => mockCacheGet(key),
-    set: (key: string, data: unknown) => mockCacheSet(key, data),
-    clear: () => mockCacheClear(),
-  })),
-}));
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
-  default: {
-    removeItem: (key: string) => mockRemoveItem(key),
+  storageHub: {
+    $webStorageSimpleDB: {
+      removeItem: (key: string) => mockRemoveItem(key),
+    },
+    appStorage: {
+      removeItem: (key: string) => mockRemoveItem(key),
+    },
   },
 }));
 
-describe('SimpleDbEntityTransferRecipientsCache (isolated snapshot cache)', () => {
-  beforeEach(() => {
+describe('SimpleDbEntityTransferRecipientsCache (mapStore)', () => {
+  beforeEach(async () => {
     jest.clearAllMocks();
-    mockCacheStore.clear();
+    const cache = new SimpleDbEntityTransferRecipientsCache();
+    await cache.clear();
+    jest.clearAllMocks();
   });
 
-  it('stores and reads entries per account/network/limit key without touching appStorage', async () => {
+  it('persists derived HD account IDs containing apostrophes and reads them back', async () => {
     const cache = new SimpleDbEntityTransferRecipientsCache();
     const params = {
-      accountId: 'acc-1',
+      accountId: "hd-1--m/44'/60'/0'/0/0",
       networkId: 'evm--1',
       limit: 10,
     };
@@ -50,22 +43,52 @@ describe('SimpleDbEntityTransferRecipientsCache (isolated snapshot cache)', () =
       lastUsedDeriveType: 'default',
     });
 
-    const key = buildTransferRecipientsCacheKey(params);
-    expect(mockCacheSet).toHaveBeenCalledWith(
-      key,
-      expect.objectContaining({
-        ...params,
-        lastUsedDeriveType: 'default',
-      }),
-    );
-
     const entry = await cache.getEntry(params);
     expect(entry?.data).toHaveLength(1);
     expect(entry?.lastUsedDeriveType).toBe('default');
     expect(mockRemoveItem).not.toHaveBeenCalled();
   });
 
-  it('clears both the isolated cache and any legacy SimpleDb record', async () => {
+  it('evicts oldest entries beyond TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES', async () => {
+    const cache = new SimpleDbEntityTransferRecipientsCache();
+    const nowSpy = jest.spyOn(Date, 'now');
+    let clock = 1000;
+    nowSpy.mockImplementation(() => {
+      clock += 10;
+      return clock;
+    });
+
+    try {
+      for (let i = 0; i <= TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES; i += 1) {
+        await cache.setEntry({
+          accountId: `acc-${i}`,
+          networkId: 'evm--1',
+          limit: 10,
+          data: [],
+        });
+      }
+
+      // Oldest entry (`acc-0`) was evicted; newest remains.
+      expect(
+        await cache.getEntry({
+          accountId: 'acc-0',
+          networkId: 'evm--1',
+          limit: 10,
+        }),
+      ).toBeUndefined();
+      expect(
+        await cache.getEntry({
+          accountId: `acc-${TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES}`,
+          networkId: 'evm--1',
+          limit: 10,
+        }),
+      ).toBeDefined();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('clears both mapStore and any legacy SimpleDb record', async () => {
     const cache = new SimpleDbEntityTransferRecipientsCache();
     await cache.setEntry({
       accountId: 'acc-1',
@@ -76,7 +99,6 @@ describe('SimpleDbEntityTransferRecipientsCache (isolated snapshot cache)', () =
 
     await cache.clear();
 
-    expect(mockCacheClear).toHaveBeenCalledTimes(1);
     expect(mockRemoveItem).toHaveBeenCalledWith(
       getSimpleDbEntityKey('transferRecipientsCache'),
     );
