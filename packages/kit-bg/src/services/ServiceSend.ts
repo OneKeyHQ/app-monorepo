@@ -3870,6 +3870,25 @@ class ServiceSend extends ServiceBase {
     return vault.getBulkSendMaxTransfersPerTx({ isNativeToken, isSameAmount });
   }
 
+  // The txs of a bulk send are built together and signed one after another,
+  // and a TRON tx is refused by the node about 11 minutes after it was built
+  // (TRON_TX_EXPIRATION_TIME). Builds the transfer of an unsigned tx again
+  // right before its turn; everything else of the tx stays, the uuid
+  // included, so an earlier broadcast of it is still found.
+  @backgroundMethod()
+  async rebuildBulkSendTransferTx(params: {
+    networkId: string;
+    accountId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<IUnsignedTxPro> {
+    const { networkId, accountId, unsignedTx } = params;
+    const { transfersInfo } = unsignedTx;
+    if (!transfersInfo?.length) return unsignedTx;
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    const encodedTx = await vault.buildEncodedTx({ transfersInfo });
+    return { ...unsignedTx, encodedTx };
+  }
+
   @backgroundMethod()
   @toastIfError()
   async prepareBulkSendTransferTxs(params: {

@@ -568,8 +568,25 @@ function BaseBulkSendReview({
       tronConfirmPageExitRef.current = Promise.resolve();
 
       for (let i = 0, len = txs.length; i < len; i += 1) {
-        const unsignedTx = txs[i];
+        let unsignedTx = txs[i];
         const isFirstTx = i === 0;
+
+        // The transfers were built for this page and a node refuses a TRON
+        // tx about 11 minutes after it was built, which a long list does not
+        // make: each tx waits for the confirmations before it. A transfer is
+        // built again when its turn comes.
+        if (unsignedTx.transfersInfo?.length) {
+          try {
+            unsignedTx =
+              await backgroundApiProxy.serviceSend.rebuildBulkSendTransferTx({
+                networkId: networkId ?? '',
+                accountId: accountId ?? '',
+                unsignedTx,
+              });
+          } catch {
+            // The tx as built before goes on; the node has the last word
+          }
+        }
 
         // Set fee info from Review page estimation
         // This is critical for multi-tx scenarios where later txs can't estimate fee

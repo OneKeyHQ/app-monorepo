@@ -69,6 +69,7 @@ import { EEarlierBroadcastAttempt } from '../../types';
 import { EErc20MethodSelectors } from '../evm/decoder/abi';
 
 import {
+  assertTronContractCallTx,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
 } from './bulkSendUtils';
@@ -591,10 +592,21 @@ export default class Vault extends VaultBase {
       transaction = await build(feeLimit);
     }
 
-    return this._extendTxExpiration({
+    const finalTransaction = await this._extendTxExpiration({
       transaction,
       expiration: TRON_TX_EXPIRATION_TIME,
     });
+    // Checked last, on the tx that goes to the signer. A rebuild after the
+    // user confirmed (energy rental) passes through here as well.
+    assertTronContractCallTx({
+      transaction: finalTransaction,
+      from,
+      contractAddress,
+      methodSignature,
+      parameters,
+      callValue,
+    });
+    return finalTransaction;
   }
 
   private async _buildNativeBatchTransfer(params: {

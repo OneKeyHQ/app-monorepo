@@ -1,12 +1,16 @@
+import { defaultAbiCoder } from '@ethersproject/abi';
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
+import TronWeb from 'tronweb';
 
 import {
   TRON_DEFAULT_FEE_LIMIT,
   TRON_MAX_FEE_LIMIT,
 } from '@onekeyhq/shared/src/consts/chainConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
+import type { Types } from 'tronweb';
 
 // Headroom over the simulated energy. Energy moves between the simulation
 // and the block: a recipient that spends its last token in between costs a
@@ -107,4 +111,120 @@ export function getTronBulkSendMaxTransfersPerTx({
     isSameAmount,
   });
   return maxTransfersPerTx ? Math.min(maxTransfersPerTx, deviceMax) : deviceMax;
+}
+
+export type ITronContractCallParameter = { type: string; value: unknown };
+
+const toEvmAddressHex = (address: unknown) =>
+  TronWeb.utils.address.toHex(address as string).replace(/^41/, '0x');
+
+// Call data of a contract call, encoded the way TronWeb's
+// transactionBuilder.triggerSmartContract encodes it on the server: base58
+// addresses become EVM hex, tuple members are passed as they are.
+export function encodeTronContractCallData({
+  methodSignature,
+  parameters,
+}: {
+  methodSignature: string;
+  parameters: ITronContractCallParameter[];
+}): string {
+  const values = parameters.map(({ type, value }) => {
+    if (type === 'address') {
+      return toEvmAddressHex(value);
+    }
+    if (type === 'address[]') {
+      return (value as unknown[]).map(toEvmAddressHex);
+    }
+    return value;
+  });
+  const selector = TronWeb.utils.ethersUtils
+    .keccak256(Buffer.from(methodSignature, 'utf-8'))
+    .slice(2, 10);
+  const encoded = defaultAbiCoder.encode(
+    parameters.map(({ type }) => type),
+    values,
+  );
+  return `${selector}${encoded.slice(2)}`;
+}
+
+const isSameTronAddress = (a: string | undefined, b: string) =>
+  Boolean(a) &&
+  TronWeb.utils.address.toHex(a as string).toLowerCase() ===
+    TronWeb.utils.address.toHex(b).toLowerCase();
+
+type ITronContractCallRequest = {
+  from: string;
+  contractAddress: string;
+  methodSignature: string;
+  parameters: ITronContractCallParameter[];
+  // sun
+  callValue?: string;
+};
+
+// What sets the tx apart from the contract call that was asked for, if
+// anything does.
+function getTronContractCallTxMismatch({
+  transaction,
+  from,
+  contractAddress,
+  methodSignature,
+  parameters,
+  callValue,
+}: ITronContractCallRequest & {
+  transaction: Types.Transaction;
+}): string | undefined {
+  const contracts = transaction?.raw_data?.contract;
+  const contract =
+    Array.isArray(contracts) && contracts.length === 1
+      ? contracts[0]
+      : undefined;
+  if (contract?.type !== 'TriggerSmartContract') {
+    return 'contract type';
+  }
+  const call = contract.parameter?.value as
+    | Partial<Types.TriggerSmartContract>
+    | undefined;
+  if (!isSameTronAddress(call?.owner_address, from)) {
+    return 'sender';
+  }
+  if (!isSameTronAddress(call?.contract_address, contractAddress)) {
+    return 'contract address';
+  }
+  if (!new BigNumber(call?.call_value ?? 0).isEqualTo(callValue ?? 0)) {
+    return 'amount';
+  }
+  if (call?.call_token_value || call?.token_id) {
+    return 'token amount';
+  }
+  if (
+    (call?.data ?? '').toLowerCase() !==
+    encodeTronContractCallData({ methodSignature, parameters }).toLowerCase()
+  ) {
+    return 'call data';
+  }
+  // The txID is the digest that gets signed: it has to be the hash of the
+  // fields checked above.
+  try {
+    if (TronWeb.utils.transaction.txCheck(transaction)) {
+      return undefined;
+    }
+  } catch {
+    // A tx that cannot be serialized has no digest to stand for
+  }
+  return 'transaction id';
+}
+
+// Throws unless the tx is the contract call that was asked for. The wallet
+// proxy builds the tx and a software wallet signs its txID as it comes, so
+// both what the tx does and what its txID stands for are checked against
+// the request made here.
+export function assertTronContractCallTx(
+  params: ITronContractCallRequest & { transaction: Types.Transaction },
+) {
+  const mismatch = getTronContractCallTxMismatch(params);
+  if (mismatch) {
+    throw new OneKeyLocalError(
+      `The transaction built by the server does not match the request: ${mismatch}`,
+    );
+  }
 }

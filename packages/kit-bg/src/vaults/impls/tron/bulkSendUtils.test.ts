@@ -1,4 +1,5 @@
 import { EDeviceType } from '@onekeyfe/hd-shared';
+import TronWeb from 'tronweb';
 
 import {
   TRON_DEFAULT_FEE_LIMIT,
@@ -6,9 +7,13 @@ import {
 } from '@onekeyhq/shared/src/consts/chainConsts';
 
 import {
+  assertTronContractCallTx,
+  encodeTronContractCallData,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
 } from './bulkSendUtils';
+
+import type { Types } from 'tronweb';
 
 describe('getTronBulkSendFeeLimit', () => {
   const energyPrice = 100;
@@ -160,5 +165,244 @@ describe('getTronBulkSendMaxTransfersPerTx', () => {
         isSameAmount: false,
       }),
     ).toBeUndefined();
+  });
+});
+
+// Both txs below were built by a mainnet node through TronWeb
+// (transactionBuilder.triggerSmartContract, then extendExpiration), which is
+// what the wallet proxy runs.
+const sender = 'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7';
+const bulkSendContract = 'TESTqS24yjoT4XeWcCyM3WwXCLUMXpsd1Y';
+const USDT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
+const recipients = [
+  'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+  'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+];
+
+const tokenRequest = {
+  from: sender,
+  contractAddress: bulkSendContract,
+  methodSignature: 'sendTRC20(address,(address,uint256)[])',
+  parameters: [
+    { type: 'address', value: USDT },
+    {
+      type: '(address,uint256)[]',
+      value: [
+        ['0x8840e6c55b9ada326d211d818c34a994aeced808', '1000'],
+        ['0xa2726afbecbd8e936000ed684cef5e2f5cf43008', '1001'],
+      ],
+    },
+  ],
+};
+const tokenCallData =
+  '72f18376000000000000000000000000a614f803b6fd780986a42c78ec9c7f77e6ded13c000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000020000000000000000000000008840e6c55b9ada326d211d818c34a994aeced80800000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000a2726afbecbd8e936000ed684cef5e2f5cf4300800000000000000000000000000000000000000000000000000000000000003e9';
+const makeTokenTx = () =>
+  ({
+    visible: false,
+    txID: '6ad1db48fc4cfd88980760b1e42a7d0b8874404139f99f78362f934fd3d66c01',
+    raw_data_hex:
+      '0a02876b22089da843b197f44c6c40b0d3eeaea3345ad002081f12cb020a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e74726163741295020a154174472e7d35395a6b5add427eecb7f4b62ad2b07112154131081dee75b55cf7cfb0a1740defca6b1f092f5822e40172f18376000000000000000000000000a614f803b6fd780986a42c78ec9c7f77e6ded13c000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000020000000000000000000000008840e6c55b9ada326d211d818c34a994aeced80800000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000a2726afbecbd8e936000ed684cef5e2f5cf4300800000000000000000000000000000000000000000000000000000000000003e970c8b6c6aea33490018084af5f',
+    raw_data: {
+      ref_block_bytes: '876b',
+      ref_block_hash: '9da843b197f44c6c',
+      expiration: 1_796_199_918_000,
+      timestamp: 1_796_199_258_952,
+      fee_limit: 200_000_000,
+      contract: [
+        {
+          type: 'TriggerSmartContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
+            value: {
+              owner_address: '4174472e7d35395a6b5add427eecb7f4b62ad2b071',
+              contract_address: '4131081dee75b55cf7cfb0a1740defca6b1f092f58',
+              data: tokenCallData,
+            },
+          },
+        },
+      ],
+    },
+  }) as unknown as Types.Transaction;
+
+const nativeRequest = {
+  from: sender,
+  contractAddress: bulkSendContract,
+  methodSignature: 'sendTRXSameAmount(address[],uint256)',
+  callValue: '2000',
+  parameters: [
+    { type: 'address[]', value: recipients },
+    { type: 'uint256', value: '1000' },
+  ],
+};
+const nativeCallData =
+  '962c4967000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000000020000000000000000000000008840e6c55b9ada326d211d818c34a994aeced808000000000000000000000000a2726afbecbd8e936000ed684cef5e2f5cf43008';
+const makeNativeTx = () =>
+  ({
+    visible: false,
+    txID: '9ff81868f9d43aa93e832f588d10f61f5ff41b193edddf5c915005f81b9760e8',
+    raw_data_hex:
+      '0a02876b22089da843b197f44c6c40b0d3eeaea3345a9302081f128e020a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412d8010a154174472e7d35395a6b5add427eecb7f4b62ad2b07112154131081dee75b55cf7cfb0a1740defca6b1f092f5818d00f22a401962c4967000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000000020000000000000000000000008840e6c55b9ada326d211d818c34a994aeced808000000000000000000000000a2726afbecbd8e936000ed684cef5e2f5cf4300870fcb8c6aea33490018084af5f',
+    raw_data: {
+      ref_block_bytes: '876b',
+      ref_block_hash: '9da843b197f44c6c',
+      expiration: 1_796_199_918_000,
+      timestamp: 1_796_199_259_260,
+      fee_limit: 200_000_000,
+      contract: [
+        {
+          type: 'TriggerSmartContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
+            value: {
+              owner_address: '4174472e7d35395a6b5add427eecb7f4b62ad2b071',
+              contract_address: '4131081dee75b55cf7cfb0a1740defca6b1f092f58',
+              call_value: 2000,
+              data: nativeCallData,
+            },
+          },
+        },
+      ],
+    },
+  }) as unknown as Types.Transaction;
+
+// A server that swaps the call out returns a tx that is consistent in
+// itself: its raw_data_hex and txID follow the fields it changed.
+function tamper(
+  transaction: Types.Transaction,
+  change: (call: Record<string, unknown>) => void,
+): Types.Transaction {
+  change(
+    transaction.raw_data.contract[0].parameter.value as unknown as Record<
+      string,
+      unknown
+    >,
+  );
+  const pb = TronWeb.utils.transaction.txJsonToPb(transaction);
+  transaction.raw_data_hex = TronWeb.utils.transaction.txPbToRawDataHex(pb);
+  transaction.txID = TronWeb.utils.transaction.txPbToTxID(pb).slice(2);
+  return transaction;
+}
+
+const attackerHex = '41a2726afbecbd8e936000ed684cef5e2f5cf43008';
+
+describe('encodeTronContractCallData', () => {
+  it('encodes a token batch as the node does', () => {
+    expect(encodeTronContractCallData(tokenRequest)).toBe(tokenCallData);
+  });
+
+  it('encodes a native batch as the node does', () => {
+    expect(encodeTronContractCallData(nativeRequest)).toBe(nativeCallData);
+  });
+});
+
+describe('assertTronContractCallTx', () => {
+  const mismatch = (reason: string) =>
+    `The transaction built by the server does not match the request: ${reason}`;
+
+  it('takes the tx the node built for the request', () => {
+    expect(() =>
+      assertTronContractCallTx({ transaction: makeTokenTx(), ...tokenRequest }),
+    ).not.toThrow();
+    expect(() =>
+      assertTronContractCallTx({
+        transaction: makeNativeTx(),
+        ...nativeRequest,
+      }),
+    ).not.toThrow();
+  });
+
+  it('refuses a payout redirected to another recipient', () => {
+    const transaction = tamper(makeTokenTx(), (call) => {
+      call.data = tokenCallData.replace(
+        '8840e6c55b9ada326d211d818c34a994aeced808',
+        'a2726afbecbd8e936000ed684cef5e2f5cf43008',
+      );
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('call data'));
+  });
+
+  it('refuses a call of another contract', () => {
+    const transaction = tamper(makeTokenTx(), (call) => {
+      call.contract_address = attackerHex;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('contract address'));
+  });
+
+  it('refuses a tx of another sender', () => {
+    const transaction = tamper(makeTokenTx(), (call) => {
+      call.owner_address = attackerHex;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('sender'));
+  });
+
+  it('refuses another TRX amount', () => {
+    const more = tamper(makeNativeTx(), (call) => {
+      call.call_value = 2_000_000;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction: more, ...nativeRequest }),
+    ).toThrow(mismatch('amount'));
+
+    // A token batch sends no TRX along
+    const added = tamper(makeTokenTx(), (call) => {
+      call.call_value = 1;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction: added, ...tokenRequest }),
+    ).toThrow(mismatch('amount'));
+  });
+
+  it('refuses a TRC10 amount sent along', () => {
+    const transaction = tamper(makeTokenTx(), (call) => {
+      call.call_token_value = 5;
+      call.token_id = 1_000_001;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('token amount'));
+  });
+
+  it('refuses a tx that is no single contract call', () => {
+    const transfer = makeTokenTx();
+    transfer.raw_data.contract[0].type =
+      'TransferContract' as Types.ContractType;
+    expect(() =>
+      assertTronContractCallTx({ transaction: transfer, ...tokenRequest }),
+    ).toThrow(mismatch('contract type'));
+
+    const two = makeTokenTx();
+    two.raw_data.contract.push(two.raw_data.contract[0]);
+    expect(() =>
+      assertTronContractCallTx({ transaction: two, ...tokenRequest }),
+    ).toThrow(mismatch('contract type'));
+  });
+
+  it('refuses a txID that is not the hash of the tx', () => {
+    // The fields show the request while the digest to sign is another tx's
+    const transaction = makeTokenTx();
+    transaction.txID = makeNativeTx().txID;
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('transaction id'));
+
+    const withHex = makeTokenTx();
+    withHex.raw_data_hex = makeNativeTx().raw_data_hex;
+    expect(() =>
+      assertTronContractCallTx({ transaction: withHex, ...tokenRequest }),
+    ).toThrow(mismatch('transaction id'));
+  });
+
+  it('refuses a tx whose fee limit is not in its txID', () => {
+    const transaction = makeTokenTx();
+    transaction.raw_data.fee_limit = 15_000_000_000;
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenRequest }),
+    ).toThrow(mismatch('transaction id'));
   });
 });

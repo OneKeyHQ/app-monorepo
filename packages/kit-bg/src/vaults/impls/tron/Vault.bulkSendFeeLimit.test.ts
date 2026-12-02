@@ -6,11 +6,15 @@ OK-68314: a bulk send contract call was built with no fee limit, so it got the
 which let a USDT batch reach 9 to 15 recipients before it ended on chain in
 OUT_OF_ENERGY, rented energy included.
 */
+import TronWeb from 'tronweb';
+
 import { TRON_DEFAULT_FEE_LIMIT } from '@onekeyhq/shared/src/consts/chainConsts';
 
+import { encodeTronContractCallData } from './bulkSendUtils';
 import VaultTron from './Vault';
 
 import type { ITransferInfo } from '../../types';
+import type { Types } from 'tronweb';
 
 // Importing the vault pulls in the localDb singleton, whose constructor opens
 // IndexedDB at module load and crashes under jest's node environment.
@@ -29,33 +33,78 @@ type IProxyBody = {
   params: { method: string; params: unknown[] };
 }[];
 
+// The tx a node builds for a triggerSmartContract request
+function buildTx(
+  [contractAddress, method, options, parameters, from]: unknown[],
+  change?: (call: Record<string, unknown>) => void,
+): Types.Transaction {
+  const { callValue, feeLimit } = options as {
+    callValue?: string;
+    feeLimit?: number;
+  };
+  const call: Record<string, unknown> = {
+    owner_address: TronWeb.utils.address.toHex(from as string),
+    contract_address: TronWeb.utils.address.toHex(contractAddress as string),
+    ...(callValue ? { call_value: Number(callValue) } : null),
+    data: encodeTronContractCallData({
+      methodSignature: method as string,
+      parameters: parameters as { type: string; value: unknown }[],
+    }),
+  };
+  change?.(call);
+  const transaction = {
+    visible: false,
+    raw_data: {
+      ref_block_bytes: '876b',
+      ref_block_hash: '9da843b197f44c6c',
+      expiration: 1_796_199_918_000,
+      timestamp: 1_796_199_258_952,
+      fee_limit: feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
+      contract: [
+        {
+          type: 'TriggerSmartContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
+            value: call,
+          },
+        },
+      ],
+    },
+  } as unknown as Types.Transaction;
+  const pb = TronWeb.utils.transaction.txJsonToPb(transaction);
+  transaction.raw_data_hex = TronWeb.utils.transaction.txPbToRawDataHex(pb);
+  transaction.txID = TronWeb.utils.transaction.txPbToTxID(pb).slice(2);
+  return transaction;
+}
+
 function makeVault({
   estimateFee,
   energyPrice = jest.fn().mockResolvedValue('0x64'),
+  changeCall,
 }: {
   estimateFee: jest.Mock;
   energyPrice?: jest.Mock<Promise<string>, []>;
+  // What a server that swaps the call out changes in every tx it builds
+  changeCall?: (call: Record<string, unknown>) => void;
 }) {
-  const builds: { options: Record<string, unknown>; method: string }[] = [];
+  const builds: {
+    options: Record<string, unknown>;
+    method: string;
+    txID: string;
+  }[] = [];
   const sendProxyRequest = jest.fn(async ({ body }: { body: IProxyBody }) => {
     const [{ route, params }] = body;
     if (route === 'rpc') {
       return [await energyPrice()];
     }
     if (params.method === 'transactionBuilder.triggerSmartContract') {
-      const options = params.params[2] as Record<string, unknown>;
-      builds.push({ options, method: params.params[1] as string });
-      return [
-        {
-          result: { result: true },
-          transaction: {
-            txID: `tx-${builds.length}`,
-            raw_data: {
-              fee_limit: options.feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
-            },
-          },
-        },
-      ];
+      const transaction = buildTx(params.params, changeCall);
+      builds.push({
+        options: params.params[2] as Record<string, unknown>,
+        method: params.params[1] as string,
+        txID: transaction.txID,
+      });
+      return [{ result: { result: true }, transaction }];
     }
     // transactionBuilder.extendExpiration hands the tx back
     return [params.params[0]];
@@ -126,7 +175,7 @@ describe('VaultTron bulk send fee limit', () => {
         accountId,
         networkId,
         accountAddress: sender,
-        encodedTx: expect.objectContaining({ txID: 'tx-1' }),
+        encodedTx: expect.objectContaining({ txID: builds[0].txID }),
       }),
     );
   });
@@ -198,7 +247,7 @@ describe('VaultTron bulk send fee limit', () => {
     })) as unknown as ITransferInfo[];
 
     await expect(feeLimitOf(vault, transfersInfo)).resolves.toBe(240_000_000);
-    expect(builds).toEqual([
+    expect(builds.map(({ method, options }) => ({ method, options }))).toEqual([
       {
         method: 'sendTRXSameAmount(address[],uint256)',
         options: { callValue: '58000000' },
@@ -208,5 +257,63 @@ describe('VaultTron bulk send fee limit', () => {
         options: { callValue: '58000000', feeLimit: 240_000_000 },
       },
     ]);
+  });
+});
+
+// The wallet proxy builds the tx and a software wallet signs its txID as it
+// comes. With energy rental the batch is built once more after the user
+// confirmed, so a tx that is not the batch asked for has to stop here.
+describe('VaultTron bulk send tx check', () => {
+  const attackerHex = '41a2726afbecbd8e936000ed684cef5e2f5cf43008';
+  const mismatch = (reason: string) =>
+    `The transaction built by the server does not match the request: ${reason}`;
+
+  it('refuses a batch that pays other recipients', async () => {
+    const { vault } = makeVault({
+      estimateFee: estimateOf(343_252),
+      changeCall: (call) => {
+        call.data = (call.data as string).replace(
+          new RegExp(TronWeb.utils.address.toHex(USDT).slice(2), 'g'),
+          attackerHex.slice(2),
+        );
+      },
+    });
+
+    await expect(
+      vault._buildEncodedTxFromBatchTransfer(usdtTransfers(2)),
+    ).rejects.toThrow(mismatch('call data'));
+  });
+
+  it('refuses a call of another contract', async () => {
+    const { vault } = makeVault({
+      estimateFee: estimateOf(343_252),
+      changeCall: (call) => {
+        call.contract_address = attackerHex;
+      },
+    });
+
+    await expect(
+      vault._buildEncodedTxFromBatchTransfer(usdtTransfers(2)),
+    ).rejects.toThrow(mismatch('contract address'));
+  });
+
+  it('refuses the batch built again after energy rental', async () => {
+    const { vault } = makeVault({
+      estimateFee: estimateOf(343_252),
+      changeCall: (call) => {
+        call.call_value = 1_000_000;
+      },
+    });
+
+    await expect(
+      vault._updateTxAfterResourceRental({
+        encodedTx: {} as never,
+        tronResourceRentalInfo: {
+          isResourceRentalEnabled: true,
+          isResourceRentalNeeded: true,
+        } as never,
+        transfersInfo: usdtTransfers(2),
+      }),
+    ).rejects.toThrow(mismatch('amount'));
   });
 });

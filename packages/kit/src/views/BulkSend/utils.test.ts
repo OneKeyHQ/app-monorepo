@@ -3,11 +3,14 @@ import BigNumber from 'bignumber.js';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAmountInputMode } from '@onekeyhq/shared/types/bulkSend';
+import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 
 import {
+  applyBulkSendPerTxFeeInfo,
   calculateIsAmountValid,
   generateRandomAmountsFromRange,
   getBulkSendEffectiveRangeMin,
+  getBulkSendPerTxFeeInfo,
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
@@ -576,6 +579,67 @@ describe('getBulkSendSolanaBalance', () => {
     expect(getBulkSendSolanaBalance(undefined)).toEqual({
       solBalance: '0',
       solAccountReserve: '0.00089088',
+    });
+  });
+});
+
+describe('bulk send per-tx fee info', () => {
+  const common = {
+    feeDecimals: 6,
+    feeSymbol: 'TRX',
+    nativeDecimals: 6,
+    nativeSymbol: 'TRX',
+  };
+  const tronFee = (baseFee: string, requiredEnergy: number) =>
+    ({
+      common: { ...common, baseFee },
+      feeTron: [{ requiredEnergy }],
+    }) as unknown as IFeesInfoUnit;
+
+  it('prices each TRON tx of a list by its own estimate', () => {
+    // 120 recipients split 50 / 50 / 20: the last tx needs less energy
+    const [first, , last] = [
+      tronFee('796.249', 7_962_490),
+      tronFee('796.249', 7_962_490),
+      tronFee('320.0464', 3_200_464),
+    ].map(getBulkSendPerTxFeeInfo);
+    const feeInfo = {
+      common: { ...common, baseFee: '796.249' },
+      feeTron: { requiredEnergy: 7_962_490 },
+    } as unknown as IFeeInfoUnit;
+
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee: first, presetIndex: 0 }),
+    ).toEqual(feeInfo);
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee: last, presetIndex: 0 }),
+    ).toEqual({
+      common: { ...common, baseFee: '320.0464' },
+      feeTron: { requiredEnergy: 3_200_464 },
+    });
+  });
+
+  it('keeps the shared prices of an EVM list and takes the gas of the tx', () => {
+    const evmCommon = { ...common, feeSymbol: 'Gwei', nativeSymbol: 'ETH' };
+    const perTxFee = getBulkSendPerTxFeeInfo({
+      common: evmCommon,
+      gas: [
+        { gasPrice: '1', gasLimit: '21000' },
+        { gasPrice: '2', gasLimit: '21000' },
+      ],
+    } as unknown as IFeesInfoUnit);
+    const feeInfo = {
+      common: evmCommon,
+      gas: { gasPrice: '2', gasLimit: '90000' },
+    } as unknown as IFeeInfoUnit;
+
+    expect(perTxFee.common).toBeUndefined();
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee, presetIndex: 1 }),
+    ).toEqual({
+      common: evmCommon,
+      gas: { gasPrice: '2', gasLimit: '21000' },
+      gasEIP1559: undefined,
     });
   });
 });

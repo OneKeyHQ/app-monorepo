@@ -23,19 +23,20 @@ import {
   type IFeeInfoUnit,
   type IFeeSelectorItem,
   type IFeesInfoUnit,
-  type IGasEIP1559,
-  type IGasLegacy,
   type ISendSelectedFeeInfo,
 } from '@onekeyhq/shared/types/fee';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import {
+  applyBulkSendPerTxFeeInfo,
+  getBulkSendPerTxFeeInfo,
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
   normalizeGasEIP1559Presets,
 } from '../../../utils';
 
+import type { IBulkSendPerTxFeeInfo } from '../../../utils';
 import type { IBulkSendFeeState } from '../components/Context';
 
 type IUseBulkSendFeeEstimationParams = {
@@ -51,13 +52,15 @@ type IUseBulkSendFeeEstimationParams = {
   isSubmitting?: boolean;
 };
 
-type IPerTxGasInfo = { gas?: IGasLegacy[]; gasEIP1559?: IGasEIP1559[] };
+type IPerTxGasInfo = IBulkSendPerTxFeeInfo;
 
 // Fresh price presets with a tx's previously estimated gas limits
 function withCachedGasLimits(
   fresh: IPerTxGasInfo,
   cached: IPerTxGasInfo,
 ): IPerTxGasInfo {
+  // A TRON estimate has no price apart from the tx: it is kept as it is
+  if (cached.feeTron) return cached;
   return {
     gas: fresh.gas?.map((preset, index) => {
       const limits = cached.gas?.[index];
@@ -260,27 +263,31 @@ export function useBulkSendFeeEstimation({
           txFee = first.fee;
 
           // Split transfers without approvals can each be estimated now;
-          // their gas differs per chunk (e.g. recipients without a token
-          // balance cost more), so do not derive it from the first chunk.
+          // their gas or energy differs per chunk (a shorter last chunk,
+          // recipients without a token balance cost more), so do not derive
+          // it from the first chunk.
           if (
             isPerTxFee &&
-            (txFee.gas || txFee.gasEIP1559) &&
+            (txFee.gas || txFee.gasEIP1559 || txFee.feeTron) &&
             !unsignedTxs.some((tx) => tx.approveInfo)
           ) {
             const cached = perTxGasCacheRef.current;
             if (!forceLoading && cached?.txs === unsignedTxs) {
-              const freshFee = first.fee;
-              perTxFeeInfos = cached.infos.map((info) =>
-                withCachedGasLimits(freshFee, info),
+              const freshFee = getBulkSendPerTxFeeInfo(first.fee);
+              perTxFeeInfos = cached.infos.map((info, index) =>
+                // A TRON estimate is taken whole, and the first tx was just
+                // estimated
+                index === 0 && freshFee.feeTron
+                  ? freshFee
+                  : withCachedGasLimits(freshFee, info),
               );
             } else {
               const restFees = await Promise.all(
                 unsignedTxs.slice(1).map(estimateTxFee),
               );
-              perTxFeeInfos = [first, ...restFees].map(({ fee }) => ({
-                gas: fee.gas,
-                gasEIP1559: fee.gasEIP1559,
-              }));
+              perTxFeeInfos = [first, ...restFees].map(({ fee }) =>
+                getBulkSendPerTxFeeInfo(fee),
+              );
               perTxGasCacheRef.current = {
                 txs: unsignedTxs,
                 infos: perTxFeeInfos,
@@ -390,12 +397,11 @@ export function useBulkSendFeeEstimation({
           // Otherwise use the shared selectedFeeInfo
           let txFeeInfo = selectedFeeInfo;
           if (perTxFeeInfos && perTxFeeInfos[i]) {
-            const perTxFee = perTxFeeInfos[i];
-            txFeeInfo = {
-              ...selectedFeeInfo,
-              gas: perTxFee.gas?.[selectedPresetIndex],
-              gasEIP1559: perTxFee.gasEIP1559?.[selectedPresetIndex],
-            };
+            txFeeInfo = applyBulkSendPerTxFeeInfo({
+              feeInfo: selectedFeeInfo,
+              perTxFee: perTxFeeInfos[i],
+              presetIndex: selectedPresetIndex,
+            });
           } else if (isMultiTxs && !unsignedTx.approveInfo) {
             // Fallback mode: scale gasLimit for transfer txs
             txFeeInfo = scaleGasLimitForBulkTransfer(

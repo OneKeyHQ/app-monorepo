@@ -18,7 +18,7 @@ import {
   type IIntervalSettings,
   type ITransferInfoErrors,
 } from '@onekeyhq/shared/types/bulkSend';
-import type { IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
+import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 import type { IToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import type { IntlShape } from 'react-intl';
@@ -741,6 +741,49 @@ export function normalizeGasEIP1559Presets(
     return [presets[0], presets[2], presets[4]];
   }
   return presets.length > 3 ? presets.slice(0, 3) : presets;
+}
+
+// What a fee estimate says about one tx of a split bulk send. An EVM tx
+// has its own gas limit under prices shared by the list; the estimate of a
+// TRON tx is its own as a whole (its fee is common.baseFee).
+export type IBulkSendPerTxFeeInfo = {
+  gas?: IFeesInfoUnit['gas'];
+  gasEIP1559?: IFeesInfoUnit['gasEIP1559'];
+  common?: IFeesInfoUnit['common'];
+  feeTron?: IFeesInfoUnit['feeTron'];
+};
+
+export function getBulkSendPerTxFeeInfo(
+  fee: IFeesInfoUnit,
+): IBulkSendPerTxFeeInfo {
+  return fee.feeTron
+    ? { common: fee.common, feeTron: fee.feeTron }
+    : { gas: fee.gas, gasEIP1559: fee.gasEIP1559 };
+}
+
+// The fee info of one tx: the selected preset with what was estimated for
+// this tx in place of what was estimated for the first one.
+export function applyBulkSendPerTxFeeInfo({
+  feeInfo,
+  perTxFee,
+  presetIndex,
+}: {
+  feeInfo: IFeeInfoUnit;
+  perTxFee: IBulkSendPerTxFeeInfo;
+  presetIndex: number;
+}): IFeeInfoUnit {
+  if (perTxFee.feeTron) {
+    return {
+      ...feeInfo,
+      common: perTxFee.common ?? feeInfo.common,
+      feeTron: perTxFee.feeTron[presetIndex],
+    };
+  }
+  return {
+    ...feeInfo,
+    gas: perTxFee.gas?.[presetIndex],
+    gasEIP1559: perTxFee.gasEIP1559?.[presetIndex],
+  };
 }
 
 // Solana rents at the pre-SIMD-0437 rate (6960 lamports/byte): a token account
