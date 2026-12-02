@@ -496,6 +496,7 @@ const TradingViewNativeContent = memo(
       chartType: automaticChartType,
       chartPictureVersion,
       dataProviderKey,
+      displayedInterval,
       loadDrawingHistory,
       dataState,
       getVisibleTimeRange,
@@ -1480,10 +1481,11 @@ const TradingViewNativeContent = memo(
     });
     exportContextRef.current = {
       getSourceLabel: layoutsController?.getSourceLabel,
+      // The candles' own interval: a new one shows them only once loaded.
       interval:
         intervalConfig.intervals.find(
-          (option) => option.value === intervalConfig.activeInterval,
-        )?.label ?? intervalConfig.activeInterval,
+          (option) => option.value === displayedInterval,
+        )?.label ?? displayedInterval,
       source,
     };
     const handleExportChartData = useCallback(() => {

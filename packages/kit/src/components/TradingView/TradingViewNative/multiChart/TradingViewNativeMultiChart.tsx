@@ -133,10 +133,22 @@ interface ILayoutChannel {
   switches: Map<string, IPendingSwitch>;
   /** The selection made last in any grid of the layout. */
   latest: ISelectionStore | null;
+  /**
+   * Another split view was saved in place of this layout's, e.g. an opened
+   * chart layout's: the answers its grids still wait for belong to the one
+   * replaced.
+   */
+  replaced: boolean;
 }
 
 function createLayoutChannel(): ILayoutChannel {
-  return { written: null, selectionSeq: 0, switches: new Map(), latest: null };
+  return {
+    written: null,
+    selectionSeq: 0,
+    switches: new Map(),
+    latest: null,
+    replaced: false,
+  };
 }
 
 // What the grids of one saved layout share, by `layoutKey`. One unmounted and
@@ -166,8 +178,9 @@ function hasWrite(
  * Saves another split view in place of the saved one, e.g. an opened chart
  * layout's. The writes, selections and switches the grids of `layoutKey` still
  * have on their way belong to the split view it replaces: the next grid
- * starts without them, and the replacement outranks a late write of a grid
- * that is gone, which then builds on it.
+ * starts without them, a switch answered late selects no panel in it, and the
+ * replacement outranks a late write of a grid that is gone, which then builds
+ * on it. The trade switch itself is the host's to supersede.
  */
 export function replaceTradingViewNativeMultiChartLayout({
   layout,
@@ -180,6 +193,7 @@ export function replaceTradingViewNativeMultiChartLayout({
 }) {
   const channel = layoutKey ? layoutChannels.get(layoutKey) : undefined;
   const pendingRevision = channel?.written ? getRevision(channel.written) : 0;
+  if (channel) channel.replaced = true;
   if (layoutKey) layoutChannels.delete(layoutKey);
   return onLayoutChange((current) => ({
     ...normalizeTradingViewNativeMultiChartLayout(layout),
@@ -716,6 +730,9 @@ export function TradingViewNativeMultiChart({
   // which can be one a newer selection has replaced on screen since.
   const settleSwitch = useCallback(
     (settled: IPendingSwitch, switched: boolean) => {
+      // A grid unmounted with the split view it showed saves no selection
+      // into the one that replaced it.
+      if (channel.replaced) return;
       const { switches } = channel;
       const store = channel.latest;
       const current = store?.ref.current ?? null;

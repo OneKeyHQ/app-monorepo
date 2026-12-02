@@ -88,8 +88,32 @@ export interface ITradingViewNativeLayoutsManagerProps extends Omit<
 
 type ISavedSnapshot = {
   layoutId: string;
+  /** The layout's modified time this snapshot was saved with. */
+  updatedAt: number | undefined;
   snapshot: ITradingViewNativeLayoutSnapshot | undefined;
 };
+
+/**
+ * Whose symbol the open layout saves, on a page that switches symbols. The
+ * page's own, once it opened the layout on it or switched symbols since;
+ * until then the layout keeps the one it saved, e.g. on a page another page
+ * opened the layout for, or whose switch to the layout's symbol failed.
+ */
+type ISourceBinding =
+  | { kind: 'unknown' }
+  | { kind: 'page' }
+  | {
+      kind: 'kept';
+      source: ITradingViewNativeSource;
+      /** The page's symbol then; the page switching from it ends this. */
+      pageSourceKey: string;
+    };
+
+function getLayoutUpdatedAt(layouts: ITradingViewNativeLayouts, id: string) {
+  return getTradingViewNativeLayoutList(layouts).find(
+    (layout) => layout.id === id,
+  )?.updatedAt;
+}
 
 // The charts leave while a layout's state is written back, so none of them
 // saves its old state over it; they remount on the new one.
@@ -183,6 +207,9 @@ function TradingViewNativeLayoutsManagerView({
   const [isDirty, setIsDirty] = useState(false);
   // The open layout's snapshot from its last save, once read.
   const savedRef = useRef<ISavedSnapshot | null>(null);
+  const sourceBindingRef = useRef<ISourceBinding>({ kind: 'unknown' });
+  // The revision this page moved the layouts to last, or found on mounting.
+  const ownRevisionRef = useRef(layouts.revision);
   // Drawing edits since the open layout last saved, for its modified time.
   const drawingsChangedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -212,8 +239,67 @@ function TradingViewNativeLayoutsManagerView({
     }
   }, []);
 
-  const captureSnapshot =
-    useCallback(async (): Promise<ITradingViewNativeLayoutSnapshot> => {
+  const getSignature = useCallback(
+    (snapshot: ITradingViewNativeLayoutSnapshot) =>
+      getTradingViewNativeLayoutSnapshotSignature(snapshot, {
+        includeSource: Boolean(latest.current.onSourceChange),
+      }),
+    [],
+  );
+
+  // Read again once the layout was saved since, e.g. by another page.
+  const readSavedSnapshot = useCallback(
+    async (layoutId: string) => {
+      const updatedAt = getLayoutUpdatedAt(latest.current.layouts, layoutId);
+      const cached = savedRef.current;
+      if (
+        cached?.layoutId === layoutId &&
+        updatedAt !== undefined &&
+        cached.updatedAt === updatedAt
+      ) {
+        return cached.snapshot;
+      }
+      const snapshot = await readTradingViewNativeLayoutSnapshot(
+        namespace,
+        layoutId,
+      );
+      savedRef.current = { layoutId, updatedAt, snapshot };
+      return snapshot;
+    },
+    [namespace],
+  );
+
+  /** The symbol the open layout saves: see ISourceBinding. */
+  const getLayoutSource = useCallback(
+    async (layoutId: string) => {
+      const current = latest.current;
+      if (!current.onSourceChange) return current.source;
+      const pageSourceKey = getTradingViewNativeSourceKey(current.source);
+      let binding = sourceBindingRef.current;
+      if (binding.kind === 'unknown') {
+        const saved = await readSavedSnapshot(layoutId);
+        binding =
+          saved?.source &&
+          getTradingViewNativeSourceKey(saved.source) !== pageSourceKey
+            ? { kind: 'kept', source: saved.source, pageSourceKey }
+            : { kind: 'page' };
+      } else if (
+        binding.kind === 'kept' &&
+        binding.pageSourceKey !== pageSourceKey
+      ) {
+        binding = { kind: 'page' };
+      }
+      sourceBindingRef.current = binding;
+      return binding.kind === 'kept' ? binding.source : current.source;
+    },
+    [readSavedSnapshot],
+  );
+
+  const captureSnapshot = useCallback(
+    async (layoutId: string): Promise<ITradingViewNativeLayoutSnapshot> => {
+      const layoutSource = await getLayoutSource(layoutId);
+      const indicatorPanes =
+        await readTradingViewNativeLayoutIndicatorPanes(namespace);
       const current = latest.current;
       return {
         version: 1,
@@ -224,9 +310,8 @@ function TradingViewNativeLayoutsManagerView({
           current.indicatorSettings,
         ),
         intervals: readTradingViewNativeIntervalSnapshot(namespace),
-        indicatorPanes:
-          await readTradingViewNativeLayoutIndicatorPanes(namespace),
-        source: current.source,
+        indicatorPanes,
+        source: layoutSource,
         ...(current.multiChart
           ? {
               multiChart: getTradingViewNativeLayoutMultiChart(
@@ -235,29 +320,8 @@ function TradingViewNativeLayoutsManagerView({
             }
           : {}),
       };
-    }, [namespace]);
-
-  const getSignature = useCallback(
-    (snapshot: ITradingViewNativeLayoutSnapshot) =>
-      getTradingViewNativeLayoutSnapshotSignature(snapshot, {
-        includeSource: Boolean(latest.current.onSourceChange),
-      }),
-    [],
-  );
-
-  const readSavedSnapshot = useCallback(
-    async (layoutId: string) => {
-      if (savedRef.current?.layoutId === layoutId) {
-        return savedRef.current.snapshot;
-      }
-      const snapshot = await readTradingViewNativeLayoutSnapshot(
-        namespace,
-        layoutId,
-      );
-      savedRef.current = { layoutId, snapshot };
-      return snapshot;
     },
-    [namespace],
+    [getLayoutSource, namespace],
   );
 
   const getSummary = useCallback(
@@ -287,13 +351,14 @@ function TradingViewNativeLayoutsManagerView({
 
   const saveSnapshot = useCallback(
     async (layoutId: string, snapshot: ITradingViewNativeLayoutSnapshot) => {
+      const updatedAt = Date.now();
       await writeTradingViewNativeLayoutSnapshot(namespace, layoutId, snapshot);
-      savedRef.current = { layoutId, snapshot };
+      savedRef.current = { layoutId, updatedAt, snapshot };
       drawingsChangedRef.current = false;
       const { interval, symbols } = await getSummary(snapshot);
       await updateLayouts((current) =>
         updateTradingViewNativeLayout(current, layoutId, {
-          updatedAt: Date.now(),
+          updatedAt,
           symbols,
           interval,
         }),
@@ -325,7 +390,7 @@ function TradingViewNativeLayoutsManagerView({
         if (busyRef.current) return;
         const state = latest.current.layouts;
         const layoutId = getActiveTradingViewNativeLayout(state).id;
-        const snapshot = await captureSnapshot();
+        const snapshot = await captureSnapshot(layoutId);
         const saved = await readSavedSnapshot(layoutId);
         if (
           busyRef.current ||
@@ -370,11 +435,22 @@ function TradingViewNativeLayoutsManagerView({
   useEffect(() => () => clearTimeout(evaluateTimerRef.current), []);
 
   const activeLayoutId = activeLayout.id;
+  // Moves on with each save, e.g. one by another page of the same layout.
+  const activeLayoutUpdatedAt = activeLayout.updatedAt;
   const { autoSave, revision } = layouts;
+  // Another page opened a layout, e.g. another extension tab. The charts here
+  // remount on it, and this page's symbol is no part of it until the page
+  // switches symbols.
+  useEffect(() => {
+    if (revision === ownRevisionRef.current) return;
+    ownRevisionRef.current = revision;
+    sourceBindingRef.current = { kind: 'unknown' };
+  }, [revision]);
   useEffect(() => {
     scheduleEvaluate();
   }, [
     activeLayoutId,
+    activeLayoutUpdatedAt,
     autoSave,
     chartSettings,
     indicatorSettings,
@@ -425,7 +501,7 @@ function TradingViewNativeLayoutsManagerView({
   const leaveActiveLayout = useCallback(async () => {
     const state = latest.current.layouts;
     const layout = getActiveTradingViewNativeLayout(state);
-    const snapshot = await captureSnapshot();
+    const snapshot = await captureSnapshot(layout.id);
     if (state.autoSave) {
       await saveSnapshot(layout.id, snapshot);
       return true;
@@ -447,7 +523,11 @@ function TradingViewNativeLayoutsManagerView({
 
   /** Writes a layout's snapshot back as the chart state and opens it. */
   const applyLayout = useCallback(
-    async (layoutId: string, snapshot: ITradingViewNativeLayoutSnapshot) => {
+    async (
+      layoutId: string,
+      snapshot: ITradingViewNativeLayoutSnapshot,
+      updatedAt = getLayoutUpdatedAt(latest.current.layouts, layoutId),
+    ) => {
       await Promise.resolve(setChartSettings(snapshot.chartSettings));
       await Promise.resolve(setIndicatorSettings(snapshot.indicatorSettings));
       await writeTradingViewNativeIntervalSnapshot(
@@ -467,21 +547,30 @@ function TradingViewNativeLayoutsManagerView({
           getTradingViewNativeMultiChartSourceOwnerPanelId(nextMultiChart),
         );
       }
-      if (
-        current.onSourceChange &&
-        snapshot.source &&
-        getTradingViewNativeSourceKey(snapshot.source) !==
-          getTradingViewNativeSourceKey(current.source)
-      ) {
+      if (current.onSourceChange && snapshot.source) {
+        // Asked for the symbol on screen too: a switch still on its way, e.g.
+        // one a panel of the replaced split view asked for, gives way to it.
         // A symbol that cannot be shown any more, e.g. a delisted pair,
         // leaves the page on its own.
         await current.onSourceChange(snapshot.source).catch(() => false);
+        // The layout keeps its symbol until the page moves from the one it
+        // showed before: to this one, or to another the user picked since.
+        // Without the switch, e.g. after a failed request, it stays.
+        sourceBindingRef.current = {
+          kind: 'kept',
+          source: snapshot.source,
+          pageSourceKey: getTradingViewNativeSourceKey(current.source),
+        };
+      } else {
+        sourceBindingRef.current = { kind: 'page' };
       }
-      savedRef.current = { layoutId, snapshot };
+      savedRef.current = { layoutId, updatedAt, snapshot };
       drawingsChangedRef.current = false;
-      await updateLayouts((state) =>
-        openTradingViewNativeLayout(state, layoutId, Date.now()),
-      );
+      await updateLayouts((state) => {
+        const next = openTradingViewNativeLayout(state, layoutId, Date.now());
+        ownRevisionRef.current = next.revision;
+        return next;
+      });
       if (mountedRef.current) setIsDirty(false);
     },
     [namespace, setChartSettings, setIndicatorSettings, updateLayouts],
@@ -541,7 +630,7 @@ function TradingViewNativeLayoutsManagerView({
               ...summary,
             }),
           );
-          await applyLayout(id, snapshot);
+          await applyLayout(id, snapshot, now);
         } finally {
           setBusy(false);
         }
@@ -567,7 +656,7 @@ function TradingViewNativeLayoutsManagerView({
         setBusy(true);
         try {
           // The copy takes the chart as it is, unsaved changes included.
-          const snapshot = await captureSnapshot();
+          const snapshot = await captureSnapshot(fromId);
           const isDirtyCopy =
             !state.autoSave && (await hasUnsavedChanges(fromId, snapshot));
           await writeTradingViewNativeLayoutSnapshot(namespace, id, snapshot);
@@ -587,8 +676,8 @@ function TradingViewNativeLayoutsManagerView({
             );
           }
           const summary = await getSummary(snapshot);
-          await updateLayouts((current) =>
-            openTradingViewNativeLayout(
+          await updateLayouts((current) => {
+            const next = openTradingViewNativeLayout(
               addTradingViewNativeLayout(current, {
                 id,
                 name: normalizeTradingViewNativeLayoutName(name),
@@ -598,9 +687,11 @@ function TradingViewNativeLayoutsManagerView({
               }),
               id,
               now,
-            ),
-          );
-          savedRef.current = { layoutId: id, snapshot };
+            );
+            ownRevisionRef.current = next.revision;
+            return next;
+          });
+          savedRef.current = { layoutId: id, updatedAt: now, snapshot };
           drawingsChangedRef.current = false;
           if (mountedRef.current) setIsDirty(false);
         } finally {
@@ -625,7 +716,7 @@ function TradingViewNativeLayoutsManagerView({
         const layoutId = getActiveTradingViewNativeLayout(
           latest.current.layouts,
         ).id;
-        await saveSnapshot(layoutId, await captureSnapshot());
+        await saveSnapshot(layoutId, await captureSnapshot(layoutId));
         await clearTradingViewNativeLayoutDrawingChanges(namespace, layoutId);
         if (mountedRef.current) setIsDirty(false);
         Toast.success({
@@ -645,7 +736,7 @@ function TradingViewNativeLayoutsManagerView({
           const layoutId = getActiveTradingViewNativeLayout(
             latest.current.layouts,
           ).id;
-          await saveSnapshot(layoutId, await captureSnapshot());
+          await saveSnapshot(layoutId, await captureSnapshot(layoutId));
           await clearTradingViewNativeLayoutDrawingChanges(namespace, layoutId);
           if (mountedRef.current) setIsDirty(false);
         }

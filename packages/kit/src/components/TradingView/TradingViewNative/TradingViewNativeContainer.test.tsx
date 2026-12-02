@@ -144,6 +144,8 @@ const mockTradingViewNativeFullscreenButton = jest.fn<
 let mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
 let mockDataState: ITradingViewNativeDataState;
 let mockActiveInterval = '60';
+// The interval of the candles on screen, the picked one's until they load.
+let mockDisplayedInterval: string | undefined;
 let mockCandleIntervalSeconds = 3600;
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
@@ -181,6 +183,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
       dataState: mockDataState,
+      displayedInterval: mockDisplayedInterval ?? mockActiveInterval,
       getVisibleTimeRange: () => mockVisibleTimeRange,
       handleHistoryBoundaryPrefetch: mockHandleHistoryBoundaryPrefetch,
       handleIntervalChange: mockHandleIntervalChange,
@@ -206,6 +209,15 @@ const mockIntl = {
 
 jest.mock('react-intl', () => ({
   useIntl: () => mockIntl,
+}));
+
+const mockSaveChartDataCsv = jest.fn(async (_csv: string, _fileName: string) =>
+  Promise.resolve(true),
+);
+jest.mock('./layouts/chartDataExport', () => ({
+  ...jest.requireActual<Record<string, unknown>>('./layouts/chartDataExport'),
+  saveTradingViewNativeChartDataCsv: (csv: string, fileName: string) =>
+    mockSaveChartDataCsv(csv, fileName),
 }));
 
 jest.mock('@onekeyhq/components', () => ({
@@ -309,6 +321,7 @@ jest.mock('@onekeyhq/components', () => ({
     textDisabled: { val: '#textDisabled' },
     textSubdued: { val: '#textSubdued' },
   }),
+  Toast: { success: jest.fn(), error: jest.fn() },
   YStack: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
     <div data-testid={testID}>{children}</div>
   ),
@@ -506,12 +519,19 @@ const mockIntervalOnlySlot: ITradingViewNativeMultiChartControlsSlot = {
   renderIntervalControl: (control) => control,
 };
 
+// The layouts of a page that names its symbols, for an exported file.
+const mockExportController = {
+  namespace: 'perps',
+  getSourceLabel: () => Promise.resolve('BTC'),
+} as unknown as ITradingViewNativeLayoutsController;
+
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFetchAccountTransactionMarks.mockResolvedValue([]);
     mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
     mockActiveInterval = '60';
+    mockDisplayedInterval = undefined;
     mockCandleIntervalSeconds = 3600;
     mockChartType = 'candlestick';
     mockDataState = {
@@ -819,6 +839,32 @@ describe('TradingViewNativeContainer', () => {
     // Layouts of another namespace are not this chart's.
     renderChart('desktop', { ...controller, namespace: 'market' });
     expect(getLayoutsControl()).toBeNull();
+  });
+
+  it('names exported data by the interval of the candles it holds', async () => {
+    // 5m is picked, and the 1H candles stay on screen until its history loads.
+    mockActiveInterval = '5';
+    mockDisplayedInterval = '60';
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    render(
+      <TradingViewNativeLayoutsContext.Provider value={mockExportController}>
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          storageNamespace="perps"
+          nativeControlsLayoutMode="desktop"
+        />
+      </TradingViewNativeLayoutsContext.Provider>,
+    );
+    const layoutsControl = (
+      mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+        layoutsControl?: ReactElement<{ onExportChartData: () => void }>;
+      }
+    ).layoutsControl;
+    await act(async () => {
+      layoutsControl?.props.onExportChartData();
+    });
+    expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1);
+    expect(mockSaveChartDataCsv.mock.calls[0]?.[1]).toMatch(/^BTC_1H_/);
   });
 
   it('hands its controls row to the split view that places it', () => {

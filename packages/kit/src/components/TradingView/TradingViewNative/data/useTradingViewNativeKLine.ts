@@ -5023,6 +5023,9 @@ export function useTradingViewNativeKLine({
     }),
     chartPictureVersion: visibleChartData?.chartPictureVersion ?? 0,
     dataProviderKey: seriesKey,
+    // The interval of `points`, which can still be the previous one's while
+    // the new interval's history loads.
+    displayedInterval: displayedInterval.value,
     loadDrawingHistory,
     dataState,
     getVisibleTimeRange,

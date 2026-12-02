@@ -25,7 +25,11 @@ import type {
 
 import { writeChartLocalStorage } from '../chartLocalStorage';
 
-import { normalizeTradingViewNativeLayouts } from './layoutModel';
+import {
+  normalizeTradingViewNativeLayouts,
+  openTradingViewNativeLayout,
+  updateTradingViewNativeLayout,
+} from './layoutModel';
 import {
   TRADING_VIEW_NATIVE_DRAWINGS_KEY_PREFIX,
   readTradingViewNativeLayoutSnapshot,
@@ -204,6 +208,57 @@ function renderProvider({
 
 const layoutsState = () =>
   normalizeTradingViewNativeLayouts(mockStores.layouts.get());
+
+// A layout saved with the chart a fresh Perps page shows, on `source`.
+const savedSnapshot = (
+  source: ITradingViewNativeSource,
+): ITradingViewNativeLayoutSnapshot => ({
+  version: 1,
+  chartSettings: createTradingViewNativeChartSettings(),
+  indicatorSettings: createPerpsTradingViewNativeIndicatorSettings(),
+  intervals: {},
+  indicatorPanes: {},
+  source,
+});
+
+async function addSavedLayout(source: ITradingViewNativeSource) {
+  await writeTradingViewNativeLayoutSnapshot(
+    'perps',
+    'saved',
+    savedSnapshot(source),
+  );
+  await mockStores.layouts.set({
+    ...createTradingViewNativeLayouts(),
+    layouts: [
+      {
+        id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      { id: 'saved', name: 'Saved', createdAt: 1, updatedAt: 1 },
+    ],
+  });
+}
+
+// Changes the chart on this page and waits for autosave to save it.
+async function changeAndWaitForSave(layoutId: string) {
+  await act(async () => {
+    await mockStores.indicatorSettings.set(withMa());
+  });
+  await waitFor(
+    async () => {
+      const saved = await readTradingViewNativeLayoutSnapshot(
+        'perps',
+        layoutId,
+      );
+      expect(saved?.indicatorSettings.mainIndicators[0]?.id).toBe('MA');
+    },
+    { timeout: 3000 },
+  );
+}
+
+const readSavedSource = async (layoutId: string) =>
+  (await readTradingViewNativeLayoutSnapshot('perps', layoutId))?.source;
 
 function getController() {
   if (!controller) throw new OneKeyLocalError('No layouts controller');
@@ -473,6 +528,119 @@ describe('TradingViewNativeLayoutsProvider', () => {
         TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
       ),
     ).toBeUndefined();
+  });
+
+  it('keeps the token a layout saved on a page showing another, until the page switches', async () => {
+    const onSourceChange = jest.fn(async () => true);
+    await writeTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      savedSnapshot(coin('BTC')),
+    );
+    // E.g. a second tab, opened on ETH.
+    const view = renderProvider({ source: coin('ETH'), onSourceChange });
+    await changeAndWaitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    expect(
+      await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+    ).toEqual(coin('BTC'));
+
+    // A token picked on the page is the layout's from then on.
+    view.rerender(
+      <TradingViewNativeLayoutsProvider
+        namespace="perps"
+        source={coin('SOL')}
+        onSourceChange={onSourceChange}
+      >
+        <Probe />
+      </TradingViewNativeLayoutsProvider>,
+    );
+    await waitFor(
+      async () =>
+        expect(
+          await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+        ).toEqual(coin('SOL')),
+      { timeout: 3000 },
+    );
+  });
+
+  it('keeps the token of a layout another page opened', async () => {
+    await addSavedLayout(coin('SOL'));
+    renderProvider({
+      source: coin('ETH'),
+      onSourceChange: jest.fn(async () => true),
+    });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    // Another tab opens the layout on its token; this one stays on ETH.
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        openTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          'saved',
+          Date.now(),
+        ),
+      );
+    });
+    await changeAndWaitForSave('saved');
+    expect(await readSavedSource('saved')).toEqual(coin('SOL'));
+  });
+
+  it('keeps the token of a layout the page could not switch to', async () => {
+    await addSavedLayout(coin('SOL'));
+    // The switch fails and the page stays on BTC.
+    const onSourceChange = jest.fn(async () => false);
+    renderProvider({ onSourceChange });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await act(async () => {
+      await getController().openLayout('saved');
+    });
+    expect(onSourceChange).toHaveBeenCalledWith(coin('SOL'));
+    expect(layoutsState().activeLayoutId).toBe('saved');
+    await changeAndWaitForSave('saved');
+    expect(await readSavedSource('saved')).toEqual(coin('SOL'));
+  });
+
+  it('asks the page for the token of a layout it opens, also the one it shows', async () => {
+    await addSavedLayout(coin('BTC'));
+    const onSourceChange = jest.fn(async () => true);
+    renderProvider({ onSourceChange });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await act(async () => {
+      await getController().openLayout('saved');
+    });
+    // So that a switch still on its way to another token gives way.
+    expect(onSourceChange).toHaveBeenCalledWith(coin('BTC'));
+  });
+
+  it('compares the chart with a save another page made of the open layout', async () => {
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await act(async () => {
+      await getController().setAutoSave(false);
+    });
+    expect(getController().isDirty).toBe(false);
+    // Another page saves the layout with MA; this one still shows none.
+    const saved = await readTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    );
+    if (!saved) throw new OneKeyLocalError('No saved default layout');
+    await writeTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      { ...saved, indicatorSettings: withMa() },
+    );
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        updateTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+          { updatedAt: Date.now() + 1 },
+        ),
+      );
+    });
+    await waitFor(() => expect(getController().isDirty).toBe(true), {
+      timeout: 3000,
+    });
   });
 
   it('renames a layout', async () => {
