@@ -57,9 +57,9 @@ const SURFACE: ViewStyle = {
   borderRadius: RADIUS,
   borderCurve: 'continuous',
   borderWidth: StyleSheet.hairlineWidth,
-  // Only falls below, as on the web.
+  // As on the web: the tight shadow falls below, the soft one rises onto the page scrolling in under the card.
   boxShadow:
-    '0px 2px 3px -2px rgba(0, 0, 0, 0.08), 0px 10px 18px -12px rgba(0, 0, 0, 0.14)',
+    '0px 2px 3px -2px rgba(0, 0, 0, 0.08), 0px -10px 18px -12px rgba(0, 0, 0, 0.14)',
 };
 // The radius of the screen's corners, by its width: nothing tells it. The phones not here have 62.
 const SCREEN_RADIUS: Record<number, number> = {
