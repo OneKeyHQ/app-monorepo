@@ -664,7 +664,7 @@ export function TradingViewPerpsV2(
           });
           return;
         }
-        if (payload.intent === 'positionTpSl') {
+        if (payload.intent === 'positionTpSl' && userAddress) {
           const meta =
             await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
               coin: payload.symbol,
@@ -673,6 +673,7 @@ export function TradingViewPerpsV2(
           if (payload.symbol !== latestSymbolRef.current) return;
           closeChartOrderDialog();
           chartOrderDialogRef.current = showSetTpslDialog({
+            expectedAccountAddress: userAddress,
             coin: payload.symbol,
             szDecimals: meta.universe?.szDecimals ?? 0,
             assetId: meta.assetId,
@@ -688,6 +689,7 @@ export function TradingViewPerpsV2(
     [
       chartOrderGenerationRef,
       closeChartOrderDialog,
+      userAddress,
       displayCoin,
       displayPair,
       enablePerpsTradingUi,

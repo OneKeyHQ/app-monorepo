@@ -16,7 +16,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { IEarnBorrowPagerViewRef } from '../../Earn/components/EarnBorrowPagerView';
 import type {
   PageScrollStateChangedNativeEvent,
   PagerViewOnPageScrollEvent,
@@ -95,7 +94,6 @@ interface IOuterTabPagerViewProps {
   browserContent: React.ReactNode;
   onPageSelectedBySwipe?: () => void;
   earnTabsRef?: React.RefObject<ITabContainerRef | null>;
-  earnBorrowPagerRef?: React.RefObject<IEarnBorrowPagerViewRef | null>;
   pageScrollPosition?: SharedValue<number>;
   /** Pages currently rendered (active plus whatever a drag has revealed), so a
       host can show a page's content the moment it becomes visible rather than
@@ -113,7 +111,6 @@ function OuterTabPagerViewComponent({
   browserContent,
   onPageSelectedBySwipe,
   earnTabsRef,
-  earnBorrowPagerRef,
   pageScrollPosition,
   onVisiblePagesChange,
   onTransitioningChange,
@@ -441,12 +438,11 @@ function OuterTabPagerViewComponent({
       }
 
       if (activePageIndex === 0) {
-        earnBorrowPagerRef?.current?.syncCurrentPage();
         earnTabsRef?.current?.syncCurrentPage();
       }
     });
     return () => cancelAnimationFrame(rafId);
-  }, [activePageIndex, outerPagerRef, earnTabsRef, earnBorrowPagerRef]);
+  }, [activePageIndex, outerPagerRef, earnTabsRef]);
 
   const earnPage = useMemo(
     () =>

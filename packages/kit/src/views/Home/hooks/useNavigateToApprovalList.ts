@@ -43,7 +43,7 @@ export function useNavigateToApprovalList() {
             indexedAccountId,
           },
         });
-      } else if (media.gtMd) {
+      } else if (platformEnv.isDesktop || media.gtMd) {
         rootNavigationRef.current?.navigate(
           ERootRoutes.Main,
           {

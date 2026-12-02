@@ -16,6 +16,7 @@ import {
   TradingViewChartModeSelect,
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
@@ -33,6 +34,7 @@ import {
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
 
@@ -81,6 +83,18 @@ export function PerpCandles({
   const enableNativeChartControls = isDesktopLayout || platformEnv.isNative;
   // Perp layouts remount at this breakpoint; keep the legacy WebView URL stable.
   const [enablePerpsTradingUi] = useState(isDesktopLayout);
+  // Both chart engines show their controls in the desktop row. The TradingView
+  // chart keeps its own order entries, so only the native chart's follow the
+  // quick order switch.
+  const chartTradeTools = useMemo(
+    () =>
+      isDesktopLayout ? (
+        <PerpChartTradeSettingsPopover
+          showQuickOrder={enablePerpsTradingUi && isTradingViewNative}
+        />
+      ) : null,
+    [isDesktopLayout, enablePerpsTradingUi, isTradingViewNative],
+  );
   const source = useMemo<ITradingViewNativeSource>(
     () => ({
       kind: 'hyperliquid',
@@ -302,7 +316,9 @@ export function PerpCandles({
       position="top-right"
     >
       <TradingViewChartModeSelectContext.Provider value={workspaceChartSelect}>
-        {content}
+        <TradingViewDesktopChartToolsContext.Provider value={chartTradeTools}>
+          {content}
+        </TradingViewDesktopChartToolsContext.Provider>
         {supportsDepthChart ? (
           <Stack
             flex={1}

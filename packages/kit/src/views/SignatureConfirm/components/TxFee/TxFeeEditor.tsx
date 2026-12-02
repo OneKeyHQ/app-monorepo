@@ -188,8 +188,11 @@ function TxFeeEditor(props: IProps) {
     estimateFeeParams,
     replaceTxMode,
     replaceTxOriginalFeeInfo,
-    minimumGasLimit,
+    minimumGasLimit: requestedMinimumGasLimit,
   } = props;
+  const minimumGasLimit = unsignedTxs[0]?.revokeDelegation
+    ? BigNumber.max(46_000, requestedMinimumGasLimit ?? 0).toFixed()
+    : requestedMinimumGasLimit;
   const intl = useIntl();
   const dialog = useDialogInstance();
   const [defaultCustomFeeInfoEnabled, setDefaultCustomFeeInfoEnabled] =

@@ -37,7 +37,9 @@ function renderMarks(
   const layouts = appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds: 3600,
     commands,
-    components: [{ id: 'trades', type: 'tradeMarks', props: { marks } }],
+    components: {
+      nodes: [{ id: 'trades', type: 'tradeMarks', props: { marks } }],
+    },
     crosshair,
     customPaintStyles,
     getPointX: (index) => 50 + index * 50,

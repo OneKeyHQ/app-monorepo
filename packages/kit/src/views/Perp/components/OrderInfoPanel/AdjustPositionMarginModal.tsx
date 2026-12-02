@@ -15,7 +15,10 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsComputedAccountValueAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  usePerpsActiveAccountAtom,
+  usePerpsComputedAccountValueAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -24,13 +27,14 @@ import {
   parseDexCoin,
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
-import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
@@ -38,8 +42,9 @@ import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
 import type { IntlShape } from 'react-intl';
 
-export interface IAdjustPositionMarginParams {
+export interface IAdjustPositionMarginParams extends IPerpsTradeAnalyticsContext {
   coin: string;
+  expectedAccountAddress: string;
 }
 
 interface IAdjustPositionMarginFormProps extends IAdjustPositionMarginParams {
@@ -49,15 +54,36 @@ interface IAdjustPositionMarginFormProps extends IAdjustPositionMarginParams {
 type IMarginAction = 'add' | 'remove';
 
 const AdjustPositionMarginForm = memo(
-  ({ coin, onClose = () => {} }: IAdjustPositionMarginFormProps) => {
+  ({
+    coin,
+    expectedAccountAddress,
+    tradingUiMode,
+    onClose = () => {},
+  }: IAdjustPositionMarginFormProps) => {
     const intl = useIntl();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
-    const activePositions = usePerpsAccountScopedActivePositions();
+    const { activePositions, accountAddress: positionsOwner } =
+      usePerpsAccountScopedPositionsState();
+    const [activeAccount] = usePerpsActiveAccountAtom();
     const [computedValue] = usePerpsComputedAccountValueAtom();
 
     const currentPosition = useMemo(() => {
+      if (
+        activeAccount?.accountAddress?.toLowerCase() !==
+          expectedAccountAddress.toLowerCase() ||
+        positionsOwner?.toLowerCase() !== expectedAccountAddress.toLowerCase()
+      ) {
+        return undefined;
+      }
       return activePositions.find((p) => p.position.coin === coin)?.position;
-    }, [activePositions, coin]);
+    }, [
+      activeAccount?.accountAddress,
+      activePositions,
+      positionsOwner,
+      coin,
+      expectedAccountAddress,
+    ]);
 
     const [assetId, setAssetId] = useState<number | null>(null);
 
@@ -191,6 +217,8 @@ const AdjustPositionMarginForm = memo(
         const ntli = action === 'add' ? amountNumber : amountNumber.negated();
 
         await hyperliquidActions.current.updateIsolatedMargin({
+          tradingUiMode,
+          expectedAccountAddress,
           asset: assetId,
           isBuy,
           ntli: ntli.toNumber(),
@@ -204,6 +232,8 @@ const AdjustPositionMarginForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      tradingUiMode,
+      expectedAccountAddress,
       isValidAmount,
       assetId,
       amount,
@@ -336,10 +366,10 @@ const AdjustPositionMarginForm = memo(
           </YStack>
         </YStack>
 
-        <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+        <TradingGuardWrapper buttonSize={dialogButtonSize}>
           <Button
             testID="perp-btn"
-            size={PERP_DIALOG_BUTTON_SIZE}
+            size={dialogButtonSize}
             variant="primary"
             onPress={handleSubmit}
             disabled={!isValidAmount || isSubmitting}
@@ -358,7 +388,9 @@ const AdjustPositionMarginForm = memo(
 AdjustPositionMarginForm.displayName = 'AdjustPositionMarginForm';
 
 export function showAdjustPositionMarginDialog({
+  tradingUiMode,
   coin,
+  expectedAccountAddress,
   dialog,
   intl,
 }: IAdjustPositionMarginParams & {
@@ -380,7 +412,9 @@ export function showAdjustPositionMarginDialog({
         <PerpsProviderMirror>
           <PerpKeyboardAwareDialogContent>
             <AdjustPositionMarginForm
+              tradingUiMode={tradingUiMode}
               coin={coin}
+              expectedAccountAddress={expectedAccountAddress}
               onClose={() => {
                 void dialogInstance.close();
               }}
