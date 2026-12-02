@@ -31,10 +31,16 @@ import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 import type { ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 
+// The title is centered in the app's header, and leans left in a modal's on the web, as the modal's other pages' titles
+// do (the extension's narrow window among them).
+export const SIGNATURE_CONFIRM_TITLE_ALIGN = platformEnv.isNative
+  ? ('center' as const)
+  : ('left' as const);
+
 // While the request is read, the new page's title is a bar where the title will be (S1.1).
 export const SIGNATURE_CONFIRM_LOADING_HEADER = {
   headerTitle: () => <Skeleton width={72} height={14} radius={8} />,
-  headerTitleAlign: 'center' as const,
+  headerTitleAlign: SIGNATURE_CONFIRM_TITLE_ALIGN,
 };
 
 export type ISignatureConfirmSiteState =
@@ -248,9 +254,9 @@ function SiteHost({
   );
 }
 
-// The request's header: its title centered, the site under it. Checking or nothing found, the site stands alone; what the
-// check says about it puts a mark before it (the site in red when malicious). In the desktop modal, the title leans left
-// as the window's other titles, and the site follows it on the same line.
+// The request's header: its title, the site under it. Checking or nothing found, the site stands alone; what the check
+// says about it puts a mark before it (the site in red when malicious). In a modal the two lean left as the window's other
+// titles do, and in the desktop modal the site follows the title on the same line.
 export function SignatureConfirmHeaderTitle({
   title,
   host,
@@ -304,7 +310,8 @@ export function SignatureConfirmHeaderTitle({
   );
   // The mark's room comes and goes with the first mark and the last one gone; centered, the site moves half of it.
   const hasMark = slots.length > 0;
-  const markShift = isWide ? MARK_SIZE + MARK_GAP : MARK_SHIFT;
+  const isLeft = SIGNATURE_CONFIRM_TITLE_ALIGN === 'left';
+  const markShift = isLeft ? MARK_SIZE + MARK_GAP : MARK_SHIFT;
   const [row, setRow] = useState({ hasMark, key: 0, from: 0 });
   if (hasMark !== row.hasMark) {
     setRow({
@@ -342,7 +349,7 @@ export function SignatureConfirmHeaderTitle({
   const besideTitle = isWide ? { mt: 3 } : null;
   return (
     <Line
-      alignItems="center"
+      alignItems={isLeft && !isWide ? 'flex-start' : 'center'}
       minWidth={0}
       maxWidth="100%"
       {...(isWide ? { gap: '$2' } : null)}

@@ -27,6 +27,7 @@ import {
 } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { SIGNATURE_CONFIRM_TITLE_ALIGN } from './SignatureConfirmHeaderTitle';
 import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
@@ -408,18 +409,19 @@ type ITitleSlot = {
   role: 'shown' | 'entering' | 'leaving';
 };
 
+// Leaning left where the header's title does (in a modal on the web), the leaving one stays where it stood.
+const TITLE_ALIGN_ITEMS =
+  SIGNATURE_CONFIRM_TITLE_ALIGN === 'left' ? 'flex-start' : 'center';
+
 function TitleSlot({
   slot,
   isPushing,
-  isWide,
   onMeasure,
   onGone,
 }: {
   slot: ITitleSlot;
   // The way the page moved: pushed in, the new words rise into place; going back, the old ones sink as they fade.
   isPushing: boolean;
-  // Leaning left, as a title in the desktop modal: the leaving one stays where it stood.
-  isWide?: boolean;
   onMeasure: (id: number, width: number) => void;
   onGone: (id: number) => void;
 }) {
@@ -474,7 +476,7 @@ function TitleSlot({
           ? {
               ...LAYER,
               bottom: 0,
-              alignItems: isWide ? 'flex-start' : 'center',
+              alignItems: TITLE_ALIGN_ITEMS,
               justifyContent: 'center',
             }
           : null,
@@ -493,14 +495,11 @@ export function SignGuardPushTitle({
   depth,
   request,
   details,
-  isWide,
 }: {
   // 0 shows the request's title; a page pushed over it, or over that one, shows the details' title.
   depth: number;
   request: ReactNode;
   details: ReactNode;
-  // In the desktop modal the titles lean left.
-  isWide?: boolean;
 }) {
   const node = depth > 0 ? details : request;
   const [slots, setSlots] = useState<ITitleSlot[]>(() => [
@@ -541,7 +540,7 @@ export function SignGuardPushTitle({
   );
   return (
     <YStack
-      alignItems={isWide ? 'flex-start' : 'center'}
+      alignItems={TITLE_ALIGN_ITEMS}
       justifyContent="center"
       minWidth={leavingWidth || undefined}
     >
@@ -550,7 +549,6 @@ export function SignGuardPushTitle({
           key={slot.id}
           slot={slot}
           isPushing={isPushing}
-          isWide={isWide}
           onMeasure={measureSlot}
           onGone={removeSlot}
         />

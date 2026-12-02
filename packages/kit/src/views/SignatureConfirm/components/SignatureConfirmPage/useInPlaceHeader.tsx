@@ -13,6 +13,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { SIGNATURE_CONFIRM_TITLE_ALIGN } from './SignatureConfirmHeaderTitle';
 import { SignGuardHeaderLeftButton, SignGuardPushTitle } from './SignGuardPush';
 
 // The header's left button as each platform draws it: iOS 26 takes a modal's left button from its own items, not
@@ -103,14 +104,11 @@ export function useInPlaceHeader({
   isEnabled,
   renderRequestTitle,
   pushedPage,
-  isWide,
 }: {
   isEnabled: boolean;
   renderRequestTitle: () => ReactNode;
   // Depth 2 is a page pushed over another (the choices' custom fields).
   pushedPage?: { title: string; onBack: () => void; depth?: number };
-  // In the desktop modal, the title leans left as the window's other titles.
-  isWide?: boolean;
 }) {
   const intl = useIntl();
   const navigation = useNavigation();
@@ -134,17 +132,16 @@ export function useInPlaceHeader({
       return undefined;
     }
     // The title is always the same switch, so the site's mark and the change to a pushed page's title both animate. It
-    // sits centered over the site on the phone and in narrow windows (web headers lean left by default).
+    // sits centered over the site on the phone, and leans left in a modal.
     const titleProps = {
       headerTitle: () => (
         <SignGuardPushTitle
           depth={depth}
           request={renderRequestTitle()}
           details={<SizableText size="$headingLg">{pushedTitle}</SizableText>}
-          isWide={isWide}
         />
       ),
-      headerTitleAlign: isWide ? ('left' as const) : ('center' as const),
+      headerTitleAlign: SIGNATURE_CONFIRM_TITLE_ALIGN,
     };
     if (!hasOpened) {
       return titleProps;
@@ -168,7 +165,6 @@ export function useInPlaceHeader({
     intl,
     isEnabled,
     isInPlace,
-    isWide,
     navigation,
     pushedTitle,
     renderRequestTitle,

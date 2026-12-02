@@ -66,7 +66,10 @@ import {
   useConfirmSheetFooterProps,
   useConfirmSheetScrollProps,
 } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
-import { SignatureConfirmHeaderTitle } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import {
+  SIGNATURE_CONFIRM_TITLE_ALIGN,
+  SignatureConfirmHeaderTitle,
+} from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
@@ -1277,7 +1280,6 @@ function SendReplaceTxContainer() {
             headerTitle={() => (
               <SignGuardPushTitle
                 depth={isFeeCustomOpen ? 1 : 0}
-                isWide={confirmModal.isWide}
                 request={
                   <SignatureConfirmHeaderTitle
                     title={replaceTitle}
@@ -1292,7 +1294,7 @@ function SendReplaceTxContainer() {
                 }
               />
             )}
-            headerTitleAlign="center"
+            headerTitleAlign={SIGNATURE_CONFIRM_TITLE_ALIGN}
             {...(hasOpenedFeeCustom
               ? getHeaderLeftProps(
                   isFeeCustomOpen ? (

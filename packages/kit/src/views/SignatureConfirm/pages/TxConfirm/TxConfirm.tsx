@@ -866,7 +866,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isEnabled: Boolean(shownModel) || isNextRequestReading,
     renderRequestTitle,
     pushedPage,
-    isWide,
   });
   const inPlaceDetails = useMemo(() => {
     if (isDataOpen) {

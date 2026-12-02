@@ -16,6 +16,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {},
 }));
 jest.mock('./SignGuardPush', () => ({}));
+jest.mock('./SignatureConfirmHeaderTitle', () => ({}));
 
 // A menu over the page takes Esc on the document as it goes down, before the page hears it; it has gone after that.
 let isMenuOpen = false;

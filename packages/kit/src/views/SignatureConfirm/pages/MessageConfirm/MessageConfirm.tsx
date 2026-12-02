@@ -502,7 +502,6 @@ function MessageConfirm() {
     pushedPage: isMessageOpen
       ? { title: messageTitle, onBack: closeMessage }
       : undefined,
-    isWide,
   });
   const messageDataGroup = useMemo(
     () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
