@@ -122,6 +122,7 @@ const nativeContractDependencies = {
     '@onekeyfe/react-native-splash-screen',
     '@onekeyfe/react-native-split-bundle-loader',
     '@onekeyfe/react-native-text-input',
+    '@op-engineering/op-sqlite',
     '@phantom/react-native-juicebox-sdk',
     '@react-native-async-storage/async-storage',
     '@react-native-community/datetimepicker',
