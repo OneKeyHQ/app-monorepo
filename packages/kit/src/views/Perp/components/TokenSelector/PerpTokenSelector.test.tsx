@@ -52,6 +52,20 @@ const mockAssets = ['BTC', 'ETH', 'SOL'].map((name, assetId) => ({
 }));
 const mockContexts = { assetCtxsByDex: [[{ markPx: '1', dayNtlVlm: '1' }]] };
 const mockEmpty = {};
+const mockGetSpotMeta = jest.fn(async () => ({
+  universes: [] as {
+    name: string;
+    baseName: string;
+    quoteName: string;
+    assetId: number;
+  }[],
+}));
+const mockSpotPrices = jest.fn<
+  Promise<Record<string, { markPx: string; dayNtlVlm: string }>>,
+  []
+>(async () => ({}));
+const mockMetaListeners = new Set<() => void>();
+const mockPriceListeners = new Set<() => void>();
 let mockUniverse = [mockAssets];
 const mockSetUniverse = jest.fn();
 const mockSetAliases = jest.fn();
@@ -99,7 +113,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getTradingUniverse: async () => ({ universesByDex: mockUniverse }),
       getTokenSearchAliases: async () => mockEmpty,
       refreshTradingMeta: async () => undefined,
-      getSpotMeta: async () => ({ universes: [] }),
+      getSpotMeta: () => mockGetSpotMeta(),
       refreshSpotMeta: async () => undefined,
       updateTokenSelectorFavorite: async (...args: unknown[]) => {
         await mockFavorite(...args);
@@ -139,8 +153,17 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     return [state.order, state.setOrder];
   },
   spotAssetCtxsMapAtom: {
-    get: async () => mockEmpty,
-    sub: () => () => undefined,
+    get: () => mockSpotPrices(),
+    sub: (listener: () => void) => {
+      mockPriceListeners.add(listener);
+      return () => mockPriceListeners.delete(listener);
+    },
+  },
+  spotPairDisplayNameMapAtom: {
+    sub: (listener: () => void) => {
+      mockMetaListeners.add(listener);
+      return () => mockMetaListeners.delete(listener);
+    },
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/spot', () => ({
@@ -230,7 +253,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
   }) => (
     <div
       ref={(node) => registerKeyboardRow(mockedToken.tokenName ?? '', node)}
-      data-testid={`row-${mockedToken.tokenName ?? ''}`}
+      data-testid={`row-${mockedToken.tokenName ?? mockedToken.spotUniverse?.baseName ?? ''}`}
       data-layout={desktopLayout}
       aria-current={isCurrentMarket}
       data-selected={isKeyboardSelected}
@@ -608,6 +631,50 @@ describe('PerpTokenSelector keyboard and pointer interactions', () => {
       mockContexts.assetCtxsByDex = initial;
     }
   });
+
+  it.each([true, false])(
+    'updates mounted spot results when metadata refreshes (initial failure: %s)',
+    async (failed) => {
+      const oldPair = {
+        name: '@1',
+        baseName: 'OLD',
+        quoteName: 'USDC',
+        assetId: 10_001,
+      };
+      const newPair = {
+        name: '@2',
+        baseName: 'NEW',
+        quoteName: 'USDC',
+        assetId: 10_002,
+      };
+      const price = { markPx: '1', dayNtlVlm: '10000000' };
+      mockGetSpotMeta.mockResolvedValue({ universes: [oldPair] });
+      if (failed) mockGetSpotMeta.mockRejectedValueOnce(new Error('offline'));
+      mockSpotPrices.mockResolvedValue({ '@1': price });
+      try {
+        const input = await mount({ sidebar: true, tab: 'spot' });
+        if (!failed) expect(screen.getByTestId('row-OLD')).toBeTruthy();
+        fireEvent.change(input, { target: { value: 'NEW' } });
+        await act(async () => {
+          jest.advanceTimersByTime(300);
+        });
+        mockGetSpotMeta.mockResolvedValue({ universes: [oldPair, newPair] });
+        await act(async () => {
+          for (const notify of mockMetaListeners) notify();
+        });
+        expect(screen.queryByTestId('row-NEW')).toBeNull();
+        mockSpotPrices.mockResolvedValue({ '@1': price, '@2': price });
+        await act(async () => {
+          for (const notify of mockPriceListeners) notify();
+        });
+        expect(screen.getByTestId('row-NEW')).toBeTruthy();
+        expect(screen.queryByTestId('row-OLD')).toBeNull();
+      } finally {
+        mockGetSpotMeta.mockResolvedValue({ universes: [] });
+        mockSpotPrices.mockResolvedValue({});
+      }
+    },
+  );
 
   it('highlights the active sort direction in the sidebar triangle pair', async () => {
     await mount({ sidebar: true });

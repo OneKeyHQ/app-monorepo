@@ -14,6 +14,7 @@ import {
 } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
@@ -56,6 +57,7 @@ import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePer
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
   spotAssetCtxsMapAtom,
+  spotPairDisplayNameMapAtom,
   usePerpTokenFavoritesPersistAtom,
   usePerpTokenSelectorConfigPersistAtom,
   usePerpTokenSelectorTabsAtom,
@@ -510,6 +512,7 @@ export interface IPerpTokenSelection {
 function useDesktopSelectorRanking(
   isActive: boolean,
   assetCtxsByDex: IPerpsAssetCtx[][],
+  spotUniverses: ISpotUniverse[],
   config: IPerpTokenSelectorConfig | null | undefined,
 ) {
   const [perpSortSnapshot, setPerpSnapshot] = usePerpSelectorRankingAtom();
@@ -534,14 +537,27 @@ function useDesktopSelectorRanking(
   useEffect(() => {
     if (!isActive) return;
     let cancelled = false;
-    let captured = false;
+    let initialized = false;
+    const missingVolumes = new Set(spotUniverses.map((u) => u.name));
     let unsubscribe: (() => void) | undefined;
     const capture = async () => {
-      if (captured) return;
       const prices = await spotAssetCtxsMapAtom.get();
-      if (!cancelled && !captured && Object.keys(prices).length) {
-        captured = true;
+      if (cancelled || !Object.keys(prices).length) return;
+      const additions = [...missingVolumes].filter(
+        (name) => prices[name]?.dayNtlVlm !== undefined,
+      );
+      for (const name of additions) missingVolumes.delete(name);
+      if (!initialized) {
+        initialized = true;
         setSpotSnapshot(prices);
+      } else if (additions.length) {
+        // Late contexts can qualify newly listed pairs for the volume filter.
+        setSpotSnapshot((prev) => ({
+          ...prev,
+          ...Object.fromEntries(additions.map((name) => [name, prices[name]])),
+        }));
+      }
+      if (!missingVolumes.size) {
         unsubscribe?.();
         unsubscribe = undefined;
       }
@@ -561,6 +577,7 @@ function useDesktopSelectorRanking(
     config?.sortSource,
     config?.sortSourceTab,
     setSpotSnapshot,
+    spotUniverses,
   ]);
   return { perpSortSnapshot, spotPriceSnapshot };
 }
@@ -662,37 +679,47 @@ function BasePerpTokenSelectorContent({
     [intl],
   );
 
-  // Spot data — try cache first, fallback to refresh if empty
+  const activeTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+  const isSpotTab = isPerpTokenSelectorSpotTab(activeTab);
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      let universes: ISpotUniverse[] = [];
+    if (!isActive) return;
+    let request = 0;
+    const load = async (refreshIfEmpty: boolean) => {
+      request += 1;
+      const id = request;
       try {
-        const cachedMeta =
-          await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
-        universes = cachedMeta.universes ?? [];
-        if (!universes.length) {
-          await backgroundApiProxy.serviceHyperliquid.refreshSpotMeta();
-          const res = await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
-          universes = res.universes ?? universes;
+        const service = backgroundApiProxy.serviceHyperliquid;
+        let meta = await service.getSpotMeta();
+        if (id !== request) return;
+        if (!meta.universes.length && refreshIfEmpty) {
+          await service.refreshSpotMeta();
+          meta = await service.getSpotMeta();
+        }
+        if (id === request) {
+          setSpotUniverses((prev) =>
+            isEqual(prev, meta.universes) ? prev : meta.universes,
+          );
         }
       } catch (error) {
         defaultLogger.app.error.log(
           `Failed to load spot meta: ${error instanceof Error ? error.message : String(error)}`,
         );
+      } finally {
+        if (id === request) setSpotLoading(false);
       }
-      if (!cancelled) {
-        setSpotUniverses(universes);
-        setSpotLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, []);
-  const activeTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+    // The service rebuilds these mappings after writing the new spot metadata.
+    const unsubscribe = spotPairDisplayNameMapAtom.sub(() => {
+      void load(false);
+    });
+    void load(true);
+    return () => {
+      request += 1;
+      unsubscribe();
+    };
+  }, [isActive, isSpotTab]);
   const listRef = useRef<IListViewRef<ITokenSelectorListItem> | null>(null);
   const primaryTabs = useMemo(
     () => buildPrimaryTabs(fixedTabNames),
@@ -853,6 +880,7 @@ function BasePerpTokenSelectorContent({
   const { perpSortSnapshot, spotPriceSnapshot } = useDesktopSelectorRanking(
     isActive,
     assetCtxsByDex,
+    spotUniverses,
     selectorConfig,
   );
   useEffect(() => {
