@@ -38,10 +38,14 @@ jobs:
           persist-credentials: false
 
       - name: Install checksum-pinned Trivy from GitHub Release
-        run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
+        run: |
+          test -s .github/scripts/trivy-secret.yaml
+          python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
 
       - name: Run Trivy security scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_SECRET_CONFIG: ${{ github.workspace }}/.github/scripts/trivy-secret.yaml
         with:
           version: v0.71.0
           skip-setup-trivy: true
