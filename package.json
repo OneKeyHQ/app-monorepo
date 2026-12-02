@@ -284,7 +284,6 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.0",
     "react-native-confirmation-code-field": "9.0.0",
-    "react-native-draggable-flatlist": "4.0.3",
     "react-native-get-random-values": "npm:@onekeyfe/react-native-get-random-values@6.8.0-55",
     "react-native-reanimated": "4.7.1",
     "react-native-screens": "~4.30.0",

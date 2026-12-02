@@ -19,17 +19,9 @@ import type {
 import { FlashList } from '@shopify/flash-list';
 import { noop } from 'lodash';
 import { DragDropContext, Draggable, Droppable } from 'react-beautiful-dnd';
-import {
-  OpacityDecorator,
-  ScaleDecorator,
-  ShadowDecorator,
-} from 'react-native-draggable-flatlist';
 import Animated from 'react-native-reanimated';
 
-import {
-  useStyle,
-  withStaticProperties,
-} from '@onekeyhq/components/src/shared/tamagui';
+import { useStyle } from '@onekeyhq/components/src/shared/tamagui';
 import { DRAG_CLONE_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts';
 import {
   EAppEventBusNames,
@@ -599,17 +591,10 @@ function BaseSortableListView<T>(
 }
 
 /** @deprecated Use NativeList from @onekeyfe/react-native-native-list for supported content reordering. */
-export const SortableListView = withStaticProperties(
-  forwardRef(BaseSortableListView) as <T>(
-    props: ISortableListViewProps<T> & {
-      ref?: ForwardedRef<ISortableListViewRef<T>>;
-    },
-  ) => ReactElement | null,
-  {
-    OpacityDecorator,
-    ScaleDecorator,
-    ShadowDecorator,
+export const SortableListView = forwardRef(BaseSortableListView) as <T>(
+  props: ISortableListViewProps<T> & {
+    ref?: ForwardedRef<ISortableListViewRef<T>>;
   },
-);
+) => ReactElement | null;
 
 export * from './types';
