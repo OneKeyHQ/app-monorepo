@@ -6036,12 +6036,10 @@ function SendAmountInputContainer({
 
       {renderPrivateSendModeBand()}
 
-      {privateSendRegionStatus === 'restricted' ||
-      privateSendRegionStatus === 'failed' ? (
+      {privateSendRegionStatus === 'restricted' ? (
         <Stack px="$5" py="$2">
           <PrivacyRegionNotice
             feature="send"
-            status={privateSendRegionStatus}
             isChecking={privateSendRegion.isChecking}
             onRedetect={privateSendRegion.redetect}
           />

@@ -5,12 +5,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export function PrivacyRegionNotice({
   feature,
-  status,
   isChecking,
   onRedetect,
 }: {
   feature: 'swap' | 'send';
-  status: 'restricted' | 'failed';
   isChecking: boolean;
   onRedetect: () => Promise<void>;
 }) {
@@ -24,12 +22,7 @@ export function PrivacyRegionNotice({
     <Alert
       testID={`${feature}-privacy-region-notice`}
       type="warning"
-      description={intl.formatMessage({
-        id:
-          status === 'restricted'
-            ? restrictionDescription
-            : ETranslations.global_network_error,
-      })}
+      description={intl.formatMessage({ id: restrictionDescription })}
       action={{
         primary: intl.formatMessage({ id: ETranslations.redetect__action }),
         primaryTestID: `${feature}-privacy-region-redetect`,

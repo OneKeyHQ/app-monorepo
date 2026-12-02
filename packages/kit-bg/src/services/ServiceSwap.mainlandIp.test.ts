@@ -1,5 +1,6 @@
 import axios from 'axios';
 
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import ServiceSwap from './ServiceSwap';
@@ -71,5 +72,17 @@ describe('ServiceSwap mainland IP check', () => {
     request.mockRejectedValue(timeout);
 
     await expect(service.checkMainlandIp()).rejects.toThrow(timeout);
+  });
+
+  it('propagates an HTTP failure without showing an automatic toast', async () => {
+    const { service, request } = createService();
+    const error = new OneKeyServerApiError({
+      autoToast: true,
+      httpStatusCode: 403,
+    });
+    request.mockRejectedValue(error);
+
+    await expect(service.checkMainlandIp()).rejects.toBe(error);
+    expect(error.autoToast).toBe(false);
   });
 });

@@ -1801,11 +1801,9 @@ const SwapActionsState = ({
 
   return (
     <>
-      {privacyRegionStatus === 'restricted' ||
-      privacyRegionStatus === 'failed' ? (
+      {privacyRegionStatus === 'restricted' ? (
         <PrivacyRegionNotice
           feature="swap"
-          status={privacyRegionStatus}
           isChecking={privacyRegion.isChecking}
           onRedetect={privacyRegion.redetect}
         />

@@ -1631,15 +1631,20 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async checkMainlandIp(): Promise<boolean> {
-    const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const requestOptions = { timeout: 10_000, autoHandleError: false };
-    const { data } = await client.get<
-      IFetchResponse<{ isChinaMainland?: unknown }>
-    >('/swap/v1/check/mainland-ip', requestOptions);
-    if (data?.code !== 0 || typeof data.data?.isChinaMainland !== 'boolean') {
-      throw new OneKeyLocalError('Invalid Swap mainland IP check response');
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Swap);
+      const requestOptions = { timeout: 10_000, autoHandleError: false };
+      const { data } = await client.get<
+        IFetchResponse<{ isChinaMainland?: unknown }>
+      >('/swap/v1/check/mainland-ip', requestOptions);
+      if (data?.code !== 0 || typeof data.data?.isChinaMainland !== 'boolean') {
+        throw new OneKeyLocalError('Invalid Swap mainland IP check response');
+      }
+      return data.data.isChinaMainland;
+    } catch (error) {
+      errorToastUtils.toastIfErrorDisable(error);
+      throw error;
     }
-    return data.data.isChinaMainland;
   }
 
   private checkTokenPrivateSendSupportedMemo = memoizee(
