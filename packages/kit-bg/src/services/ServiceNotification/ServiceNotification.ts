@@ -1626,12 +1626,19 @@ export default class ServiceNotification extends ServiceBase {
       // maxAccountCount = Math.max(maxAccountCount, 100);
     }
 
-    await notificationsAtom.set((v) =>
-      perfUtils.buildNewValueIfChanged(v, {
+    await notificationsAtom.set((v) => {
+      // The notice names the limit, so a different limit is worth telling
+      // again, including one that comes back after another.
+      const limitChanged =
+        (v.maxAccountCount ??
+          NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT) !==
+        maxAccountCount;
+      return perfUtils.buildNewValueIfChanged(v, {
         ...v,
         maxAccountCount,
-      }),
-    );
+        ...(limitChanged ? { accountLimitAlertDismissedFor: undefined } : {}),
+      });
+    });
 
     if ((maxAccountCount ?? 0) < (oldMaxAccountCount ?? 0)) {
       await this.backgroundApi.simpleDb.notificationSettings.backupPrimeAccountActivityNotificationSettings();
@@ -1651,11 +1658,15 @@ export default class ServiceNotification extends ServiceBase {
   }) {
     // Recorded here rather than from the UI's copy of the atom: that copy may
     // still hold a limit the background has since replaced, and writing it would
-    // put the old limit back.
-    await notificationsAtom.set((v) => ({
-      ...v,
-      accountLimitAlertDismissedFor: maxAccountCount,
-    }));
+    // put the old limit back. A close from a notice naming a replaced limit is
+    // dropped, so it can't hide that limit's notice if the limit comes back.
+    await notificationsAtom.set((v) =>
+      (v.maxAccountCount ??
+        NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT) ===
+      maxAccountCount
+        ? { ...v, accountLimitAlertDismissedFor: maxAccountCount }
+        : v,
+    );
   }
 
   @backgroundMethod()
