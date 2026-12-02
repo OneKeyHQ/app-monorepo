@@ -180,18 +180,24 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
                 : 'The previous reset is incomplete. Continue or cancel it. Deleted data cannot be restored.'}
             </SizableText>
             <Button
+              testID="interrupted-reset-continue"
               variant="destructive"
               disabled={working}
               onPress={() => decide(true)}
             >
               {intl.formatMessage({ id: ETranslations.global_continue })}
             </Button>
-            <Button disabled={working} onPress={() => decide(false)}>
+            <Button
+              testID="interrupted-reset-cancel"
+              disabled={working}
+              onPress={() => decide(false)}
+            >
               {intl.formatMessage({ id: ETranslations.global_cancel })}
             </Button>
           </>
         ) : (
           <Button
+            testID="interrupted-reset-retry"
             onPress={() => {
               setFailed(false);
               setCheck((value) => value + 1);
