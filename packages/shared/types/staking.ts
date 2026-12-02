@@ -109,7 +109,7 @@ export enum EManagePositionType {
   Repay = 'repay',
 }
 
-export type IEarnStakeType = 'wrap' | 'normal';
+export type IEarnStakeType = 'wrap' | 'mint' | 'normal';
 
 export type IEarnWithdrawType = 'instant' | 'queued' | 'cancel';
 

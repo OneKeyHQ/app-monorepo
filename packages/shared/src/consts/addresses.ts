@@ -25,6 +25,7 @@ export const EthereumWstETH = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
 export const EthereumStcUSD = '0x88887bE419578051FF9F4eb6C858A951921D8888';
 export const EthereumMORPHO = '0x58D97B57BB95320F9a05dC918Aef65434969c2B2';
 export const ArbitrumUSDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
+export const ArbitrumPYUSD = '0x46850aD61C2B7d64d08c9C754F45254596696984';
 export const ArbitrumUSDai = '0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF';
 export const ArbitrumSUSDai = '0x0B2b2B2076d95dda7817e785989fE353fe955ef9';
 export const ArbitrumWeETH = '0x35751007a407ca6FEFfE80b3cB397736D2cf4dbe';
