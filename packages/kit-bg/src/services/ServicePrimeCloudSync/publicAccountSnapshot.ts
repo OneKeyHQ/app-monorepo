@@ -6,7 +6,6 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
@@ -16,13 +15,26 @@ import { EDBAccountType } from '../../dbs/local/consts';
 
 import { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
 import {
+  invalidPublicAccountSnapshot as invalid,
   isPublicAccountSnapshotImpl,
   normalizePublicAccountSnapshotV2,
+  parsePublicAccountSnapshotObject as object,
 } from './publicAccountSnapshotV2';
+import {
+  PUBLIC_ACCOUNT_QR_IMPLS,
+  isQrPublicAccountSnapshotImpl,
+  normalizePublicAccountSnapshotV3,
+} from './publicAccountSnapshotV3';
+import { isEligibleSyncedQrWallet } from './qrWalletSyncUtils';
 
-import type { IDBAccount, IDBWallet } from '../../dbs/local/types';
+import type { IDBAccount, IDBDevice, IDBWallet } from '../../dbs/local/types';
 
 export { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
+export {
+  PUBLIC_ACCOUNT_QR_IMPLS,
+  isQrPublicAccountSnapshotImpl,
+  normalizePublicAccountSnapshotV3,
+};
 
 export const PUBLIC_ACCOUNT_SNAPSHOT_PREFIX = 'cloud-public-account:';
 export const PUBLIC_ACCOUNT_SNAPSHOT_MAX_BYTES = 16 * 1024;
@@ -37,20 +49,41 @@ export function getPublicAccountWalletMatchKey({
   return `${kind}__${xfp}__${hidden}`;
 }
 
+export function isEligibleQrPublicAccountWallet(
+  wallet: IDBWallet | undefined,
+  dbDevice?: Pick<IDBDevice, 'deviceId' | 'vendor'>,
+): wallet is IDBWallet {
+  if (!isEligibleSyncedQrWallet({ wallet, dbDevice, requireDevice: false })) {
+    return false;
+  }
+  try {
+    return Boolean(normalizePublicAccountWalletXfp(wallet?.xfp || ''));
+  } catch {
+    return false;
+  }
+}
+
 export function getLocalPublicAccountWalletMatchKey(wallet: IDBWallet) {
-  const hardware = accountUtils.isHwWallet({ walletId: wallet.id });
-  if (
-    wallet.isMocked ||
-    wallet.isTemp ||
-    (!hardware &&
-      (!accountUtils.isHdWallet({ walletId: wallet.id }) ||
-        accountUtils.isBotWallet({ walletId: wallet.id })))
+  if (wallet.isMocked || wallet.isTemp) {
+    return undefined;
+  }
+  let kind: ICloudPublicAccountSnapshot['wallet']['kind'] | undefined;
+  if (accountUtils.isHwWallet({ walletId: wallet.id })) {
+    kind = 'hardware';
+  } else if (accountUtils.isQrWallet({ walletId: wallet.id })) {
+    kind = 'qr';
+  } else if (
+    accountUtils.isHdWallet({ walletId: wallet.id }) &&
+    !accountUtils.isBotWallet({ walletId: wallet.id })
   ) {
+    kind = 'hd';
+  }
+  if (!kind) {
     return undefined;
   }
   try {
     return getPublicAccountWalletMatchKey({
-      kind: hardware ? 'hardware' : 'hd',
+      kind,
       xfp: normalizePublicAccountWalletXfp(wallet.xfp || ''),
       hidden: Boolean(wallet.passphraseState),
     });
@@ -70,24 +103,6 @@ export function getPublicAccountSnapshotTaprootDescriptor({
 }): string {
   const fingerprint = normalizePublicAccountWalletXfp(walletXfp).split('--')[0];
   return `tr([${fingerprint}${path.substring(1)}]${xpub}/<0;1>/*)`;
-}
-
-function invalid(): never {
-  throw new OneKeyLocalError('Invalid public account snapshot');
-}
-
-function object(value: unknown, keys?: string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return invalid();
-  const result = value as Record<string, unknown>;
-  let count = 0;
-  for (const key in result) {
-    if (Object.prototype.hasOwnProperty.call(result, key)) {
-      count += 1;
-      if (count > 64 || (keys && !keys.includes(key))) return invalid();
-    }
-  }
-  return result;
 }
 
 function text(value: unknown, max: number, allowEmpty = false): string {
@@ -133,6 +148,16 @@ export function normalizePublicAccountSnapshot(
   value: unknown,
 ): ICloudPublicAccountSnapshot {
   const root = object(value);
+  if (root.version === 3) {
+    if (
+      root.schema !== 'onekey-public-account' ||
+      !Array.isArray(root.capabilities) ||
+      root.capabilities.length !== 1 ||
+      root.capabilities[0] !== 'account-copy-v3'
+    )
+      throw new PublicAccountSnapshotUnsupportedError();
+    return normalizePublicAccountSnapshotV3(root);
+  }
   if (root.version === 2) {
     if (
       root.schema !== 'onekey-public-account' ||
@@ -354,9 +379,10 @@ export function getPublicAccountSnapshotId(
     pathIndex: account.pathIndex,
     idSuffix: account.idSuffix,
   };
-  const identityVersion = ['btc', 'evm', 'sol'].includes(account.impl)
-    ? 1
-    : snapshot.version;
+  const identityVersion =
+    wallet.kind !== 'qr' && ['btc', 'evm', 'sol'].includes(account.impl)
+      ? 1
+      : snapshot.version;
   return `${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}v${identityVersion}:${Buffer.from(appCrypto.hash.sha256Sync(Buffer.from(stringUtils.stableStringify(identity), 'utf8'))).toString('hex')}`;
 }
 
@@ -421,11 +447,11 @@ export function publicAccountSnapshotToAccount(
     pub: a.pub,
     networks: a.networks,
     createAtNetwork: a.createAtNetwork,
-    ...(snapshot.version === 2 && a.relPath !== undefined
+    ...(snapshot.version !== 1 && a.relPath !== undefined
       ? { relPath: a.relPath }
       : {}),
-    ...(snapshot.version === 2 && a.xpub !== undefined ? { xpub: a.xpub } : {}),
-    ...(snapshot.version === 2 && a.xpubSegwit !== undefined
+    ...(snapshot.version !== 1 && a.xpub !== undefined ? { xpub: a.xpub } : {}),
+    ...(snapshot.version !== 1 && a.xpubSegwit !== undefined
       ? { xpubSegwit: a.xpubSegwit }
       : {}),
   };
@@ -447,7 +473,7 @@ export function publicAccountSnapshotToAccount(
   return {
     ...base,
     type: EDBAccountType.SIMPLE,
-    ...(snapshot.version === 2 && a.addresses
+    ...(snapshot.version !== 1 && a.addresses
       ? { addresses: { ...a.addresses } }
       : {}),
   };
@@ -545,14 +571,18 @@ export function buildPublicAccountSnapshot({
   wallet: IDBWallet;
   account: IDBAccount;
 }): ICloudPublicAccountSnapshot | undefined {
+  if (wallet.isMocked || wallet.isTemp) return undefined;
   let kind: ICloudPublicAccountSnapshot['wallet']['kind'] | undefined;
   if (accountUtils.isHwWallet({ walletId: wallet.id })) kind = 'hardware';
+  else if (accountUtils.isQrWallet({ walletId: wallet.id })) kind = 'qr';
   else if (
     accountUtils.isHdWallet({ walletId: wallet.id }) &&
     !accountUtils.isBotWallet({ walletId: wallet.id })
   )
     kind = 'hd';
   if (!kind || !wallet.xfp || !isPublicAccountSnapshotImpl(account.impl))
+    return undefined;
+  if (kind === 'qr' && !isQrPublicAccountSnapshotImpl(account.impl))
     return undefined;
   const map = getNetworkIdsMap();
   const networkId =
@@ -577,7 +607,9 @@ export function buildPublicAccountSnapshot({
     wallet: {
       kind,
       xfp: wallet.xfp,
-      hidden: kind === 'hardware' && !!wallet.passphraseState,
+      hidden:
+        (kind === 'hardware' || kind === 'qr') &&
+        Boolean(wallet.passphraseState),
     },
     account: {
       impl: account.impl,
@@ -604,6 +636,28 @@ export function buildPublicAccountSnapshot({
         account.createAtNetwork === null ? undefined : account.createAtNetwork,
     },
   };
+  if (kind === 'qr') {
+    // Mobile Realm exposes default `{}` on SIMPLE `addresses` and `''` on absent
+    // UTXO `xpubSegwit`; strip those empty placeholders before strict v3 encoding.
+    const qrIsUtxo = account.type === EDBAccountType.UTXO;
+    const qrAddresses =
+      qrIsUtxo && 'addresses' in account ? account.addresses : undefined;
+    const qrXpubSegwit =
+      qrIsUtxo && 'xpub' in account && account.xpubSegwit
+        ? account.xpubSegwit
+        : undefined;
+    return normalizePublicAccountSnapshot({
+      ...raw,
+      version: 3,
+      capabilities: ['account-copy-v3'],
+      account: {
+        ...raw.account,
+        ...(qrIsUtxo && 'xpub' in account ? { xpubSegwit: qrXpubSegwit } : {}),
+        relPath: qrIsUtxo ? relPath || undefined : undefined,
+        addresses: qrAddresses,
+      },
+    });
+  }
   if (['btc', 'evm', 'sol'].includes(account.impl)) {
     try {
       return normalizePublicAccountSnapshot(raw);

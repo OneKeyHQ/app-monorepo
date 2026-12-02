@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   OverlayPageHostScope,
@@ -26,6 +33,12 @@ import {
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsSimplePendingLeverage,
+  perpsActivePositionAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
+import {
+  EJotaiContextStoreNames,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -47,19 +60,31 @@ import {
   inferTpsl,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
+import {
+  ETriggerOrderType,
+  type IPerpsTradingUiMode,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useOrderConfirm, useTradingCalculationsForSide } from '../../../hooks';
 import { useActiveTradeDisplay } from '../../../hooks/useActiveTradeDisplay';
+import {
+  getCurrentSimpleOrderCapacity,
+  hasTradeCapacity,
+  sameLeverage,
+} from '../../../hooks/useLiquidationPrice';
+import { useIsPerpsAccountSelectionResolved } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { getCurrentPerpsMarketDataFreshness } from '../../../hooks/usePerpsMarketDataFreshness';
 import { useTradingPrice } from '../../../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
-import { isPerpsOrderFormDataOfInstrument } from '../../../utils/perpsMarketDataFreshness';
+import { getPerpsAccountScopedListData } from '../../../utils/accountScopedData';
+import { isBelowMinimumOrderValue } from '../../../utils/minimumOrderGuard';
 import {
   getTradingButtonStyleProps,
   getTradingSideTextColor,
 } from '../../../utils/styleUtils';
 import { getTifLabel } from '../../../utils/timeInForce';
+import { isAddPositionScopeValid } from '../../OrderInfoPanel/utils/addPosition';
 import {
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
@@ -93,6 +118,8 @@ function formatOrderPriceDisplay({
 }
 
 interface IOrderConfirmContentProps {
+  isDialogClosedRef: { current: boolean };
+  reviewedLeverage?: IPerpsSimplePendingLeverage['target'];
   onClose?: () => void;
   beforeDeposit?: () => void;
   overrideSide?: 'long' | 'short';
@@ -107,9 +134,12 @@ interface IOrderConfirmContentProps {
   // Coin the override ticket was built for; submit aborts if the live active
   // instrument no longer matches (active-asset switch between press and confirm).
   expectedCoin?: string;
+  expectedAccountAddress?: string;
+  tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
   onConfirmSuccess?: () => void;
+  addPositionAccountAddress?: string;
 }
 
 type IOrderConfirmAccountForKey = {
@@ -131,7 +161,125 @@ function getOrderConfirmAccountKey(account: IOrderConfirmAccountForKey) {
   return `${accountId ?? ''}:${account.accountAddress ?? ''}`;
 }
 
+export function useSubmitReviewedPerpsOrder(
+  reviewedLeverage: IPerpsSimplePendingLeverage['target'] | undefined,
+) {
+  const actions = useHyperliquidActions();
+  const intl = useIntl();
+  return useCallback(
+    async ({
+      coin,
+      addPositionAccountAddress,
+      shouldIgnore,
+      onDispatch,
+      ...order
+    }: {
+      coin: string;
+      addPositionAccountAddress?: string;
+      shouldIgnore: () => boolean;
+      onDispatch?: () => void;
+      assetId: number;
+      price: string;
+      formData: ITradingFormData;
+      expectedAccountAddress?: string;
+      tradingUiMode?: IPerpsTradingUiMode;
+    }) => {
+      let price = order.price;
+      if (
+        order.tradingUiMode === 'simple' &&
+        order.formData.type === 'market'
+      ) {
+        const quote = await backgroundApiProxy.serviceHyperliquid
+          .getMarketOrderReferencePrice(coin)
+          .catch(() => undefined);
+        if (shouldIgnore()) return false;
+        if (!quote || !getCurrentPerpsMarketDataFreshness().isReady) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.perp_offline }),
+          });
+          return false;
+        }
+        price = quote;
+      }
+      if (addPositionAccountAddress) {
+        const positions = jotaiContextStore
+          .getStore({ storeName: EJotaiContextStoreNames.perps })
+          ?.get(perpsActivePositionAtom());
+        const currentPosition =
+          positions &&
+          getPerpsAccountScopedListData({
+            activeAccountAddress: order.expectedAccountAddress,
+            dataAccountAddress: positions.accountAddress,
+            data: positions.activePositions,
+          }).find((item) => item.position.coin === coin)?.position;
+        if (
+          !isAddPositionScopeValid({
+            expectedAccountAddress: addPositionAccountAddress,
+            currentAccountAddress: order.expectedAccountAddress,
+            coin,
+            isBuy: order.formData.side === 'long',
+            currentPosition,
+          })
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.position_or_account_changed__msg,
+            }),
+          });
+          return false;
+        }
+      }
+      if (
+        order.tradingUiMode === 'simple' &&
+        order.formData.orderMode === 'standard' &&
+        !order.formData.reduceOnly
+      ) {
+        const value = new BigNumber(order.formData.size).times(price);
+        if (!value.isFinite() || isBelowMinimumOrderValue(value)) {
+          Toast.error({
+            title: intl.formatMessage(
+              { id: ETranslations.perp_simple_minimum_order_value__msg },
+              { amount: '$10' },
+            ),
+          });
+          return false;
+        }
+      }
+      if (order.tradingUiMode === 'simple') {
+        const capacity = getCurrentSimpleOrderCapacity(
+          coin,
+          order.expectedAccountAddress,
+        );
+        if (
+          !reviewedLeverage ||
+          reviewedLeverage.value !== order.formData.leverage ||
+          !sameLeverage(reviewedLeverage, capacity?.leverage) ||
+          !hasTradeCapacity(capacity, order.formData.side)
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.target_market_data_changed__msg,
+            }),
+          });
+          return false;
+        }
+      }
+      onDispatch?.();
+      await actions.current.submitOrder({
+        ...order,
+        price,
+        expectedAccountAddress:
+          addPositionAccountAddress ?? order.expectedAccountAddress,
+      });
+      return true;
+    },
+    [actions, intl, reviewedLeverage],
+  );
+}
+
 function OrderConfirmContent({
+  isDialogClosedRef,
+  reviewedLeverage,
   onClose,
   beforeDeposit,
   overrideSide,
@@ -140,8 +288,11 @@ function OrderConfirmContent({
   formDataOverride,
   priceOverride,
   expectedCoin,
+  expectedAccountAddress,
+  tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
+  addPositionAccountAddress,
 }: IOrderConfirmContentProps) {
   const dialogButtonSize = usePerpDialogButtonSize();
   const [isPreparingEnableTrading, setIsPreparingEnableTrading] =
@@ -152,11 +303,25 @@ function OrderConfirmContent({
     [perpsAccount],
   );
   const currentAccountKeyRef = useRef(currentAccountKey);
-  const isDialogClosedRef = useRef(false);
+  useLayoutEffect(() => {
+    isDialogClosedRef.current = false;
+    return () => {
+      isDialogClosedRef.current = true;
+    };
+  }, [isDialogClosedRef]);
   const closeDialog = useCallback(() => {
     isDialogClosedRef.current = true;
     onClose?.();
-  }, [onClose]);
+  }, [isDialogClosedRef, onClose]);
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
+  const accountMatchesSnapshot =
+    (tradingUiMode !== 'simple' || selectionResolved) &&
+    (!expectedAccountAddress ||
+      perpsAccount.accountAddress?.toLowerCase() ===
+        expectedAccountAddress.toLowerCase());
+  useLayoutEffect(() => {
+    if (!accountMatchesSnapshot) closeDialog();
+  }, [accountMatchesSnapshot, closeDialog]);
   const closeBeforeDeposit = useCallback(() => {
     closeDialog();
     beforeDeposit?.();
@@ -167,21 +332,15 @@ function OrderConfirmContent({
       (enableTradingAccountKey &&
         currentAccountKeyRef.current !== enableTradingAccountKey),
     );
-  }, [enableTradingAccountKey]);
+  }, [enableTradingAccountKey, isDialogClosedRef]);
 
   useEffect(() => {
     currentAccountKeyRef.current = currentAccountKey;
   }, [currentAccountKey]);
 
-  useEffect(
-    () => () => {
-      isDialogClosedRef.current = true;
-    },
-    [],
-  );
-
-  const hyperliquidActions = useHyperliquidActions();
+  const submitReviewed = useSubmitReviewedPerpsOrder(reviewedLeverage);
   const [isOverrideSubmitting, setIsOverrideSubmitting] = useState(false);
+  const overrideSubmitLock = useRef(false);
   const { isSubmitting: atomIsSubmitting, handleConfirm: confirmOrder } =
     useOrderConfirm({
       onSuccess: () => {
@@ -246,7 +405,7 @@ function OrderConfirmContent({
         setOnekeyFee(fee ?? 0);
       });
   }, []);
-  const buttonStyleProps = getTradingButtonStyleProps(effectiveSide, false);
+  const buttonStyleProps = getTradingButtonStyleProps(effectiveSide);
   const intl = useIntl();
 
   const isTriggerMode = formData.orderMode === 'trigger';
@@ -501,8 +660,12 @@ function OrderConfirmContent({
 
   const isConfirmLoading = isSubmitting || isPreparingEnableTrading;
 
-  const submitOverrideOrder = useCallback(async () => {
-    if (!formDataOverride) {
+  const submitReviewedOrder = useCallback(async () => {
+    if (
+      !formDataOverride ||
+      overrideSubmitLock.current ||
+      isDialogClosedRef.current
+    ) {
       return;
     }
     if (activeInstrument.assetId === undefined) {
@@ -523,47 +686,49 @@ function OrderConfirmContent({
       closeDialog();
       return;
     }
-    // Nor against the sizes of another market: another page can have moved
-    // the one the background holds, e.g. an extension tab. submitOrder
-    // refuses it too, without a toast of its own.
-    if (
-      !(await isPerpsOrderFormDataOfInstrument({
-        mode: activeInstrument.mode,
-        coin: activeInstrument.coin,
-        assetId: activeInstrument.assetId,
-      }))
-    ) {
+    if (!getCurrentPerpsMarketDataFreshness().isReady) {
       Toast.error({
-        title: intl.formatMessage({
-          id: ETranslations.target_market_data_changed__msg,
+        title: intl.formatMessage({ id: ETranslations.perp_offline }),
+        message: intl.formatMessage({
+          id: ETranslations.perps_offline_moblie,
         }),
       });
-      closeDialog();
       return;
     }
+    overrideSubmitLock.current = true;
     setIsOverrideSubmitting(true);
     try {
-      await hyperliquidActions.current.submitOrder({
+      const submitted = await submitReviewed({
+        coin: expectedCoin ?? activeInstrument.coin,
+        addPositionAccountAddress,
+        shouldIgnore: () => isDialogClosedRef.current,
         assetId: activeInstrument.assetId,
+        expectedAccountAddress,
+        tradingUiMode,
         formData: formDataOverride,
         price: priceOverride ?? formDataOverride.price,
       });
+      if (!submitted) return;
       onConfirmSuccess?.();
       closeDialog();
     } catch {
-      // Errors are surfaced via withToast inside submitOrder.
+      // submitOrder has already surfaced the error; the ticket keeps its draft.
       closeDialog();
     } finally {
-      setIsOverrideSubmitting(false);
+      overrideSubmitLock.current = false;
+      if (!isDialogClosedRef.current) setIsOverrideSubmitting(false);
     }
   }, [
+    addPositionAccountAddress,
     activeInstrument.assetId,
     activeInstrument.coin,
-    activeInstrument.mode,
     closeDialog,
     expectedCoin,
+    expectedAccountAddress,
+    tradingUiMode,
     formDataOverride,
-    hyperliquidActions,
+    isDialogClosedRef,
+    submitReviewed,
     intl,
     onConfirmSuccess,
     priceOverride,
@@ -575,7 +740,7 @@ function OrderConfirmContent({
     }
 
     if (formDataOverride) {
-      await submitOverrideOrder();
+      await submitReviewedOrder();
       return;
     }
 
@@ -618,10 +783,11 @@ function OrderConfirmContent({
     confirmOrder,
     enableTradingBeforeConfirm,
     formDataOverride,
+    isDialogClosedRef,
     isConfirmLoading,
     overrideSide,
     shouldIgnoreEnableTradingResult,
-    submitOverrideOrder,
+    submitReviewedOrder,
   ]);
 
   const savedFeeDisplay = useMemo(() => {
@@ -1030,7 +1196,7 @@ function OrderConfirmContent({
             testID="perp-btn"
             variant="primary"
             size={dialogButtonSize}
-            disabled={isConfirmLoading}
+            disabled={isConfirmLoading || !accountMatchesSnapshot}
             loading={isConfirmLoading}
             onPress={handleConfirm}
             {...buttonStyleProps}
@@ -1054,8 +1220,12 @@ export function showOrderConfirmDialog({
   formData,
   price,
   expectedCoin,
+  expectedAccountAddress,
+  tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
+  onDismiss,
+  addPositionAccountAddress,
 }: {
   sourcePage?: IOverlayPageScope;
   beforeDeposit?: () => void;
@@ -1071,15 +1241,23 @@ export function showOrderConfirmDialog({
   price?: string;
   // Coin the override ticket was built for; submit aborts on a live-coin mismatch.
   expectedCoin?: string;
+  expectedAccountAddress?: string;
+  tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
   onConfirmSuccess?: () => void;
+  onDismiss?: () => void;
+  addPositionAccountAddress?: string;
 }) {
   const { hostKey, ownerKey } = sourcePage ?? {};
   if (!hostKey || !ownerKey) {
     throw new OneKeyLocalError('Order confirmation requires a source page');
   }
+  const isDialogClosedRef = { current: false };
   const dialogInstance = Dialog.show({
+    onCloseStart: () => {
+      isDialogClosedRef.current = true;
+    },
     title: intl.formatMessage({
       id: ETranslations.perp_confirm_order,
     }),
@@ -1089,6 +1267,15 @@ export function showOrderConfirmDialog({
           <PerpsAccountSelectorProviderMirror>
             <PerpsProviderMirror>
               <OrderConfirmContent
+                isDialogClosedRef={isDialogClosedRef}
+                reviewedLeverage={
+                  tradingUiMode === 'simple'
+                    ? getCurrentSimpleOrderCapacity(
+                        expectedCoin,
+                        expectedAccountAddress,
+                      )?.leverage
+                    : undefined
+                }
                 onClose={() => {
                   void dialogInstance.close();
                 }}
@@ -1099,8 +1286,11 @@ export function showOrderConfirmDialog({
                 formDataOverride={formData}
                 priceOverride={price}
                 expectedCoin={expectedCoin}
+                expectedAccountAddress={expectedAccountAddress}
+                tradingUiMode={tradingUiMode}
                 aggressiveLimitPriceWarning={aggressiveLimitPriceWarning}
                 onConfirmSuccess={onConfirmSuccess}
+                addPositionAccountAddress={addPositionAccountAddress}
               />
             </PerpsProviderMirror>
           </PerpsAccountSelectorProviderMirror>
@@ -1110,6 +1300,7 @@ export function showOrderConfirmDialog({
     contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
+      onDismiss?.();
       void dialogInstance.close();
     },
   });

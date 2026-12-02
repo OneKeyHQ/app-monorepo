@@ -8,6 +8,8 @@
  * 4. Fall back to locale data loaded from local storage when needed.
  */
 
+import { isPlainObject } from 'lodash';
+
 import type { IHyperLiquidErrorLocaleItem } from '@onekeyhq/shared/types/hyperliquid/types';
 
 const PLACEHOLDER_REGEX = /\{\{(\w+)\}\}/g;
@@ -482,6 +484,26 @@ function extractHyperLiquidErrorMessageInternal(
     errorObject.message,
     seen,
     depth + 1,
+  );
+}
+
+type ILeverageUpdateError = {
+  data?: { leverageUpdateNotApplied?: boolean };
+};
+
+// The native bridge forwards error.data but omits the raw SDK response and cause.
+export function markLeverageUpdateNotApplied(error: unknown) {
+  if (!error || typeof error !== 'object') return;
+  const { data } = error as ILeverageUpdateError;
+  if (data === undefined || isPlainObject(data)) {
+    Reflect.set(error, 'data', { ...data, leverageUpdateNotApplied: true });
+  }
+}
+
+export function isLeverageUpdateNotApplied(error: unknown) {
+  return (
+    (error as ILeverageUpdateError | undefined)?.data
+      ?.leverageUpdateNotApplied === true
   );
 }
 
