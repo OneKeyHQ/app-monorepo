@@ -26,6 +26,7 @@ export async function readAppResetMarker(): Promise<
 
 export async function writeAppResetMarker(
   marker?: IAppResetMarker,
+  _blockWalletMigration?: boolean,
 ): Promise<void> {
   if (marker) {
     getStore().set(KEY, JSON.stringify(marker));
@@ -33,6 +34,12 @@ export async function writeAppResetMarker(
     getStore().remove(KEY);
   }
 }
+
+export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
+  return false;
+}
+
+export async function unblockWalletMigrationAfterReset(_operationId: string) {}
 
 export async function readAppResetPrivacyCleanup(): Promise<
   IAppResetPrivacyCleanup | undefined

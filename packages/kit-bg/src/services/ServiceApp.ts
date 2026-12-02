@@ -74,6 +74,7 @@ import {
   readAppResetMarker,
   runWithAppResetLock,
   saveAppResetSummary,
+  unblockWalletMigrationAfterReset,
   writeAppResetMarker,
   writeAppResetPrivacyCleanup,
 } from './appResetState';
@@ -1069,8 +1070,35 @@ class ServiceApp extends ServiceBase {
     broadcastAppReset('isolating');
     const auth = beginSupabaseAuthAppReset();
     await this.runResetStage(log, 'resetMarker', () =>
-      writeAppResetMarker(marker),
+      writeAppResetMarker(marker, !platformEnv.isNative),
     );
+    if (
+      !platformEnv.isDesktop &&
+      !platformEnv.isNative &&
+      (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+    ) {
+      try {
+        await this.runResetStage(
+          log,
+          'walletConnectDrain',
+          () => walletConnectStorageResetFence.drain(),
+          { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
+        );
+      } catch (error) {
+        if (marker.walletConnectRuntimeRestarted) throw error;
+        const nextMarker: IAppResetMarker = {
+          ...marker,
+          walletConnectRuntimeRestarted: true,
+        };
+        await this.runResetStage(log, 'resetMarker', () =>
+          writeAppResetMarker(nextMarker),
+        );
+        this.resetMarker = nextMarker;
+        // Cold startup resumes Reset App before initializing WalletConnect.
+        await this.restartAfterAppReset(log);
+        return;
+      }
+    }
     let liveActivityCleanupFailed = false;
     if (platformEnv.isNativeIOS) {
       try {
@@ -1136,6 +1164,25 @@ class ServiceApp extends ServiceBase {
       this.backgroundApi.serviceKeylessWallet?.eraseKeylessStorageForAppReset(),
     );
     await this.resetData(log, failedStages);
+    if (
+      !platformEnv.isNative &&
+      this.completedResetCleanups.has('walletDatabase') &&
+      this.completedResetCleanups.has(
+        `legacyV5WalletDatabase:${LEGACY_INDEXED_DB_NAME}`,
+      ) &&
+      V5_WALLET_DATABASES.every(
+        (name) =>
+          !(globalThis.navigator as INavigator | undefined)?.storageBuckets ||
+          this.completedResetCleanups.has(`legacyV5WalletDatabase:${name}`),
+      )
+    ) {
+      await this.runOptionalResetCleanup(
+        log,
+        'walletMigrationBlock',
+        () => unblockWalletMigrationAfterReset(marker.operationId),
+        { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
+      );
+    }
     if (recoveryErasureFailed) throw new RecoveryCacheErasureError();
     if (platformEnv.isDesktop) {
       // Reload to stop renderer-owned writers before sweeping remaining

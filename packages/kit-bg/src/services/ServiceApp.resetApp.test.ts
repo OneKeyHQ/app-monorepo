@@ -133,9 +133,12 @@ import localDb from '../dbs/local/localDb';
 import {
   beginAppResetSummary,
   getAppResetSummaryLog,
+  isWalletMigrationBlockedByReset,
   readAppResetMarker,
   readAppResetPrivacyCleanup,
   saveAppResetSummary,
+  unblockWalletMigrationAfterReset,
+  writeAppResetMarker,
 } from './appResetState';
 import { takeRecoveryTestFault } from './recoveryTestFaults';
 import ServiceApp from './ServiceApp';
@@ -2557,6 +2560,68 @@ describe('ServiceApp privacy database reset ordering', () => {
     );
   });
 
+  it('keeps uncleared migration sources disabled across reset completion', async () => {
+    const marker = { operationId: 'reset-1', preserveBackupRecovery: false };
+    await writeAppResetMarker(marker, true);
+    await writeAppResetMarker();
+
+    await expect(readAppResetMarker()).resolves.toBeUndefined();
+    await unblockWalletMigrationAfterReset('another-reset');
+    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(true);
+    await unblockWalletMigrationAfterReset(marker.operationId);
+    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
+  });
+
+  it('restarts a hung WalletConnect runtime and resumes erasure from the marker', async () => {
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    jest.replaceProperty(platformEnv, 'isRuntimeBrowser', true);
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    const drainStarted = Promise.withResolvers<void>();
+    const drain = jest
+      .spyOn(walletConnectStorageResetFence, 'drain')
+      .mockImplementationOnce(() => {
+        drainStarted.resolve();
+        return Promise.withResolvers<void>().promise;
+      })
+      .mockResolvedValue(undefined);
+    const buildService = () =>
+      new ServiceApp({
+        backgroundApi: {
+          serviceCloudBackupV2: {
+            prepareLocalRecoveryForReset: jest.fn(),
+          },
+        },
+      });
+    const service = buildService();
+    const restart = jest
+      .spyOn(service, 'restartApp')
+      .mockResolvedValue(undefined);
+    const request = service.resetApp();
+    await drainStarted.promise;
+    await jest.advanceTimersByTimeAsync(5000);
+    await request;
+    expect(restart).toHaveBeenCalledTimes(1);
+    await expect(readAppResetMarker()).resolves.toMatchObject({
+      walletConnectRuntimeRestarted: true,
+    });
+
+    const fresh = buildService();
+    const cleanup = jest
+      .spyOn(
+        fresh as unknown as { resetData: () => Promise<void> },
+        'resetData',
+      )
+      .mockResolvedValue(undefined);
+    jest.spyOn(fresh, 'restartApp').mockResolvedValue(undefined);
+    await expect(fresh.resumeInterruptedAppReset()).resolves.toBe(true);
+    expect(drain).toHaveBeenCalledTimes(2);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    await expect(readAppResetMarker()).resolves.toBeUndefined();
+  });
+
   it.each([
     [INDEXED_DB_CRYPTO_KEY_DB_NAME, 'cryptoKeyIndexedDB'],
     ['WALLET_CONNECT_V2_INDEXED_DB', 'walletConnectIndexedDB'],
@@ -2666,7 +2731,6 @@ describe('ServiceApp privacy database reset ordering', () => {
           }
           return originalClear.call(IndexedDBPromised, factory, name, ...args);
         });
-      const { writeAppResetMarker } = await import('./appResetState');
       await writeAppResetMarker({
         operationId: 'desktop-sweep-op',
         preserveBackupRecovery: false,

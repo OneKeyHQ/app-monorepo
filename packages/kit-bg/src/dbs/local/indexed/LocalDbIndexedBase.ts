@@ -23,6 +23,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
+import { isWalletMigrationBlockedByReset } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
@@ -230,6 +231,8 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     }
 
     try {
+      // A timed-out reset must not turn a leftover backup into the live wallet.
+      if (await isWalletMigrationBlockedByReset()) return db;
       const checkMigratedResult: ICheckCurrentDBIsMigratedToBucketResult =
         await indexedToBucketsMigration.checkCurrentDBIsMigrated({
           buckets,

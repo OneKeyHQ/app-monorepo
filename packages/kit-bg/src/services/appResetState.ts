@@ -6,6 +6,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const STORE = 'control';
 const KEY = 'pending';
+const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
 const SUMMARY_KEY = 'last-reset-summary';
 const SUMMARY_MAX_ENTRIES = 64;
@@ -41,6 +42,8 @@ const SUMMARY_STAGES = new Set([
   'legacyWalletDatabase',
   'cryptoKeyIndexedDB',
   'walletConnectIndexedDB',
+  'walletConnectDrain',
+  'walletMigrationBlock',
   'listIndexedDBs',
   'listStorageBuckets',
   'localCleanup',
@@ -225,6 +228,7 @@ export type IAppResetMarker = {
   operationId: string;
   preserveBackupRecovery: boolean;
   desktopIndexedDBCleanup?: true;
+  walletConnectRuntimeRestarted?: true;
 };
 
 export type IAppResetPrivacyCleanup = {
@@ -257,15 +261,49 @@ export async function readAppResetMarker(): Promise<
 
 export async function writeAppResetMarker(
   marker?: IAppResetMarker,
+  blockWalletMigration = false,
 ): Promise<void> {
   if (!globalThis.indexedDB) return;
   const db = await openResetControl();
   try {
     if (marker) {
-      await db.put(STORE, marker, KEY);
+      const tx = db.transaction(STORE, 'readwrite');
+      await Promise.all([
+        tx.store.put(marker, KEY),
+        blockWalletMigration
+          ? tx.store.put(marker.operationId, WALLET_MIGRATION_BLOCK_KEY)
+          : undefined,
+        tx.done,
+      ]);
     } else {
       await db.delete(STORE, KEY);
     }
+  } finally {
+    db.close();
+  }
+}
+
+export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
+  if (!globalThis.indexedDB) return false;
+  const db = await openResetControl();
+  try {
+    return Boolean(await db.get(STORE, WALLET_MIGRATION_BLOCK_KEY));
+  } finally {
+    db.close();
+  }
+}
+
+export async function unblockWalletMigrationAfterReset(
+  operationId: string,
+): Promise<void> {
+  if (!globalThis.indexedDB) return;
+  const db = await openResetControl();
+  try {
+    const tx = db.transaction(STORE, 'readwrite');
+    if ((await tx.store.get(WALLET_MIGRATION_BLOCK_KEY)) === operationId) {
+      await tx.store.delete(WALLET_MIGRATION_BLOCK_KEY);
+    }
+    await tx.done;
   } finally {
     db.close();
   }
