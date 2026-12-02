@@ -2635,6 +2635,68 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
   );
 
   it.each([false, true])(
+    'uses the configured cross-chain XMR pair after loading (Wallet More: %s)',
+    async (walletMore) => {
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: walletMore ? 'store:swapHomeMore' : 'store:swap',
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const xmr: ISwapToken = {
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        contractAddress: '',
+        decimals: 12,
+        isNative: true,
+      };
+      selectedAccount = { ...homeSelectedAccount, networkId: xmr.networkId };
+      const xmrHomeInfo = { ...homeInfo, selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(xmrHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(xmrHomeInfo);
+      const request = deferred<ISwapNetwork[]>();
+      mockFetchNetworks.mockReturnValue(request.promise);
+      renderMarket(
+        walletMore
+          ? {
+              swapSource: ESwapSource.WALLET_HOME,
+              importNetworkId: xmr.networkId,
+            }
+          : {},
+        walletMore ? 'store:swapHomeMore' : 'store:swap',
+      );
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalled());
+      expectEmptyPair();
+      await act(async () =>
+        request.resolve([
+          { ...configuredNetwork, supportCrossChainSwap: true },
+          {
+            networkId: xmr.networkId,
+            name: 'Monero',
+            symbol: 'XMR',
+            supportCrossChainSwap: true,
+            supportSingleSwap: false,
+            defaultSelectTokenDetail: { from: xmr, to: configuredTo },
+          },
+        ]),
+      );
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(xmr);
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    },
+  );
+
+  it.each([false, true])(
     'initializes a cold Stock exit from Home config (recovered after timeout: %s)',
     async (afterTimeout) => {
       await writeContextAtomColdStartCacheValues({

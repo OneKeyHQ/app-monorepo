@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapNetworkDefaultTokenPair } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
@@ -546,6 +547,7 @@ export function getSwapDefaultToTokenForSwapType({
   }
 
   if (
+    !(isXmrSwapNetwork(fromToken?.networkId) && toToken) &&
     shouldUseBridgeDefaultToToken({
       homeNetworkId,
       preferredSwapType,
@@ -623,6 +625,7 @@ export function resolveSwapDefaultTokensState({
       ? undefined
       : getSwapNetworkDefaultTokenPair(
           swapNetworks.find((network) => network.networkId === configNetworkId),
+          swapNetworks,
         );
   const fromToken = useLimitDefaults
     ? defaultTokens?.limitFromToken
