@@ -16,8 +16,12 @@ export interface ITooltipProps {
   /** Controlled open state; requests then go to `onOpenChange`. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Called when the overlay is dismissed, not when the trigger loses hover or focus. */
+  onDismiss?: () => void;
   shortcutKey?: EShortcutEvents | string[];
   hovering?: boolean;
+  /** Applies when the overlay is opened; controlled tooltips request closure. */
+  dismissOnBackPress?: boolean;
   closeOnScroll?: boolean;
   contentProps?: IYStackProps;
   disabled?: boolean;
