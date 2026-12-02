@@ -88,6 +88,9 @@ const MAX_VIEWPORT_HISTORY_BOUNDARY_SEARCH_COUNT = 32;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_SELF_HEAL_INTERVAL = 30_000;
 const REALTIME_STALE_THRESHOLD = 60_000;
+// A desktop window next to another focused app still shows the chart, so it
+// keeps streaming until the window is hidden or minimized.
+const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
 // Native Market history is capped at 200 points. Keep two slots before the
 // target so a newest-page response still retains the requested candle.
 const VIEWPORT_TARGET_FORWARD_CANDLE_COUNT =
@@ -2211,7 +2214,9 @@ export function useTradingViewNativeKLine({
     historyBoundaryAvailableTimeRange,
     setHistoryBoundaryAvailableTimeRange,
   ] = useState<IHistoryBoundaryAvailableTimeRange | null>(null);
-  const [isVisible, setIsVisible] = useState(() => getCurrentVisibilityState());
+  const [isVisible, setIsVisible] = useState(() =>
+    getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS),
+  );
   const isVisibleRef = useRef(isVisible);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
@@ -2274,7 +2279,9 @@ export function useTradingViewNativeKLine({
   }, [intervalStorageNamespace, restoredActiveInterval]);
 
   useEffect(() => {
-    const currentVisibility = getCurrentVisibilityState();
+    const currentVisibility = getCurrentVisibilityState(
+      CHART_VISIBILITY_OPTIONS,
+    );
     emitTradingViewNativeDebugEvent({
       details: { visible: currentVisibility },
       name: 'visibility.initial',
@@ -2292,7 +2299,7 @@ export function useTradingViewNativeKLine({
       if (!wasVisible && nextVisibility) {
         setHistoryRefreshRevision((current) => current + 1);
       }
-    });
+    }, CHART_VISIBILITY_OPTIONS);
   }, []);
 
   useEffect(() => {
