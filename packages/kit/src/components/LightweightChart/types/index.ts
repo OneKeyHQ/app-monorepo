@@ -154,6 +154,8 @@ export interface ILightweightChartProps {
   // at the last price. Charts that leave it unset treat those points as plain
   // gaps, as before.
   secondaryLineBlankSlots?: boolean;
+  // Web/Desktop: clear the hover when only another series has a value.
+  clearHoverWhenPrimaryMissing?: boolean;
   lineWidth?: number;
   showPriceScale?: boolean;
   showHorzGridLines?: boolean;

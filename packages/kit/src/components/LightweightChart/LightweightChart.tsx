@@ -129,6 +129,7 @@ export function LightweightChart({
   secondaryLineWidth,
   secondaryLineEndTime,
   secondaryLineBlankSlots,
+  clearHoverWhenPrimaryMissing,
   lineWidth,
   showPriceScale,
   showHorzGridLines,
@@ -178,6 +179,8 @@ export function LightweightChart({
   secondaryLineEndTimeRef.current = secondaryLineEndTime;
   const secondaryLineBlankSlotsRef = useRef(secondaryLineBlankSlots);
   secondaryLineBlankSlotsRef.current = secondaryLineBlankSlots;
+  const clearHoverWhenPrimaryMissingRef = useRef(clearHoverWhenPrimaryMissing);
+  clearHoverWhenPrimaryMissingRef.current = clearHoverWhenPrimaryMissing;
   const secondaryPointSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const heightRef = useRef(height);
   heightRef.current = height;
@@ -700,6 +703,14 @@ export function LightweightChart({
                   secondaryPrice,
                   x: param.point.x,
                   y: param.point.y,
+                });
+              } else if (clearHoverWhenPrimaryMissingRef.current) {
+                onHover({
+                  time: undefined,
+                  price: undefined,
+                  secondaryPrice: undefined,
+                  x: undefined,
+                  y: undefined,
                 });
               }
             } else {

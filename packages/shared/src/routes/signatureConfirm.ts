@@ -41,6 +41,11 @@ import type {
 import type { IZcashMemoEncoding } from '../utils/zcashMemo';
 import type { IWcPayPreBroadcastRecord } from '../walletConnect/payTypes';
 
+export type IPreActionsLifecycleEvent = {
+  attemptId: string;
+  status: 'started' | 'noSideEffect' | 'sideEffect' | 'unknown';
+};
+
 export enum EModalSignatureConfirmRoutes {
   TxDataInput = 'TxDataInput',
   TxAmountInput = 'TxAmountInput',
@@ -135,11 +140,13 @@ export type IModalSignatureConfirmParamList = {
       // The native amount a Max send carries once its fee is taken out here.
       nativeMaxSendAmount?: string;
       // The transactions as they are about to be signed.
-      unsignedTxs?: IUnsignedTxPro[];
+      unsignedTxs?: readonly IUnsignedTxPro[];
     }) => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
     onBeforePreActions?: (
       context?: IPreSendActionContext,
     ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
     reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -204,11 +211,13 @@ export type IModalSignatureConfirmParamList = {
       // The native amount a Max send carries once its fee is taken out here.
       nativeMaxSendAmount?: string;
       // The transactions as they are about to be signed.
-      unsignedTxs?: IUnsignedTxPro[];
+      unsignedTxs?: readonly IUnsignedTxPro[];
     }) => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
     onBeforePreActions?: (
       context?: IPreSendActionContext,
     ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
     reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;

@@ -977,7 +977,11 @@ describe('LightweightChart', () => {
 
   async function renderCrosshairChart(
     secondaryLineData: [number, number | null][],
-    { pulseLastPoint = true, secondaryLineBlankSlots = true } = {},
+    {
+      pulseLastPoint = true,
+      secondaryLineBlankSlots = true,
+      clearHoverWhenPrimaryMissing = false,
+    } = {},
   ) {
     const crosshairListeners: ((param: unknown) => void)[] = [];
     // Each series is its own mock, so an event keyed by the overlay finds
@@ -1018,6 +1022,7 @@ describe('LightweightChart', () => {
         }
         secondaryLineData={secondaryLineData}
         secondaryLineBlankSlots={secondaryLineBlankSlots}
+        clearHoverWhenPrimaryMissing={clearHoverWhenPrimaryMissing}
         height={240}
         pulseLastPoint={pulseLastPoint}
         onHover={onHover}
@@ -1133,6 +1138,52 @@ describe('LightweightChart', () => {
     });
 
     expect(defaultGuideVisible()).toBe(true);
+  });
+
+  it('clears a previous hover when the primary value is missing and restores it on return', async () => {
+    const { chart, series, overlaySeries, onHover, move, defaultGuideVisible } =
+      await renderCrosshairChart(
+        [
+          [1, 5],
+          [2, 6],
+          [3, 7],
+        ],
+        { pulseLastPoint: false, clearHoverWhenPrimaryMissing: true },
+      );
+    move({
+      time: 1,
+      point: { x: 10, y: 5 },
+      seriesData: new Map([
+        [series, { value: 0 }],
+        [overlaySeries, { value: 5 }],
+      ]),
+    });
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ time: 1, price: 0, secondaryPrice: 5 }),
+    );
+    const guideBefore = defaultGuideVisible();
+    move({
+      time: 3,
+      point: { x: 30, y: 5 },
+      seriesData: new Map([[overlaySeries, { value: 7 }]]),
+    });
+    expect(onHover).toHaveBeenLastCalledWith({
+      time: undefined,
+      price: undefined,
+      secondaryPrice: undefined,
+      x: undefined,
+      y: undefined,
+    });
+    expect(defaultGuideVisible()).toBe(guideBefore);
+    expect(chart.clearCrosshairPosition).not.toHaveBeenCalled();
+    move({
+      time: 2,
+      point: { x: 20, y: 5 },
+      seriesData: new Map([[series, { value: 20 }]]),
+    });
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ time: 2, price: 20 }),
+    );
   });
 
   it('leaves the guide and hover as they were on charts without blank slots', async () => {

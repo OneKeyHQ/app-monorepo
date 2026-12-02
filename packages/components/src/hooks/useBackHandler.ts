@@ -19,8 +19,8 @@ export const useBackHandler = (
     const resetEscapePair = () => {
       skipEscapeKeyUp = false;
     };
-    const observeKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+    const observeKeyDown = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return;
       // Observe before the SDK's document listener dismisses or blocks the entry.
       skipEscapeKeyUp =
         skipEscapeKeyUp ||
@@ -37,13 +37,24 @@ export const useBackHandler = (
       callbackRef.current?.();
     };
     if (!isKeyDown) {
-      globalThis.addEventListener('keydown', observeKeyDown, true);
+      // The preload resize wrapper drops listener options on window.
+      EventTarget.prototype.addEventListener.call(
+        globalThis,
+        'keydown',
+        observeKeyDown,
+        true,
+      );
       globalThis.addEventListener('blur', resetEscapePair);
     }
     globalThis.addEventListener(isKeyDown ? 'keydown' : 'keyup', handleKey);
     return () => {
       resetEscapePair();
-      globalThis.removeEventListener('keydown', observeKeyDown, true);
+      EventTarget.prototype.removeEventListener.call(
+        globalThis,
+        'keydown',
+        observeKeyDown,
+        true,
+      );
       globalThis.removeEventListener('blur', resetEscapePair);
       globalThis.removeEventListener(
         isKeyDown ? 'keydown' : 'keyup',
