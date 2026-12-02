@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Divider,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Skeleton,
@@ -699,32 +700,32 @@ function BorrowEModeNeedActionView() {
           })}
         </SizableText>
 
-        {isWatchingAccount ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.wallet_error_trade_with_watched_account,
-            })}
-          />
-        ) : null}
+        <NoticeGroup>
+          {isWatchingAccount ? (
+            <Notice
+              type="warning"
+              title={intl.formatMessage({
+                id: ETranslations.wallet_error_trade_with_watched_account,
+              })}
+            />
+          ) : null}
 
-        {blockerDataUnavailable ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.defi_emode_load_error,
-            })}
-            action={{
-              primary: intl.formatMessage({
-                id: ETranslations.global_retry,
-              }),
-              primaryTestID: 'borrow-e-mode-blocker-retry',
-              onPrimaryPress: () => void refresh(),
-            }}
-          />
-        ) : null}
+          {blockerDataUnavailable ? (
+            <Notice
+              type="critical"
+              title={intl.formatMessage({
+                id: ETranslations.defi_emode_load_error,
+              })}
+              action={{
+                primary: intl.formatMessage({
+                  id: ETranslations.global_retry,
+                }),
+                primaryTestID: 'borrow-e-mode-blocker-retry',
+                onPrimaryPress: () => void refresh(),
+              }}
+            />
+          ) : null}
+        </NoticeGroup>
         {!blockerDataUnavailable && !hasCheckedOnce && isChecking ? (
           <YStack gap="$3">
             <Skeleton h="$16" w="100%" borderRadius="$3" />

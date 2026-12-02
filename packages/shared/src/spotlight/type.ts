@@ -14,6 +14,7 @@ export enum ESpotlightTour {
   perpDesktopChartResize = 'perpDesktopChartResize',
   portfolioMoreMenu = 'portfolioMoreMenu',
   homeDustSweepBanner = 'homeDustSweepBanner',
+  primeOrdersAlert = 'primeOrdersAlert',
 }
 
 export type ITourTripTimes = number;

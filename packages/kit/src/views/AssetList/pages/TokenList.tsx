@@ -6,9 +6,9 @@ import { debounce, isString } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   LazyTooltip,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -720,7 +720,8 @@ function TokenListContent({ params }: { params: ITokenListParams }) {
       />
       <Page.Body>
         {helpLines.length ? (
-          <Alert
+          <Notice
+            type="default"
             fullBleed
             descriptionComponent={
               <YStack gap="$1">

@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { stripTrailingSentencePunctuation } from './getStockMarketClosedDescription';
@@ -92,10 +92,9 @@ export function StockMarketStatusAlert({
   };
 
   return (
-    <Alert
+    <Notice
       testID={testID}
       type="warning"
-      icon="InfoCircleOutline"
       title={intl.formatMessage({
         id:
           statusCase === EStockMarketStatusCase.Halted
@@ -108,12 +107,10 @@ export function StockMarketStatusAlert({
           ? {
               primary: intl.formatMessage({ id: ETranslations.global_perp }),
               onPrimaryPress: onTradePerps,
-              primaryVariant: 'secondary' as const,
               primaryTestID: 'stock-market-status-perps-action',
             }
           : undefined
       }
-      actionLayout="horizontal"
     />
   );
 }

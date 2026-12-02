@@ -5,6 +5,7 @@ import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -34,7 +35,7 @@ type IBuildSwapTokenNativeListParams = {
   otherNetworkStartIndex: number;
   warningIndex: number;
   warningText: string;
-  warningBorderWidth: number;
+  warningIconColor: string;
   searchSectionTitles?: {
     selectedNetwork: string;
     otherNetworks: string;
@@ -79,7 +80,7 @@ export function buildSwapTokenNativeListSnapshot({
   otherNetworkStartIndex,
   warningIndex,
   warningText,
-  warningBorderWidth,
+  warningIconColor,
   searchSectionTitles,
 }: IBuildSwapTokenNativeListParams): {
   snapshot: NativeListSnapshot;
@@ -141,15 +142,14 @@ export function buildSwapTokenNativeListSnapshot({
         pressDisabled: true,
         leading: {
           kind: 'icon',
-          name: 'InfoCircleOutline',
-          tintColor: theme.iconSubdued,
+          name: 'ErrorOutline',
+          tintColor: warningIconColor,
+          // The list puts icons on a disc; the alert's icon has none. On native
+          // the disc also has a ring, which would be left on its own.
+          ...(platformEnv.isNative ? {} : { backgroundColor: '#00000000' }),
         },
         style: {
-          container: {
-            backgroundColor: theme.subduedBackground,
-            borderWidth: warningBorderWidth,
-            borderColor: theme.separator,
-          },
+          container: { backgroundColor: theme.strongBackground },
           horizontalPadding: isDesktopSelector ? 20 : 12,
           verticalPadding: 14,
           leadingGap: 8,

@@ -6,9 +6,9 @@ import { debounce, groupBy, keyBy, mapValues } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   LazyTooltip,
+  Notice,
   Page,
   Stack,
   Toast,
@@ -873,13 +873,13 @@ function RiskTokenManager() {
         }}
       />
       <Page.Body>
-        <Alert
-          type="danger"
-          icon="ErrorOutline"
+        <Notice
+          type="critical"
           title={intl.formatMessage({
             id: ETranslations.wallet_risk_assets_description,
           })}
-          fullBleed
+          mx="$5"
+          my="$2"
         />
         <RiskNativeList
           sections={filteredSectionListData}

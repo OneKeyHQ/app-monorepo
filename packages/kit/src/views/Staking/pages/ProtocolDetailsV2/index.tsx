@@ -1110,7 +1110,7 @@ const ProtocolDetailsPage = () => {
         detailInfo?.countDownAlert?.endTime &&
         now > detailInfo.countDownAlert.startTime &&
         detailInfo.countDownAlert.endTime < now ? (
-          <YStack pb="$1">
+          <YStack px="$5" pb="$1">
             <CountDownCalendarAlert
               description={detailInfo.countDownAlert.description.text}
               descriptionTextProps={{

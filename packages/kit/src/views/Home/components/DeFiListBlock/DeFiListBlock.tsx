@@ -13,10 +13,10 @@ import { useIntl } from 'react-intl';
 import { useThrottledCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
   Divider,
   Empty,
+  Notice,
   SizableText,
   Skeleton,
   Toast,
@@ -2528,9 +2528,11 @@ function DeFiListBlock({
         {hasError &&
         !isRefreshing &&
         confirmedSnapshotOwnerKey !== currentOwnerKey ? (
-          <Alert
-            type="warning"
-            mx="$pagePadding"
+          <Notice
+            type="critical"
+            // The table layout's container already insets its content.
+            mx={tableLayout ? undefined : '$pagePadding'}
+            mb={tableLayout ? '$5' : '$2'}
             title={intl.formatMessage({
               id: ETranslations.global_an_error_occurred,
             })}

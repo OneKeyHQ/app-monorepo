@@ -1061,12 +1061,7 @@ export function ManagePositionContent({
       return <YStack>{warningElement}</YStack>;
     }
     if (!isEmpty(alertsStake) || !isEmpty(alerts)) {
-      return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsStake} />
-        </YStack>
-      );
+      return <EarnAlert alerts={[...(alerts ?? []), ...(alertsStake ?? [])]} />;
     }
     return null;
   }, [shouldShowWarning, warningElement, alertsStake, alerts]);
@@ -1079,10 +1074,7 @@ export function ManagePositionContent({
     }
     if (!isEmpty(alertsWithdraw) || !isEmpty(alerts)) {
       return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsWithdraw} />
-        </YStack>
+        <EarnAlert alerts={[...(alerts ?? []), ...(alertsWithdraw ?? [])]} />
       );
     }
     return null;
@@ -1095,10 +1087,7 @@ export function ManagePositionContent({
     }
     if (!isEmpty(alertsHolding) || !isEmpty(alerts)) {
       return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsHolding} />
-        </YStack>
+        <EarnAlert alerts={[...(alerts ?? []), ...(alertsHolding ?? [])]} />
       );
     }
     return null;
