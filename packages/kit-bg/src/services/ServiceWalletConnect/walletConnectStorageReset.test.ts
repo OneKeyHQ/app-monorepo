@@ -31,18 +31,20 @@ describe('WalletConnect storage reset', () => {
   });
 
   it('does not let an old tab write after the pending reset marker clears', async () => {
-    let generation: string | undefined;
-    let pending = false;
-    const readState = async () => ({ generation, pending });
+    const state: { generation: string | undefined; pending: boolean } = {
+      generation: undefined,
+      pending: false,
+    };
+    const readState = async () => state;
     const previousTab = createWalletConnectStorageResetFence(readState);
     const write = jest.fn(async () => 'written');
     await expect(previousTab.run(write, 'ignored')).resolves.toBe('written');
 
-    generation = 'reset';
-    pending = true;
+    state.generation = 'reset';
+    state.pending = true;
     await expect(previousTab.run(write, 'ignored')).resolves.toBe('ignored');
 
-    pending = false;
+    state.pending = false;
     const newTab = createWalletConnectStorageResetFence(readState);
     await expect(previousTab.run(write, 'ignored')).resolves.toBe('ignored');
     await expect(newTab.run(write, 'ignored')).resolves.toBe('written');
