@@ -246,22 +246,6 @@ const DETAILS_ON_PAGE = new Set([
 
 const EVM_ADDRESS = /^0x[\da-f]{40}$/i;
 
-// A Safe transaction that runs another contract's code as the account (operation 1); T5.12 names it a risky operation.
-export function isSafeTxDelegateCall(
-  typedData: ISignatureConfirmPageInput['typedData'],
-) {
-  if (
-    typedData?.primaryType !== 'SafeTx' ||
-    !typedData.message ||
-    typeof typedData.message !== 'object'
-  ) {
-    return false;
-  }
-  return (
-    String((typedData.message as Record<string, unknown>).operation) === '1'
-  );
-}
-
 // A Safe transaction the multisig account is asked to sign: the address it calls and the coin it sends, read from the
 // signed message itself because the server describes neither. Anything that doesn't look like a SafeTx is left out.
 function getSafeTx(

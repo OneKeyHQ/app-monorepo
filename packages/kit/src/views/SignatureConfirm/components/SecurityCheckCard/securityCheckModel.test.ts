@@ -1508,6 +1508,204 @@ describe('securityCheckModel', () => {
   });
 });
 
+describe('a multisig request that runs another contract’s code as the account', () => {
+  const SAFE = '0x3e5c63644e683549055b9be8653de26e0b4cd36e';
+  const TO = 'f501eecfc96aa9f9393bbedf4f324bf33d4abafa';
+  // execTransaction(to, value, data, operation, …), up to its operation.
+  const execData = (operation: 0 | 1) =>
+    `0x6a761202${'0'.repeat(24)}${TO}${'0'.repeat(128)}${'0'.repeat(63)}${operation}`;
+  const submit = (
+    operation: 0 | 1,
+    overrides: Partial<IDecodedTx> = {},
+    checksRequestRisks = true,
+  ) =>
+    buildSecurityCheckModel({
+      kind: 'transaction',
+      checksRequestRisks,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [
+        buildDecodedTx({
+          networkId: 'evm--42161',
+          encodedTx: { from: '0xme', to: SAFE, data: execData(operation) },
+          ...overrides,
+        } as Partial<IDecodedTx>),
+      ],
+      intl,
+    });
+  const safeTx = (operation: '0' | '1'): IUnsignedMessage => ({
+    type: EMessageTypesEth.TYPED_DATA_V4,
+    message: stableStringify({
+      primaryType: 'SafeTx',
+      domain: { chainId: '42161', verifyingContract: SAFE },
+      message: { to: `0x${TO}`, value: '0', data: '0x', operation },
+    }),
+  });
+  const sign = (operation: '0' | '1', isConfirmationRequired?: boolean) =>
+    buildSecurityCheckModel({
+      kind: 'message',
+      checksRequestRisks: true,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      messageDisplay: parsedMessage,
+      unsignedMessage: safeTx(operation),
+      isConfirmationRequired,
+      intl,
+    });
+  const RISKY = expect.objectContaining({
+    id: 'safe-delegate-call',
+    status: 'warning',
+    title: ETranslations.sign_guard_risky_operation__title,
+    description: expect.any(String),
+  });
+
+  it('warns of a submission the server says nothing of, and asks for the tick', () => {
+    const model = submit(1);
+    expect(model.findings).toEqual([RISKY]);
+    expect(model.confirmation).toBe('risk');
+  });
+
+  it('leaves today’s layout as it is', () => {
+    expect(submit(1, {}, false)).toMatchObject({
+      findings: [],
+      confirmation: 'none',
+    });
+  });
+
+  it('says nothing of an ordinary call, or of the same data off an EVM network', () => {
+    expect(submit(0)).toMatchObject({ findings: [], confirmation: 'none' });
+    expect(submit(1, { networkId: 'tron--0x2b6653dc' }).findings).toHaveLength(
+      0,
+    );
+  });
+
+  it('leaves a submission the server already asks to review to its own reason', () => {
+    const model = submit(1, { isConfirmationRequired: true });
+    expect(model.findings.map(({ id }) => id)).toEqual([
+      'tx-confirmation-required',
+    ]);
+    expect(model.confirmation).toBe('risk');
+  });
+
+  it('leaves a signature the server warns of to the server, and warns where it has said nothing', () => {
+    expect(sign('1', true).findings).not.toContainEqual(RISKY);
+    const unanswered = sign('1');
+    expect(unanswered.findings).toContainEqual(RISKY);
+    expect(unanswered.confirmation).toBe('risk');
+    expect(sign('0')).toMatchObject({ findings: [], confirmation: 'none' });
+  });
+});
+
+describe('what a request hands over, read by the app itself', () => {
+  const SAFE = '0x3e5c63644e683549055b9be8653de26e0b4cd36e';
+  const OTHER = '0xf501eecfc96aa9f9393bbedf4f324bf33d4abafa';
+  // enableModule(OTHER): a module acts for the multisig without its owners.
+  const ENABLE_MODULE = `0x610b5925${OTHER.slice(2).padStart(64, '0')}`;
+  const word = (hex: string) => hex.padStart(64, '0');
+  // execTransaction(to, 0, data, operation, 0, 0, 0, 0, 0, signatures).
+  const execData = (to: string, data: string, operation = 0) => {
+    const body = data.slice(2);
+    const padded = body.padEnd(Math.ceil(body.length / 64) * 64, '0');
+    return `0x6a761202${[
+      word(to.slice(2)),
+      word('0'),
+      word((320).toString(16)),
+      word(String(operation)),
+      ...Array.from({ length: 5 }, () => word('0')),
+      word((352 + padded.length / 2).toString(16)),
+      word((body.length / 2).toString(16)),
+    ].join('')}${padded}${word('0')}`;
+  };
+  const submit = (tx: Partial<IDecodedTx>, checksRequestRisks = true) =>
+    buildSecurityCheckModel({
+      kind: 'transaction',
+      origin: 'https://app.example.com',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [buildDecodedTx(tx)],
+      checksRequestRisks,
+      intl,
+    });
+  const sign = (to: string, data: string) =>
+    buildSecurityCheckModel({
+      kind: 'message',
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      messageDisplay: parsedMessage,
+      unsignedMessage: {
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: stableStringify({
+          primaryType: 'SafeTx',
+          domain: { chainId: '42161', verifyingContract: SAFE },
+          message: { to, value: '0', data, operation: '0' },
+        }),
+      },
+      checksRequestRisks: true,
+      intl,
+    });
+  const finding = (id: string, status: string): unknown =>
+    expect.objectContaining({
+      id,
+      status,
+      title: ETranslations.sign_guard_risky_operation__title,
+      description: expect.any(String),
+    });
+
+  it('warns of a multisig changing its own settings, signed or submitted, and asks for the tick', () => {
+    const signed = sign(SAFE, ENABLE_MODULE);
+    expect(signed.findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    expect(signed.confirmation).toBe('risk');
+    const submitted = submit({
+      networkId: 'evm--42161',
+      encodedTx: { to: SAFE, data: execData(SAFE, ENABLE_MODULE) },
+    } as Partial<IDecodedTx>);
+    expect(submitted.findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    expect(submitted.confirmation).toBe('risk');
+  });
+
+  it('says nothing of a multisig calling another address, or sending to itself', () => {
+    expect(sign(OTHER, ENABLE_MODULE).findings).toHaveLength(0);
+    expect(sign(SAFE, '0x').findings).toHaveLength(0);
+    expect(
+      submit({
+        networkId: 'evm--42161',
+        encodedTx: { to: SAFE, data: execData(OTHER, ENABLE_MODULE) },
+      } as Partial<IDecodedTx>).findings,
+    ).toHaveLength(0);
+  });
+
+  it('treats an account handed to another address as malicious, whatever else the server says', () => {
+    const model = submit({
+      networkId: 'tron--0x2b6653dc',
+      handsOverAccount: true,
+      isConfirmationRequired: true,
+    });
+    expect(model.findings).toContainEqual(
+      finding('account-handover', 'critical'),
+    );
+    expect(model.confirmation).toBe('risk');
+    expect(model.status).toBe('critical');
+  });
+
+  it('leaves today’s layout as it is', () => {
+    expect(
+      submit({ networkId: 'sol--101', handsOverAccount: true }, false),
+    ).toMatchObject({ findings: [], confirmation: 'none' });
+    expect(
+      submit(
+        {
+          networkId: 'evm--42161',
+          encodedTx: { to: SAFE, data: execData(SAFE, ENABLE_MODULE) },
+        } as Partial<IDecodedTx>,
+        false,
+      ).findings,
+    ).toHaveLength(0);
+  });
+});
+
 describe('security check coverage', () => {
   const parsedTx = {
     isLocalParsed: false,

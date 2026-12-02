@@ -123,6 +123,27 @@ function getSignedTronTxContract(signedTx: ISignedTxPro): string | undefined {
   }
 }
 
+// A permission update that lets a key other than the account's own sign for it: the account is someone else's from then
+// on. Drainers ask for it; the wallet's own multisig setup isn't made from a site.
+export function isAccountHandover(
+  contract: Types.Transaction['raw_data']['contract'][number],
+) {
+  if (contract.type !== 'AccountPermissionUpdateContract') {
+    return false;
+  }
+  const {
+    owner_address: ownerAddress,
+    owner,
+    actives,
+  } = contract.parameter.value as Types.AccountPermissionUpdateContract;
+  const own = String(ownerAddress ?? '').toLowerCase();
+  return [owner, ...(actives ?? [])].some((permission) =>
+    (permission?.keys ?? []).some(
+      (key) => String(key.address ?? '').toLowerCase() !== own,
+    ),
+  );
+}
+
 export default class Vault extends VaultBase {
   override coreApi = coreChainApi.tron.hd;
 
@@ -771,6 +792,7 @@ export default class Vault extends VaultBase {
 
       extraInfo,
       encodedTx,
+      handsOverAccount: encodedTx.raw_data.contract.some(isAccountHandover),
     };
   }
 

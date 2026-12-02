@@ -98,11 +98,9 @@ import {
   getMessagePageText,
   getSignatureConfirmMessageContent,
 } from '../../pageModel/signatureConfirmMessage';
-import {
-  buildSignatureConfirmPageModel,
-  isSafeTxDelegateCall,
-} from '../../pageModel/signatureConfirmPageModel';
+import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { isSafeTxDelegateCall } from '../../utils/safeTransaction';
 
 import type { ISignatureConfirmPageInput } from '../../pageModel/signatureConfirmPageModel';
 import type { RouteProp } from '@react-navigation/core';
@@ -405,10 +403,12 @@ function MessageConfirm() {
         isTransactionSecurityApplicable,
         isPrimeUser,
         isRevoke,
+        checksRequestRisks: isNewConfirmLayout,
         intl,
       }),
     [
       intl,
+      isNewConfirmLayout,
       isRevoke,
       isConfirmationRequired,
       isMessageParseFallback,

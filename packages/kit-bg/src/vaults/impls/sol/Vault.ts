@@ -18,6 +18,7 @@ import {
 } from '@metaplex-foundation/mpl-token-metadata';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  AuthorityType,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   TokenInstruction,
@@ -277,6 +278,34 @@ function hasSolBlockhashExpiry(encodedTx: IDecodedTx['encodedTx']): boolean {
   } catch {
     return false;
   }
+}
+
+// An instruction that gives another address control of an account: the system program's assign (its owner program),
+// or a token account's owner changed. Drainers ask for either; wallets and sites almost never do.
+export function isAccountHandoverInstruction(
+  instruction: TransactionInstruction,
+) {
+  const programId = instruction.programId.toString();
+  try {
+    if (programId === SystemProgram.programId.toString()) {
+      const type = SystemInstruction.decodeInstructionType(instruction);
+      return type === 'Assign' || type === 'AssignWithSeed';
+    }
+    if (
+      programId === TOKEN_PROGRAM_ID.toString() ||
+      programId === TOKEN_2022_PROGRAM_ID.toString()
+    ) {
+      const { data } = decodeInstruction(instruction, instruction.programId);
+      return (
+        data.instruction === TokenInstruction.SetAuthority &&
+        'authorityType' in data &&
+        data.authorityType === AuthorityType.AccountOwner
+      );
+    }
+  } catch {
+    // Not one this can read.
+  }
+  return false;
 }
 
 export default class Vault extends VaultBase {
@@ -1786,6 +1815,7 @@ export default class Vault extends VaultBase {
 
       extraInfo,
       encodedTx,
+      handsOverAccount: instructions.some(isAccountHandoverInstruction),
     };
 
     return decodedTx;

@@ -148,6 +148,7 @@ function readTransaction({
     urlSecurityInfo: { level } as IHostSecurity,
     decodedTxs: [decodedTx],
     isPrimeUser: false,
+    checksRequestRisks: true,
     intl,
   });
   return getSignGuardVerdict({
@@ -494,6 +495,31 @@ describe('getSignGuardVerdict · the request', () => {
     expect(
       readMessage({ ...request, alerts: ['Unusual call'] }).lines[0],
     ).toMatchObject({ title: 'Unusual call' });
+  });
+
+  it('warns of a multisig submission that runs another contract’s code, as its signature is warned of', () => {
+    const submit = (operation: 0 | 1) =>
+      readTransaction({
+        tx: {
+          networkId: 'evm--42161',
+          encodedTx: {
+            to: '0x3e5c63644e683549055b9be8653de26e0b4cd36e',
+            data: `0x6a761202${'0'.repeat(24)}f501eecfc96aa9f9393bbedf4f324bf33d4abafa${'0'.repeat(191)}${operation}`,
+          },
+        } as Partial<IDecodedTx>,
+      });
+    expect(submit(1)).toMatchObject({
+      lines: [
+        {
+          id: 'safe-delegate-call',
+          tone: 'caution',
+          title: ETranslations.sign_guard_risky_operation__title,
+          reason: expect.any(String),
+        },
+      ],
+      isTickNeeded: true,
+    });
+    expect(submit(0)).toMatchObject({ lines: [], isTickNeeded: false });
   });
 
   it('lists several findings worst first, the worst alone with its reason, under one tick', () => {
