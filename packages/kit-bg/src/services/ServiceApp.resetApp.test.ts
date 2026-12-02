@@ -2187,9 +2187,9 @@ describe('ServiceApp privacy database reset ordering', () => {
           },
         },
       }) as unknown as { resetData: (logger: typeof log) => Promise<void> };
-      const outcome = expect(service.resetData(log)).resolves.toBeUndefined();
+      const outcome = service.resetData(log).catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(5000);
-      await outcome;
+      expect(await outcome).toBeUndefined();
       expect(deleteBucket).not.toHaveBeenCalled();
       for (const stage of [
         'optionalBucket:onekey-ui-snapshot',
@@ -2395,7 +2395,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           resetData: (logger: typeof log) => Promise<void>;
         }
       ).resetData(log);
-      const outcome = expect(reset).resolves.toBeUndefined();
+      const outcome = reset.catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(4999);
       expect(log).not.toHaveBeenCalledWith(
         'walletDatabase',
@@ -2403,7 +2403,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         expect.anything(),
       );
       await jest.advanceTimersByTimeAsync(1);
-      await outcome;
+      expect(await outcome).toBeUndefined();
       expect(log).toHaveBeenCalledWith(
         'walletDatabase',
         'timeout',
@@ -2456,10 +2456,10 @@ describe('ServiceApp privacy database reset ordering', () => {
     const restart = jest
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
-    const outcome = expect(service.resetApp()).resolves.toBeUndefined();
+    const outcome = service.resetApp().catch((error: unknown) => error);
     await entered.promise;
     await jest.advanceTimersByTimeAsync(5000);
-    await outcome;
+    expect(await outcome).toBeUndefined();
     expect(walletReset).toHaveBeenCalledTimes(1);
     expect(await getAppResetSummaryLog()).toContain(
       '"stage":"walletDatabase","result":"timeout"',
