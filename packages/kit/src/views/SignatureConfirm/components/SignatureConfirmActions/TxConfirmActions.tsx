@@ -157,6 +157,7 @@ type IProps = {
   // Review-only: hide the confirm action entirely (batch psbt drill-down
   // for an already-signed item — re-signing must not be offered).
   readOnly?: boolean;
+  decodeFailed?: boolean;
   // Label the cancel button "Back" when the page was pushed onto a stack
   // that cancel simply returns to.
   cancelAsBack?: boolean;
@@ -195,6 +196,7 @@ function TxConfirmActions(props: IProps) {
     feeInfoEditable,
     popStack = true,
     readOnly,
+    decodeFailed,
     cancelAsBack,
     isQueueMode,
     unsignedTxQueue,
@@ -1513,6 +1515,11 @@ function TxConfirmActions(props: IProps) {
       );
     }
 
+    if (unsignedTx?.revokeDelegation) {
+      return intl.formatMessage({
+        id: ETranslations.approval__eip7702_revoke__action,
+      });
+    }
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
     }
@@ -1533,6 +1540,7 @@ function TxConfirmActions(props: IProps) {
 
     return intl.formatMessage({ id: ETranslations.global_confirm });
   }, [
+    unsignedTx?.revokeDelegation,
     gasAccountRetryState,
     gasAccountRetryRemainingSec,
     intl,
@@ -1540,6 +1548,13 @@ function TxConfirmActions(props: IProps) {
     sendFeeStatus.discountPercent,
     signOnly,
   ]);
+
+  let cancelText;
+  if (unsignedTx?.revokeDelegation) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_not_now });
+  } else if (cancelAsBack) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_back });
+  }
 
   return (
     <Page.Footer
@@ -1556,8 +1571,10 @@ function TxConfirmActions(props: IProps) {
           readOnly
             ? undefined
             : {
-                disabled: isSubmitDisabled,
-                loading: sendTxStatus.isSubmitting || isConfirmInitializing,
+                disabled: decodeFailed || isSubmitDisabled,
+                loading:
+                  sendTxStatus.isSubmitting ||
+                  (!decodeFailed && isConfirmInitializing),
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
               }
         }
@@ -1571,11 +1588,7 @@ function TxConfirmActions(props: IProps) {
         }}
         onConfirmText={confirmText}
         onConfirm={readOnly ? undefined : handleOnConfirm}
-        onCancelText={
-          cancelAsBack
-            ? intl.formatMessage({ id: ETranslations.global_back })
-            : undefined
-        }
+        onCancelText={cancelText}
         onCancel={handleOnCancel}
         $gtMd={{
           flexDirection: 'row',

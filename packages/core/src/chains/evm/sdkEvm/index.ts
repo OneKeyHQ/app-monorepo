@@ -46,6 +46,11 @@ export async function getPublicKeyFromPrivateKey({
 }
 
 export function packTransaction(encodedTx: IEncodedTxEvm): UnsignedTransaction {
+  if (encodedTx.txType === 4 || encodedTx.authorizationList) {
+    throw new OneKeyInternalError(
+      'EIP-7702 requires an authorization-aware signer',
+    );
+  }
   const baseTx: UnsignedTransaction = {
     // undefined is for deploy contract calls.
     to: encodedTx.to || undefined,

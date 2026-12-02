@@ -507,6 +507,11 @@ export interface IAppEventBusPayload {
     accountId: string;
   };
   [EAppEventBusNames.RefreshHistoryList]: undefined;
+  [EAppEventBusNames.RiskApprovalsReviewed]: {
+    accountId: string;
+    networkId: string;
+    indexedAccountId?: string;
+  };
   [EAppEventBusNames.RefreshApprovalList]: undefined;
   [EAppEventBusNames.RefreshBookmarkList]: undefined;
   [EAppEventBusNames.InvalidateDiscoveryHomeBookmarksPrefetch]: undefined;
