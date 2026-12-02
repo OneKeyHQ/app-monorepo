@@ -2219,7 +2219,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     const listed = new Promise<string[]>((resolve) =>
       setTimeout(() => resolve(names), 5000),
     );
-    const keys = jest.fn().mockResolvedValueOnce([]).mockReturnValue(listed);
+    const keys = jest.fn().mockReturnValue(listed);
     const deleteBucket = jest.fn().mockResolvedValue(undefined);
     const navigator = globalThis.navigator;
     const descriptor = Object.getOwnPropertyDescriptor(
@@ -2887,6 +2887,8 @@ describe('ServiceApp privacy database reset ordering', () => {
   it.each([
     [INDEXED_DB_CRYPTO_KEY_DB_NAME, 'cryptoKeyIndexedDB'],
     ['WALLET_CONNECT_V2_INDEXED_DB', 'walletConnectIndexedDB'],
+    ['OneKeyV5', 'legacyV5WalletDatabase:OneKeyV5'],
+    ['OneKeyStorage', 'simpleDbCredentials:OneKeyStorage'],
   ])(
     'keeps pending desktop reset marker when %s clear fails during post-restart sweep',
     async (dbName, stage) => {
@@ -2912,7 +2914,7 @@ describe('ServiceApp privacy database reset ordering', () => {
       const service = new ServiceApp({ backgroundApi: {} });
       await expect(
         service.resumeInterruptedAppReset('desktop-sweep-op'),
-      ).rejects.toThrow(`${stage}: Desktop credential store busy`);
+      ).rejects.toThrow(stage);
       await expect(readAppResetMarker()).resolves.toMatchObject({
         operationId: 'desktop-sweep-op',
         desktopIndexedDBCleanup: true,

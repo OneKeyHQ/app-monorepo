@@ -378,10 +378,82 @@ class ServiceApp extends ServiceBase {
       this.resetNativeLocalSecretEnvelopeKeys(),
     );
 
+    const browserDbDeadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
+    const walletCleanups = [
+      this.clearResetWalletDatabases(log, failedStages, browserDbDeadline),
+    ];
+    if (!platformEnv.isNative) {
+      if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
+        const simpleDbCleanup = this.clearSimpleDbCredentials(
+          log,
+          failedStages,
+          browserDbDeadline,
+        );
+        walletCleanups.push(simpleDbCleanup);
+        if (!failedStages.size) {
+          walletCleanups.push(
+            this.clearRemainingStorageBuckets(
+              log,
+              browserDbDeadline,
+              simpleDbCleanup,
+            ),
+          );
+        }
+      }
+      if (
+        !platformEnv.isDesktop &&
+        (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+      ) {
+        walletCleanups.push(
+          this.clearRemainingBrowserData(log, failedStages, browserDbDeadline),
+        );
+      }
+    }
+    await Promise.all(walletCleanups);
+
+    if (!platformEnv.isNative) {
+      if (platformEnv.isRuntimeBrowser) {
+        await runCleanup('browserStorage', async () => {
+          globalThis.localStorage.clear();
+          await resetFirstLaunchState();
+        });
+        await runCleanup('browserSessionStorage', () =>
+          globalThis.sessionStorage.clear(),
+        );
+      } else if (platformEnv.isExtensionBackground) {
+        await runCleanup('extensionPageStorage', async () => {
+          appEventBus.emit(
+            EAppEventBusNames.ClearStorageOnExtension,
+            undefined,
+          );
+          await timerUtils.wait(1200);
+        });
+      }
+      if (platformEnv.isExtension) {
+        await runCleanup('extensionStorage', () =>
+          globalThis.chrome.storage.local.clear(),
+        );
+        await runCleanup('extensionSessionStorage', () =>
+          globalThis.chrome.storage.session.clear(),
+        );
+      }
+      if (platformEnv.isDesktop) {
+        await runCleanup('desktopConfiguration', () =>
+          globalThis.desktopApiProxy?.storage.resetAppConfiguration(),
+        );
+      }
+    }
+    this.throwIfResetStagesFailed(failedStages);
+  }
+
+  private async clearResetWalletDatabases(
+    log: IResetStageLogger,
+    failedStages: Map<string, unknown>,
+    browserDbDeadline: number,
+  ) {
     const walletLogger = this.walletDatabaseResetLogger;
     const logWalletStage: IResetStageLogger = (...args) =>
       (walletLogger?.log ?? log)(...args);
-    const browserDbDeadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
     const storageBuckets = (globalThis.navigator as INavigator | undefined)
       ?.storageBuckets;
     const clearedWalletCredentialBuckets = new Set<string>();
@@ -390,7 +462,8 @@ class ServiceApp extends ServiceBase {
       task: (canClear?: () => boolean) => unknown,
       credentialsPending: () => boolean = () => true,
     ) => {
-      if (platformEnv.isNative) return runCleanup(stage, () => task());
+      if (platformEnv.isNative)
+        return this.runResetCleanup(log, failedStages, stage, () => task());
       await this.runOptionalResetCleanup(
         log,
         stage,
@@ -482,68 +555,7 @@ class ServiceApp extends ServiceBase {
         );
       }
     }
-    if (!platformEnv.isNative) {
-      if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
-        const simpleDbCleanup = this.clearSimpleDbCredentials(
-          log,
-          failedStages,
-          browserDbDeadline,
-        );
-        walletCleanups.push(simpleDbCleanup);
-        if (!failedStages.size) {
-          walletCleanups.push(
-            this.clearRemainingStorageBuckets(
-              log,
-              browserDbDeadline,
-              simpleDbCleanup,
-            ),
-          );
-        }
-      }
-      if (
-        !platformEnv.isDesktop &&
-        (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
-      ) {
-        walletCleanups.push(
-          this.clearRemainingBrowserData(log, failedStages, browserDbDeadline),
-        );
-      }
-    }
     await Promise.all(walletCleanups);
-
-    if (!platformEnv.isNative) {
-      if (platformEnv.isRuntimeBrowser) {
-        await runCleanup('browserStorage', async () => {
-          globalThis.localStorage.clear();
-          await resetFirstLaunchState();
-        });
-        await runCleanup('browserSessionStorage', () =>
-          globalThis.sessionStorage.clear(),
-        );
-      } else if (platformEnv.isExtensionBackground) {
-        await runCleanup('extensionPageStorage', async () => {
-          appEventBus.emit(
-            EAppEventBusNames.ClearStorageOnExtension,
-            undefined,
-          );
-          await timerUtils.wait(1200);
-        });
-      }
-      if (platformEnv.isExtension) {
-        await runCleanup('extensionStorage', () =>
-          globalThis.chrome.storage.local.clear(),
-        );
-        await runCleanup('extensionSessionStorage', () =>
-          globalThis.chrome.storage.session.clear(),
-        );
-      }
-      if (platformEnv.isDesktop) {
-        await runCleanup('desktopConfiguration', () =>
-          globalThis.desktopApiProxy?.storage.resetAppConfiguration(),
-        );
-      }
-    }
-    this.throwIfResetStagesFailed(failedStages);
   }
 
   private throwIfResetStagesFailed(failedStages: Map<string, unknown>) {
@@ -619,11 +631,7 @@ class ServiceApp extends ServiceBase {
           ...(buckets
             ? [
                 clearSource(SIMPLE_DB_BUCKET, async (canClear) => {
-                  if (
-                    !(await buckets.keys()).includes(SIMPLE_DB_BUCKET) ||
-                    !canClear()
-                  )
-                    return;
+                  if (!canClear()) return;
                   const factory =
                     await IndexedDBPromised.getBucketIndexedDBFactory(
                       SIMPLE_DB_BUCKET,
@@ -1174,7 +1182,14 @@ class ServiceApp extends ServiceBase {
         const log = this.buildResetLogger(marker);
         this.walletDatabaseResetLogger ??= { log };
         this.walletDatabaseResetLogger.log = log;
-        await this.clearRemainingBrowserData(log);
+        const failedStages = new Map<string, unknown>();
+        const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
+        await Promise.all([
+          this.clearResetWalletDatabases(log, failedStages, deadline),
+          this.clearSimpleDbCredentials(log, failedStages, deadline),
+          this.clearRemainingBrowserData(log, failedStages, deadline),
+        ]);
+        this.throwIfResetStagesFailed(failedStages);
         await this.finishAppReset(log);
         resetUtils.endResetting();
         return true;
