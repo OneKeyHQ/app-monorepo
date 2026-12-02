@@ -370,11 +370,11 @@ const noDeprecatedBufferConstructor = {
 //    split-runtime (`main` + `bg`) duplication on iOS/Android.
 //
 // Classify new data by access pattern instead of adding to shared MMKV:
-// - Row/table/list/history data -> SQLite/DB (paged row-level reads/writes)
-// - Cold/large rebuildable data -> dedicated cold/file cache
-// - Small, bounded, key-addressed KV -> dedicated lazy MMKV instance
+// - Row/table/list/history data -> `tableStore` (SQLite on native / IndexedDB on web)
+// - Cold/large rebuildable caches -> `SnapshotCache` (bounded, TTL + LRU)
+// - Small, durable, key-addressed KV/maps -> `mapStore` (isolated lazy MMKV / IndexedDB)
 const SHARED_MMKV_STORAGE_GUIDANCE =
-  'Do not use shared MMKV as a DB: large shared MMKV instances build an in-memory index on open and amplify dirty-page/JSON parse-stringify memory peaks. Classify data by type: store row/table/list/history data in SQLite/DB, offload cold/large rebuildable data to cold storage, and use a dedicated small MMKV instance for isolated KV state.';
+  'Do not use shared MMKV as a DB: large shared MMKV instances build an in-memory index on open and amplify dirty-page/JSON parse-stringify memory peaks. Classify data by type: use tableStore (SQLite/DB) for row/table/list/history data, SnapshotCache for bounded cold caches, and mapStore (dedicated small MMKV / IndexedDB) for durable small KV state.';
 
 // Frozen allowlist of legacy SimpleDb entities stored in `onekey-app-storage-v1`.
 // Entries may ONLY be removed as entities are migrated out — never add new entries.
