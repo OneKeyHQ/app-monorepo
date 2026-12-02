@@ -60,7 +60,13 @@ describe('ServiceDiscovery', () => {
       backgroundApi: {
         simpleDb: {
           browserHistory: {
-            getRawData: jest.fn().mockResolvedValue({ data: entries }),
+            getPage: jest.fn(
+              ({ limit, offset = 0 }: { limit: number; offset?: number }) =>
+                Promise.resolve({
+                  data: entries.slice(offset, offset + limit),
+                  total: entries.length,
+                }),
+            ),
           },
         },
       },
