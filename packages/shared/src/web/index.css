@@ -314,11 +314,6 @@ textarea {
   -webkit-app-region: drag;
 }
 
-/* react-beautiful-dnd */
-[data-rbd-drag-handle-context-id] {
-  cursor: default !important;
-}
-
 /* @onekeyfe/react-native-native-list ships `cursor: pointer` on its icon
    buttons. The account row's more button follows the app's buttons, which keep
    the default cursor and signal interactivity through their hover background.
