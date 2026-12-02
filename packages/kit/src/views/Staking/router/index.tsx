@@ -1,4 +1,5 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
+import { EarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -12,7 +13,6 @@ import { ModalAssetDetailsStack } from '../../AssetDetails/router';
 import { EARN_GUIDE_MODAL_SIZE } from '../../Earn/components/desktopHome/earnGuide.utils';
 import { EARN_ASSET_SELECT_SIZE } from '../../Earn/pages/EarnAssetSelect/earnAssetSelectSize';
 import { EARN_LOAN_MODAL_SIZE } from '../../Earn/pages/EarnLoanRouter/loanRouterModal';
-import { EarnPayWithTokenSelect } from '../../Earn/pages/EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect';
 import {
   EARN_DESKTOP_OFFERS_MODAL_WIDTH,
   EARN_OFFERS_MODAL_WIDTH,

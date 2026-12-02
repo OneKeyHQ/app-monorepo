@@ -17,6 +17,7 @@ import { Alert, Spinner, Toast, YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
 import {
   isUnsupportedAaveNativeReserve,
@@ -39,7 +40,6 @@ import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
-import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/views/Earn/pages/EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect';
 import {
   reconcileEarnFundingContinuation,
   reserveEarnFundingContinuation,

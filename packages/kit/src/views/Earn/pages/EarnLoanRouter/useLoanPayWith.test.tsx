@@ -136,7 +136,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
   useTokenSelectorFilterPersistAtom: () => [{ swapShowLpTokensOnly: false }],
 }));
-jest.mock('../EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect', () => ({
+jest.mock('@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect', () => ({
   preloadEarnPayWithTokenSelect: jest.fn(),
 }));
 jest.mock('../EarnRouter/earnFundingRegistry', () => ({
