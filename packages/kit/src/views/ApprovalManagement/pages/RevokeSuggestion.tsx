@@ -11,6 +11,10 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalApprovalManagementParamList } from '@onekeyhq/shared/src/routes/approvalManagement';
@@ -20,7 +24,10 @@ import type { IContractApproval } from '@onekeyhq/shared/types/approval';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import ApprovalListView from '../../../components/ApprovalListView';
+import Eip7702DelegationList from '../../../components/ApprovalListView/Eip7702DelegationList';
+import { usePollPendingDelegations } from '../../../components/ApprovalListView/useApprovalListRequest';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import {
   ProviderJotaiContextApprovalList,
   useApprovalListActions,
@@ -48,7 +55,39 @@ function RevokeSuggestion() {
     tokenMap,
     contractMap,
     autoShow,
+    delegations: initialDelegations,
   } = route.params;
+  const { result: latestDelegations, run: refreshDelegations } =
+    usePromiseResult(
+      async () => {
+        if (!initialDelegations?.length) return [];
+        const rows = await Promise.all(
+          initialDelegations.map(async (row) => {
+            const response =
+              await backgroundApiProxy.serviceApproval.fetchAccountApprovals({
+                networkId: row.networkId,
+                accountId: row.accountId,
+                indexedAccountId,
+              });
+            return response.delegations.filter((d) => d.riskReason);
+          }),
+        );
+        return rows.flat();
+      },
+      [initialDelegations, indexedAccountId],
+      { keepResultIfError: true },
+    );
+  const delegations = latestDelegations ?? initialDelegations;
+  usePollPendingDelegations({ delegations, refresh: refreshDelegations });
+  useEffect(() => {
+    const refresh = () => {
+      void refreshDelegations({ alwaysSetState: true });
+    };
+    appEventBus.on(EAppEventBusNames.RefreshApprovalList, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshApprovalList, refresh);
+    };
+  }, [refreshDelegations]);
   const {
     updateApprovalList,
     updateTokenMap,
@@ -68,7 +107,7 @@ function RevokeSuggestion() {
   const navToRevokeRef = useRef(false);
 
   const { riskyNumber, inactiveNumber } = useMemo(() => {
-    let risky = 0;
+    let risky = delegations?.length ?? 0;
     let inactive = 0;
     approvals.forEach((item) => {
       if (item.isRiskContract) risky += 1;
@@ -78,7 +117,7 @@ function RevokeSuggestion() {
       riskyNumber: risky,
       inactiveNumber: inactive,
     };
-  }, [approvals]);
+  }, [approvals, delegations]);
   const { isSelectAllTokens, selectedCount } = useMemo(() => {
     return approvalUtils.checkIsSelectAllTokens({
       approvals,
@@ -207,7 +246,6 @@ function RevokeSuggestion() {
     return (
       <ApprovalListView
         withHeader
-        hideRiskOverview
         hideRiskBadge={!shouldShowBadge}
         onPress={handleApprovalItemOnPress}
         accountId={accountId}
@@ -326,6 +364,9 @@ function RevokeSuggestion() {
       />
       <Page.Body>
         {renderRevokeSuggestionOverview()}
+        {delegations?.length ? (
+          <Eip7702DelegationList delegations={delegations} />
+        ) : null}
         {renderRevokeSuggestionList()}
       </Page.Body>
       {renderBulkRevokeActions()}

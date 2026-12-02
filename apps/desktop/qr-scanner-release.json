@@ -1,6 +1,6 @@
 {
-  "version": "44.0.2-alpha.3",
-  "sourceCommit": "b13ecac4a865a5a51b6f55235f2966f57f3484b2",
-  "sourceRef": "refs/heads/fix/ok-68003-intel-preview-ci",
-  "inventorySha256": "cbc3b472cb56bf67145f1621af98c0e15126de1eda3907353bc355ff811843f6"
+  "version": "44.0.2",
+  "sourceCommit": "747b79d319659702be35fb3fc51351b1159d1b63",
+  "sourceRef": "refs/heads/main",
+  "inventorySha256": "8e763da95df714aac5a4b35e10554c452a41d43e954df52ea62c8809b89b955e"
 }

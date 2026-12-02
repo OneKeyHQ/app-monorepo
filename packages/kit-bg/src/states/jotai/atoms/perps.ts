@@ -559,6 +559,14 @@ export const {
     const isForActiveAccount = (address: string | null | undefined) =>
       address?.toLowerCase() === activeAddress;
 
+    const status = get(perpsActiveAccountStatusInfoAtom.atom());
+    if (
+      status?.details.activatedOk === false &&
+      isForActiveAccount(status.accountAddress)
+    ) {
+      return { status: 'ready', mmr: '0', mmrPercent: '0.00' };
+    }
+
     const activeSummary = isForActiveAccount(summary?.accountAddress)
       ? summary
       : undefined;
@@ -1222,6 +1230,7 @@ export interface IPerpsCustomSettings {
   >;
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
+  animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
@@ -1239,6 +1248,7 @@ export const {
   initialValue: {
     skipOrderConfirm: false,
     showTradeMarks: true,
+    animateNewOrderBookLevels: true,
     showChartLines: true,
     chartPosition: 'bottom',
     chartMode: 'native',

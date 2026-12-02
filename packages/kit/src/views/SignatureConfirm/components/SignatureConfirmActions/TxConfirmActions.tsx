@@ -80,7 +80,10 @@ import type {
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
-import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalSendParamList,
+  IPreSendActionContext,
+} from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsEmptyData } from '@onekeyhq/shared/src/utils/evmUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -132,8 +135,14 @@ type IProps = {
   onCancel?: () => void;
   onBeforeSend?: (params?: {
     preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
+    unsignedTxs?: IUnsignedTxPro[];
   }) => void | Promise<void>;
-  onBeforePreActions?: () => void | Promise<void>;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
   reviewQuoteValidUntil?: number;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -148,6 +157,7 @@ type IProps = {
   // Review-only: hide the confirm action entirely (batch psbt drill-down
   // for an already-signed item — re-signing must not be offered).
   readOnly?: boolean;
+  decodeFailed?: boolean;
   // Label the cancel button "Back" when the page was pushed onto a stack
   // that cancel simply returns to.
   cancelAsBack?: boolean;
@@ -186,6 +196,7 @@ function TxConfirmActions(props: IProps) {
     feeInfoEditable,
     popStack = true,
     readOnly,
+    decodeFailed,
     cancelAsBack,
     isQueueMode,
     unsignedTxQueue,
@@ -587,7 +598,12 @@ function TxConfirmActions(props: IProps) {
           'The previous pre-send action may have completed; this confirmation cannot be retried.',
         );
       }
-      await onBeforePreActions?.();
+      await onBeforePreActions?.({
+        mayPayForPreSend: Boolean(
+          tronResourceRentalInfo?.isResourceRentalNeeded &&
+          tronResourceRentalInfo?.isResourceRentalEnabled,
+        ),
+      });
       if (gasAccountSubmitIdRef.current !== submitId) return;
       const resp =
         await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending(
@@ -756,7 +772,16 @@ function TxConfirmActions(props: IProps) {
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
       try {
-        await onBeforeSend?.({ preSendTx });
+        await onBeforeSend?.({
+          preSendTx,
+          unsignedTxs: newUnsignedTxs,
+          ...(nativeTokenTransferAmountToUpdate.isMaxSend
+            ? {
+                nativeMaxSendAmount:
+                  nativeTokenTransferAmountToUpdate.amountToUpdate,
+              }
+            : undefined),
+        });
       } catch (error) {
         if (handleInfiniFailureExit(error)) return;
         const sendError = error as Error;
@@ -1490,6 +1515,11 @@ function TxConfirmActions(props: IProps) {
       );
     }
 
+    if (unsignedTx?.revokeDelegation) {
+      return intl.formatMessage({
+        id: ETranslations.approval__eip7702_revoke__action,
+      });
+    }
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
     }
@@ -1510,6 +1540,7 @@ function TxConfirmActions(props: IProps) {
 
     return intl.formatMessage({ id: ETranslations.global_confirm });
   }, [
+    unsignedTx?.revokeDelegation,
     gasAccountRetryState,
     gasAccountRetryRemainingSec,
     intl,
@@ -1517,6 +1548,13 @@ function TxConfirmActions(props: IProps) {
     sendFeeStatus.discountPercent,
     signOnly,
   ]);
+
+  let cancelText;
+  if (unsignedTx?.revokeDelegation) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_not_now });
+  } else if (cancelAsBack) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_back });
+  }
 
   return (
     <Page.Footer
@@ -1533,8 +1571,10 @@ function TxConfirmActions(props: IProps) {
           readOnly
             ? undefined
             : {
-                disabled: isSubmitDisabled,
-                loading: sendTxStatus.isSubmitting || isConfirmInitializing,
+                disabled: decodeFailed || isSubmitDisabled,
+                loading:
+                  sendTxStatus.isSubmitting ||
+                  (!decodeFailed && isConfirmInitializing),
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
               }
         }
@@ -1548,11 +1588,7 @@ function TxConfirmActions(props: IProps) {
         }}
         onConfirmText={confirmText}
         onConfirm={readOnly ? undefined : handleOnConfirm}
-        onCancelText={
-          cancelAsBack
-            ? intl.formatMessage({ id: ETranslations.global_back })
-            : undefined
-        }
+        onCancelText={cancelText}
         onCancel={handleOnCancel}
         $gtMd={{
           flexDirection: 'row',

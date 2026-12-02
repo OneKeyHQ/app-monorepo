@@ -7,12 +7,10 @@ import { ActionList, Divider } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
-import { getRewardCenterConfig } from '@onekeyhq/kit/src/components/RewardCenter';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   buildOverviewOwnerKey,
-  useAccountOverviewActions,
   useApprovalsInfoAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountOverview';
 import {
@@ -33,7 +31,6 @@ import {
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -105,7 +102,7 @@ function WalletActionDustSweep({
 }
 
 type IRenderMoreItemsParams = {
-  handleActionListClose: () => void;
+  handleActionListClose: () => void | Promise<void>;
   resolvedVaultSettings?: IVaultSettings;
   resolvedIsBotWalletDeactivated?: boolean;
 };
@@ -125,24 +122,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   const showRiskApprovalsDot =
     ownerDot &&
     approvalsOwnerKey === buildOverviewOwnerKey(account?.id, network?.id);
-  const { updateApprovalsInfo } = useAccountOverviewActions().current;
-  const markRiskApprovalsSeen = useCallback(() => {
-    updateApprovalsInfo({ showRiskApprovalsDot: false });
-    if (!account?.id || !network?.id) return;
-    // Opening Approvals counts as reviewing the risks until they resurface.
-    void backgroundApiProxy.serviceApproval
-      .markRiskApprovalsDotSeen({
-        accountId: account.id,
-        networkId: network.id,
-      })
-      .catch((error: unknown) => {
-        defaultLogger.approval.revokeSuggestion.consoleError(
-          'Failed to persist risk approval review',
-          error,
-        );
-      });
-  }, [updateApprovalsInfo, account?.id, network?.id]);
-
   const show = useReviewControl();
   const { config, getMoreActionGroups, getActionCustomization, vaultSettings } =
     useWalletActionConfig();
@@ -164,15 +143,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       activeAccount?.wallet?.id,
       enableBTCFreshAddress,
     ],
-  );
-
-  const rewardCenterConfig = useMemo(
-    () =>
-      getRewardCenterConfig({
-        accountId: account?.id ?? '',
-        networkId: network?.id ?? '',
-      }),
-    [account?.id, network?.id],
   );
 
   const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
@@ -279,7 +249,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
             case 'sign':
               return resolvedVaultSettings?.enabledInternalSignAndVerify;
             case 'reward':
-              return !!rewardCenterConfig;
+              return networkUtils.isTronNetworkByNetworkId(network?.id);
             case 'approvals':
               return isApprovalEnabled;
             case 'addressList':
@@ -335,20 +305,18 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
                 />
               );
             case 'reward':
-              return rewardCenterConfig ? (
+              return (
                 <WalletActionRewardCenter
                   key="reward"
                   onClose={handleActionListClose}
-                  rewardCenterConfig={rewardCenterConfig}
                 />
-              ) : null;
+              );
             case 'approvals':
               return (
                 <WalletActionApprovals
                   key="approvals"
                   onClose={handleActionListClose}
                   showRiskDot={showRiskApprovalsDot}
-                  onRiskSeen={markRiskApprovalsSeen}
                 />
               );
             case 'vote':
@@ -453,7 +421,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       config.moreActions,
       show,
       vaultSettings,
-      rewardCenterConfig,
       isApprovalEnabled,
       isAddressListEnabled,
       getActionCustomization,
@@ -463,7 +430,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       sceneName,
       sceneUrl,
       showRiskApprovalsDot,
-      markRiskApprovalsSeen,
       dustSweepScope,
     ],
   );
@@ -471,9 +437,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   const renderItemsAsync = useCallback(
     async ({
       handleActionListClose,
-    }: {
-      handleActionListClose: () => void;
-    }) => {
+    }: Pick<IRenderMoreItemsParams, 'handleActionListClose'>) => {
       const walletId = activeAccount?.wallet?.id;
       const [resolvedVaultSettings, resolvedIsBotWalletDeactivated] =
         await Promise.all([

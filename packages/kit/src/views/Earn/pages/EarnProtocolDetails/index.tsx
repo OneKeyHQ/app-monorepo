@@ -1181,6 +1181,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     vault: string | undefined;
     logoURI?: string;
     scrollToPortfolio?: boolean;
+    fromPortfolio?: boolean;
     utm?: IEarnUtmParams;
   }>(() => {
     const routeParams = route.params as any;
@@ -1228,6 +1229,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       vault,
       logoURI,
       scrollToPortfolio,
+      fromPortfolio: routeParams.fromPortfolio === true,
       utm: earnUtils.normalizeEarnUtmParams(routeParams),
     };
   }, [route.params]);
@@ -1261,6 +1263,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     provider,
     vault,
     includeAccountContext,
+    validatePositionAccount:
+      resolvedParams.fromPortfolio &&
+      earnUtils.isPendleProvider({ providerName: provider }),
     revalidateOnFocus: showWideCampaignBonus,
   });
   const wideBonusProgress = showWideCampaignBonus

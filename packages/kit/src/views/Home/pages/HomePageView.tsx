@@ -526,7 +526,7 @@ function BaseHomePageView({
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    let sequence = 0;
 
     // Keep the risk dot from becoming stale across account/network switches.
     updateApprovalsInfo({
@@ -535,11 +535,13 @@ function BaseHomePageView({
     });
 
     const run = async (_trigger: string) => {
+      sequence += 1;
+      const current = sequence;
       if (!isBulkRevokeApprovalEnabled) return;
       if (!account?.id || !network?.id) return;
 
       await deferHeavyWorkUntilUIIdle();
-      if (cancelled) return;
+      if (current !== sequence) return;
 
       try {
         const shouldShowDot =
@@ -549,7 +551,7 @@ function BaseHomePageView({
             indexedAccountId: indexedAccount?.id,
             accountAddress: account.address,
           });
-        if (cancelled) return;
+        if (current !== sequence) return;
         updateApprovalsInfo({
           ownerKey: approvalOwnerKey,
           showRiskApprovalsDot: shouldShowDot,
@@ -573,8 +575,32 @@ function BaseHomePageView({
       onRun: run,
     });
 
+    const onReviewed = (review: {
+      accountId: string;
+      networkId: string;
+      indexedAccountId?: string;
+    }) => {
+      if (
+        review.accountId === account?.id &&
+        review.networkId === network?.id
+      ) {
+        sequence += 1;
+        updateApprovalsInfo({
+          ownerKey: approvalOwnerKey,
+          showRiskApprovalsDot: false,
+        });
+      } else if (
+        review.accountId === account?.id ||
+        (review.indexedAccountId &&
+          review.indexedAccountId === indexedAccount?.id)
+      ) {
+        void run('reviewed');
+      }
+    };
+    appEventBus.on(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
     return () => {
-      cancelled = true;
+      sequence += 1;
+      appEventBus.off(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
       cleanup();
     };
   }, [

@@ -58,6 +58,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   isSwapOrBridgeQuoteType,
+  isSwapQuoteInputAmountValid,
   isSwapQuoteProvenForCurrentRequest,
   isSwapQuoteRequestForCurrentInput,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
@@ -78,7 +79,10 @@ import {
 import { EModalAddressBookRoutes } from '@onekeyhq/shared/src/routes/addressBook';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import {
+  getXmrSwapPercentageStages,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   ESwapDirectionType,
   ESwapQuoteKind,
@@ -125,8 +129,8 @@ import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 
-const xmrNativePercentageStages = SwapPercentageInputStageForNative.filter(
-  (stage) => stage < 100,
+const xmrNativePercentageStages = getXmrSwapPercentageStages(
+  SwapPercentageInputStageForNative,
 );
 
 interface ISwapActionsStateProps {
@@ -826,9 +830,20 @@ const SwapActionsState = ({
   const isWaitingForMultiplier =
     multiplierStatus === 'checking' ||
     (multiplierStatus === 'ready' && Boolean(deferredQuote));
+  // Switching tokens verifies their multipliers even before the user enters an amount.
+  const shouldShowMultiplierLoading =
+    isWaitingForMultiplier &&
+    isSwapQuoteInputAmountValid({
+      quoteKind: fromTokenAmount.isInput
+        ? ESwapQuoteKind.SELL
+        : ESwapQuoteKind.BUY,
+      fromTokenAmount,
+      toTokenAmount,
+      hasTokenPair: Boolean(fromToken && toToken),
+    });
   const shouldShowQuoteActionLoading =
     !noConnectWallet &&
-    (isWaitingForMultiplier ||
+    (shouldShowMultiplierLoading ||
       (multiplierStatus === 'ready' &&
         !swapActionState.isRefreshQuote &&
         !swapActionState.shouldDepositToTrade &&
@@ -839,6 +854,7 @@ const SwapActionsState = ({
     : Boolean(disabled) ||
       (!shouldRetryTokenDetails &&
         (swapActionState.disabled || swapActionState.isLoading)) ||
+      isWaitingForMultiplier ||
       shouldShowQuoteActionLoading ||
       (isXmrDestination && swapActionState.shouldEnterRecipient) ||
       shouldBlockIncognitoRecipientAction;

@@ -24,9 +24,12 @@ import { initFirstLaunchForApp } from '@onekeyhq/shared/src/utils/freshInstallDe
 
 import { registerRootComponent } from 'expo';
 
+import { preloadDesktopSidebarIcons } from '#onekey-icon-assets';
+
 import App from './App';
 
 initFirstLaunchForApp();
+preloadDesktopSidebarIcons();
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,
