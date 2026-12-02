@@ -24775,6 +24775,7 @@
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/StorageGallery.tsx": 10343,
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/ThemeColors.tsx": 13579,
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/ThirdPartyHardwareActions.tsx": 5287,
+    "packages/kit/src/views/Developer/pages/Gallery/Components/stories/ToastGallery.tsx": 21465,
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/Token.tsx": 23034,
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/TradingView.tsx": 24220,
     "packages/kit/src/views/Developer/pages/Gallery/Components/stories/TradingViewPerpsV2.tsx": 10626,

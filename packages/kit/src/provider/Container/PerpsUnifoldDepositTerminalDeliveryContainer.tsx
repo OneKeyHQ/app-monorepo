@@ -2,7 +2,11 @@ import { useEffect } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Toast } from '@onekeyhq/components';
+import {
+  Toast,
+  areToastsSuppressed,
+  subscribeToastsSuppressed,
+} from '@onekeyhq/components';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EAppEventBusNames,
@@ -45,6 +49,9 @@ export function PerpsUnifoldDepositTerminalDeliveryContainer() {
     const inFlight = new Set<string>();
     const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const presentedClaims = new Map<string, IPresentedClaim>();
+    // Claimed while the app lock dropped toasts: shown under the same claim
+    // once it unlocks, so the result is acknowledged only after it is seen.
+    const heldClaimIds = new Map<string, string>();
 
     const clearRetry = (deliveryId: string) => {
       const timer = retryTimers.get(deliveryId);
@@ -110,7 +117,14 @@ export function PerpsUnifoldDepositTerminalDeliveryContainer() {
           return;
         }
 
-        const claimId = generateUUID();
+        // Toasts are dropped behind the lock; the unlock rescans pending
+        // deliveries.
+        if (areToastsSuppressed()) {
+          return;
+        }
+
+        const claimId = heldClaimIds.get(deliveryId) ?? generateUUID();
+        heldClaimIds.delete(deliveryId);
         const claim =
           await backgroundApiProxy.serviceUnifoldDeposit.tryClaimTerminalDelivery(
             {
@@ -127,6 +141,10 @@ export function PerpsUnifoldDepositTerminalDeliveryContainer() {
         }
 
         const { delivery } = claim;
+        if (areToastsSuppressed()) {
+          heldClaimIds.set(deliveryId, claimId);
+          return;
+        }
         const succeeded = delivery.execution.status === 'succeeded';
         let message: string | undefined;
         if (succeeded) {
@@ -185,16 +203,22 @@ export function PerpsUnifoldDepositTerminalDeliveryContainer() {
       EAppEventBusNames.PerpsUnifoldDepositTerminalDelivery,
       handleDelivery,
     );
-    void backgroundApiProxy.serviceUnifoldDeposit
-      .getPendingTerminalDeliveries()
-      .then((deliveries) => {
-        deliveries.forEach(({ deliveryId }) => {
-          void present(deliveryId);
+    const presentPending = () => {
+      void backgroundApiProxy.serviceUnifoldDeposit
+        .getPendingTerminalDeliveries()
+        .then((deliveries) => {
+          deliveries.forEach(({ deliveryId }) => {
+            void present(deliveryId);
+          });
+        })
+        .catch((error) => {
+          errorUtils.autoPrintErrorIgnore(error);
         });
-      })
-      .catch((error) => {
-        errorUtils.autoPrintErrorIgnore(error);
-      });
+    };
+    const unsubscribeSuppressed = subscribeToastsSuppressed((suppressed) => {
+      if (!suppressed && !disposed) presentPending();
+    });
+    presentPending();
 
     return () => {
       disposed = true;
@@ -205,6 +229,8 @@ export function PerpsUnifoldDepositTerminalDeliveryContainer() {
       retryTimers.forEach((timer) => clearTimeout(timer));
       retryTimers.clear();
       presentedClaims.clear();
+      heldClaimIds.clear();
+      unsubscribeSuppressed();
     };
   }, [intl]);
 

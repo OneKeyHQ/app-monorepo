@@ -33,6 +33,7 @@ import { getErrorAction } from './ErrorToasts';
 const mockSubscribeNativeStorageContractViolations = jest.fn();
 const mockOpenChangeLogModal = jest.fn();
 const mockRootNavigate = jest.fn<void, unknown[]>();
+const mockToastsSuppressedListeners = new Set<(suppressed: boolean) => void>();
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => {
   const actual = jest.requireActual<
@@ -77,7 +78,13 @@ jest.mock('@onekeyhq/components', () => ({
     error: jest.fn(),
     message: jest.fn(),
     success: jest.fn(),
-    warning: jest.fn(),
+    warning: jest.fn(() => ({ close: jest.fn() })),
+  },
+  subscribeToastsSuppressed: (listener: (suppressed: boolean) => void) => {
+    mockToastsSuppressedListeners.add(listener);
+    return () => {
+      mockToastsSuppressedListeners.delete(listener);
+    };
   },
   Dialog: { show: jest.fn() },
   rootNavigationRef: {
@@ -302,6 +309,27 @@ describe('ErrorToastContainer', () => {
       }),
     );
     expect(Toast.warning).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns again after unlocking when the lock dropped the emergency warning', () => {
+    setNativeAppStorageEmergencyStatus(emergencyStatus);
+    // The app lock drops the toast: `Toast.warning` returns nothing.
+    jest.mocked(Toast.warning).mockReturnValueOnce(undefined);
+    const view = render(<ErrorToastContainer />);
+    expect(Toast.warning).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      mockToastsSuppressedListeners.forEach((listener) => listener(false));
+    });
+    expect(Toast.warning).toHaveBeenCalledTimes(2);
+
+    // Shown once per epoch: a later unlock does not repeat it.
+    act(() => {
+      mockToastsSuppressedListeners.forEach((listener) => listener(false));
+    });
+    expect(Toast.warning).toHaveBeenCalledTimes(2);
+    view.unmount();
+    expect(mockToastsSuppressedListeners.size).toBe(0);
   });
 
   it('does not display native emergency status on non-native platforms', () => {
