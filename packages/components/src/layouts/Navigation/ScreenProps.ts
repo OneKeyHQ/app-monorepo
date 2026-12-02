@@ -106,6 +106,9 @@ export type IStackNavigationOptions = Omit<
 > & {
   /** Fill for the area surrounding the padded Web and Android header. */
   headerContainerBackgroundColor?: string;
+  /** Styles consumed by the JavaScript navigation header. */
+  headerTitleContainerStyle?: HeaderOptions['headerTitleContainerStyle'];
+  headerRightContainerStyle?: HeaderOptions['headerRightContainerStyle'];
   headerSearchBarOptions?: INavSearchBarProps;
   modalContentMaxHeight?: number;
   modalContentMaxWidth?: number;

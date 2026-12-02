@@ -108,6 +108,11 @@ export type IUnsignedTx = {
 };
 
 export type IUnsignedTxPro = IUnsignedTx & {
+  revokeDelegation?: {
+    delegateAddress: string;
+    riskReason?: string;
+    title: string;
+  };
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
   // Additional SOL funded by this wallet for ATA creation, outside network fees.
   solanaRent?: string;

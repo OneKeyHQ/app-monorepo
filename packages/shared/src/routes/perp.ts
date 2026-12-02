@@ -1,10 +1,26 @@
-import type { ISetTpslParams } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal';
+import type {
+  IPerpsTradeAnalyticsContext,
+  IPerpsTradingUiMode,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 import type { IFill } from '../../types/hyperliquid/sdk';
 import type { TPerpDepositEntrySource } from '../logger/scopes/perp/type';
 
+export interface ISetTpslParams extends IPerpsTradeAnalyticsContext {
+  coin: string;
+  szDecimals: number;
+  assetId: number;
+  expectedAccountAddress: string;
+  isMobile?: boolean;
+  // Seed a single trigger field when opened from a chart position context.
+  presetTriggerPrice?: string;
+  presetTpsl?: 'tp' | 'sl';
+}
+
 export enum EModalPerpRoutes {
   PerpTradeHistoryDetails = 'PerpTradeHistoryDetails',
+  MobilePerpSimpleMarket = 'MobilePerpSimpleMarket',
+  MobilePerpSimpleOrder = 'MobilePerpSimpleOrder',
   PerpTradersHistoryList = 'PerpTradersHistoryList',
   MobilePerpMarket = 'MobilePerpMarket',
   MobileTokenSelector = 'MobileTokenSelector',
@@ -38,6 +54,8 @@ export type IPerpHistoryTab = 'Trades' | 'Twap' | 'Funding' | 'Account';
 
 export type IMobilePerpMarketTab = 'orderbook' | 'info' | 'funding';
 
+export type IPerpSimplePortfolioTab = 'positions' | 'orders';
+
 export type IUnifoldSourceSelectorResult =
   | {
       requestId: string;
@@ -57,9 +75,23 @@ export type IModalPerpParamList = {
     fill: IFill;
     builderFeeRate?: number;
     pairName?: string;
+    sourceSimpleMarketCoin?: string;
+  };
+  [EModalPerpRoutes.MobilePerpSimpleMarket]: {
+    coin: string;
+    initialPortfolioTab?: IPerpSimplePortfolioTab;
+  };
+  [EModalPerpRoutes.MobilePerpSimpleOrder]: {
+    coin: string;
+    side: 'long' | 'short';
+    addPositionAccountAddress?: string;
   };
   [EModalPerpRoutes.PerpTradersHistoryList]:
-    | { initialTab?: IPerpHistoryTab }
+    | {
+        initialTab?: IPerpHistoryTab;
+        coin?: string;
+        sourceSimpleMarketCoin?: string;
+      }
     | undefined;
   [EModalPerpRoutes.MobilePerpMarket]:
     | { initialTab?: IMobilePerpMarketTab }
@@ -67,6 +99,7 @@ export type IModalPerpParamList = {
   [EModalPerpRoutes.MobileTokenSelector]: undefined;
   [EModalPerpRoutes.MobileSetTpsl]: ISetTpslParams;
   [EModalPerpRoutes.MobileDepositWithdrawModal]: {
+    tradingUiMode?: IPerpsTradingUiMode;
     actionType?: 'deposit' | 'withdraw';
   };
   [EModalPerpRoutes.MobileDepositSelectToken]: {
@@ -82,10 +115,13 @@ export type IModalPerpParamList = {
     sourceSelectorResult?: IUnifoldSourceSelectorResult;
     openSourceSelectorOnReady?: boolean;
     analyticsEntrySource?: TPerpDepositEntrySource;
+    tradingUiMode?: IPerpsTradingUiMode;
   };
   [EModalPerpRoutes.MobileUnifoldDepositTracker]: {
     expectedRecipient: string;
     openedFromTransfer?: boolean;
+    tradingUiMode?: IPerpsTradingUiMode;
+    analyticsEntrySource?: TPerpDepositEntrySource;
   };
   [EModalPerpRoutes.PerpsInviteeRewardModal]: undefined;
   [EModalPerpRoutes.MobilePortfolioPage]:

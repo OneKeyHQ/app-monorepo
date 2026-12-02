@@ -75,6 +75,7 @@ export type IAllNetworkAccountsParams = {
   indexedAccountId?: string;
   excludeIncompatibleWithWalletAccounts?: boolean;
   skipCache?: boolean;
+  requireComplete?: boolean;
 };
 export type IAllNetworkAccountsParamsForApi = {
   networkId: string;
@@ -137,6 +138,7 @@ class ServiceAllNetwork extends ServiceBase {
       params.networksEnabledOnly ? 1 : 0,
       params.excludeTestNetwork === false ? 0 : 1,
       params.excludeIncompatibleWithWalletAccounts ? 1 : 0,
+      params.requireComplete ? 1 : 0,
     ].join('::');
   }
 
@@ -527,6 +529,7 @@ class ServiceAllNetwork extends ServiceBase {
           indexedAccountId: resolvedIndexedAccountId ?? indexedAccountId,
         });
       } catch (error) {
+        if (params.requireComplete) throw error;
         console.log('getAccount error', error);
       }
     }

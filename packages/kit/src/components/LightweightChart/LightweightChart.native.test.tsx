@@ -62,6 +62,15 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('react-native', () => ({
   Image: { resolveAssetSource: () => ({ uri: 'brand.ttf' }) },
+  StyleSheet: {
+    absoluteFill: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+    },
+  },
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: ({ children }: { children: ReactNode }) => children,
@@ -184,8 +193,8 @@ jest.mock(
   }),
 );
 jest.mock('@shopify/react-native-skia', () => ({
-  Canvas: ({ children }: { children: ReactNode }) => (
-    <div data-testid="skia-canvas">{children}</div>
+  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => (
+    <div data-testid={testID}>{children}</div>
   ),
   Circle: () => null,
   Group: ({ children }: { children: ReactNode }) => children,
@@ -265,7 +274,7 @@ it('paints late data into the same native canvas and applies subsequent resizing
   const { getByTestId, rerender } = render(
     <LightweightChart data={[]} height={280} />,
   );
-  const canvas = getByTestId('skia-canvas');
+  const canvas = getByTestId('lightweight-chart-skia');
   expect(mockDraws.at(-1)?.commands).toHaveLength(0);
   mockTypeface = {};
   rerender(<LightweightChart data={[]} height={280} />);
@@ -278,7 +287,7 @@ it('paints late data into the same native canvas and applies subsequent resizing
   rerender(<LightweightChart data={chartData} height={456} />);
   const resized = mockDraws.at(-1)?.commands.find((c) => c.kind === 'polyline');
   expect(resized?.points?.[0].y).not.toBe(original?.points?.[0].y);
-  expect(getByTestId('skia-canvas')).toBe(canvas);
+  expect(getByTestId('lightweight-chart-skia')).toBe(canvas);
 });
 
 it('reports scrub selection and releases it on gesture completion and unmount', () => {

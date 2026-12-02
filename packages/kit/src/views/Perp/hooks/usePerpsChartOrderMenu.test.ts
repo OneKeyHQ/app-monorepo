@@ -16,6 +16,7 @@ const mockAssetCtxAtom = atom<
   { coin: string; ctx: { midPrice: string } } | undefined
 >(undefined);
 let mockSize = '1';
+let mockCustomSettings: { enableChartQuickOrder?: boolean } = {};
 const mockShowTpsl = jest.fn<undefined, unknown[]>();
 const mockCloseMenu = jest.fn();
 const mockSourcePage = { hostKey: 'main', ownerKey: 'perps' };
@@ -50,6 +51,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountAtom: () => [{ accountId: 'account-1' }],
   usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+  usePerpsCustomSettingsAtom: () => [mockCustomSettings],
   usePerpsActiveAssetAtom: () => [{ coin: 'BTC', universe: { szDecimals: 5 } }],
   usePerpsActiveAssetCtxMidPriceBySource: () => undefined,
   perpsActiveAssetCtxAtom: { atom: () => mockAssetCtxAtom },
@@ -61,9 +63,10 @@ jest.mock('./useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => ({ displayName: 'BTCUSDC', baseName: 'BTC' }),
 }));
 jest.mock('./usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedActivePositions: () => [
-    { position: { coin: 'BTC', szi: mockSize } },
-  ],
+  usePerpsAccountScopedPositionsState: () => ({
+    accountAddress: '0xabc',
+    activePositions: [{ position: { coin: 'BTC', szi: mockSize } }],
+  }),
 }));
 jest.mock('../components/OrderInfoPanel/SetTpslModal', () => ({
   showSetTpslDialog: (...args: unknown[]) => mockShowTpsl(...args),
@@ -91,6 +94,35 @@ describe('Perps chart order menu', () => {
     mockMid = '82000';
     getDefaultStore().set(mockAssetCtxAtom, undefined);
     mockSize = '1';
+    mockCustomSettings = {};
+  });
+
+  it('offers the price menu only to a chart that trades with quick order on', () => {
+    expect(
+      renderHook(() => usePerpsChartOrderMenu(true)).result.current
+        .onPriceSelect,
+    ).toBeDefined();
+    expect(
+      renderHook(() => usePerpsChartOrderMenu(false)).result.current
+        .onPriceSelect,
+    ).toBeUndefined();
+    mockCustomSettings = { enableChartQuickOrder: false };
+    expect(
+      renderHook(() => usePerpsChartOrderMenu(true)).result.current
+        .onPriceSelect,
+    ).toBeUndefined();
+  });
+
+  it('closes an open price menu when quick order is turned off', () => {
+    const { result, rerender } = renderHook(() => usePerpsChartOrderMenu(true));
+    selectPrice(result, 83_000);
+    expect(mockCloseMenu).not.toHaveBeenCalled();
+
+    mockCustomSettings = { enableChartQuickOrder: false };
+    rerender();
+
+    expect(mockCloseMenu).toHaveBeenCalledTimes(1);
+    expect(result.current.onPriceSelect).toBeUndefined();
   });
 
   it.each([

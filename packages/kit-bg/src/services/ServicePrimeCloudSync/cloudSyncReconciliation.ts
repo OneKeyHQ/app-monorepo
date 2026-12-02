@@ -1260,12 +1260,13 @@ export async function readReconciliationFullSummary({
   if (!isCurrent() || signal.aborted)
     throw new OneKeyLocalError('Cloud sync was cancelled');
   const all = await read();
-  // An Account without ciphertext cannot satisfy a matching Cloud version.
+  // An Account or QrWallet without ciphertext cannot satisfy a matching Cloud version.
   const items = all.items.filter(
     (item) =>
       item.pwdHash === spaceId &&
       !item.pendingPublicAccountDeletionAt &&
-      (item.dataType !== EPrimeCloudSyncDataType.Account ||
+      ((item.dataType !== EPrimeCloudSyncDataType.Account &&
+        item.dataType !== EPrimeCloudSyncDataType.QrWallet) ||
         item.isDeleted ||
         !!item.data),
   );

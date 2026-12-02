@@ -42,8 +42,8 @@ class RealScannerTests(unittest.TestCase):
         cls.binary = Path(shutil.which(options.trivy) or options.trivy).resolve()
         cls.config = cls.root / 'config'
         cls.config.mkdir()
-        for name in ('trivy.yaml', 'secret.yaml'):
-            (cls.config / name).write_text('{}\n')
+        (cls.config / 'trivy.yaml').write_text('{}\n')
+        shutil.copyfile(gate.SECRET_CONFIG, cls.config / 'secret.yaml')
         (cls.config / 'ignore').write_text('')
         cls.cache = Path(options.cache_dir).resolve() if options.cache_dir else cls.root / 'cache'
         cls.env = {'PATH': os.environ['PATH'], 'HOME': str(cls.root), 'LANG': 'C.UTF-8',
@@ -385,6 +385,52 @@ class RealScannerTests(unittest.TestCase):
             self.assertEqual([(f['kind'], f['severity']) for f in report['findings']], [('secret', 'CRITICAL')])
             reports.append(report)
         self.assertEqual(sum(f['count'] for f in gate.compare(*reports)), 1)
+
+    def test_stateless_github_installation_tokens_in_sarif_and_gate(self):
+        root = self.tree('github-app-tokens')
+        prefix = 'ghs_' + '123456_'
+        header = 'eyJ' + 'a' * 29
+
+        def token(marker, size):
+            return prefix + '.'.join((header, 'eyJ' + (marker + '-_0') * size, 'z' * 43))
+
+        kept, previous, removed = token('B', 97), token('C', 108), token('D', 125)
+        replacement, added = token('E', 108), token('F', 125)
+        legacy = 'ghs_' + 'abc123' * 6
+        (root / 'kept.txt').write_text(kept + '\n')
+        (root / 'replaced.txt').write_text(previous + '\n')
+        (root / 'removed.txt').write_text(removed + '\n')
+        (root / 'legacy.txt').write_text(legacy + '\n')
+        (root / 'controls.txt').write_text(added.removeprefix(prefix) + '\n' + prefix + 'placeholder\n')
+
+        def change(candidate):
+            (candidate / 'replaced.txt').write_text(replacement + '\n')
+            (candidate / 'added.txt').write_text(added + '\n')
+            (candidate / 'removed.txt').unlink()
+            # Candidate policy files must not be used to scan either tree.
+            override = candidate / '.github/scripts/trivy-secret.yaml'
+            override.parent.mkdir(parents=True)
+            override.write_text('{}\n')
+
+        revisions = self.revisions(root, change)
+        code, evidence = self.cli(root, revisions, 'github-app-tokens')
+        self.assertEqual((code, evidence['status'], evidence.get('error')), (1, 'new_findings', None))
+        self.assertEqual([(f['kind'], f['severity'], f['count']) for f in evidence['newFindings']],
+                         [('secret', 'CRITICAL', 1)] * 2)
+
+        # Use the full-scan workflow's config mechanism and SARIF filtering.
+        output = self.root / 'github-app-tokens.sarif'
+        gate.execute([str(self.binary), 'fs', '--scanners', 'secret', '--severity', 'HIGH,CRITICAL',
+                      '--format', 'sarif', '--exit-code', '0', '--output', str(output), '.'],
+                     cwd=root, env=dict(self.env, TRIVY_SECRET_CONFIG=str(gate.SECRET_CONFIG)))
+        rule = 'github-app-installation-token-stateless'
+        locations = [(f['ruleId'], loc['physicalLocation']['artifactLocation']['uri'])
+                     for run in gate.read_json(output)['runs'] for f in run['results'] for loc in f['locations']]
+        self.assertCountEqual(locations, [(rule, name + '.txt') for name in ('added', 'kept', 'replaced')]
+                              + [('github-app-token', 'legacy.txt')])
+        published = output.read_text() + json.dumps(evidence)
+        self.assertFalse(any(part in published for value in (kept, replacement, added, legacy)
+                             for part in value.split('.')), 'published findings must mask credentials')
 
     def test_terraform_module_deleted_with_its_last_file(self):
         reports, roots = [], []

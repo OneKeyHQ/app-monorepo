@@ -98,6 +98,7 @@ RCT_EXPORT_MODULE(OneKeyNativeStorageMigration)
   return [mmapID isEqualToString:@"onekey-app-storage-v1"] ||
          [mmapID isEqualToString:@"onekey-app-setting"] ||
          [mmapID isEqualToString:@"onekey-app-dev-setting"] ||
+         [mmapID isEqualToString:@"onekey-earn-storage-v1"] ||
          [mmapID isEqualToString:@"onekey-jotai-states"];
 }
 

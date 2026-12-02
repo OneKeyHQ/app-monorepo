@@ -1,4 +1,14 @@
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
+import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
+import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
+
+export function isEarnDepositOffer(item: IStakeProtocolListItem) {
+  return (
+    item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly &&
+    item.aprInfo?.button?.type !== 'redeem' &&
+    parseAprPercentValue(item.provider.aprWithoutFee) > 0
+  );
+}
 
 const liquidityUnitMultiplierMap: Record<string, number> = {
   k: 10 ** 3,
