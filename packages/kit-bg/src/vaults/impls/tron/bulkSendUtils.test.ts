@@ -184,6 +184,7 @@ const tokenRequest = {
   from: sender,
   contractAddress: bulkSendContract,
   methodSignature: 'sendTRC20(address,(address,uint256)[])',
+  feeLimit: 200_000_000,
   parameters: [
     { type: 'address', value: USDT },
     {
@@ -230,6 +231,7 @@ const nativeRequest = {
   contractAddress: bulkSendContract,
   methodSignature: 'sendTRXSameAmount(address[],uint256)',
   callValue: '2000',
+  feeLimit: 200_000_000,
   parameters: [
     { type: 'address[]', value: recipients },
     { type: 'uint256', value: '1000' },
@@ -399,12 +401,24 @@ describe('assertTronContractCallTx', () => {
     ).toThrow(mismatch('transaction id'));
   });
 
-  it('refuses a tx whose fee limit is not in its txID', () => {
+  it('refuses a fee limit other than the one asked for', () => {
+    // A tx that runs out of time burns its whole limit: the chain maximum
+    // in place of the 200 TRX asked for
     const transaction = makeTokenTx();
-    transaction.raw_data.fee_limit = 15_000_000_000;
+    tamper(transaction, () => {
+      transaction.raw_data.fee_limit = 15_000_000_000;
+    });
     expect(() =>
       assertTronContractCallTx({ transaction, ...tokenRequest }),
-    ).toThrow(mismatch('transaction id'));
+    ).toThrow(mismatch('fee limit'));
+
+    const lower = makeTokenTx();
+    tamper(lower, () => {
+      lower.raw_data.fee_limit = 1_000_000;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction: lower, ...tokenRequest }),
+    ).toThrow(mismatch('fee limit'));
   });
 });
 
@@ -446,6 +460,7 @@ const tokenTransferRequest = {
   from: sender,
   contractAddress: USDT,
   methodSignature: 'transfer(address,uint256)',
+  feeLimit: 150_000_000,
   parameters: [
     { type: 'address', value: recipients[0] },
     { type: 'uint256', value: '2500000' },

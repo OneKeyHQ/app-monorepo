@@ -188,6 +188,9 @@ type ITronContractCallRequest = {
   parameters: ITronContractCallParameter[];
   // sun
   callValue?: string;
+  // sun; the limit the request named. Never read from the tx it is checked
+  // against.
+  feeLimit: number;
 };
 
 // What sets the tx apart from the contract call that was asked for, if
@@ -199,6 +202,7 @@ function getTronContractCallTxMismatch({
   methodSignature,
   parameters,
   callValue,
+  feeLimit,
 }: ITronContractCallRequest & {
   transaction: Types.Transaction;
 }): string | undefined {
@@ -226,6 +230,11 @@ function getTronContractCallTxMismatch({
     encodeTronContractCallData({ methodSignature, parameters }).toLowerCase()
   ) {
     return 'call data';
+  }
+  // A tx that runs out of time burns its whole fee limit, so a higher one
+  // is a higher loss.
+  if (Number(transaction.raw_data.fee_limit) !== feeLimit) {
+    return 'fee limit';
   }
   return isTxIDOfTronTx(transaction) ? undefined : 'transaction id';
 }

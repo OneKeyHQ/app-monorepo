@@ -12,6 +12,7 @@ import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import {
+  TRON_DEFAULT_FEE_LIMIT,
   TRON_FALLBACK_ENERGY_PRICE,
   TRON_SOURCE_FLAG_MAINNET,
   TRON_SOURCE_FLAG_TESTNET,
@@ -297,6 +298,9 @@ export default class Vault extends VaultBase {
       // confirmed (energy rental) passes through here as well.
       if (!tokenInfo.isNative) {
         const methodSignature = 'transfer(address,uint256)';
+        // What TronWeb gives a call that names none, named here so that the
+        // limit of the tx can be checked against it
+        const feeLimit = TRON_DEFAULT_FEE_LIMIT;
         const parameters = [
           { type: 'address', value: to },
           {
@@ -324,7 +328,7 @@ export default class Vault extends VaultBase {
                 params: [
                   tokenInfo.address,
                   methodSignature,
-                  {},
+                  { feeLimit },
                   parameters,
                   from,
                 ],
@@ -347,6 +351,7 @@ export default class Vault extends VaultBase {
           contractAddress: tokenInfo.address,
           methodSignature,
           parameters,
+          feeLimit,
         });
         return tokenTransferTx;
       }
@@ -600,14 +605,15 @@ export default class Vault extends VaultBase {
     };
 
     // The fee limit is no input of the simulation, so the call is built
-    // first and built again only when it needs more than it came with.
+    // first and built again when it did not come with the limit computed
+    // here.
     let transaction = await build();
     const feeLimit = await this._getBatchTransferFeeLimit({
       encodedTx: transaction,
       from,
       transferCount,
     });
-    if (feeLimit > Number(transaction.raw_data.fee_limit ?? 0)) {
+    if (Number(transaction.raw_data.fee_limit ?? 0) !== feeLimit) {
       transaction = await build(feeLimit);
     }
 
@@ -624,6 +630,7 @@ export default class Vault extends VaultBase {
       methodSignature,
       parameters,
       callValue,
+      feeLimit,
     });
     return finalTransaction;
   }

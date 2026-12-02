@@ -72,6 +72,8 @@ function makeNodeTx({
 function buildTx(
   [contractAddress, method, options, parameters, from]: unknown[],
   change?: (call: Record<string, unknown>) => void,
+  // The limit of a server that does not go by the one asked for
+  serverFeeLimit?: number,
 ): Types.Transaction {
   const { callValue, feeLimit } = options as {
     callValue?: string;
@@ -90,7 +92,7 @@ function buildTx(
   return makeNodeTx({
     type: 'TriggerSmartContract',
     value: call,
-    feeLimit: feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
+    feeLimit: serverFeeLimit ?? feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
   });
 }
 
@@ -112,11 +114,13 @@ function makeVault({
   estimateFee,
   energyPrice = jest.fn().mockResolvedValue('0x64'),
   changeCall,
+  serverFeeLimit,
 }: {
   estimateFee: jest.Mock;
   energyPrice?: jest.Mock<Promise<string>, []>;
   // What a server that swaps the call out changes in every tx it builds
   changeCall?: (call: Record<string, unknown>) => void;
+  serverFeeLimit?: number;
 }) {
   const builds: {
     options: Record<string, unknown>;
@@ -132,7 +136,7 @@ function makeVault({
       return [buildTransferTx(params.params, changeCall)];
     }
     if (params.method === 'transactionBuilder.triggerSmartContract') {
-      const transaction = buildTx(params.params, changeCall);
+      const transaction = buildTx(params.params, changeCall, serverFeeLimit);
       builds.push({
         options: params.params[2] as Record<string, unknown>,
         method: params.params[1] as string,
@@ -349,6 +353,42 @@ describe('VaultTron bulk send tx check', () => {
         transfersInfo: usdtTransfers(2),
       }),
     ).rejects.toThrow(mismatch('amount'));
+  });
+
+  it('refuses a batch with a fee limit other than the one computed here', async () => {
+    // 2 USDT recipients fit the default 150 TRX; the server answers with
+    // the chain maximum, which a tx that runs out of time burns whole
+    const { vault, builds } = makeVault({
+      estimateFee: estimateOf(343_252),
+      serverFeeLimit: 15_000_000_000,
+    });
+
+    await expect(
+      vault._buildEncodedTxFromBatchTransfer(usdtTransfers(2)),
+    ).rejects.toThrow(mismatch('fee limit'));
+    // The limit was asked for by name before the tx was refused
+    expect(builds.map(({ options }) => options)).toEqual([
+      {},
+      { feeLimit: TRON_DEFAULT_FEE_LIMIT },
+    ]);
+  });
+
+  it('refuses a token transfer with a fee limit other than the default', async () => {
+    const { vault, builds } = makeVault({
+      estimateFee: estimateOf(0),
+      serverFeeLimit: 15_000_000_000,
+    });
+
+    await expect(
+      vault._buildEncodedTxFromTransfer({
+        transfersInfo: [
+          { ...usdtTransfers(1)[0], amount: '1.5' },
+        ] as ITransferInfo[],
+      }),
+    ).rejects.toThrow(mismatch('fee limit'));
+    expect(builds.map(({ options }) => options)).toEqual([
+      { feeLimit: TRON_DEFAULT_FEE_LIMIT },
+    ]);
   });
 
   // A list can leave one recipient for its last tx, which is a plain
