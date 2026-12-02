@@ -100,10 +100,12 @@ import { useHomeTokenListSnapshot } from '../../../states/jotai/contexts/tokenLi
 import { HomeTokenListProviderMirrorWrapper } from '../../Home/components/HomeTokenListProvider';
 import { MarketWatchListProviderMirror } from '../../Market/MarketWatchListProviderMirror';
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
+import { SETTINGS_CONTACT_US_ITEM_ID } from '../../Setting/pages/Tab/settingsSearchUtils';
 import { MarketTableHeader } from '../components/MarketTableHeader';
 import {
   UniversalSearchAccountAssetItem,
   UniversalSearchAddressItem,
+  UniversalSearchCustomerSupportItem,
   UniversalSearchDappItem,
   UniversalSearchHelpCenterItem,
   UniversalSearchPerpItem,
@@ -116,6 +118,7 @@ import {
   toUniversalSearchStockItem,
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
+import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
 import { UniversalSearchTestIDs } from '../testIDs';
@@ -182,12 +185,13 @@ const isBackgroundSearchType = (type: EUniversalSearchType) =>
   type !== EUniversalSearchType.MarketStock;
 
 // Default scope for the global universal search: every bg-searchable category
-// plus Settings, which is injected client-side rather than via the bg search
-// types. A caller can pass a narrower `filterTypes` (e.g. the browser tab uses
-// `[Dapp]`) to restrict which categories appear.
+// plus Settings and customer support, which are injected client-side rather
+// than via the bg search types. A caller can pass a narrower `filterTypes`
+// (e.g. the browser tab uses `[Dapp]`) to restrict which categories appear.
 const getDefaultFilterTypes = (): EUniversalSearchType[] => [
   ...getSearchTypes(),
   EUniversalSearchType.Settings,
+  EUniversalSearchType.CustomerSupport,
 ];
 
 const DEFAULT_SLICE_LIMIT = 5;
@@ -311,6 +315,13 @@ export function UniversalSearch({
   const shouldIncludeMarketTrending =
     !isTravelMode &&
     allowedSearchTypeSet.has(EUniversalSearchType.V2MarketToken);
+  // Travel mode turns every support entry off, so search offers none either.
+  const shouldIncludeCustomerSupport =
+    !isTravelMode &&
+    allowedSearchTypeSet.has(EUniversalSearchType.CustomerSupport);
+  const customerSupportTitle = intl.formatMessage({
+    id: ETranslations.global_contact_us,
+  });
 
   const tabTitles = useMemo(() => {
     return [
@@ -655,12 +666,35 @@ export function UniversalSearch({
       result,
       input,
       includeSettings,
+      includeCustomerSupport,
     }: {
       result: IUniversalSearchBatchResult;
       input: string;
       includeSettings?: boolean;
+      includeCustomerSupport?: boolean;
     }): IUniversalSection[] => {
       const searchResultSections: IUniversalSection[] = [];
+      const isCustomerSupportQuery =
+        shouldIncludeCustomerSupport &&
+        isCustomerSupportSearchQuery(input, customerSupportTitle);
+
+      if (includeCustomerSupport && isCustomerSupportQuery) {
+        searchResultSections.push({
+          tabIndex: getUniversalSearchTabIndex(
+            EUniversalSearchType.CustomerSupport,
+          ),
+          type: EUniversalSearchType.CustomerSupport,
+          title: intl.formatMessage({
+            id: ETranslations.settings_support_hub,
+          }),
+          ...buildSectionData([
+            {
+              type: EUniversalSearchType.CustomerSupport,
+              payload: { title: customerSupportTitle },
+            },
+          ]),
+        });
+      }
 
       if (result?.[EUniversalSearchType.Address]?.items?.length) {
         const data = result[EUniversalSearchType.Address]
@@ -755,8 +789,14 @@ export function UniversalSearch({
 
       if (includeSettings) {
         const settingsResults = platformEnv.isWeb ? [] : searchSettings(input);
-        if (settingsResults.length > 0) {
-          const data = settingsResults as IUniversalSearchResultItem[];
+        // Support already leads the results of a support search, so its
+        // settings entry would only repeat it.
+        const data: IUniversalSearchResultItem[] = isCustomerSupportQuery
+          ? settingsResults.filter(
+              (item) => item.payload.id !== SETTINGS_CONTACT_US_ITEM_ID,
+            )
+          : settingsResults;
+        if (data.length > 0) {
           searchResultSections.push({
             tabIndex: getUniversalSearchTabIndex(EUniversalSearchType.Settings),
             type: EUniversalSearchType.Settings,
@@ -770,7 +810,14 @@ export function UniversalSearch({
 
       return searchResultSections.toSorted((a, b) => a.tabIndex - b.tabIndex);
     },
-    [buildDappSectionData, buildSectionData, intl, searchSettings],
+    [
+      buildDappSectionData,
+      buildSectionData,
+      customerSupportTitle,
+      intl,
+      searchSettings,
+      shouldIncludeCustomerSupport,
+    ],
   );
 
   const mergeSearchResultSections = useCallback(
@@ -884,7 +931,13 @@ export function UniversalSearch({
       });
     setStockQuery(isStockSearchInScope ? input : '');
     if (input) {
-      let primarySections: IUniversalSection[] = [];
+      // Support is answered locally, so it shows with the first paint and
+      // stays even when the background search fails.
+      let primarySections = buildSearchResultSections({
+        result: {},
+        input,
+        includeCustomerSupport: true,
+      });
       const searchParams = {
         input,
         networkId: activeAccount?.network?.id,
@@ -936,10 +989,10 @@ export function UniversalSearch({
             return;
           }
 
-          primarySections = buildSearchResultSections({
-            result: primaryResult,
-            input,
-          });
+          primarySections = mergeSearchResultSections(
+            primarySections,
+            buildSearchResultSections({ result: primaryResult, input }),
+          );
 
           // Skip the early partial paint when a deferred preset tab is active,
           // so we never render a `done` state that is missing the preset
@@ -1251,6 +1304,14 @@ export function UniversalSearch({
               source={source}
             />
           );
+        case EUniversalSearchType.CustomerSupport:
+          return (
+            <UniversalSearchCustomerSupportItem
+              item={item}
+              getSearchInput={getSearchInput}
+              source={source}
+            />
+          );
         default:
           return null;
       }
@@ -1294,6 +1355,8 @@ export function UniversalSearch({
           return `${type}-${payload.title}-${index}`;
         case EUniversalSearchType.HelpCenter:
           return `${type}-${payload.id}`;
+        case EUniversalSearchType.CustomerSupport:
+          return type;
         default:
           return String(index);
       }

@@ -1,6 +1,7 @@
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 
 import {
+  UNIVERSAL_SEARCH_ALL_TAB_INDEX,
   getUniversalSearchTabIndex,
   prioritizeMarketFocusedSections,
   resolveUniversalSearchInitialTabName,
@@ -42,6 +43,30 @@ it.each([false, true])(
     expect(
       types.map((type) => getUniversalSearchTabIndex(type, { isWebDappMode })),
     ).toEqual(isWebDappMode ? [2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6, 7, 8]);
+  },
+);
+
+it.each([false, true])(
+  'puts customer support in All ahead of every tab (web dapp=%s)',
+  (isWebDappMode) => {
+    const supportTabIndex = getUniversalSearchTabIndex(
+      EUniversalSearchType.CustomerSupport,
+      { isWebDappMode },
+    );
+    expect(supportTabIndex).toBe(UNIVERSAL_SEARCH_ALL_TAB_INDEX);
+    for (const type of [
+      EUniversalSearchType.Address,
+      EUniversalSearchType.MarketStock,
+      EUniversalSearchType.V2MarketToken,
+      EUniversalSearchType.Perp,
+      EUniversalSearchType.Dapp,
+      EUniversalSearchType.Settings,
+      EUniversalSearchType.HelpCenter,
+    ]) {
+      expect(
+        getUniversalSearchTabIndex(type, { isWebDappMode }),
+      ).toBeGreaterThan(supportTabIndex);
+    }
   },
 );
 
@@ -110,6 +135,23 @@ describe('prioritizeMarketFocusedSections', () => {
         perp: 4,
       }).map((section) => section.title),
     ).toEqual(['Stocks', 'Market', 'Perp', 'Wallets']);
+  });
+
+  it('keeps customer support ahead of the lifted market sections', () => {
+    const sections = [
+      { tabIndex: 0, title: 'Support' },
+      { tabIndex: 1, title: 'Wallets' },
+      { tabIndex: 3, title: 'Market' },
+      { tabIndex: 4, title: 'Perp' },
+    ];
+
+    expect(
+      prioritizeMarketFocusedSections(sections, {
+        stocks: 2,
+        market: 3,
+        perp: 4,
+      }).map((section) => section.title),
+    ).toEqual(['Support', 'Market', 'Perp', 'Wallets']);
   });
 
   it('keeps the original order when neither Stocks nor Market is present', () => {
