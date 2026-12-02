@@ -1155,47 +1155,48 @@ export function useLoanPayWith({
       }
       if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
       if (retained?.status === 'funded') {
+        const previous = retained;
         try {
-          if (toAccount) {
-            const txIdToRelease = retained.txId;
-            const canFinish = () =>
-              isCurrent() && (!isSendCurrent || isSendCurrent());
-            showUnquantifiedSwap(intl, canFinish, () =>
-              finishUnquantifiedEarnSwap({
-                scope: fundingKey,
-                txId: txIdToRelease,
-                account: fromAccount,
-                receiver: account,
-                expectedStatus: 'funded',
-                isCurrent: canFinish,
-              }),
+          const canContinue = () => {
+            const current = getEarnFunding(fundingKey);
+            return (
+              isCurrent() &&
+              (!isSendCurrent || isSendCurrent()) &&
+              current?.status === 'funded' &&
+              current.txId === previous.txId &&
+              current.receivedAmount === previous.receivedAmount
             );
-            return undefined;
-          }
+          };
           const verifiedAmount = await readDeliveredSwapAmount({
-            txId: retained.txId,
+            txId: previous.txId,
             sender: fromAccount,
             receiver: account,
             token: toToken,
           });
+          if (!canContinue()) return undefined;
+          if (
+            !verifiedAmount ||
+            new BigNumber(previous.receivedAmount).gt(verifiedAmount)
+          ) {
+            showUnquantifiedSwap(intl, canContinue, () =>
+              finishUnquantifiedEarnSwap({
+                scope: fundingKey,
+                txId: previous.txId,
+                account: fromAccount,
+                receiver: account,
+                expectedStatus: 'funded',
+                isCurrent: canContinue,
+              }),
+            );
+            return undefined;
+          }
           const balance = await readEarnSwapBalance({
             token: toToken,
             account,
           });
-          const current = getEarnFunding(fundingKey);
-          if (
-            !isCurrent() ||
-            (isSendCurrent && !isSendCurrent()) ||
-            current?.status !== 'funded' ||
-            current.txId !== retained.txId ||
-            current.receivedAmount !== retained.receivedAmount
-          )
-            return undefined;
+          if (!canContinue()) return undefined;
           const resumedAmount = getEarnSwapDepositAmount({
-            receivedAmount: BigNumber.min(
-              retained.receivedAmount,
-              verifiedAmount ?? '0',
-            ).toFixed(),
+            receivedAmount: previous.receivedAmount,
             balanceAfter: balance,
             decimals: Math.min(collateral.decimals, 8),
           });
@@ -1203,7 +1204,7 @@ export function useLoanPayWith({
             return {
               amount: resumedAmount,
               balance,
-              receipt: { scope: fundingKey, txId: retained.txId },
+              receipt: { scope: fundingKey, txId: previous.txId },
             };
           }
         } catch {

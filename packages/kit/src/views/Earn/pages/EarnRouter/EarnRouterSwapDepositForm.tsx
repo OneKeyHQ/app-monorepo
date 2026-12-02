@@ -1422,42 +1422,45 @@ export function EarnRouterSwapDepositForm({
     }
     if (existing?.status === 'funded') {
       try {
-        if (isBridge) {
-          showUnquantifiedSwap(intl, isCurrent, () =>
-            finishUnquantifiedEarnSwap({
-              scope: fundingKey,
-              txId: existing.txId,
-              account,
-              receiver: landingAccount,
-              expectedStatus: 'funded',
-              isCurrent,
-            }),
+        const canContinue = () => {
+          const current = getEarnFunding(fundingKey);
+          return (
+            isCurrent() &&
+            current?.status === 'funded' &&
+            current.txId === existing.txId &&
+            current.receivedAmount === existing.receivedAmount
           );
-          return;
-        }
+        };
         const verifiedAmount = await readDeliveredSwapAmount({
           txId: existing.txId,
           sender: account,
           receiver: landingAccount,
           token: toToken,
         });
+        if (!canContinue()) return;
+        if (
+          !verifiedAmount ||
+          new BigNumber(existing.receivedAmount).gt(verifiedAmount)
+        ) {
+          showUnquantifiedSwap(intl, canContinue, () =>
+            finishUnquantifiedEarnSwap({
+              scope: fundingKey,
+              txId: existing.txId,
+              account,
+              receiver: landingAccount,
+              expectedStatus: 'funded',
+              isCurrent: canContinue,
+            }),
+          );
+          return;
+        }
         const available = await readEarnSwapBalance({
           token: toToken,
           account: landingAccount,
         });
-        const current = getEarnFunding(fundingKey);
-        if (
-          !isCurrent() ||
-          current?.status !== 'funded' ||
-          current.txId !== existing.txId ||
-          current.receivedAmount !== existing.receivedAmount
-        )
-          return;
+        if (!canContinue()) return;
         const deposit = getEarnSwapDepositAmount({
-          receivedAmount: BigNumber.min(
-            existing.receivedAmount,
-            verifiedAmount ?? '0',
-          ).toFixed(),
+          receivedAmount: existing.receivedAmount,
           balanceAfter: available,
           decimals: depositToken.inputDecimals ?? depositToken.decimals,
         });

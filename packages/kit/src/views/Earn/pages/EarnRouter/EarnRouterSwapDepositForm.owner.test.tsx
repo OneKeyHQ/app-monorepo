@@ -27,6 +27,13 @@ let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
 const mockReserveFunding = jest.fn(() => ({ release: mockReleaseReservation }));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
+const mockReadDeliveredAmount = jest.fn<
+  Promise<string | undefined>,
+  [unknown]
+>();
+const mockReadBalance = jest.fn<Promise<string>, [unknown]>();
+const mockFinishUnquantified = jest.fn<Promise<void>, [unknown]>();
+const mockShowDialog = jest.fn<void, [{ onConfirm: () => Promise<void> }]>();
 const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [IQuoteRequest]>();
 const mockStakeSummary = jest.fn(async (_params: { amount: string }) => ({}));
 const mockLendingSummary = jest.fn(
@@ -40,6 +47,10 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
+  Dialog: {
+    show: (params: { onConfirm: () => Promise<void> }) =>
+      mockShowDialog(params),
+  },
   Alert: ({
     testID,
     title,
@@ -263,7 +274,7 @@ jest.mock('./earnFirstFrameCache', () => ({
 jest.mock('./earnFundingRegistry', () => ({
   useEarnFunding: () => mockRetainedFunding,
   refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
-  getEarnFunding: jest.fn(),
+  getEarnFunding: () => mockRetainedFunding,
   reserveEarnFunding: () => mockReserveFunding(),
   releaseEarnFunding: jest.fn(),
 }));
@@ -277,6 +288,10 @@ jest.mock('./earnRouterSwap', () => ({
     }
   },
   fetchEarnSwapQuote: (params: IQuoteRequest) => mockQuote(params),
+  readDeliveredSwapAmount: (params: unknown) => mockReadDeliveredAmount(params),
+  readEarnSwapBalance: (params: unknown) => mockReadBalance(params),
+  finishUnquantifiedEarnSwap: (params: unknown) =>
+    mockFinishUnquantified(params),
 }));
 jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
@@ -340,6 +355,10 @@ beforeEach(() => {
   mockRetainedFunding = undefined;
   mockReserveFunding.mockClear();
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
+  mockReadDeliveredAmount.mockReset().mockResolvedValue(undefined);
+  mockReadBalance.mockReset().mockResolvedValue('10');
+  mockFinishUnquantified.mockReset().mockResolvedValue(undefined);
+  mockShowDialog.mockClear();
   mockReleaseReservation.mockClear();
   mockLendingSummary.mockClear();
   mockStakeSummary.mockClear();
@@ -405,6 +424,44 @@ describe('desktop funding preview and recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
     expect(openPayWith).toHaveBeenCalledTimes(1);
   });
+
+  it.each([undefined, '3.25'])(
+    'requires fresh proof for retained funding before deposit continuation (RPC amount %s)',
+    async (verifiedAmount) => {
+      mockRetainedFunding = {
+        status: 'funded',
+        txId: 'old-swap',
+        receivedAmount: '7',
+      };
+      mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+      mockReadDeliveredAmount.mockResolvedValue(verifiedAmount);
+      const onSwapped = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={summary}
+          onSwapped={onSwapped}
+        />,
+      );
+      await act(async () => {});
+      expect(action().disabled).toBe(false);
+      await act(async () => fireEvent.click(action()));
+      expect(mockReadDeliveredAmount).toHaveBeenCalledWith(
+        expect.objectContaining({ txId: 'old-swap' }),
+      );
+      expect(mockReadBalance).not.toHaveBeenCalled();
+      expect(onSwapped).not.toHaveBeenCalled();
+      expect(mockShowDialog).toHaveBeenCalledTimes(1);
+      expect(mockFinishUnquantified).not.toHaveBeenCalled();
+      await mockShowDialog.mock.calls[0]?.[0].onConfirm();
+      expect(mockFinishUnquantified).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txId: 'old-swap',
+          expectedStatus: 'funded',
+        }),
+      );
+    },
+  );
 
   it('keeps the payment picker available without quoting an unsupported funding path', async () => {
     const openPicker = jest.fn();

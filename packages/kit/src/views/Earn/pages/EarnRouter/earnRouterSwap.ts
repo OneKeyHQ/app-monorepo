@@ -15,10 +15,6 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
-import {
-  EOnChainHistoryTransferType,
-  EOnChainHistoryTxStatus,
-} from '@onekeyhq/shared/types/history';
 import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   EProtocolOfExchange,
@@ -765,6 +761,67 @@ const waitPoll = (signal?: AbortSignal) =>
 const SWAP_WAIT_MS = 10 * 60 * 1000;
 const BRIDGE_WAIT_MS = 45 * 60 * 1000;
 
+const EVM_ADDRESS = /^0x[0-9a-f]{40}$/i;
+const EVM_WORD = /^0x[0-9a-f]{64}$/i;
+const EVM_QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i;
+const ERC20_TRANSFER_TOPIC =
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const ERC20_DECIMALS_SELECTOR = '0x313ce567';
+
+const isRpcRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function readSingleErc20Credit({
+  logs,
+  contract,
+  recipient,
+  txId,
+  blockHash,
+}: {
+  logs: unknown[];
+  contract: string;
+  recipient: string;
+  txId: string;
+  blockHash: string;
+}) {
+  const recipientTopic = `0x${recipient.slice(2).padStart(64, '0')}`;
+  const indexedAddress = /^0x0{24}[0-9a-f]{40}$/i;
+  let credit: BigNumber | undefined;
+  for (const log of logs) {
+    if (!isRpcRecord(log) || typeof log.address !== 'string') return undefined;
+    if (log.address.toLowerCase() === contract) {
+      if (!Array.isArray(log.topics)) return undefined;
+      const [signature, from, to]: unknown[] = log.topics;
+      if (
+        typeof signature === 'string' &&
+        signature.toLowerCase() === ERC20_TRANSFER_TOPIC
+      ) {
+        if (
+          log.topics.length !== 3 ||
+          (log.removed !== undefined && log.removed !== false) ||
+          typeof log.transactionHash !== 'string' ||
+          log.transactionHash.toLowerCase() !== txId ||
+          typeof log.blockHash !== 'string' ||
+          log.blockHash.toLowerCase() !== blockHash ||
+          typeof from !== 'string' ||
+          !indexedAddress.test(from) ||
+          typeof to !== 'string' ||
+          !indexedAddress.test(to) ||
+          typeof log.data !== 'string' ||
+          !EVM_WORD.test(log.data) ||
+          from.toLowerCase() === recipientTopic
+        )
+          return undefined;
+        if (to.toLowerCase() === recipientTopic) {
+          if (credit) return undefined;
+          credit = new BigNumber(log.data.slice(2), 16);
+        }
+      }
+    }
+  }
+  return credit?.gt(0) ? credit : undefined;
+}
+
 /** Verifies the amount delivered by the funding order's own transaction. */
 export async function readDeliveredSwapAmount({
   txId,
@@ -777,67 +834,105 @@ export async function readDeliveredSwapAmount({
   token: ISwapToken;
   sender: IEarnSwapAccount;
 }) {
+  const networkId = receiver.networkId;
   if (
-    token.networkId !== receiver.networkId ||
-    sender.networkId !== receiver.networkId ||
+    !networkUtils.isEvmNetwork({ networkId }) ||
+    token.isNative ||
+    token.networkId !== networkId ||
+    sender.networkId !== networkId ||
     sender.accountId !== receiver.accountId ||
-    !isTaskAccountAddress(
-      { networkId: receiver.networkId, accountAddress: receiver.address },
-      sender.address,
+    !EVM_WORD.test(txId) ||
+    !EVM_ADDRESS.test(receiver.address) ||
+    !EVM_ADDRESS.test(token.contractAddress) ||
+    sender.address.toLowerCase() !== receiver.address.toLowerCase() ||
+    !Number.isInteger(token.decimals) ||
+    token.decimals < 0 ||
+    token.decimals > 255 ||
+    !tokenRebaseUtils.equalBalanceMultipliers(token.balanceMultiplier, '1')
+  )
+    return undefined;
+
+  const hash = txId.toLowerCase();
+  const recipient = receiver.address.toLowerCase();
+  const contract = token.contractAddress.toLowerCase();
+  const readRpc = async (method: string, params: unknown[]) => {
+    const [result] = await backgroundApiProxy.serviceDApp.proxyRPCCall<unknown>(
+      {
+        networkId,
+        request: { id: 0, jsonrpc: '2.0', method, params },
+        origin: 'onekey://earn',
+        skipParseResponse: true,
+      },
+    );
+    // Read a serializable envelope across the native background bridge.
+    if (isRpcRecord(result) && 'jsonrpc' in result) {
+      return result.jsonrpc === '2.0' &&
+        result.id === 0 &&
+        !('error' in result) &&
+        'result' in result
+        ? result.result
+        : undefined;
+    }
+    return result;
+  };
+  try {
+    await assertEarnSwapAccounts(sender, receiver);
+    const [receipt, chainId] = await Promise.all([
+      readRpc('eth_getTransactionReceipt', [hash]),
+      readRpc('eth_chainId', []),
+    ]);
+    if (
+      typeof chainId !== 'string' ||
+      !EVM_QUANTITY.test(chainId) ||
+      !new BigNumber(chainId).eq(
+        networkUtils.getNetworkChainId({ networkId }),
+      ) ||
+      !isRpcRecord(receipt) ||
+      receipt.status !== '0x1' ||
+      typeof receipt.transactionHash !== 'string' ||
+      receipt.transactionHash.toLowerCase() !== hash ||
+      typeof receipt.from !== 'string' ||
+      receipt.from.toLowerCase() !== recipient ||
+      typeof receipt.blockHash !== 'string' ||
+      !EVM_WORD.test(receipt.blockHash) ||
+      typeof receipt.blockNumber !== 'string' ||
+      !EVM_QUANTITY.test(receipt.blockNumber) ||
+      !Array.isArray(receipt.logs)
     )
-  )
+      return undefined;
+
+    const blockHash = receipt.blockHash.toLowerCase();
+    const credit = readSingleErc20Credit({
+      logs: receipt.logs,
+      contract,
+      recipient,
+      txId: hash,
+      blockHash,
+    });
+    if (!credit) return undefined;
+
+    const [block, decimals] = await Promise.all([
+      readRpc('eth_getBlockByNumber', [receipt.blockNumber, false]),
+      readRpc('eth_call', [
+        { to: contract, data: ERC20_DECIMALS_SELECTOR },
+        receipt.blockNumber,
+      ]),
+    ]);
+    if (
+      !isRpcRecord(block) ||
+      block.number !== receipt.blockNumber ||
+      typeof block.hash !== 'string' ||
+      block.hash.toLowerCase() !== blockHash ||
+      typeof decimals !== 'string' ||
+      !EVM_WORD.test(decimals) ||
+      !new BigNumber(decimals.slice(2), 16).eq(token.decimals)
+    )
+      return undefined;
+
+    return credit.shiftedBy(-token.decimals).toFixed();
+  } catch {
     return undefined;
-  const response = await backgroundApiProxy.serviceHistory
-    .fetchHistoryTxDetails({
-      accountId: receiver.accountId,
-      networkId: receiver.networkId,
-      txid: txId,
-      expectedAccountAddress: receiver.address,
-    })
-    .catch(() => null);
-  const tx = response?.data;
-  const normalize = (value: string) =>
-    normalizeTaskAccountAddress(receiver.networkId, value);
-  if (
-    !tx ||
-    tx.status !== EOnChainHistoryTxStatus.Success ||
-    tx.networkId !== receiver.networkId ||
-    normalize(tx.tx) !== normalize(txId) ||
-    normalize(tx.from) !== normalize(receiver.address)
-  )
-    return undefined;
-  const isOutputToken = (transfer: (typeof tx.receives)[number]) =>
-    token.isNative
-      ? transfer.token === ''
-      : Boolean(token.contractAddress) &&
-        normalize(transfer.token) === normalize(token.contractAddress);
-  const received = tx.receives.filter(
-    (item) =>
-      isOutputToken(item) &&
-      item.type === EOnChainHistoryTransferType.Transfer &&
-      !response?.nfts?.[item.key] &&
-      !response?.nfts?.[item.token] &&
-      normalize(item.to) === normalize(receiver.address),
-  );
-  if (received.length !== 1 || tx.sends.some(isOutputToken)) return undefined;
-  const [leg] = received;
-  const receiptToken =
-    response?.tokens?.[leg.key] ?? response?.tokens?.[leg.token];
-  const multiplier = receiptToken?.info?.balanceMultiplier;
-  // History transfers carry raw amounts. Recover only when the receipt can
-  // be used unchanged for the amount shown and passed to the deposit flow.
-  if (
-    !tokenRebaseUtils.equalBalanceMultipliers(multiplier, '1') ||
-    !tokenRebaseUtils.equalBalanceMultipliers(token.balanceMultiplier, '1') ||
-    tokenRebaseUtils.needsBalanceMultiplierLookup({
-      networkId: token.networkId,
-      contractAddress: token.contractAddress,
-      balanceMultiplier: multiplier,
-    })
-  )
-    return undefined;
-  const output = new BigNumber(leg.amount);
-  return output.isFinite() && output.gt(0) ? output.toFixed() : undefined;
+  }
 }
 
 export async function finishUnquantifiedEarnSwap({
@@ -1068,7 +1163,7 @@ export async function waitForEarnSwap({
           token: toToken,
         });
         if (signal?.aborted) throw new EarnSwapError('cancelled');
-        if (receivedAmount) return { receivedAmount };
+        return receivedAmount ? { receivedAmount } : {};
       }
       if (settlement === 'failed') {
         throw new EarnSwapError('failed', result.stateDetail);

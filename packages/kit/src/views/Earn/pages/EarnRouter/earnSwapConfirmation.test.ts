@@ -7,10 +7,6 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
-import {
-  EOnChainHistoryTransferType,
-  EOnChainHistoryTxStatus,
-} from '@onekeyhq/shared/types/history';
 import { EInternalDappEnum } from '@onekeyhq/shared/types/staking';
 import {
   EProtocolOfExchange,
@@ -49,14 +45,22 @@ const mockGetAddressEncoding = jest.fn<
   [{ networkId: string; address: string }]
 >();
 const mockCheckAllowance = jest.fn<Promise<unknown>, [unknown]>();
-const mockFetchReceipt = jest.fn<Promise<unknown>, [unknown]>();
+const mockFetchHistoryDetails = jest.fn<Promise<unknown>, [unknown]>();
+const mockRpc = jest.fn<
+  Promise<unknown[]>,
+  [{ request: { method: string } }]
+>();
 const mockFetchQuote = jest.fn<Promise<void>, [IFetchSwapQuoteParams]>();
 const mockCancelQuote = jest.fn<Promise<void>, [string]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHistory: {
-      fetchHistoryTxDetails: (params: unknown) => mockFetchReceipt(params),
+      fetchHistoryTxDetails: (params: unknown) =>
+        mockFetchHistoryDetails(params),
+    },
+    serviceDApp: {
+      proxyRPCCall: (params: Parameters<typeof mockRpc>[0]) => mockRpc(params),
     },
     serviceNetwork: {
       getAddressEncodingByAddress: (params: {
@@ -347,57 +351,103 @@ beforeEach(() => {
   mockCancelQuote.mockResolvedValue(undefined);
 });
 
-it('keeps polling a successful swap until its actual received amount is available', async () => {
+it('funds a settled swap only with the exact RPC receipt credit', async () => {
   jest.useFakeTimers();
   try {
+    const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+    const output = { ...toToken, contractAddress: `0x${'b'.repeat(40)}` };
+    const txId = `0x${'1'.repeat(64)}`;
+    const blockHash = `0x${'2'.repeat(64)}`;
     mockFetchState
-      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.SUCCESS })
+      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.PENDING })
       .mockResolvedValueOnce({
         state: ESwapTxHistoryStatus.SUCCESS,
         dealReceiveAmount: '30',
       });
-    mockFetchReceipt.mockResolvedValueOnce(null).mockResolvedValueOnce({
-      data: {
-        tx: 'swap-tx',
-        networkId: payer.networkId,
-        from: payer.address,
-        status: EOnChainHistoryTxStatus.Success,
-        sends: [],
-        receives: [
-          {
-            key: 'output',
-            token: toToken.contractAddress,
-            to: payer.address,
-            type: EOnChainHistoryTransferType.Transfer,
-            amount: '3.25',
-          },
-        ],
-      },
+    mockFetchHistoryDetails.mockResolvedValue({
+      data: { receives: [{ amount: '40' }] },
     });
+    const responses = new Map<string, unknown>([
+      ['eth_chainId', '0x1'],
+      ['eth_getBlockByNumber', { number: '0x5', hash: blockHash }],
+      ['eth_call', `0x${output.decimals.toString(16).padStart(64, '0')}`],
+      [
+        'eth_getTransactionReceipt',
+        {
+          transactionHash: txId,
+          blockHash,
+          blockNumber: '0x5',
+          status: '0x1',
+          from: sender.address,
+          logs: [
+            {
+              address: output.contractAddress,
+              transactionHash: txId,
+              blockHash,
+              topics: [
+                '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+                `0x${'0'.repeat(24)}${'c'.repeat(40)}`,
+                `0x${sender.address.slice(2).padStart(64, '0')}`,
+              ],
+              data: `0x${(3_250_000).toString(16).padStart(64, '0')}`,
+            },
+          ],
+        },
+      ],
+    ]);
+    mockRpc.mockImplementation(async ({ request }) => [
+      { id: 0, jsonrpc: '2.0', result: responses.get(request.method) },
+    ]);
     const delivered = jest.fn();
     const completion = waitForEarnSwap({
-      txId: 'swap-tx',
+      txId,
       prepared: prepareSwapFixture(),
-      toToken,
-      account: payer,
+      toToken: output,
+      account: sender,
     }).then(delivered);
     await jest.advanceTimersByTimeAsync(0);
     expect(mockFetchState).toHaveBeenCalledTimes(1);
-    expect(mockFetchReceipt).toHaveBeenCalledWith({
-      accountId: payer.accountId,
-      networkId: payer.networkId,
-      expectedAccountAddress: payer.address,
-      txid: 'swap-tx',
-    });
+    expect(mockRpc).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
     await jest.advanceTimersToNextTimerAsync();
     await completion;
     expect(mockFetchState).toHaveBeenCalledTimes(2);
-    expect(mockFetchReceipt).toHaveBeenCalledTimes(2);
+    expect(mockRpc).toHaveBeenCalledWith({
+      networkId: sender.networkId,
+      origin: 'onekey://earn',
+      skipParseResponse: true,
+      request: {
+        id: 0,
+        jsonrpc: '2.0',
+        method: 'eth_getTransactionReceipt',
+        params: [txId],
+      },
+    });
+    expect(mockFetchHistoryDetails).not.toHaveBeenCalled();
     expect(delivered).toHaveBeenCalledWith({ receivedAmount: '3.25' });
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('uses manual continuation if the settled same-chain receipt is unavailable', async () => {
+  const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+  const output = { ...toToken, contractAddress: `0x${'b'.repeat(40)}` };
+  mockFetchState.mockResolvedValue({
+    state: ESwapTxHistoryStatus.SUCCESS,
+    dealReceiveAmount: '30',
+  });
+  mockRpc.mockRejectedValue(new Error('RPC unavailable'));
+  await expect(
+    waitForEarnSwap({
+      txId: `0x${'1'.repeat(64)}`,
+      prepared: prepareSwapFixture(),
+      toToken: output,
+      account: sender,
+    }),
+  ).resolves.toEqual({});
+  expect(mockRpc).toHaveBeenCalled();
+  expect(mockFetchHistoryDetails).not.toHaveBeenCalled();
 });
 
 it('keeps a completed bridge unquantified when only the provider states an amount', async () => {
@@ -416,7 +466,7 @@ it('keeps a completed bridge unquantified when only the provider states an amoun
       toAccount: destination,
     }),
   ).resolves.toEqual({});
-  expect(mockFetchReceipt).not.toHaveBeenCalled();
+  expect(mockRpc).not.toHaveBeenCalled();
 });
 
 it('accepts the same EVM funding hash with different casing', async () => {
