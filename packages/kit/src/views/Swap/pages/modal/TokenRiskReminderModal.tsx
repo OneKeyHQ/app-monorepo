@@ -109,12 +109,11 @@ const SwapRiskReminderModal = ({
           />
         ) : null}
         <TokenInfoCard token={token} />
-        <Alert
-          type="default"
-          description={intl.formatMessage({
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
             id: ETranslations.token_selector_risk_reminder_message,
           })}
-        />
+        </SizableText>
       </Page.Body>
       <Page.Footer>
         {/* <Checkbox

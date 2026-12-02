@@ -178,7 +178,6 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
             key={index}
             {...getAlertTypeProps(item)}
             title={title}
-            actionLayout="vertical"
             action={{
               primary: intl.formatMessage(
                 { id: ETranslations.Limit_native_token_no_sell_switch },

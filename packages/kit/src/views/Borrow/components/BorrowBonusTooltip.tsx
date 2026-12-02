@@ -24,7 +24,10 @@ import type { IBorrowReserveItem } from '@onekeyhq/shared/types/staking';
 import { ListItem } from '../../../components/ListItem';
 import { Token } from '../../../components/Token';
 import { EarnIcon } from '../../Staking/components/ProtocolDetails/EarnIcon';
-import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '../../Staking/components/ProtocolDetails/EarnText';
 import { BorrowNavigation } from '../borrowUtils';
 import { BorrowTestIDs } from '../testIDs';
 
@@ -183,7 +186,7 @@ export const BorrowBonusTooltip = ({
                 {data.alerts?.map((alert, index) => (
                   <Alert
                     key={`alert-${index}`}
-                    type={alert.badge}
+                    type={resolveEarnAlertType(alert.badge, 'default')}
                     renderTitle={(props) => (
                       <EarnText {...props} text={alert.title} />
                     )}

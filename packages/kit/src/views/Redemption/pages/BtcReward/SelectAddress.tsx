@@ -207,6 +207,7 @@ function SelectAddressContent() {
           {isUnsupportedWalletType ? (
             <Alert
               type="warning"
+              announce
               title={intl.formatMessage({
                 id: ETranslations.wallet_bulk_send_error_watching_account,
               })}

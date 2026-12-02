@@ -1625,6 +1625,7 @@ function FinalizeWalletSetupPage({
               </SizableText>
               <Alert
                 type="critical"
+                announce
                 title={intl.formatMessage(
                   {
                     id: setupError.messageId,

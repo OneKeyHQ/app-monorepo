@@ -959,6 +959,7 @@ export function ApproveBaseStake({
       {isLessThanMinAmount ? (
         <Alert
           type="critical"
+          announce
           title={intl.formatMessage(
             { id: ETranslations.earn_minimum_amount },
             { number: `${minAmount} ${token.symbol}` },
@@ -968,6 +969,7 @@ export function ApproveBaseStake({
       {isInsufficientBalance ? (
         <Alert
           type="critical"
+          announce
           title={intl.formatMessage({
             id: ETranslations.earn_insufficient_balance,
           })}

@@ -2676,6 +2676,7 @@ export function UniversalWithdraw({
       {isCheckAmountMessageError ? (
         <Alert
           type="critical"
+          announce
           title={checkAmountMessage}
           action={
             checkAmountFetchFailed
@@ -2796,6 +2797,7 @@ export function UniversalWithdraw({
         {remainingLessThanMinAmountWarning ? (
           <Alert
             type="warning"
+            announce
             description={intl.formatMessage(
               { id: ETranslations.earn_unstake_all_due_to_min_withdrawal },
               { number: minAmount, symbol: inputSymbol },

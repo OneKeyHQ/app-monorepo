@@ -147,7 +147,6 @@ export function DeprecatedWalletBanner({
       mb="$2"
       title={copy.title}
       description={copy.description}
-      actionLayout="vertical"
       action={
         showActions
           ? {

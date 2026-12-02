@@ -65,8 +65,7 @@ export type IChainSelectorParams = {
 };
 
 export type IMultiNetworkSelectorAlert = {
-  title?: string;
-  description?: string;
+  title: string;
 };
 
 export type IMultiNetworkSelectorRouteParams = {

@@ -1820,6 +1820,7 @@ function SendDataInputContainer() {
                 {toSimilarAddress ? (
                   <Alert
                     type="warning"
+                    announce
                     title={intl.formatMessage({
                       id: ETranslations.wallet_address_poisoning_alert,
                     })}

@@ -10,12 +10,20 @@ import { Alert, AlertGroup } from '.';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import type { IAlertProps, IAlertType } from '.';
 import type { TamaguiElement } from '../../shared/tamagui';
 
 type IMockBoxProps = {
   children?: ReactNode;
   testID?: string;
+  role?: string;
+  tabIndex?: number;
+  flexBasis?: number | string;
+  accessibilityLabel?: string;
+  onPress?: () => void;
+  onKeyDown?: (event: { key: string; preventDefault: () => void }) => void;
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -27,7 +35,14 @@ type IMockButtonProps = IMockBoxProps & {
   'aria-label'?: string;
 };
 
+const mockAnnounce = jest.fn();
+
 jest.mock('react-native', () => ({
+  AccessibilityInfo: {
+    announceForAccessibilityWithOptions: (...args: unknown[]) => {
+      mockAnnounce(...args);
+    },
+  },
   Platform: { OS: 'web' },
   StyleSheet: { hairlineWidth: 1 },
 }));
@@ -39,14 +54,34 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false },
+  default: { isNative: false, isRuntimeBrowser: true },
 }));
 jest.mock('@onekeyhq/components/src/shared/tamagui', () => ({
   styled: (component: unknown) => component,
 }));
 jest.mock('../../primitives', () => {
-  const Box = ({ children, testID, ref }: IMockBoxProps) => (
-    <div ref={ref} data-testid={testID}>
+  const Box = ({
+    children,
+    testID,
+    role,
+    tabIndex,
+    ref,
+    flexBasis,
+    accessibilityLabel,
+    onPress,
+    onKeyDown,
+  }: IMockBoxProps) => (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- stands in for a Tamagui stack, which may be pressed
+    <div
+      ref={ref}
+      role={role}
+      tabIndex={tabIndex}
+      data-testid={testID}
+      data-basis={flexBasis}
+      data-label={accessibilityLabel}
+      onClick={onPress}
+      onKeyDown={onKeyDown}
+    >
       {children}
     </div>
   );
@@ -99,6 +134,9 @@ jest.mock('../IconButton', () => ({
 const noop = () => {};
 const CHEVRON = 'icon-ChevronRightSmallOutline';
 const action = { primary: 'View', onPrimaryPress: noop };
+const twoActions = { ...action, secondary: 'Later', onSecondaryPress: noop };
+const loadingAction = { ...action, isPrimaryLoading: true };
+const maybeClose = Math.random() > 1 ? noop : undefined;
 
 function getTextColumn() {
   return screen.getByText('Title').parentElement as HTMLElement;
@@ -124,6 +162,10 @@ describe('Alert props', () => {
       { type: 'danger', title },
       // @ts-expect-error -- an action that does nothing
       { type: 'info', title, action: { primary: 'View' } },
+      // @ts-expect-error -- a second action that does nothing
+      { type: 'info', title, action: { ...action, secondary: 'Later' } },
+      // @ts-expect-error -- a second action without a label
+      { type: 'info', title, action: { ...action, onSecondaryPress: noop } },
       // @ts-expect-error -- a button of its own
       { type: 'info', title, action: { ...action, primaryVariant: 'primary' } },
       // @ts-expect-error -- can be closed, but nobody remembers
@@ -136,6 +178,28 @@ describe('Alert props', () => {
       { type: 'info', title, borderRadius: '$2' },
       // @ts-expect-error -- a button as a whole
       { type: 'info', title, onPress: noop },
+      // @ts-expect-error -- a role of its own
+      { type: 'info', title, role: 'alert' },
+      // @ts-expect-error -- says how its action looks
+      { type: 'info', title, action: { ...action, kind: 'button' } },
+      // @ts-expect-error -- places its buttons itself
+      { type: 'info', title, action, actionLayout: 'vertical' },
+      // @ts-expect-error -- content as children
+      { type: 'info', title, children: 'Body' },
+      // @ts-expect-error -- a margin on one side
+      { type: 'info', title, ml: '$2' },
+      // @ts-expect-error -- a place of its own
+      { type: 'info', title, alignSelf: 'center' },
+      // @ts-expect-error -- buttons next to the close button
+      { type: 'info', title, onClose: noop, action: twoActions },
+      // @ts-expect-error -- a spinner on a bar that is pressed
+      { type: 'info', title, onClose: noop, action: loadingAction },
+      // @ts-expect-error -- nor on one that is closed only sometimes
+      { type: 'info', title, onClose: maybeClose, action: loadingAction },
+      // @ts-expect-error -- a drawn heading in a bar that is pressed
+      { type: 'info', renderTitle, onClose: noop },
+      // @ts-expect-error -- a drawn description in a bar that is pressed
+      { type: 'info', title, descriptionComponent: 'Body', onClose: noop },
     ];
     expect(misuses).toBeDefined();
   });
@@ -204,49 +268,13 @@ describe('Alert action', () => {
     expect(button.dataset.variant).toBe('secondary');
     expect(getTextColumn().contains(button)).toBe(false);
     expect(screen.queryByTestId(CHEVRON)).toBeNull();
-    expect(screen.queryByTestId('alert-close-btn')).toBeNull();
+    expect(screen.queryByLabelText('explore.dismiss')).toBeNull();
   });
 
-  it('is a button under the text when it asks for that', () => {
-    render(
-      <Alert
-        type="info"
-        title="Title"
-        action={action}
-        actionLayout="vertical"
-      />,
-    );
+  it('puts two buttons under the text', () => {
+    render(<Alert type="info" title="Title" action={twoActions} />);
     const button = screen.getByTestId('alert-primary-btn');
     expect(getTextColumn().contains(button)).toBe(true);
-  });
-
-  it('is a link when the alert can be closed', () => {
-    render(<Alert type="info" title="Title" action={action} onClose={noop} />);
-    const link = screen.getByTestId('alert-primary-btn');
-    expect(link.dataset.variant).toBe('tertiary');
-    expect(link.contains(screen.getByTestId(CHEVRON))).toBe(true);
-    expect(getTextColumn().contains(link)).toBe(false);
-  });
-
-  it.each<[string, IAlertProps['action']]>([
-    ['it asks for something', { ...action, kind: 'button' }],
-    ['there are two', { ...action, secondary: 'Later' }],
-  ])(
-    'is a button under the text of an alert that can be closed when %s',
-    (_, given) => {
-      render(<Alert type="info" title="Title" action={given} onClose={noop} />);
-      const button = screen.getByTestId('alert-primary-btn');
-      expect(button.dataset.variant).toBe('secondary');
-      expect(getTextColumn().contains(button)).toBe(true);
-      expect(screen.queryByTestId(CHEVRON)).toBeNull();
-    },
-  );
-
-  it('ignores the kind on an alert that cannot be closed', () => {
-    render(
-      <Alert type="info" title="Title" action={{ ...action, kind: 'link' }} />,
-    );
-    expect(screen.queryByTestId(CHEVRON)).toBeNull();
   });
 
   it('calls back and passes its states on', () => {
@@ -281,17 +309,128 @@ describe('Alert action', () => {
     expect(onSecondaryPress).not.toHaveBeenCalled();
   });
 
+  it('keeps room for the spinner, so that loading does not move it', () => {
+    const basisOf = (isPrimaryLoading?: boolean) => {
+      const { container, unmount } = render(
+        <Alert
+          type="info"
+          title="Title"
+          action={{ ...action, isPrimaryLoading }}
+        />,
+      );
+      const basis = Number(
+        container.querySelector<HTMLElement>('[data-basis]')?.dataset.basis,
+      );
+      unmount();
+      return basis;
+    };
+    const SPINNER_AND_GAP = 28;
+    expect(basisOf(false)).toBe(basisOf(true) + SPINNER_AND_GAP);
+    expect(basisOf(undefined)).toBe(basisOf(true));
+  });
+
   it('leaves the second action quiet unless it weighs the same', () => {
+    render(<Alert type="info" title="Title" action={twoActions} />);
+    expect(screen.getByTestId('alert-secondary-btn').dataset.variant).toBe(
+      'tertiary',
+    );
+  });
+});
+
+describe('Alert that can be closed and has an action', () => {
+  afterEach(() => {
+    platformEnv.isRuntimeBrowser = true;
+  });
+
+  function renderBar(onPrimaryPress = jest.fn(), onClose = jest.fn()) {
     render(
       <Alert
         type="info"
         title="Title"
-        action={{ ...action, secondary: 'Later' }}
+        description="Body"
+        action={{ primary: 'Learn more', onPrimaryPress }}
+        onClose={onClose}
       />,
     );
-    expect(screen.getByTestId('alert-secondary-btn').dataset.variant).toBe(
-      'tertiary',
+    return { bar: screen.getByTestId('alert-primary-btn'), onClose };
+  }
+
+  it('is pressed as a whole, with no button of its own', () => {
+    const onPrimaryPress = jest.fn();
+    const { bar } = renderBar(onPrimaryPress);
+    expect(bar.tagName).toBe('DIV');
+    expect(bar.getAttribute('role')).toBe('button');
+    expect(bar.textContent).toContain('Title');
+    expect(screen.queryAllByRole('button', { name: /Learn/ })).toEqual([bar]);
+
+    fireEvent.click(screen.getByText('Title'));
+    expect(onPrimaryPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers to Enter and Space on the web', () => {
+    const onPrimaryPress = jest.fn();
+    const { bar } = renderBar(onPrimaryPress);
+    expect(bar.tabIndex).toBe(0);
+    fireEvent.keyDown(bar, { key: 'Enter' });
+    fireEvent.keyDown(bar, { key: ' ' });
+    fireEvent.keyDown(bar, { key: 'Tab' });
+    expect(onPrimaryPress).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends the text with the words of the action and a chevron', () => {
+    const { bar } = renderBar();
+    const words = screen.getByText('Learn more');
+    // The words keep together.
+    expect(words.textContent).toBe('Learn\u00A0more');
+    expect(screen.getByText(/^Body/).contains(words)).toBe(true);
+    expect(bar.contains(screen.getByTestId(CHEVRON))).toBe(true);
+  });
+
+  it('sets the words apart from the text they end', () => {
+    const colorOfWords = (props: { title?: string; description?: string }) => {
+      const { unmount } = render(
+        <Alert
+          type="info"
+          {...(props as { title: string })}
+          action={action}
+          onClose={noop}
+        />,
+      );
+      const color = screen.getByText('View').dataset.color;
+      unmount();
+      return color;
+    };
+    // After a description under a heading, which is subdued.
+    expect(colorOfWords({ title: 'Title', description: 'Body' })).toBe('$text');
+    // After a line that is not.
+    expect(colorOfWords({ title: 'Title' })).toBe('$textSubdued');
+    expect(colorOfWords({ description: 'Body' })).toBe('$textSubdued');
+  });
+
+  it('keeps the close button out of the bar, and closing does not press it', () => {
+    const onPrimaryPress = jest.fn();
+    const { bar, onClose } = renderBar(onPrimaryPress);
+    const close = screen.getByLabelText('explore.dismiss');
+    expect(bar.contains(close)).toBe(false);
+
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onPrimaryPress).not.toHaveBeenCalled();
+  });
+
+  it('is read out as one button on iOS and Android', () => {
+    platformEnv.isRuntimeBrowser = false;
+    const { bar } = renderBar();
+    expect(bar.getAttribute('role')).toBeNull();
+    expect(bar.dataset.label).toBe('Title\nBody\nLearn more');
+  });
+
+  it('is a button again once nothing can close it', () => {
+    render(
+      <Alert type="info" title="Title" action={action} onClose={maybeClose} />,
     );
+    expect(screen.getByTestId('alert-primary-btn').tagName).toBe('BUTTON');
+    expect(screen.queryByLabelText('explore.dismiss')).toBeNull();
   });
 });
 
@@ -299,47 +438,124 @@ describe('Alert close', () => {
   it('hides right away and tells the caller', () => {
     const onClose = jest.fn();
     render(<Alert type="info" title="Title" onClose={onClose} />);
-    const close = screen.getByTestId('alert-close-btn');
-    expect(close.getAttribute('aria-label')).toBe('explore.dismiss');
-
-    fireEvent.click(close);
+    fireEvent.click(screen.getByLabelText('explore.dismiss'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Title')).toBeNull();
   });
 });
 
+// A press is logged under the test id of its button, so these must not change.
 describe('Alert test ids', () => {
-  it('derives the ones of its buttons from its own', () => {
+  it('are the same for the buttons of every alert', () => {
+    const { unmount } = render(
+      <Alert testID="notice" type="info" title="Title" action={twoActions} />,
+    );
+    ['notice', 'alert-primary-btn', 'alert-secondary-btn'].forEach((testID) =>
+      expect(screen.getByTestId(testID)).toBeTruthy(),
+    );
+    unmount();
+
+    // The bar that is pressed as a whole goes by the primary button's.
     render(
       <Alert
         testID="notice"
         type="info"
         title="Title"
-        action={{ ...action, secondary: 'Later' }}
+        action={action}
         onClose={noop}
       />,
     );
-    ['notice', 'notice-action', 'notice-secondary', 'notice-close'].forEach(
-      (testID) => expect(screen.getByTestId(testID)).toBeTruthy(),
-    );
+    expect(screen.getByTestId('alert-primary-btn').tagName).toBe('DIV');
   });
 
-  it('prefers the ones the action brings', () => {
+  it('leave the close button out', () => {
+    render(<Alert testID="notice" type="info" title="Title" onClose={noop} />);
+    expect(
+      screen.getByLabelText('explore.dismiss').dataset.testid,
+    ).toBeUndefined();
+  });
+
+  it('are the ones the action brings, if it does', () => {
     render(
       <Alert
         testID="notice"
         type="info"
         title="Title"
         action={{
-          ...action,
+          ...twoActions,
           primaryTestID: 'first',
-          secondary: 'Later',
           secondaryTestID: 'second',
         }}
       />,
     );
     expect(screen.getByTestId('first')).toBeTruthy();
     expect(screen.getByTestId('second')).toBeTruthy();
+  });
+});
+
+describe('Alert announcement', () => {
+  beforeEach(() => {
+    mockAnnounce.mockClear();
+  });
+
+  afterEach(() => {
+    platformEnv.isNative = false;
+  });
+
+  it('is left to the role on the web', () => {
+    render(<Alert type="critical" announce title="Title" />);
+    expect(screen.getByRole('alert').textContent).toBe('Title');
+    expect(mockAnnounce).not.toHaveBeenCalled();
+  });
+
+  it('is made once on iOS and Android, and again for another text', () => {
+    platformEnv.isNative = true;
+    const { rerender } = render(
+      <Alert type="critical" announce title="Title" description="Body" />,
+    );
+    rerender(
+      <Alert
+        type="critical"
+        announce
+        title="Title"
+        description="Body"
+        mt="$2"
+      />,
+    );
+    expect(mockAnnounce.mock.calls).toEqual([['Title\nBody', { queue: true }]]);
+
+    rerender(<Alert type="critical" announce title="Another" />);
+    expect(mockAnnounce).toHaveBeenLastCalledWith('Another', { queue: true });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('is the text of the caller when the alert has none', () => {
+    platformEnv.isNative = true;
+    render(
+      <Alert
+        type="warning"
+        announce="Title"
+        renderTitle={() => <b>Title</b>}
+      />,
+    );
+    expect(mockAnnounce).toHaveBeenCalledWith('Title', { queue: true });
+  });
+
+  it('stops once the alert is closed', () => {
+    platformEnv.isNative = true;
+    const { rerender } = render(
+      <Alert type="info" announce title="Title" onClose={noop} />,
+    );
+    fireEvent.click(screen.getByLabelText('explore.dismiss'));
+    rerender(<Alert type="info" announce title="Another" onClose={noop} />);
+    expect(mockAnnounce).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('has to be asked for (native: %s)', (isNative) => {
+    platformEnv.isNative = isNative;
+    render(<Alert type="critical" title="Title" />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(mockAnnounce).not.toHaveBeenCalled();
   });
 });
 

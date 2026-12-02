@@ -1,3 +1,5 @@
+import { uniqBy } from 'lodash';
+
 import type { IAlertType, ISizableTextProps } from '@onekeyhq/components';
 import type { IHyperlinkTextProps } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
@@ -40,23 +42,36 @@ const EARN_ALERT_TYPES = new Map<string | undefined, IAlertType>([
 // Spark's info banner for a liquidity request vs warning for the blocked range)
 // onto the Alert component's IAlertType. Falls back to 'warning' for legacy tips
 // that don't set a type.
-export function resolveEarnAlertType(type?: string): IAlertType {
-  return EARN_ALERT_TYPES.get(type) ?? 'warning';
+export function resolveEarnAlertType(
+  type?: string,
+  fallback: IAlertType = 'warning',
+): IAlertType {
+  return EARN_ALERT_TYPES.get(type) ?? fallback;
+}
+
+// The tags FormatHyperlinkText draws, and what a link or an action points to.
+const MARKUP = /<(?:url|urlInApp|action)>[^<]*|<[^>]*>/g;
+
+/** Server text as plain words: links keep their words and lose their target. */
+export function getEarnPlainText(text?: IEarnText) {
+  return text?.text.replace(MARKUP, '');
 }
 
 // What the amount check asks to show: the first text that says something is the
-// heading, the rest are the body.
+// heading, the rest are the body. One that comes twice is only shown once.
 export function getCheckAmountAlertProps({
   type,
   title,
   text,
   description,
 }: ICheckAmountAlert) {
-  const [heading, ...body] = [title, text, description].filter(
-    (item) => item?.text,
+  const [heading, ...body] = uniqBy(
+    [title, text, description].filter((item) => item?.text),
+    'text',
   );
   return {
     type: resolveEarnAlertType(type),
+    announce: [heading, ...body].map(getEarnPlainText).join('\n'),
     renderTitle: (props: ISizableTextProps) => (
       <EarnText {...props} text={heading} />
     ),

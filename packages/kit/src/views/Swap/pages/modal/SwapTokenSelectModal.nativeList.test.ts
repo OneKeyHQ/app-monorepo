@@ -1,4 +1,5 @@
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { buildSwapTokenNativeListSnapshot } from './SwapTokenSelectModal.nativeList';
@@ -274,5 +275,33 @@ describe('Swap NativeList row adapter', () => {
         }),
       }),
     );
+  });
+
+  it('keeps the disc of the warning icon on native, where it has a ring', () => {
+    const { isNative } = platformEnv;
+    try {
+      platformEnv.isNative = true;
+      const built = buildSwapTokenNativeListSnapshot({
+        tokens: [token('RISK', 'evm--1', '0xabc')],
+        theme,
+        disabledNetworkIds: [],
+        isMediumScreen: true,
+        isDesktopSelector: true,
+        currencySymbol: '$',
+        otherNetworkStartIndex: -1,
+        warningIndex: 0,
+        warningText: 'Risk',
+        warningIconColor: '#8b6b00',
+      });
+      expect(built.snapshot.rows[0]).toMatchObject({
+        key: 'unverified-token-warning',
+        leading: { kind: 'icon', name: 'ErrorOutline', tintColor: '#8b6b00' },
+      });
+      expect(built.snapshot.rows[0]).not.toHaveProperty(
+        'leading.backgroundColor',
+      );
+    } finally {
+      platformEnv.isNative = isNative;
+    }
   });
 });

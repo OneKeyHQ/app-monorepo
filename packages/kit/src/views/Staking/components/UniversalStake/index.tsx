@@ -4244,7 +4244,7 @@ export function UniversalStake({
       </Stack>
       <AlertGroup>
         {isCheckAmountMessageError ? (
-          <Alert type="critical" title={checkAmountMessage} />
+          <Alert type="critical" announce title={checkAmountMessage} />
         ) : null}
         {checkAmountAlerts.map((alert, index) => (
           <Alert
@@ -4446,6 +4446,7 @@ export function UniversalStake({
       {depositRecording?.status === 'remoteUnknown' ? (
         <Alert
           type="warning"
+          announce
           title={intl.formatMessage({ id: ETranslations.global_sync_error })}
           description={intl.formatMessage({
             id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,

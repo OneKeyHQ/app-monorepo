@@ -204,6 +204,7 @@ function ConfirmRedeemPage() {
             {submitError ? (
               <Alert
                 type="critical"
+                announce
                 title={intl.formatMessage({
                   id: ETranslations.redemption_btc_confirm_error_title,
                 })}

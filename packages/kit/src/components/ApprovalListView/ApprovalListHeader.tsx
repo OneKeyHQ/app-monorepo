@@ -199,9 +199,9 @@ function ApprovalListHeader({
       );
     }
 
-    await Promise.all(tasks);
-
     setShowApprovalsAlert(false);
+
+    await Promise.all(tasks);
   }, [accountId, networkId, riskApprovals.length, warningApprovals.length]);
 
   const renderRiskOverview = useCallback(() => {
@@ -227,49 +227,24 @@ function ApprovalListHeader({
             if (riskyNumber > 0 && inactiveNumber > 0) {
               return intl.formatMessage(
                 { id: ETranslations.wallet_approval_alert_title_summary },
-                {
-                  riskyNumber: (
-                    <SizableText color="$textCritical">
-                      {riskyNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                  inactiveNumber: (
-                    <SizableText color="$textCaution">
-                      {inactiveNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                },
+                { riskyNumber, inactiveNumber },
               );
             }
-            if (riskyNumber > 0) {
-              return intl.formatMessage(
-                { id: ETranslations.wallet_approval_risky_suggestion_title },
-                {
-                  number: (
-                    <SizableText color="$textCritical">
-                      {riskyNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                },
-              );
-            }
-            return intl.formatMessage(
-              { id: ETranslations.wallet_approval_inactive_suggestion_title },
-              {
-                number: (
-                  <SizableText color="$textCaution">
-                    {inactiveNumber}
-                  </SizableText>
-                ) as unknown as string,
-              },
-            );
+            return riskyNumber > 0
+              ? intl.formatMessage(
+                  { id: ETranslations.wallet_approval_risky_suggestion_title },
+                  { number: riskyNumber },
+                )
+              : intl.formatMessage(
+                  {
+                    id: ETranslations.wallet_approval_inactive_suggestion_title,
+                  },
+                  { number: inactiveNumber },
+                );
           })()}
           type={riskyNumber > 0 ? 'critical' : 'warning'}
           action={{
             primary: intl.formatMessage({ id: ETranslations.global_view }),
-            // A button rather than a link: this is the only way into the revoke
-            // suggestions.
-            kind: 'button',
             onPrimaryPress: () => {
               let approvalsToView: IContractApproval[] = [];
               if (riskyNumber > 0 && inactiveNumber > 0) {

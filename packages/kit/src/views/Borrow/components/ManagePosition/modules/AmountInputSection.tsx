@@ -151,7 +151,7 @@ export function AmountInputSection({
 
       <AlertGroup>
         {isCheckAmountMessageError ? (
-          <Alert type="critical" title={checkAmountMessage} />
+          <Alert type="critical" announce title={checkAmountMessage} />
         ) : null}
 
         {checkAmountAlerts.map((alert, index) => (

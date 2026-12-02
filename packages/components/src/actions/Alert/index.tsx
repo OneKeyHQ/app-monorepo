@@ -1,8 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Children, forwardRef, useCallback, useState } from 'react';
+import { Children, forwardRef, useCallback, useEffect, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { styled } from '@onekeyhq/components/src/shared/tamagui';
 import type {
@@ -70,82 +70,115 @@ type IAlertTitle =
       renderTitle: (props: ISizableTextProps) => ReactElement;
     };
 
+type INone<T> = { [K in keyof T]?: undefined };
+
 type IAlertBody = {
   /** More about the title, or on its own a notice that takes a paragraph. */
   description?: string;
+  /**
+   * A description the caller draws, such as text from the server. Nothing in it
+   * is pressed: that is what the action is for.
+   */
   descriptionComponent?: ReactNode;
-  children?: ReactNode;
 };
 
+/** What an alert that cannot be closed says. */
 type IAlertContentProps =
   | (IAlertTitle & IAlertBody)
   | ({ title?: undefined; renderTitle?: undefined } & IAlertBody &
-      (
-        | { description: string }
-        | { descriptionComponent: ReactNode }
-        | { children: ReactNode }
-      ));
+      ({ description: string } | { descriptionComponent: ReactNode }));
 
-type IAlertAction = {
+/**
+ * What an alert that can be closed says: text only, as the whole bar is what
+ * is pressed.
+ */
+type IAlertTextProps = INone<{
+  renderTitle: unknown;
+  descriptionComponent: unknown;
+}> &
+  (
+    | { title: string | undefined; description?: string }
+    | { title?: undefined; description: string }
+  );
+
+type IAlertActionBase = {
+  /** What the action does, such as "View". The alert's text leaves it out. */
   primary: string;
   onPrimaryPress: () => void;
-  isPrimaryLoading?: boolean;
-  isPrimaryDisabled?: boolean;
   primaryTestID?: string;
-  /**
-   * What the action is on an alert that can be closed. One that cannot always
-   * has a button.
-   * - `link` (default): a "label ›" link, for actions that lead somewhere (view,
-   *   manage, learn more). It sits next to the text when both fit on one line,
-   *   under it otherwise.
-   * - `button`: a button under the text, for alerts that ask for something (turn
-   *   on notifications, grant a permission).
-   */
-  kind?: 'link' | 'button';
-  secondary?: string;
-  onSecondaryPress?: () => void;
+};
+
+type IAlertSecondaryAction = {
+  secondary: string | undefined;
+  onSecondaryPress: () => void;
   isSecondaryDisabled?: boolean;
   secondaryTestID?: string;
   /** `secondary` when the two actions weigh the same. */
   secondaryVariant?: 'secondary' | 'tertiary';
 };
 
+/**
+ * On an alert that cannot be closed: a button at the end of the bar, under the
+ * text when it would leave the text too little room; two always go under it.
+ */
+type IAlertButtonAction = IAlertActionBase & {
+  isPrimaryLoading?: boolean;
+  isPrimaryDisabled?: boolean;
+} & (IAlertSecondaryAction | INone<IAlertSecondaryAction>);
+
+/**
+ * On an alert that can be closed: the whole bar, with `primary` and a chevron
+ * after the text.
+ */
+type IAlertLinkAction = IAlertActionBase &
+  INone<
+    {
+      isPrimaryLoading: boolean;
+      isPrimaryDisabled: boolean;
+    } & IAlertSecondaryAction
+  >;
+
 /** Where an alert goes. How it looks is its own business. */
 export type IAlertLayoutProps = Pick<
   IStackProps,
-  | 'm'
-  | 'mx'
-  | 'my'
-  | 'mt'
-  | 'mb'
-  | 'ml'
-  | 'mr'
-  | 'flex'
-  | 'alignSelf'
-  | 'w'
-  | 'id'
-  | 'role'
-  | 'testID'
+  'm' | 'mx' | 'my' | 'mt' | 'mb' | 'flex' | 'w' | 'id' | 'testID'
 >;
 
+/**
+ * How an alert looks follows from whether it can be closed and whether it has
+ * an action:
+ * - neither: the text alone;
+ * - an action only: a button, or two;
+ * - `onClose` only: a close button;
+ * - both: the close button, and the whole bar does the action, whose words and
+ *   a chevron end the text.
+ */
 export type IAlertProps = IAlertTypeProps &
-  IAlertContentProps &
   IAlertLayoutProps & {
     /** Only for announcements and dApp requests at the top of a page. */
     fullBleed?: boolean;
     /**
-     * Makes the alert one that can be closed; it hides right away. Only for
-     * alerts that are safe to ignore, and the caller remembers that it was closed.
+     * Reads the alert out to screen readers when it shows up or changes. For the
+     * answer to what the user just did, when nothing else tells them: not for what
+     * is there when the page opens, nor for what updates on its own. An alert that
+     * isn't made of plain text gives the text to read.
      */
-    onClose?: () => void;
-    action?: IAlertAction;
-    /**
-     * An alert that cannot be closed puts its buttons at the end of the bar, and
-     * under the text when they would leave it too little room. `vertical` always
-     * puts them under the text.
-     */
-    actionLayout?: 'vertical';
-  };
+    announce?: boolean | string;
+  } & (
+    | ({
+        onClose?: undefined;
+        action?: IAlertButtonAction;
+      } & IAlertContentProps)
+    | ({
+        /**
+         * Makes the alert one that can be closed; it hides right away. Only for
+         * alerts that are safe to ignore, and the caller remembers that it was
+         * closed.
+         */
+        onClose?: () => void;
+        action?: IAlertLinkAction;
+      } & IAlertTextProps)
+  );
 
 const AlertFrame = styled(XStack, {
   name: 'Alert',
@@ -186,14 +219,44 @@ const TYPE_ICONS: Record<
   default: { color: '$iconSubdued' },
 };
 
-// Small buttons are 30 tall. On iOS and Android these bring them to 44 without
-// reaching into the button next to them.
-const ACTION_HIT_SLOP = platformEnv.isNative
-  ? { top: 7, bottom: 7 }
+// How tall a small button is: its line, paddings and borders.
+const CONTROL_HEIGHT = s(20) + 2 * s(4) + 2;
+
+// On iOS and Android this brings the touch area to 44. Next to a control that is
+// closer than that, the area ends where the other one's begins.
+const SLOP = (44 - CONTROL_HEIGHT) / 2;
+
+const INLINE_HIT_SLOP = platformEnv.isNative
+  ? { top: SLOP, bottom: SLOP }
+  : undefined;
+// Two of them may take two rows, and a quiet button starts 5 above its row.
+const STACKED_PAIR_HIT_SLOP = platformEnv.isNative
+  ? { top: 0, bottom: s(16) - 5 }
   : undefined;
 const CLOSE_HIT_SLOP = platformEnv.isNative
-  ? { top: 7, bottom: 7, left: 7, right: 7 }
+  ? { top: SLOP, left: SLOP, right: SLOP, bottom: SLOP }
   : undefined;
+
+// The glyph sits 5 and 6 inside its box. Its box is taken out of the line's
+// height and the glyph moved back down onto the line.
+const CHEVRON_SHIFT = [{ translateY: 5 }];
+
+// The bar that is pressed as a whole carries the surface, so that its hover and
+// press fills take the surface's place instead of adding to it.
+const BAR_HOVER_STYLE = { bg: '$bgStrongHover' } as const;
+const BAR_PRESS_STYLE = { bg: '$bgStrongActive' } as const;
+const BAR_FOCUS_STYLE = {
+  outlineColor: '$focusRing',
+  outlineStyle: 'solid',
+  outlineWidth: 2,
+  // A full-bleed bar has no room around it.
+  outlineOffset: -2,
+} as const;
+
+// The close button is level with the first line of text, and hangs this far
+// into the side padding so that it is as far from the side as from the top.
+const CLOSE_TOP = s(14) + (s(20) - CONTROL_HEIGHT) / 2;
+const CLOSE_OVERHANG = 7;
 
 // The icon and the gap after it.
 const ICON_COLUMN_WIDTH = s(20) + s(8);
@@ -202,13 +265,16 @@ const ICON_COLUMN_WIDTH = s(20) + s(8);
 // two, so the buttons drop under it.
 const MIN_TEXT_WIDTH = 140;
 
-// The room the close button takes from the heading: the gap before it, its icon,
-// paddings and borders, and its own margins (4 before, -7 after).
-const CLOSE_COLUMN_WIDTH = s(12) + (s(20) + 2 * s(4) + 2) + (4 - 7);
+// What a button grows by while it loads: the spinner and the gap after it.
+const SPINNER_WIDTH = 20 + s(8);
+
+// The room the close button takes from the heading: the button, less what hangs
+// into the padding, and its touch area before it with 9 to spare.
+const CLOSE_COLUMN_WIDTH = CONTROL_HEIGHT - CLOSE_OVERHANG + SLOP + 9;
 
 type IAlertButtonProps = Pick<
   IButtonProps,
-  'children' | 'testID' | 'onPress' | 'loading' | 'disabled'
+  'children' | 'testID' | 'onPress' | 'loading' | 'disabled' | 'hitSlop'
 > & { variant?: 'secondary' | 'tertiary' };
 
 // Buttons inside an alert sit one step darker than the standard ones, so they
@@ -246,48 +312,12 @@ function AlertButton({ variant = 'secondary', ...props }: IAlertButtonProps) {
     <Button
       size="small"
       maxWidth="100%"
-      hitSlop={ACTION_HIT_SLOP}
+      // A label that wraps is centered on the web without being told.
+      textAlign="center"
       variant={variant}
       {...getOnSurfaceButtonStyle({ ...props, variant })}
       {...props}
     />
-  );
-}
-
-// The quiet "label ›" action of an alert that can be closed.
-function AlertLink({ children, ...props }: Omit<IAlertButtonProps, 'variant'>) {
-  return (
-    // Yoga needs this wrapper to wrap the row the link sits in. With the text as
-    // the only flexible child it gives the text no basis and never wraps, so
-    // this one can shrink too; and on a row that wraps it ignores the negative
-    // margins of a tertiary button, so they live in here.
-    <Stack flexShrink={1} maxWidth="100%">
-      {/* testID flows through {...props}. */}
-      {/* oxlint-disable-next-line onekey/require-testid */}
-      <Button
-        size="small"
-        variant="tertiary"
-        childrenAsText={false}
-        hitSlop={ACTION_HIT_SLOP}
-        {...getOnSurfaceButtonStyle({ ...props, variant: 'tertiary' })}
-        {...props}
-      >
-        <XStack alignItems="center" flexShrink={1}>
-          {/* A button centers its text; a link that wraps reads from the left. */}
-          <SizableText size="$bodyMdMedium" flexShrink={1} textAlign="left">
-            {children}
-          </SizableText>
-          {/* The glyph sits 6 inside its box; without that the link's right
-              side would look looser than its left. */}
-          <Icon
-            name="ChevronRightSmallOutline"
-            size="$4.5"
-            mr={-6}
-            color="$iconSubdued"
-          />
-        </XStack>
-      </Button>
-    </Stack>
   );
 }
 
@@ -300,11 +330,10 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
       renderTitle,
       description,
       descriptionComponent,
-      children,
       fullBleed,
       action,
-      actionLayout,
       onClose: onCloseProp,
+      announce,
       ...rest
     },
     ref,
@@ -316,57 +345,92 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
       onCloseProp?.();
     }, [onCloseProp]);
 
+    const announcement =
+      announce === true
+        ? [title, description].filter(Boolean).join('\n')
+        : announce;
+    useEffect(() => {
+      // On the web the role of the alert does this.
+      if (platformEnv.isNative && announcement && !isClosed) {
+        AccessibilityInfo.announceForAccessibilityWithOptions(announcement, {
+          // After what is being read, such as the key that was just pressed.
+          queue: true,
+        });
+      }
+    }, [announcement, isClosed]);
+
     if (isClosed) return null;
 
-    const { testID } = rest;
     // Some types come from the server, which may send one that isn't known here.
     const typeIcon = TYPE_ICONS[type] ?? TYPE_ICONS.default;
     const iconName = icon ?? typeIcon.name;
     const iconColumnWidth = iconName ? ICON_COLUMN_WIDTH : 0;
     const hasHeading = Boolean(title || renderTitle);
-    // The icon lines up with the first line of text. Children on their own are a
-    // custom row of unknown height, so the icon centers on them instead.
-    const hasText = hasHeading || Boolean(description || descriptionComponent);
-    const iconAndTextAlign = hasText ? 'flex-start' : 'center';
 
     const isClosable = Boolean(onCloseProp);
-    // What can be closed can be ignored, so its action is a quiet link unless it
-    // asks for something. A button never goes next to the close button.
-    const isLink = Boolean(
-      action && isClosable && action.kind !== 'button' && !action.secondary,
-    );
-    const isStacked = isClosable || actionLayout === 'vertical';
+    // What can be closed can be ignored, so its action is the quiet kind: the
+    // whole bar, with the action's words at the end of the text. A button never
+    // goes with the close button.
+    const barAction = isClosable ? action : undefined;
+    const buttonAction = isClosable ? undefined : action;
+    const isStacked = Boolean(buttonAction?.secondary);
+    const hitSlop = isStacked ? STACKED_PAIR_HIT_SLOP : INLINE_HIT_SLOP;
 
-    const primaryButton: IAlertButtonProps | undefined = action && {
-      testID:
-        action.primaryTestID ??
-        (testID ? `${testID}-action` : 'alert-primary-btn'),
-      onPress: action.onPrimaryPress,
-      loading: action.isPrimaryLoading,
-      disabled: action.isPrimaryDisabled,
-      children: action.primary,
-    };
-    const buttons =
-      action && !isLink ? (
-        <>
-          <AlertButton {...primaryButton} />
-          {action.secondary ? (
-            <AlertButton
-              testID={
-                action.secondaryTestID ??
-                (testID ? `${testID}-secondary` : 'alert-secondary-btn')
-              }
-              variant={action.secondaryVariant ?? 'tertiary'}
-              onPress={action.onSecondaryPress}
-              disabled={action.isSecondaryDisabled}
-            >
-              {action.secondary}
-            </AlertButton>
-          ) : null}
-        </>
-      ) : null;
+    const buttons = buttonAction ? (
+      <>
+        <AlertButton
+          testID={buttonAction.primaryTestID ?? 'alert-primary-btn'}
+          hitSlop={hitSlop}
+          onPress={buttonAction.onPrimaryPress}
+          loading={buttonAction.isPrimaryLoading}
+          disabled={buttonAction.isPrimaryDisabled}
+        >
+          {buttonAction.primary}
+        </AlertButton>
+        {buttonAction.secondary ? (
+          <AlertButton
+            testID={buttonAction.secondaryTestID ?? 'alert-secondary-btn'}
+            variant={buttonAction.secondaryVariant ?? 'tertiary'}
+            hitSlop={hitSlop}
+            onPress={buttonAction.onSecondaryPress}
+            disabled={buttonAction.isSecondaryDisabled}
+          >
+            {buttonAction.secondary}
+          </AlertButton>
+        ) : null}
+      </>
+    ) : null;
     const stackedButtons = isStacked ? buttons : null;
     const inlineButtons = isStacked ? null : buttons;
+
+    // The words stand out from the text they end: dark after a description
+    // under a heading, which is subdued, and subdued after text that is not.
+    const actionWords = barAction ? (
+      <>
+        {'\u2002'}
+        <SizableText
+          size="$bodyMdMedium"
+          color={hasHeading && description ? '$text' : '$textSubdued'}
+        >
+          {/* The words keep together, and the chevron keeps to them. */}
+          {barAction.primary.replace(/ /g, '\u00A0')}
+        </SizableText>
+        {'\u00A0'}
+        <Icon
+          name="ChevronRightSmallOutline"
+          size="$5"
+          color="$iconSubdued"
+          pointerEvents="none"
+          // The web Icon renders a flex container, which breaks onto its own
+          // line inside text; keep it inline.
+          display={platformEnv.isNative ? undefined : 'inline-flex'}
+          ml={-5}
+          mr={-6}
+          mt={-5}
+          transform={CHEVRON_SHIFT}
+        />
+      </>
+    ) : null;
 
     const body = (
       <>
@@ -377,10 +441,10 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
             color={hasHeading ? '$textSubdued' : '$text'}
           >
             {description}
+            {actionWords}
           </SizableText>
         ) : null}
         {descriptionComponent}
-        {children}
         {stackedButtons ? (
           <XStack pt="$2" gap="$4" alignItems="center" flexWrap="wrap">
             {stackedButtons}
@@ -389,17 +453,25 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
       </>
     );
     const hasBody = Boolean(
-      description || descriptionComponent || children || stackedButtons,
+      description || descriptionComponent || stackedButtons,
     );
 
     const textContent = (
       <>
-        {title ? <SizableText size="$bodyMdMedium">{title}</SizableText> : null}
+        {title ? (
+          // The close button only takes room from the heading; the body runs
+          // on underneath it.
+          <SizableText
+            size="$bodyMdMedium"
+            mr={isClosable ? CLOSE_COLUMN_WIDTH : undefined}
+          >
+            {title}
+            {description ? null : actionWords}
+          </SizableText>
+        ) : null}
         {renderTitle?.({ size: '$bodyMdMedium' })}
-        {isClosable && hasHeading && hasBody ? (
-          // The close button only takes room from the heading; the body runs on
-          // underneath it.
-          <YStack gap="$1" mr={-CLOSE_COLUMN_WIDTH}>
+        {isClosable && !hasHeading && hasBody ? (
+          <YStack gap="$1" mr={CLOSE_COLUMN_WIDTH}>
             {body}
           </YStack>
         ) : (
@@ -408,6 +480,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
       </>
     );
 
+    // The icon lines up with the first line of text.
     const iconAndText = (
       <>
         {iconName ? (
@@ -415,73 +488,122 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
             <Icon name={iconName} size="$5" color={typeIcon.color} />
           </Stack>
         ) : null}
-        {isLink ? (
-          // The link stays on the first line when the text fits on one line
-          // next to it, and drops under the text otherwise.
-          <XStack
-            flex={1}
-            flexWrap="wrap"
-            columnGap="$3"
-            rowGap="$2"
-            alignItems="flex-start"
-          >
-            <YStack flexGrow={1} flexShrink={1} flexBasis="auto" gap="$1">
-              {textContent}
-            </YStack>
-            <AlertLink {...primaryButton} />
-          </XStack>
-        ) : (
-          <YStack flex={1} gap="$1">
-            {textContent}
-          </YStack>
-        )}
+        <YStack flex={1} gap="$1">
+          {textContent}
+        </YStack>
       </>
     );
 
-    return (
-      <AlertFrame ref={ref} fullBleed={fullBleed} {...rest}>
-        {inlineButtons ? (
-          // The row starts where the text does and the icon hangs out to its
-          // left, so buttons that drop to the next line land under the text. They
-          // can shrink because Yoga only wraps the row if the text isn't the one
-          // child that can.
+    let content: ReactNode;
+    if (barAction) {
+      const onKeyDown = (event: {
+        key: string;
+        preventDefault: () => void;
+      }) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          barAction.onPrimaryPress();
+        }
+      };
+      content = (
+        <XStack
+          flex={1}
+          gap="$2"
+          alignItems="flex-start"
+          px={fullBleed ? '$pagePadding' : '$4'}
+          py="$3.5"
+          bg="$bgStrong"
+          borderRadius={fullBleed ? 0 : '$3'}
+          borderCurve="continuous"
+          hoverStyle={BAR_HOVER_STYLE}
+          pressStyle={BAR_PRESS_STYLE}
+          focusVisibleStyle={BAR_FOCUS_STYLE}
+          userSelect="none"
+          cursor="default"
+          testID={barAction.primaryTestID ?? 'alert-primary-btn'}
+          onPress={barAction.onPrimaryPress}
+          // Tamagui does not turn the React Native accessibility props into DOM
+          // ones, so each platform gets the ones it reads.
+          {...(platformEnv.isRuntimeBrowser
+            ? { role: 'button' as const, tabIndex: 0, onKeyDown }
+            : {
+                accessibilityRole: 'button' as const,
+                accessibilityLabel: [title, description, barAction.primary]
+                  .filter(Boolean)
+                  .join('\n'),
+              })}
+        >
+          {iconAndText}
+        </XStack>
+      );
+    } else if (inlineButtons) {
+      content = (
+        // The row starts where the text does and the icon hangs out to its
+        // left, so buttons that drop to the next line land under the text. They
+        // can shrink because Yoga only wraps the row if the text isn't the one
+        // child that can.
+        <XStack
+          flex={1}
+          ml={iconColumnWidth}
+          flexWrap="wrap"
+          alignItems="center"
+          gap="$3"
+        >
           <XStack
-            flex={1}
-            ml={iconColumnWidth}
-            flexWrap="wrap"
-            alignItems="center"
-            gap="$3"
+            flexGrow={1}
+            flexShrink={1}
+            flexBasis={
+              iconColumnWidth +
+              MIN_TEXT_WIDTH +
+              // Room for the spinner, or the button would drop under the text
+              // for as long as it loads.
+              (action?.isPrimaryLoading === false ? SPINNER_WIDTH : 0)
+            }
+            ml={-iconColumnWidth}
+            gap="$2"
+            alignItems="flex-start"
           >
-            <XStack
-              flexGrow={1}
-              flexShrink={1}
-              flexBasis={iconColumnWidth + MIN_TEXT_WIDTH}
-              ml={-iconColumnWidth}
-              gap="$2"
-              alignItems={iconAndTextAlign}
-            >
-              {iconAndText}
-            </XStack>
-            <XStack
-              flexShrink={1}
-              maxWidth="100%"
-              flexWrap="wrap"
-              columnGap="$4"
-              rowGap="$2"
-              alignItems="center"
-            >
-              {inlineButtons}
-            </XStack>
-          </XStack>
-        ) : (
-          <XStack flex={1} gap="$2" alignItems={iconAndTextAlign}>
             {iconAndText}
           </XStack>
-        )}
+          <XStack
+            flexShrink={1}
+            maxWidth="100%"
+            flexWrap="wrap"
+            gap="$4"
+            alignItems="center"
+          >
+            {inlineButtons}
+          </XStack>
+        </XStack>
+      );
+    } else {
+      content = (
+        <XStack flex={1} gap="$2" alignItems="flex-start">
+          {iconAndText}
+        </XStack>
+      );
+    }
+
+    return (
+      <AlertFrame
+        ref={ref}
+        fullBleed={fullBleed}
+        role={announce && !platformEnv.isNative ? 'alert' : undefined}
+        {...rest}
+        {...(barAction ? { px: 0, py: 0, bg: 'transparent' } : null)}
+      >
+        {content}
         {isClosable ? (
-          <Stack alignSelf="flex-start">
+          // Beside the text rather than in its row, so that the bar under it can
+          // be pressed as a whole without holding it.
+          <Stack
+            position="absolute"
+            top={CLOSE_TOP}
+            right={(fullBleed ? s(20) : s(16)) - CLOSE_OVERHANG}
+          >
+            {/* Without a testID, so that a press isn't logged. */}
+            {/* oxlint-disable-next-line onekey/require-testid */}
             <IconButton
-              testID={testID ? `${testID}-close` : 'alert-close-btn'}
               aria-label={intl.formatMessage({
                 id: ETranslations.explore_dismiss,
               })}
@@ -489,10 +611,8 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
               size="small"
               variant="tertiary"
               hotKey
-              // Right: as far from the side of the bar as from its top. Left:
-              // room for its own touch area next to the link.
-              mr={-7}
-              ml={4}
+              // Placed by its parent, so without the tertiary pull.
+              m={0}
               hitSlop={CLOSE_HIT_SLOP}
               {...getOnSurfaceButtonStyle({ variant: 'tertiary' })}
               onPress={onClose}

@@ -1630,6 +1630,11 @@ export default class ServiceNotification extends ServiceBase {
       perfUtils.buildNewValueIfChanged(v, {
         ...v,
         maxAccountCount,
+        // The alert names the limit, so a new limit is worth telling again.
+        accountLimitAlertDismissed:
+          v.maxAccountCount === maxAccountCount
+            ? v.accountLimitAlertDismissed
+            : undefined,
       }),
     );
 

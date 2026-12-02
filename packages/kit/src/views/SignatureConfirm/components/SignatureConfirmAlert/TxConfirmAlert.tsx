@@ -305,7 +305,9 @@ function TxConfirmAlert(props: IProps) {
 
   const renderPreCheckTxAlert = useCallback(() => {
     if (preCheckTxStatus.errorMessage) {
-      return <Alert type="critical" title={preCheckTxStatus.errorMessage} />;
+      return (
+        <Alert type="critical" announce title={preCheckTxStatus.errorMessage} />
+      );
     }
     return null;
   }, [preCheckTxStatus]);
@@ -348,6 +350,7 @@ function TxConfirmAlert(props: IProps) {
     return (
       <Alert
         type="critical"
+        announce
         title={intl.formatMessage({
           id: ETranslations.transfer_custom_rpc_fail_title,
         })}

@@ -290,7 +290,7 @@ export const UniversalClaim = ({
       </Stack>
       <AlertGroup>
         {isCheckAmountMessageError ? (
-          <Alert type="critical" title={checkAmountMessage} />
+          <Alert type="critical" announce title={checkAmountMessage} />
         ) : null}
         {checkAmountAlerts.map((alert, index) => (
           <Alert

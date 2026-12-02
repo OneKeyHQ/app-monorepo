@@ -360,9 +360,62 @@ const noDeprecatedBufferConstructor = {
   },
 };
 
+// What an alert says is not pressed: its action is. Something pressable in its
+// content would be a second action, and in an alert that is pressed as a whole
+// it would sit inside another pressable.
+const PRESS_PROPS = new Set([
+  'onPress',
+  'onPressIn',
+  'onLongPress',
+  'onClick',
+  'href',
+]);
+const ALERT_CONTENT_PROPS = new Set(['descriptionComponent', 'renderTitle']);
+
+function isAlertContent(node) {
+  return (
+    node.type === 'JSXAttribute' &&
+    node.name &&
+    ALERT_CONTENT_PROPS.has(node.name.name) &&
+    node.parent &&
+    node.parent.type === 'JSXOpeningElement' &&
+    node.parent.name &&
+    node.parent.name.name === 'Alert'
+  );
+}
+
+const alertContentNoPress = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        "Disallow pressable elements in an Alert's content; give the Alert an action instead",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      JSXAttribute(node) {
+        if (!node.name || !PRESS_PROPS.has(node.name.name)) return;
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (isAlertContent(parent)) {
+            context.report({
+              node,
+              message:
+                "Nothing in an Alert's content can be pressed. Give the Alert an action instead.",
+            });
+            return;
+          }
+        }
+      },
+    };
+  },
+};
+
 const plugin = {
   meta: { name: 'onekey' },
   rules: {
+    'alert-content-no-press': alertContentNoPress,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,

@@ -476,6 +476,17 @@ function LendingActionAlerts({
 
   return (
     <AlertGroup>
+      {/* First, because a small screen cuts the region off after about one alert. */}
+      {errorMessage ? (
+        <Alert
+          type="critical"
+          announce
+          title={intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          })}
+          description={errorMessage}
+        />
+      ) : null}
       {showFallbackLiquidationWarning ? (
         <Alert
           type="warning"
@@ -483,15 +494,6 @@ function LendingActionAlerts({
             id: ETranslations.defi_liquidation_reminder,
           })}
           description={liquidationWarningText}
-        />
-      ) : null}
-      {errorMessage ? (
-        <Alert
-          type="critical"
-          title={intl.formatMessage({
-            id: ETranslations.global_an_error_occurred,
-          })}
-          description={errorMessage}
         />
       ) : null}
       {checkAmountAlerts.map((alert, index) => (

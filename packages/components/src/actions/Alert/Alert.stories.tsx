@@ -94,7 +94,6 @@ export const ActionsUnderText: Story = {
     type: 'warning',
     title: 'Device has been reset',
     description: 'Add the device again to keep using this wallet.',
-    actionLayout: 'vertical',
     action: {
       primary: 'Add device',
       onPrimaryPress: fn(),
@@ -108,20 +107,20 @@ export const Closable: Story = {
   args: { onClose: fn() },
 };
 
-export const ClosableWithLink: Story = {
+export const ClosableWithAction: Story = {
   args: {
     onClose: fn(),
     action: { primary: 'Learn more', onPrimaryPress: fn() },
   },
 };
 
-export const ClosableWithButton: Story = {
+export const ClosableWithActionAfterHeading: Story = {
   args: {
     icon: 'BellOutline',
     title: 'Turn on notifications to follow your wallet',
     description: undefined,
     onClose: fn(),
-    action: { kind: 'button', primary: 'Enable', onPrimaryPress: fn() },
+    action: { primary: 'Enable', onPrimaryPress: fn() },
   },
 };
 

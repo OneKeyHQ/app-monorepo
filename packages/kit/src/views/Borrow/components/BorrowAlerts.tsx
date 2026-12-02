@@ -17,7 +17,10 @@ import type {
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
-import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '../../Staking/components/ProtocolDetails/EarnText';
 
 type IAlertActionButton = {
   label: string;
@@ -45,8 +48,6 @@ export const BorrowAlerts = memo(
     const navigation = useAppNavigation();
     const swapFromToken = swapDefaultSetTokens['evm--1']?.fromToken;
     const swapToToken = swapDefaultSetTokens['sol--101']?.fromToken;
-    const alertItems = alerts ?? [];
-    const hasAlerts = alertItems.length > 0;
 
     const handleReceivePress = useCallback(async () => {
       if (!marketNetworkId || !accountId || !walletId) {
@@ -158,33 +159,34 @@ export const BorrowAlerts = memo(
           return undefined;
         }
 
-        const secondaryButton = mappedButtons[1];
-
-        return {
+        const action = {
           primary: primaryButton.label,
           onPrimaryPress: primaryButton.onPress,
           isPrimaryDisabled: primaryButton.disabled,
-          ...(secondaryButton?.label
-            ? {
-                secondary: secondaryButton.label,
-                onSecondaryPress: secondaryButton.onPress,
-                isSecondaryDisabled: secondaryButton.disabled,
-                secondaryVariant: 'secondary',
-              }
-            : {}),
+        };
+
+        const secondaryButton = mappedButtons[1];
+        if (!secondaryButton?.label) {
+          return action;
+        }
+
+        return {
+          ...action,
+          secondary: secondaryButton.label,
+          onSecondaryPress: secondaryButton.onPress,
+          isSecondaryDisabled: secondaryButton.disabled,
+          secondaryVariant: 'secondary',
         };
       },
       [resolveAlertButton],
     );
 
-    if (!hasAlerts) return null;
-
     return (
       <AlertGroup>
-        {alertItems.map((alert, index) => (
+        {alerts?.map((alert, index) => (
           <Alert
             key={`${alert.title?.text ?? 'alert'}-${index}`}
-            type={alert.badge}
+            type={resolveEarnAlertType(alert.badge, 'default')}
             renderTitle={(props) => <EarnText {...props} text={alert.title} />}
             descriptionComponent={
               alert.description ? (

@@ -137,6 +137,17 @@ export function PerpsRecallBanner({
   });
   if (!progress?.title?.trim() || isBannerHidden) return null;
   const title = progress.title.replace(/\bUSDT\b/g, 'USDC');
+  const { activityId } = progress;
+  const handlePress = () => {
+    tracking.trackClick();
+    void refresh();
+    showPerpsRecallDialog({
+      intl,
+      activityId,
+      entrySource: 'banner',
+      instanceId,
+    });
+  };
 
   return (
     <YStack
@@ -148,20 +159,34 @@ export function PerpsRecallBanner({
     >
       <XStack
         testID="perps-recall-banner"
-        onPress={() => {
-          tracking.trackClick();
-          void refresh();
-          showPerpsRecallDialog({
-            intl,
-            activityId: progress.activityId,
-            entrySource: 'banner',
-            instanceId,
-          });
+        onPress={handlePress}
+        // Tamagui does not turn the React Native accessibility props into DOM
+        // ones, so each platform gets the ones it reads.
+        {...(platformEnv.isRuntimeBrowser
+          ? {
+              role: 'button' as const,
+              tabIndex: 0,
+              onKeyDown: (event: {
+                key: string;
+                preventDefault: () => void;
+              }) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  handlePress();
+                }
+              },
+            }
+          : {
+              accessibilityRole: 'button' as const,
+              accessibilityLabel: intl.formatMessage({
+                id: ETranslations.perps_recall__title,
+              }),
+            })}
+        focusVisibleStyle={{
+          outlineColor: '$focusRing',
+          outlineStyle: 'solid',
+          outlineWidth: 2,
         }}
-        accessibilityRole="button"
-        accessibilityLabel={intl.formatMessage({
-          id: ETranslations.perps_recall__title,
-        })}
         alignItems="center"
         gap={compact ? '$2' : '$3'}
         px={compact ? '$3' : '$4'}
@@ -196,9 +221,10 @@ export function PerpsRecallBanner({
       {progress.closable ? (
         <IconButton
           testID="perps-recall-banner-close"
-          accessibilityLabel={intl.formatMessage({
+          aria-label={intl.formatMessage({
             id: ETranslations.perps_recall_remind_later__action,
           })}
+          hotKey
           position="absolute"
           right="$2"
           top="$2"

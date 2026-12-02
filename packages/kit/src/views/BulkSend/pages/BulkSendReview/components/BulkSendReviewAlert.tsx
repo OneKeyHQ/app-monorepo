@@ -22,6 +22,7 @@ function BulkSendReviewAlert({ onRetry }: IProps) {
   return (
     <Alert
       type="critical"
+      announce
       title={errMessage}
       action={{
         primary: intl.formatMessage({

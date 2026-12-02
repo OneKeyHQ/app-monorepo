@@ -229,13 +229,7 @@ export function MultiNetworkSelector({
           ) : null}
           {!isLoading && !hasError ? (
             <Stack gap="$4">
-              {topAlert ? (
-                <Alert
-                  type="info"
-                  title={topAlert.title}
-                  description={topAlert.description}
-                />
-              ) : null}
+              {topAlert ? <Alert type="info" title={topAlert.title} /> : null}
               {visibleNetworks.length ? (
                 <Stack>
                   <ListItem

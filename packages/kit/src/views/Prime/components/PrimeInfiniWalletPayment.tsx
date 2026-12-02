@@ -499,6 +499,7 @@ function PrimeInfiniPaymentCompletionStatus({
             <Alert
               testID="prime-infini-payment-completion-error"
               type="critical"
+              announce
               title={intl.formatMessage({
                 id: ETranslations.global_failed,
               })}
@@ -4337,7 +4338,7 @@ function PrimeInfiniWalletPaymentContent({
         ) : null}
 
         {inlinePaymentErrorTitle ? (
-          <Alert type="critical" title={inlinePaymentErrorTitle} />
+          <Alert type="critical" announce title={inlinePaymentErrorTitle} />
         ) : null}
 
         {isCurrentBalanceInsufficient ? (

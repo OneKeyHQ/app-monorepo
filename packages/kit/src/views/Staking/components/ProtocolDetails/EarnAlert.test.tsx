@@ -20,15 +20,17 @@ const mockUpdateTourTimes = jest.fn();
 jest.mock('@onekeyhq/components', () => ({
   Alert: ({
     type,
+    title,
     renderTitle,
     onClose,
   }: {
     type: string;
-    renderTitle: (props: object) => ReactElement;
+    title?: string;
+    renderTitle?: (props: object) => ReactElement;
     onClose?: () => void;
   }) => (
     <div data-testid="alert" data-type={type}>
-      {renderTitle({})}
+      {title ?? renderTitle?.({})}
       {onClose ? (
         <button type="button" onClick={onClose}>
           Close
@@ -59,9 +61,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: jest.fn(),
 }));
-jest.mock('./EarnText', () => ({
-  EarnText: ({ text }: { text?: { text: string } }) => (
-    <span>{text?.text}</span>
+jest.mock('@onekeyhq/kit/src/components/HyperlinkText', () => ({
+  FormatHyperlinkText: ({ children }: { children?: ReactNode }) => (
+    <span>{children}</span>
   ),
 }));
 
@@ -86,6 +88,22 @@ describe('EarnAlert', () => {
       tourName: tour,
       manualTimes: 1,
     });
+  });
+
+  it('knows the types of the server that an alert has no look of its own for', () => {
+    render(
+      <EarnAlert
+        alerts={['danger', 'critical', 'unheard-of', undefined].map(
+          (badge, index) => ({
+            alert: String(index),
+            badge: badge as IEarnAlert['badge'],
+          }),
+        )}
+      />,
+    );
+    expect(
+      screen.getAllByTestId('alert').map(({ dataset }) => dataset.type),
+    ).toEqual(['critical', 'critical', 'default', 'default']);
   });
 
   it('leaves out the ones that were closed', () => {

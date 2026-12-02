@@ -490,7 +490,9 @@
     // worklet hooks (regression: REACT-NATIVE-4FJ / 3RG)
     "onekey/no-non-worklet-call-in-worklet": "error",
     // Prevent DEP0005 warnings from new Buffer()/Buffer() in source.
-    "onekey/no-deprecated-buffer-constructor": "error"
+    "onekey/no-deprecated-buffer-constructor": "error",
+    // An Alert's action is the one thing in it that can be pressed.
+    "onekey/alert-content-no-press": "error"
   },
   // Package-specific rules (migrated from ESLint overrides)
   "overrides": [

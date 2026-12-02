@@ -557,6 +557,14 @@ test('web assetUrls provider uses external href on same-origin and injects in-do
     sameOriginProvider.iconResourceHref('EmptyNftIllus'),
     'https://app.onekey.so/static/js/assets/EmptyNftIllus.svg#onekey-EmptyNftIllus',
   );
+  // The icons that carry an alert's severity never wait for a download.
+  for (const name of [
+    'CheckRadioOutline',
+    'ErrorOutline',
+    'ErrorSolid',
+    'InfoCircleOutline',
+  ])
+    assert.equal(sameOriginProvider.iconResourceHref(name), `#onekey-${name}`);
   assert.equal(sameOriginFetchCalls.length, 0);
 
   // 2. Cross-origin CDN deployment (PUBLIC_URL on app-assets.onekey.so, page on app.onekey.so)

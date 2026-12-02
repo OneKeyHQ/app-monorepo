@@ -584,6 +584,9 @@ export function PrimeLoginEmailCodeDialogV2(props: {
                       hoverStyle={{ opacity: 0.8 }}
                       pressStyle={{ opacity: 0.6 }}
                       role="button"
+                      // Copies the sender's address it names; it goes nowhere,
+                      // and this alert has no action of its own.
+                      // oxlint-disable-next-line onekey/alert-content-no-press
                       onPress={handleCopyEmailSender}
                     >
                       {chunks}
@@ -716,6 +719,7 @@ export function PrimeLoginEmailCodeDialogV2(props: {
                   <Alert
                     testID="email-otp-captcha-error"
                     type="critical"
+                    announce
                     title={captchaErrorMessage}
                     action={{
                       primary: intl.formatMessage({

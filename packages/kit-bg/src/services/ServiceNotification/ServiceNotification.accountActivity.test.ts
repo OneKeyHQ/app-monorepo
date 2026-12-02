@@ -1,6 +1,7 @@
 import { cloneDeep } from 'lodash';
 
 import { SimpleDbEntityNotificationSettings } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
+import { notificationsAtom } from '../../states/jotai/atoms';
 
 import ServiceNotification from './ServiceNotification';
 
@@ -9,6 +10,7 @@ import type {
   IAccountActivityNotificationSettings,
   ISimpleDbNotificationSettings,
 } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
+import type { INotificationsPersistAtomData } from '../../states/jotai/atoms/notifications';
 
 jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
   __esModule: true,
@@ -270,6 +272,40 @@ describe('ServiceNotification account activity after account removal', () => {
       wallet: buildSettings(['live-account']),
     });
     expect(settings).toEqual(snapshot);
+  });
+
+  it('tells about the account limit again once the limit changes', async () => {
+    const setAtom = jest.mocked(notificationsAtom.set);
+    const save = async (maxAccount: number) => {
+      setAtom.mockClear();
+      await ServiceNotification.prototype.saveMaxAccountCount.call(
+        {
+          backgroundApi: {
+            simpleDb: {
+              notificationSettings: {
+                backupPrimeAccountActivityNotificationSettings: jest.fn(),
+              },
+            },
+          },
+        } as unknown as ServiceNotification,
+        {
+          serverSettings: { maxAccount } as Parameters<
+            ServiceNotification['saveMaxAccountCount']
+          >[0]['serverSettings'],
+        },
+      );
+      const update = setAtom.mock.calls[0][0] as (
+        value: INotificationsPersistAtomData,
+      ) => INotificationsPersistAtomData;
+      return update({
+        maxAccountCount: 50,
+        accountLimitAlertDismissed: true,
+      } as INotificationsPersistAtomData);
+    };
+
+    expect((await save(50)).accountLimitAlertDismissed).toBe(true);
+    expect((await save(20)).accountLimitAlertDismissed).toBeUndefined();
+    expect((await save(100)).accountLimitAlertDismissed).toBeUndefined();
   });
 
   it('filters deleted Prime backup accounts after restoring live preferences', async () => {

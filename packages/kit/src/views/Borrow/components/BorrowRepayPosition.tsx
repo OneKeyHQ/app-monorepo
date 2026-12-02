@@ -1113,12 +1113,13 @@ function RepayWithCollateralForm({
 
           <AlertGroup>
             {isCheckAmountMessageError ? (
-              <Alert type="critical" title={checkAmountMessage} />
+              <Alert type="critical" announce title={checkAmountMessage} />
             ) : null}
 
             {isRepayBlocked ? (
               <Alert
                 type="critical"
+                announce
                 title={intl.formatMessage({
                   id: ETranslations.defi_liquidation_reminder,
                 })}

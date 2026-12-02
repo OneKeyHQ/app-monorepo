@@ -360,6 +360,7 @@ export function PrimeGiftClaimContent({
         {isPendingPaymentConfirm ? (
           <Alert
             type="warning"
+            announce
             testID="prime-gift-pending-payment"
             title={intl.formatMessage({
               id: ETranslations.prime_redeem_pending_payment__title,
@@ -372,6 +373,7 @@ export function PrimeGiftClaimContent({
         {error ? (
           <Alert
             type="critical"
+            announce
             title={error}
             testID="prime-gift-error"
             description={errorDescription}
