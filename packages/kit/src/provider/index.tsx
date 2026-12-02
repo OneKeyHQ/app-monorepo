@@ -109,6 +109,26 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
   const [check, setCheck] = useState(0);
 
   useEffect(() => {
+    if (!platformEnv.isExtension) return;
+    const clearStorage = () => {
+      try {
+        globalThis.localStorage.clear();
+      } catch {
+        console.error('window.localStorage.clear() error');
+      }
+      try {
+        globalThis.sessionStorage.clear();
+      } catch {
+        console.error('window.sessionStorage.clear() error');
+      }
+    };
+    appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, clearStorage);
+    return () => {
+      appEventBus.off(EAppEventBusNames.ClearStorageOnExtension, clearStorage);
+    };
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     const readPending = async () => {
       const profile = await travelModeManager.getRuntimeProfile();
