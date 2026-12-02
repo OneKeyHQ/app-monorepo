@@ -1,0 +1,105 @@
+import { NativeEventEmitter, NativeModules } from 'react-native';
+
+import { OneKeyLocalError } from '../../errors';
+import platformEnv from '../../platformEnv';
+import { travelModeManager } from '../../travelMode';
+
+import type { IFloatingChartModule, IFloatingChartState } from './types';
+
+type IOneKeyFloatingChartNativeModule = {
+  addListener: (eventName: string) => void;
+  removeListeners: (count: number) => void;
+  isSupported?: boolean;
+  // Android only: iOS needs no permission for a picture in picture.
+  hasPermission?: () => Promise<boolean>;
+  requestPermission?: () => Promise<boolean>;
+  open: (config: string) => Promise<void>;
+  update: (appearance: string) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+const STATE_EVENT = 'OneKeyFloatingChartStateChange';
+const RESTORE_EVENT = 'OneKeyFloatingChartRestore';
+
+const CLOSED_STATE: IFloatingChartState = { isOpen: false };
+
+// The window cannot outlive this runtime, so it starts out closed.
+let state = CLOSED_STATE;
+let isListening = false;
+const stateListeners = new Set<() => void>();
+const restoreListeners = new Set<(coin: string) => void>();
+// Returning can be what brings up the UI that listens: Android tears it down
+// when the user leaves the app with the back button.
+let pendingRestore: string | undefined;
+
+function getNativeModule() {
+  // The window belongs to the UI runtime. Older binaries may receive the same
+  // JS update without having the module.
+  if (platformEnv.isNativeBackgroundThread) return undefined;
+  return NativeModules.OneKeyFloatingChart as
+    | IOneKeyFloatingChartNativeModule
+    | undefined;
+}
+
+function listen(nativeModule: IOneKeyFloatingChartNativeModule) {
+  if (isListening) return;
+  isListening = true;
+  const emitter = new NativeEventEmitter<{
+    [STATE_EVENT]: [IFloatingChartState];
+    [RESTORE_EVENT]: [{ coin: string }];
+  }>(nativeModule);
+  emitter.addListener(STATE_EVENT, (event) => {
+    state = event.isOpen ? { isOpen: true, coin: event.coin } : CLOSED_STATE;
+    stateListeners.forEach((listener) => listener());
+  });
+  emitter.addListener(RESTORE_EVENT, ({ coin }) => {
+    if (!restoreListeners.size) pendingRestore = coin;
+    restoreListeners.forEach((listener) => listener(coin));
+  });
+}
+
+const floatingChart: IFloatingChartModule = {
+  // The window carries the wallet's name outside the app, which Travel Mode
+  // hides.
+  isSupported: () =>
+    Boolean(getNativeModule()?.isSupported) &&
+    !travelModeManager.isMaskingDataSync(),
+  async hasPermission() {
+    const nativeModule = getNativeModule();
+    return (await nativeModule?.hasPermission?.()) ?? Boolean(nativeModule);
+  },
+  async requestPermission() {
+    const nativeModule = getNativeModule();
+    return (await nativeModule?.requestPermission?.()) ?? Boolean(nativeModule);
+  },
+  async open(instrument, appearance) {
+    const nativeModule = getNativeModule();
+    if (!nativeModule || !floatingChart.isSupported()) {
+      throw new OneKeyLocalError('The floating chart is unavailable');
+    }
+    listen(nativeModule);
+    await nativeModule.open(JSON.stringify({ instrument, appearance }));
+  },
+  async update(appearance) {
+    await getNativeModule()?.update(JSON.stringify(appearance));
+  },
+  async close() {
+    await getNativeModule()?.close();
+  },
+  getState: () => state,
+  subscribe(listener) {
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+  },
+  onRestore(listener) {
+    restoreListeners.add(listener);
+    if (pendingRestore !== undefined) {
+      const coin = pendingRestore;
+      pendingRestore = undefined;
+      listener(coin);
+    }
+    return () => restoreListeners.delete(listener);
+  },
+};
+
+export default floatingChart;

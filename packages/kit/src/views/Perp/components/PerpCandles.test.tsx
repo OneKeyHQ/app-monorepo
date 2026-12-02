@@ -26,6 +26,7 @@ import { buildActiveTradeDisplay } from '../hooks/useActiveTradeDisplayUtils';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import {
   PerpDesktopOrderBookPanel,
   PerpMarketWorkspacePanel,
@@ -1153,6 +1154,30 @@ it.each([false, true])(
       );
     } finally {
       nativeIOSPlatform.restore();
+    }
+  },
+);
+
+it.each(['native', 'tradingView'] as const)(
+  'offers the floating chart in the mobile toolbar of the %s chart',
+  (chartMode) => {
+    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
+    mockCustomSettings.chartMode = chartMode;
+    const getToolbarExtra = () =>
+      (chartMode === 'native' ? mockNativeChart : mockTradingViewChart).mock
+        .lastCall?.[0].mobileToolbarExtra;
+    try {
+      const view = renderTradingViewCandles();
+      expect(getToolbarExtra()).toMatchObject({
+        type: PerpFloatingChartButton,
+      });
+
+      // Only the mobile apps have it.
+      nativePlatform.replaceValue(false);
+      view.rerender(<PerpCandles />);
+      expect(getToolbarExtra()).toBeUndefined();
+    } finally {
+      nativePlatform.restore();
     }
   },
 );

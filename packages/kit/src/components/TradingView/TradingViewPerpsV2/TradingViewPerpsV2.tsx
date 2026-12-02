@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
 import { useIntl } from 'react-intl';
@@ -70,6 +71,8 @@ interface IBaseTradingViewPerpsV2Props {
   isNativeChartFullscreen?: boolean;
   onNativeChartFullscreenChange?: (isFullscreen: boolean) => void;
   onChartSwitch?: () => void;
+  /** Extra control at the end of the mobile controls row. */
+  mobileToolbarExtra?: ReactNode;
   webviewKey?: string;
   reloadOnSymbolChange?: boolean;
   collapseChartExpandSignal?: number;
@@ -297,6 +300,7 @@ export function TradingViewPerpsV2(
     isNativeChartFullscreen,
     onNativeChartFullscreenChange,
     onChartSwitch,
+    mobileToolbarExtra,
     reloadOnSymbolChange = false,
     collapseChartExpandSignal,
     onLoadEnd,
@@ -845,6 +849,11 @@ export function TradingViewPerpsV2(
           isFullscreen={isNativeChartFullscreen}
           onFullscreenChange={onNativeChartFullscreenChange}
           onChartSwitch={onChartSwitch}
+          // Until the controls are ready, the row's end is where the loading
+          // chart offers its settings.
+          mobileToolbarExtra={
+            isChartControlsReady ? mobileToolbarExtra : undefined
+          }
         />
       ) : null}
       <Stack position="relative" flex={1} minHeight={0}>

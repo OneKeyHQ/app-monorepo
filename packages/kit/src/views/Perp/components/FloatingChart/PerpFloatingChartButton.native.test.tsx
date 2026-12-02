@@ -1,0 +1,193 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IFloatingChartModule,
+  IFloatingChartState,
+} from '@onekeyhq/shared/src/modules/FloatingChart/types';
+
+import { PerpFloatingChartButton } from './PerpFloatingChartButton.native';
+
+let mockSupported = true;
+let mockState: IFloatingChartState = { isOpen: false };
+let mockTrade = { coin: 'BTC', displayName: 'BTC', mode: 'perp' };
+const mockStateListeners = new Set<() => void>();
+const mockHasPermission = jest.fn(async () => true);
+const mockRequestPermission = jest.fn(async () => true);
+const mockOpen = jest.fn<
+  Promise<void>,
+  Parameters<IFloatingChartModule['open']>
+>(async () => undefined);
+const mockClose = jest.fn(async () => undefined);
+const mockToastError = jest.fn<void, [unknown]>();
+const mockAppearance = { locale: 'en' };
+
+jest.mock('react-intl', () => {
+  const intl = { formatMessage: ({ id }: { id: string }) => id };
+  return { useIntl: () => intl };
+});
+jest.mock('@onekeyhq/components', () => ({
+  IconButton: ({
+    accessibilityLabel,
+    accessibilityState,
+    disabled,
+    icon,
+    onPress,
+  }: {
+    accessibilityLabel: string;
+    accessibilityState: { selected: boolean };
+    disabled: boolean;
+    icon: string;
+    onPress: () => void;
+  }): ReactNode => (
+    <button
+      type="button"
+      aria-label={accessibilityLabel}
+      aria-pressed={accessibilityState.selected}
+      data-icon={icon}
+      disabled={disabled}
+      onClick={onPress}
+    />
+  ),
+  Toast: { error: (params: unknown) => mockToastError(params) },
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared',
+  () => ({ HEADER_ICON_BUTTON_STYLE_PROPS: {} }),
+);
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { app: { error: { log: jest.fn() } } },
+}));
+jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
+  __esModule: true,
+  default: {
+    isSupported: () => mockSupported,
+    hasPermission: () => mockHasPermission(),
+    requestPermission: () => mockRequestPermission(),
+    open: (...args: Parameters<IFloatingChartModule['open']>) =>
+      mockOpen(...args),
+    close: () => mockClose(),
+    getState: () => mockState,
+    subscribe: (listener: () => void) => {
+      mockStateListeners.add(listener);
+      return () => mockStateListeners.delete(listener);
+    },
+  },
+}));
+jest.mock('../../hooks/useActiveTradeDisplay', () => ({
+  useActiveTradeDisplay: () => mockTrade,
+}));
+jest.mock('./usePerpsFloatingChartAppearance', () => ({
+  usePerpsFloatingChartAppearance: () => mockAppearance,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage',
+  () => ({ readStoredTradingViewActiveInterval: () => '15' }),
+);
+
+function setState(state: IFloatingChartState) {
+  act(() => {
+    mockState = state;
+    mockStateListeners.forEach((listener) => listener());
+  });
+}
+
+async function press(button: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(button);
+  });
+}
+
+describe('mobile floating chart button', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSupported = true;
+    mockState = { isOpen: false };
+    mockTrade = { coin: 'BTC', displayName: 'BTC', mode: 'perp' };
+  });
+  afterEach(cleanup);
+
+  it('is left out where the window cannot be opened', () => {
+    mockSupported = false;
+    const { container } = render(<PerpFloatingChartButton />);
+    expect(container.childElementCount).toBe(0);
+  });
+
+  it('opens the trade token on the interval of its chart', async () => {
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+    expect(mockOpen.mock.calls[0][0]).toMatchObject({
+      coin: 'BTC',
+      title: 'BTCUSDC',
+      badge: ETranslations.perp_label_perp,
+      interval: { label: '15m', source: '15m' },
+    });
+    expect(mockOpen.mock.calls[0][1]).toBe(mockAppearance);
+    expect(mockRequestPermission).not.toHaveBeenCalled();
+  });
+
+  it('names a spot pair as it trades', async () => {
+    mockTrade = { coin: '@107', displayName: 'HYPE/USDC', mode: 'spot' };
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][0]).toMatchObject({
+      coin: '@107',
+      title: 'HYPE/USDC',
+      badge: ETranslations.dexmarket_spot,
+    });
+  });
+
+  it('opens only with the permission', async () => {
+    mockHasPermission.mockResolvedValue(false);
+    mockRequestPermission
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
+    await press(getByRole('button'));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the window on the trade token and moves one on another token', async () => {
+    const { getByRole, rerender } = render(<PerpFloatingChartButton />);
+    expect(getByRole('button').getAttribute('aria-pressed')).toBe('false');
+
+    setState({ isOpen: true, coin: 'BTC' });
+    expect(getByRole('button').getAttribute('aria-pressed')).toBe('true');
+    expect(getByRole('button').dataset.icon).toBe('PictureInPictureSolid');
+
+    mockTrade = { coin: 'ETH', displayName: 'ETH', mode: 'perp' };
+    rerender(<PerpFloatingChartButton />);
+    expect(getByRole('button').getAttribute('aria-pressed')).toBe('false');
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][0].coin).toBe('ETH');
+    expect(mockClose).not.toHaveBeenCalled();
+
+    setState({ isOpen: true, coin: 'ETH' });
+    await press(getByRole('button'));
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when the window cannot be opened', async () => {
+    mockOpen.mockRejectedValueOnce(new Error('no picture'));
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: ETranslations.global_an_error_occurred,
+    });
+  });
+
+  it('waits for a trade token', () => {
+    mockTrade = { coin: '', displayName: '', mode: 'perp' };
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    expect(getByRole('button').hasAttribute('disabled')).toBe(true);
+  });
+});
