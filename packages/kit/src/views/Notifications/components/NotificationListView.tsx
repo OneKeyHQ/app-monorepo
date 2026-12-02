@@ -11,13 +11,13 @@ import type {
   IYStackProps,
 } from '@onekeyhq/components';
 import {
-  Alert,
   Divider,
   Empty,
   HeaderButtonGroup,
   HeaderIconButton,
   Icon,
   Image,
+  Notice,
   Page,
   SectionList,
   SizableText,
@@ -58,8 +58,6 @@ import { useVersionCompatible } from '../../../hooks/useVersionCompatible';
 import { NotificationsTestIDs } from '../testIDs';
 
 import type { IListItemProps } from '../../../components/ListItem';
-
-let maxAccountLimitWarningDismissed = false;
 
 const canShowNotificationSettings = (() => {
   if (platformEnv.isWebDappMode) {
@@ -291,6 +289,7 @@ function MaxAccountLimitWarning() {
     {
       lastSettingsUpdateTime,
       maxAccountCount = NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
+      accountLimitAlertDismissedFor,
     },
   ] = useNotificationsAtom();
 
@@ -308,12 +307,14 @@ function MaxAccountLimitWarning() {
 
   const shouldShowMaxAccountLimitWarning = useMemo(
     () =>
-      !maxAccountLimitWarningDismissed &&
+      // Closed for this limit; a new limit is worth telling again.
+      accountLimitAlertDismissedFor !== maxAccountCount &&
       result?.serverSettings?.pushEnabled &&
       result?.serverSettings?.accountActivityPushEnabled &&
       result?.enabledAccountCount &&
       result?.enabledAccountCount >= maxAccountCount,
     [
+      accountLimitAlertDismissedFor,
       result?.enabledAccountCount,
       maxAccountCount,
       result?.serverSettings?.accountActivityPushEnabled,
@@ -326,7 +327,7 @@ function MaxAccountLimitWarning() {
   }
 
   return (
-    <Alert
+    <Notice
       mx="$5"
       mb="$2"
       type="warning"
@@ -341,9 +342,10 @@ function MaxAccountLimitWarning() {
       description={intl.formatMessage({
         id: ETranslations.notifications_account_reached_limit_alert_desc,
       })}
-      closable
       onClose={() => {
-        maxAccountLimitWarningDismissed = true;
+        void backgroundApiProxy.serviceNotification.dismissAccountLimitAlert({
+          maxAccountCount,
+        });
       }}
       action={{
         primary: intl.formatMessage({ id: ETranslations.global_manage }),

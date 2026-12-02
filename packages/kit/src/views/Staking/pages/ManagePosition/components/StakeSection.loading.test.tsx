@@ -302,7 +302,7 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
-    Alert: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
+    Notice: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
       <button data-testid="stake-assets-retry" onClick={action?.onPrimaryPress}>
         Retry
       </button>
