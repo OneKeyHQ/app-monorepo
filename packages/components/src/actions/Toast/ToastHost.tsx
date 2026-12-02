@@ -136,7 +136,7 @@ function BasicToastHost() {
   }, [context]);
 
   useEffect(() => {
-    const config = {
+    const config: Parameters<typeof overlayToastStore.configure>[0] = {
       position: landsAtTop ? 'top-center' : 'bottom-right',
       theme: isDark ? 'dark' : 'light',
       cardColor: context.colors.bg,
@@ -151,7 +151,7 @@ function BasicToastHost() {
       topObstructionGap: TOAST_UNDER_OBSTRUCTION_GAP,
       topObstructionRoom: TOAST_ROOM,
       testID: 'onekey-toast-messages',
-    } as Parameters<typeof overlayToastStore.configure>[0];
+    };
     overlayToastStore.configure(config);
   }, [context.colors.bg, height, isDark, landsAtTop, obstruction, pageWidth]);
 
