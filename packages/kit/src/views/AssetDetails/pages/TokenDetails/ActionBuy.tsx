@@ -32,6 +32,11 @@ import type { IActionProps } from './type';
 type IActionBuyProps = IActionProps & {
   inList?: boolean;
   onClose?: () => void;
+  buyOnly?: boolean;
+  actionGuard?: {
+    isCurrent: () => boolean;
+    verifyCurrent: () => Promise<boolean>;
+  };
 };
 
 type IActionBuyContentProps = Omit<IActionBuyProps, 'isTabView'> & {
@@ -50,6 +55,7 @@ export async function openFiatCryptoWidget({
   walletType,
   source,
   isSoftwareWalletOnlyUser,
+  actionGuard,
 }: {
   type: IFiatCryptoType;
   networkId: string;
@@ -60,7 +66,15 @@ export async function openFiatCryptoWidget({
   walletType?: string;
   source: IActionProps['source'];
   isSoftwareWalletOnlyUser: boolean;
+  actionGuard?: IActionBuyProps['actionGuard'];
 }) {
+  const isCurrent = async () => {
+    if (!actionGuard) return true;
+    if (!actionGuard.isCurrent()) return false;
+    const valid = await actionGuard.verifyCurrent();
+    return valid && actionGuard.isCurrent();
+  };
+  if (actionGuard && !(await isCurrent())) return;
   if (
     await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
       walletId,
@@ -68,6 +82,7 @@ export async function openFiatCryptoWidget({
   ) {
     return;
   }
+  if (actionGuard && !(await isCurrent())) return;
 
   if (type === 'buy') {
     defaultLogger.wallet.walletActions.buyStarted({
@@ -103,6 +118,7 @@ export async function openFiatCryptoWidget({
   ) {
     return;
   }
+  if (actionGuard && !(await isCurrent())) return;
 
   const { url } = await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
     networkId,
@@ -110,6 +126,7 @@ export async function openFiatCryptoWidget({
     accountId,
     type,
   });
+  if (actionGuard && !(await isCurrent())) return;
   if (!url) {
     Toast.error({ title: 'Failed to get widget url' });
     return;
@@ -133,6 +150,8 @@ function ActionBuyContent({
   focusParam,
   inList = false,
   onClose = () => {},
+  buyOnly = false,
+  actionGuard,
   ...rest
 }: IActionBuyContentProps) {
   const intl = useIntl();
@@ -141,6 +160,16 @@ function ActionBuyContent({
 
   const { result: supportState } = usePromiseResult(
     async () => {
+      if (buyOnly) {
+        const buy = await backgroundApiProxy.serviceFiatCrypto.isTokenSupported(
+          {
+            networkId,
+            tokenAddress,
+            type: 'buy',
+          },
+        );
+        return { buy, sell: false, resolved: true };
+      }
       const [buy, sell] = await Promise.all([
         backgroundApiProxy.serviceFiatCrypto.isTokenSupported({
           networkId,
@@ -155,7 +184,7 @@ function ActionBuyContent({
       ]);
       return { buy, sell, resolved: true };
     },
-    [networkId, tokenAddress],
+    [networkId, tokenAddress, buyOnly],
     {
       initResult: { buy: false, sell: false, resolved: false },
       debounced: 100,
@@ -176,11 +205,11 @@ function ActionBuyContent({
     if (walletType === WALLET_TYPE_WATCHING && !platformEnv.isDev) {
       return true;
     }
-    if (neitherSupported) {
+    if (neitherSupported || (buyOnly && !isBuySupported)) {
       return true;
     }
     return false;
-  }, [isResolved, walletType, neitherSupported]);
+  }, [isResolved, walletType, neitherSupported, buyOnly, isBuySupported]);
 
   const effectiveDisabled = disabled || isDisabled;
 
@@ -204,6 +233,7 @@ function ActionBuyContent({
           walletType,
           source,
           isSoftwareWalletOnlyUser,
+          actionGuard,
         });
       } finally {
         loadingRef.current = false;
@@ -219,6 +249,7 @@ function ActionBuyContent({
       source,
       isSoftwareWalletOnlyUser,
       accountId,
+      actionGuard,
     ],
   );
 
@@ -226,16 +257,23 @@ function ActionBuyContent({
     if (effectiveDisabled) return;
     if (isBuySupported) {
       await openFiatUrl('buy');
-    } else if (isSellSupported) {
+    } else if (!buyOnly && isSellSupported) {
       await openFiatUrl('sell');
     }
-  }, [effectiveDisabled, isBuySupported, isSellSupported, openFiatUrl]);
+  }, [
+    buyOnly,
+    effectiveDisabled,
+    isBuySupported,
+    isSellSupported,
+    openFiatUrl,
+  ]);
 
   // Always show "出入金" — the label only changes to single-mode after the
   // support check confirms exactly one direction is available.
   /* eslint-disable no-nested-ternary */
-  const label =
-    bothSupported || (!isBuySupported && !isSellSupported)
+  const label = buyOnly
+    ? intl.formatMessage({ id: ETranslations.global_buy })
+    : bothSupported || (!isBuySupported && !isSellSupported)
       ? intl.formatMessage({ id: ETranslations.buy_and_sell })
       : isBuySupported
         ? intl.formatMessage({ id: ETranslations.global_buy })
@@ -247,7 +285,7 @@ function ActionBuyContent({
     source === 'earn' && rest.showButtonStyle ? null : iconName;
 
   if (inList) {
-    if (bothSupported) {
+    if (bothSupported && !buyOnly) {
       return (
         <>
           <ActionList.Item
@@ -282,7 +320,7 @@ function ActionBuyContent({
   }
 
   // Single-action or loading: buy-only or sell-only → direct URL, use ActionItem
-  if (!bothSupported || rest.showButtonStyle) {
+  if (!bothSupported || rest.showButtonStyle || buyOnly) {
     return (
       <ActionItem
         loading={loading}

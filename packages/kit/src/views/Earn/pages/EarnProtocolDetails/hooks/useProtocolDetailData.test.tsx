@@ -296,6 +296,44 @@ it('exposes a retryable error when the current account detail is canceled', asyn
   );
 });
 
+it('shows a settled request failure and returns to loading while retrying', async () => {
+  const retry = Promise.withResolvers<IStakeEarnDetail>();
+  getDetails
+    .mockRejectedValueOnce({ code: 'ERR_CANCELED' })
+    .mockRejectedValueOnce(new Error('detail unavailable'))
+    .mockReturnValueOnce(retry.promise);
+  const { result } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      indexedAccountId: undefined,
+      includeAccountContext: false,
+    }),
+  );
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  await act(async () => {
+    await expect(result.current.retryDetail()).rejects.toThrow(
+      'detail unavailable',
+    );
+  });
+  expect(result.current.isError).toBe(true);
+  expect(result.current.isLoading).toBe(false);
+
+  let pendingRetry: Promise<void> | undefined;
+  await act(async () => {
+    pendingRetry = result.current.retryDetail();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(getDetails).toHaveBeenCalledTimes(3));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.isError).toBe(false);
+  await act(async () => {
+    retry.resolve(progress('2'));
+    await pendingRetry;
+  });
+  expect(result.current.detailInfo).toEqual(progress('2'));
+  expect(result.current.isError).toBe(false);
+});
+
 it('retries with the new address after account resolution changes', async () => {
   mockAccount.address = '0xA';
   getDetails.mockImplementation(async ({ expectedAccountAddress }) =>

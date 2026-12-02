@@ -12,9 +12,11 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import type { ITradingViewNativePriceSelection } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { getPerpsChartTradeSettings } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
+  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -30,8 +32,14 @@ import { useActiveTradeDisplay } from './useActiveTradeDisplay';
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { usePerpsMidPrice } from './usePerpsMidPrice';
 
-export function usePerpsChartOrderMenu(enabled: boolean) {
+// `canTrade` is whether this chart may place orders at all; the quick order
+// setting then decides whether its price menu is offered.
+export function usePerpsChartOrderMenu(canTrade: boolean) {
   const intl = useIntl();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const enabled =
+    canTrade &&
+    getPerpsChartTradeSettings(customSettings).enableChartQuickOrder;
   const sourcePage = useOverlayPageScope();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [account] = usePerpsActiveAccountAtom();

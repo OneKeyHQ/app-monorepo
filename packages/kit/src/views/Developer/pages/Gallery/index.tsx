@@ -185,6 +185,16 @@ const AmountInputGallery = LazyLoadPage(
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/AmountInput'),
 );
 
+const ButtonCompositionGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ButtonComposition'),
+);
+
+const AccordionGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/Accordion'),
+);
+
 const OrderBookGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/OrderBookGallery'),
@@ -360,6 +370,11 @@ export const galleryScreenList: {
   component: ComponentType;
 }[] = [
   { name: EGalleryRoutes.Components, component: ComponentsScreen },
+  { name: EGalleryRoutes.ComponentAccordion, component: AccordionGallery },
+  {
+    name: EGalleryRoutes.ComponentButtonComposition,
+    component: ButtonCompositionGallery,
+  },
   {
     name: EGalleryRoutes.ComponentSesHardenRuntimeCheck,
     component: SesHardenRuntimeCheckGallery,
