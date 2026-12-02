@@ -78,6 +78,10 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapAmountKeyboardBar,
+  useSwapAmountKeyboardBarID,
+} from '../../components/SwapAmountKeyboardBar';
 import { SwapRateDifferenceText } from '../../components/SwapRateDifferenceText';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
@@ -87,6 +91,7 @@ import { useRefreshQuoteWhenStockMarketReopens } from '../../hooks/useRefreshQuo
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccount.utils';
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
   ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
@@ -114,9 +119,7 @@ import {
   SwapStockHeaderRightActionContainer,
 } from './SwapHeaderRightActionContainer';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
-import SwapInputActions, {
-  SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE,
-} from './SwapInputActions';
+import SwapInputActions from './SwapInputActions';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapQuoteResult from './SwapQuoteResult';
@@ -855,7 +858,8 @@ function StockTradeHeaderSkeleton() {
   );
 }
 
-function StockAmountInput({
+// Exported for its wiring test.
+export function StockAmountInput({
   fetchLoading,
   amountInputState,
   deferInitialContent,
@@ -867,7 +871,6 @@ function StockAmountInput({
 }) {
   const height = useSwapStockSelection() ? 114 : 124;
   const intl = useIntl();
-  const [, setInAppNotification] = useInAppNotificationAtom();
   const {
     amountFiatValue,
     balanceActionsReady,
@@ -899,27 +902,17 @@ function StockAmountInput({
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
   const handleAmountInputFocus = useCallback(() => {
     setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard; with
-    // the stages in the card there is no bar to raise.
-    if (SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE) {
-      return;
-    }
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: true,
-    }));
-  }, [setInAppNotification]);
+    raisePercentageBar();
+  }, [raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: false,
-    }));
+    lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [setInAppNotification]);
+  }, [lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],
@@ -948,6 +941,12 @@ function StockAmountInput({
   const contentLoading = Boolean(
     forceLoading || shouldRenderSkeleton || deferInitialContent,
   );
+  // iPhones carry the percentage stages on a bar attached to the amount's
+  // keyboard. It mounts together with the text field: the loading skeleton
+  // has no field, and a bar mounted before its field never attaches. Once
+  // mounted it stays, disabled until the balance it works from is ready, so
+  // it does not drop out from under an open keyboard.
+  const keyboardBarID = useSwapAmountKeyboardBarID(!contentLoading);
   // No balance action while the content is still loading, same as before the
   // refresh control existed.
   const balanceActionProps = getSwapBalanceActionProps({
@@ -992,7 +991,6 @@ function StockAmountInput({
           showPercentageInput={Boolean(
             showPercentageInputDebounce && !contentLoading,
           )}
-          percentageInputOnNative={SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE}
           percentageInputDisabled={!balanceActionsReady}
           showActionBuy={showActionBuy && !contentLoading}
           actionBuyHighlighted={!isBalanceLoadedZero}
@@ -1023,6 +1021,7 @@ function StockAmountInput({
         inputProps={{
           loading: contentLoading,
           placeholder: '0.0',
+          inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
           testID: SwapTestIDs.fromAmountInput,
@@ -1063,6 +1062,11 @@ function StockAmountInput({
               : undefined,
         }}
         enableMaxAmount={Boolean(inputToken) && !contentLoading}
+      />
+      <SwapAmountKeyboardBar
+        nativeID={keyboardBarID}
+        disabled={!balanceActionsReady}
+        onSelectPercentageStage={onSelectPercentageStage}
       />
     </YStack>
   );

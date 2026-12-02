@@ -79,6 +79,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
     };
     balanceHelperProps?: {
       onPress?: () => void;
+      testID?: string;
     };
     tokenSelectorTriggerProps?: {
       selectedTokenImageUri?: string;
@@ -523,10 +524,15 @@ export function AmountInput({
 
     return (
       <Stack
-        mx="$2"
+        // The glyph sits 8pt after the balance action and ends on the 14pt
+        // inset the balance text keeps without a helper (the 16pt icon box
+        // has a 1.33pt inset of its own).
+        ml="$1"
+        mr={9}
         p="$1"
         borderRadius={6}
         {...(balanceHelperProps?.onPress && {
+          cursor: 'pointer',
           hoverStyle: {
             bg: '$bgHover',
           },
@@ -535,11 +541,18 @@ export function AmountInput({
           },
         })}
         onPress={balanceHelperProps?.onPress}
+        testID={balanceHelperProps?.testID}
+        aria-label={intl.formatMessage({
+          id: ETranslations.balance_detail_button_balance,
+        })}
+        // A button while it has an action, so a surrounding press target
+        // leaves the press to it.
+        role={balanceHelperProps?.onPress ? 'button' : undefined}
       >
         <Icon name="InfoCircleOutline" color="$iconSubdued" size="$4" />
       </Stack>
     );
-  }, [balanceHelperProps]);
+  }, [balanceHelperProps, intl]);
 
   return (
     <Stack
