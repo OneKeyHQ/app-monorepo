@@ -2,8 +2,8 @@ import { memo, useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IAlertProps } from '@onekeyhq/components';
-import { Alert, AlertGroup } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
+import { Notice, NoticeGroup } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -147,7 +147,7 @@ export const BorrowAlerts = memo(
     );
 
     const resolveAlertAction = useCallback(
-      (buttons?: IBorrowAlertButton[]): IAlertProps['action'] => {
+      (buttons?: IBorrowAlertButton[]): INoticeProps['action'] => {
         if (!buttons?.length) return undefined;
 
         const mappedButtons = buttons
@@ -182,9 +182,9 @@ export const BorrowAlerts = memo(
     );
 
     return (
-      <AlertGroup>
+      <NoticeGroup>
         {alerts?.map((alert, index) => (
-          <Alert
+          <Notice
             key={`${alert.title?.text ?? 'alert'}-${index}`}
             type={resolveEarnAlertType(alert.badge, 'default')}
             renderTitle={(props) => <EarnText {...props} text={alert.title} />}
@@ -200,7 +200,7 @@ export const BorrowAlerts = memo(
             action={resolveAlertAction(alert.buttons)}
           />
         ))}
-      </AlertGroup>
+      </NoticeGroup>
     );
   },
 );

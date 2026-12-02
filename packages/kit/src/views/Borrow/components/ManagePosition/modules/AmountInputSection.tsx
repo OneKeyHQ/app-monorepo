@@ -4,9 +4,9 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   HeightTransition,
+  Notice,
+  NoticeGroup,
   SizableText,
   Stack,
   YStack,
@@ -228,13 +228,13 @@ export function AmountInputSection({
         <YStack mt="$-4">{amountErrorLine}</YStack>
       ) : null}
 
-      <AlertGroup>
+      <NoticeGroup>
         {isCheckAmountMessageError && !isEarnForm ? (
-          <Alert type="critical" announce title={checkAmountMessage} />
+          <Notice type="critical" announce title={checkAmountMessage} />
         ) : null}
 
         {shownAlerts.map((alert, index) => (
-          <Alert
+          <Notice
             key={index}
             {...getCheckAmountAlertProps(alert)}
             action={
@@ -260,7 +260,7 @@ export function AmountInputSection({
             }
           />
         ))}
-      </AlertGroup>
+      </NoticeGroup>
     </YStack>
   );
 }

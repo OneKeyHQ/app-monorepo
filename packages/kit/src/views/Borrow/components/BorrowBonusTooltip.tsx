@@ -5,11 +5,11 @@ import { isEmpty } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   Divider,
   Icon,
   IconButton,
+  Notice,
+  NoticeGroup,
   Popover,
   SizableText,
   Stack,
@@ -206,9 +206,9 @@ export const BorrowBonusTooltip = ({
 
             {/* Alerts section */}
             {!isEmpty(data?.alerts) ? (
-              <AlertGroup mb="$5" mt="$2">
+              <NoticeGroup mb="$5" mt="$2">
                 {data.alerts?.map((alert, index) => (
-                  <Alert
+                  <Notice
                     key={`alert-${index}`}
                     type={resolveEarnAlertType(alert.badge, 'default')}
                     renderTitle={(props) => (
@@ -225,7 +225,7 @@ export const BorrowBonusTooltip = ({
                     }
                   />
                 ))}
-              </AlertGroup>
+              </NoticeGroup>
             ) : null}
 
             {/* Divider - only show when distributed or undistributed has items */}

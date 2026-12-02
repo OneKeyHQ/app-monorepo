@@ -1,6 +1,6 @@
 import { uniqBy } from 'lodash';
 
-import type { IAlertType, ISizableTextProps } from '@onekeyhq/components';
+import type { INoticeType, ISizableTextProps } from '@onekeyhq/components';
 import type { IHyperlinkTextProps } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
 import type {
@@ -28,7 +28,7 @@ export function EarnText({
   ) : null;
 }
 
-const EARN_ALERT_TYPES = new Map<string | undefined, IAlertType>([
+const EARN_ALERT_TYPES = new Map<string | undefined, INoticeType>([
   ['info', 'info'],
   ['warning', 'warning'],
   ['critical', 'critical'],
@@ -40,12 +40,12 @@ const EARN_ALERT_TYPES = new Map<string | undefined, IAlertType>([
 
 // Server-driven tip/alert color: map the string `type` (EAlertType, e.g.
 // Spark's info banner for a liquidity request vs warning for the blocked range)
-// onto the Alert component's IAlertType. Falls back to 'warning' for legacy tips
+// onto the Alert component's INoticeType. Falls back to 'warning' for legacy tips
 // that don't set a type.
 export function resolveEarnAlertType(
   type?: string,
-  fallback: IAlertType = 'warning',
-): IAlertType {
+  fallback: INoticeType = 'warning',
+): INoticeType {
   return EARN_ALERT_TYPES.get(type) ?? fallback;
 }
 

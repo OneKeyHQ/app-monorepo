@@ -16,14 +16,14 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Accordion,
-  Alert,
-  AlertGroup,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   Page,
   Popover,
@@ -5950,9 +5950,9 @@ export function UniversalStake({
           </Stack>
         ) : null}
       </Stack>
-      <AlertGroup>
+      <NoticeGroup>
         {currentHandoffCheckFailure ? (
-          <Alert
+          <Notice
             type="critical"
             announce
             title={currentHandoffCheckFailure.message}
@@ -5967,14 +5967,14 @@ export function UniversalStake({
         !showInlineCheckAmountError &&
         !isDuplicateBalanceCheckError &&
         !(isPendleLikeLayout && showReceiveInput) ? (
-          <Alert
+          <Notice
             type="critical"
             announce
             title={precisionErrorText ?? checkAmountMessage}
           />
         ) : null}
         {checkAmountAlerts.map((alert, index) => (
-          <Alert
+          <Notice
             key={index}
             {...getCheckAmountAlertProps(alert)}
             action={
@@ -6000,7 +6000,7 @@ export function UniversalStake({
             }
           />
         ))}
-      </AlertGroup>
+      </NoticeGroup>
 
       {protocolSwitchConfig ? (
         <ProtocolSwitcher
@@ -6189,7 +6189,7 @@ export function UniversalStake({
       ) : null}
       {platformBonusContent}
       {preparationPolicy && useApprove && allowanceError ? (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
@@ -6201,7 +6201,7 @@ export function UniversalStake({
         />
       ) : null}
       {depositRecording?.status === 'remoteUnknown' ? (
-        <Alert
+        <Notice
           type="warning"
           announce
           title={intl.formatMessage({ id: ETranslations.global_sync_error })}

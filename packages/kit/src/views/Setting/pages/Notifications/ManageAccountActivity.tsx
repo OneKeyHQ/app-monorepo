@@ -15,9 +15,9 @@ import { StyleSheet } from 'react-native';
 
 import {
   Accordion,
-  Alert,
   Dialog,
   Icon,
+  Notice,
   Page,
   SizableText,
   Skeleton,
@@ -818,7 +818,7 @@ function ManageAccountActivityContent({ wallets }: { wallets: IDBWallet[] }) {
   return (
     <>
       {shouldShowAlert ? (
-        <Alert
+        <Notice
           mx="$5"
           mb="$2"
           type="warning"

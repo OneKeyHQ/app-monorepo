@@ -17,10 +17,10 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Form,
   Icon,
+  Notice,
   Page,
   ScrollView,
   SizableText,
@@ -1918,7 +1918,7 @@ function SendDataInputContainer() {
         ) : null}
       </YStack>
       {toSimilarAddress ? (
-        <Alert
+        <Notice
           type="warning"
           announce
           title={intl.formatMessage({

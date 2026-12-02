@@ -5,12 +5,12 @@ import { useIntl } from 'react-intl';
 
 import type { IBadgeType, IPopoverProps } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -679,7 +679,7 @@ function PortfolioInfo({
           ) : null}
 
           {Number(babylonOverflow) > 0 ? (
-            <Alert
+            <Notice
               type="critical"
               title={intl.formatMessage(
                 {

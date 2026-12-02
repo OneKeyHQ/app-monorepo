@@ -11,13 +11,13 @@ import {
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
-  Alert,
   AnimatePresence,
   Button,
   Dialog,
   HeightTransition,
   Icon,
   LinearGradient,
+  Notice,
   SizableText,
   Toast,
   XStack,
@@ -1623,7 +1623,7 @@ function FinalizeWalletSetupPage({
                   id: ETranslations.failed_to_create_wallet,
                 })}
               </SizableText>
-              <Alert
+              <Notice
                 type="critical"
                 announce
                 title={intl.formatMessage(

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Stack } from '@onekeyhq/components';
+import { Notice, Stack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INotificationPermissionRecoveryResult } from '@onekeyhq/shared/types/notification';
@@ -208,7 +208,7 @@ function BasicNotificationPermissionRecoveryAlert({
       {scene === 'home' ? (
         // On the home page it can be closed, so the whole bar does the action,
         // and a press while it runs is let go.
-        <Alert
+        <Notice
           {...alertProps}
           onClose={handleClose}
           action={{
@@ -221,7 +221,7 @@ function BasicNotificationPermissionRecoveryAlert({
           }}
         />
       ) : (
-        <Alert
+        <Notice
           {...alertProps}
           action={{ ...action, isPrimaryLoading: isActionLoading }}
         />

@@ -14,13 +14,13 @@ import { Keyboard } from 'react-native';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
-  AlertGroup,
   Button,
   Dialog,
   HeightTransition,
   Icon,
   IconButton,
+  Notice,
+  NoticeGroup,
   SizableText,
   Skeleton,
   Stack,
@@ -924,7 +924,7 @@ export function UniversalWithdraw({
     });
   }, []);
 
-  // Alert action for a tip button: cancel-withdrawal keeps its existing
+  // Notice action for a tip button: cancel-withdrawal keeps its existing
   // handler; a popup button opens the explainer dialog. Other/no button → no
   // action rendered.
   const buildTipAlertAction = useCallback(
@@ -3471,7 +3471,7 @@ export function UniversalWithdraw({
               return null;
             if (canInlinePathClaim(box)) {
               return (
-                <Alert
+                <Notice
                   key={`claim-tip-${box.withdrawType ?? index}`}
                   type={resolveEarnAlertType(box.tip.type)}
                   renderTitle={() => (
@@ -3499,7 +3499,7 @@ export function UniversalWithdraw({
                 token={claimData.token.info}
                 onActionSuccess={() => setClaimRefreshKey((key) => key + 1)}
                 trigger={({ onPress: onClaimPress, disabled }) => (
-                  <Alert
+                  <Notice
                     type={resolveEarnAlertType(box.tip?.type)}
                     renderTitle={() => (
                       <EarnText text={box.tip?.text} size="$bodyMdMedium" />
@@ -3532,7 +3532,7 @@ export function UniversalWithdraw({
         ) : null}
       </HeightTransition>
       {isCheckAmountMessageError && checkAmountFetchFailed ? (
-        <Alert
+        <Notice
           type="critical"
           announce
           title={amountErrorText}
@@ -3542,7 +3542,7 @@ export function UniversalWithdraw({
           }}
         />
       ) : null}
-      <AlertGroup>
+      <NoticeGroup>
         {[
           { key: 'path-tip', tip: inlinePathTip },
           { key: 'form-tip', tip: formTransactionTip },
@@ -3563,7 +3563,7 @@ export function UniversalWithdraw({
             protocolInfo &&
             tokenInfo
           ) ? (
-            <Alert
+            <Notice
               key={key}
               type={resolveEarnAlertType(tip.type)}
               renderTitle={() => (
@@ -3584,7 +3584,7 @@ export function UniversalWithdraw({
         )}
 
         {remainingLessThanMinAmountWarning ? (
-          <Alert
+          <Notice
             type="warning"
             announce
             description={intl.formatMessage(
@@ -3595,7 +3595,7 @@ export function UniversalWithdraw({
         ) : null}
         {hasCurrentCheckAmountAlerts
           ? checkAmountAlerts.map((alert, index) => (
-              <Alert
+              <Notice
                 key={index}
                 {...getCheckAmountAlertProps(alert)}
                 action={
@@ -3622,7 +3622,7 @@ export function UniversalWithdraw({
               />
             ))
           : null}
-      </AlertGroup>
+      </NoticeGroup>
       <NativeFeeTopUp
         accountId={accountId}
         networkId={networkId}
@@ -3644,7 +3644,7 @@ export function UniversalWithdraw({
       {amountUnit === 'shares' &&
       !isCancelWithdrawal &&
       (withdrawAssetsStatus === 'error' || withdrawAssetsStatus === 'empty') ? (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id:
@@ -3665,7 +3665,7 @@ export function UniversalWithdraw({
         />
       ) : null}
       {requiresConfirmedWithdrawal && useApprove && allowanceError ? (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,

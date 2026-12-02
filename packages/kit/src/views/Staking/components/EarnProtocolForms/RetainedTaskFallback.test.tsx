@@ -32,7 +32,7 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({ action }: { action: { onPrimaryPress: () => void } }) => (
+  Notice: ({ action }: { action: { onPrimaryPress: () => void } }) => (
     <button onClick={action.onPrimaryPress}>Retry assets</button>
   ),
   Button: ({

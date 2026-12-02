@@ -18,7 +18,7 @@ const mockSpotlight: { data: Partial<Record<ESpotlightTour, number>> } = {
 const mockUpdateTourTimes = jest.fn();
 
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({
+  Notice: ({
     type,
     title,
     renderTitle,
@@ -38,7 +38,7 @@ jest.mock('@onekeyhq/components', () => ({
       ) : null}
     </div>
   ),
-  AlertGroup: ({ children }: { children?: ReactNode }) => {
+  NoticeGroup: ({ children }: { children?: ReactNode }) => {
     const { Children } = jest.requireActual<typeof import('react')>('react');
     return Children.toArray(children).length ? (
       <div data-testid="group">{children}</div>

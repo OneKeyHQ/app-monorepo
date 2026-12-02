@@ -209,7 +209,7 @@ export function EarnPlatformBonusSection({
   protocolInfo?: IProtocolInfo;
   tokenInfo?: IEarnTokenInfo;
   // 'card': bordered card on app/white background (deposit/withdraw modal).
-  // 'alert': the Alert's own surface (protocol details page).
+  // 'alert': the Notice's own surface (protocol details page).
   appearance?: 'card' | 'alert';
 }) {
   const media = useMedia();

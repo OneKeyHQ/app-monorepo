@@ -13,12 +13,12 @@ import type { ReactElement, ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   Badge,
   Button,
   Dialog,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Skeleton,
@@ -496,7 +496,7 @@ function PrimeInfiniPaymentCompletionStatus({
             })}
           </SizableText>
           {hasError ? (
-            <Alert
+            <Notice
               testID="prime-infini-payment-completion-error"
               type="critical"
               announce
@@ -583,7 +583,7 @@ function PrimeInfiniPaymentUnavailableSelection({
           <PrimeInfiniSelectorChevron />
         </ListItem>
       </YStack>
-      <Alert type="critical" title={errorTitle} />
+      <Notice type="critical" title={errorTitle} />
       <PrimeInfiniPaymentFooter
         onConfirmText={intl.formatMessage({
           id: ETranslations.global_retry,
@@ -643,8 +643,8 @@ function PrimeInfiniExistingPaymentChoice({
   return (
     <>
       <YStack gap="$4">
-        <AlertGroup>
-          <Alert
+        <NoticeGroup>
+          <Notice
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.prime_unfinished_payment__title,
@@ -658,7 +658,7 @@ function PrimeInfiniExistingPaymentChoice({
             // could not be reached for this invoice. Presenting them as current
             // would let someone read a stale "0 confirming" as proof they never
             // paid, which is exactly the judgement this screen asks them to make.
-            <Alert
+            <Notice
               type="critical"
               title={intl.formatMessage({
                 id: ETranslations.prime_payment_refresh_failed__title,
@@ -668,7 +668,7 @@ function PrimeInfiniExistingPaymentChoice({
               })}
             />
           ) : null}
-        </AlertGroup>
+        </NoticeGroup>
         <YStack
           gap="$3"
           p="$4"
@@ -4318,9 +4318,9 @@ function PrimeInfiniWalletPaymentContent({
         />
       </YStack>
 
-      <AlertGroup>
+      <NoticeGroup>
         {accountId && !isOwnAccount ? (
-          <Alert
+          <Notice
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.perp_trade_button_account_unsupported,
@@ -4328,7 +4328,7 @@ function PrimeInfiniWalletPaymentContent({
           />
         ) : null}
         {accountSyncFailed || hasBalanceError ? (
-          <Alert
+          <Notice
             type="critical"
             title={
               balanceErrorMessage ??
@@ -4338,18 +4338,18 @@ function PrimeInfiniWalletPaymentContent({
         ) : null}
 
         {inlinePaymentErrorTitle ? (
-          <Alert type="critical" announce title={inlinePaymentErrorTitle} />
+          <Notice type="critical" announce title={inlinePaymentErrorTitle} />
         ) : null}
 
         {isCurrentBalanceInsufficient ? (
-          <Alert
+          <Notice
             type="critical"
             title={intl.formatMessage({
               id: ETranslations.swap_page_button_insufficient_balance,
             })}
           />
         ) : null}
-      </AlertGroup>
+      </NoticeGroup>
 
       {platformEnv.isDev && displayPayment ? (
         <YStack testID="prime-infini-payment-id" gap="$1">

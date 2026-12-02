@@ -1,17 +1,17 @@
 import { useIntl } from 'react-intl';
 
-import type { IAlertProps } from '@onekeyhq/components';
-import { Alert } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 function DAppSignMessageAlert({
   signMessageAlertProps,
 }: {
-  signMessageAlertProps?: IAlertProps;
+  signMessageAlertProps?: INoticeProps;
 }) {
   const intl = useIntl();
   return (
-    <Alert
+    <Notice
       fullBleed
       {...(signMessageAlertProps ?? {
         type: 'critical',

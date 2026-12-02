@@ -13,10 +13,10 @@ import { useIntl } from 'react-intl';
 import { useThrottledCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
   Divider,
   Empty,
+  Notice,
   SizableText,
   Skeleton,
   Toast,
@@ -2525,7 +2525,7 @@ function DeFiListBlock({
         {hasError &&
         !isRefreshing &&
         confirmedSnapshotOwnerKey !== currentOwnerKey ? (
-          <Alert
+          <Notice
             type="critical"
             // The table layout's container already insets its content.
             mx={tableLayout ? undefined : '$pagePadding'}

@@ -27,8 +27,8 @@ jest.mock('@onekeyhq/components', () => {
     return <div data-testid={testID}>{children}</div>;
   }
   return {
-    Alert: Container,
-    AlertGroup: Container,
+    Notice: Container,
+    NoticeGroup: Container,
     HeightTransition: Container,
     SizableText: Container,
     Stack: Container,

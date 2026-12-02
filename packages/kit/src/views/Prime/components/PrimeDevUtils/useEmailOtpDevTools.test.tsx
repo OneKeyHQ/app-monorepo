@@ -112,7 +112,7 @@ jest.mock('@onekeyhq/components', () => {
     ),
     XStack: Container,
     Toast: { success: jest.fn(), error: jest.fn() },
-    Alert: ({
+    Notice: ({
       description,
       action,
     }: {

@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
-import type { IAlertProps } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
 import {
   Divider,
   Page,
@@ -241,12 +241,12 @@ function SignMessageModal() {
     ],
   );
 
-  const getSignMessageAlertProps = (): IAlertProps | undefined => {
+  const getSignMessageAlertProps = (): INoticeProps | undefined => {
     if (!isSignTypedDataV3orV4Method) {
       return undefined;
     }
 
-    let type: IAlertProps['type'] = 'info';
+    let type: INoticeProps['type'] = 'info';
     let messageType = 'signTypedData';
 
     if (isPermitSignMethod || isOrderSignMethod) {

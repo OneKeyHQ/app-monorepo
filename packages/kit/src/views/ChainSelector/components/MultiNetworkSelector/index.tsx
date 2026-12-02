@@ -3,11 +3,11 @@ import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Checkbox,
   Divider,
   Empty,
   type IPageScreenProps,
+  Notice,
   Page,
   SizableText,
   Spinner,
@@ -229,7 +229,7 @@ export function MultiNetworkSelector({
           ) : null}
           {!isLoading && !hasError ? (
             <Stack gap="$4">
-              {topAlert ? <Alert type="info" title={topAlert.title} /> : null}
+              {topAlert ? <Notice type="info" title={topAlert.title} /> : null}
               {visibleNetworks.length ? (
                 <Stack>
                   <ListItem

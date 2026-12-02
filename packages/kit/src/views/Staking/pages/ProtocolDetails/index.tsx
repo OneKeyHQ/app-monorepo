@@ -415,7 +415,7 @@ const ProtocolDetailsPage = () => {
       />
       <Page.Body pb="$5">
         {/* {result?.buttons?.addInviteCode && isShowAlert ? (
-          <Alert
+          <Notice
             type="success"
             icon="GiftOutline"
             mb="$3"

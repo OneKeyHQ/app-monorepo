@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useAccountSelectorContextData } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -141,7 +141,7 @@ export function DeprecatedWalletBanner({
   const showActions = Boolean(replacementWallet) || editable;
 
   return (
-    <Alert
+    <Notice
       type="warning"
       mx="$5"
       mb="$2"

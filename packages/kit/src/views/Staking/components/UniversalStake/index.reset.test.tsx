@@ -210,8 +210,8 @@ jest.mock('@onekeyhq/components', () => {
     Page,
     Accordion,
     Popover,
-    AlertGroup: Container,
-    Alert: ({
+    NoticeGroup: Container,
+    Notice: ({
       action,
       title,
       type,

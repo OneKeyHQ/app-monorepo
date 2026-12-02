@@ -232,7 +232,7 @@ jest.mock('@onekeyhq/components', () => {
   }) => React.createElement('div', { 'data-testid': testID }, children);
 
   return {
-    Alert: ({
+    Notice: ({
       title,
       description,
       descriptionComponent,

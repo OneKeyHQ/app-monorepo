@@ -1,8 +1,8 @@
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
+  Notice,
   SizableText,
   Skeleton,
   XStack,
@@ -132,7 +132,7 @@ export function EModeImpactSection({
         )}
       </YStack>
       {atRisk ? (
-        <Alert
+        <Notice
           type="critical"
           announce
           title={intl.formatMessage({

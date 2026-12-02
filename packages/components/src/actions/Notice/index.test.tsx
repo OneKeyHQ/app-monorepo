@@ -6,13 +6,13 @@
 import type { ReactNode, Ref } from 'react';
 import { createRef } from 'react';
 
-import { Alert, AlertGroup } from '.';
+import { Notice, NoticeGroup } from '.';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { IAlertProps, IAlertType } from '.';
+import type { INoticeProps, INoticeType } from '.';
 import type { TamaguiElement } from '../../shared/tamagui';
 
 type IMockBoxProps = {
@@ -145,12 +145,12 @@ function getTextColumn() {
   return screen.getByText('Title').parentElement as HTMLElement;
 }
 
-describe('Alert props', () => {
-  it('do not let an alert say too little or draw itself', () => {
+describe('Notice props', () => {
+  it('do not let a notice say too little or draw itself', () => {
     const title = 'Title';
     const renderTitle = () => <b>Title</b>;
     // The type check is the assertion here: each line has to fail it.
-    const misuses: IAlertProps[] = [
+    const misuses: INoticeProps[] = [
       // @ts-expect-error -- no type
       { title },
       // @ts-expect-error -- nothing to say
@@ -208,24 +208,24 @@ describe('Alert props', () => {
   });
 });
 
-describe('Alert icon', () => {
-  it.each<[IAlertType, string, string]>([
+describe('Notice icon', () => {
+  it.each<[INoticeType, string, string]>([
     ['critical', 'icon-ErrorSolid', '$iconCritical'],
     ['warning', 'icon-ErrorOutline', '$iconCaution'],
     ['info', 'icon-InfoCircleOutline', '$textInfo'],
     ['success', 'icon-CheckRadioOutline', '$iconSuccess'],
   ])('gives %s its own', (type, testID, color) => {
-    render(<Alert type={type} title="Title" />);
+    render(<Notice type={type} title="Title" />);
     expect(screen.getByTestId(testID).dataset.color).toBe(color);
   });
 
   it('leaves the default type without one', () => {
-    render(<Alert type="default" title="Title" />);
+    render(<Notice type="default" title="Title" />);
     expect(screen.queryByTestId(/^icon-/)).toBeNull();
   });
 
   it('keeps the color of the type for an icon of the caller', () => {
-    render(<Alert type="info" icon="BellOutline" title="Title" />);
+    render(<Notice type="info" icon="BellOutline" title="Title" />);
     expect(screen.getByTestId('icon-BellOutline').dataset.color).toBe(
       '$textInfo',
     );
@@ -233,22 +233,22 @@ describe('Alert icon', () => {
   });
 
   it('draws a type it does not know like the default one', () => {
-    render(<Alert type={'danger' as IAlertType as 'info'} title="Title" />);
+    render(<Notice type={'danger' as INoticeType as 'info'} title="Title" />);
     expect(screen.getByText('Title')).toBeTruthy();
     expect(screen.queryByTestId(/^icon-/)).toBeNull();
   });
 });
 
-describe('Alert text', () => {
+describe('Notice text', () => {
   it('only subdues a description that has a heading above it', () => {
-    const { rerender } = render(<Alert type="info" description="Body" />);
+    const { rerender } = render(<Notice type="info" description="Body" />);
     expect(screen.getByText('Body').dataset.color).toBe('$text');
 
-    rerender(<Alert type="info" title="Title" description="Body" />);
+    rerender(<Notice type="info" title="Title" description="Body" />);
     expect(screen.getByText('Body').dataset.color).toBe('$textSubdued');
 
     rerender(
-      <Alert
+      <Notice
         type="info"
         renderTitle={() => <b>Custom</b>}
         description="Body"
@@ -259,14 +259,14 @@ describe('Alert text', () => {
 
   it('forwards its ref', () => {
     const ref = createRef<TamaguiElement>();
-    render(<Alert ref={ref} type="info" title="Title" testID="notice" />);
+    render(<Notice ref={ref} type="info" title="Title" testID="notice" />);
     expect(ref.current).toBe(screen.getByTestId('notice'));
   });
 });
 
-describe('Alert action', () => {
-  it('is a button next to the text when the alert cannot be closed', () => {
-    render(<Alert type="info" title="Title" action={action} />);
+describe('Notice action', () => {
+  it('is a button next to the text when the notice cannot be closed', () => {
+    render(<Notice type="info" title="Title" action={action} />);
     const button = screen.getByTestId('alert-primary-btn');
     expect(button.dataset.variant).toBe('secondary');
     expect(getTextColumn().contains(button)).toBe(false);
@@ -275,7 +275,7 @@ describe('Alert action', () => {
   });
 
   it('puts two buttons under the text', () => {
-    render(<Alert type="info" title="Title" action={twoActions} />);
+    render(<Notice type="info" title="Title" action={twoActions} />);
     const button = screen.getByTestId('alert-primary-btn');
     expect(getTextColumn().contains(button)).toBe(true);
   });
@@ -284,7 +284,7 @@ describe('Alert action', () => {
     const onPrimaryPress = jest.fn();
     const onSecondaryPress = jest.fn();
     render(
-      <Alert
+      <Notice
         type="info"
         title="Title"
         action={{
@@ -331,7 +331,7 @@ describe('Alert action', () => {
     it('stays beside the text while the text takes two lines there', () => {
       textHeight.mockReturnValue(TWO_LINES);
       const { container } = render(
-        <Alert type="info" title="Title" description="Body" action={action} />,
+        <Notice type="info" title="Title" description="Body" action={action} />,
       );
       expect(placementOf(container)).toBe('row');
     });
@@ -339,7 +339,7 @@ describe('Alert action', () => {
     it('goes under the text when the text would take more', () => {
       textHeight.mockReturnValue(THREE_LINES);
       const { container } = render(
-        <Alert type="info" title="Title" action={action} />,
+        <Notice type="info" title="Title" action={action} />,
       );
       expect(placementOf(container)).toBe('column');
       expect(
@@ -350,35 +350,35 @@ describe('Alert action', () => {
     it('measures again for other words, but not when the button loads', () => {
       textHeight.mockReturnValue(TWO_LINES);
       const { container, rerender } = render(
-        <Alert type="info" title="Title" action={action} />,
+        <Notice type="info" title="Title" action={action} />,
       );
       textHeight.mockReturnValue(THREE_LINES);
-      rerender(<Alert type="info" title="Title" action={loadingAction} />);
+      rerender(<Notice type="info" title="Title" action={loadingAction} />);
       expect(placementOf(container)).toBe('row');
 
       rerender(
-        <Alert type="info" title="A longer title" action={loadingAction} />,
+        <Notice type="info" title="A longer title" action={loadingAction} />,
       );
       expect(placementOf(container)).toBe('column');
     });
   });
 
   it('leaves the second action quiet unless it weighs the same', () => {
-    render(<Alert type="info" title="Title" action={twoActions} />);
+    render(<Notice type="info" title="Title" action={twoActions} />);
     expect(screen.getByTestId('alert-secondary-btn').dataset.variant).toBe(
       'tertiary',
     );
   });
 });
 
-describe('Alert that can be closed and has an action', () => {
+describe('Notice that can be closed and has an action', () => {
   afterEach(() => {
     platformEnv.isRuntimeBrowser = true;
   });
 
   function renderBar(onPrimaryPress = jest.fn(), onClose = jest.fn()) {
     render(
-      <Alert
+      <Notice
         type="info"
         title="Title"
         description="Body"
@@ -423,7 +423,7 @@ describe('Alert that can be closed and has an action', () => {
   it('sets the words apart from the text they end', () => {
     const colorOfWords = (props: { title?: string; description?: string }) => {
       const { unmount } = render(
-        <Alert
+        <Notice
           type="info"
           {...(props as { title: string })}
           action={action}
@@ -461,17 +461,17 @@ describe('Alert that can be closed and has an action', () => {
 
   it('is a button again once nothing can close it', () => {
     render(
-      <Alert type="info" title="Title" action={action} onClose={maybeClose} />,
+      <Notice type="info" title="Title" action={action} onClose={maybeClose} />,
     );
     expect(screen.getByTestId('alert-primary-btn').tagName).toBe('BUTTON');
     expect(screen.queryByLabelText('explore.dismiss')).toBeNull();
   });
 });
 
-describe('Alert close', () => {
+describe('Notice close', () => {
   it('hides right away and tells the caller', () => {
     const onClose = jest.fn();
-    render(<Alert type="info" title="Title" onClose={onClose} />);
+    render(<Notice type="info" title="Title" onClose={onClose} />);
     fireEvent.click(screen.getByLabelText('explore.dismiss'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Title')).toBeNull();
@@ -479,10 +479,10 @@ describe('Alert close', () => {
 });
 
 // A press is logged under the test id of its button, so these must not change.
-describe('Alert test ids', () => {
-  it('are the same for the buttons of every alert', () => {
+describe('Notice test ids', () => {
+  it('are the same for the buttons of every notice', () => {
     const { unmount } = render(
-      <Alert testID="notice" type="info" title="Title" action={twoActions} />,
+      <Notice testID="notice" type="info" title="Title" action={twoActions} />,
     );
     ['notice', 'alert-primary-btn', 'alert-secondary-btn'].forEach((testID) =>
       expect(screen.getByTestId(testID)).toBeTruthy(),
@@ -491,7 +491,7 @@ describe('Alert test ids', () => {
 
     // The bar that is pressed as a whole goes by the primary button's.
     render(
-      <Alert
+      <Notice
         testID="notice"
         type="info"
         title="Title"
@@ -503,7 +503,7 @@ describe('Alert test ids', () => {
   });
 
   it('leave the close button out', () => {
-    render(<Alert testID="notice" type="info" title="Title" onClose={noop} />);
+    render(<Notice testID="notice" type="info" title="Title" onClose={noop} />);
     expect(
       screen.getByLabelText('explore.dismiss').dataset.testid,
     ).toBeUndefined();
@@ -511,7 +511,7 @@ describe('Alert test ids', () => {
 
   it('are the ones the action brings, if it does', () => {
     render(
-      <Alert
+      <Notice
         testID="notice"
         type="info"
         title="Title"
@@ -527,7 +527,7 @@ describe('Alert test ids', () => {
   });
 });
 
-describe('Alert announcement', () => {
+describe('Notice announcement', () => {
   beforeEach(() => {
     mockAnnounce.mockClear();
   });
@@ -537,7 +537,7 @@ describe('Alert announcement', () => {
   });
 
   it('is left to the role on the web', () => {
-    render(<Alert type="critical" announce title="Title" />);
+    render(<Notice type="critical" announce title="Title" />);
     expect(screen.getByRole('alert').textContent).toBe('Title');
     expect(mockAnnounce).not.toHaveBeenCalled();
   });
@@ -545,10 +545,10 @@ describe('Alert announcement', () => {
   it('is made once on iOS and Android, and again for another text', () => {
     platformEnv.isNative = true;
     const { rerender } = render(
-      <Alert type="critical" announce title="Title" description="Body" />,
+      <Notice type="critical" announce title="Title" description="Body" />,
     );
     rerender(
-      <Alert
+      <Notice
         type="critical"
         announce
         title="Title"
@@ -558,15 +558,15 @@ describe('Alert announcement', () => {
     );
     expect(mockAnnounce.mock.calls).toEqual([['Title\nBody', { queue: true }]]);
 
-    rerender(<Alert type="critical" announce title="Another" />);
+    rerender(<Notice type="critical" announce title="Another" />);
     expect(mockAnnounce).toHaveBeenLastCalledWith('Another', { queue: true });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('is the text of the caller when the alert has none', () => {
+  it('is the text of the caller when the notice has none', () => {
     platformEnv.isNative = true;
     render(
-      <Alert
+      <Notice
         type="warning"
         announce="Title"
         renderTitle={() => <b>Title</b>}
@@ -575,42 +575,42 @@ describe('Alert announcement', () => {
     expect(mockAnnounce).toHaveBeenCalledWith('Title', { queue: true });
   });
 
-  it('stops once the alert is closed', () => {
+  it('stops once the notice is closed', () => {
     platformEnv.isNative = true;
     const { rerender } = render(
-      <Alert type="info" announce title="Title" onClose={noop} />,
+      <Notice type="info" announce title="Title" onClose={noop} />,
     );
     fireEvent.click(screen.getByLabelText('explore.dismiss'));
-    rerender(<Alert type="info" announce title="Another" onClose={noop} />);
+    rerender(<Notice type="info" announce title="Another" onClose={noop} />);
     expect(mockAnnounce).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])('has to be asked for (native: %s)', (isNative) => {
     platformEnv.isNative = isNative;
-    render(<Alert type="critical" title="Title" />);
+    render(<Notice type="critical" title="Title" />);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(mockAnnounce).not.toHaveBeenCalled();
   });
 });
 
-describe('AlertGroup', () => {
+describe('NoticeGroup', () => {
   it('renders nothing without alerts', () => {
     const { container } = render(
-      <AlertGroup>
+      <NoticeGroup>
         {null}
         {false}
         {[null, undefined]}
-      </AlertGroup>,
+      </NoticeGroup>,
     );
     expect(container.childElementCount).toBe(0);
   });
 
-  it('renders the alerts it has', () => {
+  it('renders the notices it has', () => {
     render(
-      <AlertGroup testID="group">
+      <NoticeGroup testID="group">
         {null}
-        <Alert type="info" title="Title" />
-      </AlertGroup>,
+        <Notice type="info" title="Title" />
+      </NoticeGroup>,
     );
     expect(screen.getByTestId('group').textContent).toBe('Title');
   });

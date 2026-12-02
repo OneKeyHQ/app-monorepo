@@ -2,7 +2,7 @@ import { memo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { getSwapQuoteTokenRisk } from '../../utils/swapQuoteRiskUtils';
@@ -17,7 +17,7 @@ function SwapQuoteRiskAlert(
   }
   const isHoneypot = risk === 'honeypot';
   return (
-    <Alert
+    <Notice
       testID="swap-token-risk-alert"
       type={isHoneypot ? 'critical' : 'warning'}
       title={intl.formatMessage({

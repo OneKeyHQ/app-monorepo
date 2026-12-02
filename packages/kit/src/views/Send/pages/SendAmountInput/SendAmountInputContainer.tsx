@@ -26,7 +26,6 @@ import {
 
 import {
   Accordion,
-  Alert,
   Badge,
   Button,
   DashText,
@@ -38,6 +37,7 @@ import {
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   NATIVE_HIT_SLOP,
+  Notice,
   NumberSizeableText,
   Page,
   ScrollView,
@@ -4618,7 +4618,7 @@ function SendAmountInputContainer({
     };
     if (autoSwitchInfo) {
       return (
-        <Alert
+        <Notice
           type="info"
           icon="SwitchHorOutline"
           announce
@@ -4646,7 +4646,7 @@ function SendAmountInputContainer({
       !isAddressTypeHidden
     ) {
       return (
-        <Alert
+        <Notice
           type="critical"
           announce
           title={intl.formatMessage({

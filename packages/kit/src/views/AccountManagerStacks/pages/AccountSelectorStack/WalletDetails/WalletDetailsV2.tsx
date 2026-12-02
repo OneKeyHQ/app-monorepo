@@ -12,8 +12,8 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -133,7 +133,7 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
+    <Notice
       type="warning"
       mx="$5"
       mb="$2"
@@ -1028,7 +1028,7 @@ function WalletDetailsViewV2({ num }: IWalletDetailsProps) {
         accountUtils.isHwWallet({
           walletId: presentedList.focusedWalletInfo?.wallet?.id,
         }) ? (
-          <Alert
+          <Notice
             type="warning"
             description={intl.formatMessage({
               id: ETranslations.global_web_access_for_hardware_wallet_disconnected,

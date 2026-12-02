@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EFirmwareType, HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
-import type { IAlertType, IStackProps } from '@onekeyhq/components';
+import type { INoticeType, IStackProps } from '@onekeyhq/components';
 import {
   Accordion,
-  Alert,
-  AlertGroup,
   Dialog,
   Icon,
+  Notice,
+  NoticeGroup,
   SizableText,
   Stack,
   XStack,
@@ -381,7 +381,7 @@ export function FirmwareChangeFirmwareWarn({
   )
     return null;
 
-  const tips: { content: string; type: IAlertType }[] = [];
+  const tips: { content: string; type: INoticeType }[] = [];
 
   if (firmwareInfo?.toFirmwareType === EFirmwareType.BitcoinOnly) {
     tips.push({
@@ -407,11 +407,11 @@ export function FirmwareChangeFirmwareWarn({
   });
 
   return (
-    <AlertGroup px="$5" pb="$5">
+    <NoticeGroup px="$5" pb="$5">
       {tips.map((item, index) => (
-        <Alert key={`${index}`} type={item.type} title={item.content} />
+        <Notice key={`${index}`} type={item.type} title={item.content} />
       ))}
-    </AlertGroup>
+    </NoticeGroup>
   );
 }
 

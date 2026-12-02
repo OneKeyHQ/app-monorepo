@@ -8,9 +8,9 @@ import { type IntlShape, useIntl } from 'react-intl';
 
 import {
   Accordion,
-  Alert,
   Button,
   Dialog,
+  Notice,
   NumberSizeableText,
   Page,
   SizableText,
@@ -616,7 +616,7 @@ function BulkRevoke() {
   const renderBulkRevokeAlert = useCallback(() => {
     return (
       <Stack pb="$2" px="$5">
-        <Alert
+        <Notice
           title={intl.formatMessage({
             id: ETranslations.wallet_approval_bulk_revoke_alert,
           })}

@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components/src/actions/Alert';
+import { Notice } from '@onekeyhq/components/src/actions/Notice';
 import { Toast } from '@onekeyhq/components/src/actions/Toast';
 import { Checkbox } from '@onekeyhq/components/src/forms/Checkbox';
 import { type IInputRef, Input } from '@onekeyhq/components/src/forms/Input';
@@ -403,7 +403,7 @@ function ConfirmStep({
     ETranslations.keyless_deletion_precheck__desc,
   ];
   const warnings = (
-    <Alert
+    <Notice
       type="warning"
       id="deletion-warnings"
       title={intl.formatMessage({

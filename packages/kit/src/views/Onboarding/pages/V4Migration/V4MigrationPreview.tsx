@@ -6,11 +6,11 @@ import { StyleSheet } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Dialog,
   Icon,
   Image,
+  Notice,
   Page,
   SectionList,
   SizableText,
@@ -429,7 +429,7 @@ export function V4MigrationPreview({
       />
       <Page.Body>
         <V4MigrationLogCopy>
-          <Alert
+          <Notice
             m="$5"
             mt="$2"
             type="warning"

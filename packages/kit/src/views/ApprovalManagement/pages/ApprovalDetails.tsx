@@ -6,12 +6,12 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import type { ICheckedState } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   IconButton,
   ListView,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -322,7 +322,7 @@ function ApprovalDetails() {
     return (
       <Stack>
         {approval.isRiskContract && approval.riskReason ? (
-          <Alert type="critical" title={approval.riskReason} mx="$5" mt="$2" />
+          <Notice type="critical" title={approval.riskReason} mx="$5" mt="$2" />
         ) : null}
         <XStack alignItems="center" gap="$6" padding="$5">
           <XStack flex={1} gap="$3" alignItems="center">

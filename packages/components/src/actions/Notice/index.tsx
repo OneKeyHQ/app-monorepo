@@ -40,14 +40,14 @@ import type {
 } from '../../primitives';
 import type { LayoutChangeEvent } from 'react-native';
 
-export type IAlertType =
+export type INoticeType =
   | 'info'
   | 'warning'
   | 'critical'
   | 'success'
   | 'default';
 
-export type IAlertTypeProps =
+export type INoticeTypeProps =
   | {
       /**
        * - `critical`: something failed, can't be submitted, or causes a loss.
@@ -68,7 +68,7 @@ export type IAlertTypeProps =
       icon?: IKeyOfIcons;
     };
 
-type IAlertTitle =
+type INoticeTitle =
   | {
       /** The notice itself, when it takes a sentence or two. */
       title: string | undefined;
@@ -81,7 +81,7 @@ type IAlertTitle =
 
 type INone<T> = { [K in keyof T]?: undefined };
 
-type IAlertBody = {
+type INoticeBody = {
   /** More about the title, or on its own a notice that takes a paragraph. */
   description?: string;
   /**
@@ -91,17 +91,17 @@ type IAlertBody = {
   descriptionComponent?: ReactNode;
 };
 
-/** What an alert that cannot be closed says. */
-type IAlertContentProps =
-  | (IAlertTitle & IAlertBody)
-  | ({ title?: undefined; renderTitle?: undefined } & IAlertBody &
+/** What a notice that cannot be closed says. */
+type INoticeContentProps =
+  | (INoticeTitle & INoticeBody)
+  | ({ title?: undefined; renderTitle?: undefined } & INoticeBody &
       ({ description: string } | { descriptionComponent: ReactNode }));
 
 /**
- * What an alert that can be closed says: text only, as the whole bar is what
+ * What a notice that can be closed says: text only, as the whole bar is what
  * is pressed.
  */
-type IAlertTextProps = INone<{
+type INoticeTextProps = INone<{
   renderTitle: unknown;
   descriptionComponent: unknown;
 }> &
@@ -110,14 +110,14 @@ type IAlertTextProps = INone<{
     | { title?: undefined; description: string }
   );
 
-type IAlertActionBase = {
-  /** What the action does, such as "View". The alert's text leaves it out. */
+type INoticeActionBase = {
+  /** What the action does, such as "View". The notice's text leaves it out. */
   primary: string;
   onPrimaryPress: () => void;
   primaryTestID?: string;
 };
 
-type IAlertSecondaryAction = {
+type INoticeSecondaryAction = {
   secondary: string | undefined;
   onSecondaryPress: () => void;
   isSecondaryDisabled?: boolean;
@@ -127,35 +127,35 @@ type IAlertSecondaryAction = {
 };
 
 /**
- * On an alert that cannot be closed: a button at the end of the bar while the
+ * On a notice that cannot be closed: a button at the end of the bar while the
  * text beside it takes two lines or fewer, and under the text when it would take
  * more; two always go under it.
  */
-type IAlertButtonAction = IAlertActionBase & {
+type INoticeButtonAction = INoticeActionBase & {
   isPrimaryLoading?: boolean;
   isPrimaryDisabled?: boolean;
-} & (IAlertSecondaryAction | INone<IAlertSecondaryAction>);
+} & (INoticeSecondaryAction | INone<INoticeSecondaryAction>);
 
 /**
- * On an alert that can be closed: the whole bar, with `primary` and a chevron
+ * On a notice that can be closed: the whole bar, with `primary` and a chevron
  * after the text.
  */
-type IAlertLinkAction = IAlertActionBase &
+type INoticeLinkAction = INoticeActionBase &
   INone<
     {
       isPrimaryLoading: boolean;
       isPrimaryDisabled: boolean;
-    } & IAlertSecondaryAction
+    } & INoticeSecondaryAction
   >;
 
-/** Where an alert goes. How it looks is its own business. */
-export type IAlertLayoutProps = Pick<
+/** Where a notice goes. How it looks is its own business. */
+export type INoticeLayoutProps = Pick<
   IStackProps,
   'm' | 'mx' | 'my' | 'mt' | 'mb' | 'flex' | 'w' | 'id' | 'testID'
 >;
 
 /**
- * How an alert looks follows from whether it can be closed and whether it has
+ * How a notice looks follows from whether it can be closed and whether it has
  * an action:
  * - neither: the text alone;
  * - an action only: a button, or two;
@@ -163,35 +163,35 @@ export type IAlertLayoutProps = Pick<
  * - both: the close button, and the whole bar does the action, whose words and
  *   a chevron end the text.
  */
-export type IAlertProps = IAlertTypeProps &
-  IAlertLayoutProps & {
+export type INoticeProps = INoticeTypeProps &
+  INoticeLayoutProps & {
     /** Only for announcements and dApp requests at the top of a page. */
     fullBleed?: boolean;
     /**
-     * Reads the alert out to screen readers when it shows up or changes. For the
+     * Reads the notice out to screen readers when it shows up or changes. For the
      * answer to what the user just did, when nothing else tells them: not for what
-     * is there when the page opens, nor for what updates on its own. An alert that
+     * is there when the page opens, nor for what updates on its own. A notice that
      * isn't made of plain text gives the text to read.
      */
     announce?: boolean | string;
   } & (
     | ({
         onClose?: undefined;
-        action?: IAlertButtonAction;
-      } & IAlertContentProps)
+        action?: INoticeButtonAction;
+      } & INoticeContentProps)
     | ({
         /**
-         * Makes the alert one that can be closed; it hides right away. Only for
-         * alerts that are safe to ignore, and the caller remembers that it was
+         * Makes the notice one that can be closed; it hides right away. Only for
+         * notices that are safe to ignore, and the caller remembers that it was
          * closed.
          */
         onClose?: () => void;
-        action?: IAlertLinkAction;
-      } & IAlertTextProps)
+        action?: INoticeLinkAction;
+      } & INoticeTextProps)
   );
 
-const AlertFrame = styled(XStack, {
-  name: 'Alert',
+const NoticeFrame = styled(XStack, {
+  name: 'Notice',
   paddingHorizontal: '$4',
   paddingVertical: '$3.5',
   alignItems: 'center',
@@ -205,7 +205,7 @@ const AlertFrame = styled(XStack, {
       true: {
         paddingHorizontal: '$pagePadding',
         borderRadius: 0,
-        // Full-bleed alerts stack at the top of a page; a neutral hairline
+        // Full-bleed notices stack at the top of a page; a neutral hairline
         // keeps two of them from merging into one block.
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: '$borderSubdued',
@@ -217,7 +217,7 @@ const AlertFrame = styled(XStack, {
 // On the neutral surface the icon is the only thing that shows the type. The
 // error icon is filled so it differs from the warning by shape, not only by hue.
 const TYPE_ICONS: Record<
-  IAlertType,
+  INoticeType,
   { name?: IKeyOfIcons; color: ColorTokens }
 > = {
   critical: { name: 'ErrorSolid', color: '$iconCritical' },
@@ -357,20 +357,20 @@ function useButtonPlacement({
 // into the padding, and its touch area before it with 9 to spare.
 const CLOSE_COLUMN_WIDTH = CONTROL_HEIGHT - CLOSE_OVERHANG + SLOP + 9;
 
-type IAlertButtonProps = Pick<
+type INoticeButtonProps = Pick<
   IButtonProps,
   'children' | 'testID' | 'onPress' | 'loading' | 'disabled' | 'hitSlop'
 > & { variant?: 'secondary' | 'tertiary' };
 
-// Buttons inside an alert sit one step darker than the standard ones, so they
-// stand out more from the alert's own $bgStrong surface. A loading button keeps
+// Buttons inside a notice sit one step darker than the standard ones, so they
+// stand out more from the notice's own $bgStrong surface. A loading button keeps
 // that fill but, like a disabled one, does not answer to hover or press; a
 // disabled button keeps the Button's own disabled colors.
 function getOnSurfaceButtonStyle({
   variant,
   disabled,
   loading,
-}: Pick<IAlertButtonProps, 'variant' | 'disabled' | 'loading'>) {
+}: Pick<INoticeButtonProps, 'variant' | 'disabled' | 'loading'>) {
   const isFilled = variant === 'secondary';
   if (loading) {
     return isFilled ? ({ bg: '$neutral5' } as const) : {};
@@ -390,7 +390,7 @@ function getOnSurfaceButtonStyle({
       } as const);
 }
 
-function AlertButton({ variant = 'secondary', ...props }: IAlertButtonProps) {
+function NoticeButton({ variant = 'secondary', ...props }: INoticeButtonProps) {
   return (
     // testID flows through {...props}.
     // oxlint-disable-next-line onekey/require-testid
@@ -406,7 +406,7 @@ function AlertButton({ variant = 'secondary', ...props }: IAlertButtonProps) {
   );
 }
 
-export const Alert = forwardRef<TamaguiElement, IAlertProps>(
+export const Notice = forwardRef<TamaguiElement, INoticeProps>(
   (
     {
       type,
@@ -435,7 +435,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
         ? [title, description].filter(Boolean).join('\n')
         : announce;
     useEffect(() => {
-      // On the web the role of the alert does this.
+      // On the web the alert role does this.
       if (platformEnv.isNative && announcement && !isClosed) {
         AccessibilityInfo.announceForAccessibilityWithOptions(announcement, {
           // After what is being read, such as the key that was just pressed.
@@ -445,7 +445,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
     }, [announcement, isClosed]);
 
     const buttonPlacement = useButtonPlacement({
-      // A single button on an alert that cannot be closed.
+      // A single button on a notice that cannot be closed.
       enabled: Boolean(action) && !onCloseProp && !action?.secondary,
       words: [title, description, action?.primary].join('\n'),
     });
@@ -469,7 +469,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
 
     const buttons = buttonAction ? (
       <>
-        <AlertButton
+        <NoticeButton
           testID={buttonAction.primaryTestID ?? 'alert-primary-btn'}
           hitSlop={hitSlop}
           onPress={buttonAction.onPrimaryPress}
@@ -477,9 +477,9 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
           disabled={buttonAction.isPrimaryDisabled}
         >
           {buttonAction.primary}
-        </AlertButton>
+        </NoticeButton>
         {buttonAction.secondary ? (
-          <AlertButton
+          <NoticeButton
             testID={buttonAction.secondaryTestID ?? 'alert-secondary-btn'}
             variant={buttonAction.secondaryVariant ?? 'tertiary'}
             hitSlop={hitSlop}
@@ -487,7 +487,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
             disabled={buttonAction.isSecondaryDisabled}
           >
             {buttonAction.secondary}
-          </AlertButton>
+          </NoticeButton>
         ) : null}
       </>
     ) : null;
@@ -672,7 +672,7 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
     }
 
     return (
-      <AlertFrame
+      <NoticeFrame
         ref={ref}
         fullBleed={fullBleed}
         role={announce && !platformEnv.isNative ? 'alert' : undefined}
@@ -706,21 +706,36 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
             />
           </Stack>
         ) : null}
-      </AlertFrame>
+      </NoticeFrame>
     );
   },
 );
-Alert.displayName = 'Alert';
+Notice.displayName = 'Notice';
 
 /**
- * Alerts that can show at the same time. Takes no room in its parent's gap when
+ * Notices that can show at the same time. Takes no room in its parent's gap when
  * there are none, which it can only tell from the children it is given: leave out
  * the ones that would render nothing, and don't wrap them in a fragment.
  */
-export function AlertGroup({ children, ...rest }: IYStackProps) {
+export function NoticeGroup({ children, ...rest }: IYStackProps) {
   return Children.toArray(children).length ? (
     <YStack gap="$2" {...rest}>
       {children}
     </YStack>
   ) : null;
 }
+
+// The names this component had before; kept for one release so that branches
+// written against them still build. Lint points new code to the names above.
+/** @deprecated Renamed to `Notice`. */
+export const Alert = Notice;
+/** @deprecated Renamed to `NoticeGroup`. */
+export const AlertGroup = NoticeGroup;
+/** @deprecated Renamed to `INoticeProps`. */
+export type IAlertProps = INoticeProps;
+/** @deprecated Renamed to `INoticeType`. */
+export type IAlertType = INoticeType;
+/** @deprecated Renamed to `INoticeTypeProps`. */
+export type IAlertTypeProps = INoticeTypeProps;
+/** @deprecated Renamed to `INoticeLayoutProps`. */
+export type IAlertLayoutProps = INoticeLayoutProps;

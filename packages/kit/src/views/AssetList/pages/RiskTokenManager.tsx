@@ -6,9 +6,9 @@ import { debounce, groupBy, keyBy, mapValues } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   LazyTooltip,
+  Notice,
   Page,
   Stack,
   Toast,
@@ -864,7 +864,7 @@ function RiskTokenManager() {
         }}
       />
       <Page.Body>
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.wallet_risk_assets_description,

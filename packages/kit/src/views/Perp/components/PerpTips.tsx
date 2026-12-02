@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, YStack } from '@onekeyhq/components';
+import { Notice, YStack } from '@onekeyhq/components';
 import { usePerpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -83,7 +83,7 @@ export function PerpTips() {
 
   return (
     <YStack>
-      <Alert
+      <Notice
         type="info"
         fullBleed
         title={perpConfigCommon?.perpBannerConfig?.title}

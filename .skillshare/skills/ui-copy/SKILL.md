@@ -62,7 +62,7 @@ disable-model-invocation: true
 
 **链接**：链接文字本身说明去向（了解手续费 / Learn about fees），不用「点击这里 / Click here」。
 
-**提示条（Alert）**：正文只写发生了什么、要怎么办，不写动作（查看 / View、了解更多 / Learn more），也不加箭头 ›。动作文字放 `action.primary`，由组件画在句尾或按钮上。
+**提示条（Notice）**：正文只写发生了什么、要怎么办，不写动作（查看 / View、了解更多 / Learn more），也不加箭头 ›。动作文字放 `action.primary`，由组件画在句尾或按钮上。
 
 ## 人称和词汇
 

@@ -239,7 +239,7 @@ jest.mock('@onekeyhq/components', () => {
     Content: Container,
     HeightAnimator: Container,
   });
-  const Alert = ({
+  const Notice = ({
     title,
     action,
     renderTitle,
@@ -263,8 +263,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Accordion,
     Page,
-    Alert,
-    AlertGroup: Container,
+    Notice,
+    NoticeGroup: Container,
     Button: ({
       children,
       onPress,

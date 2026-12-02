@@ -7,11 +7,11 @@ import { StyleSheet } from 'react-native';
 
 import type { IXStackProps } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Checkbox,
   Form,
   Input,
+  Notice,
   NumberSizeableText,
   ScrollView,
   SegmentControl,
@@ -2214,7 +2214,7 @@ function TxFeeEditor(props: IProps) {
         <Stack gap="$5">
           {renderFeeTypeSelector()}
           {currentFeeType === EFeeType.Custom && isDappSuggestedFeeInfo ? (
-            <Alert
+            <Notice
               icon="GasOutline"
               type="info"
               title={intl.formatMessage({

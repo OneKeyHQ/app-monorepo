@@ -1,13 +1,13 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export function FirmwareUpdateWarningMessage() {
   const intl = useIntl();
   return (
-    <Alert
+    <Notice
       type="warning"
       title={intl.formatMessage({
         id: platformEnv.isNative

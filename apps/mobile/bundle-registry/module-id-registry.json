@@ -18995,6 +18995,7 @@
     "packages/components/src/actions/InteractiveIcon/index.tsx": 20579,
     "packages/components/src/actions/LazyPopover.tsx": 7476,
     "packages/components/src/actions/LazyTooltip.tsx": 4499,
+    "packages/components/src/actions/Notice/index.tsx": 23233,
     "packages/components/src/actions/Pagination/index.tsx": 24153,
     "packages/components/src/actions/Pagination/usePagination.ts": 6891,
     "packages/components/src/actions/Popover/PopoverContent.native.tsx": 8002,

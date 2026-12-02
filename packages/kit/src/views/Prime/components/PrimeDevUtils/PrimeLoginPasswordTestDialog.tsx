@@ -9,10 +9,10 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Input,
+  Notice,
   Stack,
   Toast,
   XStack,
@@ -189,7 +189,7 @@ export function PrimeLoginPasswordTestDialog({
             ) : null}
             {errorMessage ? (
               <Stack px="$5" pb="$5">
-                <Alert
+                <Notice
                   type="critical"
                   description={errorMessage}
                   action={{

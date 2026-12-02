@@ -7,9 +7,9 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
-  AlertGroup,
   Image,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Stack,
@@ -289,12 +289,12 @@ export const UniversalClaim = ({
           <Stack position="absolute" w="100%" h="100%" zIndex={1} />
         ) : null}
       </Stack>
-      <AlertGroup>
+      <NoticeGroup>
         {isCheckAmountMessageError ? (
-          <Alert type="critical" announce title={checkAmountMessage} />
+          <Notice type="critical" announce title={checkAmountMessage} />
         ) : null}
         {checkAmountAlerts.map((alert, index) => (
-          <Alert
+          <Notice
             key={index}
             {...getCheckAmountAlertProps(alert)}
             action={
@@ -320,7 +320,7 @@ export const UniversalClaim = ({
             }
           />
         ))}
-      </AlertGroup>
+      </NoticeGroup>
       <CalculationList>
         {receiving ? (
           <CalculationListItem>

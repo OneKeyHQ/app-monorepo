@@ -1,4 +1,4 @@
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 
 interface ISwapProErrorAlertProps {
   type?: 'warning' | 'critical';
@@ -14,7 +14,7 @@ const SwapProErrorAlert = ({
   if (!title && !message) {
     return null;
   }
-  return <Alert type={type} title={title} description={message} />;
+  return <Notice type={type} title={title} description={message} />;
 };
 
 export default SwapProErrorAlert;

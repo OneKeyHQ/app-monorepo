@@ -1,4 +1,4 @@
-import { Alert, Icon, XStack, YStack } from '@onekeyhq/components';
+import { Icon, Notice, XStack, YStack } from '@onekeyhq/components';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type {
   IEarnActionIcon,
@@ -31,7 +31,7 @@ export function GridItem({
 }) {
   if (type === 'info') {
     return (
-      <Alert
+      <Notice
         type="info"
         m="$3"
         flex={1}
@@ -46,7 +46,7 @@ export function GridItem({
 
   if (type === 'alert') {
     return (
-      <Alert
+      <Notice
         type="critical"
         m="$3"
         flex={1}

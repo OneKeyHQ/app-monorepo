@@ -18,10 +18,10 @@ import type {
 } from '@onekeyhq/components';
 import {
   ActionList,
-  Alert,
   Divider,
   Empty,
   ListView,
+  Notice,
   Page,
   SizableText,
   Skeleton,
@@ -1116,7 +1116,7 @@ const SwapTokenSelectPage = ({
               pb={useDesktopTokenSelector ? '$0' : '$2'}
               mx={useDesktopTokenSelector ? '$4' : '$0'}
             >
-              <Alert
+              <Notice
                 fullBleed
                 type="warning"
                 title={intl.formatMessage({

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { ISizableTextProps } from '@onekeyhq/components';
-import { Alert, Badge, SizableText, XStack } from '@onekeyhq/components';
+import { Badge, Notice, SizableText, XStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 
 export interface ICountDownCalendarAlertProps {
@@ -91,7 +91,7 @@ export function CountDownCalendarAlert({
   const shouldShowHours = timeLeft.days > 0 || timeLeft.hours > 0;
 
   return (
-    <Alert
+    <Notice
       type="info"
       icon="Calendar3HistoryOutline"
       descriptionComponent={

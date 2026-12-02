@@ -4,8 +4,8 @@ import { CommonActions, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -127,7 +127,7 @@ function RedeemSuccessPage() {
             />
           </YStack>
 
-          <Alert
+          <Notice
             type="info"
             icon="ClockTimeHistoryOutline"
             title={intl.formatMessage({

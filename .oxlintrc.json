@@ -491,8 +491,10 @@
     "onekey/no-non-worklet-call-in-worklet": "error",
     // Prevent DEP0005 warnings from new Buffer()/Buffer() in source.
     "onekey/no-deprecated-buffer-constructor": "error",
-    // An Alert's action is the one thing in it that can be pressed.
-    "onekey/alert-content-no-press": "error"
+    // A Notice's action is the one thing in it that can be pressed.
+    "onekey/notice-content-no-press": "error",
+    // Alert was renamed to Notice; the old names stay exported for a release.
+    "onekey/no-renamed-notice-import": "error"
   },
   // Package-specific rules (migrated from ESLint overrides)
   "overrides": [

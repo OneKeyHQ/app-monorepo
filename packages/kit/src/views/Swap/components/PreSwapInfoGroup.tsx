@@ -5,9 +5,9 @@ import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
   Image,
+  Notice,
   NumberSizeableText,
   Popover,
   Select,
@@ -456,7 +456,7 @@ const PreSwapInfoGroup = ({
         />
       ) : null}
       {shouldShowLowSlippageWarning ? (
-        <Alert
+        <Notice
           testID="swap-native-btc-low-slippage-alert"
           type="warning"
           title={intl.formatMessage({

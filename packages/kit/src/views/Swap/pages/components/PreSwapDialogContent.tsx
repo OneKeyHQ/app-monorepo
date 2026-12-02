@@ -12,12 +12,12 @@ import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -1387,7 +1387,7 @@ const PreSwapDialogContent = ({
           ) : null}
 
           {showMarketableFillTip ? (
-            <Alert
+            <Notice
               type="warning"
               title={intl.formatMessage({
                 id: ETranslations.limit_marketable_fill_tip,

@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IAlertTypeProps } from '@onekeyhq/components';
-import { Alert, Dialog } from '@onekeyhq/components';
+import type { INoticeTypeProps } from '@onekeyhq/components';
+import { Dialog, Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EHostSecurityLevel,
@@ -38,7 +38,7 @@ function DAppRiskyAlert({
   hideSecurityAlert?: boolean;
 }) {
   const intl = useIntl();
-  const riskStyle = useMemo<IAlertTypeProps>(() => {
+  const riskStyle = useMemo<INoticeTypeProps>(() => {
     const defaultStyle = { type: 'info' } as const;
     if (!urlSecurityInfo?.level) {
       return defaultStyle;
@@ -74,7 +74,7 @@ function DAppRiskyAlert({
   }
 
   return (
-    <Alert
+    <Notice
       testID={DAppConnectionTestIDs.RiskyAlert}
       fullBleed
       {...riskStyle}

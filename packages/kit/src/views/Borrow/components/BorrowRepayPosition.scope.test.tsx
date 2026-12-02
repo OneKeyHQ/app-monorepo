@@ -38,7 +38,8 @@ jest.mock('@onekeyhq/components', () => {
     FooterActions: () => null,
   });
   return {
-    Alert: ({ title }: { title?: string }) =>
+    NoticeGroup: Box,
+    Notice: ({ title }: { title?: string }) =>
       React.createElement('div', null, title),
     Dialog: {},
     Divider: Box,

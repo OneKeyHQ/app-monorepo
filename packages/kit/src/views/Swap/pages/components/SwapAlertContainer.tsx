@@ -2,8 +2,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IAlertTypeProps } from '@onekeyhq/components';
-import { Alert, AlertGroup, Toast } from '@onekeyhq/components';
+import type { INoticeTypeProps } from '@onekeyhq/components';
+import { Notice, NoticeGroup, Toast } from '@onekeyhq/components';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import {
   useSwapActions,
@@ -104,7 +104,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       action,
       icon,
       isAccountNetworkUnsupported,
-    }: ISwapAlertState): IAlertTypeProps => {
+    }: ISwapAlertState): INoticeTypeProps => {
       // Nothing has failed here: the user has something to do first.
       if (
         isAccountNetworkUnsupported ||
@@ -174,7 +174,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       ) {
         const { wrappedToken } = item.action.actionData;
         return (
-          <Alert
+          <Notice
             key={index}
             {...getAlertTypeProps(item)}
             title={title}
@@ -196,7 +196,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       }
 
       return (
-        <Alert
+        <Notice
           key={index}
           {...getAlertTypeProps(item)}
           title={title || message}
@@ -235,7 +235,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
   const alertNodes = (
     haveErrorAlert ? alertsSorted.toReversed() : alertsSorted
   ).map((item, index) => createAlert(item, index));
-  return <AlertGroup>{alertNodes}</AlertGroup>;
+  return <NoticeGroup>{alertNodes}</NoticeGroup>;
 };
 
 export default memo(SwapAlertContainer);

@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/components', () => {
   }
 
   return {
-    Alert: () => null,
+    Notice: () => null,
     Divider: () => null,
     Icon: () => null,
     IconButton: () => null,

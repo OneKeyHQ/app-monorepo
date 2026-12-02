@@ -5,13 +5,13 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
-  AlertGroup,
   Dialog,
   Divider,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   Popover,
   SegmentControl,
@@ -1151,13 +1151,13 @@ function RepayWithCollateralForm({
             </Stack>
           </Stack>
 
-          <AlertGroup>
+          <NoticeGroup>
             {isCheckAmountMessageError ? (
-              <Alert type="critical" announce title={checkAmountMessage} />
+              <Notice type="critical" announce title={checkAmountMessage} />
             ) : null}
 
             {isRepayBlocked ? (
-              <Alert
+              <Notice
                 type="critical"
                 announce
                 title={intl.formatMessage({
@@ -1170,7 +1170,7 @@ function RepayWithCollateralForm({
             ) : null}
 
             {effectiveNeedsSetupLut ? (
-              <Alert
+              <Notice
                 type="info"
                 title={intl.formatMessage({
                   id: ETranslations.defi_account_activation_fee_notice,
@@ -1180,7 +1180,7 @@ function RepayWithCollateralForm({
 
             {checkAmountAlerts.length > 0
               ? checkAmountAlerts.map((alert, index) => (
-                  <Alert
+                  <Notice
                     key={`${alert.type}-${index}`}
                     {...getCheckAmountAlertProps(alert)}
                     action={
@@ -1207,7 +1207,7 @@ function RepayWithCollateralForm({
                   />
                 ))
               : null}
-          </AlertGroup>
+          </NoticeGroup>
 
           <YStack
             p="$3.5"

@@ -3,8 +3,8 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { IAlertType } from '@onekeyhq/components';
-import { Alert, AlertGroup } from '@onekeyhq/components';
+import type { INoticeType } from '@onekeyhq/components';
+import { Notice, NoticeGroup } from '@onekeyhq/components';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -115,7 +115,7 @@ function TxConfirmAlert(props: IProps) {
 
   // Keep the last error message across retry cycles. The estimate flow resets
   // `errMessage` to '' the moment it flips to Loading, which would otherwise
-  // unmount this Alert between attempts and produce a flicker when the retry
+  // unmount this Notice between attempts and produce a flicker when the retry
   // fails again. We surface the sticky message throughout Loading and only
   // drop it once the estimate settles to Success (or the page resets to Idle).
   const [stickyFeeErrMessage, setStickyFeeErrMessage] = useState<string>('');
@@ -138,7 +138,7 @@ function TxConfirmAlert(props: IProps) {
       return null;
     }
     return (
-      <Alert
+      <Notice
         type="critical"
         title={stickyFeeErrMessage}
         action={{
@@ -169,7 +169,7 @@ function TxConfirmAlert(props: IProps) {
           : undefined;
 
       return (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage(
             {
@@ -224,7 +224,7 @@ function TxConfirmAlert(props: IProps) {
     }
 
     return (
-      <Alert
+      <Notice
         type="critical"
         title={`${intl.formatMessage(
           {
@@ -306,7 +306,11 @@ function TxConfirmAlert(props: IProps) {
   const renderPreCheckTxAlert = useCallback(() => {
     if (preCheckTxStatus.errorMessage) {
       return (
-        <Alert type="critical" announce title={preCheckTxStatus.errorMessage} />
+        <Notice
+          type="critical"
+          announce
+          title={preCheckTxStatus.errorMessage}
+        />
       );
     }
     return null;
@@ -348,7 +352,7 @@ function TxConfirmAlert(props: IProps) {
       return null;
     }
     return (
-      <Alert
+      <Notice
         type="critical"
         announce
         title={intl.formatMessage({
@@ -376,7 +380,7 @@ function TxConfirmAlert(props: IProps) {
       accountUtils.isHwOrQrAccount({ accountId })
     ) {
       return (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.wallet_sol_hw_sign_time_limit__desc,
@@ -392,7 +396,7 @@ function TxConfirmAlert(props: IProps) {
       !transferPayload.tokenInfo.isNative
     ) {
       return (
-        <Alert
+        <Notice
           type="warning"
           description={intl.formatMessage({
             id: ETranslations.sending_krc20_warning_text,
@@ -403,7 +407,7 @@ function TxConfirmAlert(props: IProps) {
 
     if (networkUtils.getNetworkImpl({ networkId }) === IMPL_STARKNET) {
       return starknetPrivacyWarnings?.map((warning, index) => (
-        <Alert
+        <Notice
           key={index}
           type="warning"
           title={
@@ -421,7 +425,7 @@ function TxConfirmAlert(props: IProps) {
     if (networkUtils.isTronNetworkByNetworkId(networkId)) {
       const alerts: {
         title: string;
-        type: IAlertType;
+        type: INoticeType;
       }[] = [];
       if (
         tronResourceRentalInfo.isResourceRentalNeeded &&
@@ -449,7 +453,7 @@ function TxConfirmAlert(props: IProps) {
       }
 
       return alerts.map((alert, index) => (
-        <Alert key={index} type={alert.type} title={alert.title} />
+        <Notice key={index} type={alert.type} title={alert.title} />
       ));
     }
 
@@ -467,13 +471,13 @@ function TxConfirmAlert(props: IProps) {
   ]);
 
   return (
-    <AlertGroup>
+    <NoticeGroup>
       {renderCustomRpcUnavailableAlert()}
       {renderTxFeeAlert()}
       {renderInsufficientNativeBalanceAlert()}
       {renderPreCheckTxAlert()}
       {renderChainSpecialAlert()}
-    </AlertGroup>
+    </NoticeGroup>
   );
 }
 

@@ -5,12 +5,12 @@ import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
-  Alert,
-  AlertGroup,
   ButtonFrame,
   Dialog,
   Icon,
   Keyboard,
+  Notice,
+  NoticeGroup,
   Page,
   Popover,
   ScrollView,
@@ -474,10 +474,10 @@ function LendingActionAlerts({
   }
 
   return (
-    <AlertGroup>
+    <NoticeGroup>
       {/* First, because a small screen cuts the region off after about one alert. */}
       {errorMessage ? (
-        <Alert
+        <Notice
           type="critical"
           announce
           title={intl.formatMessage({
@@ -487,7 +487,7 @@ function LendingActionAlerts({
         />
       ) : null}
       {showFallbackLiquidationWarning ? (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.defi_liquidation_reminder,
@@ -496,7 +496,7 @@ function LendingActionAlerts({
         />
       ) : null}
       {checkAmountAlerts.map((alert, index) => (
-        <Alert
+        <Notice
           key={index}
           {...getCheckAmountAlertProps(alert)}
           action={
@@ -513,7 +513,7 @@ function LendingActionAlerts({
           }
         />
       ))}
-    </AlertGroup>
+    </NoticeGroup>
   );
 }
 

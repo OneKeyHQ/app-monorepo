@@ -360,8 +360,8 @@ const noDeprecatedBufferConstructor = {
   },
 };
 
-// What an alert says is not pressed: its action is. Something pressable in its
-// content would be a second action, and in an alert that is pressed as a whole
+// What a notice says is not pressed: its action is. Something pressable in its
+// content would be a second action, and in a notice that is pressed as a whole
 // it would sit inside another pressable.
 const PRESS_PROPS = new Set([
   'onPress',
@@ -370,26 +370,28 @@ const PRESS_PROPS = new Set([
   'onClick',
   'href',
 ]);
-const ALERT_CONTENT_PROPS = new Set(['descriptionComponent', 'renderTitle']);
+const NOTICE_CONTENT_PROPS = new Set(['descriptionComponent', 'renderTitle']);
+// Alert is the name Notice had before, still exported for a release.
+const NOTICE_NAMES = new Set(['Notice', 'Alert']);
 
-function isAlertContent(node) {
+function isNoticeContent(node) {
   return (
     node.type === 'JSXAttribute' &&
     node.name &&
-    ALERT_CONTENT_PROPS.has(node.name.name) &&
+    NOTICE_CONTENT_PROPS.has(node.name.name) &&
     node.parent &&
     node.parent.type === 'JSXOpeningElement' &&
     node.parent.name &&
-    node.parent.name.name === 'Alert'
+    NOTICE_NAMES.has(node.parent.name.name)
   );
 }
 
-const alertContentNoPress = {
+const noticeContentNoPress = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        "Disallow pressable elements in an Alert's content; give the Alert an action instead",
+        "Disallow pressable elements in a Notice's content; give the Notice an action instead",
     },
     schema: [],
   },
@@ -398,13 +400,54 @@ const alertContentNoPress = {
       JSXAttribute(node) {
         if (!node.name || !PRESS_PROPS.has(node.name.name)) return;
         for (let parent = node.parent; parent; parent = parent.parent) {
-          if (isAlertContent(parent)) {
+          if (isNoticeContent(parent)) {
             context.report({
               node,
               message:
-                "Nothing in an Alert's content can be pressed. Give the Alert an action instead.",
+                "Nothing in a Notice's content can be pressed. Give the Notice an action instead.",
             });
             return;
+          }
+        }
+      },
+    };
+  },
+};
+
+// The names Notice and its types had before they were renamed.
+const RENAMED_NOTICE_EXPORTS = new Map([
+  ['Alert', 'Notice'],
+  ['AlertGroup', 'NoticeGroup'],
+  ['IAlertProps', 'INoticeProps'],
+  ['IAlertType', 'INoticeType'],
+  ['IAlertTypeProps', 'INoticeTypeProps'],
+  ['IAlertLayoutProps', 'INoticeLayoutProps'],
+]);
+
+const noRenamedNoticeImport = {
+  meta: {
+    type: 'suggestion',
+    docs: {
+      description:
+        'Disallow the Alert names from @onekeyhq/components; use the Notice ones that replaced them',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== '@onekeyhq/components') return;
+        for (const specifier of node.specifiers) {
+          const name =
+            specifier.type === 'ImportSpecifier'
+              ? specifier.imported.name
+              : undefined;
+          const next = name && RENAMED_NOTICE_EXPORTS.get(name);
+          if (next) {
+            context.report({
+              node: specifier,
+              message: `${name} was renamed to ${next}.`,
+            });
           }
         }
       },
@@ -415,7 +458,8 @@ const alertContentNoPress = {
 const plugin = {
   meta: { name: 'onekey' },
   rules: {
-    'alert-content-no-press': alertContentNoPress,
+    'notice-content-no-press': noticeContentNoPress,
+    'no-renamed-notice-import': noRenamedNoticeImport,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,

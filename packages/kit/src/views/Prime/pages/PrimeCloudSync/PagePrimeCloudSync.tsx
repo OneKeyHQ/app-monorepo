@@ -5,15 +5,15 @@ import { useFocusEffect } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
 
-import type { IAlertProps } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
 import {
   ActionList,
-  Alert,
   Button,
   Dialog,
   Divider,
   ESwitchSize,
   Icon,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -678,7 +678,7 @@ function AppDataSection({
   const accountStatus = config.publicAccountSnapshotStatus;
   const isSyncActive = isActiveIdUser || isActiveKwUser;
   // Show one actionable warning at a time; reevaluate after its cause is resolved.
-  let syncAlert: IAlertProps | undefined;
+  let syncAlert: INoticeProps | undefined;
   if (isActiveKwUser && hardwareSource && hardwareKey.endpointMismatch) {
     syncAlert = {
       type: 'warning',
@@ -759,7 +759,7 @@ function AppDataSection({
 
   return (
     <>
-      {syncAlert ? <Alert {...syncAlert} mx="$5" my="$2" /> : null}
+      {syncAlert ? <Notice {...syncAlert} mx="$5" my="$2" /> : null}
       {/* Scenario 6: Former Keyless sync user, no KW, sync off */}
       {isFormerKwUserNoKw ? (
         <ListItem

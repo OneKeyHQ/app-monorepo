@@ -66,7 +66,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
 });
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Alert: ({ testID, onClose }: { testID?: string; onClose?: () => void }) => (
+  Notice: ({ testID, onClose }: { testID?: string; onClose?: () => void }) => (
     <div data-testid={testID}>
       <button type="button" data-testid={`${testID}-close`} onClick={onClose}>
         close

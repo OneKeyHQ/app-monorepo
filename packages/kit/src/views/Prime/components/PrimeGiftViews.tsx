@@ -8,12 +8,12 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   Button,
   Dialog,
   Icon,
   LottieView,
+  Notice,
+  NoticeGroup,
   Page,
   ScrollView,
   SizableText,
@@ -356,9 +356,9 @@ export function PrimeGiftClaimContent({
           onCopyCode={onCopyCode}
         />
       </YStack>
-      <AlertGroup>
+      <NoticeGroup>
         {isPendingPaymentConfirm ? (
-          <Alert
+          <Notice
             type="warning"
             announce
             testID="prime-gift-pending-payment"
@@ -371,7 +371,7 @@ export function PrimeGiftClaimContent({
           />
         ) : null}
         {error ? (
-          <Alert
+          <Notice
             type="critical"
             announce
             title={error}
@@ -379,7 +379,7 @@ export function PrimeGiftClaimContent({
             description={errorDescription}
           />
         ) : null}
-      </AlertGroup>
+      </NoticeGroup>
     </YStack>
   );
 }

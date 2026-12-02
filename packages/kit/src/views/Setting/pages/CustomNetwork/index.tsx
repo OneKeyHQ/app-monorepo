@@ -5,11 +5,11 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Dialog,
   Form,
   IconButton,
   Input,
+  Notice,
   Page,
   Toast,
 } from '@onekeyhq/components';
@@ -352,7 +352,7 @@ function AddCustomNetwork() {
         headerRight={headerRight}
       />
       <Page.Body px={SETTINGS_PAGE_CONTENT_PADDING_X} gap="$5">
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.custom_network_form_alert_text,

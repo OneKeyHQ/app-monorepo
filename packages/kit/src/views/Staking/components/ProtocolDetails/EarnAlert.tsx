@@ -1,5 +1,5 @@
-import { Alert, AlertGroup } from '@onekeyhq/components';
-import type { IAlertTypeProps } from '@onekeyhq/components';
+import { Notice, NoticeGroup } from '@onekeyhq/components';
+import type { INoticeTypeProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSpotlightPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -9,7 +9,7 @@ import { EarnText, getEarnPlainText, resolveEarnAlertType } from './EarnText';
 
 function EarnAlertItem({ alert: alertItem }: { alert: IEarnAlert }) {
   const tourName = alertItem.key;
-  const typeProps: IAlertTypeProps = {
+  const typeProps: INoticeTypeProps = {
     type: resolveEarnAlertType(alertItem.badge, 'default'),
   };
   const text =
@@ -29,7 +29,7 @@ function EarnAlertItem({ alert: alertItem }: { alert: IEarnAlert }) {
   return tourName ? (
     // One that can be closed is pressed as a whole, so its text is plain: a
     // link in it would be a second place to go.
-    <Alert
+    <Notice
       {...typeProps}
       title={getEarnPlainText(text)}
       action={action}
@@ -41,7 +41,7 @@ function EarnAlertItem({ alert: alertItem }: { alert: IEarnAlert }) {
       }}
     />
   ) : (
-    <Alert
+    <Notice
       {...typeProps}
       renderTitle={(props) => <EarnText {...props} text={text} />}
       action={action}
@@ -52,7 +52,7 @@ function EarnAlertItem({ alert: alertItem }: { alert: IEarnAlert }) {
 export function EarnAlert({ alerts }: { alerts?: IEarnAlert[] }) {
   const [{ data }] = useSpotlightPersistAtom();
   return (
-    <AlertGroup>
+    <NoticeGroup>
       {alerts?.map((alertItem, index) =>
         // The ones that were closed are left out here: the group can't tell that
         // an item would render nothing.
@@ -63,6 +63,6 @@ export function EarnAlert({ alerts }: { alerts?: IEarnAlert[] }) {
           />
         ),
       )}
-    </AlertGroup>
+    </NoticeGroup>
   );
 }

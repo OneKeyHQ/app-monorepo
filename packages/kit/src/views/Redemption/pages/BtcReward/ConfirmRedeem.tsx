@@ -4,10 +4,10 @@ import { CommonActions, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   Divider,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   XStack,
@@ -190,8 +190,8 @@ function ConfirmRedeemPage() {
             </XStack>
           </YStack>
 
-          <AlertGroup>
-            <Alert
+          <NoticeGroup>
+            <Notice
               type="info"
               icon="ClockTimeHistoryOutline"
               title={intl.formatMessage({
@@ -202,7 +202,7 @@ function ConfirmRedeemPage() {
               })}
             />
             {submitError ? (
-              <Alert
+              <Notice
                 type="critical"
                 announce
                 title={intl.formatMessage({
@@ -211,7 +211,7 @@ function ConfirmRedeemPage() {
                 description={submitError}
               />
             ) : null}
-          </AlertGroup>
+          </NoticeGroup>
         </YStack>
       </Page.Body>
 

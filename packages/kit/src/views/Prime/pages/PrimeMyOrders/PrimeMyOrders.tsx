@@ -4,7 +4,6 @@ import { useFocusEffect } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Badge,
   Button,
   Empty,
@@ -12,6 +11,7 @@ import {
   IconButton,
   Image,
   ListView,
+  Notice,
   Page,
   SizableText,
   Spinner,
@@ -222,7 +222,7 @@ export default function PrimeMyOrders() {
             ItemSeparatorComponent={() => <Stack h="$3" />}
             ListHeaderComponent={
               showAlert ? (
-                <Alert
+                <Notice
                   type="info"
                   icon="CartOutline"
                   title={intl.formatMessage({

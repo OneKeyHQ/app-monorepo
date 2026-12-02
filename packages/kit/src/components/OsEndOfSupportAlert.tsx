@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Alert, Stack } from '@onekeyhq/components';
+import { Notice, Stack } from '@onekeyhq/components';
 import { useOsEndOfSupportNoticePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -80,7 +80,7 @@ function BasicOsEndOfSupportAlert() {
 
   return (
     <Stack pt="$2" px="$pagePadding" bg="$bgApp">
-      <Alert
+      <Notice
         type="warning"
         title={intl.formatMessage(
           { id: ETranslations.os_end_of_support_notice__title },

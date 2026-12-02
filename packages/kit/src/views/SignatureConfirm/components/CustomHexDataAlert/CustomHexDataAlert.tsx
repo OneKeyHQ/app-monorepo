@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IAlertType } from '@onekeyhq/components';
+import type { INoticeType } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Checkbox,
   Dialog,
+  Notice,
   XStack,
   YStack,
   useDialogInstance,
@@ -36,7 +36,7 @@ function HexDataAlert({
       title: intl.formatMessage({
         id,
       }),
-      type: 'critical' as IAlertType,
+      type: 'critical' as INoticeType,
     }));
   }, [decodedTx, intl]);
 
@@ -44,7 +44,7 @@ function HexDataAlert({
     <YStack gap="$5">
       <YStack gap="$2">
         {alerts.map((alert, index) => (
-          <Alert key={index} type={alert.type} title={alert.title} />
+          <Notice key={index} type={alert.type} title={alert.title} />
         ))}
         <Checkbox
           testID="signature-confirm-checkbox"

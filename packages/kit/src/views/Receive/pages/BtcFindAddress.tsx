@@ -4,9 +4,9 @@ import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Divider,
   Input,
+  Notice,
   Page,
   SizableText,
   Toast,
@@ -191,7 +191,7 @@ function BtcFindAddress() {
       />
       <Page.Body>
         <YStack gap="$5" px="$5" pt="$2">
-          <Alert
+          <Notice
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.find_address_warning__title,

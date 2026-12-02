@@ -5,12 +5,12 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   Empty,
   Icon,
+  Notice,
   ScrollView,
   SizableText,
   Skeleton,
@@ -497,7 +497,7 @@ export function UnifoldExecutionDetail({
       </YStack>
 
       {processing || failed ? (
-        <Alert
+        <Notice
           mb="$3"
           type={failed ? 'critical' : 'info'}
           title={alertTitle}

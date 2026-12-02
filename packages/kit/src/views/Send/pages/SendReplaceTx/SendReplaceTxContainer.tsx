@@ -7,10 +7,10 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
-  Alert,
   Dialog,
   Icon,
   IconButton,
+  Notice,
   NumberSizeableText,
   Page,
   SizableText,
@@ -647,7 +647,7 @@ function SendReplaceTxContainer() {
     return (
       <>
         {isInsufficientNativeBalance ? (
-          <Alert
+          <Notice
             type="critical"
             mx="$5"
             mt="$2"

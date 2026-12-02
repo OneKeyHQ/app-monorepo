@@ -5,9 +5,9 @@ import { useIntl } from 'react-intl';
 
 // import type { ICheckedState } from '@onekeyhq/components';
 import {
-  Alert,
   // Checkbox,
   Icon,
+  Notice,
   Page,
   SizableText,
   XStack,
@@ -95,7 +95,7 @@ const SwapRiskReminderModal = ({
       <Page.Body px="$5" gap="$4">
         {token.riskLevel === ETokenRiskLevel.SPAM ||
         token.riskLevel === ETokenRiskLevel.MALICIOUS ? (
-          <Alert
+          <Notice
             type={
               token.riskLevel === ETokenRiskLevel.SPAM ? 'warning' : 'critical'
             }

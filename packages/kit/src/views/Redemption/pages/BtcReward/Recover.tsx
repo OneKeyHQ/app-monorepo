@@ -4,9 +4,9 @@ import { CommonActions } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Form,
   Input,
+  Notice,
   Page,
   SizableText,
   Toast,
@@ -240,7 +240,7 @@ function BtcRewardRecoverPage() {
           </Form>
 
           {submitError ? (
-            <Alert
+            <Notice
               type="critical"
               announce
               title={intl.formatMessage({

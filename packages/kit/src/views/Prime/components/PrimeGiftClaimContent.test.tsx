@@ -24,8 +24,8 @@ jest.mock('@onekeyhq/components', () => {
     return React.createElement('div', { 'data-testid': testID }, children);
   }
   return {
-    AlertGroup: Container,
-    Alert: ({
+    NoticeGroup: Container,
+    Notice: ({
       title,
       description,
       testID,

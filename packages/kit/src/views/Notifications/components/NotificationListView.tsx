@@ -11,13 +11,13 @@ import type {
   IYStackProps,
 } from '@onekeyhq/components';
 import {
-  Alert,
   Divider,
   Empty,
   HeaderButtonGroup,
   HeaderIconButton,
   Icon,
   Image,
+  Notice,
   Page,
   SectionList,
   SizableText,
@@ -327,7 +327,7 @@ function MaxAccountLimitWarning() {
   }
 
   return (
-    <Alert
+    <Notice
       mx="$5"
       mb="$2"
       type="warning"

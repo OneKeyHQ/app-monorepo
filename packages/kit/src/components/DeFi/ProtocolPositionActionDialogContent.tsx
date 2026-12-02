@@ -4,11 +4,11 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Input,
   Keyboard,
+  Notice,
   Page,
   ScrollView,
   SizableText,
@@ -1170,7 +1170,7 @@ function ProtocolPositionActionDialogContent({
     <YStack gap="$2">
       {/* First, because a small screen cuts the region off after about one alert. */}
       {inlineErrorMessage ? (
-        <Alert
+        <Notice
           type="critical"
           announce
           title={intl.formatMessage({
@@ -1181,7 +1181,7 @@ function ProtocolPositionActionDialogContent({
       ) : null}
 
       {showLiquidationWarning ? (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.defi_liquidation_reminder,

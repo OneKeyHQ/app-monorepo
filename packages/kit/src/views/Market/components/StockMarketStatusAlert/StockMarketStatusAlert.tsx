@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { stripTrailingSentencePunctuation } from './getStockMarketClosedDescription';
@@ -92,7 +92,7 @@ export function StockMarketStatusAlert({
   };
 
   return (
-    <Alert
+    <Notice
       testID={testID}
       type="warning"
       title={intl.formatMessage({

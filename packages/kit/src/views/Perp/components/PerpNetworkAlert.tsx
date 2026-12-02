@@ -3,7 +3,7 @@ import { memo, useCallback, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
 
-import { Alert, YStack } from '@onekeyhq/components';
+import { Notice, YStack } from '@onekeyhq/components';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsNetworkStatusAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -41,7 +41,7 @@ function PerpNetworkAlertComponent() {
 
   return (
     <YStack overflow="visible" zIndex={10}>
-      <Alert
+      <Notice
         type="warning"
         fullBleed
         title={title}

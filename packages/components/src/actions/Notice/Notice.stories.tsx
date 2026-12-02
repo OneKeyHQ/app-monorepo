@@ -1,12 +1,12 @@
 import { fn } from 'storybook/test';
 
-import { Alert, AlertGroup } from '@onekeyhq/components/src/actions/Alert';
-import type { IAlertType } from '@onekeyhq/components/src/actions/Alert';
+import { Notice, NoticeGroup } from '@onekeyhq/components/src/actions/Notice';
+import type { INoticeType } from '@onekeyhq/components/src/actions/Notice';
 import { YStack } from '@onekeyhq/components/src/primitives/Stack';
 
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 
-const TYPES: IAlertType[] = [
+const TYPES: INoticeType[] = [
   'default',
   'info',
   'success',
@@ -15,8 +15,8 @@ const TYPES: IAlertType[] = [
 ];
 
 const meta = {
-  title: 'Actions/Alert',
-  component: Alert,
+  title: 'Actions/Notice',
+  component: Notice,
   args: {
     type: 'info',
     title: 'New version available',
@@ -29,7 +29,7 @@ const meta = {
     title: { control: 'text' },
     description: { control: 'text' },
   },
-} satisfies Meta<typeof Alert>;
+} satisfies Meta<typeof Notice>;
 
 export default meta;
 
@@ -41,7 +41,7 @@ export const AllTypes: Story = {
   render: ({ description }) => (
     <YStack gap="$3">
       {TYPES.map((type) => (
-        <Alert key={type} type={type} title={type} description={description} />
+        <Notice key={type} type={type} title={type} description={description} />
       ))}
     </YStack>
   ),
@@ -136,12 +136,12 @@ export const FullBleed: Story = {
 
 export const Group: Story = {
   render: () => (
-    <AlertGroup>
-      <Alert type="critical" title="Not enough BNB for the network fee" />
-      <Alert
+    <NoticeGroup>
+      <Notice type="critical" title="Not enough BNB for the network fee" />
+      <Notice
         type="warning"
         title="Solana transactions expire after about 30 seconds"
       />
-    </AlertGroup>
+    </NoticeGroup>
   ),
 };

@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Alert, Page, Stack } from '@onekeyhq/components';
+import { Notice, Page, Stack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -157,7 +157,7 @@ function SendConfirmContainer() {
         <Page.Body testID={SendTestIDs.confirmPage}>
           <Stack>
             {sendFeeStatus.errMessage ? (
-              <Alert
+              <Notice
                 mb="$2.5"
                 fullBleed
                 type="critical"
@@ -178,7 +178,7 @@ function SendConfirmContainer() {
               />
             ) : null}
             {sendAlertStatus.isInsufficientNativeBalance ? (
-              <Alert
+              <Notice
                 mb="$2.5"
                 fullBleed
                 type="critical"
@@ -193,7 +193,7 @@ function SendConfirmContainer() {
               />
             ) : null}
             {preCheckTxStatus.errorMessage ? (
-              <Alert
+              <Notice
                 mb="$2.5"
                 fullBleed
                 type="critical"

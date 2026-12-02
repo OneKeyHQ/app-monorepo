@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, YStack } from '@onekeyhq/components';
+import { Notice, YStack } from '@onekeyhq/components';
 import {
   useSwapFromTokenAmountAtom,
   useSwapQuoteEventErrorAtom,
@@ -320,7 +320,7 @@ function BasicSwapStockTradeAlert({
     stockChannel.channelStage === ESwapStockChannelStage.MissingPayToken
   ) {
     alertContent = (
-      <Alert
+      <Notice
         testID={SwapTestIDs.stockTradeStatusAlert}
         type="warning"
         title={intl.formatMessage({

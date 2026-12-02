@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
-  AlertGroup,
   Button,
   Divider,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Skeleton,
@@ -696,9 +696,9 @@ function BorrowEModeNeedActionView() {
           })}
         </SizableText>
 
-        <AlertGroup>
+        <NoticeGroup>
           {isWatchingAccount ? (
-            <Alert
+            <Notice
               type="warning"
               title={intl.formatMessage({
                 id: ETranslations.wallet_error_trade_with_watched_account,
@@ -707,7 +707,7 @@ function BorrowEModeNeedActionView() {
           ) : null}
 
           {blockerDataUnavailable ? (
-            <Alert
+            <Notice
               type="critical"
               title={intl.formatMessage({
                 id: ETranslations.defi_emode_load_error,
@@ -721,7 +721,7 @@ function BorrowEModeNeedActionView() {
               }}
             />
           ) : null}
-        </AlertGroup>
+        </NoticeGroup>
         {!blockerDataUnavailable && !hasCheckedOnce && isChecking ? (
           <YStack gap="$3">
             <Skeleton h="$16" w="100%" borderRadius="$3" />
