@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+
 import { createMapStore as createIndexedMapStore } from './createMapStore';
 import { createMapStore as createNativeMapStore } from './createMapStore.native';
 
@@ -34,6 +36,19 @@ describe('createMapStore (IndexedDB backend)', () => {
       /exceeds 16 bytes/,
     );
   });
+
+  it('drops writes while snapshot writes are suspended during App Reset, while keeping clear available', async () => {
+    await store.set('existing', { enabled: true, count: 1 });
+    resetUtils.suspendSnapshotWrites();
+    try {
+      await store.clear();
+      await store.set('late', { enabled: true, count: 9 });
+    } finally {
+      resetUtils.endResetting();
+    }
+    expect(await store.get('existing')).toBeUndefined();
+    expect(await store.get('late')).toBeUndefined();
+  });
 });
 
 describe('createMapStore.native (isolated MMKV backend)', () => {
@@ -67,5 +82,18 @@ describe('createMapStore.native (isolated MMKV backend)', () => {
     await expect(cappedStore.set('big', 'x'.repeat(32))).rejects.toThrow(
       /exceeds 16 bytes/,
     );
+  });
+
+  it('drops native writes while snapshot writes are suspended during App Reset, while keeping clear available', async () => {
+    await store.set('existing', { flag: true });
+    resetUtils.suspendSnapshotWrites();
+    try {
+      await store.clear();
+      await store.set('late', { flag: true });
+    } finally {
+      resetUtils.endResetting();
+    }
+    expect(await store.get('existing')).toBeUndefined();
+    expect(await store.get('late')).toBeUndefined();
   });
 });

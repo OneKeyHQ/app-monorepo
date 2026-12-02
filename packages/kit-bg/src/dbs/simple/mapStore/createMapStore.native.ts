@@ -1,6 +1,7 @@
 import { createMMKV } from 'react-native-mmkv';
 
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   DEFAULT_MAP_STORE_MAX_VALUE_BYTES,
@@ -71,6 +72,9 @@ export function createMapStore<TValue>(
     },
 
     async set(key: string, value: TValue): Promise<void> {
+      if (resetUtils.isSnapshotWriteSuspended()) {
+        return;
+      }
       const serialized = serializeMapStoreValue(
         value,
         maxValueBytes,
@@ -79,6 +83,9 @@ export function createMapStore<TValue>(
       );
       await runWithPersistence(
         (mmkv) => {
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           if (mmkv.getString(key) === serialized) {
             return;
           }

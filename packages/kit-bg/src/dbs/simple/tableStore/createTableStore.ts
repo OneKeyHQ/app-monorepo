@@ -1,6 +1,7 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { KNOWN_TABLE_STORE_NAMES, assertValidTableIdentifier } from './types';
 
@@ -96,15 +97,23 @@ export function createTableStore<TRow extends Record<string, any>>(
       rows: readonly TRow[],
       options?: ITableUpsertOptions<TRow>,
     ): Promise<void> {
-      if (rows.length === 0) {
+      if (rows.length === 0 || resetUtils.isSnapshotWriteSuspended()) {
         return;
       }
       const conflictKey = options?.conflictKey
         ? assertValidTableIdentifier(options.conflictKey)
         : undefined;
 
-      await runWithPersistence(
-        async (db) => {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
+          const db = await getDb();
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           const tx = db.transaction([tableName], 'readwrite');
           const store = tx.objectStore(tableName);
           const conflictIndex =
@@ -129,8 +138,8 @@ export function createTableStore<TRow extends Record<string, any>>(
           }
           await tx.done;
         },
-        () => undefined,
-      );
+        onBlocked: () => undefined,
+      });
     },
 
     async replaceAll(rows: readonly TRow[]): Promise<void> {
@@ -138,8 +147,19 @@ export function createTableStore<TRow extends Record<string, any>>(
         await clearTable();
         return;
       }
-      await runWithPersistence(
-        async (db) => {
+      if (resetUtils.isSnapshotWriteSuspended()) {
+        return;
+      }
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
+          const db = await getDb();
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           const tx = db.transaction([tableName], 'readwrite');
           const store = tx.objectStore(tableName);
           await store.clear();
@@ -148,8 +168,8 @@ export function createTableStore<TRow extends Record<string, any>>(
           }
           await tx.done;
         },
-        () => undefined,
-      );
+        onBlocked: () => undefined,
+      });
     },
 
     async deleteById(id: string | number): Promise<void> {

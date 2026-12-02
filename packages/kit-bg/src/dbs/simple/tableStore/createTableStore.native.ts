@@ -1,6 +1,7 @@
 import { open } from '@op-engineering/op-sqlite';
 
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { assertValidTableIdentifier } from './types';
 
@@ -142,7 +143,7 @@ export function createTableStore<TRow extends Record<string, any>>(
       rows: readonly TRow[],
       options?: ITableUpsertOptions<TRow>,
     ): Promise<void> {
-      if (rows.length === 0) {
+      if (rows.length === 0 || resetUtils.isSnapshotWriteSuspended()) {
         return;
       }
       const conflictKey = options?.conflictKey
@@ -150,6 +151,9 @@ export function createTableStore<TRow extends Record<string, any>>(
         : undefined;
       await runWithPersistence(
         async (db) => {
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           await db.transaction(async (tx) => {
             for (const row of rows) {
               if (conflictKey && conflictKey !== primaryKey) {
@@ -173,8 +177,14 @@ export function createTableStore<TRow extends Record<string, any>>(
     },
 
     async replaceAll(rows: readonly TRow[]): Promise<void> {
+      if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+        return;
+      }
       await runWithPersistence(
         async (db) => {
+          if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           await db.transaction(async (tx) => {
             await tx.execute(`DELETE FROM ${tableName};`);
             for (const row of rows) {

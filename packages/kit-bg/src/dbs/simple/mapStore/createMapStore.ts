@@ -1,6 +1,7 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   DEFAULT_MAP_STORE_MAX_VALUE_BYTES,
@@ -103,14 +104,25 @@ export function createMapStore<TValue>(
     },
 
     async set(key: string, value: TValue): Promise<void> {
+      if (resetUtils.isSnapshotWriteSuspended()) {
+        return;
+      }
       const serialized = serializeMapStoreValue(
         value,
         maxValueBytes,
         namespace,
         key,
       );
-      await runWithPersistence(
-        async (db) => {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
+          const db = await getDb();
+          if (resetUtils.isSnapshotWriteSuspended()) {
+            return;
+          }
           const tx = db.transaction([MAP_STORE_OBJECT_STORE_NAME], 'readwrite');
           const store = tx.objectStore(MAP_STORE_OBJECT_STORE_NAME);
           const existing = (await store.get(key)) as
@@ -121,8 +133,8 @@ export function createMapStore<TValue>(
           }
           await tx.done;
         },
-        () => undefined,
-      );
+        onBlocked: () => undefined,
+      });
     },
 
     async delete(key: string): Promise<void> {
