@@ -72,9 +72,9 @@ export interface IFloatingChartState {
 /**
  * A live chart in a system window above the app's own pages and other apps: a
  * picture in picture on iOS, a system overlay on Android, a Document
- * Picture-in-Picture window on the web. The window draws itself and gets its
- * candles from the exchange, as the app's JavaScript stops or slows its timers
- * in the background.
+ * Picture-in-Picture window on the web and a window kept on top on desktop.
+ * The window draws itself and gets its candles from the exchange, as the app's
+ * JavaScript stops or slows its timers in the background.
  */
 export interface IFloatingChartModule {
   isSupported: () => boolean;
