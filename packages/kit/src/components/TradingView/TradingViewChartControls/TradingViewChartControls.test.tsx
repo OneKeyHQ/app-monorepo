@@ -11,6 +11,7 @@ import {
   TradingViewChartModeSelect,
   TradingViewChartModeSelectContext,
 } from './TradingViewChartControls';
+import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
 
 const mockWorkspaceSelect = {
   value: 'depth',
@@ -22,6 +23,11 @@ const mockWorkspaceSelect = {
   onChange: jest.fn(),
 };
 const mockSelectTriggerPress = jest.fn();
+const HOST_CHART_TOOLS = (
+  <button data-testid="host-chart-tools" type="button">
+    Host tools
+  </button>
+);
 const mockTradingViewNativeIntervalSelector = jest.fn<null, [unknown]>(
   () => null,
 );
@@ -689,5 +695,57 @@ describe('TradingView chart controls', () => {
     expect(closeArea.getAttribute('data-pr')).toBe('$2');
     fireEvent.click(closeArea);
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows host chart tools after the indicators in the desktop row only', () => {
+    const { unmount } = render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleIndicators
+          settingsEnabled
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+
+    const tools = screen.getByTestId('host-chart-tools');
+    expect(
+      screen.getByTestId('trading-view-chart-ready-controls').contains(tools),
+    ).toBe(true);
+    expect(
+      Array.from(tools.parentElement?.children ?? []).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'trading-view-native-indicators-trigger',
+      'host-chart-tools',
+      'trading-view-native-chart-settings-trigger',
+    ]);
+    unmount();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls {...BASE_PROPS} layoutMode="mobile" />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.queryByTestId('host-chart-tools')).toBeNull();
+  });
+
+  it('keeps a desktop row that only has host chart tools', () => {
+    renderChartControls({ layoutMode: 'desktop' });
+    expect(screen.queryByTestId('trading-view-chart-controls')).toBeNull();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleControls={false}
+          hasVisibleIntervalSelector={false}
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.getByTestId('host-chart-tools')).toBeTruthy();
   });
 });
