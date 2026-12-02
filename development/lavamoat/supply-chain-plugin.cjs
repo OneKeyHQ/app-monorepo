@@ -157,7 +157,9 @@ module.exports = {
           if (options?.mode === InstallMode.UpdateLockfile) return;
           const { checker, context } = checkerFor(project);
           await attachArchiveResolver(project, context);
-          checker.checkInstalled(context);
+          checker.checkInstalled(context, {
+            allowBuildOutputs: options?.mode !== InstallMode.SkipBuild,
+          });
         },
       },
     };

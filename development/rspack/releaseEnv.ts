@@ -1,25 +1,17 @@
-import { resolveCommitSha } from '../utils/resolveCommitSha.js';
+import {
+  RELEASE_ENV_KEYS as SHARED_RELEASE_ENV_KEYS,
+  getReleaseEnvSource as sharedGetReleaseEnvSource,
+  getReleaseEnvValue as sharedGetReleaseEnvValue,
+} from '../utils/releaseEnv.js';
 
-// Values that change between releases but must not invalidate unchanged modules.
-// Keep compile-time feature flags in DefinePlugin so dead code elimination works.
-export const RELEASE_ENV_KEYS = [
-  'VERSION',
-  'BUNDLE_VERSION',
-  'BUILD_NUMBER',
-  'BUILD_TIME',
-  'GITHUB_SHA',
-  'WORKFLOW_GITHUB_SHA',
-] as const;
+export const RELEASE_ENV_KEYS = SHARED_RELEASE_ENV_KEYS;
 
 export type ReleaseEnvKey = (typeof RELEASE_ENV_KEYS)[number];
 
 export function getReleaseEnvValue(key: ReleaseEnvKey): string | undefined {
-  return key === 'GITHUB_SHA' ? resolveCommitSha() : process.env[key];
+  return sharedGetReleaseEnvValue(key);
 }
 
 export function getReleaseEnvSource(): string {
-  const values = Object.fromEntries(
-    RELEASE_ENV_KEYS.map((key) => [key, getReleaseEnvValue(key)]),
-  );
-  return `globalThis.__ONEKEY_RELEASE_ENV__=${JSON.stringify(values)};`;
+  return sharedGetReleaseEnvSource();
 }

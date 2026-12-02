@@ -352,7 +352,10 @@ function readInstalled(context, targetDirectory, options = {}) {
               fileHashes: publishedFileHashes(
                 directory,
                 context.approvals.get(resolution).fileHashes,
-                { allowBuildOutputs: !options.executing },
+                {
+                  allowBuildOutputs:
+                    options.allowBuildOutputs ?? !options.executing,
+                },
               ),
             }
           : {}),
@@ -393,8 +396,8 @@ function verifyEntry(context, actual, executing = false) {
     fail(`Lifecycle execution is denied: ${actual.resolution}`);
 }
 
-function checkInstalled(context) {
-  const installed = readInstalled(context);
+function checkInstalled(context, options = {}) {
+  const installed = readInstalled(context, null, options);
   for (const actual of installed) verifyEntry(context, actual);
   return installed;
 }

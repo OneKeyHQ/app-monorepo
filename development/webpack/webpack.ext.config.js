@@ -15,8 +15,8 @@ const { LavaMoatError } = require('../lavamoat/error.cjs');
 const {
   rewriteExtensionRemoteCode,
 } = require('../plugins/extensionRemoteCode');
-const { getReleaseEnvSource } = require('../rspack/releaseEnv.ts');
 const { createBaseResolveOptions } = require('../rspack/rspack.resolve.config');
+const { getReleaseEnvSource } = require('../utils/releaseEnv');
 
 const {
   createLavaMoatWebpackOptimization,
