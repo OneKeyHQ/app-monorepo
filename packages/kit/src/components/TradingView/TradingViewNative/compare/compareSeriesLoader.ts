@@ -1,4 +1,3 @@
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -7,7 +6,7 @@ import {
   mergeKLinePoints,
   mergeRealtimePoint,
   normalizeKLinePoints,
-  waitForHistoryRetry,
+  retryHistoryRequest,
 } from '../data/kLinePoints';
 import { createTradingViewNativeDataProvider } from '../data/providers/createTradingViewNativeDataProvider';
 import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
@@ -47,21 +46,31 @@ interface ITimeRange {
   to: number;
 }
 
+interface IBufferedRealtimePoint {
+  point: IMarketTokenKLineDataPoint;
+  // The loader's sequence when the candle came in.
+  sequence: number;
+}
+
 interface IIntervalState {
   abortController: AbortController;
   covered: ITimeRange[];
   interval: ITradingViewNativeKLineInterval;
   // Blocks asked for last; filled one request at a time.
   blocks: ITradingViewNativeCompareTimeBlock[];
+  // A page failed; a heal goes on from it.
+  fillFailed: boolean;
   isFilling: boolean;
   latest: 'idle' | 'loading' | 'loaded' | 'failed';
   points: IMarketTokenKLineDataPoint[];
-  // Ticks that arrived before the latest history, applied over it.
-  realtimeBuffer: Map<number, IMarketTokenKLineDataPoint>;
+  // Live candles by start time, laid over history read before they came.
+  realtimeBuffer: Map<number, IBufferedRealtimePoint>;
 }
 
 interface IRealtimeState {
   abortController: AbortController;
+  // The subscription could not start; a heal starts it again.
+  failed: boolean;
   interval: ITradingViewNativeKLineInterval;
   lastPointAt: number;
   subscription: ITradingViewNativeRealtimeSubscription | null;
@@ -71,7 +80,6 @@ interface IRealtimeState {
 // they have, not the gap between them.
 const BLOCK_GAP_INTERVAL_COUNT = 100;
 const MAX_PAGES_PER_FILL = 20;
-const HISTORY_RETRY_DELAYS = [1000, 3000] as const;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_STALE_THRESHOLD = 60_000;
 const COMPARE_PAGE_CANDLE_COUNT_FALLBACK = 300;
@@ -183,6 +191,10 @@ export class TradingViewNativeCompareSeriesLoader {
 
   private realtime: IRealtimeState | null = null;
 
+  // Orders history reads and live candles: a candle that came in after a
+  // read started is newer than what the read returns.
+  private sequence = 0;
+
   private disposed = false;
 
   constructor(source: ITradingViewNativeSource, key: string) {
@@ -269,6 +281,52 @@ export class TradingViewNativeCompareSeriesLoader {
     if (this.realtime && this.realtime.interval.value === interval?.value) {
       return;
     }
+    this.startRealtime(interval);
+  }
+
+  /**
+   * Picks up what failed for `interval`, the one on the chart: its latest
+   * candles, the page a fill stopped at, and a live subscription that could
+   * not start or has gone quiet.
+   */
+  heal(interval: ITradingViewNativeKLineInterval) {
+    if (this.disposed) {
+      return;
+    }
+    const state = this.intervals.get(interval.value);
+    if (state?.latest === 'failed') {
+      void this.loadLatest(state);
+    } else if (state?.latest === 'loaded' && state.fillFailed) {
+      void this.fill(state);
+    }
+    const realtime = this.realtime;
+    if (!realtime) {
+      return;
+    }
+    const isQuiet =
+      Date.now() - realtime.lastPointAt >= REALTIME_STALE_THRESHOLD;
+    if (realtime.failed || (isQuiet && !realtime.subscription)) {
+      this.startRealtime(realtime.interval);
+      return;
+    }
+    if (!isQuiet || !realtime.subscription) {
+      return;
+    }
+    realtime.lastPointAt = Date.now();
+    void realtime.subscription.ensure().catch((error: unknown) => {
+      logTradingViewNativeDataError('compare realtime ensure', error);
+    });
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stopRealtime();
+    this.intervals.forEach((state) => state.abortController.abort());
+    this.intervals.clear();
+    this.listeners.clear();
+  }
+
+  private startRealtime(interval: ITradingViewNativeKLineInterval | null) {
     this.stopRealtime();
     const realtimeProvider = this.realtimeProvider;
     if (
@@ -281,6 +339,7 @@ export class TradingViewNativeCompareSeriesLoader {
     const abortController = new AbortController();
     const realtime: IRealtimeState = {
       abortController,
+      failed: false,
       interval,
       lastPointAt: Date.now(),
       subscription: null,
@@ -308,33 +367,12 @@ export class TradingViewNativeCompareSeriesLoader {
         realtime.subscription = subscription;
       })
       .catch((error: unknown) => {
-        if (!isAbortError(error)) {
-          logTradingViewNativeDataError('compare realtime subscription', error);
+        if (abortController.signal.aborted || isAbortError(error)) {
+          return;
         }
+        logTradingViewNativeDataError('compare realtime subscription', error);
+        realtime.failed = true;
       });
-  }
-
-  /** Revives a live subscription that has gone quiet. */
-  ensureRealtime() {
-    const realtime = this.realtime;
-    if (
-      !realtime?.subscription ||
-      Date.now() - realtime.lastPointAt < REALTIME_STALE_THRESHOLD
-    ) {
-      return;
-    }
-    realtime.lastPointAt = Date.now();
-    void realtime.subscription.ensure().catch((error: unknown) => {
-      logTradingViewNativeDataError('compare realtime ensure', error);
-    });
-  }
-
-  dispose() {
-    this.disposed = true;
-    this.stopRealtime();
-    this.intervals.forEach((state) => state.abortController.abort());
-    this.intervals.clear();
-    this.listeners.clear();
   }
 
   private stopRealtime() {
@@ -358,6 +396,7 @@ export class TradingViewNativeCompareSeriesLoader {
         abortController: new AbortController(),
         blocks: [],
         covered: [],
+        fillFailed: false,
         interval,
         isFilling: false,
         latest: 'idle',
@@ -369,6 +408,12 @@ export class TradingViewNativeCompareSeriesLoader {
     return state;
   }
 
+  private nextSequence() {
+    this.sequence += 1;
+    return this.sequence;
+  }
+
+  /** A page of history and the sequence its last send started at. */
   private async fetchPage({
     followsLatest,
     interval,
@@ -382,50 +427,47 @@ export class TradingViewNativeCompareSeriesLoader {
     timeFrom: number;
     timeTo: number;
   }) {
-    let lastError: unknown;
-    for (
-      let attempt = 0;
-      attempt <= HISTORY_RETRY_DELAYS.length;
-      attempt += 1
-    ) {
-      try {
-        return await this.provider.fetchHistory({
+    let readSequence = 0;
+    const startRead = () => {
+      readSequence = this.nextSequence();
+    };
+    const response = await retryHistoryRequest({
+      beforeAttempt: startRead,
+      request: () =>
+        this.provider.fetchHistory({
           allowEarlierHistory: false,
           followsLatest,
           interval,
+          onRateLimitRetry: startRead,
           rateLimitRetries: this.rateLimitRetries,
           signal,
           timeFrom,
           timeTo,
-        });
-      } catch (error) {
-        if (signal.aborted || isAbortError(error)) {
-          throw error;
-        }
-        lastError = error;
-        const delay = HISTORY_RETRY_DELAYS[attempt];
-        if (delay === undefined) {
-          break;
-        }
-        await waitForHistoryRetry(delay, signal);
-      }
-    }
-    throw lastError instanceof Error
-      ? lastError
-      : new OneKeyLocalError('Compare history is unavailable');
+        }),
+      signal,
+    });
+    return { readSequence, response };
   }
 
   private mergePoints(
     state: IIntervalState,
     incoming: IMarketTokenKLineDataPoint[],
+    readSequence: number,
   ) {
     if (!incoming.length) {
       return;
     }
-    // Live candles are newer than any page that was in flight with them.
+    // Only the live candles that came in after the read are newer than it;
+    // older ones, e.g. from before the page was hidden, lost to it.
+    const newerLivePoints: IMarketTokenKLineDataPoint[] = [];
+    state.realtimeBuffer.forEach(({ point, sequence }) => {
+      if (sequence > readSequence) {
+        newerLivePoints.push(point);
+      }
+    });
     state.points = mergeKLinePoints(
       mergeKLinePoints(state.points, incoming),
-      state.realtimeBuffer.values(),
+      newerLivePoints,
     );
   }
 
@@ -443,7 +485,7 @@ export class TradingViewNativeCompareSeriesLoader {
     const timeTo = Math.floor(Date.now() / 1000);
     const timeFrom = Math.max(timeTo - candleCount * interval.seconds, 0);
     try {
-      const response = await this.fetchPage({
+      const { readSequence, response } = await this.fetchPage({
         followsLatest: true,
         interval,
         signal,
@@ -453,7 +495,11 @@ export class TradingViewNativeCompareSeriesLoader {
       if (signal.aborted || this.disposed) {
         return;
       }
-      this.mergePoints(state, normalizeKLinePoints(response?.points ?? []));
+      this.mergePoints(
+        state,
+        normalizeKLinePoints(response?.points ?? []),
+        readSequence,
+      );
       state.covered = addCoveredRange(
         state.covered,
         // A fallback feed has everything it will ever give in one page.
@@ -480,6 +526,7 @@ export class TradingViewNativeCompareSeriesLoader {
       return;
     }
     state.isFilling = true;
+    state.fillFailed = false;
     const { interval } = state;
     const { signal } = state.abortController;
     const pageCandleCount =
@@ -507,7 +554,7 @@ export class TradingViewNativeCompareSeriesLoader {
           range.from,
           range.to - pageCandleCount * interval.seconds,
         );
-        const response = await this.fetchPage({
+        const { readSequence, response } = await this.fetchPage({
           interval,
           signal,
           timeFrom,
@@ -518,7 +565,7 @@ export class TradingViewNativeCompareSeriesLoader {
           return;
         }
         const points = normalizeKLinePoints(response?.points ?? []);
-        this.mergePoints(state, points);
+        this.mergePoints(state, points, readSequence);
         let coveredFrom = timeFrom;
         if (response?.historySource === 'fallback') {
           coveredFrom = 0;
@@ -543,6 +590,7 @@ export class TradingViewNativeCompareSeriesLoader {
     } catch (error) {
       if (!signal.aborted && !this.disposed && !isAbortError(error)) {
         logTradingViewNativeDataError('compare history page', error);
+        state.fillFailed = true;
       }
     } finally {
       state.isFilling = false;
@@ -597,7 +645,10 @@ export class TradingViewNativeCompareSeriesLoader {
     if (!point) {
       return;
     }
-    state.realtimeBuffer.set(point.t, point);
+    state.realtimeBuffer.set(point.t, {
+      point,
+      sequence: this.nextSequence(),
+    });
     if (state.realtimeBuffer.size > MAX_REALTIME_BUFFER_CANDLES) {
       const oldest = Math.min(...state.realtimeBuffer.keys());
       state.realtimeBuffer.delete(oldest);

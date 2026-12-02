@@ -193,6 +193,8 @@ export function isAbortError(error: unknown) {
   return error instanceof Error && error.name === 'AbortError';
 }
 
+export const HISTORY_RETRY_DELAYS = [1000, 3000] as const;
+
 export function waitForHistoryRetry(delay: number, signal: AbortSignal) {
   if (signal.aborted) {
     return Promise.resolve();
@@ -210,4 +212,39 @@ export function waitForHistoryRetry(delay: number, signal: AbortSignal) {
     timeoutState.timer = setTimeout(finish, delay);
     signal.addEventListener('abort', finish, { once: true });
   });
+}
+
+/**
+ * Sends a history request, and again after `HISTORY_RETRY_DELAYS` when it
+ * fails. An abort ends it at once, also during a wait. `beforeAttempt` runs
+ * before each send and `beforeRetry` before each wait; either may throw to
+ * stop, e.g. when a request budget is spent.
+ */
+export async function retryHistoryRequest<T>({
+  beforeAttempt,
+  beforeRetry,
+  request,
+  signal,
+}: {
+  beforeAttempt?: () => void;
+  beforeRetry?: () => void;
+  request: () => Promise<T>;
+  signal: AbortSignal;
+}): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    beforeAttempt?.();
+    try {
+      return await request();
+    } catch (error) {
+      const retryDelay = HISTORY_RETRY_DELAYS[attempt];
+      if (signal.aborted || isAbortError(error) || retryDelay === undefined) {
+        throw error;
+      }
+      beforeRetry?.();
+      await waitForHistoryRetry(retryDelay, signal);
+      if (signal.aborted) {
+        throw error;
+      }
+    }
+  }
 }

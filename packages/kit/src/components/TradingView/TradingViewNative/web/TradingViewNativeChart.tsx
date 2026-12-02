@@ -79,6 +79,7 @@ import {
 
 import {
   type ITradingViewNativeCanvasPriceAxisLabels,
+  fitTradingViewNativeCanvasCompareColumnWidths,
   getTradingViewNativeCanvasChartWidth,
   getTradingViewNativeCanvasCompareColumnWidths,
   getTradingViewNativeCanvasPriceAxisWidth,
@@ -660,10 +661,16 @@ export const TradingViewNativeChart = memo(
         }
         const referenceLinePriceRange = getReferenceLinePriceRange();
         const compareColumnWidths =
-          getTradingViewNativeCanvasCompareColumnWidths(
-            canvas,
-            priceAxisLabels,
-            priceAxisFontSize,
+          fitTradingViewNativeCanvasCompareColumnWidths(
+            getTradingViewNativeCanvasCompareColumnWidths(
+              canvas,
+              priceAxisLabels,
+              priceAxisFontSize,
+            ),
+            // The width the plot and the left axis split, as laid out now.
+            canvasRect.width +
+              (leftAxisCanvasRef.current?.getBoundingClientRect().width ?? 0) -
+              priceAxisWidth,
           );
         const nextLeftAxisWidth = compareColumnWidths.reduce(
           (total, columnWidth) => total + columnWidth,

@@ -1,3 +1,9 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+
 import {
   TRADING_VIEW_NATIVE_COMPARE_COLORS,
   TRADING_VIEW_NATIVE_MAX_COMPARE_SYMBOLS,
@@ -5,12 +11,25 @@ import {
   getTradingViewNativeCompareStorageKey,
   getTradingViewNativeNextCompareColor,
   parseTradingViewNativeCompareSymbols,
+  useTradingViewNativeCompareSymbols,
 } from './useTradingViewNativeCompareSymbols';
 
 import type {
   ITradingViewNativeCompareSymbol,
   ITradingViewNativeCompareSymbolCandidate,
 } from './types';
+
+const mockSavedValues = new Map<string, string>();
+
+jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => mockSavedValues.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      mockSavedValues.set(key, value);
+    }),
+  },
+}));
 
 function candidate(coin: string): ITradingViewNativeCompareSymbolCandidate {
   return {
@@ -113,5 +132,52 @@ describe('TradingViewNative compare symbols', () => {
     ).toEqual([valid]);
     expect(parseTradingViewNativeCompareSymbols('not json')).toEqual([]);
     expect(parseTradingViewNativeCompareSymbols(null)).toEqual([]);
+  });
+
+  it('keeps what another tab saved since this one read the symbols', async () => {
+    const storageKey = getTradingViewNativeCompareStorageKey({
+      namespace: 'perps',
+      panelId: 'tabs',
+    });
+    // Two tabs with the same panel, each with the symbols it read on opening.
+    const first = renderHook(() =>
+      useTradingViewNativeCompareSymbols({ enabled: true, storageKey }),
+    );
+    const second = renderHook(() =>
+      useTradingViewNativeCompareSymbols({ enabled: true, storageKey }),
+    );
+    await waitFor(() => expect(first.result.current.isReady).toBe(true));
+    await waitFor(() => expect(second.result.current.isReady).toBe(true));
+    act(() => first.result.current.add(candidate('ETH'), 'percent'));
+    await waitFor(() =>
+      expect(
+        parseTradingViewNativeCompareSymbols(mockSavedValues.get(storageKey)),
+      ).toHaveLength(1),
+    );
+    act(() => second.result.current.add(candidate('SOL'), 'pane'));
+    await waitFor(() =>
+      expect(second.result.current.symbols.map(({ key }) => key)).toEqual([
+        'hyperliquid:mainnet:ETH',
+        'hyperliquid:mainnet:SOL',
+      ]),
+    );
+    expect(
+      parseTradingViewNativeCompareSymbols(mockSavedValues.get(storageKey)).map(
+        ({ color, key, mode }) => ({ color, key, mode }),
+      ),
+    ).toEqual([
+      {
+        color: TRADING_VIEW_NATIVE_COMPARE_COLORS[0],
+        key: 'hyperliquid:mainnet:ETH',
+        mode: 'percent',
+      },
+      {
+        color: TRADING_VIEW_NATIVE_COMPARE_COLORS[1],
+        key: 'hyperliquid:mainnet:SOL',
+        mode: 'pane',
+      },
+    ]);
+    first.unmount();
+    second.unmount();
   });
 });

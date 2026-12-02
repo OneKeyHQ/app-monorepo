@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   readChartLocalStorage,
-  writeChartLocalStorage,
+  updateChartLocalStorage,
 } from '../chartLocalStorage';
 
 import type {
@@ -152,6 +152,7 @@ export function useTradingViewNativeCompareSymbols({
   }>({ key: null, symbols: EMPTY_SYMBOLS });
   const stateRef = useRef(state);
   stateRef.current = state;
+  const pendingSaveCountRef = useRef(0);
 
   useEffect(() => {
     if (!enabled) {
@@ -195,9 +196,35 @@ export function useTradingViewNativeCompareSymbols({
       const nextState = { key: storageKey, symbols: next };
       stateRef.current = nextState;
       setState(nextState);
-      void writeChartLocalStorage(storageKey, JSON.stringify(next)).catch(
-        () => undefined,
-      );
+      // The change is saved over the symbols saved last, not over this
+      // chart's copy, which another tab may have changed since; the chart
+      // then shows what was saved, once its changes are all in.
+      pendingSaveCountRef.current += 1;
+      void updateChartLocalStorage(storageKey, (saved) => {
+        const savedSymbols = parseTradingViewNativeCompareSymbols(saved);
+        const updated = updater(savedSymbols);
+        return updated === savedSymbols ? null : JSON.stringify(updated);
+      })
+        .then((saved) => {
+          pendingSaveCountRef.current -= 1;
+          const latest = stateRef.current;
+          if (
+            pendingSaveCountRef.current > 0 ||
+            latest.key !== storageKey ||
+            saved === JSON.stringify(latest.symbols)
+          ) {
+            return;
+          }
+          const savedState = {
+            key: storageKey,
+            symbols: parseTradingViewNativeCompareSymbols(saved),
+          };
+          stateRef.current = savedState;
+          setState(savedState);
+        })
+        .catch(() => {
+          pendingSaveCountRef.current -= 1;
+        });
     },
     [storageKey],
   );

@@ -19,6 +19,10 @@ import {
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import {
+  MAX_DECIMALS_PERP,
+  MAX_DECIMALS_SPOT,
+} from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { ITradingViewNativeSource } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
@@ -35,6 +39,23 @@ const HYPERLIQUID_VENUE = 'Hyperliquid';
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
+}
+
+// As the Perps chart gives its own instrument's prices.
+function getPriceDecimalPlaces({ mode, szDecimals }: IPerpChartTokenItem) {
+  if (szDecimals === undefined) {
+    return undefined;
+  }
+  return Math.max(
+    0,
+    (mode === 'spot' ? MAX_DECIMALS_SPOT : MAX_DECIMALS_PERP) - szDecimals,
+  );
+}
+
+function isPerpChartTokenMode(
+  categoryId: string | undefined,
+): categoryId is IPerpChartTokenItem['mode'] {
+  return categoryId === 'perp' || categoryId === 'spot';
 }
 
 /**
@@ -85,6 +106,7 @@ export function usePerpsChartCompareSymbolProvider(
         categoryId: item.mode,
         key: getTradingViewNativeSourceKey(source),
         logoUris: item.tokenImageUris,
+        priceDecimalPlaces: getPriceDecimalPlaces(item),
         source,
         symbol: item.label,
         tags: [
@@ -94,7 +116,7 @@ export function usePerpsChartCompareSymbolProvider(
         venue: HYPERLIQUID_VENUE,
       };
     };
-    const list = async (query: string) => {
+    const list = async (query: string, categoryId?: string) => {
       // Loaded again as the dialog opens, then kept for its queries.
       if (!query || !universeRef.current) {
         universeRef.current = await loadPerpChartTokenUniverse();
@@ -103,6 +125,7 @@ export function usePerpsChartCompareSymbolProvider(
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
         favoritesOrder: state.favoritesOrder,
+        onlyMode: isPerpChartTokenMode(categoryId) ? categoryId : undefined,
         perpFavorites: state.perpFavorites,
         query,
         spotFavorites: state.spotFavorites,
@@ -133,7 +156,7 @@ export function usePerpsChartCompareSymbolProvider(
         // As the chart's header names a perp.
         return `${parseDexCoin(source.coin).displayName}USDC`;
       },
-      searchSymbols: (query) => list(query),
+      searchSymbols: (query, categoryId) => list(query, categoryId),
     };
   }, [enabled, intl]);
 }

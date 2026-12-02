@@ -34,8 +34,14 @@ export interface ITradingViewNativeCompareSymbolCategory {
 export interface ITradingViewNativeCompareSymbolProvider {
   /** Listed before a query, e.g. favorites, then the most traded. */
   getDefaultSymbols: () => Promise<ITradingViewNativeCompareSymbolCandidate[]>;
+  /**
+   * What `query` matches, as the field holds it after each key. With a
+   * `categoryId`, only that category's symbols, picked before any cap on how
+   * many come back.
+   */
   searchSymbols: (
     query: string,
+    categoryId?: string,
   ) => Promise<ITradingViewNativeCompareSymbolCandidate[]>;
   /** Title over the default list, e.g. "Popular". */
   defaultListTitle?: string;

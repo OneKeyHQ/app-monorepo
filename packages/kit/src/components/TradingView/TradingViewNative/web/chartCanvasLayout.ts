@@ -51,6 +51,32 @@ function getWidestDigitText(text: string) {
   return text.replace(/[0-9]/g, '8');
 }
 
+// The plot keeps at least this share of the width it splits with the scales
+// of compared symbols. A scale that does not fit is left out; its line stays.
+const MIN_PLOT_SHARE_BESIDE_COMPARE_SCALES = 0.5;
+
+/**
+ * The columns, from the plot outwards, that leave the plot its share of
+ * `width`, the width the plot and the left axis split.
+ */
+export function fitTradingViewNativeCanvasCompareColumnWidths(
+  columnWidths: readonly number[],
+  width: number,
+) {
+  const maxWidth =
+    Math.max(width, 0) * (1 - MIN_PLOT_SHARE_BESIDE_COMPARE_SCALES);
+  const fitted: number[] = [];
+  let total = 0;
+  for (const columnWidth of columnWidths) {
+    if (total + columnWidth > maxWidth) {
+      break;
+    }
+    fitted.push(columnWidth);
+    total += columnWidth;
+  }
+  return fitted;
+}
+
 /** Widths of the left axis's columns, one per symbol on a scale of its own. */
 export function getTradingViewNativeCanvasCompareColumnWidths(
   canvas: HTMLCanvasElement,

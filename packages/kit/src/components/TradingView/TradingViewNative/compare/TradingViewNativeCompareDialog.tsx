@@ -76,34 +76,40 @@ function toCandidate(
   };
 }
 
+// The candidates for what the field holds now, or none while they load, so
+// nothing acts on the results of an earlier query.
 function useCompareCandidates(
   provider: ITradingViewNativeCompareSymbolProvider,
   query: string,
+  categoryId: string | undefined,
 ) {
   const [state, setState] = useState<{
+    categoryId: string | undefined;
     items: ITradingViewNativeCompareSymbolCandidate[] | undefined;
     query: string;
-  }>({ items: undefined, query });
+  }>({ categoryId, items: undefined, query });
   const requestIdRef = useRef(0);
   useEffect(() => {
     requestIdRef.current += 1;
     const requestId = requestIdRef.current;
     const request = query
-      ? provider.searchSymbols(query)
+      ? provider.searchSymbols(query, categoryId)
       : provider.getDefaultSymbols();
     void request
       .then((items) => {
         if (requestIdRef.current === requestId) {
-          setState({ items, query });
+          setState({ categoryId, items, query });
         }
       })
       .catch(() => {
         if (requestIdRef.current === requestId) {
-          setState({ items: [], query });
+          setState({ categoryId, items: [], query });
         }
       });
-  }, [provider, query]);
-  return state.query === query ? state.items : undefined;
+  }, [categoryId, provider, query]);
+  return state.query === query && state.categoryId === categoryId
+    ? state.items
+    : undefined;
 }
 
 /** The part of `text` that matches the query, in the link color. */
@@ -377,10 +383,17 @@ function TradingViewNativeCompareDialogContent({
   const intl = useIntl();
   const [symbols, setSymbols] =
     useState<readonly ITradingViewNativeCompareSymbol[]>(initialSymbols);
-  const [query, setQuery] = useState('');
+  // Held here, not after the field's pause, so Enter adds from the results
+  // of what the field shows.
+  const [searchText, setSearchText] = useState('');
+  const query = searchText.trim();
   const [searchKey, setSearchKey] = useState(0);
   const [categoryId, setCategoryId] = useState(ALL_CATEGORY_ID);
-  const candidates = useCompareCandidates(provider, query);
+  const candidates = useCompareCandidates(
+    provider,
+    query,
+    query && categoryId !== ALL_CATEGORY_ID ? categoryId : undefined,
+  );
   const addedKeys = useMemo(
     () => new Set(symbols.map((symbol) => symbol.key)),
     [symbols],
@@ -440,8 +453,8 @@ function TradingViewNativeCompareDialogContent({
     [entries],
   );
   const [cursor, setCursor] = useState(0);
-  const handleQueryChange = useCallback((text: string) => {
-    setQuery(text.trim());
+  const handleSearchTextChange = useCallback((text: string) => {
+    setSearchText(text);
     setCursor(0);
   }, []);
   const handleCategoryChange = useCallback((id: string) => {
@@ -461,7 +474,7 @@ function TradingViewNativeCompareDialogContent({
       );
       onAdd(item, mode);
       // TradingView clears the search for the next one.
-      setQuery('');
+      setSearchText('');
       setSearchKey((current) => current + 1);
       setCursor(0);
     },
@@ -566,7 +579,8 @@ function TradingViewNativeCompareDialogContent({
           placeholder={intl.formatMessage({
             id: ETranslations.global_search_tokens,
           })}
-          onSearchTextChange={handleQueryChange}
+          value={searchText}
+          onSearchTextChange={handleSearchTextChange}
           onKeyPress={handleKeyPress}
           onSubmitEditing={handleSubmit}
           containerProps={{ bg: '$transparent', borderWidth: 0 }}

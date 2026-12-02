@@ -23,6 +23,7 @@ import {
 import { getTradingViewNativeViewportPointRange } from '../utils/chartViewport';
 
 import {
+  HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
   isAbortError,
@@ -32,6 +33,7 @@ import {
   normalizeKLinePoints,
   normalizeKLinePointsInRange,
   recordCandleRead,
+  retryHistoryRequest,
   waitForHistoryRetry,
 } from './kLinePoints';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -91,7 +93,6 @@ const HISTORY_BOUNDARY_PREFETCH_CACHE_MAX_SIZE = 100;
 const HISTORY_BOUNDARY_PREFETCH_CACHE_TTL = 24 * 60 * 60 * 1000;
 const HISTORY_BOUNDARY_SEARCH_INTERVAL_VALUE: ITradingViewNativeChartInterval =
   '1W';
-const HISTORY_RETRY_DELAYS = [1000, 3000] as const;
 const MAX_SPARSE_HISTORY_CONSECUTIVE_EMPTY_WINDOW_COUNT = 25;
 const MAX_SPARSE_HISTORY_REQUEST_ATTEMPT_COUNT = 100;
 const MAX_VIEWPORT_HISTORY_PAGE_COUNT = 20;
@@ -564,37 +565,24 @@ async function fetchRequiredHistoryPage({
   requestAttemptBudget?: IHistoryRequestAttemptBudget;
   unavailableMessage: string;
 }): Promise<ITradingViewNativeHistoryResponse> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= HISTORY_RETRY_DELAYS.length; attempt += 1) {
-    consumeHistoryRequestAttempt(requestAttemptBudget);
-    try {
-      const data = await historyProvider.fetchHistory(request);
-      if (!data) {
-        throw new OneKeyLocalError(unavailableMessage);
-      }
-      return data;
-    } catch (error) {
-      if (request.signal.aborted || isAbortError(error)) {
-        throw error;
-      }
-      lastError = error;
-      const retryDelay = HISTORY_RETRY_DELAYS[attempt];
-      if (retryDelay === undefined) {
-        break;
-      }
+  return retryHistoryRequest({
+    beforeAttempt: () => consumeHistoryRequestAttempt(requestAttemptBudget),
+    beforeRetry: () => {
       if (requestAttemptBudget?.remainingAttemptCount === 0) {
         throw new HistoryRequestAttemptBudgetExhaustedError(
           'Sparse history request attempt budget exhausted',
         );
       }
-      await waitForHistoryRetry(retryDelay, request.signal);
-      if (request.signal.aborted) {
-        throw error;
+    },
+    request: async () => {
+      const data = await historyProvider.fetchHistory(request);
+      if (!data) {
+        throw new OneKeyLocalError(unavailableMessage);
       }
-    }
-  }
-
-  throw lastError ?? new OneKeyLocalError(unavailableMessage);
+      return data;
+    },
+    signal: request.signal,
+  });
 }
 
 function prefetchHistoryBoundaryPage({

@@ -18,7 +18,7 @@ import type {
 import type { ITradingViewNativeCompareSymbol } from './types';
 import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
-const REALTIME_SELF_HEAL_INTERVAL = 30_000;
+const SELF_HEAL_INTERVAL = 30_000;
 
 /**
  * Candles of every shown compared symbol for the interval the main series
@@ -141,9 +141,11 @@ export function useTradingViewNativeCompareSeries({
     if (!isVisible || !hasSymbols) {
       return undefined;
     }
+    // History that failed and live candles that stopped come back on their
+    // own, also when nothing else on the chart changes.
     const timer = setInterval(() => {
-      loaders.forEach((loader) => loader.ensureRealtime());
-    }, REALTIME_SELF_HEAL_INTERVAL);
+      loaders.forEach((loader) => loader.heal(displayedInterval));
+    }, SELF_HEAL_INTERVAL);
     return () => clearInterval(timer);
   }, [displayedInterval, hasSymbols, isVisible, shownKeys]);
 
