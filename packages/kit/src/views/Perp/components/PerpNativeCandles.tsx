@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   TradingViewNative,
+  TradingViewNativeLayoutsProvider,
   TradingViewNativeMultiChart,
   getTradingViewNativeSourceKey,
+  replaceTradingViewNativeMultiChartLayout,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type {
+  ITradingViewNativeLayoutsMultiChart,
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
@@ -31,9 +35,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getDexIndexByAssetId } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import {
+  formatSpotPairDisplayName,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
   isSpotInstrument,
+  parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
@@ -110,6 +116,10 @@ export function PerpNativeCandles({
   );
 }
 
+// Names the saved split view, so grids mounted one after another share the
+// writes still on their way.
+const PERPS_MULTI_CHART_LAYOUT_KEY = 'perps';
+
 const PANEL_HEADER_HEIGHT = 32;
 // One line of the header's items: the height of its token picker.
 const PANEL_HEADER_ITEM_HEIGHT = 28;
@@ -119,6 +129,23 @@ const DEFAULT_PANEL_COINS = ['BTC', 'ETH', 'SOL', 'HYPE'];
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
+}
+
+// A token as the layout list and exported files name it, e.g. "PURR/USDC"
+// for a spot pair, which is an ID such as "@1" until its metadata is read.
+async function getPerpsChartSourceLabel(source: ITradingViewNativeSource) {
+  if (source.kind !== 'hyperliquid')
+    return getTradingViewNativeSourceKey(source);
+  if (!isSpotInstrument(source.coin)) {
+    return parseDexCoin(source.coin).displayName;
+  }
+  const meta = await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
+    coin: source.coin,
+  });
+  const universe = meta?.spotUniverse;
+  return universe
+    ? formatSpotPairDisplayName(universe.baseName, universe.quoteName)
+    : source.coin;
 }
 
 const getDefaultPanelSource: ITradingViewNativeMultiChartProps['getDefaultPanelSource'] =
@@ -431,6 +458,32 @@ export function PerpNativeSplitCandles({
     setTradeRouteViewState({ chartPanelsSpotActive: true });
     return () => setTradeRouteViewState({ chartPanelsSpotActive: false });
   }, [actions, streamsSpotQuote]);
+  // Opening a chart layout trades its token, as a panel selection does.
+  const handleLayoutSourceChange = useCallback(
+    async (layoutSource: ITradingViewNativeSource) => {
+      if (layoutSource.kind !== 'hyperliquid') return false;
+      const switched = await actions.current.switchTradeInstrument({
+        mode: isSpotInstrument(layoutSource.coin) ? 'spot' : 'perp',
+        coin: layoutSource.coin,
+        requireSpotMetadata: true,
+      });
+      return switched !== false;
+    },
+    [actions],
+  );
+  const layoutsMultiChart = useMemo<ITradingViewNativeLayoutsMultiChart>(
+    () => ({
+      layout,
+      replaceLayout: (next) =>
+        replaceTradingViewNativeMultiChartLayout({
+          layout: next,
+          layoutKey: PERPS_MULTI_CHART_LAYOUT_KEY,
+          onLayoutChange: setLayout,
+        }),
+      onSelectedPanelIdChange: setSelectedPanelId,
+    }),
+    [layout, setLayout, setSelectedPanelId],
+  );
   const renderPanel = (panel: ITradingViewNativeMultiChartPanel) => (
     <PerpNativeSplitPanel
       key={getTradingViewNativeSourceKey(panel.source)}
@@ -443,18 +496,27 @@ export function PerpNativeSplitCandles({
     />
   );
   return (
-    <TradingViewNativeMultiChart
-      testID={PerpTestIDs.NativeChartSplitView}
-      layout={layout}
-      layoutKey="perps"
-      onLayoutChange={setLayout}
-      activeSource={source}
-      selectedPanelId={selectedPanelId}
-      onSelectedPanelIdChange={setSelectedPanelId}
-      onSelectPanel={handleSelectPanel}
-      defaultIndicatorSettings={indicatorSettings}
-      getDefaultPanelSource={getDefaultPanelSource}
-      renderPanel={renderPanel}
-    />
+    // Each chart layout saves the split view with the charts' settings.
+    <TradingViewNativeLayoutsProvider
+      namespace="perps"
+      source={source}
+      getSourceLabel={getPerpsChartSourceLabel}
+      onSourceChange={handleLayoutSourceChange}
+      multiChart={layoutsMultiChart}
+    >
+      <TradingViewNativeMultiChart
+        testID={PerpTestIDs.NativeChartSplitView}
+        layout={layout}
+        layoutKey={PERPS_MULTI_CHART_LAYOUT_KEY}
+        onLayoutChange={setLayout}
+        activeSource={source}
+        selectedPanelId={selectedPanelId}
+        onSelectedPanelIdChange={setSelectedPanelId}
+        onSelectPanel={handleSelectPanel}
+        defaultIndicatorSettings={indicatorSettings}
+        getDefaultPanelSource={getDefaultPanelSource}
+        renderPanel={renderPanel}
+      />
+    </TradingViewNativeLayoutsProvider>
   );
 }

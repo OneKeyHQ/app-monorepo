@@ -1,8 +1,10 @@
 import {
   type ITradingViewNativeChartSettings,
   type ITradingViewNativeIndicatorSettings,
+  type ITradingViewNativeLayouts,
   createTradingViewNativeChartSettings,
   createTradingViewNativeIndicatorSettings,
+  createTradingViewNativeLayouts,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { EAtomNames } from '../atomNames';
@@ -113,6 +115,17 @@ export const {
   persist: true,
   name: EAtomNames.marketTradingViewIndicatorSettingsPersistAtom,
   initialValue: createTradingViewNativeIndicatorSettings(),
+});
+
+// The saved chart layouts of Market and which one is open. Each layout's state
+// is stored on its own; see the chart's `layouts` module.
+export const {
+  target: marketTradingViewLayoutsPersistAtom,
+  use: useMarketTradingViewLayoutsPersistAtom,
+} = globalAtom<ITradingViewNativeLayouts>({
+  persist: true,
+  name: EAtomNames.marketTradingViewLayoutsPersistAtom,
+  initialValue: createTradingViewNativeLayouts(),
 });
 
 export type IMarketDetailChartDisplayMode = 'simple' | 'pro';

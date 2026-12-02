@@ -20,8 +20,10 @@ import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2
 import {
   type ITradingViewNativeChartSettings,
   type ITradingViewNativeIndicatorSettings,
+  type ITradingViewNativeLayouts,
   createTradingViewNativeChartSettings,
   createTradingViewNativeIndicatorSettings,
+  createTradingViewNativeLayouts,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { fetchAccountTransactionMarks } from '../utils/accountTransactionMarks';
@@ -32,6 +34,7 @@ import {
   getTradingViewNativeIndicatorSettings,
   getTradingViewNativeIndicatorSettingsValue,
 } from './indicatorSettingsAdapter';
+import { TradingViewNativeLayoutsContext } from './layouts/TradingViewNativeLayoutsContext';
 import {
   TradingViewNativeMultiChartControlsContext,
   TradingViewNativeMultiChartPanelContext,
@@ -44,6 +47,7 @@ import {
 } from './TradingViewNativeContainer';
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
+import type { ITradingViewNativeLayoutsController } from './layouts/TradingViewNativeLayoutsContext';
 import type {
   ITradingViewNativeMultiChartControlsSlot,
   ITradingViewNativeMultiChartPanelScope,
@@ -158,6 +162,8 @@ let mockPersistedIndicatorSettings:
   | ITradingViewNativeIndicatorSettings
   | undefined;
 let mockIndicatorSettingsPersistence: Promise<void> | undefined;
+// The saved chart layouts every namespace reads; the open one scopes drawings.
+let mockLayouts: ITradingViewNativeLayouts | undefined;
 let mockRealtimePointListener:
   | ((point: IMarketTokenKLineDataPoint) => void)
   | undefined;
@@ -314,7 +320,14 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
     typeof import('@onekeyhq/shared/types/tradingViewNative')
   >('@onekeyhq/shared/types/tradingViewNative');
 
+  const useLayouts = () =>
+    [
+      mockLayouts ?? tradingViewNative.createTradingViewNativeLayouts(),
+      () => Promise.resolve(),
+    ] as const;
   return {
+    usePerpsTradingViewLayoutsPersistAtom: useLayouts,
+    useMarketTradingViewLayoutsPersistAtom: useLayouts,
     usePerpsTradingViewChartSettingsPersistAtom: () =>
       React.useState(tradingViewNative.createTradingViewNativeChartSettings),
     usePerpsTradingViewIndicatorSettingsPersistAtom: () =>
@@ -517,6 +530,7 @@ describe('TradingViewNativeContainer', () => {
     mockInitialIndicatorSettings = undefined;
     mockPersistedIndicatorSettings = undefined;
     mockIndicatorSettingsPersistence = undefined;
+    mockLayouts = undefined;
   });
 
   afterEach(() => {
@@ -744,6 +758,67 @@ describe('TradingViewNativeContainer', () => {
         indicatorPanesStorageKey: 'perps:panel:panel-2',
       }),
     );
+  });
+
+  it('keeps the drawings of a token in the open chart layout', () => {
+    mockLayouts = {
+      ...createTradingViewNativeLayouts(),
+      activeLayoutId: 'l1',
+      layouts: [{ id: 'l1', name: 'Swing', createdAt: 1, updatedAt: 1 }],
+    };
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+        enableDrawings
+      />,
+    );
+    expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        drawingStorageKey: `layout:perps:l1:${mockDataProviderKey}`,
+        // Pane heights go with the layout's state, not with its key.
+        indicatorPanesStorageKey: 'perps',
+      }),
+    );
+  });
+
+  it('shows the layouts menu in the desktop row of a page that keeps layouts', () => {
+    const controller = {
+      namespace: 'perps',
+    } as ITradingViewNativeLayoutsController;
+    const getLayoutsControl = () =>
+      (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          layoutsControl?: ReactElement | null;
+        }
+      ).layoutsControl;
+    const renderChart = (
+      layoutMode: 'desktop' | 'mobile',
+      value: ITradingViewNativeLayoutsController | null,
+    ) =>
+      render(
+        <TradingViewNativeLayoutsContext.Provider value={value}>
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'BTC',
+              environment: 'mainnet',
+            }}
+            storageNamespace="perps"
+            nativeControlsLayoutMode={layoutMode}
+          />
+        </TradingViewNativeLayoutsContext.Provider>,
+      );
+    renderChart('desktop', controller);
+    expect(getLayoutsControl()).toBeTruthy();
+    // The mobile row has no room for it, and a page without layouts none.
+    renderChart('mobile', controller);
+    expect(getLayoutsControl()).toBeNull();
+    renderChart('desktop', null);
+    expect(getLayoutsControl()).toBeNull();
+    // Layouts of another namespace are not this chart's.
+    renderChart('desktop', { ...controller, namespace: 'market' });
+    expect(getLayoutsControl()).toBeNull();
   });
 
   it('hands its controls row to the split view that places it', () => {

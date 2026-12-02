@@ -8,6 +8,7 @@ import type {
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import {
+  type ITradingViewNativeLayoutsProviderProps,
   type ITradingViewNativeMultiChartProps,
   type ITradingViewNativeProps,
   type ITradingViewNativeSource,
@@ -63,6 +64,10 @@ const mockSetCustomSettings = jest.fn(
 const mockNativeChart = jest.fn<null, [ITradingViewNativeProps]>(() => null);
 let mockMultiChartLayout: ITradingViewNativeMultiChartLayout;
 let mockMultiChartProps: ITradingViewNativeMultiChartProps | undefined;
+let mockLayoutsProviderProps:
+  | ITradingViewNativeLayoutsProviderProps
+  | undefined;
+const mockReplaceMultiChartLayout = jest.fn();
 // The panel selected on this page, which the host keeps for the grid.
 let mockSelectedPanelId: string | undefined;
 const mockSetSelectedPanelId = jest.fn<void, [string]>();
@@ -246,6 +251,17 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
       );
     mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
+  },
+  // Chart layouts are covered beside the component; here the page only has
+  // to hand them its split view and its token.
+  TradingViewNativeLayoutsProvider: (
+    props: ITradingViewNativeLayoutsProviderProps,
+  ) => {
+    mockLayoutsProviderProps = props;
+    return props.children;
+  },
+  replaceTradingViewNativeMultiChartLayout: (...args: unknown[]) => {
+    mockReplaceMultiChartLayout(...args);
   },
   // The grid itself is covered beside the component; here it only has to hand
   // every visible panel to the host.
@@ -978,6 +994,60 @@ describe('split view', () => {
     });
     mockSwitchTradeInstrument.mockResolvedValueOnce(false);
     await expect(select?.(ethSource)).resolves.toBe(false);
+  });
+
+  it('saves its split view and trade instrument with each chart layout', async () => {
+    renderTradingViewCandles();
+    const provider = mockLayoutsProviderProps;
+    expect(provider?.namespace).toBe('perps');
+    expect(provider?.source).toEqual(btcSource);
+    expect(provider?.multiChart?.layout).toBe(mockMultiChartLayout);
+
+    // An opened layout's split view replaces the saved one under its key, and
+    // its selected panel becomes this page's.
+    const next: ITradingViewNativeMultiChartLayout = {
+      preset: '4',
+      panels: {},
+    };
+    provider?.multiChart?.replaceLayout(next);
+    expect(mockReplaceMultiChartLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ layout: next, layoutKey: 'perps' }),
+    );
+    provider?.multiChart?.onSelectedPanelIdChange?.('panel-3');
+    expect(mockSetSelectedPanelId).toHaveBeenLastCalledWith('panel-3');
+
+    // Its token becomes the trade instrument, as a selected panel's does.
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(true);
+    expect(mockSwitchTradeInstrument).toHaveBeenLastCalledWith({
+      mode: 'perp',
+      coin: 'ETH',
+      requireSpotMetadata: true,
+    });
+    mockSwitchTradeInstrument.mockResolvedValueOnce(false);
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(false);
+  });
+
+  it('names spot pairs in the layout list by their display name', async () => {
+    renderTradingViewCandles();
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: 'xyz:NVDA',
+        }),
+      ),
+    ).resolves.toBe('NVDA');
+    mockGetSymbolMeta.mockResolvedValueOnce({
+      spotUniverse: { baseName: 'PURR', quoteName: 'USDC' },
+    } as unknown as Awaited<ReturnType<typeof mockGetSymbolMeta>>);
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: '@1',
+        }),
+      ),
+    ).resolves.toBe('PURR/USDC');
   });
 
   it('shows the trade instrument in every panel while the token is synced', () => {

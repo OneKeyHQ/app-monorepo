@@ -3,11 +3,14 @@ import { useMemo } from 'react';
 import {
   useMarketTradingViewChartSettingsPersistAtom,
   useMarketTradingViewIndicatorSettingsPersistAtom,
+  useMarketTradingViewLayoutsPersistAtom,
   usePerpsTradingViewChartSettingsPersistAtom,
   usePerpsTradingViewIndicatorSettingsPersistAtom,
+  usePerpsTradingViewLayoutsPersistAtom,
   useSwapTradingViewChartSettingsPersistAtom,
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ITradingViewNativeLayoutNamespace } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
   getTradingViewNativeSubIndicatorInstances,
@@ -36,6 +39,17 @@ export function useTradingViewNativeIndicatorSettings(
     swap: useSwapTradingViewIndicatorSettingsPersistAtom,
   }[namespace];
   return useSettingsAtom();
+}
+
+/** The saved chart layouts of a namespace and which one is open. */
+export function useTradingViewNativeLayouts(
+  namespace: ITradingViewNativeLayoutNamespace,
+) {
+  const useLayoutsAtom = {
+    market: useMarketTradingViewLayoutsPersistAtom,
+    perps: usePerpsTradingViewLayoutsPersistAtom,
+  }[namespace];
+  return useLayoutsAtom();
 }
 
 // Read during render so a parent can size the chart in the same commit.

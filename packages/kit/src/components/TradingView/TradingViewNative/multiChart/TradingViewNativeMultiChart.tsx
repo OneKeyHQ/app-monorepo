@@ -162,6 +162,36 @@ function hasWrite(
   );
 }
 
+/**
+ * Saves another split view in place of the saved one, e.g. an opened chart
+ * layout's. The writes, selections and switches the grids of `layoutKey` still
+ * have on their way belong to the split view it replaces: the next grid
+ * starts without them, and the replacement outranks a late write of a grid
+ * that is gone, which then builds on it.
+ */
+export function replaceTradingViewNativeMultiChartLayout({
+  layout,
+  layoutKey,
+  onLayoutChange,
+}: {
+  layout: ITradingViewNativeMultiChartLayout;
+  layoutKey?: string;
+  onLayoutChange: IOnLayoutChange;
+}) {
+  const channel = layoutKey ? layoutChannels.get(layoutKey) : undefined;
+  const pendingRevision = channel?.written ? getRevision(channel.written) : 0;
+  if (layoutKey) layoutChannels.delete(layoutKey);
+  return onLayoutChange((current) => ({
+    ...normalizeTradingViewNativeMultiChartLayout(layout),
+    revision:
+      Math.max(
+        getRevision(normalizeTradingViewNativeMultiChartLayout(current)),
+        pendingRevision,
+      ) + 1,
+    writeId: generateUUID(),
+  }));
+}
+
 // Gives the chart inside an extra panel its own indicator settings, stored in
 // the layout snapshot beside the panel's token.
 function PanelScope({

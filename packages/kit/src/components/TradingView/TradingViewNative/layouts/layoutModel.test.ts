@@ -1,0 +1,309 @@
+import {
+  TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+  createTradingViewNativeLayouts,
+} from '@onekeyhq/shared/types/tradingViewNative';
+import type {
+  ITradingViewNativeLayoutSummary,
+  ITradingViewNativeLayouts,
+} from '@onekeyhq/shared/types/tradingViewNative';
+
+import {
+  TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH,
+  addTradingViewNativeLayout,
+  canDeleteTradingViewNativeLayout,
+  deleteTradingViewNativeLayout,
+  filterTradingViewNativeLayouts,
+  getActiveTradingViewNativeLayout,
+  getRecentTradingViewNativeLayouts,
+  getTradingViewNativeLayoutCopyName,
+  getTradingViewNativeLayoutList,
+  getTradingViewNativeLayoutName,
+  isTradingViewNativeLayoutNameTaken,
+  normalizeTradingViewNativeLayoutName,
+  normalizeTradingViewNativeLayouts,
+  openTradingViewNativeLayout,
+  sortTradingViewNativeLayouts,
+  updateTradingViewNativeLayout,
+} from './layoutModel';
+
+const DEFAULT_NAME = 'Default';
+
+function layout(
+  id: string,
+  patch: Partial<ITradingViewNativeLayoutSummary> = {},
+): ITradingViewNativeLayoutSummary {
+  return { id, name: id, createdAt: 1, updatedAt: 1, ...patch };
+}
+
+function state(
+  layouts: ITradingViewNativeLayoutSummary[],
+  patch: Partial<ITradingViewNativeLayouts> = {},
+): ITradingViewNativeLayouts {
+  return { ...createTradingViewNativeLayouts(), layouts, ...patch };
+}
+
+const getName = (item: ITradingViewNativeLayoutSummary) =>
+  getTradingViewNativeLayoutName(item, DEFAULT_NAME);
+
+describe('normalizeTradingViewNativeLayouts', () => {
+  it('falls back to the default layout for missing or malformed lists', () => {
+    for (const value of [undefined, null, 'x', [], { layouts: 'x' }]) {
+      expect(normalizeTradingViewNativeLayouts(value)).toEqual(
+        createTradingViewNativeLayouts(),
+      );
+    }
+  });
+
+  it('keeps valid summaries once and drops the rest', () => {
+    expect(
+      normalizeTradingViewNativeLayouts({
+        activeLayoutId: 'a',
+        autoSave: false,
+        revision: 3,
+        layouts: [
+          {
+            id: 'a',
+            name: '  Swing   trade ',
+            createdAt: 5,
+            updatedAt: 6,
+            openedAt: 7,
+            symbols: ['BTC', '', 1, 'ETH'],
+            interval: '1H',
+          },
+          { id: 'a', name: 'duplicate' },
+          { name: 'no id' },
+          { id: 'b', name: '', createdAt: -1, updatedAt: Number.NaN },
+        ],
+      }),
+    ).toEqual({
+      activeLayoutId: 'a',
+      autoSave: false,
+      revision: 3,
+      layouts: [
+        {
+          id: 'a',
+          name: 'Swing trade',
+          createdAt: 5,
+          updatedAt: 6,
+          openedAt: 7,
+          symbols: ['BTC', 'ETH'],
+          interval: '1H',
+        },
+        { id: 'b', createdAt: 0, updatedAt: 0 },
+      ],
+    });
+  });
+});
+
+describe('getTradingViewNativeLayoutList', () => {
+  it('lists the default layout before it has a summary', () => {
+    expect(getTradingViewNativeLayoutList(state([]))).toEqual([
+      { id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, createdAt: 0, updatedAt: 0 },
+    ]);
+  });
+
+  it('leaves out a deleted default layout once another one is open', () => {
+    const list = [layout('a')];
+    expect(
+      getTradingViewNativeLayoutList(state(list, { activeLayoutId: 'a' })),
+    ).toBe(list);
+  });
+
+  it('falls back to the first layout when the open one is gone', () => {
+    expect(
+      getActiveTradingViewNativeLayout(
+        state([layout('a'), layout('b')], { activeLayoutId: 'missing' }),
+      ).id,
+    ).toBe('a');
+  });
+});
+
+describe('layout list edits', () => {
+  it('writes the default layout out before adding another one', () => {
+    const next = addTradingViewNativeLayout(state([]), layout('a'));
+    expect(next.layouts.map((item) => item.id)).toEqual([
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      'a',
+    ]);
+  });
+
+  it('updates the default layout without a summary of its own', () => {
+    const next = updateTradingViewNativeLayout(
+      state([]),
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      { updatedAt: 9, symbols: ['BTC'] },
+    );
+    expect(next.layouts).toEqual([
+      {
+        id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        createdAt: 0,
+        updatedAt: 9,
+        symbols: ['BTC'],
+      },
+    ]);
+  });
+
+  it('opens a layout, records when and moves the revision on', () => {
+    const next = openTradingViewNativeLayout(
+      state([layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID), layout('a')]),
+      'a',
+      42,
+    );
+    expect(next.activeLayoutId).toBe('a');
+    expect(next.revision).toBe(1);
+    expect(next.layouts[1].openedAt).toBe(42);
+    expect(openTradingViewNativeLayout(next, 'missing', 50)).toBe(next);
+  });
+
+  it('never deletes the open layout or the last one', () => {
+    const open = state([
+      layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+      layout('a'),
+    ]);
+    expect(
+      canDeleteTradingViewNativeLayout(
+        open,
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      ),
+    ).toBe(false);
+    expect(canDeleteTradingViewNativeLayout(open, 'a')).toBe(true);
+    expect(deleteTradingViewNativeLayout(open, 'a').layouts).toEqual([
+      layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+    ]);
+    expect(canDeleteTradingViewNativeLayout(state([]), 'missing')).toBe(false);
+    const single = state([layout('a')], { activeLayoutId: 'a' });
+    expect(deleteTradingViewNativeLayout(single, 'a')).toBe(single);
+  });
+});
+
+describe('layout names', () => {
+  it('trims, collapses spaces and caps the length', () => {
+    expect(normalizeTradingViewNativeLayoutName('  a   b ')).toBe('a b');
+    expect(normalizeTradingViewNativeLayoutName('x'.repeat(100)).length).toBe(
+      TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH,
+    );
+  });
+
+  it('compares names without case, the default layout by its shown name', () => {
+    const list = state([layout('a', { name: 'Swing' })]);
+    expect(
+      isTradingViewNativeLayoutNameTaken({
+        defaultName: DEFAULT_NAME,
+        name: ' swing ',
+        state: list,
+      }),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLayoutNameTaken({
+        defaultName: DEFAULT_NAME,
+        name: 'default',
+        state: list,
+      }),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLayoutNameTaken({
+        defaultName: DEFAULT_NAME,
+        exceptId: 'a',
+        name: 'Swing',
+        state: list,
+      }),
+    ).toBe(false);
+  });
+
+  it('names a copy with the first free number', () => {
+    const list = state([
+      layout('a', { name: 'Swing' }),
+      layout('b', { name: 'Swing (2)' }),
+    ]);
+    expect(
+      getTradingViewNativeLayoutCopyName({
+        defaultName: DEFAULT_NAME,
+        name: 'Swing',
+        state: list,
+      }),
+    ).toBe('Swing (3)');
+    expect(
+      getTradingViewNativeLayoutCopyName({
+        defaultName: DEFAULT_NAME,
+        name: 'Swing (2)',
+        state: list,
+      }),
+    ).toBe('Swing (3)');
+    const long = getTradingViewNativeLayoutCopyName({
+      defaultName: DEFAULT_NAME,
+      name: 'x'.repeat(TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH),
+      state: list,
+    });
+    expect(long).toHaveLength(TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH);
+    expect(long.endsWith(' (2)')).toBe(true);
+  });
+});
+
+describe('recent, sorted and filtered layouts', () => {
+  const list = state(
+    [
+      layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, {
+        name: undefined,
+        updatedAt: 3,
+      }),
+      layout('b', { name: 'beta', updatedAt: 1, openedAt: 10 }),
+      layout('c', { name: 'Alpha', updatedAt: 2, symbols: ['ETH'] }),
+      layout('d', { name: 'alpha 10', updatedAt: 2, openedAt: 20 }),
+    ],
+    { activeLayoutId: 'c' },
+  );
+
+  it('lists the layouts opened last first, without the open one', () => {
+    expect(
+      getRecentTradingViewNativeLayouts(list).map((item) => item.id),
+    ).toEqual(['d', 'b', TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID]);
+    expect(getRecentTradingViewNativeLayouts(list, 1)).toHaveLength(1);
+  });
+
+  it('sorts by name and by modified time', () => {
+    const ids = (sort: Parameters<typeof sortTradingViewNativeLayouts>[1]) =>
+      sortTradingViewNativeLayouts(list.layouts, sort, getName, 'en').map(
+        (item) => item.id,
+      );
+    expect(ids('nameAsc')).toEqual([
+      'c',
+      'd',
+      'b',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    ]);
+    expect(ids('nameDesc')).toEqual([
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      'b',
+      'd',
+      'c',
+    ]);
+    expect(ids('modifiedDesc')).toEqual([
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      'c',
+      'd',
+      'b',
+    ]);
+    expect(ids('modifiedAsc')).toEqual([
+      'b',
+      'c',
+      'd',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    ]);
+  });
+
+  it('matches names and symbols without case', () => {
+    expect(
+      filterTradingViewNativeLayouts(list.layouts, 'ALPHA', getName).map(
+        (item) => item.id,
+      ),
+    ).toEqual(['c', 'd']);
+    expect(
+      filterTradingViewNativeLayouts(list.layouts, 'eth', getName).map(
+        (item) => item.id,
+      ),
+    ).toEqual(['c']);
+    expect(filterTradingViewNativeLayouts(list.layouts, ' ', getName)).toEqual(
+      list.layouts,
+    );
+  });
+});

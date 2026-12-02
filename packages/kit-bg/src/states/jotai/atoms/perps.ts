@@ -33,9 +33,11 @@ import type { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import {
   type ITradingViewNativeChartSettings,
   type ITradingViewNativeIndicatorSettings,
+  type ITradingViewNativeLayouts,
   type ITradingViewNativeMultiChartLayout,
+  createPerpsTradingViewNativeIndicatorSettings,
   createTradingViewNativeChartSettings,
-  createTradingViewNativeIndicatorSettings,
+  createTradingViewNativeLayouts,
   createTradingViewNativeMultiChartLayout,
 } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
@@ -66,18 +68,7 @@ export const {
 } = globalAtom<ITradingViewNativeIndicatorSettings>({
   persist: true,
   name: EAtomNames.perpsTradingViewIndicatorSettingsPersistAtom,
-  initialValue: {
-    ...createTradingViewNativeIndicatorSettings(),
-    subIndicators: [
-      {
-        active: true,
-        id: 'VOL',
-        lines: {},
-        parameters: {},
-        transparency: 50,
-      },
-    ],
-  },
+  initialValue: createPerpsTradingViewNativeIndicatorSettings(),
 });
 
 export const {
@@ -87,6 +78,17 @@ export const {
   persist: true,
   name: EAtomNames.perpsTradingViewMultiChartPersistAtom,
   initialValue: createTradingViewNativeMultiChartLayout(),
+});
+
+// The saved chart layouts of Perps and which one is open. Each layout's state
+// is stored on its own; see the chart's `layouts` module.
+export const {
+  target: perpsTradingViewLayoutsPersistAtom,
+  use: usePerpsTradingViewLayoutsPersistAtom,
+} = globalAtom<ITradingViewNativeLayouts>({
+  persist: true,
+  name: EAtomNames.perpsTradingViewLayoutsPersistAtom,
+  initialValue: createTradingViewNativeLayouts(),
 });
 
 // Shared by Market entries and Web Perps, including expanded extension windows.

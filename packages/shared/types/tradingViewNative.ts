@@ -251,6 +251,22 @@ export function createTradingViewNativeIndicatorSettings(): ITradingViewNativeIn
   };
 }
 
+/** The indicators a fresh Perps chart starts with: volume only. */
+export function createPerpsTradingViewNativeIndicatorSettings(): ITradingViewNativeIndicatorSettings {
+  return {
+    ...createTradingViewNativeIndicatorSettings(),
+    subIndicators: [
+      {
+        active: true,
+        id: 'VOL',
+        lines: {},
+        parameters: {},
+        transparency: 50,
+      },
+    ],
+  };
+}
+
 export type ITradingViewNativeHyperliquidEnvironment = 'mainnet' | 'testnet';
 
 export type ITradingViewNativeSource =
@@ -363,4 +379,51 @@ export type ITradingViewNativeMultiChartLayout = {
 
 export function createTradingViewNativeMultiChartLayout(): ITradingViewNativeMultiChartLayout {
   return { preset: '1', panels: {} };
+}
+
+/**
+ * The layout the chart state saved before layouts existed became. Its drawings
+ * keep the storage keys they had then.
+ */
+export const TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID = 'default';
+
+/** Chart namespaces that keep saved layouts. */
+export type ITradingViewNativeLayoutNamespace = 'market' | 'perps';
+
+/** What the layout list shows of a layout without loading its state. */
+export type ITradingViewNativeLayoutSummary = {
+  id: string;
+  /** Unset for the default layout, which the list names in the app language. */
+  name?: string;
+  createdAt: number;
+  /** When the layout was last saved. */
+  updatedAt: number;
+  /** When the layout was last opened, for the recently used list. */
+  openedAt?: number;
+  /** Symbols of its charts, as the list describes the layout. */
+  symbols?: string[];
+  /** Interval of its first chart. */
+  interval?: string;
+};
+
+export type ITradingViewNativeLayouts = {
+  activeLayoutId: string;
+  /** Saves the open layout as it changes; off, only a save does. */
+  autoSave: boolean;
+  /** The default layout is listed once it has a summary of its own. */
+  layouts: ITradingViewNativeLayoutSummary[];
+  /**
+   * Counts the layouts opened. Charts of the namespace remount when it
+   * changes, so every page picks up the state an opened layout brought.
+   */
+  revision: number;
+};
+
+export function createTradingViewNativeLayouts(): ITradingViewNativeLayouts {
+  return {
+    activeLayoutId: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    autoSave: true,
+    layouts: [],
+    revision: 0,
+  };
 }

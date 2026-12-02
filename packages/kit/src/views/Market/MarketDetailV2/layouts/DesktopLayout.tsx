@@ -7,6 +7,7 @@ import { Spinner, Stack } from '@onekeyhq/components';
 import {
   type ITradingViewNativeSource,
   TradingViewNative,
+  TradingViewNativeLayoutsProvider,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
 import { getTradingViewNativeIntervalStorageNamespace } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
@@ -564,30 +565,37 @@ export function DesktopLayout({
         );
       }
       return networkId || tradingViewNativeSource.kind === 'stock' ? (
-        <TradingViewNative
-          key={getTradingViewNativeSourceKey(tradingViewNativeSource)}
-          testID={MarketTestIDs.detailChart}
+        // Chart layouts keep the chart's settings, intervals and drawings;
+        // the token stays the page's.
+        <TradingViewNativeLayoutsProvider
+          namespace="market"
           source={tradingViewNativeSource}
-          accountMarksContext={
-            isStockSharePrice ? undefined : accountMarksContext
-          }
-          enablePreviousClose={shouldUseStockDesktopLayout}
-          previousClose={stockPreviousClose}
-          onPriceUpdate={handleNativeChartPriceUpdate}
-          enableNativeChartSettings
-          enableDrawings
-          nativeControlsLayoutMode="desktop"
-          isNativeChartFullscreen={isChartFullscreen}
-          nativeChartFullscreenHeader={<MarketChartFullscreenHeader />}
-          isChartSwitchDisabled={!effectiveMarketTradingViewParams}
-          // The stock layout embeds the widget flush in its own chart block, so
-          // the control row's inset would push the first interval clear of the
-          // plot's leading edge instead of sitting over it.
-          nativeControlsFlushHorizontalInset={hideChartTrailingControls}
-          onChartSwitch={stockAwareChartSwitch}
-          onIntervalSelect={onNativeChartIntervalSelect}
-          onNativeChartFullscreenChange={stockAwareFullscreenChange}
-        />
+        >
+          <TradingViewNative
+            key={getTradingViewNativeSourceKey(tradingViewNativeSource)}
+            testID={MarketTestIDs.detailChart}
+            source={tradingViewNativeSource}
+            accountMarksContext={
+              isStockSharePrice ? undefined : accountMarksContext
+            }
+            enablePreviousClose={shouldUseStockDesktopLayout}
+            previousClose={stockPreviousClose}
+            onPriceUpdate={handleNativeChartPriceUpdate}
+            enableNativeChartSettings
+            enableDrawings
+            nativeControlsLayoutMode="desktop"
+            isNativeChartFullscreen={isChartFullscreen}
+            nativeChartFullscreenHeader={<MarketChartFullscreenHeader />}
+            isChartSwitchDisabled={!effectiveMarketTradingViewParams}
+            // The stock layout embeds the widget flush in its own chart block, so
+            // the control row's inset would push the first interval clear of the
+            // plot's leading edge instead of sitting over it.
+            nativeControlsFlushHorizontalInset={hideChartTrailingControls}
+            onChartSwitch={stockAwareChartSwitch}
+            onIntervalSelect={onNativeChartIntervalSelect}
+            onNativeChartFullscreenChange={stockAwareFullscreenChange}
+          />
+        </TradingViewNativeLayoutsProvider>
       ) : null;
     }
 

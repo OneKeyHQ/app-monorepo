@@ -4,15 +4,68 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 // or a worklet; those runtimes do not share the same JavaScript heap.
 const pendingWrites = new Map<string, Promise<void>>();
 
+export interface IChartLocalStorageWriteObserver {
+  /**
+   * Runs in the key's queue before the stored value changes, so `previous`
+   * reads exactly the value the write replaces. A failure here does not stop
+   * the write.
+   */
+  beforeWrite?: (
+    key: string,
+    previous: () => Promise<string | null>,
+  ) => Promise<void> | void;
+  /** Runs once the new value is stored. */
+  afterWrite?: (key: string) => void;
+}
+
+const writeObservers = new Set<IChartLocalStorageWriteObserver>();
+
+/** Watches every chart write, e.g. to keep what an unsaved layout replaced. */
+export function observeChartLocalStorageWrites(
+  observer: IChartLocalStorageWriteObserver,
+) {
+  writeObservers.add(observer);
+  return () => {
+    writeObservers.delete(observer);
+  };
+}
+
 export async function readChartLocalStorage(key: string) {
   await pendingWrites.get(key);
   return appStorage.getItem(key);
 }
 
-export function writeChartLocalStorage(key: string, serialized: string) {
-  const write = (pendingWrites.get(key) ?? Promise.resolve()).then(() =>
-    appStorage.setItem(key, serialized),
-  );
+interface IChartLocalStorageWriteOptions {
+  /**
+   * Writes without telling the observers, e.g. to put back what an unsaved
+   * layout replaced, which is no edit of its own.
+   */
+  silent?: boolean;
+}
+
+function enqueueWrite(
+  key: string,
+  operation: () => Promise<void>,
+  { silent = false }: IChartLocalStorageWriteOptions = {},
+) {
+  const write = (pendingWrites.get(key) ?? Promise.resolve()).then(async () => {
+    const observers = silent ? [] : [...writeObservers];
+    for (const observer of observers) {
+      try {
+        await observer.beforeWrite?.(key, () => appStorage.getItem(key));
+      } catch {
+        // An observer never costs the chart its write.
+      }
+    }
+    await operation();
+    for (const observer of observers) {
+      try {
+        observer.afterWrite?.(key);
+      } catch {
+        // Same as above.
+      }
+    }
+  });
   const settled = write.then(
     () => undefined,
     () => undefined,
@@ -22,4 +75,25 @@ export function writeChartLocalStorage(key: string, serialized: string) {
     if (pendingWrites.get(key) === settled) pendingWrites.delete(key);
   });
   return write;
+}
+
+export function writeChartLocalStorage(
+  key: string,
+  serialized: string,
+  options?: IChartLocalStorageWriteOptions,
+) {
+  return enqueueWrite(key, () => appStorage.setItem(key, serialized), options);
+}
+
+export function removeChartLocalStorage(
+  key: string,
+  options?: IChartLocalStorageWriteOptions,
+) {
+  return enqueueWrite(key, () => appStorage.removeItem(key), options);
+}
+
+/** Every stored key that starts with `prefix`, e.g. a layout's drawings. */
+export async function listChartLocalStorageKeys(prefix: string) {
+  const keys = await appStorage.getAllKeys();
+  return keys.filter((key) => key.startsWith(prefix));
 }
