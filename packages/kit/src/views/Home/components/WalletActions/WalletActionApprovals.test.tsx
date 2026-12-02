@@ -70,21 +70,13 @@ describe('WalletActionApprovals risk dot', () => {
     jest.clearAllMocks();
   });
 
-  it('marks risk approvals reviewed when opened from the dotted item', async () => {
+  it('opens approvals from the dotted item', async () => {
     const onClose = jest.fn();
-    const onRiskSeen = jest.fn();
-    render(
-      <WalletActionApprovals
-        onClose={onClose}
-        showRiskDot
-        onRiskSeen={onRiskSeen}
-      />,
-    );
+    render(<WalletActionApprovals onClose={onClose} showRiskDot />);
     expect(screen.getByTestId(DOT_TEST_ID)).toBeTruthy();
 
     await pressApprovals();
 
-    expect(onRiskSeen).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockNavigateToApprovalList).toHaveBeenCalledWith({
       networkId: 'evm--1',
@@ -94,16 +86,12 @@ describe('WalletActionApprovals risk dot', () => {
     });
   });
 
-  it('leaves the review state alone without a dot', async () => {
-    const onRiskSeen = jest.fn();
-    render(
-      <WalletActionApprovals onClose={jest.fn()} onRiskSeen={onRiskSeen} />,
-    );
+  it('opens approvals before the risk dot appears', async () => {
+    render(<WalletActionApprovals onClose={jest.fn()} />);
     expect(screen.queryByTestId(DOT_TEST_ID)).toBeNull();
 
     await pressApprovals();
 
-    expect(onRiskSeen).not.toHaveBeenCalled();
     expect(mockNavigateToApprovalList).toHaveBeenCalledTimes(1);
   });
 });
