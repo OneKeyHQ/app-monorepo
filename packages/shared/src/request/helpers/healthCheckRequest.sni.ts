@@ -10,6 +10,7 @@ import { OneKeyLocalError } from '../../errors';
 import { defaultLogger } from '../../logger/logger';
 import { withCustomUAHeaders } from '../customUA';
 
+import { getCfRay } from './cfRay';
 import { getSelectedIpForHost } from './ipTableAdapter';
 import { isSniFailClosedError } from './sniFailClosedError';
 import { safeSniLogValue } from './sniLogRedaction';
@@ -256,6 +257,10 @@ export async function healthCheckRequest(
       return await fallbackToFetch(normalizedConfig);
     }
 
+    const cfRay =
+      sniResponse.statusCode === 403
+        ? getCfRay(sniResponse.headers)
+        : undefined;
     logHealthCheckSniDecision('info', {
       hostname,
       method,
@@ -270,6 +275,7 @@ export async function healthCheckRequest(
       decision: 'sni',
       reason: 'success',
       statusCode: sniResponse.statusCode,
+      ...(cfRay ? { cfRay } : {}),
       durationMs: Date.now() - startedAt,
     });
     return {

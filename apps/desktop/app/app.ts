@@ -152,6 +152,10 @@ import {
   isRangeRequest,
 } from './libs/verifiedFileCache';
 import {
+  WALLET_HEALTH_CHECK_URLS,
+  getWalletHealthResponseLog,
+} from './libs/walletHealthResponseLog';
+import {
   isWcPayEmbedUrl,
   stripFrameBlockingHeaders,
 } from './libs/wcPayFrameEmbedding';
@@ -1580,9 +1584,22 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         'https://pay.walletconnect.com/*',
         'https://*.pay.walletconnect.com/*',
         'https://js.stripe.com/*',
+        ...WALLET_HEALTH_CHECK_URLS,
       ],
     },
     (details, callback) => {
+      if (WALLET_HEALTH_CHECK_URLS.includes(details.url)) {
+        // A 403 can be blocked by CORS before the renderer can read its headers.
+        const info = getWalletHealthResponseLog(
+          details,
+          getSafelyMainWindow()?.webContents.id,
+        );
+        if (info) {
+          logger.info(info);
+        }
+        callback({});
+        return;
+      }
       if (details.url.startsWith('https://js.stripe.com/')) {
         primeStripeRequestMonitor.receiveResponse(details);
         callback({});
