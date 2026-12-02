@@ -1948,6 +1948,46 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.networks).toContainEqual(ethereum);
   });
 
+  it.each([
+    ['the Home banner network', 'evm--1'],
+    ['no banner network', undefined],
+  ])(
+    'skips a failed network that still ranks first by its cached balance (%s)',
+    async (_label, preferredNetworkId) => {
+      // Its cached balance ($98) outranks Base ($52) after the refresh fails.
+      const richEthereum = network('evm--1', ['8', '90']);
+      const fresh = deferredLoad();
+      mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+      setDustSweepNetworksCache(routeParams, {
+        networks: [richEthereum, base],
+        partialError: false,
+      });
+      const { result } = renderController({
+        ...routeParams,
+        preferredNetworkId,
+      });
+      expect(result.current.current).toEqual(richEthereum);
+      await act(async () => {
+        fresh.resolve({
+          networks: [base],
+          partialError: true,
+          failedNetworkIds: [richEthereum.network.networkId],
+          failedNetworkOwners: [
+            {
+              networkId: richEthereum.network.networkId,
+              accountId: richEthereum.accountId,
+              address: richEthereum.address,
+            },
+          ],
+        });
+        await fresh.promise;
+      });
+
+      expect(result.current.current).toEqual(base);
+      expect(result.current.selected).toEqual([base.tokens[0]]);
+    },
+  );
+
   it('leaves the Home banner network when nothing on it is selected under the amount setting', async () => {
     const optimism = network('evm--10', ['20']);
     mockLoadNetworks.mockResolvedValue({
