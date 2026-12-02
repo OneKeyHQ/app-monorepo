@@ -51,7 +51,7 @@ jest.mock('@onekeyhq/components', () => ({
     show: (params: { onConfirm: () => Promise<void> }) =>
       mockShowDialog(params),
   },
-  Alert: ({
+  Notice: ({
     testID,
     title,
     action,

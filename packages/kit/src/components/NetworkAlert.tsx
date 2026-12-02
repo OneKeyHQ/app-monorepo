@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, useNetInfo } from '@onekeyhq/components';
+import { Notice, useNetInfo } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useNetworkDoctorStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/networkDoctor';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -52,15 +52,13 @@ function BasicNetworkAlert() {
   }, [doctorState.status, doctorState.progress, doctorState.result, intl]);
 
   return isInternetReachable ? null : (
-    <Alert
+    <Notice
       mt="$2"
       type="critical"
-      icon="CloudOffOutline"
       title={intl.formatMessage({
         id: ETranslations.feedback_you_are_offline,
       })}
       mx="$pagePadding"
-      closable={false}
       action={
         platformEnv.isNative
           ? {

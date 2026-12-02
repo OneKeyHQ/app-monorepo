@@ -5,10 +5,11 @@ import { isEmpty } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Divider,
   Icon,
   IconButton,
+  Notice,
+  NoticeGroup,
   Popover,
   SizableText,
   Stack,
@@ -17,6 +18,10 @@ import {
   runAfterActionListClose,
   usePopoverContext,
 } from '@onekeyhq/components';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -29,7 +34,6 @@ import type {
 import { ListItem } from '../../../components/ListItem';
 import { Token } from '../../../components/Token';
 import { EarnIcon } from '../../Staking/components/ProtocolDetails/EarnIcon';
-import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
 import { BorrowNavigation } from '../borrowUtils';
 import { BorrowTestIDs } from '../testIDs';
 
@@ -202,11 +206,11 @@ export const BorrowBonusTooltip = ({
 
             {/* Alerts section */}
             {!isEmpty(data?.alerts) ? (
-              <YStack gap="$2" mb="$5" mt="$2">
+              <NoticeGroup mb="$5" mt="$2">
                 {data.alerts?.map((alert, index) => (
-                  <Alert
+                  <Notice
                     key={`alert-${index}`}
-                    type={alert.badge}
+                    type={resolveEarnAlertType(alert.badge, 'default')}
                     renderTitle={(props) => (
                       <EarnText {...props} text={alert.title} />
                     )}
@@ -221,7 +225,7 @@ export const BorrowBonusTooltip = ({
                     }
                   />
                 ))}
-              </YStack>
+              </NoticeGroup>
             ) : null}
 
             {/* Divider - only show when distributed or undistributed has items */}

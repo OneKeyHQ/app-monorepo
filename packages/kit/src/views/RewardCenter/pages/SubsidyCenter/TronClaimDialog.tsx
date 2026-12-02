@@ -5,10 +5,10 @@ import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Dialog,
   DialogContainer,
   Icon,
+  Notice,
   ScrollView,
   SegmentControl,
   SizableText,
@@ -201,12 +201,10 @@ export function TronClaimView({
       {/* Last, next to the action it explains, so nothing above moves when
           it appears once the account's activation is known. */}
       {dialog && accountNotice ? (
-        <Alert
+        <Notice
           testID={accountNoticeTestID}
           type="warning"
-          icon="InfoCircleOutline"
           title={accountNotice}
-          closable={false}
         />
       ) : null}
     </YStack>
