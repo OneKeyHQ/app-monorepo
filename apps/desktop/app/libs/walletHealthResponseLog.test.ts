@@ -27,7 +27,7 @@ test('also records a forbidden preflight', () => {
   ).toContain('method=OPTIONS');
 });
 
-test('skips successful or unrelated responses and invalid headers', () => {
+test('skips successful or unrelated responses and empty Ray IDs', () => {
   expect(
     getWalletHealthResponseLog({ ...response, statusCode: 200 }, 7),
   ).toBeUndefined();
@@ -43,9 +43,21 @@ test('skips successful or unrelated responses and invalid headers', () => {
     getWalletHealthResponseLog(
       {
         ...response,
-        responseHeaders: { 'cf-ray': ['230b030023ae2822-SJC\nx-extra=value'] },
+        responseHeaders: { 'cf-ray': ['  '] },
       },
       7,
     ),
   ).toBeUndefined();
+});
+
+test('logs a nonempty Ray ID as a single field without assuming its format', () => {
+  expect(
+    getWalletHealthResponseLog(
+      {
+        ...response,
+        responseHeaders: { 'cf-ray': ['  ray-v2\nidentifier  '] },
+      },
+      7,
+    ),
+  ).toContain('cfRay=ray-v2_identifier');
 });

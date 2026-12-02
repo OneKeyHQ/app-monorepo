@@ -3,6 +3,7 @@ import {
   buildServiceEndpoint,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { getCfRay } from '@onekeyhq/shared/src/request/helpers/cfRay';
+import { safeSniLogValue } from '@onekeyhq/shared/src/request/helpers/sniLogRedaction';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import type { OnHeadersReceivedListenerDetails } from 'electron';
@@ -33,5 +34,5 @@ export function getWalletHealthResponseLog(
     return undefined;
   }
   const { hostname } = new URL(details.url);
-  return `[HealthCheck] event=health_check_http_response hostname=${hostname} method=${details.method} decision=fetch statusCode=403 cfRay=${cfRay}`;
+  return `[HealthCheck] event=health_check_http_response hostname=${hostname} method=${details.method} decision=fetch statusCode=403 cfRay=${safeSniLogValue(cfRay)}`;
 }

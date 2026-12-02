@@ -6,7 +6,5 @@ export function getCfRay(
   );
   const value = entry?.[1];
   const rayId = (Array.isArray(value) ? value[0] : value)?.trim();
-  return rayId && /^[\da-f]{16,32}(?:-[a-z]{3})?$/i.test(rayId)
-    ? rayId
-    : undefined;
+  return rayId || undefined;
 }
