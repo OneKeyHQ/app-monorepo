@@ -237,10 +237,10 @@ export function useOpenOrderActions(
           } catch (error) {
             Toast.error({
               title:
-                error instanceof Error
+                error instanceof Error && error.message
                   ? error.message
                   : intl.formatMessage({
-                      id: ETranslations.perp_toast_modifying_order,
+                      id: ETranslations.global_unknown_error_retry_message,
                     }),
             });
           }

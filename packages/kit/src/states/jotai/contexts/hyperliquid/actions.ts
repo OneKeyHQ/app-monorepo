@@ -4873,16 +4873,28 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       const { position, isMobile, onShowDialog } = params;
 
-      const tokenInfo =
-        await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
+      let tokenInfo;
+      try {
+        tokenInfo = await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
           coin: position.coin,
         });
+      } catch (error) {
+        defaultLogger.app.error.log(
+          `[HyperliquidActions.showSetPositionTpslUI] Failed to load symbol meta for ${position.coin}: ${String(error)}`,
+        );
+        Toast.error({
+          title: getPerpsTokenInfoNotFoundMessage(),
+        });
+        return;
+      }
 
       if (!tokenInfo) {
-        console.error(
-          '[HyperliquidActions.showSetPositionTpslUI] Token info not found for',
-          position.coin,
+        defaultLogger.app.error.log(
+          `[HyperliquidActions.showSetPositionTpslUI] Token info not found for ${position.coin}`,
         );
+        Toast.error({
+          title: getPerpsTokenInfoNotFoundMessage(),
+        });
         return;
       }
 

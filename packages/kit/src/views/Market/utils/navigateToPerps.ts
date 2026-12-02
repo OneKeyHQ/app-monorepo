@@ -2,7 +2,7 @@ import { Semaphore } from 'async-mutex';
 
 import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
 import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { WEBVIEW_PERP_TRADE_INITIAL_WAIT_MS } from '@onekeyhq/shared/src/consts/perp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -295,7 +295,10 @@ export async function navigateToPerps({
         }
         return true;
       } catch (error) {
-        console.error('Failed to change active asset:', error);
+        defaultLogger.app.error.log(
+          `Failed to change active asset: ${String(error)}`,
+        );
+        throw error;
       }
     } catch (error) {
       Toast.error({

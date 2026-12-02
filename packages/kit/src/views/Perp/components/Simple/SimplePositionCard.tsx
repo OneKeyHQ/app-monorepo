@@ -35,6 +35,8 @@ export function SimplePositionCard({
 }) {
   const { position } = item;
   const intl = useIntl();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
+  const displayValue = (value: string) => (hideValue ? '****' : value);
   const navigation = useAppNavigation();
   const actions = useHyperliquidActions();
   const [activeAccount] = usePerpsActiveAccountAtom();
@@ -131,7 +133,7 @@ export function SimplePositionCard({
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {simpleUsd(position.positionValue)}
+                {displayValue(simpleUsd(position.positionValue))}
               </SizableText>
               <SizableText
                 flex={1}
@@ -140,11 +142,13 @@ export function SimplePositionCard({
                 lineHeight={32}
                 fontVariant={['tabular-nums']}
                 includeFontPadding={false}
-                color={pnlColor}
+                color={hideValue ? '$textSubdued' : pnlColor}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {`${pnl.gt(0) ? '+' : ''}${simpleUsd(position.unrealizedPnl)}`}
+                {displayValue(
+                  `${pnl.gt(0) ? '+' : ''}${simpleUsd(position.unrealizedPnl)}`,
+                )}
               </SizableText>
             </XStack>
             <XStack
@@ -160,8 +164,9 @@ export function SimplePositionCard({
                 includeFontPadding={false}
                 color="$textSubdued"
               >
-                {new BigNumber(position.szi).abs().toFormat()}{' '}
-                {parseDexCoin(position.coin).displayName}
+                {displayValue(
+                  `${new BigNumber(position.szi).abs().toFormat()} ${parseDexCoin(position.coin).displayName}`,
+                )}
               </SizableText>
               <SizableText
                 flex={1}
@@ -170,9 +175,11 @@ export function SimplePositionCard({
                 lineHeight={20}
                 fontVariant={['tabular-nums']}
                 includeFontPadding={false}
-                color={pnlColor}
+                color={hideValue ? '$textSubdued' : pnlColor}
               >
-                {`${roi.gt(0) ? '+' : ''}${roi.isFinite() ? `${roi.toFixed(2)}%` : '--'}`}
+                {displayValue(
+                  `${roi.gt(0) ? '+' : ''}${roi.isFinite() ? `${roi.toFixed(2)}%` : '--'}`,
+                )}
               </SizableText>
             </XStack>
           </YStack>
@@ -214,7 +221,7 @@ export function SimplePositionCard({
               label={intl.formatMessage({
                 id: ETranslations.perp_position_margin,
               })}
-              value={simpleUsd(position.marginUsed)}
+              value={displayValue(simpleUsd(position.marginUsed))}
             />
           ) : null}
           <SimpleValue

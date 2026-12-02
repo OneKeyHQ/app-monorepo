@@ -23,6 +23,7 @@ import {
   usePerpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   estimateLiquidationPrice,
   getValidPerpsPrice,
@@ -122,7 +123,12 @@ export async function reconcileSimpleLeverage(
 ) {
   const actual = await backgroundApiProxy.serviceHyperliquid
     .getActiveAssetDataByCoin({ coin, user: accountAddress })
-    .catch(() => undefined);
+    .catch((error) => {
+      defaultLogger.app.error.log(
+        `[reconcileSimpleLeverage] Failed to fetch activeAssetData for ${coin}: ${String(error)}`,
+      );
+      return undefined;
+    });
   if (!actual) return;
   const frameAtAck = getLiveOrderAssetData(coin, accountAddress);
   const confirmed =

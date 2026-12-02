@@ -1485,6 +1485,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
+      if (error instanceof OneKeyLocalError) {
+        throw error;
+      }
       throw new OneKeyLocalError(
         `Failed to place market order open: ${String(error)}`,
       );
@@ -1623,6 +1626,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
+      if (error instanceof OneKeyLocalError) {
+        throw error;
+      }
       throw new OneKeyLocalError(
         `Failed to place close order: ${String(error)}`,
       );
@@ -2599,18 +2605,20 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           destination: userAddress,
         });
       });
+      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',
-        request: { ...params, route, sourceDex },
+        request: { ...safeWithdrawParams, route, sourceDex },
         response: { success: true },
         ...buildHyperLiquidLogResult({ startedAt }),
       });
     } catch (error) {
+      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',
-        request: { ...params, route, sourceDex },
+        request: { ...safeWithdrawParams, route, sourceDex },
         response: extractHyperLiquidErrorResponse<IApiErrorResponse>(error),
         error: serializeHyperLiquidError(error),
         ...buildHyperLiquidLogResult({ startedAt, error }),

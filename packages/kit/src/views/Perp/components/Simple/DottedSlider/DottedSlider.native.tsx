@@ -14,9 +14,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
-import { LinearGradient } from '../../content/LinearGradient';
-import { useTheme } from '../../hooks/useStyle';
-import { Haptics, ImpactFeedbackStyle } from '../../primitives/Haptics';
+import {
+  Haptics,
+  ImpactFeedbackStyle,
+  LinearGradient,
+  useTheme,
+} from '@onekeyhq/components';
 
 import {
   DOTTED_ACTIVE_SCALE,
@@ -28,7 +31,7 @@ import {
 import { DottedSliderTrack } from './DottedSliderTrack.native';
 import { resolveDottedSliderColor } from './dottedSliderUtils';
 
-import type { ISegmentSliderProps } from '.';
+import type { IDottedSliderProps } from './DottedSlider';
 import type { AccessibilityActionEvent, LayoutChangeEvent } from 'react-native';
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
@@ -107,7 +110,7 @@ export function DottedSlider({
   onSlideStart,
   onSlideComplete,
   onSlideCancel,
-}: ISegmentSliderProps) {
+}: IDottedSliderProps) {
   const theme = useTheme();
   const color = useMemo(
     () =>

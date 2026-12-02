@@ -14,7 +14,8 @@ import type {
 
 import { colord } from 'colord';
 
-import { useTheme } from '../../hooks/useStyle';
+import { useTheme } from '@onekeyhq/components';
+import type { ISegmentSliderProps } from '@onekeyhq/components';
 
 import {
   DOTTED_ACTIVE_SCALE,
@@ -25,7 +26,14 @@ import {
 } from './dottedSliderConstants';
 import { resolveDottedSliderColor } from './dottedSliderUtils';
 
-import type { ISegmentSliderProps } from './DefaultSegmentSlider';
+export interface IDottedSliderProps extends ISegmentSliderProps {
+  activeColor?: string;
+  onSlideCancel?: () => void;
+  snapThreshold?: number;
+  forceSnapToStep?: boolean;
+  renderThumb?: () => ReactNode;
+  renderMark?: (props: { index: number }) => ReactNode;
+}
 
 const DOTTED_TRACK_HEIGHT = 28;
 const DOTTED_THUMB_SIZE = 28;
@@ -97,7 +105,7 @@ function DottedSliderComponent({
   showBubble = true,
   alignSegmentMarksToIntegerValues = false,
   centerOrigin = false,
-}: ISegmentSliderProps) {
+}: IDottedSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);

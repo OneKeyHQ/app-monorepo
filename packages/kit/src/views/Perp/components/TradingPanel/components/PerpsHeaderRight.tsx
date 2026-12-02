@@ -21,7 +21,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { WalletConnectionForWeb } from '@onekeyhq/kit/src/components/TabPageHeader/components/WalletConnectionGroup';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { isPerpsSimpleModeAvailable } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '@onekeyhq/kit/src/views/Perp/hooks/useShowPortfolio';
 import {
@@ -36,7 +36,6 @@ import {
   usePerpsAccountDisplaySnapshotAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
-  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -400,9 +399,7 @@ export function PerpsHeaderRight() {
   const { gtMd } = useMedia();
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const [settings] = usePerpsCustomSettingsAtom();
-  const isSimpleMode =
-    isPerpsSimpleModeAvailable(gtMd) && settings.mobileTradingMode === 'simple';
+  const isSimpleMode = usePerpsTradingUiMode() === 'simple';
   const showHistory = useCallback(() => {
     navigation.pushModal(EModalRoutes.PerpModal, {
       screen: EModalPerpRoutes.PerpTradersHistoryList,

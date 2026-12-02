@@ -20,7 +20,10 @@ import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/He
 import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { isPerpsSimpleModeAvailable } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import {
+  isPerpsSimpleModeAvailable,
+  usePerpsTradingUiMode,
+} from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
   useAccountIsAutoCreatingAtom,
   useIndexedAccountAddressCreationStateAtom,
@@ -29,7 +32,6 @@ import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsComputedAccountValueAtom,
-  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { DOWNLOAD_MOBILE_APP_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { FLOAT_NAV_BAR_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts';
@@ -220,10 +222,8 @@ function PerpAnalyticsTracker() {
 
 function PerpContent() {
   const themeVariant = useThemeVariant();
-  const [settings] = usePerpsCustomSettingsAtom();
   const { gtMd } = useMedia();
-  const isSimpleMode =
-    isPerpsSimpleModeAvailable(gtMd) && settings.mobileTradingMode === 'simple';
+  const isSimpleMode = usePerpsTradingUiMode() === 'simple';
   const pageBackground =
     isSimpleMode && themeVariant === 'light' ? '$bgSubdued' : '$bgApp';
   const headerRowHeight = platformEnv.isNativeIOS && isSimpleMode ? 56 : 44;

@@ -27,6 +27,7 @@ import {
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
@@ -46,8 +47,11 @@ export function PerpsMobileMode({
   children: (mode: 'simple' | 'pro') => ReactNode;
 }) {
   const [settings] = usePerpsCustomSettingsAtom();
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(
+    () => globalJotaiStorageReadyHandler.isReady,
+  );
   useEffect(() => {
+    if (hydrated) return;
     let active = true;
     void perpsCustomSettingsAtom.ready().then(() => {
       if (active) setHydrated(true);
@@ -55,7 +59,7 @@ export function PerpsMobileMode({
     return () => {
       active = false;
     };
-  }, []);
+  }, [hydrated]);
   const scope = useSimpleScope();
   const [draft, setDraft] = usePerpsSimpleDraftAtom();
   useEffect(() => {

@@ -22,7 +22,6 @@ import BigNumber from 'bignumber.js';
 import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
-import type { ISegmentSliderProps } from '@onekeyhq/components/src/composite/SegmentSlider/DefaultSegmentSlider';
 import type { IPerpsSimplePendingLeverage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -52,6 +51,11 @@ const route = {
 };
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    app: {
+      error: {
+        log: jest.fn(),
+      },
+    },
     perp: {
       common: { perpTradingModeSwitch: jest.fn() },
       hyperliquid: {
@@ -332,13 +336,21 @@ const mocks = {
     useNavigation: () => useContext(NavigationContext) ?? navigation,
     useIsFocused: () => useContext(NavigationContext)?.isFocused() ?? true,
   },
-  '@onekeyhq/components': {
-    SegmentSlider: (props: ISegmentSliderProps) => {
+  '../components/Simple/DottedSlider/DottedSlider': {
+    DottedSlider: (
+      props: React.ComponentProps<
+        typeof import('../components/Simple/DottedSlider/DottedSlider').DottedSlider
+      >,
+    ) => {
       const { DottedSlider } = jest.requireActual<
-        typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider')
-      >('../../../../../components/src/composite/SegmentSlider/DottedSlider');
+        typeof import('../components/Simple/DottedSlider/DottedSlider')
+      >('../components/Simple/DottedSlider/DottedSlider');
       return <DottedSlider {...props} />;
     },
+  },
+  '@onekeyhq/components': {
+    LinearGradient: Empty,
+    ImpactFeedbackStyle: { Medium: 'medium' },
     Badge: Box,
     Checkbox: Empty,
     DashText: Box,
@@ -357,9 +369,15 @@ const mocks = {
     XStack: Box,
     YStack: Box,
     Toast: { error: jest.fn(), success: jest.fn() },
-    Haptics: { warning: jest.fn() },
+    Haptics: { impact: jest.fn(), warning: jest.fn() },
     useMedia: () => ({ gtMd: isWide }),
     useTheme: () => ({
+      neutral3: { val: '#eee' },
+      bgPrimary: { val: '#111' },
+      bg: { val: '#fff' },
+      borderActive: { val: '#333' },
+      textSubdued: { val: '#777' },
+      text: { val: '#000' },
       bgSubdued: { val: 'white' },
       bgApp: { val: 'black' },
       bgAccent: { val: 'green' },
@@ -751,25 +769,19 @@ it('restores the manual draft when a native size drag is cancelled', () => {
     default: Empty,
     Path: Empty,
   }));
-  jest.doMock('../../../../../components/src/content/LinearGradient', () => ({
-    LinearGradient: Empty,
-  }));
-  jest.doMock('../../../../../components/src/primitives/Haptics', () => ({
-    Haptics: { impact: jest.fn() },
-    ImpactFeedbackStyle: { Medium: 'medium' },
-  }));
   jest.doMock(
-    '../../../../../components/src/composite/SegmentSlider/DottedSliderTrack.native',
+    '../components/Simple/DottedSlider/DottedSliderTrack.native',
     () => ({ DottedSliderTrack: Empty }),
   );
-  const { DottedSlider } = jest.requireActual<
-    typeof import('../../../../../components/src/composite/SegmentSlider/DottedSlider.native')
-  >(
-    '../../../../../components/src/composite/SegmentSlider/DottedSlider.native',
-  );
+  const { DottedSlider: NativeDottedSlider } = jest.requireActual<
+    typeof import('../components/Simple/DottedSlider/DottedSlider.native')
+  >('../components/Simple/DottedSlider/DottedSlider.native');
   const slider = jest
-    .spyOn(mocks['@onekeyhq/components'], 'SegmentSlider')
-    .mockImplementation((props) => <DottedSlider {...props} />);
+    .spyOn(
+      mocks['../components/Simple/DottedSlider/DottedSlider'],
+      'DottedSlider',
+    )
+    .mockImplementation((props) => <NativeDottedSlider {...props} />);
   try {
     mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
     const page = render(<PerpSimpleOrder />);

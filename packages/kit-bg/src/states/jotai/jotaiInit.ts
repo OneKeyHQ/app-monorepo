@@ -179,6 +179,7 @@ async function jotaiInitImpl() {
   const backupedInstanceMeta =
     !isTravelModeActive &&
     !platformEnv.isWeb &&
+    !platformEnv.isNative &&
     isNil(
       preloadedStorage.get(
         buildJotaiStorageKey(EAtomNames.settingsPersistAtom),
@@ -195,10 +196,7 @@ async function jotaiInitImpl() {
         })()
       : undefined;
   if (!isTravelModeActive) {
-    await initializePreferences(
-      preloadedStorage,
-      Boolean(backupedInstanceMeta),
-    );
+    initializePreferences(preloadedStorage, Boolean(backupedInstanceMeta));
   }
 
   const atoms: { [key: string]: JotaiCrossAtom<any> } = {};

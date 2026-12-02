@@ -343,7 +343,10 @@ export class HyperLiquidScene extends BaseScene {
     params: IHyperLiquidLogParams<
       // The two new branch points: rails fail differently and charge
       // differently, and neither choice is visible anywhere else.
-      IWithdrawParams & { route?: string; sourceDex?: string },
+      Omit<IWithdrawParams, 'userAccountId'> & {
+        route?: string;
+        sourceDex?: string;
+      },
       { success: true } | IApiErrorResponse
     >,
   ) {

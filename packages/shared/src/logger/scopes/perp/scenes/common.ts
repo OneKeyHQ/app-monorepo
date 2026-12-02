@@ -15,6 +15,7 @@ import type {
 export class CommonScene extends BaseScene {
   /** Track opening the mode selector, including visits without a switch. */
   @LogToServer()
+  @LogToLocal({ level: 'info' })
   public perpTradingModeSelectorOpen(params: {
     tradingUiMode: IPerpsTradingUiMode;
   }) {
@@ -23,6 +24,7 @@ export class CommonScene extends BaseScene {
 
   /** Track confirmed changes and the entry that led to professional mode. */
   @LogToServer()
+  @LogToLocal({ level: 'info' })
   public perpTradingModeSwitch(params: IPerpTradingModeSwitchParams) {
     return params;
   }

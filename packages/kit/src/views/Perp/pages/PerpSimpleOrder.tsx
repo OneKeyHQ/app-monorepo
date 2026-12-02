@@ -79,7 +79,7 @@ import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { PerpActionButton } from '../components/PerpActionButton';
 import { PerpsNativeAmountKeypad } from '../components/PerpsNativeAmountKeypad';
-import { PerpsSlider } from '../components/PerpsSlider';
+import { DottedSlider } from '../components/Simple/DottedSlider/DottedSlider';
 import { useSimpleScope } from '../components/Simple/PerpsMobileMode';
 import { showSimpleLeverageDialog } from '../components/Simple/SimpleLeverageDialog';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
@@ -1133,12 +1133,11 @@ function SimpleOrderContent() {
               />
             </YStack>
             <YStack gap="$1">
-              <PerpsSlider
+              <DottedSlider
                 activeColor={sliderActiveColor}
-                accessibilityLabel={intl.formatMessage({
+                aria-label={intl.formatMessage({
                   id: ETranslations.content__amount,
                 })}
-                appearance="dotted"
                 value={percent ?? 0}
                 onChange={setPercent}
                 onSlideStart={() => {
