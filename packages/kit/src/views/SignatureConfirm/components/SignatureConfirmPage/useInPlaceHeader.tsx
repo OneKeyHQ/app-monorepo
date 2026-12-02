@@ -23,6 +23,36 @@ export function getHeaderLeftProps(button: ReactElement) {
     : { headerLeft: () => button };
 }
 
+// A menu or a dialog over the page takes Esc for itself. It goes as the key goes down, so as the key comes up the modal,
+// which closes then, would find nothing over it and close the request too: the key's way up ends here. (The modal's own
+// way to tell is a capture on the window, which the app's resize wrapper drops.)
+export function useOverlayTakesEsc(isEnabled: boolean) {
+  useEffect(() => {
+    if (platformEnv.isNative || !isEnabled || typeof document === 'undefined') {
+      return undefined;
+    }
+    let isTaken = false;
+    const onKeyDown = (event: KeyboardEvent) => {
+      // The overlays' own listener comes first, and prevents what they take. A key held down repeats after they have gone.
+      if (event.key === 'Escape' && event.defaultPrevented) {
+        isTaken = true;
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && isTaken) {
+        isTaken = false;
+        event.stopImmediatePropagation();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keyup', onKeyUp, true);
+    };
+  }, [isEnabled]);
+}
+
 // A page pushed in place of the request goes back as its ‹ does. With a keyboard, Esc does; on the request it closes
 // and rejects, as the modal already does, and a dialog or menu over the page takes Esc first. Android's back, the
 // gesture or the key, does too (A2.1).
@@ -88,6 +118,8 @@ export function useInPlaceHeader({
   const backRef = useRef(pushedPage?.onBack);
   backRef.current = pushedPage?.onBack;
   const goBack = useCallback(() => backRef.current?.(), []);
+  // Before the page's own Esc, which would otherwise go back as well.
+  useOverlayTakesEsc(isEnabled);
   useInPlaceBack({ isInPlace, goBack });
   // Header options stay set once given, so once a page has opened in place the left button is always stated: the close
   // button comes back explicitly as that page closes.
