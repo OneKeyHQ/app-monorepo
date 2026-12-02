@@ -30,11 +30,6 @@ export function observeChartLocalStorageWrites(
   };
 }
 
-export async function readChartLocalStorage(key: string) {
-  await pendingWrites.get(key);
-  return appStorage.getItem(key);
-}
-
 interface IChartLocalStorageWriteOptions {
   /**
    * Writes without telling the observers, e.g. to put back what an unsaved
@@ -43,30 +38,11 @@ interface IChartLocalStorageWriteOptions {
   silent?: boolean;
 }
 
-function enqueueWrite(
-  key: string,
-  operation: () => Promise<void>,
-  { silent = false }: IChartLocalStorageWriteOptions = {},
-) {
-  const write = (pendingWrites.get(key) ?? Promise.resolve()).then(async () => {
-    const observers = silent ? [] : [...writeObservers];
-    for (const observer of observers) {
-      try {
-        await observer.beforeWrite?.(key, () => appStorage.getItem(key));
-      } catch {
-        // An observer never costs the chart its write.
-      }
-    }
-    await operation();
-    for (const observer of observers) {
-      try {
-        observer.afterWrite?.(key);
-      } catch {
-        // Same as above.
-      }
-    }
-  });
-  const settled = write.then(
+// Runs `task` after the writes queued for `key`; later reads and writes wait
+// for it.
+function enqueueChartLocalStorageTask<T>(key: string, task: () => Promise<T>) {
+  const result = (pendingWrites.get(key) ?? Promise.resolve()).then(task);
+  const settled = result.then(
     () => undefined,
     () => undefined,
   );
@@ -74,7 +50,37 @@ function enqueueWrite(
   void settled.then(() => {
     if (pendingWrites.get(key) === settled) pendingWrites.delete(key);
   });
-  return write;
+  return result;
+}
+
+// Changes the stored value with the observers told around it; runs inside the
+// key's queue.
+async function observeWrite(
+  key: string,
+  operation: () => Promise<void>,
+  { silent = false }: IChartLocalStorageWriteOptions = {},
+) {
+  const observers = silent ? [] : [...writeObservers];
+  for (const observer of observers) {
+    try {
+      await observer.beforeWrite?.(key, () => appStorage.getItem(key));
+    } catch {
+      // An observer never costs the chart its write.
+    }
+  }
+  await operation();
+  for (const observer of observers) {
+    try {
+      observer.afterWrite?.(key);
+    } catch {
+      // Same as above.
+    }
+  }
+}
+
+export async function readChartLocalStorage(key: string) {
+  await pendingWrites.get(key);
+  return appStorage.getItem(key);
 }
 
 export function writeChartLocalStorage(
@@ -82,14 +88,39 @@ export function writeChartLocalStorage(
   serialized: string,
   options?: IChartLocalStorageWriteOptions,
 ) {
-  return enqueueWrite(key, () => appStorage.setItem(key, serialized), options);
+  return enqueueChartLocalStorageTask(key, () =>
+    observeWrite(key, () => appStorage.setItem(key, serialized), options),
+  );
+}
+
+/**
+ * Saves what `update` makes of the value saved under `key`, read once the
+ * writes before it are done; null saves nothing. Changes saved meanwhile by a
+ * chart with an older copy, e.g. in another tab, then stay. Resolves with the
+ * value saved afterwards.
+ */
+export function updateChartLocalStorage(
+  key: string,
+  update: (saved: string | null) => string | null,
+) {
+  return enqueueChartLocalStorageTask(key, async () => {
+    const saved = await appStorage.getItem(key);
+    const next = update(saved);
+    if (next === null || next === saved) {
+      return saved;
+    }
+    await observeWrite(key, () => appStorage.setItem(key, next));
+    return next;
+  });
 }
 
 export function removeChartLocalStorage(
   key: string,
   options?: IChartLocalStorageWriteOptions,
 ) {
-  return enqueueWrite(key, () => appStorage.removeItem(key), options);
+  return enqueueChartLocalStorageTask(key, () =>
+    observeWrite(key, () => appStorage.removeItem(key), options),
+  );
 }
 
 /** Every stored key that starts with `prefix`, e.g. a layout's drawings. */

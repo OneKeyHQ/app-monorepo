@@ -183,7 +183,11 @@ const mockUseTradingViewNativeKLine = jest.fn(
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
       dataState: mockDataState,
-      displayedInterval: mockDisplayedInterval ?? mockActiveInterval,
+      displayedInterval:
+        TRADING_VIEW_NATIVE_KLINE_INTERVALS.find(
+          (interval) =>
+            interval.value === (mockDisplayedInterval ?? mockActiveInterval),
+        ) ?? TRADING_VIEW_NATIVE_KLINE_INTERVALS[4],
       getVisibleTimeRange: () => mockVisibleTimeRange,
       handleHistoryBoundaryPrefetch: mockHandleHistoryBoundaryPrefetch,
       handleIntervalChange: mockHandleIntervalChange,
@@ -436,6 +440,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   };
 });
 
+jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
+  useTradingViewNativeCompareSeries: () => new Map(),
+}));
 jest.mock('./data/useTradingViewNativeKLine', () => ({
   useTradingViewNativeKLine: (params: {
     onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;

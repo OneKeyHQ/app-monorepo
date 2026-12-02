@@ -60,6 +60,14 @@ import {
   TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
+import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
+import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
+import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
+import {
+  TRADING_VIEW_NATIVE_MAX_COMPARE_SYMBOLS,
+  getTradingViewNativeCompareStorageKey,
+  useTradingViewNativeCompareSymbols,
+} from './compare/useTradingViewNativeCompareSymbols';
 import { getTradingViewNativeSourceKey } from './data/getTradingViewNativeSource';
 import {
   emitTradingViewNativeDebugEvent,
@@ -150,6 +158,7 @@ import {
   resolveTradingViewNativeSubIndicatorInstance,
 } from './utils/subIndicatorRender';
 
+import type { ITradingViewNativeCompareLegendAction } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
 import type { ITradingViewNativeChartData } from './layouts/chartDataExport';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
@@ -312,6 +321,8 @@ const TradingViewNativeContent = memo(
     previousClose,
     enablePreviousClose = false,
     enableNativeChartSettings,
+    compareSymbolProvider,
+    compareMainSymbolLabel,
     enableDrawings = false,
     prioritizePageScroll = false,
     nativeChartSettingsInToolbar = false,
@@ -636,6 +647,107 @@ const TradingViewNativeContent = memo(
         ),
       [builtSubIndicatorPanes, subIndicatorPricePrecision],
     );
+    // TradingView's Compare: other symbols drawn beside the chart's own, on
+    // desktop layouts whose host offers some.
+    const isCompareEnabled =
+      Boolean(compareSymbolProvider) &&
+      nativeControlsLayoutMode === 'desktop' &&
+      !isCompactDisplayMode &&
+      !platformEnv.isNative;
+    const compareState = useTradingViewNativeCompareSymbols({
+      enabled: isCompareEnabled,
+      storageKey: getTradingViewNativeCompareStorageKey({
+        namespace: storageNamespace,
+        panelId,
+      }),
+    });
+    const mainSourceKey = getTradingViewNativeSourceKey(source);
+    // The chart's own symbol is not compared with itself.
+    const chartCompareSymbols = useMemo(
+      () =>
+        compareState.symbols.filter((symbol) => symbol.key !== mainSourceKey),
+      [compareState.symbols, mainSourceKey],
+    );
+    const activeKLineInterval = useMemo(
+      () => getTradingViewNativeKLineInterval(intervalConfig.activeInterval),
+      [intervalConfig.activeInterval],
+    );
+    const compareSeriesData = useTradingViewNativeCompareSeries({
+      activeInterval: activeKLineInterval,
+      displayedInterval,
+      mainPoints: points,
+      symbols: chartCompareSymbols,
+    });
+    const compareRenderData = useTradingViewNativeCompareRenderData({
+      candleIntervalSeconds,
+      chartHeight,
+      mainPoints: primarySeriesPoints,
+      seriesData: compareSeriesData,
+      symbols: chartCompareSymbols,
+      themeColors,
+    });
+    const chartSubIndicatorPanes = useMemo(
+      () =>
+        compareRenderData.panes.length
+          ? [...subIndicatorPanes, ...compareRenderData.panes]
+          : subIndicatorPanes,
+      [compareRenderData.panes, subIndicatorPanes],
+    );
+    const {
+      add: addCompareSymbol,
+      remove: removeCompareSymbol,
+      setHidden: setCompareSymbolHidden,
+      setMode: setCompareSymbolMode,
+    } = compareState;
+    const handleCompareLegendAction = useCallback(
+      (action: ITradingViewNativeCompareLegendAction) => {
+        if (action.type === 'remove') {
+          removeCompareSymbol(action.key);
+        } else if (action.type === 'toggleHidden') {
+          const symbol = compareState.symbols.find(
+            (item) => item.key === action.key,
+          );
+          if (symbol) {
+            setCompareSymbolHidden(action.key, !symbol.hidden);
+          }
+        } else {
+          setCompareSymbolMode(action.key, action.mode);
+        }
+      },
+      [
+        compareState.symbols,
+        removeCompareSymbol,
+        setCompareSymbolHidden,
+        setCompareSymbolMode,
+      ],
+    );
+    const handleCompareSymbolsPress = useCallback(() => {
+      if (!compareSymbolProvider) {
+        return;
+      }
+      // Loaded on first use; most charts never open it.
+      void import('./compare/TradingViewNativeCompareDialog').then(
+        ({ showTradingViewNativeCompareDialog }) =>
+          showTradingViewNativeCompareDialog({
+            title: intl.formatMessage({
+              id: ETranslations.market_chart_compare__title,
+            }),
+            mainSourceKey,
+            onAdd: addCompareSymbol,
+            onRemove: removeCompareSymbol,
+            provider: compareSymbolProvider,
+            symbols: compareState.symbols,
+            maxSymbols: TRADING_VIEW_NATIVE_MAX_COMPARE_SYMBOLS,
+          }),
+      );
+    }, [
+      addCompareSymbol,
+      compareState.symbols,
+      compareSymbolProvider,
+      intl,
+      mainSourceKey,
+      removeCompareSymbol,
+    ]);
     const latestPriceTimestamp = latestPoint?.t;
     const sourceEnvironment =
       source.kind === 'hyperliquid' ? source.environment : undefined;
@@ -1336,6 +1448,22 @@ const TradingViewNativeContent = memo(
           candleIntervalSeconds={candleIntervalSeconds}
           candleTimeMode={candleTimeMode}
           chartComponents={chartComponentRenderNodes}
+          compareMainSeriesLabel={
+            compareRenderData.series.length
+              ? (compareMainSymbolLabel ??
+                compareSymbolProvider?.getSymbolLabel?.(source) ??
+                getTradingViewNativeSourceLabel(source))
+              : undefined
+          }
+          compareSeries={
+            compareRenderData.series.length
+              ? compareRenderData.series
+              : undefined
+          }
+          onCompareLegendAction={
+            isCompareEnabled ? handleCompareLegendAction : undefined
+          }
+          compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
@@ -1394,7 +1522,7 @@ const TradingViewNativeContent = memo(
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
           candleLabels={candleLabels}
           points={primarySeriesPoints}
-          subIndicatorPanes={subIndicatorPanes}
+          subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
         />
@@ -1484,8 +1612,8 @@ const TradingViewNativeContent = memo(
       // The candles' own interval: a new one shows them only once loaded.
       interval:
         intervalConfig.intervals.find(
-          (option) => option.value === displayedInterval,
-        )?.label ?? displayedInterval,
+          (option) => option.value === displayedInterval.value,
+        )?.label ?? displayedInterval.value,
       source,
     };
     const handleExportChartData = useCallback(() => {
@@ -1577,6 +1705,9 @@ const TradingViewNativeContent = memo(
         onIndicatorChange={handleIndicatorChange}
         onChartClose={onNativeChartClose}
         onIndicatorSettingsPress={handleIndicatorSettingsPress}
+        onCompareSymbolsPress={
+          isCompareEnabled ? handleCompareSymbolsPress : undefined
+        }
         onIndicatorSelectionConfirm={handleIndicatorSelectionConfirm}
         onCalendarPanelOpen={handleHistoryBoundaryPrefetch}
         onCalendarPanelSubmit={handleCalendarPanelSubmit}

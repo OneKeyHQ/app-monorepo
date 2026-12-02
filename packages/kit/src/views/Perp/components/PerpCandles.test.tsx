@@ -118,6 +118,10 @@ const mockChartModeSelect = jest.fn<
   [{ chartMode: ITradingViewChartMode; onChartSwitch: () => void }]
 >(() => null);
 
+jest.mock('../hooks/usePerpsChartCompareSymbolProvider', () => ({
+  usePerpsChartCompareSymbolProvider: () => undefined,
+}));
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));

@@ -16,6 +16,7 @@ import type {
 import { TradingViewChartLoadingMask } from '../../TradingViewChartLoadingMask';
 import { observeChartLocalStorageWrites } from '../chartLocalStorage';
 import { normalizeTradingViewNativeChartSettings } from '../chartSettingsAdapter';
+import { getTradingViewNativeSourceLabel } from '../compare/compareSourceLabel';
 import { getTradingViewNativeSourceKey } from '../data/getTradingViewNativeSource';
 import {
   isTradingViewNativeLayoutIntervalNamespace,
@@ -47,7 +48,6 @@ import {
   getTradingViewNativeLayoutMultiChart,
   getTradingViewNativeLayoutSnapshotSignature,
   getTradingViewNativeLayoutSnapshotSummary,
-  getTradingViewNativeSourceLabel,
 } from './layoutSnapshot';
 import {
   clearTradingViewNativeLayoutDrawingChanges,

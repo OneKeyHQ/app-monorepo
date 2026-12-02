@@ -14,6 +14,7 @@ import type {
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { normalizeTradingViewNativeChartSettings } from '../chartSettingsAdapter';
+import { getTradingViewNativeSourceLabel } from '../compare/compareSourceLabel';
 import {
   DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
   getTradingViewNativeKLineInterval,
@@ -161,21 +162,6 @@ export function getTradingViewNativeLayoutSnapshotSignature(
     intervals: shownIntervals,
     ...(includeSource && source ? { source } : {}),
   });
-}
-
-export function getTradingViewNativeSourceLabel(
-  source: ITradingViewNativeSource,
-) {
-  switch (source.kind) {
-    case 'hyperliquid':
-      return source.coin;
-    case 'stock':
-      return source.stockId;
-    case 'asset':
-      return source.assetId;
-    default:
-      return source.symbol || source.tokenAddress;
-  }
 }
 
 // Saved intervals include ones only the TradingView chart offers, e.g. `120`.
