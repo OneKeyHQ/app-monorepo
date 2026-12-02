@@ -425,11 +425,15 @@ export function listenForAppReset(onIsolate: () => void) {
   channel = new BroadcastChannel(APP_RESET_CONTROL_NAME);
   channel.onmessage = (event: MessageEvent<string>) => {
     if (event.data === 'isolating') onIsolate();
-    if (event.data === 'completed') globalThis.location.reload();
+    if (event.data === 'completed' || event.data === 'cancelled') {
+      globalThis.location.reload();
+    }
   };
 }
 
-export function broadcastAppReset(stage: 'isolating' | 'completed') {
+export function broadcastAppReset(
+  stage: 'isolating' | 'completed' | 'cancelled',
+) {
   channel?.postMessage(stage);
 }
 

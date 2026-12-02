@@ -776,7 +776,14 @@ describe('ServiceApp.resetApp', () => {
       const restart = jest
         .spyOn(cold, 'restartApp')
         .mockResolvedValue(undefined);
-      await expect(cold.resumeInterruptedAppReset()).resolves.toBe(true);
+      const startup = cold.waitForAppResetDecision();
+      const operationId = await cold.getInterruptedAppResetId();
+      expect(operationId).toBeDefined();
+      expect(clean).not.toHaveBeenCalled();
+      await expect(
+        cold.resumeInterruptedAppReset(operationId ?? ''),
+      ).resolves.toBe(true);
+      await expect(startup).resolves.toBe(true);
       expect(prepare).toHaveBeenLastCalledWith({ preserve: true });
       expect(clean).toHaveBeenCalledTimes(1);
       expect(restart).toHaveBeenCalledTimes(1);
@@ -850,7 +857,11 @@ describe('ServiceApp.resetApp', () => {
       const restartFresh = jest
         .spyOn(fresh, 'restartApp')
         .mockResolvedValue(undefined);
-      await expect(fresh.resumeInterruptedAppReset()).resolves.toBe(false);
+      await expect(
+        fresh.resumeInterruptedAppReset(
+          (await readAppResetMarker())?.operationId ?? '',
+        ),
+      ).resolves.toBe(false);
       expect(restartFresh).not.toHaveBeenCalled();
       expect(
         backgroundApi.serviceCloudBackupV2.prepareLocalRecoveryForReset,
@@ -2638,7 +2649,11 @@ describe('ServiceApp privacy database reset ordering', () => {
       )
       .mockResolvedValue(undefined);
     jest.spyOn(fresh, 'restartApp').mockResolvedValue(undefined);
-    await expect(fresh.resumeInterruptedAppReset()).resolves.toBe(true);
+    await expect(
+      fresh.resumeInterruptedAppReset(
+        (await readAppResetMarker())?.operationId ?? '',
+      ),
+    ).resolves.toBe(true);
     expect(drain).toHaveBeenCalledTimes(2);
     expect(mockResetRevoke).toHaveBeenCalledTimes(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
@@ -2735,6 +2750,40 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
+  it('cancels recovery without retrying local cleanup on the next startup', async () => {
+    const service = new ServiceApp({ backgroundApi: {} });
+    const restart = jest
+      .spyOn(service, 'restartApp')
+      .mockResolvedValue(undefined);
+    await writeAppResetMarker(
+      {
+        operationId: 'cancel-reset',
+        preserveBackupRecovery: false,
+      },
+      true,
+    );
+
+    const startup = service.waitForAppResetDecision();
+    await expect(service.getInterruptedAppResetId()).resolves.toBe(
+      'cancel-reset',
+    );
+    await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
+      false,
+    );
+    await expect(
+      service.cancelInterruptedAppReset('cancel-reset'),
+    ).resolves.toBe(true);
+    await expect(startup).resolves.toBe(true);
+    expect(restart).toHaveBeenCalledTimes(1);
+    await expect(readAppResetMarker()).resolves.toBeUndefined();
+    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(true);
+    const fresh = new ServiceApp({ backgroundApi: {} });
+    await expect(fresh.resumeInterruptedAppReset('cancel-reset')).resolves.toBe(
+      false,
+    );
+    await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
+  });
+
   it.each([
     [INDEXED_DB_CRYPTO_KEY_DB_NAME, 'cryptoKeyIndexedDB'],
     ['WALLET_CONNECT_V2_INDEXED_DB', 'walletConnectIndexedDB'],
@@ -2761,16 +2810,18 @@ describe('ServiceApp privacy database reset ordering', () => {
       });
 
       const service = new ServiceApp({ backgroundApi: {} });
-      await expect(service.resumeInterruptedAppReset()).rejects.toThrow(
-        `${stage}: Desktop credential store busy`,
-      );
+      await expect(
+        service.resumeInterruptedAppReset('desktop-sweep-op'),
+      ).rejects.toThrow(`${stage}: Desktop credential store busy`);
       await expect(readAppResetMarker()).resolves.toMatchObject({
         operationId: 'desktop-sweep-op',
         desktopIndexedDBCleanup: true,
       });
 
       clear.mockRestore();
-      await expect(service.resumeInterruptedAppReset()).resolves.toBe(false);
+      await expect(
+        service.resumeInterruptedAppReset('desktop-sweep-op'),
+      ).resolves.toBe(false);
       await expect(readAppResetMarker()).resolves.toBeUndefined();
     },
   );

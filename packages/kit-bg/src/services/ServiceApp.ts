@@ -728,7 +728,7 @@ class ServiceApp extends ServiceBase {
     );
   }
 
-  private resetRequest?: Promise<void>;
+  private resetRequest?: Promise<boolean>;
 
   private resetMarker?: IAppResetMarker;
 
@@ -951,9 +951,12 @@ class ServiceApp extends ServiceBase {
   @backgroundMethod()
   async resetApp({
     preserveBackupRecovery = false,
-  }: { preserveBackupRecovery?: boolean } = {}) {
-    if (this.resetRequest) return this.resetRequest;
-    return this.startAppReset(
+  }: { preserveBackupRecovery?: boolean } = {}): Promise<void> {
+    if (this.resetRequest) {
+      await this.resetRequest;
+      return;
+    }
+    await this.startAppReset(
       this.resetMarker ?? {
         operationId: stringUtils.generateUUID(),
         preserveBackupRecovery,
@@ -962,7 +965,9 @@ class ServiceApp extends ServiceBase {
     );
   }
 
-  async resumeInterruptedAppReset(): Promise<boolean> {
+  private readonly resetStartupDecision = Promise.withResolvers<boolean>();
+
+  async waitForAppResetDecision(): Promise<boolean> {
     listenForAppReset(() => {
       resetUtils.startResetting();
       markIdentityRecoveryFailed('appReset:otherWindow');
@@ -970,10 +975,45 @@ class ServiceApp extends ServiceBase {
       beginSupabaseAuthAppReset();
       this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
     });
+    if (!(await this.getInterruptedAppResetId())) return false;
+    resetUtils.startResetting();
+    return this.resetStartupDecision.promise;
+  }
+
+  @backgroundMethod()
+  async getInterruptedAppResetId(): Promise<string | undefined> {
+    return (await readAppResetMarker())?.operationId;
+  }
+
+  @backgroundMethod()
+  async cancelInterruptedAppReset(operationId: string): Promise<boolean> {
+    return runWithAppResetLock(async () => {
+      if ((await readAppResetMarker())?.operationId !== operationId) {
+        return false;
+      }
+      await writeAppResetMarker();
+      this.resetMarker = undefined;
+      // Leave the wallet migration guard intact: cancellation does not
+      // prove that the prior wallet stores were erased.
+      broadcastAppReset('cancelled');
+      this.resetStartupDecision.resolve(true);
+      await this.restartApp({
+        mode: EAppRestartMode.All,
+        reason: 'auth.resetData',
+      });
+      return true;
+    });
+  }
+
+  @backgroundMethod()
+  async resumeInterruptedAppReset(operationId: string): Promise<boolean> {
     const marker = await readAppResetMarker();
-    if (!marker) return false;
+    if (marker?.operationId !== operationId) return false;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
-      await runWithAppResetLock(async () => {
+      const completed = await runWithAppResetLock(async () => {
+        if ((await readAppResetMarker())?.operationId !== operationId) {
+          return false;
+        }
         resetUtils.startResetting();
         const log = this.buildResetLogger(marker);
         this.walletDatabaseResetLogger ??= { log };
@@ -981,18 +1021,35 @@ class ServiceApp extends ServiceBase {
         await this.clearRemainingBrowserData(log);
         await this.finishAppReset(log);
         resetUtils.endResetting();
+        return true;
       });
+      if (completed) this.resetStartupDecision.resolve(false);
       return false;
     }
-    await this.startAppReset(marker, false);
-    return true;
+    const restarting = await this.startAppReset(marker, false, operationId);
+    if (restarting) this.resetStartupDecision.resolve(true);
+    return restarting;
   }
 
-  private async startAppReset(marker: IAppResetMarker, tryRemote: boolean) {
-    this.backgroundApi.serviceCloudBackupV2?.beginLocalRecoveryReset?.();
+  private async startAppReset(
+    marker: IAppResetMarker,
+    tryRemote: boolean,
+    expectedOperationId?: string,
+  ) {
+    const beginRecoveryReset = () =>
+      this.backgroundApi.serviceCloudBackupV2?.beginLocalRecoveryReset?.();
+    if (!expectedOperationId) beginRecoveryReset();
     const request = runWithAppResetLock(async () => {
-      const pendingMarker = await readAppResetMarker().catch(() => undefined);
-      if (!tryRemote && !this.resetMarker && !pendingMarker) return;
+      const pendingMarker = expectedOperationId
+        ? await readAppResetMarker()
+        : await readAppResetMarker().catch(() => undefined);
+      if (
+        expectedOperationId &&
+        pendingMarker?.operationId !== expectedOperationId
+      )
+        return false;
+      if (!tryRemote && !this.resetMarker && !pendingMarker) return false;
+      if (expectedOperationId) beginRecoveryReset();
       const currentMarker = pendingMarker ?? marker;
       if (this.resetMarker?.operationId !== currentMarker.operationId) {
         this.completedResetCleanups.clear();
@@ -1003,6 +1060,7 @@ class ServiceApp extends ServiceBase {
       this.backgroundApi.serviceLogger?.beginResetAttempt?.();
       try {
         await this.resetAppInternal(currentMarker, tryRemote && !pendingMarker);
+        return true;
       } catch (error) {
         await saveAppResetSummary('reset-failed');
         this.backgroundApi.serviceLogger?.markResetFailed?.();
@@ -1011,7 +1069,7 @@ class ServiceApp extends ServiceBase {
     });
     this.resetRequest = request;
     try {
-      await request;
+      return await request;
     } finally {
       this.resetRequest = undefined;
     }
@@ -1130,7 +1188,7 @@ class ServiceApp extends ServiceBase {
         this.resetMarker = nextMarker;
         // Give logout the remainder of its existing deadline before unloading.
         await remoteAuth;
-        // Cold startup resumes Reset App before initializing WalletConnect.
+        // Cold startup asks before resuming Reset App.
         await this.restartAfterAppReset(log);
         return;
       }

@@ -7,23 +7,35 @@
 //   Inter_600SemiBold,
 // } from '@expo-google-fonts/inter';
 // import { useFonts } from 'expo-font';
-import { useEffect, useMemo } from 'react';
+import type { PropsWithChildren } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+
+import { useIntl } from 'react-intl';
 
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { Toast } from '@onekeyhq/components/src/actions/Toast';
+import {
+  Button,
+  SizableText,
+  Splash,
+  Toast,
+  YStack,
+} from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { useDebugComponentRemountLog } from '@onekeyhq/shared/src/utils/debug/debugUtils';
 
+import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { GlobalJotaiReady } from '../components/GlobalJotaiReady';
 import SupabaseAuthProvider from '../components/OneKeyAuth/supabase/SupabaseAuthProvider';
 import { SystemLocaleTracker } from '../components/SystemLocaleTracker';
@@ -90,6 +102,114 @@ function logKitProvider(message: string) {
   }
 }
 
+function AppResetStartupGate({ children }: PropsWithChildren) {
+  const intl = useIntl();
+  const [operationId, setOperationId] = useState<string | null>();
+  const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [check, setCheck] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const readPending = async () => {
+      const profile = await travelModeManager.getRuntimeProfile();
+      return profile.kind === 'travel-mode'
+        ? undefined
+        : backgroundApiProxy.serviceApp.getInterruptedAppResetId();
+    };
+    void readPending().then(
+      (id) => {
+        if (mounted) setOperationId(id ?? null);
+      },
+      () => {
+        if (mounted) setFailed(true);
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [check]);
+
+  if (operationId === null) return children;
+  if (!operationId && !failed) return null;
+
+  const decide = async (continueReset: boolean) => {
+    if (!operationId || working) return;
+    setWorking(true);
+    setFailed(false);
+    try {
+      const restarting = continueReset
+        ? await backgroundApiProxy.serviceApp.resumeInterruptedAppReset(
+            operationId,
+          )
+        : await backgroundApiProxy.serviceApp.cancelInterruptedAppReset(
+            operationId,
+          );
+      if (!restarting) {
+        const pending =
+          await backgroundApiProxy.serviceApp.getInterruptedAppResetId();
+        setOperationId(pending ?? null);
+        setWorking(false);
+      }
+    } catch {
+      setFailed(true);
+      setWorking(false);
+    }
+  };
+  return (
+    <Splash canDismissSplash>
+      <YStack
+        flex={1}
+        justifyContent="center"
+        alignItems="center"
+        p="$6"
+        gap="$4"
+      >
+        <SizableText size="$headingLg">
+          {intl.formatMessage({ id: ETranslations.settings_reset_app })}
+        </SizableText>
+        {failed ? (
+          <SizableText textAlign="center">
+            {intl.formatMessage({ id: ETranslations.global_failed })}
+          </SizableText>
+        ) : null}
+        {operationId ? (
+          <>
+            <SizableText textAlign="center">
+              {intl.formatMessage({
+                id: 'app_reset.resume_prompt',
+                defaultMessage:
+                  intl.locale === 'zh-CN'
+                    ? '上次重置未完成。你可以继续清理本地数据，或取消本次重置。已经删除的数据无法恢复。'
+                    : 'The previous reset did not finish. Continue deleting local data, or cancel to stop this reset. Data already deleted cannot be restored.',
+              })}
+            </SizableText>
+            <Button
+              variant="destructive"
+              disabled={working}
+              onPress={() => decide(true)}
+            >
+              {intl.formatMessage({ id: ETranslations.global_continue })}
+            </Button>
+            <Button disabled={working} onPress={() => decide(false)}>
+              {intl.formatMessage({ id: ETranslations.global_cancel })}
+            </Button>
+          </>
+        ) : (
+          <Button
+            onPress={() => {
+              setFailed(false);
+              setCheck((value) => value + 1);
+            }}
+          >
+            {intl.formatMessage({ id: ETranslations.global_retry })}
+          </Button>
+        )}
+      </YStack>
+    </Splash>
+  );
+}
+
 export function KitProvider(props: any = {}) {
   const {
     UIApplicationLaunchOptionsRemoteNotificationKey: launchNotification,
@@ -122,14 +242,16 @@ export function KitProvider(props: any = {}) {
           <KeyboardProvider>
             <GestureHandlerRootView style={flexStyle}>
               <ThemeProvider>
-                <NetworkReachabilityTracker />
-                <SplashProvider hasLaunchNotification={hasLaunchNotification}>
-                  <Container />
-                </SplashProvider>
-                <KitProviderLazyContentBeforeLocale />
-                <SystemLocaleTracker />
-                <KitProviderLazyContentAfterLocale />
-                <BackgroundNavigationRelay />
+                <AppResetStartupGate>
+                  <NetworkReachabilityTracker />
+                  <SplashProvider hasLaunchNotification={hasLaunchNotification}>
+                    <Container />
+                  </SplashProvider>
+                  <KitProviderLazyContentBeforeLocale />
+                  <SystemLocaleTracker />
+                  <KitProviderLazyContentAfterLocale />
+                  <BackgroundNavigationRelay />
+                </AppResetStartupGate>
               </ThemeProvider>
             </GestureHandlerRootView>
           </KeyboardProvider>

@@ -101,7 +101,9 @@ export function getAppResetSummaryLog(): Promise<string> {
 
 export function listenForAppReset(_onIsolate: () => void) {}
 
-export function broadcastAppReset(_stage: 'isolating' | 'completed') {}
+export function broadcastAppReset(
+  _stage: 'isolating' | 'completed' | 'cancelled',
+) {}
 
 export function runWithAppResetLock<T>(task: () => Promise<T>): Promise<T> {
   return task();
