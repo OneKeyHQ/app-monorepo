@@ -246,6 +246,32 @@ describe('createTableStore.native (SQLite backend)', () => {
     expect(selectStmt?.sql).toContain('LIMIT ? OFFSET ?');
     expect(selectStmt?.params).toEqual(['%100\\%\\_test%', 25, 5]);
   });
+
+  it('preserves accented Unicode case-insensitive matches and emoji via batched streaming', async () => {
+    const store = createSqliteTableStore(testSchema);
+
+    await store.upsertMany([
+      { id: '1', url: 'https://example.com/Économie', sortOrder: 10 },
+      { id: '2', url: 'https://example.com/Échange-🚀', sortOrder: 20 },
+      { id: '3', url: 'https://example.com/plain', sortOrder: 30 },
+    ]);
+
+    const accented = await store.list({
+      search: { columns: ['url'], query: 'économie' },
+      limit: 10,
+    });
+    expect(accented).toEqual([
+      { id: '1', url: 'https://example.com/Économie', sortOrder: 10 },
+    ]);
+
+    const emoji = await store.list({
+      search: { columns: ['url'], query: '🚀' },
+      limit: 10,
+    });
+    expect(emoji).toEqual([
+      { id: '2', url: 'https://example.com/Échange-🚀', sortOrder: 20 },
+    ]);
+  });
 });
 
 describe('KNOWN_TABLE_STORE_NAMES registry sync', () => {

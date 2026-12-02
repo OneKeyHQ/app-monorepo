@@ -61,11 +61,22 @@ function toSqlScalar(value: unknown): Scalar {
   return JSON.stringify(value);
 }
 
+const NON_ASCII_SEARCH_BATCH_SIZE = 200;
+
 function escapeSqlLikePattern(value: string): string {
   return value
     .replaceAll('\\', '\\\\')
     .replaceAll('%', '\\%')
     .replaceAll('_', '\\_');
+}
+
+function hasNonAsciiChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function fromSqlRow<TRow extends Record<string, any>>(
@@ -233,14 +244,87 @@ export function createTableStore<TRow extends Record<string, any>>(
 
     async list(options?: ITableListOptions<TRow>): Promise<TRow[]> {
       const orderBy = options?.orderBy ?? schema.defaultOrderBy;
+      const limit =
+        typeof options?.limit === 'number'
+          ? Math.max(0, Math.floor(options.limit))
+          : undefined;
+      const offset =
+        typeof options?.offset === 'number' && options.offset > 0
+          ? Math.floor(options.offset)
+          : 0;
+
+      if (limit === 0) {
+        return [];
+      }
+
+      const searchQuery = options?.search?.query;
+      const searchColumns =
+        searchQuery && options?.search?.columns?.length
+          ? options.search.columns.map((col) => assertValidTableIdentifier(col))
+          : undefined;
+
+      // SQLite's built-in LOWER() only folds ASCII A-Z. When the query contains
+      // non-ASCII characters (e.g. accented Latin characters), stream bounded
+      // pages and match with JS `toLowerCase()` so accented case matches are
+      // preserved without loading the entire table into memory.
+      if (searchQuery && searchColumns && hasNonAsciiChar(searchQuery)) {
+        const normalizedNeedle = searchQuery.toLowerCase();
+        const orderClause = orderBy
+          ? ` ORDER BY ${assertValidTableIdentifier(orderBy.column)} ${
+              orderBy.direction === 'asc' ? 'ASC' : 'DESC'
+            }`
+          : '';
+        const batchQuery = `SELECT ${columnNames.join(', ')} FROM ${tableName}${orderClause} LIMIT ? OFFSET ?;`;
+
+        return runWithPersistence(
+          async (db) => {
+            const results: TRow[] = [];
+            let matchedSkipped = 0;
+            let scanOffset = 0;
+
+            while (true) {
+              const batch = await db.execute(batchQuery, [
+                NON_ASCII_SEARCH_BATCH_SIZE,
+                scanOffset,
+              ]);
+              const rawRows = batch.rows ?? [];
+              for (const rawRow of rawRows) {
+                const row = fromSqlRow<TRow>(rawRow, columnNames);
+                const matched = searchColumns.some((col) => {
+                  const value = row[col];
+                  return (
+                    typeof value === 'string' &&
+                    value.toLowerCase().includes(normalizedNeedle)
+                  );
+                });
+                if (matched) {
+                  if (matchedSkipped < offset) {
+                    matchedSkipped += 1;
+                  } else {
+                    results.push(row);
+                    if (limit !== undefined && results.length >= limit) {
+                      return results;
+                    }
+                  }
+                }
+              }
+              if (rawRows.length < NON_ASCII_SEARCH_BATCH_SIZE) {
+                break;
+              }
+              scanOffset += rawRows.length;
+            }
+
+            return results;
+          },
+          () => [],
+        );
+      }
+
       const clauses: string[] = [];
       const params: Scalar[] = [];
-      const searchQuery = options?.search?.query;
-      const searchColumns = options?.search?.columns;
-      if (searchQuery && searchColumns && searchColumns.length > 0) {
+      if (searchQuery && searchColumns) {
         const likePattern = `%${escapeSqlLikePattern(searchQuery.toLowerCase())}%`;
-        const predicates = searchColumns.map((col) => {
-          const safeCol = assertValidTableIdentifier(col);
+        const predicates = searchColumns.map((safeCol) => {
           params.push(likePattern);
           return `LOWER(${safeCol}) LIKE ? ESCAPE '\\'`;
         });
@@ -251,12 +335,12 @@ export function createTableStore<TRow extends Record<string, any>>(
         const dir = orderBy.direction === 'asc' ? 'ASC' : 'DESC';
         clauses.push(`ORDER BY ${safeCol} ${dir}`);
       }
-      if (typeof options?.limit === 'number') {
+      if (limit !== undefined) {
         clauses.push('LIMIT ?');
-        params.push(Math.max(0, Math.floor(options.limit)));
-        if (typeof options?.offset === 'number' && options.offset > 0) {
+        params.push(limit);
+        if (offset > 0) {
           clauses.push('OFFSET ?');
-          params.push(Math.floor(options.offset));
+          params.push(offset);
         }
       }
       const query = `SELECT ${columnNames.join(', ')} FROM ${tableName}${
