@@ -24,6 +24,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { openUrlInDiscovery } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { isAllowedWebViewUrl } from '@onekeyhq/shared/src/utils/webViewUrlSafety';
 import type {
   ILinkConfigItem,
   ILinkConfigSlot,
@@ -50,9 +51,16 @@ function openLink(item: ILinkConfigItem) {
 
 // Articles open in the app's browser, whatever open mode the server sets. The
 // web app's dApp mode has no browser tab, so there they keep the server's mode.
+// URLs the in-app browser policy rejects also keep the server's mode, which runs
+// its own checks.
 function openArticle(item: ILinkConfigItem) {
   const url = item.payload?.trim();
-  if (url && /^https?:\/\//i.test(url) && !platformEnv.isWebDappMode) {
+  if (
+    url &&
+    /^https?:\/\//i.test(url) &&
+    !platformEnv.isWebDappMode &&
+    isAllowedWebViewUrl(url)
+  ) {
     openUrlInDiscovery({ url, title: item.title });
     return;
   }
