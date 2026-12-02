@@ -683,6 +683,8 @@ export class IndexedDBPromised<
         // The database may have disappeared since it was listed.
         missing = true;
         request.transaction?.abort();
+        // Ensure the aborted connection is closed promptly (and in fake-indexeddb).
+        request.result?.close();
       };
       request.onerror = () => {
         if (missing && request.error?.name === 'AbortError') {

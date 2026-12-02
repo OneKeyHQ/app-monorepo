@@ -39,6 +39,8 @@ const SUMMARY_STAGES = new Set([
   'logPersistence',
   'walletDatabase',
   'legacyWalletDatabase',
+  'cryptoKeyIndexedDB',
+  'walletConnectIndexedDB',
   'listIndexedDBs',
   'listStorageBuckets',
   'localCleanup',

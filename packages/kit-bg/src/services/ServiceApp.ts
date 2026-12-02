@@ -31,6 +31,7 @@ import {
 import appStorage, {
   storageHub,
 } from '@onekeyhq/shared/src/storage/appStorage';
+import { INDEXED_DB_CRYPTO_KEY_DB_NAME } from '@onekeyhq/shared/src/storage/indexedDbCryptoKeyStore';
 import secureStorageInstance from '@onekeyhq/shared/src/storage/instance/secureStorageInstance';
 import type { IOpenUrlRouteInfo } from '@onekeyhq/shared/src/utils/extUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
@@ -105,6 +106,20 @@ const WALLET_DATABASES = new Set([
   V4_INDEXED_DB_NAME,
   LEGACY_INDEXED_DB_NAME,
   ...V5_WALLET_DATABASES,
+]);
+const CREDENTIAL_INDEXED_DATABASES = [
+  {
+    name: INDEXED_DB_CRYPTO_KEY_DB_NAME,
+    stage: 'cryptoKeyIndexedDB',
+  },
+  {
+    name: WALLET_CONNECT_INDEXED_DB_NAME,
+    stage: 'walletConnectIndexedDB',
+  },
+] as const;
+const REQUIRED_INDEXED_DATABASES = new Set<string>([
+  ...WALLET_DATABASES,
+  ...CREDENTIAL_INDEXED_DATABASES.map(({ name }) => name),
 ]);
 const OPTIONAL_RESET_BUCKETS = new Set([
   'diagnostic-logs_onekey-bucket',
@@ -427,7 +442,7 @@ class ServiceApp extends ServiceBase {
         !platformEnv.isDesktop &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        await this.clearRemainingBrowserData(log);
+        await this.clearRemainingBrowserData(log, failedStages);
       }
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
@@ -460,6 +475,10 @@ class ServiceApp extends ServiceBase {
         );
       }
     }
+    this.throwIfResetStagesFailed(failedStages);
+  }
+
+  private throwIfResetStagesFailed(failedStages: Map<string, unknown>) {
     if (failedStages.size === 1) throw failedStages.values().next().value;
     if (failedStages.size > 1) {
       const details = [...failedStages.entries()]
@@ -476,8 +495,27 @@ class ServiceApp extends ServiceBase {
 
   private deleteClearedBrowserDatabases?: () => void;
 
-  private async clearRemainingBrowserData(log: IResetStageLogger) {
+  private async clearRemainingBrowserData(
+    log: IResetStageLogger,
+    failedStages?: Map<string, unknown>,
+  ) {
+    const stageFailures = failedStages ?? new Map<string, unknown>();
     const indexedDB = globalThis.indexedDB;
+    const activeLogger = this.walletDatabaseResetLogger;
+    const logRequiredStage: IResetStageLogger = (...args) =>
+      (activeLogger?.log ?? log)(...args);
+    // Clear known browser credential databases independently of enumeration
+    // so a listing failure or timeout cannot leave keys or sessions behind.
+    const requiredCredentialCleanups = indexedDB
+      ? CREDENTIAL_INDEXED_DATABASES.map(({ name, stage }) =>
+          this.runResetCleanup(log, stageFailures, stage, async () => {
+            await IndexedDBPromised.clearDatabaseForReset(indexedDB, name, () =>
+              logRequiredStage(stage, 'blocked', { detail: name }),
+            );
+            logRequiredStage(stage, 'cleared', { detail: name });
+          }),
+        )
+      : [];
     const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
     const cacheCleanup = this.clearBrowserCacheStorage(log);
     let databases: IDBDatabaseInfo[] = [];
@@ -497,21 +535,20 @@ class ServiceApp extends ServiceBase {
       }));
     }
     await Promise.all([
+      ...requiredCredentialCleanups,
       cacheCleanup,
       ...databases.map(async ({ name }) => {
         if (
           !name ||
           name === APP_RESET_CONTROL_NAME ||
-          WALLET_DATABASES.has(name)
+          REQUIRED_INDEXED_DATABASES.has(name)
         ) {
           return;
         }
-        let stage = 'otherIndexedDBs';
-        if (name === WALLET_CONNECT_INDEXED_DB_NAME) {
-          stage = 'walletConnectIndexedDB';
-        } else if (name === WORKBOX_EXPIRATION_INDEXED_DB_NAME) {
-          stage = 'workboxExpirationIndexedDB';
-        }
+        const stage =
+          name === WORKBOX_EXPIRATION_INDEXED_DB_NAME
+            ? 'workboxExpirationIndexedDB'
+            : 'otherIndexedDBs';
         const optionalStage = `optionalIndexedDB:${name}`;
         await this.runOptionalResetCleanup(
           log,
@@ -599,6 +636,9 @@ class ServiceApp extends ServiceBase {
           );
         }
       };
+    }
+    if (!failedStages) {
+      this.throwIfResetStagesFailed(stageFailures);
     }
   }
 
@@ -906,6 +946,8 @@ class ServiceApp extends ServiceBase {
       await runWithAppResetLock(async () => {
         resetUtils.startResetting();
         const log = this.buildResetLogger(marker);
+        this.walletDatabaseResetLogger ??= { log };
+        this.walletDatabaseResetLogger.log = log;
         await this.clearRemainingBrowserData(log);
         await this.finishAppReset(log);
         resetUtils.endResetting();
