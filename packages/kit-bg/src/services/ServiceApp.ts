@@ -1066,33 +1066,6 @@ class ServiceApp extends ServiceBase {
     await this.runResetStage(log, 'resetMarker', () =>
       writeAppResetMarker(marker, !platformEnv.isNative),
     );
-    if (
-      !platformEnv.isDesktop &&
-      !platformEnv.isNative &&
-      (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
-    ) {
-      try {
-        await this.runResetStage(
-          log,
-          'walletConnectDrain',
-          () => walletConnectStorageResetFence.drain(),
-          { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
-        );
-      } catch (error) {
-        if (marker.walletConnectRuntimeRestarted) throw error;
-        const nextMarker: IAppResetMarker = {
-          ...marker,
-          walletConnectRuntimeRestarted: true,
-        };
-        await this.runResetStage(log, 'resetMarker', () =>
-          writeAppResetMarker(nextMarker),
-        );
-        this.resetMarker = nextMarker;
-        // Cold startup resumes Reset App before initializing WalletConnect.
-        await this.restartAfterAppReset(log);
-        return;
-      }
-    }
     let liveActivityCleanupFailed = false;
     if (platformEnv.isNativeIOS) {
       try {
@@ -1126,6 +1099,34 @@ class ServiceApp extends ServiceBase {
       });
     } else {
       log('remote', 'skipped');
+    }
+
+    if (
+      !platformEnv.isDesktop &&
+      !platformEnv.isNative &&
+      (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
+    ) {
+      try {
+        await this.runResetStage(
+          log,
+          'walletConnectDrain',
+          () => walletConnectStorageResetFence.drain(),
+          { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
+        );
+      } catch (error) {
+        if (marker.walletConnectRuntimeRestarted) throw error;
+        const nextMarker: IAppResetMarker = {
+          ...marker,
+          walletConnectRuntimeRestarted: true,
+        };
+        await this.runResetStage(log, 'resetMarker', () =>
+          writeAppResetMarker(nextMarker),
+        );
+        this.resetMarker = nextMarker;
+        // Cold startup resumes Reset App before initializing WalletConnect.
+        await this.restartAfterAppReset(log);
+        return;
+      }
     }
 
     let recoveryErasureFailed = false;

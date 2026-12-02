@@ -2612,6 +2612,7 @@ describe('ServiceApp privacy database reset ordering', () => {
       .mockResolvedValue(undefined);
     const request = service.resetApp();
     await drainStarted.promise;
+    expect(mockResetRevoke).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(5000);
     await request;
     expect(restart).toHaveBeenCalledTimes(1);
@@ -2629,6 +2630,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     jest.spyOn(fresh, 'restartApp').mockResolvedValue(undefined);
     await expect(fresh.resumeInterruptedAppReset()).resolves.toBe(true);
     expect(drain).toHaveBeenCalledTimes(2);
+    expect(mockResetRevoke).toHaveBeenCalledTimes(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
     await expect(readAppResetMarker()).resolves.toBeUndefined();
   });
