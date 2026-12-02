@@ -14,9 +14,10 @@ export const HERO_BALANCE_FIT_PROPS: Pick<
   'numberOfLines' | 'adjustsFontSizeToFit' | 'minimumFontScale'
 > = {};
 
-// Beside the home's actions, a total too long for its row steps down the type
-// scale to the largest size that keeps it on one line; its line height stays
-// 48, so the header doesn't move. Past the last step it wraps.
+// A total too long for its row (beside the home's actions on wide screens,
+// beside the refresh button on narrow ones) steps down the type scale to the
+// largest size that keeps it on one line; its line height stays 48, so the
+// header doesn't move. Past the last step it wraps.
 const ROW_FIT_SIZES = [48, 40, 32];
 
 // `total` holds the text and sits first in its row, ahead of the refresh
@@ -61,14 +62,14 @@ function measureRowFit(total: HTMLElement) {
   return size;
 }
 
-export function useHeroBalanceRowFit(inBalanceRow: boolean) {
+export function useHeroBalanceRowFit() {
   const [total, setTotal] = useState<HTMLElement | null>(null);
   const [fontSize, setFontSize] = useState(ROW_FIT_SIZES[0]);
   const ref = useCallback((node: unknown) => {
     setTotal(node instanceof HTMLElement ? node : null);
   }, []);
   useLayoutEffect(() => {
-    if (!inBalanceRow || !total) {
+    if (!total) {
       return;
     }
     setFontSize(measureRowFit(total));
@@ -99,6 +100,6 @@ export function useHeroBalanceRowFit(inBalanceRow: boolean) {
       resize.disconnect();
       mutation.disconnect();
     };
-  }, [inBalanceRow, total]);
-  return { ref, fontSize: inBalanceRow ? fontSize : ROW_FIT_SIZES[0] };
+  }, [total]);
+  return { ref, fontSize };
 }

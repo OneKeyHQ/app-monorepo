@@ -16,6 +16,6 @@ export const HERO_BALANCE_FIT_PROPS: Pick<
 
 // The total never shares a row with the actions here, and the props above
 // already shrink it to fit.
-export function useHeroBalanceRowFit(_inBalanceRow: boolean) {
+export function useHeroBalanceRowFit() {
   return { ref: undefined, fontSize: 48 };
 }

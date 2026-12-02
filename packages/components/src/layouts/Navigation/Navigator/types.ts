@@ -41,6 +41,10 @@ export interface ITabSubNavigatorConfig<
 > extends ICommonNavigatorConfig<RouteName, P> {
   translationId?: ETranslations;
   headerShown?: boolean;
+  // Web: below the md breakpoint the page draws its own header (the tab
+  // pages' small-screen header), so the stack header starts hidden there
+  // rather than showing blank until the page loads and hides it.
+  inPageHeaderOnSmallScreen?: boolean;
   disable?: boolean;
 }
 

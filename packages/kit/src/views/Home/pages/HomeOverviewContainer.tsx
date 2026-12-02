@@ -13,7 +13,6 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   IconButton,
-  PROPORTIONAL_NUMS,
   Skeleton,
   XStack,
   YStack,
@@ -107,14 +106,9 @@ function isHomeOverviewRefreshTab(
   return HOME_OVERVIEW_REFRESH_TABS.includes(type as IHomeOverviewRefreshTab);
 }
 
-function HomeOverviewContainer({
-  inBalanceRow = false,
-}: {
-  // Wide web: the total shares its row with the actions.
-  inBalanceRow?: boolean;
-}) {
+function HomeOverviewContainer() {
   const num = 0;
-  const balanceFit = useHeroBalanceRowFit(inBalanceRow);
+  const balanceFit = useHeroBalanceRowFit();
   const { activeAccount } = useActiveAccount({ num });
   const { account, network, wallet, deriveInfoItems, vaultSettings } =
     activeAccount;
@@ -1375,9 +1369,9 @@ function HomeOverviewContainer({
                 fontSize={balanceFit.fontSize}
                 lineHeight={48}
                 fontWeight={500}
-                // Large hero balance reads better with the font's natural
-                // proportional figures than equal-width tabular ones.
-                fontVariant={PROPORTIONAL_NUMS}
+                // Tabular figures (the app default): every digit is as wide as
+                // the next, so the refresh button beside the total stays put as
+                // its digits change.
                 {...HERO_BALANCE_FIT_PROPS}
                 {...numberFormatter}
               >
