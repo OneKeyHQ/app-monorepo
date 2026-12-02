@@ -99,15 +99,21 @@ type ISavedSnapshot = {
  * until then the layout keeps the one it saved, e.g. on a page another page
  * opened the layout for, or whose switch to the layout's symbol failed.
  */
-type ISourceBinding =
-  | { kind: 'unknown' }
+type ISourceBinding = {
+  /**
+   * The layouts' revision it is for: another page opening a layout moves the
+   * revision on, and the binding is worked out again.
+   */
+  revision: number;
+} & (
   | { kind: 'page' }
   | {
       kind: 'kept';
       source: ITradingViewNativeSource;
       /** The page's symbol then; the page switching from it ends this. */
       pageSourceKey: string;
-    };
+    }
+);
 
 function getLayoutUpdatedAt(layouts: ITradingViewNativeLayouts, id: string) {
   return getTradingViewNativeLayoutList(layouts).find(
@@ -188,6 +194,7 @@ function TradingViewNativeLayoutsManagerView({
     getLayoutName,
     layouts,
     multiChart,
+    onPlaceholderChange,
     onSourceChange,
     source,
   });
@@ -198,6 +205,7 @@ function TradingViewNativeLayoutsManagerView({
     getLayoutName,
     layouts,
     multiChart,
+    onPlaceholderChange,
     onSourceChange,
     source,
   };
@@ -207,9 +215,7 @@ function TradingViewNativeLayoutsManagerView({
   const [isDirty, setIsDirty] = useState(false);
   // The open layout's snapshot from its last save, once read.
   const savedRef = useRef<ISavedSnapshot | null>(null);
-  const sourceBindingRef = useRef<ISourceBinding>({ kind: 'unknown' });
-  // The revision this page moved the layouts to last, or found on mounting.
-  const ownRevisionRef = useRef(layouts.revision);
+  const sourceBindingRef = useRef<ISourceBinding | null>(null);
   // Drawing edits since the open layout last saved, for its modified time.
   const drawingsChangedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -229,13 +235,11 @@ function TradingViewNativeLayoutsManagerView({
     return run;
   }, []);
 
-  const placeholderChangeRef = useRef(onPlaceholderChange);
-  placeholderChangeRef.current = onPlaceholderChange;
   const setBusy = useCallback((busy: boolean) => {
     busyRef.current = busy;
     if (mountedRef.current) {
       setIsBusy(busy);
-      placeholderChangeRef.current(busy ? BUSY_PLACEHOLDER : null);
+      latest.current.onPlaceholderChange(busy ? BUSY_PLACEHOLDER : null);
     }
   }, []);
 
@@ -274,20 +278,23 @@ function TradingViewNativeLayoutsManagerView({
     async (layoutId: string) => {
       const current = latest.current;
       if (!current.onSourceChange) return current.source;
+      const { revision } = current.layouts;
       const pageSourceKey = getTradingViewNativeSourceKey(current.source);
       let binding = sourceBindingRef.current;
-      if (binding.kind === 'unknown') {
+      if (binding?.revision !== revision) {
+        // Nothing known yet, e.g. on mounting, or another page opened a
+        // layout since: the page's symbol is the layout's when it saved it.
         const saved = await readSavedSnapshot(layoutId);
         binding =
           saved?.source &&
           getTradingViewNativeSourceKey(saved.source) !== pageSourceKey
-            ? { kind: 'kept', source: saved.source, pageSourceKey }
-            : { kind: 'page' };
+            ? { kind: 'kept', revision, source: saved.source, pageSourceKey }
+            : { kind: 'page', revision };
       } else if (
         binding.kind === 'kept' &&
         binding.pageSourceKey !== pageSourceKey
       ) {
-        binding = { kind: 'page' };
+        binding = { kind: 'page', revision };
       }
       sourceBindingRef.current = binding;
       return binding.kind === 'kept' ? binding.source : current.source;
@@ -438,14 +445,6 @@ function TradingViewNativeLayoutsManagerView({
   // Moves on with each save, e.g. one by another page of the same layout.
   const activeLayoutUpdatedAt = activeLayout.updatedAt;
   const { autoSave, revision } = layouts;
-  // Another page opened a layout, e.g. another extension tab. The charts here
-  // remount on it, and this page's symbol is no part of it until the page
-  // switches symbols.
-  useEffect(() => {
-    if (revision === ownRevisionRef.current) return;
-    ownRevisionRef.current = revision;
-    sourceBindingRef.current = { kind: 'unknown' };
-  }, [revision]);
   useEffect(() => {
     scheduleEvaluate();
   }, [
@@ -547,30 +546,33 @@ function TradingViewNativeLayoutsManagerView({
           getTradingViewNativeMultiChartSourceOwnerPanelId(nextMultiChart),
         );
       }
+      const pageSourceKey = getTradingViewNativeSourceKey(current.source);
       if (current.onSourceChange && snapshot.source) {
         // Asked for the symbol on screen too: a switch still on its way, e.g.
         // one a panel of the replaced split view asked for, gives way to it.
         // A symbol that cannot be shown any more, e.g. a delisted pair,
         // leaves the page on its own.
         await current.onSourceChange(snapshot.source).catch(() => false);
-        // The layout keeps its symbol until the page moves from the one it
-        // showed before: to this one, or to another the user picked since.
-        // Without the switch, e.g. after a failed request, it stays.
-        sourceBindingRef.current = {
-          kind: 'kept',
-          source: snapshot.source,
-          pageSourceKey: getTradingViewNativeSourceKey(current.source),
-        };
-      } else {
-        sourceBindingRef.current = { kind: 'page' };
       }
       savedRef.current = { layoutId, updatedAt, snapshot };
       drawingsChangedRef.current = false;
+      let openedRevision = 0;
       await updateLayouts((state) => {
         const next = openTradingViewNativeLayout(state, layoutId, Date.now());
-        ownRevisionRef.current = next.revision;
+        openedRevision = next.revision;
         return next;
       });
+      // The layout keeps its symbol until the page moves from the one it
+      // showed before: to this one, or to another the user picked since.
+      // Without the switch, e.g. after a failed request, it stays.
+      sourceBindingRef.current = snapshot.source
+        ? {
+            kind: 'kept',
+            revision: openedRevision,
+            source: snapshot.source,
+            pageSourceKey,
+          }
+        : { kind: 'page', revision: openedRevision };
       if (mountedRef.current) setIsDirty(false);
     },
     [namespace, setChartSettings, setIndicatorSettings, updateLayouts],
@@ -676,6 +678,7 @@ function TradingViewNativeLayoutsManagerView({
             );
           }
           const summary = await getSummary(snapshot);
+          let openedRevision = 0;
           await updateLayouts((current) => {
             const next = openTradingViewNativeLayout(
               addTradingViewNativeLayout(current, {
@@ -688,9 +691,14 @@ function TradingViewNativeLayoutsManagerView({
               id,
               now,
             );
-            ownRevisionRef.current = next.revision;
+            openedRevision = next.revision;
             return next;
           });
+          // The copy saves the symbol its original did.
+          const binding = sourceBindingRef.current;
+          if (binding) {
+            sourceBindingRef.current = { ...binding, revision: openedRevision };
+          }
           savedRef.current = { layoutId: id, updatedAt: now, snapshot };
           drawingsChangedRef.current = false;
           if (mountedRef.current) setIsDirty(false);
