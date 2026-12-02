@@ -5,6 +5,10 @@ import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import requestHelper from '@onekeyhq/shared/src/request/requestHelper';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
+import {
+  isMarketXmrUnavailableOnWeb,
+  isXmrUnavailableOnWeb,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EServiceEndpointEnum,
@@ -200,7 +204,13 @@ const fetchMarketAssetListLight = memoizee(
         params: normalizeMarketAssetListLightParams(params),
       },
     );
-    return response.data.data;
+    const data = response.data.data;
+    return data.list.some(isMarketXmrUnavailableOnWeb)
+      ? {
+          ...data,
+          list: data.list.filter((item) => !isMarketXmrUnavailableOnWeb(item)),
+        }
+      : data;
   },
   {
     maxAge: timerUtils.getTimeDurationMs({ seconds: 20 }),
@@ -505,6 +515,21 @@ const memoizedFetchMarketBasicConfigLight = memoizee(
       )
     ).data;
     markMarketPerf('market-light-api-basic-config-end');
+    if (
+      response.data.networkList?.some((network) =>
+        isXmrUnavailableOnWeb(network.networkId),
+      )
+    ) {
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          networkList: response.data.networkList.filter(
+            ({ networkId }) => !isXmrUnavailableOnWeb(networkId),
+          ),
+        },
+      };
+    }
     return response;
   },
   {
@@ -569,7 +594,9 @@ const fetchMarketBannerTokenListCached = memoizee(
         headers: { 'x-onekey-request-locale': locale },
       },
     );
-    return response.data.data.list;
+    return response.data.data.list.filter(
+      ({ networkId }) => !isXmrUnavailableOnWeb(networkId),
+    );
   },
   { maxAge: timerUtils.getTimeDurationMs({ seconds: 5 }), promise: true },
 );

@@ -24,6 +24,7 @@ import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getPrivacyChainRuntimeFailure } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
+  XMR_COINGECKO_ID,
   XMR_DECIMALS,
   XMR_DEFAULT_FEE_PRIORITY,
   XMR_HISTORY_PAGE_SIZE,
@@ -139,10 +140,6 @@ import type {
   IUpdateUnsignedTxParams,
   IValidateGeneralInputParams,
 } from '../../types';
-
-// Token details are synthesized here, so nothing else supplies the id that
-// Market pages and chart history resolve XMR from.
-const XMR_COINGECKO_ID = 'monero';
 
 function toXmrUserFacingError(error: unknown): unknown {
   if (getPrivacyChainRuntimeFailure(error)) {

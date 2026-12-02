@@ -1,7 +1,26 @@
 import { presetNetworksMap } from '../config/presetNetworks';
+import { XMR_COINGECKO_ID } from '../config/xmr';
+import platformEnv from '../platformEnv';
 
 export function isXmrSwapNetwork(networkId?: string) {
   return networkId === presetNetworksMap.xmr.id;
+}
+
+export function isXmrUnavailableOnWeb(networkId?: string) {
+  return platformEnv.isWeb && isXmrSwapNetwork(networkId);
+}
+
+export function isMarketXmrUnavailableOnWeb({
+  networkId,
+  assetId,
+}: {
+  networkId?: string;
+  assetId?: string;
+}) {
+  // Asset-level Market lists identify Monero by its CoinGecko ID.
+  return isXmrUnavailableOnWeb(
+    assetId === XMR_COINGECKO_ID ? presetNetworksMap.xmr.id : networkId,
+  );
 }
 
 export function isXmrSwapProvider(provider: string) {
