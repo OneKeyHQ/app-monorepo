@@ -144,7 +144,7 @@ for hardware wallet / Bluetooth debugging) instead of raw `expo run:android`:
   - Hardware SDK edits (`node_modules/@onekeyfe/hd-*`, `node_modules/@onekeyfe/hwk-*`)
     require `ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true` (enabled by
     `yarn app:android:device`; for physical iOS use
-    `ONEKEY_DEV_HERMES_BYTECODE=true ONEKEY_DEV_LEAN=true ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true yarn app:ios -- --device <UDID>`)
+    `ONEKEY_DEV_HERMES_BYTECODE=true ONEKEY_DEV_LEAN=true ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true yarn app:ios --device <UDID>`)
     so those packages stay in the Metro delta instead of frozen inside
     `common.hbc`, using an isolated `out-dir-bundle/dev-vendor-no-hw` output
     directory that does not collide with standard sessions.
