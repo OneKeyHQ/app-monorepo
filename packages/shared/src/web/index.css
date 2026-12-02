@@ -624,6 +624,18 @@ w3m-modal {
   color: transparent;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  [data-testid='earn-desktop-detail-overview-loading'] .ok-skeleton-light {
+    animation: none;
+    background-color: #e4e4e4 !important;
+  }
+
+  [data-testid='earn-desktop-detail-overview-loading'] .ok-skeleton-dark {
+    animation: none;
+    background-color: #222 !important;
+  }
+}
+
 @keyframes ok-skeleton-dark-loading {
   0% {
     background-color: #111111;

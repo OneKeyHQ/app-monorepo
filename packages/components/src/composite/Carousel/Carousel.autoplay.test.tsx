@@ -50,7 +50,9 @@ jest.mock('../../primitives', () => {
     onPressOut,
     onPressIn,
     onLayout,
+    style,
   }: PropsWithChildren<{
+    style?: { height?: number | string };
     onPressOut?: () => void;
     onPressIn?: () => void;
     onLayout?: (event: {
@@ -62,7 +64,7 @@ jest.mock('../../primitives', () => {
     if (onLayout)
       mockLayout = (width, height) =>
         onLayout({ nativeEvent: { layout: { width, height } } });
-    return <div>{children}</div>;
+    return <div style={style}>{children}</div>;
   };
   return { Stack: MockStack, XStack: MockStack, YStack: MockStack };
 });
@@ -72,7 +74,9 @@ jest.mock('./pager', () => ({
     {
       children,
       onPageScrollStateChanged,
+      style,
     }: PropsWithChildren<{
+      style?: { height?: number | string };
       onPageScrollStateChanged?: (event: {
         nativeEvent: { pageScrollState: string };
       }) => void;
@@ -85,7 +89,11 @@ jest.mock('./pager', () => ({
     }));
     mockPagerStateChange = (state) =>
       onPageScrollStateChanged?.({ nativeEvent: { pageScrollState: state } });
-    return <div>{children}</div>;
+    return (
+      <div data-testid="pager" style={style}>
+        {children}
+      </div>
+    );
   }),
 }));
 
@@ -116,6 +124,32 @@ describe('Carousel autoplay eligibility', () => {
       infinite
     />
   );
+
+  it('keeps a visible page mounted when only the desktop banner height changes', () => {
+    const banner = (containerStyle: { height: number }) => (
+      <Carousel
+        data={TWO_ITEMS}
+        renderItem={renderItem}
+        containerStyle={containerStyle}
+        layoutPlaceholder="Measuring"
+        preservePageOnHeightChange
+        autoPlayEnabled={false}
+      />
+    );
+    const view = render(banner({ height: 276 }));
+    expect(view.getByText('Measuring')).toBeTruthy();
+    act(() => mockLayout?.(460, 276));
+    expect(view.queryByText('Measuring')).toBeNull();
+    const second = view.getByText('second');
+    const pager = view.getByTestId('pager');
+    expect(pager.style.height).toBe('276px');
+    view.rerender(banner({ height: 212 }));
+    expect(pager.style.height).toBe('212px');
+    expect(pager.parentElement?.style.height).toBe('212px');
+    expect(view.getByText('second')).toBe(second);
+    act(() => mockLayout?.(460, 212));
+    expect(view.getByText('second')).toBe(second);
+  });
 
   it('stops while disabled and resumes only after a fresh full interval', () => {
     const { rerender } = render(renderCarousel(true));

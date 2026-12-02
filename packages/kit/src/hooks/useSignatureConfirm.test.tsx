@@ -10,6 +10,11 @@ import type {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
+import { EEarnLabels } from '@onekeyhq/shared/types/staking';
+import type {
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '@onekeyhq/shared/types/tx';
 
 import { useSignatureConfirm } from './useSignatureConfirm';
 
@@ -19,6 +24,13 @@ type IConfirmParams =
 const mockWaitForPrerequisite = jest.fn<Promise<boolean>, [unknown]>();
 const mockPush = jest.fn<void, [string, IConfirmParams]>();
 const mockPushModal = jest.fn();
+const mockMarkEarnSent = jest.fn();
+const mockCaptureEarnWindowReturn = jest.fn(
+  (
+    _label: EEarnLabels | undefined,
+    _scope: { accountId: string; networkId: string },
+  ) => mockMarkEarnSent,
+);
 const mockPreActionsBeforeConfirm = jest.fn(
   async (_params: unknown): Promise<Record<string, never>> => ({}),
 );
@@ -55,6 +67,13 @@ jest.mock('./useAppNavigation', () => ({
     push: mockPush,
     pushModal: mockPushModal,
   }),
+}));
+
+jest.mock('../views/Earn/earnWindowReturn', () => ({
+  captureEarnWindowReturnOnSend: (
+    label: EEarnLabels | undefined,
+    scope: { accountId: string; networkId: string },
+  ) => mockCaptureEarnWindowReturn(label, scope),
 }));
 
 jest.mock('../background/instance/backgroundApiProxy', () => ({
@@ -234,6 +253,99 @@ describe('useSignatureConfirm', () => {
   );
 
   it.each([false, true])(
+    'forwards opt-in batch identity protection through confirmation (sameModal=%s)',
+    async (sameModal) => {
+      const { result } = renderHook(() =>
+        useSignatureConfirm({ accountId: 'account-id', networkId: 'evm--1' }),
+      );
+      await act(async () => {
+        await result.current.normalizeTxConfirm({
+          unsignedTxs: [unsignedTx],
+          sameModal,
+          preserveBatchTxIds: true,
+        });
+      });
+      if (sameModal) {
+        expect(mockPush).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ preserveBatchTxIds: true }),
+        );
+      } else {
+        expect(mockPushModal).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            params: expect.objectContaining({ preserveBatchTxIds: true }),
+          }),
+        );
+      }
+    },
+  );
+
+  it('binds the Earn return ticket when opening confirmation and releases it on send', async () => {
+    const onSuccess = jest.fn();
+    const onLate = jest.fn();
+    const { result } = renderHook(() =>
+      useSignatureConfirm({ accountId: 'account-id', networkId: 'network-id' }),
+    );
+    await act(async () => {
+      await result.current.normalizeTxConfirm({
+        unsignedTxs: [unsignedTx],
+        sameModal: true,
+        stakingInfo: {
+          protocol: 'EtherFi',
+          label: EEarnLabels.Stake,
+          tags: [],
+        },
+        onSuccess,
+        onLateBroadcastAccepted: onLate,
+      });
+    });
+    expect(mockCaptureEarnWindowReturn).toHaveBeenCalledWith(
+      EEarnLabels.Stake,
+      {
+        accountId: 'account-id',
+        networkId: 'network-id',
+      },
+    );
+    const route = mockPush.mock.calls[0][1] as {
+      onSuccess: (data: ISendTxOnSuccessData[]) => void;
+      onLateBroadcastAccepted: (fact: IBroadcastAcceptedFact) => void;
+    };
+    const fact = {
+      uuid: 'attempt',
+      accountId: 'account-id',
+      networkId: 'network-id',
+      txid: 'txid',
+    };
+    route.onSuccess([]);
+    route.onLateBroadcastAccepted({ ...fact, accountId: 'other-account' });
+    expect(mockMarkEarnSent).toHaveBeenCalledTimes(1);
+    route.onLateBroadcastAccepted(fact);
+    expect(mockMarkEarnSent).toHaveBeenCalledTimes(2);
+    expect(onSuccess).toHaveBeenCalledWith([]);
+    expect(onLate).toHaveBeenCalledWith(fact);
+  });
+
+  it('does not clear an Earn return ticket for signing without broadcast', async () => {
+    const { result } = renderHook(() =>
+      useSignatureConfirm({ accountId: 'account-id', networkId: 'network-id' }),
+    );
+    await act(async () => {
+      await result.current.normalizeTxConfirm({
+        unsignedTxs: [unsignedTx],
+        sameModal: true,
+        signOnly: true,
+        stakingInfo: {
+          protocol: 'EtherFi',
+          label: EEarnLabels.Stake,
+          tags: [],
+        },
+      });
+    });
+    expect(mockCaptureEarnWindowReturn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
     'passes the late broadcast observer to the confirmation route (sameModal=%s)',
     async (sameModal) => {
       const onLateBroadcastAccepted = jest.fn();
@@ -260,6 +372,39 @@ describe('useSignatureConfirm', () => {
           expect.anything(),
           expect.objectContaining({
             params: expect.objectContaining({ onLateBroadcastAccepted }),
+          }),
+        );
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'passes the pre-action lifecycle observer to confirmation (sameModal=%s)',
+    async (sameModal) => {
+      const onPreActionsLifecycle = jest.fn();
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: 'network-id',
+        }),
+      );
+      await act(async () => {
+        await result.current.navigationToTxConfirm({
+          unsignedTx,
+          sameModal,
+          onPreActionsLifecycle,
+        });
+      });
+      if (sameModal) {
+        expect(mockPush).toHaveBeenCalledWith(
+          EModalSignatureConfirmRoutes.TxConfirm,
+          expect.objectContaining({ onPreActionsLifecycle }),
+        );
+      } else {
+        expect(mockPushModal).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            params: expect.objectContaining({ onPreActionsLifecycle }),
           }),
         );
       }

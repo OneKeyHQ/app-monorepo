@@ -35,6 +35,8 @@ export enum EAppSyncStorageKeys {
   onekey_profile_drawer_seen_v1 = 'onekey_profile_drawer_seen_v1',
   onekey_onramper_id_signed_in = 'onekey_onramper_id_signed_in',
   onekey_onramper_pay_zone_height = 'onekey_onramper_pay_zone_height',
+  // Desktop Earn home guide (demo): each account's step progress
+  onekey_earn_desktop_guide_v1 = 'onekey_earn_desktop_guide_v1',
 }
 
 // Dev setting keys stored in the separate 'onekey-app-dev-setting' MMKV instance,

@@ -224,6 +224,7 @@ function EarnProtocolTokensContent({ route }: { route: IRouteProps }) {
         networkId: row.item.network.networkId,
         symbol: row.symbol,
         provider: row.item.provider.name,
+        vaultName: row.item.provider.vaultName,
         vault: row.item.provider.vault,
         logoURI: tokenLogoURI,
       });

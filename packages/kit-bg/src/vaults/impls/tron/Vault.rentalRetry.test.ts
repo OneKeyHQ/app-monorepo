@@ -249,7 +249,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
         unsignedTxs: [unsignedTxOf('aa11')],
         tronResourceRentalInfo: rentalInfo(),
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ preActionsOutcome: 'unknown' });
 
     // nothing is ordered, and the rental payment is never put up for signing
     expect(orderedUrls()).toEqual([]);
@@ -295,7 +295,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
           unsignedTxs: [unsignedTxOf('aa11')],
           tronResourceRentalInfo: rentalInfo(),
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual({ preActionsOutcome: 'unknown' });
 
       expect(orderedUrls()).toEqual([]);
     },
@@ -357,9 +357,59 @@ describe('VaultTron.preActionsBeforeSending', () => {
         ],
         tronResourceRentalInfo: rentalInfo(),
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ preActionsOutcome: 'unknown' });
 
     expect(orderedUrls()).toEqual([]);
+  });
+
+  it('reports an external effect if the quote expires after creating the order', async () => {
+    const { vault, signTransaction, orderedUrls } = buildVault();
+    jest.spyOn(Date, 'now').mockReturnValueOnce(100).mockReturnValue(200);
+
+    await expect(
+      vault.preActionsBeforeSending({
+        unsignedTxs: [unsignedTxOf('aa11')],
+        tronResourceRentalInfo: rentalInfo(),
+        reviewQuoteValidUntil: 150,
+      }),
+    ).resolves.toEqual({
+      reviewQuoteExpiredBeforeSubmit: true,
+      preActionsOutcome: 'sideEffect',
+    });
+
+    expect(orderedUrls()).toEqual(['/api/v1/order/create']);
+    expect(signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not report an external effect when the quote expires before creating the order', async () => {
+    const { vault, signTransaction, orderedUrls } = buildVault();
+    jest.spyOn(Date, 'now').mockReturnValue(200);
+
+    await expect(
+      vault.preActionsBeforeSending({
+        unsignedTxs: [unsignedTxOf('aa11')],
+        tronResourceRentalInfo: rentalInfo(),
+        reviewQuoteValidUntil: 150,
+      }),
+    ).resolves.toEqual({ reviewQuoteExpiredBeforeSubmit: true });
+    expect(orderedUrls()).toEqual([]);
+    expect(signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('reports an external effect if rental signing produces no transaction', async () => {
+    const { vault, orderedUrls } = buildVault();
+    jest.spyOn(vault, '_signRentalTx').mockResolvedValueOnce(undefined);
+
+    await expect(
+      vault.preActionsBeforeSending({
+        unsignedTxs: [unsignedTxOf('aa11')],
+        tronResourceRentalInfo: rentalInfo(),
+      }),
+    ).resolves.toEqual({
+      reviewQuoteExpiredBeforeSubmit: true,
+      preActionsOutcome: 'sideEffect',
+    });
+    expect(orderedUrls()).toEqual(['/api/v1/order/create']);
   });
 
   it('still sends when the paid order cannot be noted', async () => {
