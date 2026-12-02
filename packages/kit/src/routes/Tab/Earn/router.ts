@@ -12,32 +12,54 @@ const EarnHome = LazyLoadRootTabPage(
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Earn }),
 );
 
+// The browse routes share list UI and stay lazy as one renderer chunk.
 const EarnProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocols'
+    ),
 );
 
 const EarnTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnTokens'
+    ),
 );
 
 const EarnFixedRateTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnFixedRateTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnFixedRateTokens'
+    ),
 );
 
 const EarnAllProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnAllProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnAllProtocols'
+    ),
 );
 
 const EarnHoldings = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnHoldings'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnHoldings'
+    ),
 );
 
 const EarnLoans = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnLoans'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnLoans'
+    ),
 );
 
 const EarnProtocolTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocolTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocolTokens'
+    ),
 );
 
 const EarnProtocolDetails = LazyLoadRootTabPage(
