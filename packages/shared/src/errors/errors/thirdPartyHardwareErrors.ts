@@ -77,6 +77,10 @@ function getDeviceNotFoundKey(vendor?: string) {
   if (vendor?.toLowerCase() === EHardwareVendor.ledger) {
     return ETranslations.hardware_third_party_connect_ledger_message;
   }
+  // Some Trezor models do not enumerate over USB until unlocked.
+  if (vendor?.toLowerCase() === EHardwareVendor.trezor) {
+    return ETranslations.trezor_onboarding_scan_timeout__msg;
+  }
   return ETranslations.hardware_third_party_device_not_found;
 }
 
