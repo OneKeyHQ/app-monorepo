@@ -14,6 +14,7 @@ import {
   createLastValueSeriesOptions,
   createReferenceLineAutoscaleInfoProvider,
 } from './utils/chartOptions';
+import { PULSE_CROSSHAIR_GAP_RADIUS } from './utils/constants';
 import {
   createDottedAreaSeriesOptions,
   createDottedAreaSeriesPaneView,
@@ -22,6 +23,7 @@ import {
   createHistogramSeriesOptions,
   createHistogramSeriesPaneView,
 } from './utils/histogramSeries';
+import { createPulseCrosshairPrimitive } from './utils/pulseCrosshair';
 import { createRightAlignedPriceAxis } from './utils/rightAlignedPriceAxis';
 
 import type { ILightweightChartProps } from './types';
@@ -36,7 +38,6 @@ import type {
 import type {
   IChartApi,
   ISeriesApi,
-  MouseEventParams,
   SeriesPartialOptions,
   Time,
   WhitespaceData,
@@ -128,6 +129,7 @@ export function LightweightChart({
   secondaryLineWidth,
   secondaryLineEndTime,
   secondaryLineBlankSlots,
+  clearHoverWhenPrimaryMissing,
   lineWidth,
   showPriceScale,
   showHorzGridLines,
@@ -162,6 +164,7 @@ export function LightweightChart({
   locale,
   pulseLastPoint,
   preserveChartInstanceOnDataChange,
+  clearHoverOnTouchEnd,
   onHover,
 }: ILightweightChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
@@ -176,6 +179,8 @@ export function LightweightChart({
   secondaryLineEndTimeRef.current = secondaryLineEndTime;
   const secondaryLineBlankSlotsRef = useRef(secondaryLineBlankSlots);
   secondaryLineBlankSlotsRef.current = secondaryLineBlankSlots;
+  const clearHoverWhenPrimaryMissingRef = useRef(clearHoverWhenPrimaryMissing);
+  clearHoverWhenPrimaryMissingRef.current = clearHoverWhenPrimaryMissing;
   const secondaryPointSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const heightRef = useRef(height);
   heightRef.current = height;
@@ -193,10 +198,12 @@ export function LightweightChart({
   } | null>(null);
   const pulseLastPointRef = useRef(pulseLastPoint);
   pulseLastPointRef.current = pulseLastPoint;
+  const syncPulseCrosshairRef = useRef<(() => void) | undefined>(undefined);
   // The crosshair stops feeding the position while the pulse is off (a closed
   // market), so drop it; a reopened pulse starts at the tail, not a stale point.
   useEffect(() => {
     if (!pulseLastPoint) setHoverPointPosition(null);
+    syncPulseCrosshairRef.current?.();
   }, [pulseLastPoint]);
 
   const chartConfig = useChartConfig({
@@ -283,6 +290,7 @@ export function LightweightChart({
         LineSeries,
         LineStyle,
         LineType,
+        TrackingModeExitMode,
         createChart,
       }) => {
         if (cancelled) return;
@@ -319,6 +327,9 @@ export function LightweightChart({
 
         chart = createChart(container, {
           ...baseOptions,
+          ...(clearHoverOnTouchEnd && {
+            trackingMode: { exitMode: TrackingModeExitMode.OnTouchEnd },
+          }),
           grid: gridOptions,
           width: container.clientWidth,
           height: container.clientHeight || heightRef.current,
@@ -574,37 +585,64 @@ export function LightweightChart({
           updateLastPointPosition();
         });
 
-        // With `secondaryLineBlankSlots`, value-less overlay slots carry a
-        // running session's time scale past the last price. A pointer there
-        // points at no data, so the guide hides as if it had left the chart. (Native, scrubbed by a finger on
-        // the line, stops at the last price instead.) The guide is hidden
-        // through its options rather than by clearing the position: a touch
-        // long-press reads the position back as its tracking origin, and a
-        // cleared one would leave the whole drag without a crosshair.
-        let isCrosshairGuideHidden = false;
-        const syncCrosshairGuide = (param: MouseEventParams<Time>) => {
+        let crosshairPoint:
+          | { x: number; time: Time; price: number }
+          | undefined;
+        const pulseCrosshair = createPulseCrosshairPrimitive(() => {
+          if (!crosshairPoint || !pulseLastPointRef.current) return undefined;
+          const pointX = chart
+            ?.timeScale()
+            .timeToCoordinate(crosshairPoint.time);
+          const pointY = series.priceToCoordinate(crosshairPoint.price);
+          if (pointX === null || pointX === undefined || pointY === null)
+            return undefined;
+          return {
+            x: crosshairPoint.x,
+            pointX,
+            pointY,
+            color: chartConfigRef.current.crosshairVertLineColor,
+            style: chartConfigRef.current.crosshairVertLineStyle,
+          };
+        }, PULSE_CROSSHAIR_GAP_RADIUS);
+        let pulseCrosshairAttached = false;
+        let isDefaultGuideVisible = true;
+        let tailGuideVisible: boolean | undefined;
+        const syncDefaultGuide = () => {
+          const visible = tailGuideVisible ?? !pulseCrosshairAttached;
+          if (visible === isDefaultGuideVisible) return;
+          isDefaultGuideVisible = visible;
+          chart?.applyOptions({ crosshair: { vertLine: { visible } } });
+        };
+        const syncPulseCrosshair = () => {
+          const enabled = !!pulseLastPointRef.current;
+          if (enabled === pulseCrosshairAttached) return;
+          crosshairPoint = undefined;
+          if (enabled) series.attachPrimitive(pulseCrosshair);
+          else series.detachPrimitive(pulseCrosshair);
+          pulseCrosshairAttached = enabled;
+          syncDefaultGuide();
+        };
+        syncPulseCrosshairRef.current = syncPulseCrosshair;
+        syncPulseCrosshair();
+
+        chart.subscribeCrosshairMove((param) => {
+          if (cancelled) return;
           const lastBar = chartConfigRef.current.data.at(-1);
-          const isOverBlankSlot =
+          const isOverTail =
             !!secondaryLineBlankSlotsRef.current &&
             param.time !== undefined &&
             !!param.point &&
             !!lastBar &&
-            Number(param.time) > Number(lastBar.time) &&
-            // An overlay can run past the series with values of its own (the
-            // Earn APY chart's full history); the guide stays on those.
-            ![...param.seriesData.values()].some(
-              (item) => getSeriesValue(item) !== undefined,
-            );
-          if (isOverBlankSlot === isCrosshairGuideHidden) return;
-          isCrosshairGuideHidden = isOverBlankSlot;
-          chart?.applyOptions({
-            crosshair: { vertLine: { visible: !isOverBlankSlot } },
-          });
-        };
-
-        chart.subscribeCrosshairMove((param) => {
-          syncCrosshairGuide(param);
-          if (cancelled || !pulseLastPointRef.current) return;
+            Number(param.time) > Number(lastBar.time);
+          // Hide the guide over blank slots without clearing the touch tracking
+          // origin. An overlay value can still have a guide beyond the main line.
+          tailGuideVisible = isOverTail
+            ? [...param.seriesData.values()].some(
+                (item) => getSeriesValue(item) !== undefined,
+              )
+            : undefined;
+          syncDefaultGuide();
+          if (!pulseLastPointRef.current) return;
           const price = param.time
             ? getSeriesValue(param.seriesData.get(series))
             : undefined;
@@ -614,6 +652,10 @@ export function LightweightChart({
               : null;
           const yCoord =
             price !== undefined ? series.priceToCoordinate(price) : null;
+          crosshairPoint =
+            param.point && param.time !== undefined && price !== undefined
+              ? { x: param.point.x, time: param.time, price }
+              : undefined;
           setHoverPointPosition((current) => {
             if (
               xCoord === null ||
@@ -661,6 +703,14 @@ export function LightweightChart({
                   secondaryPrice,
                   x: param.point.x,
                   y: param.point.y,
+                });
+              } else if (clearHoverWhenPrimaryMissingRef.current) {
+                onHover({
+                  time: undefined,
+                  price: undefined,
+                  secondaryPrice: undefined,
+                  x: undefined,
+                  y: undefined,
                 });
               }
             } else {
@@ -716,6 +766,7 @@ export function LightweightChart({
       // CRITICAL: Clear all refs to release memory
       chartRef.current = null;
       seriesRef.current = null;
+      syncPulseCrosshairRef.current = undefined;
       secondarySeriesRef.current = null;
       curvedOverlaySeriesRef.current = null;
       secondaryPointSeriesRef.current = null;
@@ -758,6 +809,7 @@ export function LightweightChart({
     chartConfig.useTimeScaleTickMarkWithoutUnit,
     chartConfig.locale,
     chartDataCreateDependency,
+    clearHoverOnTouchEnd,
     hasSecondaryLineData,
     onHover,
     preserveChartInstanceOnDataChange,

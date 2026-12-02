@@ -71,6 +71,20 @@ export function createDesktopConfig({
             // The wasm glue and its .wasm URL reference each other; RealContentHashPlugin cannot order the cycle.
             realContentHash: false,
             runtimeChunk: 'single',
+            splitChunks: {
+              cacheGroups: {
+                phosphorLitRuntime: {
+                  // WalletConnect loads icons individually. Their packaged Lit
+                  // runtime is shared by those asynchronous imports.
+                  test: /[\\/]node_modules[\\/]@phosphor-icons[\\/]webcomponents[\\/]dist[\\/]node_modules[\\/]/,
+                  name: 'vendor-phosphor-lit',
+                  chunks: 'async' as const,
+                  enforce: true,
+                  priority: 25,
+                  reuseExistingChunk: true,
+                },
+              },
+            },
           },
           output: {
             crossOriginLoading: 'anonymous',

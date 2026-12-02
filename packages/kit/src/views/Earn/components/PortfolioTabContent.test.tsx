@@ -17,6 +17,7 @@ import {
 import { PortfolioTabContent } from './PortfolioTabContent';
 
 let mockIsDesktopLayout: boolean;
+let mockPendingClaim: boolean;
 const mockHandleAction = jest.fn();
 
 jest.mock('react-intl', () => ({
@@ -98,7 +99,9 @@ jest.mock('../hooks/usePortfolioAction', () => ({
   usePortfolioAction: () => ({ handleAction: mockHandleAction }),
 }));
 jest.mock('../hooks/useStakingPendingTxs', () => ({
-  useStakingPendingTxsByInfo: () => ({}),
+  useStakingPendingTxsByInfo: () => ({
+    filteredTxs: mockPendingClaim ? [{}] : [],
+  }),
 }));
 
 describe('PortfolioTabContent rewards', () => {
@@ -108,6 +111,7 @@ describe('PortfolioTabContent rewards', () => {
   ])('renders a reward without a button in the $layout', ({ isDesktop }) => {
     mockIsDesktopLayout = isDesktop;
     mockHandleAction.mockClear();
+    mockPendingClaim = false;
 
     const network = { networkId: 'evm--1', name: 'Ethereum', logoURI: '' };
     const protocol = {
@@ -142,7 +146,7 @@ describe('PortfolioTabContent rewards', () => {
       ],
     };
 
-    render(
+    const content = (
       <PortfolioTabContent
         portfolioData={{
           investments: [
@@ -160,10 +164,14 @@ describe('PortfolioTabContent rewards', () => {
           cachedOverviewTotalFiatValue: undefined,
           cachedOverviewEarnings24h: undefined,
           isLoading: false,
+          isSettled: true,
+          hasUnpricedPrincipal: false,
+          principalRead: 'complete',
           refresh: jest.fn(),
         }}
-      />,
+      />
     );
+    const view = render(content);
 
     expect(screen.getByText('5 points')).toBeTruthy();
     expect(screen.getByText('Pending accrual')).toBeTruthy();
@@ -173,5 +181,11 @@ describe('PortfolioTabContent rewards', () => {
     expect(mockHandleAction).toHaveBeenCalledWith(
       expect.objectContaining({ actionIcon: claimButton }),
     );
+    mockPendingClaim = true;
+    view.rerender(<div>{content}</div>);
+    const pendingButton = screen.getByRole('button', { name: 'Claim reward' });
+    expect(pendingButton.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(pendingButton);
+    expect(mockHandleAction).toHaveBeenCalledTimes(1);
   });
 });

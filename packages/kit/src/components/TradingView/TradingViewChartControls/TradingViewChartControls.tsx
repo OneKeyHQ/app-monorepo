@@ -30,6 +30,7 @@ import { IndicatorPopover } from './indicatorSelector/NativeIndicatorSelector';
 import { TradingViewNativeIntervalSelector } from './intervalSelector/NativeIntervalSelector';
 import { WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH } from './intervalSelector/NativeIntervalUtils';
 import { PriceMarketCapSelect } from './priceMarketCap/PriceMarketCapSelect';
+import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShared';
 
@@ -152,6 +153,10 @@ export function TradingViewChartModeSelect({
 export interface ITradingViewChartControlsProps {
   backgroundColor?: ComponentProps<typeof Stack>['backgroundColor'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ComponentProps<
+    typeof TradingViewNativeIntervalSelector
+  >['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   intervalConfig: ITradingViewIntervalConfigData | null;
   activeChartType: number | undefined;
   activeIndicatorValues: Set<string>;
@@ -238,6 +243,8 @@ export const TradingViewChartControls = memo(
   ({
     backgroundColor = '$bgApp',
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal = 8,
     intervalConfig,
     activeChartType,
     activeIndicatorValues,
@@ -290,8 +297,10 @@ export const TradingViewChartControls = memo(
     onRightControlPress,
   }: ITradingViewChartControlsProps) => {
     const desktopToolbar = useContext(TradingViewDesktopToolbarContext);
+    const hostChartTools = useContext(TradingViewDesktopChartToolsContext);
     const intl = useIntl();
     const isDesktopLayout = layoutMode === 'desktop';
+    const desktopChartTools = isDesktopLayout ? hostChartTools : null;
     const [isWideMobileIntervalArea, setIsWideMobileIntervalArea] =
       useState(false);
     // The interval area fills the space beside the trailing tools, so its width
@@ -513,6 +522,7 @@ export const TradingViewChartControls = memo(
       !hasHistoryControls &&
       !rightControl &&
       !(isDesktopLayout && (leadingControl || trailingControl)) &&
+      !desktopChartTools &&
       !chartSwitchControl &&
       !desktopFullscreenHeader &&
       !mobileFullscreenHeader
@@ -523,6 +533,7 @@ export const TradingViewChartControls = memo(
     const hasLeftChartTools = Boolean(
       chartTypeControl ||
       indicatorControl ||
+      desktopChartTools ||
       calendarControl ||
       settingsControl,
     );
@@ -548,6 +559,7 @@ export const TradingViewChartControls = memo(
         wideMobileLayout={
           !isDesktopLayout && !compactMobileLayout && isWideMobileIntervalArea
         }
+        renderMobileIntervals={renderMobileIntervals}
         fullWidth={shouldFillIntervalSelector}
         intervalConfig={intervalConfig}
         intervalControlMode={intervalControlMode}
@@ -634,6 +646,7 @@ export const TradingViewChartControls = memo(
                       <XStack gap="$0.5" alignItems="center" flexShrink={0}>
                         {chartTypeControl}
                         {indicatorControl}
+                        {desktopChartTools}
                         {calendarControl}
                         {settingsControl}
                       </XStack>
@@ -726,7 +739,7 @@ export const TradingViewChartControls = memo(
       <Stack
         testID="trading-view-chart-controls"
         bg={backgroundColor}
-        px="$2"
+        px={mobileControlsPaddingHorizontal}
         mr={
           isFullscreen && clearTrailingInset ? -clearTrailingInset : undefined
         }

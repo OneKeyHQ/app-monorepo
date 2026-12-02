@@ -336,13 +336,35 @@ function applyTransformationEnvironment(env) {
   if (e2eRunId) env.ONEKEY_MOBILE_LOCKDOWN_E2E = e2eRunId;
 }
 
+const HARDWARE_SDK_MODULE_PREFIXES = [
+  'node_modules/@onekeyfe/hd-',
+  'node_modules/@onekeyfe/hwk-',
+];
+
+function isVendorModule(moduleKey, env = process.env) {
+  if (!moduleKey.startsWith('node_modules/')) {
+    return false;
+  }
+  if (
+    env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true' &&
+    HARDWARE_SDK_MODULE_PREFIXES.some((prefix) => moduleKey.startsWith(prefix))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function getTransformationEnvironment(env) {
-  return Object.fromEntries(
+  const result = Object.fromEntries(
     Object.keys(transformationEnvironment).map((key) => [
       key,
       env[key] ?? null,
     ]),
   );
+  if (env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true') {
+    result.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE = 'true';
+  }
+  return result;
 }
 
 module.exports = {
@@ -369,11 +391,13 @@ module.exports = {
   nativeContractFiles,
   nativeIconResourceDirectories,
   getTransformationEnvironment,
-  isVendorModule(moduleKey) {
-    return moduleKey.startsWith('node_modules/');
-  },
-  outputRoot(projectRoot) {
-    return path.resolve(projectRoot, 'out-dir-bundle/dev-vendor');
+  isVendorModule,
+  outputRoot(projectRoot, env = process.env) {
+    const directoryName =
+      env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true'
+        ? 'out-dir-bundle/dev-vendor-no-hw'
+        : 'out-dir-bundle/dev-vendor';
+    return path.resolve(projectRoot, directoryName);
   },
   releaseFingerprintFiles: [
     '.github/workflows/metro-dev-prebundle.yml',

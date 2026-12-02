@@ -1,0 +1,343 @@
+/** @jest-environment jsdom */
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+
+import {
+  getExternalAccountIdentity,
+  getExternalWalletRevision,
+  hasExternalWalletOwner,
+  invalidateExternalWalletOwner,
+} from './externalWalletOwnerRegistry';
+import { useVerifiedExternalWalletOwner } from './useVerifiedExternalWalletOwner.desktop';
+
+const accountId = 'external--wc--test--0';
+const mockGetDBAccount = jest.fn<
+  Promise<ReturnType<typeof account>>,
+  [unknown]
+>();
+const mockReloadActiveAccountInfo = jest.fn(async () => ({}));
+let mockSelectorVersion = 0;
+let mockSelected = 0;
+let mockAligned = true;
+let mockDbMissing = false;
+
+function account(selected: number) {
+  return {
+    id: accountId,
+    name: 'External',
+    type: undefined,
+    path: '',
+    coinType: '60',
+    impl: 'evm',
+    pub: '',
+    address: '',
+    addresses: {},
+    connectedAddresses: { evm: '0xaaa,0xbbb' },
+    selectedAddress: { evm: selected },
+    connectionInfoRaw: 'private-connection-data',
+  };
+}
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceAccount: { getDBAccount: (args: unknown) => mockGetDBAccount(args) },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useSelectedAccount: () => ({
+    selectedAccount: { othersWalletAccountId: accountId },
+  }),
+  useActiveAccount: () => ({
+    activeAccount: {
+      dbAccount: mockDbMissing ? undefined : account(mockSelected),
+    },
+  }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions',
+  () => ({
+    useAccountSelectorActions: () => ({
+      current: { reloadActiveAccountInfo: mockReloadActiveAccountInfo },
+    }),
+  }),
+);
+jest.mock('./useEarnSelectorRevision.desktop', () => {
+  const { useCallback } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useEarnSelectorRevision: () => {
+      const version = mockSelectorVersion;
+      return {
+        version,
+        isAligned: mockAligned,
+        subscribeToChanges: () => () => undefined,
+        isCurrent: useCallback(
+          () => version === mockSelectorVersion,
+          [version],
+        ),
+      };
+    },
+  };
+});
+
+it('notifies a captured capability when its owner unmounts', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const owner = view.result.current;
+  const listener = jest.fn();
+  const unsubscribe = owner.subscribe(listener);
+  view.unmount();
+  expect(owner.isCurrent()).toBe(false);
+  expect(listener).toHaveBeenCalled();
+  unsubscribe();
+});
+
+function emit(
+  event: 'AccountUpdate' | 'AccountRemove' | 'WalletClear',
+  payload?: { accountId?: string; indexedAccountId?: string },
+) {
+  if (event === 'AccountUpdate')
+    void appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
+  if (event === 'AccountRemove')
+    void appEventBus.emit(EAppEventBusNames.AccountRemove, payload);
+  if (event === 'WalletClear')
+    void appEventBus.emit(EAppEventBusNames.WalletClear, undefined);
+}
+
+beforeEach(() => {
+  mockSelectorVersion = 0;
+  mockSelected = 0;
+  mockAligned = true;
+  mockDbMissing = false;
+  mockReloadActiveAccountInfo.mockReset().mockResolvedValue({});
+  mockGetDBAccount
+    .mockReset()
+    .mockImplementation(async () => account(mockSelected));
+  act(() => emit('WalletClear'));
+});
+
+it('requires matching live and selector identities and restores the original opaque token', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const first = view.result.current.ownerToken;
+  expect(first).toBeDefined();
+  expect(first).not.toContain('0xaaa');
+  const old = view.result.current.isCurrent;
+  mockGetDBAccount.mockResolvedValue(account(1));
+  act(() => {
+    emit('AccountUpdate');
+    expect(old()).toBe(false);
+  });
+  await waitFor(() => expect(view.result.current.isReady).toBe(false));
+  mockSelected = 1;
+  mockSelectorVersion += 1;
+  view.rerender();
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  expect(view.result.current.ownerToken).not.toBe(first);
+  mockSelected = 0;
+  mockSelectorVersion += 1;
+  mockGetDBAccount.mockResolvedValue(account(0));
+  act(() => emit('AccountUpdate'));
+  view.rerender();
+  await waitFor(() => expect(view.result.current.ownerToken).toBe(first));
+});
+
+it('ignores an old database response after A to B to A updates', async () => {
+  const pending = Promise.withResolvers<ReturnType<typeof account>>();
+  mockGetDBAccount
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(account(0));
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(mockGetDBAccount).toHaveBeenCalledTimes(1));
+  act(() => {
+    mockSelectorVersion += 2;
+    emit('AccountUpdate');
+    emit('AccountUpdate');
+  });
+  view.rerender();
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const token = view.result.current.ownerToken;
+  await act(async () => {
+    pending.resolve(account(0));
+    await pending.promise;
+  });
+  expect(view.result.current.isReady).toBe(true);
+  expect(view.result.current.ownerToken).toBe(token);
+});
+
+it('keeps the identity pending when the database cannot be verified', async () => {
+  mockGetDBAccount.mockRejectedValue(new Error('unavailable'));
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(mockGetDBAccount).toHaveBeenCalled());
+  expect(view.result.current.isReady).toBe(false);
+  expect(view.result.current.ownerToken).toBeUndefined();
+});
+
+it('retries an unavailable identity and stops retrying after success', async () => {
+  jest.useFakeTimers();
+  try {
+    mockGetDBAccount
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue(account(0));
+    const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    await act(async () => {});
+    expect(view.result.current.isReady).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(8000);
+    });
+    expect(view.result.current.isReady).toBe(true);
+    expect(mockGetDBAccount).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockGetDBAccount).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('can reload the selector when its database account was unavailable', async () => {
+  mockDbMissing = true;
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  expect(view.result.current.isReady).toBe(false);
+  expect(mockGetDBAccount).not.toHaveBeenCalled();
+  mockReloadActiveAccountInfo.mockImplementationOnce(async () => {
+    mockDbMissing = false;
+    return {};
+  });
+  await act(async () => {
+    expect(await view.result.current.retry()).toBe(true);
+  });
+  view.rerender();
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  expect(mockReloadActiveAccountInfo).toHaveBeenCalledTimes(1);
+});
+
+it('deduplicates a retry and rejects its result if selection changes', async () => {
+  mockDbMissing = true;
+  const pending = Promise.withResolvers<object>();
+  mockReloadActiveAccountInfo.mockReturnValueOnce(pending.promise);
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  const before = getExternalWalletRevision(accountId);
+  const first = view.result.current.retry();
+  const second = view.result.current.retry();
+  expect(first).toBe(second);
+  expect(mockReloadActiveAccountInfo).toHaveBeenCalledTimes(1);
+  mockSelectorVersion += 1;
+  await act(async () => {
+    pending.resolve({});
+    expect(await first).toBe(false);
+  });
+  expect(getExternalWalletRevision(accountId)).toBe(before);
+});
+
+it('does not treat an accepted retry as a verified identity', async () => {
+  mockDbMissing = true;
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await act(async () => {
+    expect(await view.result.current.retry()).toBe(true);
+  });
+  expect(view.result.current.isReady).toBe(false);
+});
+
+it('invalidates a failed owner check without invalidating a different account', () => {
+  const first = getExternalWalletRevision(accountId);
+  const other = getExternalWalletRevision('external--wc--other--0');
+  act(() => invalidateExternalWalletOwner(accountId));
+  expect(getExternalWalletRevision(accountId)).not.toBe(first);
+  expect(getExternalWalletRevision('external--wc--other--0')).toBe(other);
+});
+
+it('synchronously invalidates the owner when a live verification detects a changed identity', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const isCurrent = view.result.current.isCurrent;
+  const verifyCurrent = view.result.current.verifyCurrent;
+  mockGetDBAccount.mockResolvedValue(account(1));
+  await act(async () => {
+    expect(await verifyCurrent()).toBe(false);
+    expect(isCurrent()).toBe(false);
+  });
+  expect(view.result.current.isReady).toBe(false);
+});
+
+it('does not invalidate a newer owner when an older verification finishes late', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const pending = Promise.withResolvers<ReturnType<typeof account>>();
+  mockGetDBAccount
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(account(1));
+  const oldCheck = view.result.current.verifyCurrent();
+  mockSelected = 1;
+  mockSelectorVersion += 1;
+  act(() => emit('AccountUpdate'));
+  view.rerender();
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const newToken = view.result.current.ownerToken;
+  await act(async () => {
+    pending.resolve(account(0));
+    expect(await oldCheck).toBe(false);
+  });
+  expect(view.result.current.ownerToken).toBe(newToken);
+  expect(view.result.current.isReady).toBe(true);
+});
+
+it('does not carry an external owner token to an ordinary account', async () => {
+  const view = renderHook(
+    ({ id }: { id: string }) => useVerifiedExternalWalletOwner(id),
+    { initialProps: { id: accountId } },
+  );
+  await waitFor(() => expect(view.result.current.ownerToken).toBeDefined());
+  view.rerender({ id: 'hd--account' });
+  expect(view.result.current.isReady).toBe(true);
+  expect(view.result.current.ownerToken).toBeUndefined();
+});
+
+it('treats EVM address casing as the same identity but preserves Solana casing', () => {
+  const first = account(0);
+  const evmUpper = { ...first, connectedAddresses: { evm: '0xAAA,0xBBB' } };
+  expect(getExternalAccountIdentity(first, accountId)).toBe(
+    getExternalAccountIdentity(evmUpper, accountId),
+  );
+  const sol = { ...first, impl: 'sol', connectedAddresses: { sol: 'AbC' } };
+  const solLower = { ...sol, connectedAddresses: { sol: 'abc' } };
+  expect(getExternalAccountIdentity(sol, accountId)).not.toBe(
+    getExternalAccountIdentity(solLower, accountId),
+  );
+});
+
+it('rejects malformed or empty external address identity', () => {
+  const malformed = account(0);
+  Reflect.set(malformed, 'connectedAddresses', { evm: 42 });
+  expect(getExternalAccountIdentity(malformed, accountId)).toBeUndefined();
+  const empty = { ...account(0), connectedAddresses: {}, selectedAddress: {} };
+  expect(getExternalAccountIdentity(empty, accountId)).toBeUndefined();
+});
+
+it('invalidates old owner tokens when the account is removed', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const first = view.result.current.ownerToken;
+  if (!first) throw new OneKeyLocalError('missing token');
+  expect(hasExternalWalletOwner(first)).toBe(true);
+  act(() => emit('AccountRemove', { accountId }));
+  expect(hasExternalWalletOwner(first)).toBe(false);
+  await waitFor(() => expect(view.result.current.ownerToken).not.toBe(first));
+});
+
+it('preserves external owner tokens when an unrelated indexed account is removed', async () => {
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const token = view.result.current.ownerToken;
+  if (!token) throw new OneKeyLocalError('missing token');
+  act(() => emit('AccountRemove', { indexedAccountId: 'hd--index-1' }));
+  expect(hasExternalWalletOwner(token)).toBe(true);
+  await waitFor(() => expect(view.result.current.ownerToken).toBe(token));
+});

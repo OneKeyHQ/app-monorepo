@@ -34,6 +34,7 @@ function fixture() {
     getString: (key) => values.get(key),
     getNumber: () => undefined,
     getBoolean: () => undefined,
+    contains: (key) => values.has(key),
     set: (key, value) => {
       values.set(key, String(value));
     },

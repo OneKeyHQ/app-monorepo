@@ -1,8 +1,10 @@
 export enum EGalleryRoutes {
   ComponentAccountAvatar = 'component-AccountAvatar',
+  ComponentAccordion = 'component-Accordion',
   ComponentAccountModel = 'component-AccountModel',
   ComponentAddressInput = 'component-AddressInput',
   ComponentAmountInput = 'component-AmountInput',
+  ComponentButtonComposition = 'component-ButtonComposition',
   ComponentChainSelector = 'component-ChainSelector',
   ComponentCurrency = 'component-Currency',
   ComponentCryptoGallery = 'component-CryptoGallery',
