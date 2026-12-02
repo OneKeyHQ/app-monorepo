@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 122 MiB for the release/v6.7.0 #5 sync (#14805). x measured 121.96 MiB, and the sync adds 58.6 KB, about 35 KB of it small modules copied into several async chunks (psbtAuthorization x5, swapStockMarketData x3). 123 MiB leaves about 1 MiB of headroom.",
-    "allScriptRawBytes": 128974848,
+    "_allScriptRawBytes_note": "Raised from 123 MiB for the wallet home redesign (#14773): x measured 122.67 MiB, and the redesign adds about 0.41 MiB across all chunks (wallet banner, default avatars, profile drawer, token list), 123.08 MiB in all. 124 MiB leaves about 0.9 MiB of headroom. It was raised from 122 MiB for the release/v6.7.0 #5 sync (#14805).",
+    "allScriptRawBytes": 130023424,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },
