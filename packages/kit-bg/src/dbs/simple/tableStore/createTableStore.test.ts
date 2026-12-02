@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { open } from '@op-engineering/op-sqlite';
 import 'fake-indexeddb/auto';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { createTableStore as createIndexedTableStore } from './createTableStore';
 import {
@@ -271,6 +274,36 @@ describe('createTableStore.native (SQLite backend)', () => {
     expect(emoji).toEqual([
       { id: '2', url: 'https://example.com/Échange-🚀', sortOrder: 20 },
     ]);
+  });
+
+  it('opens SQLite inside Library/databases on iOS and default databases dir on Android', async () => {
+    const openMock = open as jest.Mock;
+    const originalIsNativeIOS = platformEnv.isNativeIOS;
+
+    try {
+      openMock.mockClear();
+      (platformEnv as { isNativeIOS: boolean }).isNativeIOS = true;
+      resetTableStoreSqliteStateForTest();
+      const iosStore = createSqliteTableStore(testSchema);
+      await iosStore.count();
+      expect(openMock).toHaveBeenCalledWith({
+        name: 'onekey-table-store-v1.sqlite',
+        location: 'databases',
+      });
+
+      openMock.mockClear();
+      (platformEnv as { isNativeIOS: boolean }).isNativeIOS = false;
+      resetTableStoreSqliteStateForTest();
+      const androidStore = createSqliteTableStore(testSchema);
+      await androidStore.count();
+      expect(openMock).toHaveBeenCalledWith({
+        name: 'onekey-table-store-v1.sqlite',
+      });
+    } finally {
+      (platformEnv as { isNativeIOS?: boolean }).isNativeIOS =
+        originalIsNativeIOS;
+      resetTableStoreSqliteStateForTest();
+    }
   });
 });
 

@@ -678,3 +678,36 @@ describe('containsPunycode', () => {
     expect(containsPunycode('https://example.co.uk')).toBe(false);
   });
 });
+
+describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
+  test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'https://user:pass@app.uniswap.org:8443/swap/eth?token=secret&session=1#access_token=abc',
+      ),
+    ).toBe('app.uniswap.org:8443/swap/eth');
+    expect(uriUtils.sanitizeUrlForTelemetry('https://onekey.so/?ref=123')).toBe(
+      'onekey.so',
+    );
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('app.uniswap.org/pools?code=xyz#frag'),
+    ).toBe('app.uniswap.org/pools');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('data:text/html;base64,c2VjcmV0'),
+    ).toBe('data:');
+  });
+
+  test('sanitizes URL-shaped titles while preserving plain dApp names', () => {
+    expect(uriUtils.sanitizeTextForTelemetry('Uniswap Interface')).toBe(
+      'Uniswap Interface',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'https://app.example.com/auth/callback?token=secret#session=1',
+      ),
+    ).toBe('app.example.com/auth/callback');
+    expect(
+      uriUtils.sanitizeTextForTelemetry('app.example.com/login?session=secret'),
+    ).toBe('app.example.com/login');
+  });
+});

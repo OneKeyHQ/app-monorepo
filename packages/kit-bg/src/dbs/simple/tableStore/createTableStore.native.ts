@@ -1,5 +1,6 @@
 import { open } from '@op-engineering/op-sqlite';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
@@ -14,13 +15,16 @@ import type {
 import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
 const TABLE_STORE_SQLITE_DB_NAME = 'onekey-table-store-v1.sqlite';
+const IOS_TABLE_STORE_SQLITE_SUBDIR = 'databases';
 
 let sharedDbPromise: Promise<DB> | undefined;
 const initializedTables = new Set<string>();
 const tableInitPromises = new Map<string, Promise<void>>();
 
 /**
- * Opens the shared native SQLite database lazily on first use in `bg`.
+ * Opens the shared native SQLite database lazily on first use in `bg`:
+ * - iOS: `<AppContainer>/Library/databases/onekey-table-store-v1.sqlite`
+ * - Android: `/data/data/<packageName>/databases/onekey-table-store-v1.sqlite`
  *
  * Memory & write-amplification guardrails:
  * - `WAL` + `synchronous = NORMAL`: fast concurrent reads and reduced disk syncs.
@@ -31,7 +35,12 @@ const tableInitPromises = new Map<string, Promise<void>>();
 async function getSharedSqliteDb(): Promise<DB> {
   if (!sharedDbPromise) {
     sharedDbPromise = (async () => {
-      const db = open({ name: TABLE_STORE_SQLITE_DB_NAME });
+      const db = open({
+        name: TABLE_STORE_SQLITE_DB_NAME,
+        ...(platformEnv.isNativeIOS
+          ? { location: IOS_TABLE_STORE_SQLITE_SUBDIR }
+          : {}),
+      });
       await db.execute('PRAGMA journal_mode = WAL;');
       await db.execute('PRAGMA synchronous = NORMAL;');
       await db.execute('PRAGMA mmap_size = 0;');

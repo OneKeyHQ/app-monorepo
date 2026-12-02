@@ -1,3 +1,4 @@
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IWebTab } from '@onekeyhq/shared/types/discovery';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -29,7 +30,15 @@ export type IBrowserToolbarAction =
 export class BrowserScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public tabsData(tabs: IWebTab[]) {
-    return JSON.stringify(tabs);
+    return JSON.stringify(
+      tabs.map((tab) => ({
+        ...tab,
+        url: tab.url ? uriUtils.sanitizeUrlForTelemetry(tab.url) : tab.url,
+        title: tab.title
+          ? uriUtils.sanitizeTextForTelemetry(tab.title)
+          : tab.title,
+      })),
+    );
   }
 
   @LogToLocal({ level: 'info' })
@@ -39,19 +48,27 @@ export class BrowserScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public logRejectUrl(url: string) {
-    return url;
+    return uriUtils.sanitizeUrlForTelemetry(url);
   }
 
   @LogToServer()
   @LogToLocal()
   public addBookmark(params: { dappName: string; dappDomain: string }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+    };
   }
 
   @LogToServer()
   @LogToLocal()
   public removeBookmark(params: { dappName: string; dappDomain: string }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+    };
   }
 
   @LogToServer()
@@ -61,7 +78,11 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+    };
   }
 
   @LogToServer()
@@ -71,7 +92,11 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(params.dappName),
+    };
   }
 
   @LogToServer()

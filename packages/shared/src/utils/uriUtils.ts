@@ -789,6 +789,61 @@ function safeGetWalletConnectVerifiedOrigin({
   }
 }
 
+/**
+ * Sanitizes a URL for telemetry/logging by stripping userinfo credentials,
+ * query strings, and fragments — preserving only host (domain) and subpath.
+ */
+function sanitizeUrlForTelemetry(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  const parsed = safeParseURL(trimmed);
+  if (parsed) {
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+      return `${parsed.host}${normalizedPath}`;
+    }
+    if (parsed.host) {
+      const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+      return `${parsed.protocol}//${parsed.host}${normalizedPath}`;
+    }
+    return parsed.protocol;
+  }
+
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? '';
+  const slashIndex = withoutQueryOrHash.indexOf('/');
+  const authority =
+    slashIndex >= 0
+      ? withoutQueryOrHash.slice(0, slashIndex)
+      : withoutQueryOrHash;
+  const subpath = slashIndex >= 0 ? withoutQueryOrHash.slice(slashIndex) : '';
+  const atIndex = authority.lastIndexOf('@');
+  const host = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+  const normalizedPath = subpath === '/' ? '' : subpath;
+  return `${host}${normalizedPath}`;
+}
+
+/**
+ * Sanitizes a free-text telemetry field (such as `dappName` / page title) when
+ * it contains a URL (e.g. a history item whose title defaulted to the full URL).
+ * Non-URL titles are returned unchanged.
+ */
+function sanitizeTextForTelemetry(rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (
+    URL_SCHEME_REGEXP.test(trimmed) ||
+    URL_WITHOUT_PROTOCOL_REGEXP.test(trimmed)
+  ) {
+    return sanitizeUrlForTelemetry(trimmed);
+  }
+  return rawText;
+}
+
 export default {
   getOriginFromUrl,
   getHostNameFromUrl,
@@ -812,4 +867,6 @@ export default {
   ensureHttpsPrefix,
   ensureHttpPrefix,
   buildGoogleSearchUrl,
+  sanitizeUrlForTelemetry,
+  sanitizeTextForTelemetry,
 };
