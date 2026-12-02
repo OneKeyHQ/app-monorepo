@@ -4,15 +4,16 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   HeightTransition,
+  Notice,
+  NoticeGroup,
   SizableText,
   Stack,
   YStack,
 } from '@onekeyhq/components';
+import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -227,54 +228,39 @@ export function AmountInputSection({
         <YStack mt="$-4">{amountErrorLine}</YStack>
       ) : null}
 
-      {/* Error Alert */}
-      {isCheckAmountMessageError && !isEarnForm ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={checkAmountMessage}
-        />
-      ) : null}
+      <NoticeGroup>
+        {isCheckAmountMessageError && !isEarnForm ? (
+          <Notice type="critical" announce title={checkAmountMessage} />
+        ) : null}
 
-      {/* Warning Alerts */}
-      {shownAlerts.length > 0 ? (
-        <>
-          {shownAlerts.map((alert, index) => (
-            <Alert
-              key={index}
-              type="warning"
-              renderTitle={() => (
-                <YStack>
-                  <EarnText text={alert?.title} size="$bodyMdMedium" />
-                  <EarnText text={alert.text} size="$bodyMdMedium" />
-                  <EarnText text={alert?.description} size="$bodyMdMedium" />
-                </YStack>
-              )}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </>
-      ) : null}
+        {shownAlerts.map((alert, index) => (
+          <Notice
+            key={index}
+            {...getCheckAmountAlertProps(alert)}
+            action={
+              alert.button
+                ? {
+                    primary: alert.button.text.text,
+                    onPrimaryPress: () => {
+                      if (alert.button?.data?.link) {
+                        handleOpenWebSite({
+                          navigation,
+                          useCurrentWindow: false,
+                          webSite: {
+                            url: alert.button.data.link,
+                            title: alert.button.data.link,
+                            logo: undefined,
+                            sortIndex: undefined,
+                          },
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </NoticeGroup>
     </YStack>
   );
 }

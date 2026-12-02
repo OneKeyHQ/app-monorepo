@@ -59,7 +59,7 @@ function createAlert() {
     return instance;
   };
   const getParams = () => {
-    if (!params) throw new OneKeyLocalError('Alert was not shown');
+    if (!params) throw new OneKeyLocalError('Notice was not shown');
     return params;
   };
   return { showAlert, instance, getParams };

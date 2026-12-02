@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -105,10 +105,10 @@ export function SwapXmrPrivacyNotice({
   return (
     <>
       {message ? (
-        <Alert
+        <Notice
           testID="swap-xmr-privacy-notice"
-          type={isSource ? 'warning' : 'default'}
-          description={message}
+          type="warning"
+          title={message}
           action={
             openSettings
               ? {

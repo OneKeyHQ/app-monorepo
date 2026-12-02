@@ -12,8 +12,8 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -133,9 +133,10 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
-      fullBleed
+    <Notice
       type="warning"
+      mx="$5"
+      mb="$2"
       title="该 Bot 钱包已停用"
       description="收款功能已禁用。如需转移资产，请使用发送功能。"
     />
@@ -1027,9 +1028,9 @@ function WalletDetailsViewV2({ num }: IWalletDetailsProps) {
         accountUtils.isHwWallet({
           walletId: presentedList.focusedWalletInfo?.wallet?.id,
         }) ? (
-          <Alert
+          <Notice
             type="warning"
-            title={intl.formatMessage({
+            description={intl.formatMessage({
               id: ETranslations.global_web_access_for_hardware_wallet_disconnected,
             })}
             mx="$5"

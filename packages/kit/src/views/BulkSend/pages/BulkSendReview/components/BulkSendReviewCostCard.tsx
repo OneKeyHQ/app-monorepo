@@ -3,8 +3,8 @@ import { useIntl } from 'react-intl';
 
 import {
   ActionList,
-  Alert,
   Icon,
+  Notice,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -249,8 +249,7 @@ function BulkSendReviewCostCard({
 
       {/* Insufficient native token for fees */}
       {insufficientSol ? (
-        <Alert
-          icon="ErrorOutline"
+        <Notice
           type="critical"
           title={intl.formatMessage(
             { id: ETranslations.send_error_insufficient_balance },

@@ -2,16 +2,15 @@ import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import type { IBadgeType, IPopoverProps } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -680,11 +679,7 @@ function PortfolioInfo({
           ) : null}
 
           {Number(babylonOverflow) > 0 ? (
-            <Alert
-              fullBleed
-              borderRadius="$3"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderCautionSubdued"
+            <Notice
               type="critical"
               title={intl.formatMessage(
                 {
@@ -692,12 +687,16 @@ function PortfolioInfo({
                 },
                 { number: babylonOverflow },
               )}
-              action={{
-                primary: intl.formatMessage({
-                  id: ETranslations.global_withdraw,
-                }),
-                onPrimaryPress: onWithdraw,
-              }}
+              action={
+                onWithdraw
+                  ? {
+                      primary: intl.formatMessage({
+                        id: ETranslations.global_withdraw,
+                      }),
+                      onPrimaryPress: onWithdraw,
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </YStack>

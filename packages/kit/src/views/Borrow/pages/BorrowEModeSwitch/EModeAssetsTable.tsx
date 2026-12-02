@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   DashText,
   Icon,
+  Notice,
   SizableText,
   Stack,
   XStack,
@@ -159,7 +159,7 @@ export function EModeAssetsTable({ row }: { row: IEModeRow }) {
 
   if (row.isOff) {
     return (
-      <Alert
+      <Notice
         type="default"
         title={intl.formatMessage({
           id: ETranslations.defi_emode_off_assets__desc,
