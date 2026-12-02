@@ -65,7 +65,6 @@ import type {
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import { formatSwapQuoteDuration } from '@onekeyhq/shared/src/utils/swapQuoteDurationUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 
@@ -122,12 +121,7 @@ import {
 } from '../EarnRouter/EarnDepositDone';
 import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
 import {
-  isNotableBridgeFee,
-  isNotableBridgeTime,
-} from '../EarnRouter/earnRouteNotable';
-import {
   getEarnContractBalance,
-  getEarnSwapFee,
   listEarnNetworkIds,
   listPayTokens,
 } from '../EarnRouter/earnRouter.utils';
@@ -2228,27 +2222,6 @@ function EarnLoanRouterPage() {
           collateralToken.symbol
         }`
       : '–';
-  // A bridge says before the press how long it takes and what the network
-  // charges, from the same quote, as the Swap page's route does. The fee
-  // comes in the currency the app asks the swap service in: the app's own
-  const bridgeQuote =
-    conversion === 'bridge' && hasCollateral ? payWith.shownQuote : undefined;
-  const bridgeDuration = bridgeQuote
-    ? formatSwapQuoteDuration(bridgeQuote)
-    : undefined;
-  const bridgeFeeValue = getEarnSwapFee(bridgeQuote);
-  const bridgeFee =
-    bridgeFeeValue === undefined
-      ? undefined
-      : numberFormat(String(bridgeFeeValue), {
-          formatter: 'value',
-          formatterOptions: { currency },
-        });
-  const showsBridgeDuration =
-    Boolean(bridgeDuration) && isNotableBridgeTime(bridgeQuote);
-  const showsBridgeFee =
-    Boolean(bridgeFee) &&
-    isNotableBridgeFee(bridgeFeeValue, collateralValue?.toFixed());
   let shownCollateralAmount = collateralAmount;
   if (isBorrowOnlyContinuation) shownCollateralAmount = '';
   else if (isHandoffAwaitingVerification && run.isRunning)
@@ -2328,11 +2301,6 @@ function EarnLoanRouterPage() {
         maxAmountText={intl.formatMessage({ id: ETranslations.global_max })}
         inputProps={{ testID: 'earn-loan-collateral-input', placeholder: '0' }}
       />
-      {/* What the swap or the bridge brings and goes in as collateral,
-          under what pays for it; a bridge's time and fee under that. It
-          grows in with a pick of another token in Pay with */}
-      {/* Nothing under an empty box; a bridge's time and fee only where
-          they weigh */}
       <HeightTransition
         duration={SUPPLY_LINE_MS}
         hide={isBorrowOnlyContinuation || !isSwapping || !hasCollateral}
@@ -2350,33 +2318,6 @@ function EarnLoanRouterPage() {
             isPlaceholder={!supplyLine.startsWith('≈')}
             loading={payWith.isQuoting}
           />
-          {conversion === 'bridge' &&
-          (showsBridgeDuration || showsBridgeFee) ? (
-            <YStack pt="$1">
-              {showsBridgeDuration ? (
-                <StakingAmountResultLine
-                  testID="earn-loan-bridge-duration"
-                  label={intl.formatMessage({
-                    id: ETranslations.provider_swap_duration,
-                  })}
-                  value={bridgeDuration ?? '–'}
-                  isPlaceholder={!bridgeDuration}
-                  loading={payWith.isQuoting}
-                />
-              ) : null}
-              {showsBridgeFee ? (
-                <StakingAmountResultLine
-                  testID="earn-loan-bridge-fee"
-                  label={intl.formatMessage({
-                    id: ETranslations.provider_network_fee,
-                  })}
-                  value={bridgeFee ?? '–'}
-                  isPlaceholder={!bridgeFee}
-                  loading={payWith.isQuoting}
-                />
-              ) : null}
-            </YStack>
-          ) : null}
         </YStack>
       </HeightTransition>
     </YStack>
@@ -3125,12 +3066,26 @@ function EarnLoanRouterPage() {
       actionLabel = earnCopy.bridgeAnd(supplyWord);
     }
   }
-  const buttonText =
-    isInsufficient && !payWith.hasFundedSwap
-      ? intl.formatMessage({ id: ETranslations.earn_insufficient_balance })
-      : actionLabel;
-  // The swap or the bridge needs its quote for exactly this amount, and a
-  // route
+  const isBridgeFundingUnavailable =
+    conversion === 'bridge' &&
+    hasCollateral &&
+    !payWith.hasFundedSwap &&
+    !run.fundedSupplyAmount;
+  let buttonText = actionLabel;
+  if (isBridgeFundingUnavailable) {
+    buttonText = intl.formatMessage({ id: ETranslations.global_not_available });
+  } else if (
+    conversion === 'bridge' &&
+    hasCollateral &&
+    payWith.hasFundedSwap
+  ) {
+    buttonText = intl.formatMessage({ id: ETranslations.global_refresh });
+  } else if (isInsufficient && !payWith.hasFundedSwap) {
+    buttonText = intl.formatMessage({
+      id: ETranslations.earn_insufficient_balance,
+    });
+  }
+  // A new conversion needs its quote for exactly this amount.
   const isSwapReady =
     !isSwapping ||
     !hasCollateral ||
@@ -3156,6 +3111,7 @@ function EarnLoanRouterPage() {
   const canStart =
     isMarketsLoaded &&
     !payWith.isPayerSelectionPending &&
+    !isBridgeFundingUnavailable &&
     (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
     selectedMarketAvailable &&
     isFactsCurrent() &&
@@ -3300,6 +3256,7 @@ function EarnLoanRouterPage() {
   const handlePress = useCallback(() => {
     if (
       !isCurrentMarketList() ||
+      isBridgeFundingUnavailable ||
       !isSendCurrent() ||
       !isFactsCurrent() ||
       !selectedRoute ||
@@ -3329,6 +3286,7 @@ function EarnLoanRouterPage() {
     activeHandoff,
     isHandoffVerified,
     isBorrowOnlyContinuation,
+    isBridgeFundingUnavailable,
     isCurrentMarketList,
     isFactsCurrent,
     isSendCurrent,
@@ -3921,6 +3879,7 @@ function EarnLoanRouterPage() {
     phase === 'idle' &&
     !isLocked &&
     !activeHandoff &&
+    !isBridgeFundingUnavailable &&
     !run.fundedSupplyAmount &&
     !payWith.hasFundedSwap &&
     !isBorrowOnlyContinuation &&
@@ -3975,7 +3934,7 @@ function EarnLoanRouterPage() {
     action = (
       <EarnFormFooter
         isInModalContext
-        progress={progress}
+        progress={isBridgeFundingUnavailable ? undefined : progress}
         confirmText={buttonText}
         confirmButtonProps={{
           testID: 'earn-loan-submit',

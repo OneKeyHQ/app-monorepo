@@ -41,7 +41,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import { formatSwapQuoteDuration } from '@onekeyhq/shared/src/utils/swapQuoteDurationUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
 import type {
@@ -104,13 +103,11 @@ import {
   reserveEarnFunding,
   useEarnFunding,
 } from './earnFundingRegistry';
-import { isNotableBridgeFee, isNotableBridgeTime } from './earnRouteNotable';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
   earnRouterSwapReducer,
   getEarnSwapDepositAmount,
-  getEarnSwapFee,
   getEarnSwapPayMax,
   keepPendleMarketRows,
 } from './earnRouter.utils';
@@ -590,6 +587,8 @@ export function EarnRouterSwapDepositForm({
   depositLineLabel,
   supportsSwapFunding = true,
   isDisabled,
+  isPaymentIntentCurrent,
+  isPaymentSelectionBlocked,
   apr,
   payToken,
   depositToken,
@@ -629,6 +628,8 @@ export function EarnRouterSwapDepositForm({
   supportsSwapFunding?: boolean;
   /** The provider takes no deposits now (paused, capped) */
   isDisabled?: boolean;
+  isPaymentIntentCurrent?: () => boolean;
+  isPaymentSelectionBlocked?: boolean;
   /** The provider's rate, in percent, when known */
   apr?: number;
   payToken: IEarnRouterPayToken;
@@ -907,6 +908,7 @@ export function EarnRouterSwapDepositForm({
   const retainedFunding = useEarnFunding(fundingKey);
   const isSwappable =
     supportsSwapFunding &&
+    !isBridge &&
     !tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,
     );
@@ -1375,12 +1377,24 @@ export function EarnRouterSwapDepositForm({
 
   const runRef = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => runRef.current?.abort(), [fundingKey]);
+  useEffect(() => {
+    if (runRef.current && isPaymentIntentCurrent?.() === false) {
+      runRef.current.abort();
+      dispatch({ type: 'stop' });
+    }
+  }, [isPaymentIntentCurrent]);
   const onSwappedRef = useRef(onSwapped);
   useLayoutEffect(() => {
     onSwappedRef.current = onSwapped;
   }, [onSwapped]);
   const handleStart = useCallback(async () => {
-    if (!account || !landingAccount || !fundingKey || runRef.current) {
+    if (
+      !account ||
+      !landingAccount ||
+      !fundingKey ||
+      runRef.current ||
+      isPaymentIntentCurrent?.() === false
+    ) {
       return;
     }
     const run = new AbortController();
@@ -1388,6 +1402,7 @@ export function EarnRouterSwapDepositForm({
     const fundingIsCurrent = fundingScope.capture();
     const isCurrent = () =>
       fundingIsCurrent() &&
+      (isPaymentIntentCurrent?.() ?? true) &&
       (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
     let existing: Awaited<ReturnType<typeof refreshEarnFunding>>;
     try {
@@ -1472,7 +1487,9 @@ export function EarnRouterSwapDepositForm({
       }
       return;
     }
-    if (existing || !supportsSwapFunding) {
+    // A destination transaction can batch multiple orders. Existing bridge
+    // records can still be reconciled above without starting another bridge.
+    if (existing || !supportsSwapFunding || isBridge) {
       if (runRef.current === run) runRef.current = undefined;
       return;
     }
@@ -1674,6 +1691,7 @@ export function EarnRouterSwapDepositForm({
     fundingKey,
     fundingScope,
     isBridge,
+    isPaymentIntentCurrent,
     externalOwner,
     requiresExternalOwner,
     intl,
@@ -1700,9 +1718,17 @@ export function EarnRouterSwapDepositForm({
     setIsReconciling(reconcileRef.current.has(fundingKey));
   }, [fundingKey]);
   const handleReconcile = useCallback(async () => {
-    if (!fundingKey || !account || reconcileRef.current.has(fundingKey)) return;
+    if (
+      !fundingKey ||
+      !account ||
+      reconcileRef.current.has(fundingKey) ||
+      isPaymentIntentCurrent?.() === false
+    )
+      return;
     reconcileRef.current.add(fundingKey);
-    const isCurrent = fundingScope.capture();
+    const fundingIsCurrent = fundingScope.capture();
+    const isCurrent = () =>
+      fundingIsCurrent() && (isPaymentIntentCurrent?.() ?? true);
     setIsReconciling(true);
     try {
       const current = await refreshEarnFunding(fundingKey);
@@ -1735,7 +1761,16 @@ export function EarnRouterSwapDepositForm({
       reconcileRef.current.delete(fundingKey);
       if (currentFundingKeyRef.current === fundingKey) setIsReconciling(false);
     }
-  }, [account, fromToken, fundingKey, fundingScope, intl, toAccount, toToken]);
+  }, [
+    account,
+    fromToken,
+    fundingKey,
+    fundingScope,
+    intl,
+    isPaymentIntentCurrent,
+    toAccount,
+    toToken,
+  ]);
   const isBusy = !isIdle || isReconciling;
   // Nothing to change while the swap runs, or while the provider is off
   const isLocked = isBusy || Boolean(isDisabled) || Boolean(retainedFunding);
@@ -1890,6 +1925,7 @@ export function EarnRouterSwapDepositForm({
   if (canReconcile) handlePress = handleReconcile;
   if (effectiveFooterOverride) handlePress = handleOverridePress;
   const onConfirmPress = () => {
+    if (isPaymentIntentCurrent?.() === false) return;
     if (showsRefreshQuote) {
       if (canRefreshQuote) retryPreview();
       return;
@@ -1912,23 +1948,28 @@ export function EarnRouterSwapDepositForm({
     loading: effectiveFooterOverride
       ? Boolean(effectiveFooterOverride.loading)
       : isBusy || isRefreshingQuote,
-    disabled: overridesState
-      ? Boolean(effectiveFooterOverride.disabled) || isBusy
-      : isBusy ||
-        (showsRefreshQuote
-          ? !canRefreshQuote
-          : !canStart && !canResume && !canReconcile),
+    disabled:
+      isPaymentSelectionBlocked ||
+      (overridesState
+        ? Boolean(effectiveFooterOverride.disabled) || isBusy
+        : isBusy ||
+          (showsRefreshQuote
+            ? !canRefreshQuote
+            : !canStart && !canResume && !canReconcile)),
     ...EARN_BUTTON_LOOK_TRANSITION,
   };
   // While another protocol loads, the button waits under its own words
-  let confirmText = (isBridge ? copy.bridgeAnd : copy.swapAnd)(actionLabel);
+  let confirmText = isBridge
+    ? intl.formatMessage({ id: ETranslations.global_not_available })
+    : copy.swapAnd(actionLabel);
   if (overridesState && !effectiveFooterOverride.isSwitchWait) {
     confirmText = effectiveFooterOverride.text;
   }
-  if (canReconcile) {
+  if (canReconcile || (canResume && isBridge)) {
     confirmText = intl.formatMessage({ id: ETranslations.global_refresh });
+  } else if (canResume) {
+    confirmText = actionLabel;
   }
-  if (canResume) confirmText = actionLabel;
   if (showsRefreshQuote) {
     confirmText = intl.formatMessage({
       id: ETranslations.swap_page_button_refresh_quotes,
@@ -2269,21 +2310,6 @@ export function EarnRouterSwapDepositForm({
     )} ${depositToken.symbol}`;
   }
   const isDepositLinePlaceholder = !depositLine.startsWith('≈');
-  // A bridge's time and network fee from the quote on screen, with the
-  // deposit line's figure (none before an amount, nor without a route)
-  const bridgeQuote = isBridge && !isDepositLinePlaceholder ? quote : undefined;
-  const bridgeDuration = bridgeQuote
-    ? formatSwapQuoteDuration(bridgeQuote)
-    : undefined;
-  // Quoted in the app's currency already
-  const bridgeFeeValue = getEarnSwapFee(bridgeQuote);
-  const bridgeFee =
-    bridgeFeeValue === undefined
-      ? undefined
-      : numberFormat(String(bridgeFeeValue), {
-          formatter: 'value',
-          formatterOptions: { currency: currencyInfo.symbol },
-        });
   if (isPendle && !isDepositLinePlaceholder && !isInsufficient) {
     lineShownSummaryAmountRef.current = summaryAmount;
   }
@@ -2337,7 +2363,7 @@ export function EarnRouterSwapDepositForm({
       (hasAmount && !isSwappable) ||
       (routeAlertShownRef.current &&
         (isNextQuoteComing || isRouteAlertEmptiedRef.current)));
-  if (hasAmount && !supportsSwapFunding) {
+  if (hasAmount && (!supportsSwapFunding || isBridge)) {
     routeAlertMessageRef.current = ETranslations.global_not_available;
   } else if (hasNoRoute || (hasAmount && !isSwappable)) {
     routeAlertMessageRef.current =
@@ -2362,11 +2388,6 @@ export function EarnRouterSwapDepositForm({
   // What goes into the vault, under what pays for it; more than the
   // balance says so in its place, in red. Brought in by a pick in Pay with,
   // it grows in under the box
-  const showsBridgeDuration =
-    !isCompact || (Boolean(bridgeDuration) && isNotableBridgeTime(bridgeQuote));
-  const showsBridgeFee =
-    !isCompact ||
-    (Boolean(bridgeFee) && isNotableBridgeFee(bridgeFeeValue, payFiat));
   const amountLines = (
     <HeightTransition
       duration={DEPOSIT_LINE_MS}
@@ -2399,34 +2420,6 @@ export function EarnRouterSwapDepositForm({
             }
           />
         )}
-        {/* A bridge says before the press how long it takes and what
-            the network charges, as the Swap page's route does */}
-        {isBridge && (showsBridgeDuration || showsBridgeFee) ? (
-          <YStack pt="$1">
-            {showsBridgeDuration ? (
-              <StakingAmountResultLine
-                testID="earn-router-bridge-duration"
-                label={intl.formatMessage({
-                  id: ETranslations.provider_swap_duration,
-                })}
-                value={bridgeDuration ?? '–'}
-                isPlaceholder={!bridgeDuration}
-                loading={isQuoting || isEmptySettling}
-              />
-            ) : null}
-            {showsBridgeFee ? (
-              <StakingAmountResultLine
-                testID="earn-router-bridge-fee"
-                label={intl.formatMessage({
-                  id: ETranslations.provider_network_fee,
-                })}
-                value={bridgeFee ?? '–'}
-                isPlaceholder={!bridgeFee}
-                loading={isQuoting || isEmptySettling}
-              />
-            ) : null}
-          </YStack>
-        ) : null}
       </YStack>
     </HeightTransition>
   );
@@ -2525,7 +2518,8 @@ export function EarnRouterSwapDepositForm({
         // Compact, the button names the steps; the tracker comes with the
         // press, and stays where a step after the first is still to run
         progress={
-          !isCompact || isBusy || getProgressStep(flow) > 1
+          (!isBridge || isBusy) &&
+          (!isCompact || isBusy || getProgressStep(flow) > 1)
             ? progress
             : undefined
         }

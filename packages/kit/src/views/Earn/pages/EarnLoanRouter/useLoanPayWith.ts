@@ -633,6 +633,7 @@ export function useLoanPayWith({
     .join('>');
   const canQuote =
     areFactsCurrent &&
+    !isBridging &&
     !isPayerSelectionPending &&
     ownerReady &&
     (!pay.isExternalOwner || pay.isLoaded) &&
@@ -713,10 +714,8 @@ export function useLoanPayWith({
       ? quoteState.quote.toAmount
       : undefined;
   const estimatedSupply = canQuote ? quoteFor(amountKey) : undefined;
-  // The last amount's quote, shown dimmed while this one's is asked for: its
-  // estimate, and a bridge's time and fee
-  const shownQuote = canQuote ? quoteState.quote : undefined;
-  const shownSupply = shownQuote?.toAmount || undefined;
+  // Keep the last amount's estimate dimmed while this one's is quoted.
+  const shownSupply = (canQuote && quoteState.quote?.toAmount) || undefined;
   const isQuoting =
     canQuote && (quoteState.isLoading || quoteState.amount !== amountKey);
   const hasNoRoute =
@@ -1217,7 +1216,9 @@ export function useLoanPayWith({
         });
         return undefined;
       }
-      if (retained || !canSpendPayToken) {
+      // A destination transaction can batch multiple orders. The retained
+      // record above can still be reconciled without starting another bridge.
+      if (retained || !canSpendPayToken || isBridging) {
         if (!retained) restoreDefaultPayer();
         return undefined;
       }
@@ -1401,6 +1402,7 @@ export function useLoanPayWith({
       fundingKey,
       heldTokens,
       intl,
+      isBridging,
       isPayerBound,
       isPayerSelectionPending,
       isPaymentSelectionCurrent,
@@ -1438,7 +1440,6 @@ export function useLoanPayWith({
     openPicker,
     estimatedSupply,
     shownSupply,
-    shownQuote,
     isQuoting,
     isPayerSelectionPending,
     isPaymentSelectionCurrent,

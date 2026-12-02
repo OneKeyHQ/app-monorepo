@@ -31,6 +31,9 @@ const mockSwapRender = jest.fn<
   [
     {
       isDisabled?: boolean;
+      isPaymentIntentCurrent?: () => boolean;
+      isPaymentSelectionBlocked?: boolean;
+      onOpenPayWith?: () => void;
       beforeSwap?: (amount: string) => Promise<boolean>;
       onSwapped: (result: {
         amount: string;
@@ -1098,6 +1101,76 @@ it('does not let an earlier source-account lookup replace a later pay-token choi
   });
   expect(selected).toHaveBeenCalledTimes(1);
   expect(selected.mock.calls[0]?.[0]).toBe(latest);
+});
+
+it('does not re-enable the old deposit intent after the new payer lookup fails', async () => {
+  platformEnv.isDesktop = true;
+  mockPayExternal = true;
+  mockFormOwnerOverride = true;
+  const accountId = 'external--wc--test--0';
+  mockPayToken = {
+    key: 'old-pay',
+    token: { ...weth, address: '0xold', symbol: 'OLD', $key: 'old-pay' },
+    accountId,
+    networkId: 'evm--1',
+    amount: '5',
+    fiatValueUsd: '5',
+    priceUsd: '1',
+    isDepositToken: false,
+  };
+  mockPayHeldTokens = [mockPayToken];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(eth), item(weth)] });
+  const source = Promise.withResolvers<{ accountId: string } | undefined>();
+  mockResolvePaySource.mockReturnValueOnce(source.promise);
+  render(
+    <StakeSection
+      accountId={accountId}
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={nativeProtocol}
+      initialAmount="5"
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockSwapRender.mock.lastCall?.[0].isPaymentIntentCurrent?.()).toBe(
+      true,
+    ),
+  );
+  const previous = mockSwapRender.mock.lastCall?.[0];
+  act(() => previous?.onOpenPayWith?.());
+  act(() =>
+    mockPushModal.mock.lastCall?.[1].params.onSelect({
+      networkId: 'evm--8453',
+      contractAddress: '0xnew',
+      symbol: 'NEW',
+      decimals: 18,
+    }),
+  );
+  expect(previous?.isPaymentIntentCurrent?.()).toBe(false);
+  expect(mockSwapRender.mock.lastCall?.[0].isPaymentSelectionBlocked).toBe(
+    true,
+  );
+  await waitFor(() => expect(mockResolvePaySource).toHaveBeenCalledTimes(1));
+  await act(async () => source.resolve(undefined));
+  const blocked = mockSwapRender.mock.lastCall?.[0];
+  expect(blocked?.isPaymentSelectionBlocked).toBe(true);
+  expect(blocked?.isPaymentIntentCurrent?.()).toBe(false);
+
+  act(() => blocked?.onOpenPayWith?.());
+  await act(async () =>
+    mockPushModal.mock.lastCall?.[1].params.onSelect({
+      payWithAccountId: accountId,
+      networkId: 'evm--1',
+      contractAddress: '0xold',
+      symbol: 'OLD',
+      decimals: 18,
+    }),
+  );
+  expect(mockSwapRender.mock.lastCall?.[0].isPaymentIntentCurrent?.()).toBe(
+    true,
+  );
+  expect(previous?.isPaymentIntentCurrent?.()).toBe(false);
 });
 
 it.each(['before selection', 'during lookup'] as const)(

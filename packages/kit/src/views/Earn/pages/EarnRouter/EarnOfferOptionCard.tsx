@@ -305,18 +305,17 @@ export function EarnOfferOptionCard({
                 {payRoute ? (
                   <OfferMark
                     testID={`earn-offer-pay-route-${payRoute}`}
-                    label={intl.formatMessage({
-                      id:
-                        payRoute === 'bridge'
-                          ? ETranslations.swap_page_bridge
-                          : ETranslations.global_swap,
-                    })}
+                    label={
+                      payRoute === 'bridge'
+                        ? `${intl.formatMessage({ id: ETranslations.swap_page_bridge })} · ${intl.formatMessage({ id: ETranslations.global_not_available })}`
+                        : intl.formatMessage({ id: ETranslations.global_swap })
+                    }
                     icon={
                       payRoute === 'bridge'
                         ? 'BridgeOutline'
                         : 'SwitchHorOutline'
                     }
-                    tone="info"
+                    tone={payRoute === 'bridge' ? 'warning' : 'info'}
                   />
                 ) : null}
               </XStack>

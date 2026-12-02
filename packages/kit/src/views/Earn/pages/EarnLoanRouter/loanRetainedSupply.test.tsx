@@ -66,6 +66,7 @@ let mockDraftOwner:
 const mockPayWith = {
   isLoaded: true,
   isSwapping: false,
+  isBridging: false,
   isSwapRunning: false,
   isPayerSelectionPending: false,
   isPaymentSelectionCurrent: () => true,
@@ -611,6 +612,7 @@ beforeEach(() => {
   mockRun.fundedSupplyAmount = '10';
   mockRun.isRunning = false;
   mockPayWith.isSwapping = false;
+  mockPayWith.isBridging = false;
   mockPayWith.isPayBalanceCurrent.mockReset().mockReturnValue(true);
   mockPayWith.wrappedFundingToken = undefined;
   mockPayWith.fundingKey = '';
@@ -1077,6 +1079,27 @@ it('does not start a swap if the displayed address is no longer current', async 
   await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
   expect(mockSwap).not.toHaveBeenCalled();
   expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('shows the cross-chain loan action as unavailable until the payer changes', () => {
+  mockIsDesktop = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  mockPayWith.isBridging = true;
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '10' },
+  });
+  const submit = screen.getByTestId<HTMLButtonElement>('submit');
+  expect(submit.textContent).toBe('global.not_available');
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(submit);
+  expect(mockSwap).not.toHaveBeenCalled();
+  expect(mockStart).not.toHaveBeenCalled();
+  mockPayWith.isBridging = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.textContent).toBe('Swap Supply Borrow');
+  expect(submit.disabled).toBe(false);
 });
 
 it('keeps a swap handoff scoped to its exact account and receipt', async () => {

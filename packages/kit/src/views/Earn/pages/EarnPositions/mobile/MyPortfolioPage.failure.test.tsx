@@ -179,6 +179,9 @@ jest.mock('../../../components/desktopHome/useEarnDesktopHomeData', () => ({
     };
   },
 }));
+jest.mock('../../../components/NetworkFilterPill', () => ({
+  NetworkFilterPill: () => null,
+}));
 jest.mock('../../../components/NetworkFilterControl', () => ({
   NetworkFilterControl: ({
     onSelectionChange,

@@ -693,11 +693,21 @@ export async function prepareEarnSwap({
   ) {
     throw new EarnSwapError('unsupported');
   }
+  const deriveAddressEncoding =
+    buildRes.btcData &&
+    fromToken.isNative &&
+    networkUtils.isBTCNetwork(account.networkId)
+      ? await backgroundApiProxy.serviceNetwork.getAddressEncodingByAddress({
+          networkId: account.networkId,
+          address: account.address,
+        })
+      : undefined;
   const execution = await buildMarketExecutionPayload({
     accountId: account.accountId,
     buildRes,
     currentFromToken: fromToken,
     currentToToken: toToken,
+    deriveAddressEncoding,
     fromAmount: amount,
     receivingAccountId: receiver.accountId,
     receivingAddress: receiver.address,

@@ -76,6 +76,7 @@ jest.mock('../../earnUtils', () => ({}));
 jest.mock('../EarnListEmptyState', () => ({
   EarnListEmptyState: () => <div>empty</div>,
 }));
+jest.mock('../NetworkFilterPill', () => ({ NetworkFilterPill: () => null }));
 jest.mock('../NetworkFilterControl', () => ({
   NetworkFilterControl: ({
     availableNetworkIds,

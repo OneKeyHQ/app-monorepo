@@ -43,6 +43,7 @@ import { EarnNavigation } from '../../earnUtils';
 import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSelect.utils';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
+import { NetworkFilterPill } from '../NetworkFilterPill';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -1024,7 +1025,7 @@ function BasicEarnDesktopBorrowTab({
           <XStack ai="center" gap="$3" w={isWide ? undefined : '100%'}>
             <NetworkFilterControl
               testID="earn-desktop-loans-network-filter"
-              variant={isWide ? 'pill' : 'default'}
+              PillComponent={isWide ? NetworkFilterPill : undefined}
               availableNetworkIds={availableNetworkIds}
               selectedNetworkIds={selectedNetworkIds}
               networkAssetCounts={networkPairCounts}

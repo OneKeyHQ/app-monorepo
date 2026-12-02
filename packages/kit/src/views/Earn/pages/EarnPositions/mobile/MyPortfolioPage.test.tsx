@@ -102,6 +102,9 @@ jest.mock('../../../hooks/useSettledHeaderHeight', () => ({
 jest.mock('../../../components/PortfolioTabContent', () => ({
   PortfolioPendingTxsProvider: ({ children }: PropsWithChildren) => children,
 }));
+jest.mock('../../../components/NetworkFilterPill', () => ({
+  NetworkFilterPill: () => null,
+}));
 jest.mock('../../../components/NetworkFilterControl', () => ({
   NetworkFilterControl: () => null,
 }));

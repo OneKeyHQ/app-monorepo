@@ -492,11 +492,26 @@ const StakeSectionContent = ({
       accountId,
       networkId,
       providerName,
+      protocolInfo?.vault,
+      borrowMarketAddress,
+      borrowReserveAddress,
       pay.owner?.token,
       pay.owner?.revision,
     ]),
   );
   const payPickerRevision = useRef(0);
+  const [paySelection, setPaySelection] = useState<{
+    scope: typeof payPickerScope;
+    isAccepted: boolean;
+  }>();
+  const isPaymentSelectionBlocked =
+    paySelection?.scope === payPickerScope && !paySelection.isAccepted;
+  const isPaymentIntentCurrent = useMemo(() => {
+    const isCurrent = payPickerScope.capture();
+    return () =>
+      isCurrent() &&
+      !(paySelection?.scope === payPickerScope && !paySelection.isAccepted);
+  }, [payPickerScope, paySelection]);
   // An account with nothing at all on this network: Pay with's balance says
   // so and names the network, where a 0 would speak of one token only. The
   // form stays open; an amount typed gets the usual message (demo 10-30)
@@ -966,7 +981,7 @@ const StakeSectionContent = ({
       }
       if (!isPickCurrent()) return;
       if (item.key === payToken?.key) {
-        return;
+        return true;
       }
       // The form is built again for the new token (another path, its own
       // rows): the modal's height eases through it, as for another protocol
@@ -977,6 +992,7 @@ const StakeSectionContent = ({
       typedAmountRef.current = undefined;
       setHandoff(undefined);
       setPayKey(item.key);
+      return true;
     },
     [
       accountId,
@@ -1045,23 +1061,49 @@ const StakeSectionContent = ({
         onSelect: (token: IEarnPayWithToken) => {
           if (
             payPickerRevision.current !== pickerRevision ||
-            !isPickerCurrent()
+            !isPickerCurrent() ||
+            (isExternalForm && !formOwnerCapability?.isCurrent()) ||
+            (pay.isExternalOwner && !pay.owner?.isCurrent())
           )
             return;
           payPickerRevision.current += 1;
           const selectionRevision = payPickerRevision.current;
-          void handlePickPayToken(
-            token,
-            () =>
-              payPickerRevision.current === selectionRevision &&
-              isPickerCurrent(),
-          );
+          // A picker commit revokes earlier deposit callbacks before any lookup.
+          payPickerScope.invalidate();
+          handoffSequenceRef.current += 1;
+          const isSelectionScopeCurrent = payPickerScope.capture();
+          const isSelectionCurrent = () =>
+            payPickerRevision.current === selectionRevision &&
+            isSelectionScopeCurrent();
+          const selection = { scope: payPickerScope, isAccepted: false };
+          setPaySelection(selection);
+          void handlePickPayToken(token, isSelectionCurrent)
+            .then((isAccepted) => {
+              if (isAccepted && isSelectionCurrent()) {
+                setPaySelection((current) =>
+                  current === selection
+                    ? { ...selection, isAccepted: true }
+                    : current,
+                );
+              }
+            })
+            .catch(() => {
+              if (isSelectionCurrent())
+                Toast.error({
+                  title: intl.formatMessage({
+                    id: ETranslations.global_failed,
+                  }),
+                });
+            });
         },
       },
     });
   }, [
     accountId,
+    formOwnerCapability,
     handlePickPayToken,
+    intl,
+    isExternalForm,
     isPayAcrossNetworks,
     navigation,
     networkId,
@@ -1124,12 +1166,17 @@ const StakeSectionContent = ({
     }: Parameters<
       ComponentProps<typeof EarnRouterSwapDepositForm>['onSwapped']
     >[0]) => {
-      if (pay.isExternalOwner && !pay.owner?.isCurrent()) return;
+      if (
+        !isPaymentIntentCurrent() ||
+        (pay.isExternalOwner && !pay.owner?.isCurrent())
+      )
+        return;
       handoffSequenceRef.current += 1;
       const sequence = handoffSequenceRef.current;
       onAmountChange?.(amount);
       if (
         handoffSequenceRef.current !== sequence ||
+        !isPaymentIntentCurrent() ||
         (pay.isExternalOwner && !pay.owner?.isCurrent())
       )
         return;
@@ -1157,6 +1204,7 @@ const StakeSectionContent = ({
       handoffTarget,
       handoffOwnerScope,
       handoffOwnerRevision,
+      isPaymentIntentCurrent,
       networkId,
       onAmountChange,
       onRefreshTokenInfo,
@@ -1893,7 +1941,19 @@ const StakeSectionContent = ({
       isActionCurrent?: () => boolean,
     ) => {
       // Nothing was started, so the form keeps what the user typed.
-      if (!hasRequiredData || !isStakeAssetReady) return false;
+      if (
+        !hasRequiredData ||
+        !isStakeAssetReady ||
+        (canPayWith && !isPaymentIntentCurrent())
+      )
+        return false;
+
+      const isCurrentPaymentAction = canPayWith
+        ? () => isPaymentIntentCurrent() && (isActionCurrent?.() ?? true)
+        : isActionCurrent;
+      const isCurrentPaymentSend = canPayWith
+        ? () => isPaymentIntentCurrent() && (isSendCurrent?.() ?? true)
+        : isSendCurrent;
 
       const token = effectiveStakeTokenInfo?.token;
       const effectiveStakeType = confirmStakeType ?? stakeType;
@@ -1913,7 +1973,7 @@ const StakeSectionContent = ({
       let submittedOutcome = receiptOutcome;
       try {
         const started = await handleStake({
-          isActionCurrent,
+          isActionCurrent: isCurrentPaymentAction,
           amount,
           approveType,
           permitSignature,
@@ -1929,7 +1989,7 @@ const StakeSectionContent = ({
           stakeType: effectiveStakeType,
           taskMode,
           taskAccountAddress,
-          isSendCurrent,
+          isSendCurrent: isCurrentPaymentSend,
           isReviewPrecisionCurrent,
           stakefishSignTask,
           workflowHandoff,
@@ -2080,10 +2140,12 @@ const StakeSectionContent = ({
       }
     },
     [
+      canPayWith,
       hasRequiredData,
       effectiveStakeTokenInfo?.token,
       handleStake,
       isStakeAssetReady,
+      isPaymentIntentCurrent,
       utm,
       protocolInfo?.providerDetail.logoURI,
       protocolInfo?.vault,
@@ -2302,6 +2364,7 @@ const StakeSectionContent = ({
           storedHandoff.ownerRevision === handoffOwnerRevision,
         )) &&
       handoffScope.isCurrent() &&
+      isPaymentIntentCurrent() &&
       (!formOwnerCapability || formOwnerCapability.isCurrent()) &&
       (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())),
     [
@@ -2310,6 +2373,7 @@ const StakeSectionContent = ({
       handoffOwnerScope,
       handoffScope,
       handoffTarget,
+      isPaymentIntentCurrent,
       pay.isExternalOwner,
       pay.owner,
       storedHandoff,
@@ -2350,6 +2414,7 @@ const StakeSectionContent = ({
       if (
         !hasRequiredData ||
         !borrowApiCtx.isBorrow ||
+        (canPayWith && !isPaymentIntentCurrent()) ||
         unsupportedAaveNativeReserve
       ) {
         // Nothing was started, so the form keeps what the user typed.
@@ -2390,11 +2455,14 @@ const StakeSectionContent = ({
       const suppliedAccountAddress =
         approvalAccountAddress ?? borrowAccountAddress;
       let handedOff = false;
-      const isActionCurrent = formOwnerCapability
-        ? () =>
-            formOwnerCapability.isCurrent() &&
-            (handedOff || !isSubmitCurrent || isSubmitCurrent())
-        : undefined;
+      const isActionCurrent =
+        formOwnerCapability || canPayWith
+          ? () =>
+              (!canPayWith || isPaymentIntentCurrent()) &&
+              (!formOwnerCapability ||
+                (formOwnerCapability.isCurrent() &&
+                  (handedOff || !isSubmitCurrent || isSubmitCurrent())))
+          : undefined;
       const fundingGuard =
         action === 'supply' && token
           ? await prepareFundingContinuation(
@@ -2482,12 +2550,14 @@ const StakeSectionContent = ({
     [
       borrowApiCtx,
       borrowProviderDisplayName,
+      canPayWith,
       formOwnerCapability,
       handoff,
       handoffTarget,
       handleBorrowBorrow,
       handleBorrowSupply,
       hasRequiredData,
+      isPaymentIntentCurrent,
       networkId,
       onSuccess,
       onGuideDepositSubmitted,
@@ -2763,6 +2833,8 @@ const StakeSectionContent = ({
         isDisabled={
           isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
         }
+        isPaymentSelectionBlocked={isPaymentSelectionBlocked}
+        isPaymentIntentCurrent={isPaymentIntentCurrent}
         apr={payOfferApr}
         payToken={payToken}
         depositToken={{

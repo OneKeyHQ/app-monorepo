@@ -5,11 +5,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
 import {
   EOnChainHistoryTransferType,
   EOnChainHistoryTxStatus,
 } from '@onekeyhq/shared/types/history';
+import { EInternalDappEnum } from '@onekeyhq/shared/types/staking';
 import {
   EProtocolOfExchange,
   ESwapCrossChainStatus,
@@ -41,6 +43,11 @@ const mockFetchState = jest.fn<
   [unknown]
 >();
 const mockBuildSwap = jest.fn<Promise<unknown>, [unknown]>();
+const mockBuildInternalDappTx = jest.fn<Promise<string>, [unknown]>();
+const mockGetAddressEncoding = jest.fn<
+  Promise<EAddressEncodings | undefined>,
+  [{ networkId: string; address: string }]
+>();
 const mockCheckAllowance = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchReceipt = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchQuote = jest.fn<Promise<void>, [IFetchSwapQuoteParams]>();
@@ -50,6 +57,15 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceHistory: {
       fetchHistoryTxDetails: (params: unknown) => mockFetchReceipt(params),
+    },
+    serviceNetwork: {
+      getAddressEncodingByAddress: (params: {
+        networkId: string;
+        address: string;
+      }) => mockGetAddressEncoding(params),
+    },
+    serviceStaking: {
+      buildInternalDappTx: (params: unknown) => mockBuildInternalDappTx(params),
     },
     serviceSwap: {
       fetchBuildTx: (params: unknown) => mockBuildSwap(params),
@@ -996,10 +1012,92 @@ it.each(['sol--101', 'evm--1'])(
       account: { ...payer, networkId },
     });
     expect(result.approvesInfo).toEqual([]);
+    expect(mockGetAddressEncoding).not.toHaveBeenCalled();
     if (evm)
       expect(mockCheckAllowance).toHaveBeenCalledWith(
         expect.objectContaining({ spenderAddress: '0xspender', networkId }),
       );
     else expect(mockCheckAllowance).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { encoding: EAddressEncodings.P2TR, eligible: true },
+  { encoding: EAddressEncodings.P2WPKH, eligible: false },
+  { encoding: undefined, eligible: false },
+])(
+  'uses the verified Bitcoin payer encoding ($encoding)',
+  async ({ encoding, eligible }) => {
+    const btcPayer = {
+      accountId: 'selected-btc-derivation',
+      networkId: 'btc--0',
+      address: 'fixture-btc-payer',
+    };
+    const btcToken: ISwapToken = {
+      contractAddress: '',
+      decimals: 8,
+      isNative: true,
+      networkId: btcPayer.networkId,
+      symbol: 'BTC',
+    };
+    const quote = {
+      info: { provider: 'fixture', providerName: 'Fixture' },
+      fromTokenInfo: btcToken,
+      toTokenInfo: toToken,
+      fromAmount: '1',
+      toAmount: '4',
+    };
+    const { buildMarketExecutionPayload: buildExecution } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils')
+    >(
+      '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils',
+    );
+    jest.mocked(buildMarketExecutionPayload).mockImplementation(buildExecution);
+    mockBuildSwap.mockResolvedValue({
+      result: quote,
+      btcData: {
+        hexStr: 'fixture-psbt',
+        addressType: [EAddressEncodings.P2TR],
+      },
+    });
+    mockGetAddressEncoding.mockResolvedValue(encoding);
+    mockBuildInternalDappTx.mockResolvedValue('prepared-btc-transaction');
+
+    const result = prepareEarnSwap({
+      quote,
+      fromToken: btcToken,
+      toToken,
+      amount: '1',
+      account: btcPayer,
+      toAccount: payer,
+    });
+
+    if (eligible) {
+      await expect(result).resolves.toMatchObject({
+        execution: { encodedTx: 'prepared-btc-transaction' },
+        payer: btcPayer,
+        receiver: payer,
+      });
+      expect(mockBuildInternalDappTx).toHaveBeenCalledWith({
+        accountId: btcPayer.accountId,
+        networkId: btcPayer.networkId,
+        tx: { psbtHex: 'fixture-psbt' },
+        internalDappType: EInternalDappEnum.Swap,
+      });
+    } else {
+      await expect(result).rejects.toThrow('BTC derivation path restriction.');
+      expect(mockBuildInternalDappTx).not.toHaveBeenCalled();
+    }
+
+    expect(isTaskAccountCurrent).toHaveBeenCalledWith({
+      accountId: btcPayer.accountId,
+      networkId: btcPayer.networkId,
+      accountAddress: btcPayer.address,
+    });
+    expect(mockGetAddressEncoding).toHaveBeenCalledTimes(1);
+    expect(mockGetAddressEncoding).toHaveBeenCalledWith({
+      networkId: btcPayer.networkId,
+      address: btcPayer.address,
+    });
   },
 );

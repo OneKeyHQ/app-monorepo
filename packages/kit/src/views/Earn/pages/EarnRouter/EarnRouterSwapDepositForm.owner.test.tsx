@@ -26,6 +26,7 @@ type IRetainedFunding = ReturnType<
 let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
 const mockReserveFunding = jest.fn(() => ({ release: mockReleaseReservation }));
+const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
 const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [IQuoteRequest]>();
 const mockStakeSummary = jest.fn(async (_params: { amount: string }) => ({}));
 const mockLendingSummary = jest.fn(
@@ -261,7 +262,7 @@ jest.mock('./earnFirstFrameCache', () => ({
 }));
 jest.mock('./earnFundingRegistry', () => ({
   useEarnFunding: () => mockRetainedFunding,
-  refreshEarnFunding: jest.fn(),
+  refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
   getEarnFunding: jest.fn(),
   reserveEarnFunding: () => mockReserveFunding(),
   releaseEarnFunding: jest.fn(),
@@ -338,6 +339,7 @@ beforeEach(() => {
   mockQuote.mockReset();
   mockRetainedFunding = undefined;
   mockReserveFunding.mockClear();
+  mockRefreshFunding.mockReset().mockResolvedValue(undefined);
   mockReleaseReservation.mockClear();
   mockLendingSummary.mockClear();
   mockStakeSummary.mockClear();
@@ -365,6 +367,43 @@ describe('desktop funding preview and recovery', () => {
   });
   afterEach(() => {
     platformEnv.isDesktop = initialDesktop;
+  });
+
+  it('stops an old deposit press once the payment selection has changed', async () => {
+    const funding = Promise.withResolvers<IRetainedFunding>();
+    mockRefreshFunding.mockReturnValueOnce(funding.promise);
+    mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+    let isCurrent = true;
+    const isPaymentIntentCurrent = () => isCurrent;
+    const openPayWith = jest.fn();
+    const form = (isPaymentSelectionBlocked = false) => (
+      <EarnRouterSwapDepositForm
+        {...props}
+        summaryRequest={{ ...summary, provider: 'spark' }}
+        isPaymentIntentCurrent={isPaymentIntentCurrent}
+        isPaymentSelectionBlocked={isPaymentSelectionBlocked}
+        onOpenPayWith={openPayWith}
+      />
+    );
+    const view = render(form());
+    await act(async () => {});
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    await act(async () => jest.advanceTimersByTimeAsync(350));
+    expect(action().disabled).toBe(false);
+
+    fireEvent.click(action());
+    expect(mockRefreshFunding).toHaveBeenCalledTimes(1);
+    isCurrent = false;
+    await act(async () => funding.resolve(undefined));
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+    expect(mockQuote).toHaveBeenCalledTimes(1);
+    fireEvent.click(action());
+    expect(mockRefreshFunding).toHaveBeenCalledTimes(1);
+
+    view.rerender(form(true));
+    expect(action().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
+    expect(openPayWith).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the payment picker available without quoting an unsupported funding path', async () => {
@@ -423,6 +462,42 @@ describe('desktop funding preview and recovery', () => {
     expect(action().disabled).toBe(false);
   });
 
+  it('blocks a new cross-chain deposit while keeping a historical bridge recoverable', async () => {
+    const draw = () => (
+      <EarnRouterSwapDepositForm
+        {...props}
+        payNetworkId="evm--56"
+        summaryRequest={summary}
+      />
+    );
+    const view = render(draw());
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    const unavailable = screen.getByTestId<HTMLButtonElement>(
+      'earn-router-swap-deposit',
+    );
+    expect(unavailable.textContent).toBe('global.not_available');
+    expect(unavailable.disabled).toBe(true);
+    fireEvent.click(unavailable);
+    expect(mockQuote).not.toHaveBeenCalled();
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+
+    mockRetainedFunding = { status: 'submitted', txId: 'bridge' };
+    view.rerender(draw());
+    expect(unavailable.textContent).toBe('global.refresh');
+    expect(unavailable.disabled).toBe(false);
+    mockRetainedFunding = {
+      status: 'funded',
+      txId: 'bridge',
+      receivedAmount: '1',
+    };
+    view.rerender(draw());
+    expect(unavailable.textContent).toBe('global.refresh');
+    expect(unavailable.disabled).toBe(false);
+    expect(mockQuote).not.toHaveBeenCalled();
+  });
+
   it('keeps the active CTA and estimate while funding is tracked, and only refreshes the expired preview on press', async () => {
     const preflight = Promise.withResolvers<boolean>();
     const refresh = Promise.withResolvers<IFetchQuoteResult>();
@@ -438,7 +513,6 @@ describe('desktop funding preview and recovery', () => {
     const draw = () => (
       <EarnRouterSwapDepositForm
         {...props}
-        payNetworkId="evm--56"
         summaryRequest={{ ...summary, provider: 'spark' }}
         beforeSwap={beforeSwap}
       />
@@ -457,7 +531,7 @@ describe('desktop funding preview and recovery', () => {
       fireEvent.click(action());
     });
     expect(beforeSwap).toHaveBeenCalledWith('0.76');
-    mockRetainedFunding = { status: 'submitted', txId: 'bridge' };
+    mockRetainedFunding = { status: 'submitted', txId: 'swap' };
     view.rerender(draw());
     expect(action().disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'global.refresh' })).toBeNull();
@@ -490,10 +564,6 @@ describe('desktop funding preview and recovery', () => {
     expect(mockQuote).toHaveBeenCalledTimes(3);
     expect(mockQuote.mock.calls[2]?.[0].onBest).toBeUndefined();
     expect(amountLine()).toContain('0.7392');
-    expect(screen.getByTestId('earn-router-bridge-duration').textContent).toBe(
-      '4min',
-    );
-    expect(screen.getByTestId('earn-router-bridge-fee').textContent).toBe('–');
     expect(refreshButton.disabled).toBe(true);
     expect(mockReserveFunding).toHaveBeenCalledTimes(1);
     await act(async () => {

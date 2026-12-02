@@ -50,6 +50,7 @@ import {
 import { useEarnBorrowMarketList } from '../../../components/desktopHome/useEarnBorrowMarketList';
 import { useEarnDesktopAccountMarkets } from '../../../components/desktopHome/useEarnDesktopHomeData';
 import { NetworkFilterControl } from '../../../components/NetworkFilterControl';
+import { NetworkFilterPill } from '../../../components/NetworkFilterPill';
 import { PortfolioPendingTxsProvider } from '../../../components/PortfolioTabContent';
 import { EarnNavigation } from '../../../earnUtils';
 import { useEarnServerOrderRefresh } from '../../../hooks/useEarnServerOrderRefresh';
@@ -836,7 +837,8 @@ export function MyPortfolioPage({
       networkAssetCounts={networkAssetCounts}
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
       onSelectionChange={setSelectedNetworkIds}
-      variant={tableLayout ? 'pill' : 'compact'}
+      variant="compact"
+      PillComponent={tableLayout ? NetworkFilterPill : undefined}
       closeOnSelectAll={Boolean(platformEnv.isDesktop && tableLayout)}
       keepSheetLayout={platformEnv.isNativeIOS}
     />

@@ -49,6 +49,7 @@ let mockPayOwner:
   | undefined;
 const mockPickerListeners = new Set<() => void>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
+const mockReserveFunding = jest.fn(() => undefined);
 const mockNativeConfig = jest.fn<
   Promise<{ reserveGas: string } | undefined>,
   [unknown]
@@ -141,6 +142,7 @@ jest.mock('../../../Staking/router', () => ({
 jest.mock('../EarnRouter/earnFundingRegistry', () => ({
   useEarnFunding: jest.fn(),
   refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
+  reserveEarnFunding: () => mockReserveFunding(),
 }));
 jest.mock('../EarnRouter/earnPayWithPickerData', () => ({
   readPayWithPickerAccountAddress: jest.fn(),
@@ -285,9 +287,38 @@ beforeEach(() => {
   mockPushModal.mockClear();
   mockGetAccountAddressInfo.mockClear();
   mockRefreshFunding.mockReset();
+  mockReserveFunding.mockClear();
   mockNativeConfig.mockReset().mockResolvedValue(undefined);
   jest.mocked(fetchEarnSwapQuote).mockClear();
   jest.mocked(getLoanNetworkAccountId).mockReset();
+});
+
+it('blocks a new cross-chain loan conversion before reserving or requesting a quote', async () => {
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '1',
+      isLocked: false,
+      startKey: oldPick.key,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  expect(view.result.current.isBridging).toBe(true);
+  expect(view.result.current.isQuoting).toBe(false);
+  await act(async () => {
+    await expect(view.result.current.swap({ payAmount: '1' })).resolves.toBe(
+      undefined,
+    );
+  });
+  expect(mockRefreshFunding).toHaveBeenCalledWith(
+    view.result.current.fundingKey,
+  );
+  expect(mockReserveFunding).not.toHaveBeenCalled();
+  expect(fetchEarnSwapQuote).not.toHaveBeenCalled();
 });
 
 it('does not use the previous network reserve while a native token changes networks', async () => {

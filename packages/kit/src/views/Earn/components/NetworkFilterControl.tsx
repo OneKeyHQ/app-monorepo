@@ -29,7 +29,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 
 import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
-import { NetworkFilterPill } from './NetworkFilterPill';
+
+import type { NetworkFilterPill } from './NetworkFilterPill';
 
 // On web, a trigger without a style of its own keeps room around its label
 // for the focus ring, the size of the DeFi home's pill; the margins take the
@@ -48,11 +49,12 @@ interface INetworkFilterControlProps {
   networkAssetCounts: Record<string, number>;
   onSelectionChange: (networkIds: string[]) => void;
   testID?: string;
-  /** 'pill' is the desktop look, Market's network selector with several picks */
-  variant?: 'default' | 'compact' | 'pill';
+  variant?: 'default' | 'compact';
+  /** Only routes using the pill import its renderer into their bundle. */
+  PillComponent?: typeof NetworkFilterPill;
   /** The trigger's own style, such as a fill while networks are picked */
   triggerProps?: IXStackProps;
-  /** 'pill' only: what the list's numbers count ("Tokens"), over them */
+  /** What the pill's list counts, above the numeric column. */
   countLabel?: string;
   keepSheetLayout?: boolean;
   closeOnSelectAll?: boolean;
@@ -190,6 +192,7 @@ function NetworkFilterControl({
   onSelectionChange,
   testID,
   variant = 'default',
+  PillComponent,
   keepSheetLayout,
   triggerProps,
   countLabel,
@@ -309,9 +312,9 @@ function NetworkFilterControl({
     ],
   );
 
-  if (variant === 'pill') {
+  if (PillComponent) {
     return (
-      <NetworkFilterPill
+      <PillComponent
         testID={testID}
         networks={sortedNetworks ?? []}
         selectedNetworkIds={selectedNetworkIds}

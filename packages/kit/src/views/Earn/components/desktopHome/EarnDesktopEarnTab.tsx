@@ -69,6 +69,7 @@ import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
+import { NetworkFilterPill } from '../NetworkFilterPill';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -1844,7 +1845,7 @@ function BasicEarnDesktopEarnTab({
         <XStack ai="center" gap="$3">
           <NetworkFilterControl
             testID="earn-desktop-earn-network-filter"
-            variant={media.gtMd ? 'pill' : 'default'}
+            PillComponent={media.gtMd ? NetworkFilterPill : undefined}
             availableNetworkIds={availableNetworkIds}
             selectedNetworkIds={selectedNetworkIds}
             networkAssetCounts={networkAssetCounts}
