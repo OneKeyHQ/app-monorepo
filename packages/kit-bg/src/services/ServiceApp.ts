@@ -916,15 +916,18 @@ class ServiceApp extends ServiceBase {
           log(stage, 'failed', { elapsedMs: Date.now() - start });
       }
     };
+    const expired = Promise.withResolvers<void>();
     controller.signal.addEventListener(
       'abort',
       () => {
+        expired.resolve();
         log('remote', 'timeout', { elapsedMs: Date.now() - start });
       },
       { once: true },
     );
+    const authAttempt = run('remoteAuth', () => revokeAuth(controller.signal));
     void Promise.all([
-      run('remoteAuth', () => revokeAuth(controller.signal)),
+      authAttempt,
       run('remoteNotification', () =>
         this.backgroundApi.serviceNotification.unregisterClient({
           signal: controller.signal,
@@ -942,6 +945,7 @@ class ServiceApp extends ServiceBase {
         return 'completed';
       }),
     ]).finally(() => clearTimeout(deadline));
+    return Promise.race([authAttempt, expired.promise]);
   }
 
   @backgroundMethod()
@@ -1081,8 +1085,9 @@ class ServiceApp extends ServiceBase {
         liveActivityCleanupFailed = true;
       }
     }
+    let remoteAuth: Promise<void> | undefined;
     if (tryRemote) {
-      this.runResetRemoteJobs(log, async (signal) => {
+      remoteAuth = this.runResetRemoteJobs(log, async (signal) => {
         const simulateTimeout =
           await takeRecoveryTestFault('resetRemoteTimeout');
         if (signal.aborted) return 'skipped';
@@ -1123,6 +1128,8 @@ class ServiceApp extends ServiceBase {
           writeAppResetMarker(nextMarker),
         );
         this.resetMarker = nextMarker;
+        // Give logout the remainder of its existing deadline before unloading.
+        await remoteAuth;
         // Cold startup resumes Reset App before initializing WalletConnect.
         await this.restartAfterAppReset(log);
         return;

@@ -2590,6 +2590,9 @@ describe('ServiceApp privacy database reset ordering', () => {
     jest.replaceProperty(platformEnv, 'isRuntimeBrowser', true);
     jest.useFakeTimers({ doNotFake: ['setImmediate'] });
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    mockResetRevoke.mockImplementationOnce(() =>
+      Promise.withResolvers<string>().promise,
+    );
     const drainStarted = Promise.withResolvers<void>();
     const drain = jest
       .spyOn(walletConnectStorageResetFence, 'drain')
@@ -2613,6 +2616,8 @@ describe('ServiceApp privacy database reset ordering', () => {
     const request = service.resetApp();
     await drainStarted.promise;
     expect(mockResetRevoke).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(restart).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(5000);
     await request;
     expect(restart).toHaveBeenCalledTimes(1);
