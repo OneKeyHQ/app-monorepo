@@ -83,13 +83,17 @@ export function PerpCandles({
   const enableNativeChartControls = isDesktopLayout || platformEnv.isNative;
   // Perp layouts remount at this breakpoint; keep the legacy WebView URL stable.
   const [enablePerpsTradingUi] = useState(isDesktopLayout);
-  // Both chart engines show their controls in the desktop row.
+  // Both chart engines show their controls in the desktop row. The TradingView
+  // chart keeps its own order entries, so only the native chart's follow the
+  // quick order switch.
   const chartTradeTools = useMemo(
     () =>
       isDesktopLayout ? (
-        <PerpChartTradeSettingsPopover showQuickOrder={enablePerpsTradingUi} />
+        <PerpChartTradeSettingsPopover
+          showQuickOrder={enablePerpsTradingUi && isTradingViewNative}
+        />
       ) : null,
-    [isDesktopLayout, enablePerpsTradingUi],
+    [isDesktopLayout, enablePerpsTradingUi, isTradingViewNative],
   );
   const source = useMemo<ITradingViewNativeSource>(
     () => ({

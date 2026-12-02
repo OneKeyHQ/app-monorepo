@@ -78,7 +78,8 @@ function PerpChartTradeSettingsOptions({
 
 /**
  * What the account's trading shows on the chart, and whether the chart takes
- * orders. `showQuickOrder` is off where the chart has no order entry.
+ * orders. `showQuickOrder` is off where the switch does not cover the chart's
+ * order entries.
  */
 export const PerpChartTradeSettingsPopover = memo(
   ({ showQuickOrder }: { showQuickOrder: boolean }) => {

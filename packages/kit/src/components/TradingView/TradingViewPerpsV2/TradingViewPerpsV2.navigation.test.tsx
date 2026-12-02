@@ -7,13 +7,11 @@ import { act, render, screen } from '@testing-library/react';
 import { showLimitOrderDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/panels/LimitOrderForm';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { MESSAGE_TYPES } from './constants/messageTypes';
 import { TradingViewPerpsV2 } from './TradingViewPerpsV2';
 
 import type { useChartLines } from './hooks';
 import type { usePerpsTradingViewMessageHandler } from './messageHandlers';
 import type { IWebViewProps } from '../../WebView';
-import type { IWebViewRef } from '../../WebView/types';
 import type { TradingViewV2ChartControlsContainer } from '../TradingViewV2/components/TradingViewV2ChartControls';
 import type { WebViewNavigationEvent } from 'react-native-webview/lib/WebViewTypes';
 
@@ -37,7 +35,6 @@ const mockControls = jest.fn<
 >();
 const mockIndicatorQuickBar = jest.fn(() => null);
 const mockSetMounted = jest.fn();
-let mockCustomSettings: { enableChartQuickOrder?: boolean } = {};
 const mockSourcePage = { hostKey: 'main', ownerKey: 'perps' };
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
@@ -75,7 +72,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCandlesWebviewMountedAtom: () => [{}, mockSetMounted],
-  usePerpsCustomSettingsAtom: () => [mockCustomSettings],
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal',
@@ -154,23 +150,6 @@ function markChartReady() {
   });
 }
 
-function attachWebView() {
-  const sendMessageViaInjectedScript = jest.fn();
-  act(() => {
-    mockWebViewProps.mock.calls.at(-1)?.[0].onWebViewRef?.({
-      sendMessageViaInjectedScript,
-    } as unknown as IWebViewRef);
-  });
-  return sendMessageViaInjectedScript;
-}
-
-function quickOrderSync(enabled: boolean) {
-  return {
-    type: MESSAGE_TYPES.PERPS_TV_QUICK_ORDER_SYNC,
-    payload: { enabled },
-  };
-}
-
 function emitNativeLoadStart(loading: boolean) {
   act(() => {
     mockWebViewProps.mock.calls.at(-1)?.[0].onLoadStart?.({
@@ -183,7 +162,6 @@ describe('Perps chart navigation readiness', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     platformEnv.isNativeAndroid = true;
-    mockCustomSettings = {};
   });
 
   it.each([true, false])(
@@ -300,62 +278,5 @@ describe('Perps chart navigation readiness', () => {
     expect(showLimitOrderDialog).toHaveBeenCalledWith(
       expect.objectContaining({ sourcePage: mockSourcePage }),
     );
-  });
-
-  it('tells a ready chart whether quick order is on, and again when it changes', () => {
-    const { rerender } = render(
-      <TradingViewPerpsV2
-        symbol="BTC"
-        userAddress={undefined}
-        enablePerpsTradingUi
-      />,
-    );
-    const sendMessage = attachWebView();
-    expect(sendMessage).not.toHaveBeenCalled();
-
-    markChartReady();
-    expect(sendMessage).toHaveBeenLastCalledWith(quickOrderSync(true));
-
-    mockCustomSettings = { enableChartQuickOrder: false };
-    rerender(
-      <TradingViewPerpsV2
-        symbol="BTC"
-        userAddress={undefined}
-        enablePerpsTradingUi
-      />,
-    );
-    expect(sendMessage).toHaveBeenLastCalledWith(quickOrderSync(false));
-  });
-
-  it('leaves a chart without trading UI out of the quick order sync', () => {
-    render(<TradingViewPerpsV2 symbol="BTC" userAddress={undefined} />);
-    const sendMessage = attachWebView();
-    markChartReady();
-
-    expect(sendMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: MESSAGE_TYPES.PERPS_TV_QUICK_ORDER_SYNC,
-      }),
-    );
-  });
-
-  it('ignores chart order intents while quick order is off', async () => {
-    mockCustomSettings = { enableChartQuickOrder: false };
-    render(
-      <TradingViewPerpsV2
-        symbol="BTC"
-        userAddress={undefined}
-        enablePerpsTradingUi
-      />,
-    );
-    await act(async () => {
-      mockMessageHandlerProps.mock.calls.at(-1)?.[0].onChartOrderIntent?.({
-        intent: 'limitEntry',
-        symbol: 'BTC',
-        price: '83000',
-      });
-      await Promise.resolve();
-    });
-    expect(showLimitOrderDialog).not.toHaveBeenCalled();
   });
 });

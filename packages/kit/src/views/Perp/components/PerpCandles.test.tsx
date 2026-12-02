@@ -440,9 +440,13 @@ function getPanelPrices(view: ReturnType<typeof render>) {
 }
 
 describe('chart trade settings', () => {
-  it.each(['native', 'tradingView'] as const)(
-    'adds them to the desktop controls row of the %s chart',
-    (chartMode) => {
+  it.each([
+    { chartMode: 'native', showQuickOrder: true },
+    // The TradingView chart keeps its own order entries.
+    { chartMode: 'tradingView', showQuickOrder: false },
+  ] as const)(
+    'adds them to the desktop controls row of the $chartMode chart',
+    ({ chartMode, showQuickOrder }) => {
       const native = jest.replaceProperty(platformEnv, 'isNative', false);
       try {
         mockCustomSettings = { chartMode, showChartLines: false };
@@ -452,7 +456,7 @@ describe('chart trade settings', () => {
           showQuickOrder: boolean;
         }>;
         expect(tools.type).toBe(PerpChartTradeSettingsPopover);
-        expect(tools.props.showQuickOrder).toBe(true);
+        expect(tools.props.showQuickOrder).toBe(showQuickOrder);
       } finally {
         native.restore();
       }

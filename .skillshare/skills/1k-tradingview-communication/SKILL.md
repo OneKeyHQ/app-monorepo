@@ -162,7 +162,6 @@ App -> chart:
 - `PERPS_TV_LINES_PATCH`: diff `{ symbol, revision, add, update, remove }`.
 - `PERPS_TV_LINES_CLEAR`: `{ symbol }`.
 - `PERPS_TV_ORDER_PRICE_UPDATE_REJECTED`: rollback for failed drag amend.
-- `PERPS_TV_QUICK_ORDER_SYNC`: `{ enabled }`. Turns the chart's order entries (right-click and "+" menus) on or off; lines stay editable. The app sends it when the chart reports ready and when the setting changes. Charts without it keep the entries, so the app also ignores their order intents while it is off.
 
 Chart -> app:
 
