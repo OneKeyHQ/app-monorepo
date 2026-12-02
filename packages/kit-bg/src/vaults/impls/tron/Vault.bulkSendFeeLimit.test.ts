@@ -33,6 +33,41 @@ type IProxyBody = {
   params: { method: string; params: unknown[] };
 }[];
 
+// A tx as a node hands it out: its raw_data_hex and txID follow its fields
+function makeNodeTx({
+  type,
+  value,
+  feeLimit,
+}: {
+  type: 'TriggerSmartContract' | 'TransferContract';
+  value: Record<string, unknown>;
+  feeLimit?: number;
+}): Types.Transaction {
+  const transaction = {
+    visible: false,
+    raw_data: {
+      ref_block_bytes: '876b',
+      ref_block_hash: '9da843b197f44c6c',
+      expiration: 1_796_199_918_000,
+      timestamp: 1_796_199_258_952,
+      ...(feeLimit ? { fee_limit: feeLimit } : null),
+      contract: [
+        {
+          type,
+          parameter: {
+            type_url: `type.googleapis.com/protocol.${type}`,
+            value,
+          },
+        },
+      ],
+    },
+  } as unknown as Types.Transaction;
+  const pb = TronWeb.utils.transaction.txJsonToPb(transaction);
+  transaction.raw_data_hex = TronWeb.utils.transaction.txPbToRawDataHex(pb);
+  transaction.txID = TronWeb.utils.transaction.txPbToTxID(pb).slice(2);
+  return transaction;
+}
+
 // The tx a node builds for a triggerSmartContract request
 function buildTx(
   [contractAddress, method, options, parameters, from]: unknown[],
@@ -52,29 +87,25 @@ function buildTx(
     }),
   };
   change?.(call);
-  const transaction = {
-    visible: false,
-    raw_data: {
-      ref_block_bytes: '876b',
-      ref_block_hash: '9da843b197f44c6c',
-      expiration: 1_796_199_918_000,
-      timestamp: 1_796_199_258_952,
-      fee_limit: feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
-      contract: [
-        {
-          type: 'TriggerSmartContract',
-          parameter: {
-            type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
-            value: call,
-          },
-        },
-      ],
-    },
-  } as unknown as Types.Transaction;
-  const pb = TronWeb.utils.transaction.txJsonToPb(transaction);
-  transaction.raw_data_hex = TronWeb.utils.transaction.txPbToRawDataHex(pb);
-  transaction.txID = TronWeb.utils.transaction.txPbToTxID(pb).slice(2);
-  return transaction;
+  return makeNodeTx({
+    type: 'TriggerSmartContract',
+    value: call,
+    feeLimit: feeLimit ?? TRON_DEFAULT_FEE_LIMIT,
+  });
+}
+
+// The tx a node builds for a sendTrx request
+function buildTransferTx(
+  [to, amount, from]: unknown[],
+  change?: (transfer: Record<string, unknown>) => void,
+): Types.Transaction {
+  const transfer: Record<string, unknown> = {
+    owner_address: TronWeb.utils.address.toHex(from as string),
+    to_address: TronWeb.utils.address.toHex(to as string),
+    amount: Number(amount),
+  };
+  change?.(transfer);
+  return makeNodeTx({ type: 'TransferContract', value: transfer });
 }
 
 function makeVault({
@@ -96,6 +127,9 @@ function makeVault({
     const [{ route, params }] = body;
     if (route === 'rpc') {
       return [await energyPrice()];
+    }
+    if (params.method === 'transactionBuilder.sendTrx') {
+      return [buildTransferTx(params.params, changeCall)];
     }
     if (params.method === 'transactionBuilder.triggerSmartContract') {
       const transaction = buildTx(params.params, changeCall);
@@ -315,5 +349,86 @@ describe('VaultTron bulk send tx check', () => {
         transfersInfo: usdtTransfers(2),
       }),
     ).rejects.toThrow(mismatch('amount'));
+  });
+
+  // A list can leave one recipient for its last tx, which is a plain
+  // transfer and not a call of the bulk send contract
+  const recipient = 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL';
+  const oneTransfer = (isNative: boolean): ITransferInfo[] =>
+    [
+      {
+        from: sender,
+        to: recipient,
+        amount: '1.5',
+        tokenInfo: isNative
+          ? { address: '', decimals: 6, isNative: true, symbol: 'TRX' }
+          : { address: USDT, decimals: 6, isNative: false, symbol: 'USDT' },
+      },
+    ] as unknown as ITransferInfo[];
+  const rentalInfo = {
+    isResourceRentalEnabled: true,
+    isResourceRentalNeeded: true,
+  } as never;
+
+  it('takes the transfer of a single recipient as the node builds it', async () => {
+    const { vault } = makeVault({ estimateFee: estimateOf(0) });
+
+    const trx = await vault._buildEncodedTxFromTransfer({
+      transfersInfo: oneTransfer(true),
+    });
+    expect(trx.raw_data.contract[0].parameter.value).toEqual({
+      owner_address: TronWeb.utils.address.toHex(sender),
+      to_address: TronWeb.utils.address.toHex(recipient),
+      amount: 1_500_000,
+    });
+
+    const token = await vault._buildEncodedTxFromTransfer({
+      transfersInfo: oneTransfer(false),
+    });
+    expect(token.raw_data.contract[0].type).toBe('TriggerSmartContract');
+  });
+
+  it('refuses a TRX transfer that pays another recipient', async () => {
+    const { vault } = makeVault({
+      estimateFee: estimateOf(0),
+      changeCall: (transfer) => {
+        transfer.to_address = attackerHex;
+      },
+    });
+
+    await expect(
+      vault._buildEncodedTxFromTransfer({ transfersInfo: oneTransfer(true) }),
+    ).rejects.toThrow(mismatch('recipient'));
+    // The same transfer built again after energy rental
+    await expect(
+      vault._updateTxAfterResourceRental({
+        encodedTx: {} as never,
+        tronResourceRentalInfo: rentalInfo,
+        transfersInfo: oneTransfer(true),
+      }),
+    ).rejects.toThrow(mismatch('recipient'));
+  });
+
+  it('refuses a token transfer that pays another recipient', async () => {
+    const { vault } = makeVault({
+      estimateFee: estimateOf(0),
+      changeCall: (call) => {
+        call.data = (call.data as string).replace(
+          TronWeb.utils.address.toHex(recipient).slice(2),
+          attackerHex.slice(2),
+        );
+      },
+    });
+
+    await expect(
+      vault._buildEncodedTxFromTransfer({ transfersInfo: oneTransfer(false) }),
+    ).rejects.toThrow(mismatch('call data'));
+    await expect(
+      vault._updateTxAfterResourceRental({
+        encodedTx: {} as never,
+        tronResourceRentalInfo: rentalInfo,
+        transfersInfo: oneTransfer(false),
+      }),
+    ).rejects.toThrow(mismatch('call data'));
   });
 });

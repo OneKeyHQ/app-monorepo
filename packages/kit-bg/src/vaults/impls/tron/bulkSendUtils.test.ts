@@ -8,6 +8,7 @@ import {
 
 import {
   assertTronContractCallTx,
+  assertTronTransferTx,
   encodeTronContractCallData,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
@@ -404,5 +405,179 @@ describe('assertTronContractCallTx', () => {
     expect(() =>
       assertTronContractCallTx({ transaction, ...tokenRequest }),
     ).toThrow(mismatch('transaction id'));
+  });
+});
+
+// A bulk send list can leave one recipient for its last tx, which is then
+// a plain transfer. Both txs below were built by a mainnet node as well.
+const transferRequest = {
+  from: sender,
+  to: recipients[0],
+  amount: '1500000',
+};
+const makeTransferTx = () =>
+  ({
+    visible: false,
+    txID: '6e916d09d61f40021f7ba2e425879dc6d49c6e7f14155df8322c43b540154429',
+    raw_data_hex:
+      '0a028c37220875d82da81535df5340e09accb0a3345a67080112630a2d747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e5472616e73666572436f6e747261637412320a154174472e7d35395a6b5add427eecb7f4b62ad2b0711215418840e6c55b9ada326d211d818c34a994aeced80818e0c65b70c0f6a3b0a334',
+    raw_data: {
+      ref_block_bytes: '8c37',
+      ref_block_hash: '75d82da81535df53',
+      expiration: 1_796_203_548_000,
+      timestamp: 1_796_202_888_000,
+      contract: [
+        {
+          type: 'TransferContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TransferContract',
+            value: {
+              owner_address: '4174472e7d35395a6b5add427eecb7f4b62ad2b071',
+              to_address: '418840e6c55b9ada326d211d818c34a994aeced808',
+              amount: 1_500_000,
+            },
+          },
+        },
+      ],
+    },
+  }) as unknown as Types.Transaction;
+
+const tokenTransferRequest = {
+  from: sender,
+  contractAddress: USDT,
+  methodSignature: 'transfer(address,uint256)',
+  parameters: [
+    { type: 'address', value: recipients[0] },
+    { type: 'uint256', value: '2500000' },
+  ],
+};
+const makeTokenTransferTx = () =>
+  ({
+    visible: false,
+    txID: '68fa50a2781c685a6b6c7b078e98f3ca2982da6f5218a82619cccd7c66620da9',
+    raw_data_hex:
+      '0a028c282208c68c98c8874934e64088e1ccb0a3345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a154174472e7d35395a6b5add427eecb7f4b62ad2b071121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb0000000000000000000000008840e6c55b9ada326d211d818c34a994aeced80800000000000000000000000000000000000000000000000000000000002625a070d4d1a4b0a334900180a3c347',
+    raw_data: {
+      ref_block_bytes: '8c28',
+      ref_block_hash: 'c68c98c8874934e6',
+      expiration: 1_796_203_557_000,
+      timestamp: 1_796_202_899_668,
+      fee_limit: 150_000_000,
+      contract: [
+        {
+          type: 'TriggerSmartContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
+            value: {
+              owner_address: '4174472e7d35395a6b5add427eecb7f4b62ad2b071',
+              contract_address: '41a614f803b6fd780986a42c78ec9c7f77e6ded13c',
+              data: 'a9059cbb0000000000000000000000008840e6c55b9ada326d211d818c34a994aeced80800000000000000000000000000000000000000000000000000000000002625a0',
+            },
+          },
+        },
+      ],
+    },
+  }) as unknown as Types.Transaction;
+
+describe('assertTronTransferTx', () => {
+  const mismatch = (reason: string) =>
+    `The transaction built by the server does not match the request: ${reason}`;
+
+  it('takes the transfer the node built for the request', () => {
+    expect(() =>
+      assertTronTransferTx({
+        transaction: makeTransferTx(),
+        ...transferRequest,
+      }),
+    ).not.toThrow();
+  });
+
+  it('refuses a transfer to another recipient', () => {
+    const transaction = tamper(makeTransferTx(), (transfer) => {
+      transfer.to_address = attackerHex;
+    });
+    expect(() =>
+      assertTronTransferTx({ transaction, ...transferRequest }),
+    ).toThrow(mismatch('recipient'));
+  });
+
+  it('refuses another amount', () => {
+    const transaction = tamper(makeTransferTx(), (transfer) => {
+      transfer.amount = 150_000_000;
+    });
+    expect(() =>
+      assertTronTransferTx({ transaction, ...transferRequest }),
+    ).toThrow(mismatch('amount'));
+  });
+
+  it('refuses a transfer of another sender', () => {
+    const transaction = tamper(makeTransferTx(), (transfer) => {
+      transfer.owner_address = attackerHex;
+    });
+    expect(() =>
+      assertTronTransferTx({ transaction, ...transferRequest }),
+    ).toThrow(mismatch('sender'));
+  });
+
+  it('refuses a contract call in place of the transfer', () => {
+    expect(() =>
+      assertTronTransferTx({
+        transaction: makeTokenTransferTx(),
+        ...transferRequest,
+      }),
+    ).toThrow(mismatch('contract type'));
+  });
+
+  it('refuses a txID that is not the hash of the transfer', () => {
+    const transaction = makeTransferTx();
+    transaction.txID = makeTokenTransferTx().txID;
+    expect(() =>
+      assertTronTransferTx({ transaction, ...transferRequest }),
+    ).toThrow(mismatch('transaction id'));
+  });
+});
+
+describe('assertTronContractCallTx on a token transfer', () => {
+  const mismatch = (reason: string) =>
+    `The transaction built by the server does not match the request: ${reason}`;
+
+  it('takes the token transfer the node built for the request', () => {
+    expect(() =>
+      assertTronContractCallTx({
+        transaction: makeTokenTransferTx(),
+        ...tokenTransferRequest,
+      }),
+    ).not.toThrow();
+  });
+
+  it('refuses a token transfer to another recipient or of another amount', () => {
+    const redirected = tamper(makeTokenTransferTx(), (call) => {
+      call.data = (call.data as string).replace(
+        '8840e6c55b9ada326d211d818c34a994aeced808',
+        'a2726afbecbd8e936000ed684cef5e2f5cf43008',
+      );
+    });
+    expect(() =>
+      assertTronContractCallTx({
+        transaction: redirected,
+        ...tokenTransferRequest,
+      }),
+    ).toThrow(mismatch('call data'));
+
+    const more = tamper(makeTokenTransferTx(), (call) => {
+      call.data = (call.data as string).replace(/2625a0$/, 'ffffff');
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction: more, ...tokenTransferRequest }),
+    ).toThrow(mismatch('call data'));
+  });
+
+  it('refuses a transfer of another token', () => {
+    const transaction = tamper(makeTokenTransferTx(), (call) => {
+      call.contract_address = attackerHex;
+    });
+    expect(() =>
+      assertTronContractCallTx({ transaction, ...tokenTransferRequest }),
+    ).toThrow(mismatch('contract address'));
   });
 });

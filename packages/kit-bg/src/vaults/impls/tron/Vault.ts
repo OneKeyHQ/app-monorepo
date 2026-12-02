@@ -70,6 +70,7 @@ import { EErc20MethodSelectors } from '../evm/decoder/abi';
 
 import {
   assertTronContractCallTx,
+  assertTronTransferTx,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
 } from './bulkSendUtils';
@@ -290,7 +291,21 @@ export default class Vault extends VaultBase {
         );
       }
 
+      // Both transfers are checked against this request before they are
+      // returned: the tx comes built from the wallet proxy and a software
+      // wallet signs its txID as it comes. A rebuild after the user
+      // confirmed (energy rental) passes through here as well.
       if (!tokenInfo.isNative) {
+        const methodSignature = 'transfer(address,uint256)';
+        const parameters = [
+          { type: 'address', value: to },
+          {
+            type: 'uint256',
+            value: new BigNumber(amount)
+              .shiftedBy(tokenInfo.decimals)
+              .toFixed(0),
+          },
+        ];
         const [
           {
             result: { result },
@@ -308,17 +323,9 @@ export default class Vault extends VaultBase {
                 method: 'transactionBuilder.triggerSmartContract',
                 params: [
                   tokenInfo.address,
-                  'transfer(address,uint256)',
+                  methodSignature,
                   {},
-                  [
-                    { type: 'address', value: to },
-                    {
-                      type: 'uint256',
-                      value: new BigNumber(amount)
-                        .shiftedBy(tokenInfo.decimals)
-                        .toFixed(0),
-                    },
-                  ],
+                  parameters,
                   from,
                 ],
               },
@@ -330,13 +337,25 @@ export default class Vault extends VaultBase {
             'Unable to build token transfer transaction',
           );
         }
-        return this._extendTxExpiration({
+        const tokenTransferTx = await this._extendTxExpiration({
           transaction,
           expiration: TRON_TX_EXPIRATION_TIME,
         });
+        assertTronContractCallTx({
+          transaction: tokenTransferTx,
+          from,
+          contractAddress: tokenInfo.address,
+          methodSignature,
+          parameters,
+        });
+        return tokenTransferTx;
       }
 
       try {
+        const amountOnChain = chainValueUtils.convertAmountToChainValue({
+          network: await this.getNetwork(),
+          value: amount,
+        });
         const [transaction] =
           await this.backgroundApi.serviceAccountProfile.sendProxyRequest<Types.Transaction>(
             {
@@ -346,23 +365,23 @@ export default class Vault extends VaultBase {
                   route: 'tronweb',
                   params: {
                     method: 'transactionBuilder.sendTrx',
-                    params: [
-                      to,
-                      chainValueUtils.convertAmountToChainValue({
-                        network: await this.getNetwork(),
-                        value: amount,
-                      }),
-                      from,
-                    ],
+                    params: [to, amountOnChain, from],
                   },
                 },
               ],
             },
           );
-        return await this._extendTxExpiration({
+        const transferTx = await this._extendTxExpiration({
           transaction,
           expiration: TRON_TX_EXPIRATION_TIME,
         });
+        assertTronTransferTx({
+          transaction: transferTx,
+          from,
+          to,
+          amount: amountOnChain,
+        });
+        return transferTx;
       } catch (e) {
         if (typeof e === 'string' && e.endsWith('balance is not sufficient.')) {
           throw new InsufficientBalance({

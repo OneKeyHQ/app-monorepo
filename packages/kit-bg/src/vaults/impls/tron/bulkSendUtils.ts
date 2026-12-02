@@ -152,6 +152,35 @@ const isSameTronAddress = (a: string | undefined, b: string) =>
   TronWeb.utils.address.toHex(a as string).toLowerCase() ===
     TronWeb.utils.address.toHex(b).toLowerCase();
 
+// The one contract of the tx, when it is of the type that was asked for.
+function getTronTxContract(transaction: Types.Transaction, type: string) {
+  const contracts = transaction?.raw_data?.contract;
+  const contract =
+    Array.isArray(contracts) && contracts.length === 1
+      ? contracts[0]
+      : undefined;
+  return contract?.type === type ? contract : undefined;
+}
+
+// The txID is the digest that gets signed: it has to be the hash of the
+// fields the tx shows.
+function isTxIDOfTronTx(transaction: Types.Transaction): boolean {
+  try {
+    return TronWeb.utils.transaction.txCheck(transaction);
+  } catch {
+    // A tx that cannot be serialized has no digest to stand for
+    return false;
+  }
+}
+
+function throwTronTxMismatch(mismatch: string | undefined) {
+  if (mismatch) {
+    throw new OneKeyLocalError(
+      `The transaction built by the server does not match the request: ${mismatch}`,
+    );
+  }
+}
+
 type ITronContractCallRequest = {
   from: string;
   contractAddress: string;
@@ -173,12 +202,8 @@ function getTronContractCallTxMismatch({
 }: ITronContractCallRequest & {
   transaction: Types.Transaction;
 }): string | undefined {
-  const contracts = transaction?.raw_data?.contract;
-  const contract =
-    Array.isArray(contracts) && contracts.length === 1
-      ? contracts[0]
-      : undefined;
-  if (contract?.type !== 'TriggerSmartContract') {
+  const contract = getTronTxContract(transaction, 'TriggerSmartContract');
+  if (!contract) {
     return 'contract type';
   }
   const call = contract.parameter?.value as
@@ -202,16 +227,7 @@ function getTronContractCallTxMismatch({
   ) {
     return 'call data';
   }
-  // The txID is the digest that gets signed: it has to be the hash of the
-  // fields checked above.
-  try {
-    if (TronWeb.utils.transaction.txCheck(transaction)) {
-      return undefined;
-    }
-  } catch {
-    // A tx that cannot be serialized has no digest to stand for
-  }
-  return 'transaction id';
+  return isTxIDOfTronTx(transaction) ? undefined : 'transaction id';
 }
 
 // Throws unless the tx is the contract call that was asked for. The wallet
@@ -221,10 +237,46 @@ function getTronContractCallTxMismatch({
 export function assertTronContractCallTx(
   params: ITronContractCallRequest & { transaction: Types.Transaction },
 ) {
-  const mismatch = getTronContractCallTxMismatch(params);
-  if (mismatch) {
-    throw new OneKeyLocalError(
-      `The transaction built by the server does not match the request: ${mismatch}`,
-    );
+  throwTronTxMismatch(getTronContractCallTxMismatch(params));
+}
+
+type ITronTransferRequest = {
+  from: string;
+  to: string;
+  // sun
+  amount: string;
+};
+
+function getTronTransferTxMismatch({
+  transaction,
+  from,
+  to,
+  amount,
+}: ITronTransferRequest & {
+  transaction: Types.Transaction;
+}): string | undefined {
+  const contract = getTronTxContract(transaction, 'TransferContract');
+  if (!contract) {
+    return 'contract type';
   }
+  const transfer = contract.parameter?.value as
+    | Partial<Types.TransferContract>
+    | undefined;
+  if (!isSameTronAddress(transfer?.owner_address, from)) {
+    return 'sender';
+  }
+  if (!isSameTronAddress(transfer?.to_address, to)) {
+    return 'recipient';
+  }
+  if (!new BigNumber(transfer?.amount ?? 0).isEqualTo(amount)) {
+    return 'amount';
+  }
+  return isTxIDOfTronTx(transaction) ? undefined : 'transaction id';
+}
+
+// The same check for a TRX transfer.
+export function assertTronTransferTx(
+  params: ITronTransferRequest & { transaction: Types.Transaction },
+) {
+  throwTronTxMismatch(getTronTransferTxMismatch(params));
 }
