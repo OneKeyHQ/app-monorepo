@@ -6,6 +6,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { buildPrivacyChainStorageKey } from '../../../vaults/localWallet/privacyChainStorageKey';
 import { PRIVACY_CHAIN_VIEWING_KEY_MISMATCH } from '../../../vaults/localWallet/viewingKeyMismatch';
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { runSimpleDbCredentialWrite } from '../base/simpleDbCredentialWrites';
 
 export { buildPrivacyChainStorageKey };
 
@@ -127,23 +128,25 @@ export class SimpleDbEntityPrivacyChainKeys extends SimpleDbEntityBase<IPrivacyC
     if (!parsed) {
       throw new OneKeyLocalError('privacy chain: invalid viewing key record');
     }
-    const committed = await this.updateKeys((keys) => {
-      const existing = parseKeyRecord(keys[storageKey]);
-      if (
-        existing &&
-        (existing.networkId !== parsed.networkId ||
-          existing.vkFp !== parsed.vkFp)
-      ) {
-        const error = new OneKeyLocalError(
-          'privacy chain: viewing key does not match the stored identity',
-        );
-        (error as unknown as Record<string, unknown>)[
-          PRIVACY_CHAIN_VIEWING_KEY_MISMATCH
-        ] = true;
-        throw error;
-      }
-      return { ...keys, [storageKey]: parsed };
-    });
+    const committed = await runSimpleDbCredentialWrite(() =>
+      this.updateKeys((keys) => {
+        const existing = parseKeyRecord(keys[storageKey]);
+        if (
+          existing &&
+          (existing.networkId !== parsed.networkId ||
+            existing.vkFp !== parsed.vkFp)
+        ) {
+          const error = new OneKeyLocalError(
+            'privacy chain: viewing key does not match the stored identity',
+          );
+          (error as unknown as Record<string, unknown>)[
+            PRIVACY_CHAIN_VIEWING_KEY_MISMATCH
+          ] = true;
+          throw error;
+        }
+        return { ...keys, [storageKey]: parsed };
+      }),
+    );
     if (!committed) {
       throw new OneKeyLocalError(
         'privacy chain: viewing key could not be persisted',
@@ -176,20 +179,26 @@ export class SimpleDbEntityPrivacyChainKeys extends SimpleDbEntityBase<IPrivacyC
     if (!updates.length) {
       return;
     }
-    await this.updateKeys((keys) => {
-      const next = { ...keys };
-      for (const [storageKey, nextRecord] of updates) {
-        if (nextRecord === null) {
-          delete next[storageKey];
-        } else {
-          const parsed = parseKeyRecord(nextRecord);
-          if (parsed?.sealed.format === 'encrypted') {
-            next[storageKey] = parsed;
+    const apply = () =>
+      this.updateKeys((keys) => {
+        const next = { ...keys };
+        for (const [storageKey, nextRecord] of updates) {
+          if (nextRecord === null) {
+            delete next[storageKey];
+          } else {
+            const parsed = parseKeyRecord(nextRecord);
+            if (parsed?.sealed.format === 'encrypted') {
+              next[storageKey] = parsed;
+            }
           }
         }
-      }
-      return next;
-    });
+        return next;
+      });
+    if (updates.some(([, record]) => record !== null)) {
+      await runSimpleDbCredentialWrite(apply);
+    } else {
+      await apply();
+    }
   }
 
   async removeKey({

@@ -56,6 +56,7 @@ import {
   localSecretEnvelopeService,
 } from '../dbs/local/localSecretEnvelope';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
+import { drainSimpleDbCredentialWrites } from '../dbs/simple/base/simpleDbCredentialWrites';
 import { getSimpleDbEntityKey } from '../dbs/simple/base/simpleDbFacadeCompatibility';
 import simpleDb from '../dbs/simple/simpleDb';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
@@ -571,12 +572,16 @@ class ServiceApp extends ServiceBase {
     if (!indexedDB) return;
     const buckets = (globalThis.navigator as INavigator | undefined)
       ?.storageBuckets;
-    const clear = (
+    // Wait for admitted writes before erasing any copy, within the same deadline.
+    const writesDrained = drainSimpleDbCredentialWrites();
+    const clear = async (
       factory: IDBFactory,
       name: string,
       canClear: () => boolean,
-    ) =>
-      IndexedDBPromised.clearDatabaseForReset(
+    ) => {
+      await writesDrained;
+      if (!canClear()) return;
+      await IndexedDBPromised.clearDatabaseForReset(
         factory,
         name,
         undefined,
@@ -584,6 +589,7 @@ class ServiceApp extends ServiceBase {
         undefined,
         SIMPLE_DB_CREDENTIALS,
       );
+    };
     const clearSource = (
       source: string,
       task: (canClear: () => boolean) => Promise<void>,
