@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 let isResetting = false;
@@ -36,6 +37,59 @@ const isResettingError = (error: unknown) =>
   error instanceof OneKeyLocalError &&
   error.message === RESETTING_ERROR_MESSAGE;
 
+const SIMPLE_DB_CREDENTIAL_LOCK = 'onekey-simple-db-credentials';
+const credentialWrites = new Set<Promise<unknown>>();
+
+const getCredentialLocks = () =>
+  platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
+    ? globalThis.navigator?.locks
+    : undefined;
+
+const runSimpleDbCredentialWrite = async <T>(
+  write: () => Promise<T>,
+  onBlocked?: () => T,
+): Promise<T> => {
+  if (platformEnv.isNative) return write();
+  const blocked = () => {
+    if (onBlocked) return onBlocked();
+    throw new OneKeyLocalError(RESETTING_ERROR_MESSAGE);
+  };
+  if (isResetting) return blocked();
+  const locks = getCredentialLocks();
+  const admit = () => (isResetting ? blocked() : write());
+  const pending = locks
+    ? locks.request(
+        SIMPLE_DB_CREDENTIAL_LOCK,
+        { mode: 'shared', ifAvailable: true },
+        (lock) => (lock ? admit() : blocked()),
+      )
+    : Promise.resolve(admit());
+  credentialWrites.add(pending);
+  try {
+    return await pending;
+  } finally {
+    credentialWrites.delete(pending);
+  }
+};
+
+const drainSimpleDbCredentialWrites = async () => {
+  await Promise.allSettled(credentialWrites);
+};
+
+const withSimpleDbCredentialResetLock = <T>(
+  task: () => Promise<T>,
+  deadline: number,
+) => {
+  const locks = getCredentialLocks();
+  return locks
+    ? locks.request(
+        SIMPLE_DB_CREDENTIAL_LOCK,
+        { signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) },
+        task,
+      )
+    : task();
+};
+
 export default {
   startResetting,
   endResetting,
@@ -44,4 +98,7 @@ export default {
   isResettingError,
   suspendSnapshotWrites,
   isSnapshotWriteSuspended,
+  runSimpleDbCredentialWrite,
+  drainSimpleDbCredentialWrites,
+  withSimpleDbCredentialResetLock,
 };

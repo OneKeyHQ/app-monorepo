@@ -1,5 +1,6 @@
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
-import { runSimpleDbCredentialWrite } from '../base/simpleDbFacadeCompatibility';
 
 export interface ILightningDB {
   tokens: Record<string, string>;
@@ -17,7 +18,7 @@ export class SimpleDbEntityLightning extends SimpleDbEntityBase<ILightningDB> {
     address: string;
     credential: string;
   }) {
-    await runSimpleDbCredentialWrite(() =>
+    await resetUtils.runSimpleDbCredentialWrite(() =>
       this.setRawData((rawData) => {
         if (!rawData || typeof rawData !== 'object' || !rawData.tokens) {
           return {

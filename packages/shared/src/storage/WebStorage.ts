@@ -84,36 +84,35 @@ async function migrateFromLegacyStorage({
   const legacyStorage = await createLegacyStorage();
   const keys = await legacyStorage.getAllKeys(undefined);
   for (const key of keys) {
-    if (
-      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
-      key.startsWith(legacyKeyPrefix)
-    ) {
-      // debugger;
-    }
-    if (key.startsWith(legacyKeyPrefix)) {
+    if (!key.startsWith(legacyKeyPrefix)) continue;
+    const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);
-      if (value) {
+      if (!value) return;
+      try {
+        await indexed.put(tableName, value, key);
+      } catch (error) {
+        console.error(
+          'migrateFromLegacyStorage put ERROR: ',
+          (error as Error | undefined)?.message,
+        );
         try {
-          await indexed.put(tableName, value, key);
-        } catch (error) {
+          await indexed.add(tableName, value, key);
+        } catch (error2) {
           console.error(
-            'migrateFromLegacyStorage put ERROR: ',
-            (error as Error | undefined)?.message,
+            'migrateFromLegacyStorage add ERROR: ',
+            (error2 as Error | undefined)?.message,
           );
-          try {
-            await indexed.add(tableName, value, key);
-          } catch (error2) {
-            // The transaction was aborted, so the request cannot be fulfilled.
-            // Internal error opening backing store for indexedDB.open.
-            // Encountered disk full while committing transaction.
-            // QuotaExceededError: Encountered full disk while opening backing store for indexedDB.open.
-            console.error(
-              'migrateFromLegacyStorage add ERROR: ',
-              (error2 as Error | undefined)?.message,
-            );
-          }
         }
       }
+    };
+    // Keep the legacy read and destination commit inside the same reset fence.
+    if (
+      key === `${EWebStorageKeyPrefix.SimpleDB}lightning` ||
+      key === `${EWebStorageKeyPrefix.SimpleDB}privacyChainKeys`
+    ) {
+      await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
+    } else {
+      await copy();
     }
   }
 }

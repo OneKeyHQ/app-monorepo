@@ -2,11 +2,11 @@ import { isPlainObject } from 'lodash';
 import { z } from 'zod';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { buildPrivacyChainStorageKey } from '../../../vaults/localWallet/privacyChainStorageKey';
 import { PRIVACY_CHAIN_VIEWING_KEY_MISMATCH } from '../../../vaults/localWallet/viewingKeyMismatch';
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
-import { runSimpleDbCredentialWrite } from '../base/simpleDbFacadeCompatibility';
 
 export { buildPrivacyChainStorageKey };
 
@@ -128,7 +128,7 @@ export class SimpleDbEntityPrivacyChainKeys extends SimpleDbEntityBase<IPrivacyC
     if (!parsed) {
       throw new OneKeyLocalError('privacy chain: invalid viewing key record');
     }
-    const committed = await runSimpleDbCredentialWrite(() =>
+    const committed = await resetUtils.runSimpleDbCredentialWrite(() =>
       this.updateKeys((keys) => {
         const existing = parseKeyRecord(keys[storageKey]);
         if (
@@ -195,7 +195,7 @@ export class SimpleDbEntityPrivacyChainKeys extends SimpleDbEntityBase<IPrivacyC
         return next;
       });
     if (updates.some(([, record]) => record !== null)) {
-      await runSimpleDbCredentialWrite(apply);
+      await resetUtils.runSimpleDbCredentialWrite(apply);
     } else {
       await apply();
     }

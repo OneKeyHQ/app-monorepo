@@ -56,10 +56,7 @@ import {
   localSecretEnvelopeService,
 } from '../dbs/local/localSecretEnvelope';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
-import {
-  drainSimpleDbCredentialWrites,
-  getSimpleDbEntityKey,
-} from '../dbs/simple/base/simpleDbFacadeCompatibility';
+import { getSimpleDbEntityKey } from '../dbs/simple/base/simpleDbFacadeCompatibility';
 import simpleDb from '../dbs/simple/simpleDb';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { v4appStorage } from '../migrations/v4ToV5Migration/v4appStorage';
@@ -575,7 +572,7 @@ class ServiceApp extends ServiceBase {
     const buckets = (globalThis.navigator as INavigator | undefined)
       ?.storageBuckets;
     // Wait for admitted writes before erasing any copy, within the same deadline.
-    const writesDrained = drainSimpleDbCredentialWrites();
+    const writesDrained = resetUtils.drainSimpleDbCredentialWrites();
     const clear = async (
       factory: IDBFactory,
       name: string,
@@ -612,27 +609,36 @@ class ServiceApp extends ServiceBase {
         { deadline, rejoinPending: false },
       );
     };
-    await Promise.all([
-      ...[SIMPLE_DB_NAME, SIMPLE_DB_LEGACY_NAME].map((name) =>
-        clearSource(name, (canClear) => clear(indexedDB, name, canClear)),
-      ),
-      ...(buckets
-        ? [
-            clearSource(SIMPLE_DB_BUCKET, async (canClear) => {
-              if (
-                !(await buckets.keys()).includes(SIMPLE_DB_BUCKET) ||
-                !canClear()
-              )
-                return;
-              const factory =
-                await IndexedDBPromised.getBucketIndexedDBFactory(
-                  SIMPLE_DB_BUCKET,
-                );
-              await clear(factory, SIMPLE_DB_NAME, canClear);
-            }),
-          ]
-        : []),
-    ]);
+    try {
+      await resetUtils.withSimpleDbCredentialResetLock(async () => {
+        await Promise.all([
+          ...[SIMPLE_DB_NAME, SIMPLE_DB_LEGACY_NAME].map((name) =>
+            clearSource(name, (canClear) => clear(indexedDB, name, canClear)),
+          ),
+          ...(buckets
+            ? [
+                clearSource(SIMPLE_DB_BUCKET, async (canClear) => {
+                  if (
+                    !(await buckets.keys()).includes(SIMPLE_DB_BUCKET) ||
+                    !canClear()
+                  )
+                    return;
+                  const factory =
+                    await IndexedDBPromised.getBucketIndexedDBFactory(
+                      SIMPLE_DB_BUCKET,
+                    );
+                  await clear(factory, SIMPLE_DB_NAME, canClear);
+                }),
+              ]
+            : []),
+        ]);
+      }, deadline);
+    } catch (error) {
+      failedStages.set('simpleDbCredentials:lock', error);
+      log('simpleDbCredentials:lock', 'failed', {
+        detail: this.formatResetErrorDetail(error),
+      });
+    }
   }
 
   private async clearRemainingStorageBuckets(
