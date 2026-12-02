@@ -104,8 +104,7 @@ function logKitProvider(message: string) {
 function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
   const [operationId, setOperationId] = useState<string | null>();
-  const [working, setWorking] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
   const [check, setCheck] = useState(0);
 
   useEffect(() => {
@@ -141,7 +140,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         if (mounted) setOperationId(id ?? null);
       },
       () => {
-        if (mounted) setFailed(true);
+        if (mounted) setStatus('failed');
       },
     );
     return () => {
@@ -150,12 +149,11 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
   }, [check]);
 
   if (operationId === null) return children;
-  if (!operationId && !failed) return null;
+  if (!operationId && status !== 'failed') return null;
 
   const decide = async (continueReset: boolean) => {
-    if (!operationId || working) return;
-    setWorking(true);
-    setFailed(false);
+    if (!operationId || status === 'working') return;
+    setStatus('working');
     try {
       const restarting = continueReset
         ? await backgroundApiProxy.serviceApp.resumeInterruptedAppReset(
@@ -168,11 +166,10 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         const pending =
           await backgroundApiProxy.serviceApp.getInterruptedAppResetId();
         setOperationId(pending ?? null);
-        setWorking(false);
+        setStatus('idle');
       }
     } catch {
-      setFailed(true);
-      setWorking(false);
+      setStatus('failed');
     }
   };
   return (
@@ -187,7 +184,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         <SizableText size="$headingLg">
           {intl.formatMessage({ id: ETranslations.settings_reset_app })}
         </SizableText>
-        {failed ? (
+        {status === 'failed' ? (
           <SizableText textAlign="center">
             {intl.formatMessage({ id: ETranslations.global_failed })}
           </SizableText>
@@ -202,14 +199,14 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
             <Button
               testID="interrupted-reset-continue"
               variant="destructive"
-              disabled={working}
+              disabled={status === 'working'}
               onPress={() => decide(true)}
             >
               {intl.formatMessage({ id: ETranslations.global_continue })}
             </Button>
             <Button
               testID="interrupted-reset-cancel"
-              disabled={working}
+              disabled={status === 'working'}
               onPress={() => decide(false)}
             >
               {intl.formatMessage({ id: ETranslations.global_cancel })}
@@ -219,7 +216,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
           <Button
             testID="interrupted-reset-retry"
             onPress={() => {
-              setFailed(false);
+              setStatus('idle');
               setCheck((value) => value + 1);
             }}
           >
