@@ -27,6 +27,9 @@ const mockSettings = {
   currencyInfo: { id: 'cny', symbol: '¥' },
 };
 
+jest.mock('@react-navigation/core', () => ({
+  useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }),
+}));
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
 }));
