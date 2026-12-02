@@ -17,7 +17,9 @@ export type INotificationsPersistAtomData = {
   txHistoryAlertDismissed: boolean | undefined;
   swapHistoryAlertDismissed: boolean | undefined;
   perpHistoryAlertDismissed: boolean | undefined;
-  accountLimitAlertDismissed: boolean | undefined;
+  // The limit the account-limit notice was closed at; another limit shows it
+  // again.
+  accountLimitAlertDismissedFor: number | undefined;
 };
 export const {
   target: notificationsAtom, // persist
@@ -37,7 +39,7 @@ export const {
     txHistoryAlertDismissed: undefined,
     swapHistoryAlertDismissed: undefined,
     perpHistoryAlertDismissed: undefined,
-    accountLimitAlertDismissed: undefined,
+    accountLimitAlertDismissedFor: undefined,
   },
 });
 

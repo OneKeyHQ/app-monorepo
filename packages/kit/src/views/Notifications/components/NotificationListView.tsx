@@ -289,9 +289,8 @@ function MaxAccountLimitWarning() {
     {
       lastSettingsUpdateTime,
       maxAccountCount = NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
-      accountLimitAlertDismissed,
+      accountLimitAlertDismissedFor,
     },
-    setNotificationsData,
   ] = useNotificationsAtom();
 
   const { result } = usePromiseResult(async () => {
@@ -308,13 +307,14 @@ function MaxAccountLimitWarning() {
 
   const shouldShowMaxAccountLimitWarning = useMemo(
     () =>
-      !accountLimitAlertDismissed &&
+      // Closed for this limit; a new limit is worth telling again.
+      accountLimitAlertDismissedFor !== maxAccountCount &&
       result?.serverSettings?.pushEnabled &&
       result?.serverSettings?.accountActivityPushEnabled &&
       result?.enabledAccountCount &&
       result?.enabledAccountCount >= maxAccountCount,
     [
-      accountLimitAlertDismissed,
+      accountLimitAlertDismissedFor,
       result?.enabledAccountCount,
       maxAccountCount,
       result?.serverSettings?.accountActivityPushEnabled,
@@ -343,10 +343,9 @@ function MaxAccountLimitWarning() {
         id: ETranslations.notifications_account_reached_limit_alert_desc,
       })}
       onClose={() => {
-        setNotificationsData((v) => ({
-          ...v,
-          accountLimitAlertDismissed: true,
-        }));
+        void backgroundApiProxy.serviceNotification.dismissAccountLimitAlert({
+          maxAccountCount,
+        });
       }}
       action={{
         primary: intl.formatMessage({ id: ETranslations.global_manage }),

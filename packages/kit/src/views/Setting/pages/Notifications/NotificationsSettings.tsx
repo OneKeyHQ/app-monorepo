@@ -658,7 +658,7 @@ export default function NotificationsSettings() {
                   txHistoryAlertDismissed: undefined,
                   swapHistoryAlertDismissed: undefined,
                   perpHistoryAlertDismissed: undefined,
-                  accountLimitAlertDismissed: undefined,
+                  accountLimitAlertDismissedFor: undefined,
                 }));
               }}
             >

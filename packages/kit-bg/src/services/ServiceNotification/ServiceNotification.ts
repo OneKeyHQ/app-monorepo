@@ -1630,11 +1630,6 @@ export default class ServiceNotification extends ServiceBase {
       perfUtils.buildNewValueIfChanged(v, {
         ...v,
         maxAccountCount,
-        // The alert names the limit, so a new limit is worth telling again.
-        accountLimitAlertDismissed:
-          v.maxAccountCount === maxAccountCount
-            ? v.accountLimitAlertDismissed
-            : undefined,
       }),
     );
 
@@ -1646,6 +1641,21 @@ export default class ServiceNotification extends ServiceBase {
       oldMaxAccountCount,
       maxAccountCount,
     });
+  }
+
+  @backgroundMethod()
+  async dismissAccountLimitAlert({
+    maxAccountCount,
+  }: {
+    maxAccountCount: number;
+  }) {
+    // Recorded here rather than from the UI's copy of the atom: that copy may
+    // still hold a limit the background has since replaced, and writing it would
+    // put the old limit back.
+    await notificationsAtom.set((v) => ({
+      ...v,
+      accountLimitAlertDismissedFor: maxAccountCount,
+    }));
   }
 
   @backgroundMethod()
