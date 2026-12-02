@@ -19281,6 +19281,7 @@
     "packages/components/src/hooks/nativeTabletRealWidthMedia.native.ts": 17043,
     "packages/components/src/hooks/nativeTabletRealWidthMedia.ts": 7017,
     "packages/components/src/hooks/useBackHandler.native.ts": 8432,
+    "packages/components/src/hooks/useBackSwipeEdgeWidth.ts": 4543,
     "packages/components/src/hooks/useClipboard.tsx": 19750,
     "packages/components/src/hooks/useColor.ts": 21945,
     "packages/components/src/hooks/useDeepCompareEffect.tsx": 9865,
