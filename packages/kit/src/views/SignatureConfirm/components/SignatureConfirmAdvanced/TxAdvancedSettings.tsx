@@ -153,6 +153,7 @@ function TxAdvancedSettings(props: IProps) {
       !isInternalSwapTx &&
       unsignedTxs.length === 1 &&
       !unsignedTxs[0]?.isInternalSwap &&
+      !unsignedTxs[0]?.revokeDelegation &&
       vaultSettings?.canEditNonce &&
       settings.isCustomNonceEnabled &&
       !isNil(unsignedTxs[0]?.nonce),

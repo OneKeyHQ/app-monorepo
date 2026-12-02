@@ -133,7 +133,10 @@ export function SwapStockMobilePositions({
           protocol={EProtocolOfExchange.STOCK}
         />
       ) : null}
-      <YStack mt="$2">
+      <YStack
+        mt="$2"
+        gap={showPositions && lockToCurrentStock ? '$2' : undefined}
+      >
         <XStack
           gap="$5"
           borderBottomWidth="$0.5"

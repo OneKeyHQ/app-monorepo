@@ -340,7 +340,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: desktop-bundle-sourcemaps-${{ github.sha }}
+          name: desktop-bundle-sourcemaps-${{ env.COMMIT }}
           path: |
             ./apps/desktop/web-build/**/*.js.map
             ./apps/desktop/web-build/**/*.css.map
@@ -439,7 +439,7 @@ jobs:
       - name: upload bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-bundle-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-bundle-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/desktop/bundle-zip/*
             !**/.DS_Store
@@ -451,7 +451,7 @@ jobs:
         run: |
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "onekey-desktop-bundle-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${{ github.sha }}" \
+            --arg artifact_name "onekey-desktop-bundle-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \

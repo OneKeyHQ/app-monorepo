@@ -31,6 +31,11 @@ on:
         required: false
         type: string
         default: ''
+      checkout_ref:
+        description: 'Commit SHA from upstream CI (e.g. daily-build) to pin checkout and build metadata.'
+        required: false
+        type: string
+        default: ''
       upstream_run_id:
         description: 'Run id of the upstream daily-build run. Verified against the GitHub API before Windows signing is enabled.'
         required: false
@@ -83,11 +88,13 @@ jobs:
   # Stage 1: Build renderer once on ubuntu
   # ──────────────────────────────────────────────────
   renderer:
+    needs: [windows-signing-source]
     uses: ./.github/workflows/build-desktop-renderer.yml
     with:
       build_number: ${{ github.event.inputs.build_number || '' }}
       build_bundle_version: ${{ github.event.inputs.build_bundle_version || '' }}
-      source_ref_name: ${{ github.event.inputs.source_ref_name || github.ref_name }}
+      source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+      checkout_ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -110,7 +117,7 @@ jobs:
   # macOS runner: Mac DMG + MAS
   # ═══════════════════════════════════════════════════
   package-mac:
-    needs: [renderer, private-fonts]
+    needs: [renderer, private-fonts, windows-signing-source]
     runs-on: macos-26
     strategy:
       matrix:
@@ -124,6 +131,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -166,7 +174,10 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          build_number: ${{ needs.renderer.outputs.build_number }}
+          build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
           sentry_token: ${{ secrets.SENTRY_TOKEN }}
@@ -179,12 +190,34 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Align version with renderer build
+        env:
+          PINNED_SHA: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          VERIFIED_TAG: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          RENDERER_BUILD_NUMBER: ${{ needs.renderer.outputs.build_number }}
+          RENDERER_BUNDLE_VERSION: ${{ needs.renderer.outputs.build_bundle_version }}
+          RENDERER_APP_VERSION: ${{ needs.renderer.outputs.build_app_version }}
         run: |
-          echo "BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" >> $GITHUB_ENV
-          echo "BUILD_APP_VERSION=${{ needs.renderer.outputs.build_app_version }}" >> $GITHUB_ENV
-          sed -i '' "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}/" .env
-          sed -i '' "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}/" .env
+          set -euo pipefail
+          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${RENDERER_BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUILD_BUNDLE_VERSION=${RENDERER_BUNDLE_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_APP_VERSION=${RENDERER_APP_VERSION}" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([
+              ["GITHUB_SHA", process.env.PINNED_SHA],
+              ["BUNDLE_VERSION", process.env.RENDERER_BUNDLE_VERSION],
+              ["CI_BUILD_NUMBER", process.env.RENDERER_BUILD_NUMBER],
+              ["SENTRY_RELEASE_NAME", `${process.env.VERIFIED_TAG}-${process.env.RENDERER_BUILD_NUMBER}`],
+            ]);
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Warn if GPG verification is skipped
         if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
@@ -247,7 +280,7 @@ jobs:
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: desktop-renderer-${{ github.sha }}
+          name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: ./apps/desktop/app/build/
 
       - name: Compile macOS Liquid Glass Icon
@@ -313,7 +346,7 @@ jobs:
         if: steps.phase1_dmg.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mac-autoupdate-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mac-autoupdate-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*.yml
 
@@ -321,7 +354,7 @@ jobs:
         if: steps.phase1_dmg.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mac-universal-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mac-universal-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*-universal.dmg
 
@@ -329,7 +362,7 @@ jobs:
         if: steps.phase1_dmg.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mac-x64-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mac-x64-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*-x64.dmg
 
@@ -337,7 +370,7 @@ jobs:
         if: steps.phase1_dmg.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mac-arm64-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mac-arm64-dmg-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*-arm64.dmg
 
@@ -345,7 +378,7 @@ jobs:
         if: steps.phase1_dmg.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mac-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mac-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*.zip
 
@@ -423,7 +456,7 @@ jobs:
         if: always() && steps.build_main.outcome == 'success' && steps.phase2_mas.outcome == 'success' && steps.mac_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-mas-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-mas-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/mas-universal/*.pkg
 
@@ -489,6 +522,8 @@ jobs:
       actions: read
     outputs:
       upstream_verified: ${{ steps.verify.outputs.upstream_verified }}
+      checkout_sha: ${{ steps.verify.outputs.checkout_sha }}
+      source_ref_name: ${{ steps.verify.outputs.source_ref_name }}
     steps:
       - name: Verify upstream daily-build run
         id: verify
@@ -496,14 +531,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_RUN_ID: ${{ github.event.inputs.upstream_run_id }}
+          CHECKOUT_REF: ${{ github.event.inputs.checkout_ref }}
+          INPUT_SOURCE_REF_NAME: ${{ github.event.inputs.source_ref_name || github.ref_name }}
+          INPUT_BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ github.event.inputs.build_bundle_version }}
+          INPUT_ALLOW_SKIP_GPG: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
+          INPUT_UPLOAD_MAS: ${{ github.event.inputs.upload_mas_to_testflight || 'true' }}
+          INPUT_UPLOAD_SNAP: ${{ github.event.inputs.upload_snap_to_store || 'false' }}
         run: |
           set -euo pipefail
 
+          if [[ ! "$INPUT_SOURCE_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::source_ref_name contains unsupported characters (${INPUT_SOURCE_REF_NAME})"
+            exit 1
+          fi
+
+          if [[ -n "$CHECKOUT_REF" && ! "$CHECKOUT_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::checkout_ref must be a 40-character lowercase hex commit SHA (${CHECKOUT_REF})"
+            exit 1
+          fi
+
+          # Manual dispatches (no upstream_run_id) may only package the
+          # dispatch SHA itself, so Windows/macOS signing and MAS/Snap
+          # publishing can never be directed at a historical ancestor.
           if [[ -z "$UPSTREAM_RUN_ID" ]]; then
+            if [[ -n "$CHECKOUT_REF" && "$CHECKOUT_REF" != "$GITHUB_SHA" ]]; then
+              echo "::error::Manual dispatch cannot override checkout_ref (${CHECKOUT_REF}) to differ from dispatch SHA (${GITHUB_SHA}) without a verified upstream_run_id"
+              exit 1
+            fi
             echo "upstream_verified=false" >> "$GITHUB_OUTPUT"
-            echo "No upstream_run_id input; Windows signing stays limited to release refs."
+            echo "checkout_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "source_ref_name=${INPUT_SOURCE_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "No upstream_run_id input; packaging dispatch SHA ${GITHUB_SHA}."
             exit 0
           fi
+
           if [[ ! "$UPSTREAM_RUN_ID" =~ ^[0-9]+$ ]]; then
             echo "::error::upstream_run_id must be numeric"
             exit 1
@@ -514,9 +576,18 @@ jobs:
           head_repo=$(jq -r '.head_repository.full_name // ""' <<<"$run")
           head_branch=$(jq -r '.head_branch // ""' <<<"$run")
           head_sha=$(jq -r '.head_sha' <<<"$run")
+          upstream_started_at=$(jq -r '.run_started_at // .created_at // ""' <<<"$run")
 
-          if [[ "$workflow_path" != ".github/workflows/daily-build.yml" ]]; then
-            echo "::error::Run ${UPSTREAM_RUN_ID} is not a daily-build run (${workflow_path})"
+          is_daily_build="false"
+          if [[ "$workflow_path" == ".github/workflows/daily-build.yml" ]]; then
+            is_daily_build="true"
+          elif [[ "$workflow_path" == ".github/workflows/daily-build-dev.yml" ]]; then
+            if [[ "$INPUT_UPLOAD_MAS" == "true" || "$INPUT_UPLOAD_SNAP" == "true" ]]; then
+              echo "::error::daily-build-dev run ${UPSTREAM_RUN_ID} cannot enable TestFlight or Snap Store uploads"
+              exit 1
+            fi
+          else
+            echo "::error::Run ${UPSTREAM_RUN_ID} is not a daily-build or daily-build-dev run (${workflow_path})"
             exit 1
           fi
           if [[ "$head_repo" != "$GITHUB_REPOSITORY" ]]; then
@@ -525,6 +596,67 @@ jobs:
           fi
           if [[ "$head_branch" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::Run ${UPSTREAM_RUN_ID} built ${head_branch}, but this dispatch packages ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          if [[ "$INPUT_SOURCE_REF_NAME" != "$head_branch" ]]; then
+            echo "::error::source_ref_name (${INPUT_SOURCE_REF_NAME}) must match upstream run branch (${head_branch})"
+            exit 1
+          fi
+
+          # Bind upstream_run_id to this dispatch via timestamp proximity and
+          # the upstream run's immutable workflow-params artifact so a caller
+          # cannot replay an unrelated run ID to authorize an old snapshot.
+          # Using run_started_at (upstream attempt start) and this run's
+          # created_at keeps both upstream daily-build reruns and downstream
+          # release-desktop-all reruns valid.
+          this_created_at=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq '.created_at // ""')
+          if [[ -z "$upstream_started_at" || -z "$this_created_at" ]]; then
+            echo "::error::Failed to resolve timestamps for upstream run ${UPSTREAM_RUN_ID} or current run ${GITHUB_RUN_ID}"
+            exit 1
+          fi
+          upstream_epoch=$(date -u -d "$upstream_started_at" +%s)
+          this_epoch=$(date -u -d "$this_created_at" +%s)
+          age_seconds=$(( this_epoch - upstream_epoch ))
+          if (( age_seconds < 0 || age_seconds > 900 )); then
+            echo "::error::Run ${UPSTREAM_RUN_ID} (${upstream_started_at}) is not bound to this dispatch (${this_created_at}, delta=${age_seconds}s)"
+            exit 1
+          fi
+
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Upstream run ${UPSTREAM_RUN_ID} has no active workflow-params artifact to bind build parameters"
+            exit 1
+          fi
+          params_zip="${RUNNER_TEMP}/upstream-workflow-params.zip"
+          params_dir="${RUNNER_TEMP}/upstream-workflow-params"
+          rm -rf "$params_zip" "$params_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+          unzip -qo "$params_zip" -d "$params_dir"
+          params_file="${params_dir}/params.env"
+          if [[ ! -f "$params_file" ]]; then
+            echo "::error::Upstream workflow-params artifact for run ${UPSTREAM_RUN_ID} is missing params.env"
+            exit 1
+          fi
+          upstream_build_number=""
+          upstream_bundle_version=""
+          upstream_allow_skip_gpg=""
+          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
+            case "$key" in
+              WORKFLOW_BUILD_NUMBER) upstream_build_number="$value" ;;
+              WORKFLOW_BUNDLE_VERSION) upstream_bundle_version="$value" ;;
+              ONEKEY_ALLOW_SKIP_GPG_VERIFICATION) upstream_allow_skip_gpg="$value" ;;
+            esac
+          done < "$params_file"
+          rm -rf "$params_zip" "$params_dir"
+
+          if [[ "$INPUT_BUILD_NUMBER" != "$upstream_build_number" || "$INPUT_BUILD_BUNDLE_VERSION" != "$upstream_bundle_version" || "$INPUT_ALLOW_SKIP_GPG" != "$upstream_allow_skip_gpg" ]]; then
+            echo "::error::Dispatch inputs do not match upstream run ${UPSTREAM_RUN_ID} workflow-params"
+            exit 1
+          fi
+
+          if [[ -n "$CHECKOUT_REF" && "$head_sha" != "$CHECKOUT_REF" ]]; then
+            echo "::error::Run ${UPSTREAM_RUN_ID} built ${head_sha}, which does not match checkout_ref ${CHECKOUT_REF}"
             exit 1
           fi
           if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
@@ -537,9 +669,12 @@ jobs:
               exit 1
             fi
           fi
+          target_sha="$head_sha"
 
-          echo "upstream_verified=true" >> "$GITHUB_OUTPUT"
-          echo "Verified daily-build run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME}."
+          echo "upstream_verified=${is_daily_build}" >> "$GITHUB_OUTPUT"
+          echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
+          echo "source_ref_name=${head_branch}" >> "$GITHUB_OUTPUT"
+          echo "Verified ${workflow_path} run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME} at ${target_sha} (upstream_verified=${is_daily_build})."
 
   # ═══════════════════════════════════════════════════
   # Windows runner: Win NSIS + WinMS (Microsoft Store)
@@ -555,21 +690,23 @@ jobs:
     # breaking every native module rebuild during `install-app-deps`.
     runs-on: windows-2022
     # The AWS signing role trusts only this environment's OIDC subject.
-    # Release refs sign by ref name; a daily-build dispatch signs only after
+    # Release refs sign by ref name only when packaging the dispatch SHA itself;
+    # a daily-build dispatch signs a pinned ancestor only after
     # `windows-signing-source` verified its upstream run against the GitHub API.
-    environment: ${{ ((github.repository == 'OneKeyHQ/app-monorepo' && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || needs.windows-signing-source.outputs.upstream_verified == 'true') && 'windows-release-signing' || '' }}
+    environment: ${{ ((github.repository == 'OneKeyHQ/app-monorepo' && needs.windows-signing-source.outputs.checkout_sha == github.sha && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || needs.windows-signing-source.outputs.upstream_verified == 'true') && 'windows-release-signing' || '' }}
     strategy:
       matrix:
         node-version: [24.x]
     env:
       NODE_ENV: production
       YARN_ENABLE_GLOBAL_CACHE: true
-      WIN_HSM_SIGNING_ENABLED: ${{ (github.repository == 'OneKeyHQ/app-monorepo' && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || needs.windows-signing-source.outputs.upstream_verified == 'true' }}
+      WIN_HSM_SIGNING_ENABLED: ${{ (github.repository == 'OneKeyHQ/app-monorepo' && needs.windows-signing-source.outputs.checkout_sha == github.sha && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || needs.windows-signing-source.outputs.upstream_verified == 'true' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -612,7 +749,10 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          build_number: ${{ needs.renderer.outputs.build_number }}
+          build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
           sentry_token: ${{ secrets.SENTRY_TOKEN }}
@@ -626,11 +766,14 @@ jobs:
 
       - name: Align version with renderer build
         shell: pwsh
+        env:
+          PINNED_SHA: ${{ needs.windows-signing-source.outputs.checkout_sha }}
         run: |
+          "WORKFLOW_GITHUB_SHA=$($env:PINNED_SHA)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "BUILD_BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "BUILD_APP_VERSION=${{ needs.renderer.outputs.build_app_version }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          (Get-Content .env) -replace '^BUNDLE_VERSION=.*', "BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" -replace '^CI_BUILD_NUMBER=.*', "CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" | Set-Content .env
+          (Get-Content .env) -replace '^GITHUB_SHA=.*', "GITHUB_SHA=$($env:PINNED_SHA)" -replace '^BUNDLE_VERSION=.*', "BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" -replace '^CI_BUILD_NUMBER=.*', "CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" -replace '^SENTRY_RELEASE_NAME=.*', "SENTRY_RELEASE_NAME=$($env:GITHUB_TAG)-${{ needs.renderer.outputs.build_number }}" | Set-Content .env
 
       - name: Warn if GPG verification is skipped
         if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
@@ -703,7 +846,7 @@ jobs:
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: desktop-renderer-${{ github.sha }}
+          name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: ./apps/desktop/app/build/
 
       - name: Install Jsign for AWS KMS signing
@@ -820,7 +963,7 @@ jobs:
         if: steps.phase1_nsis.outcome == 'success' && steps.phase1_signature.outcome == 'success' && steps.phase1_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-win-x64-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
+          name: onekey-desktop-win-x64-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
           path: |
             ./apps/desktop/build-electron/*-x64.exe
 
@@ -828,7 +971,7 @@ jobs:
         if: steps.phase1_nsis.outcome == 'success' && steps.phase1_signature.outcome == 'success' && steps.phase1_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-win-arm64-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
+          name: onekey-desktop-win-arm64-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
           path: |
             ./apps/desktop/build-electron/*-arm64.exe
 
@@ -836,7 +979,7 @@ jobs:
         if: steps.phase1_nsis.outcome == 'success' && steps.phase1_signature.outcome == 'success' && steps.phase1_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-win-universal-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
+          name: onekey-desktop-win-universal-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
           path: |
             ./apps/desktop/build-electron/*.exe
             !./apps/desktop/build-electron/*-x64.exe
@@ -846,7 +989,7 @@ jobs:
         if: env.WIN_HSM_SIGNING_ENABLED == 'true' && steps.phase1_nsis.outcome == 'success' && steps.phase1_signature.outcome == 'success' && steps.phase1_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-win-autoupdate-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-win-autoupdate-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*.yml
 
@@ -962,7 +1105,7 @@ jobs:
         if: always() && steps.phase2_winms.outcome == 'success' && steps.phase2_signature.outcome == 'success' && steps.phase2_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-winms-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
+          name: onekey-desktop-winms-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}${{ env.WIN_HSM_SIGNING_ENABLED != 'true' && '-unsigned' || '' }}
           path: |
             ./apps/desktop/build-electron/*.exe
             !./apps/desktop/build-electron/*-x64.exe
@@ -1003,7 +1146,7 @@ jobs:
   # Linux runner: AppImage + Snap (amd64 + arm64)
   # ═══════════════════════════════════════════════════
   package-linux:
-    needs: [renderer, private-fonts]
+    needs: [renderer, private-fonts, windows-signing-source]
     strategy:
       matrix:
         node-version: [24.x]
@@ -1024,6 +1167,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -1071,7 +1215,10 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env'
-          source_ref_name: ${{ env.SOURCE_REF_NAME }}
+          source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          source_sha: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          build_number: ${{ needs.renderer.outputs.build_number }}
+          build_bundle_version: ${{ needs.renderer.outputs.build_bundle_version }}
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
           sentry_token: ${{ secrets.SENTRY_TOKEN }}
@@ -1084,12 +1231,34 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Align version with renderer build
+        env:
+          PINNED_SHA: ${{ needs.windows-signing-source.outputs.checkout_sha }}
+          VERIFIED_TAG: ${{ needs.windows-signing-source.outputs.source_ref_name }}
+          RENDERER_BUILD_NUMBER: ${{ needs.renderer.outputs.build_number }}
+          RENDERER_BUNDLE_VERSION: ${{ needs.renderer.outputs.build_bundle_version }}
+          RENDERER_APP_VERSION: ${{ needs.renderer.outputs.build_app_version }}
         run: |
-          echo "BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}" >> $GITHUB_ENV
-          echo "BUILD_APP_VERSION=${{ needs.renderer.outputs.build_app_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ needs.renderer.outputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ needs.renderer.outputs.build_number }}/" .env
+          set -euo pipefail
+          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${RENDERER_BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUILD_BUNDLE_VERSION=${RENDERER_BUNDLE_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_APP_VERSION=${RENDERER_APP_VERSION}" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([
+              ["GITHUB_SHA", process.env.PINNED_SHA],
+              ["BUNDLE_VERSION", process.env.RENDERER_BUNDLE_VERSION],
+              ["CI_BUILD_NUMBER", process.env.RENDERER_BUILD_NUMBER],
+              ["SENTRY_RELEASE_NAME", `${process.env.VERIFIED_TAG}-${process.env.RENDERER_BUILD_NUMBER}`],
+            ]);
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Warn if GPG verification is skipped
         if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
@@ -1181,7 +1350,7 @@ jobs:
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: desktop-renderer-${{ github.sha }}
+          name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: ./apps/desktop/app/build/
 
       # ── Phase 1: AppImage ──
@@ -1268,7 +1437,7 @@ jobs:
         if: always() && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-linux-appimage-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-linux-appimage-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron-appimage/*.AppImage
 
@@ -1276,7 +1445,7 @@ jobs:
         if: always() && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-linux-autoupdate-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-linux-autoupdate-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron-appimage/*.yml
 
@@ -1299,7 +1468,7 @@ jobs:
         if: always() && steps.phase2_snap.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: onekey-desktop-snap-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: onekey-desktop-snap-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/build-electron/*.snap
 
