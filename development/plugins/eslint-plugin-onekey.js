@@ -412,6 +412,7 @@ const FROZEN_SIMPLE_DB_ENTITY_NAMES = new Set([
   'dappConnection',
   'deFi',
   'defaultWalletSettings',
+  'deviceWarranty',
   'earnData',
   'earnExtraData',
   'earnOrders',
