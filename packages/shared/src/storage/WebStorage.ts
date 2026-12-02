@@ -83,8 +83,7 @@ async function migrateFromLegacyStorage({
   }
   const legacyStorage = await createLegacyStorage();
   const keys = await legacyStorage.getAllKeys(undefined);
-  for (const key of keys) {
-    if (!key.startsWith(legacyKeyPrefix)) continue;
+  for (const key of keys.filter((item) => item.startsWith(legacyKeyPrefix))) {
     const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);
       if (!value) return;
