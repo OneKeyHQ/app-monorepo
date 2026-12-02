@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,7 +19,8 @@ import {
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import { rootNavigationRef, useBackSwipeEdgeWidth } from '@onekeyhq/components';
+import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
@@ -373,15 +375,30 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
     ],
   );
 
+  // The chart leaves the start edge to the swipe-back of the screen it is on,
+  // whichever page hosts it. The fullscreen chart renders outside this
+  // provider, on its own page, and keeps the whole edge.
+  const pageGestureContext = useContext(HeaderScrollGestureContext);
+  const backSwipeEdgeWidth = useBackSwipeEdgeWidth();
+  const gestureContext = useMemo(
+    () =>
+      backSwipeEdgeWidth > pageGestureContext.excludeStartEdgeWidth
+        ? { ...pageGestureContext, excludeStartEdgeWidth: backSwipeEdgeWidth }
+        : pageGestureContext,
+    [backSwipeEdgeWidth, pageGestureContext],
+  );
+
   return (
-    <TradingViewNativeFullscreenTransitionContext.Provider value={transition}>
-      <TradingViewNativeContainer
-        {...containerProps}
-        isNativeChartFullscreen={isFullscreen}
-        onNativeChartFullscreenChange={
-          onNativeChartFullscreenChange ? handleFullscreenChange : undefined
-        }
-      />
-    </TradingViewNativeFullscreenTransitionContext.Provider>
+    <HeaderScrollGestureContext.Provider value={gestureContext}>
+      <TradingViewNativeFullscreenTransitionContext.Provider value={transition}>
+        <TradingViewNativeContainer
+          {...containerProps}
+          isNativeChartFullscreen={isFullscreen}
+          onNativeChartFullscreenChange={
+            onNativeChartFullscreenChange ? handleFullscreenChange : undefined
+          }
+        />
+      </TradingViewNativeFullscreenTransitionContext.Provider>
+    </HeaderScrollGestureContext.Provider>
   );
 }
