@@ -3856,6 +3856,20 @@ class ServiceSend extends ServiceBase {
   // Contract-based OneToMany bulk send (EVM/TRON): split recipients into
   // chunks so each tx stays under per-tx gas/energy limits. Nonces chain from
   // prevNonce (e.g. after approve txs); uuids let retries skip sent chunks.
+  // The split rule of a OneToMany bulk send: the amounts page announces the
+  // tx count with it and prepareBulkSendTransferTxs splits by it.
+  @backgroundMethod()
+  async getBulkSendMaxTransfersPerTx(params: {
+    networkId: string;
+    accountId: string;
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { networkId, accountId, isNativeToken, isSameAmount } = params;
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    return vault.getBulkSendMaxTransfersPerTx({ isNativeToken, isSameAmount });
+  }
+
   @backgroundMethod()
   @toastIfError()
   async prepareBulkSendTransferTxs(params: {
@@ -3902,11 +3916,15 @@ class ServiceSend extends ServiceBase {
       });
       prevNonce = Math.max(usedNonce, nextNonce - 1);
     }
-    const { bulkSendMaxTransfersPerTx } =
-      await this.backgroundApi.serviceNetwork.getVaultSettings({ networkId });
+    const maxTransfersPerTx = await this.getBulkSendMaxTransfersPerTx({
+      networkId,
+      accountId,
+      isNativeToken: Boolean(transfersInfo[0]?.tokenInfo?.isNative),
+      isSameAmount: bulkSendUtils.isSameAmountTransfers(transfersInfo),
+    });
     const [firstChunk, ...restChunks] = bulkSendUtils.chunkBulkSendTransfers(
       transfersInfo,
-      bulkSendMaxTransfersPerTx,
+      maxTransfersPerTx,
     );
     if (!firstChunk) return [];
     const prepareChunk = (chunkTransfers: ITransferInfo[], nonce?: number) =>

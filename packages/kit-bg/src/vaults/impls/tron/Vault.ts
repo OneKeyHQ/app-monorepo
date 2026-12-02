@@ -12,6 +12,7 @@ import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import {
+  TRON_FALLBACK_ENERGY_PRICE,
   TRON_SOURCE_FLAG_MAINNET,
   TRON_SOURCE_FLAG_TESTNET,
   TRON_TX_EXPIRATION_TIME,
@@ -25,6 +26,7 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import chainResourceUtils from '@onekeyhq/shared/src/utils/chainResourceUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import contractUtils from '@onekeyhq/shared/src/utils/contractUtils';
@@ -66,6 +68,10 @@ import { VaultBase } from '../../base/VaultBase';
 import { EEarlierBroadcastAttempt } from '../../types';
 import { EErc20MethodSelectors } from '../evm/decoder/abi';
 
+import {
+  getTronBulkSendFeeLimit,
+  getTronBulkSendMaxTransfersPerTx,
+} from './bulkSendUtils';
 import { KeyringExternal } from './KeyringExternal';
 import { KeyringHardware } from './KeyringHardware';
 import { KeyringHardwareKeystone } from './KeyringHardwareKeystone';
@@ -391,7 +397,6 @@ export default class Vault extends VaultBase {
       );
     }
 
-    const network = await this.getNetwork();
     const firstTransfer = transfersInfo[0];
     const { from, tokenInfo } = firstTransfer;
 
@@ -401,9 +406,7 @@ export default class Vault extends VaultBase {
       );
     }
 
-    // Check if all amounts are the same
-    const firstAmount = firstTransfer.amount;
-    const isSameAmount = transfersInfo.every((t) => t.amount === firstAmount);
+    const isSameAmount = bulkSendUtils.isSameAmountTransfers(transfersInfo);
 
     if (tokenInfo.isNative) {
       return this._buildNativeBatchTransfer({
@@ -423,28 +426,124 @@ export default class Vault extends VaultBase {
     });
   }
 
-  private async _buildNativeBatchTransfer(params: {
-    transfersInfo: ITransferInfo[];
-    from: string;
-    contractAddress: string;
+  override async getBulkSendMaxTransfersPerTx(params: {
+    isNativeToken: boolean;
     isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    const device = accountUtils.isHwAccount({ accountId: this.accountId })
+      ? await this.backgroundApi.serviceAccount.getAccountDeviceSafe({
+          accountId: this.accountId,
+        })
+      : null;
+    return getTronBulkSendMaxTransfersPerTx({
+      maxTransfersPerTx: bulkSendMaxTransfersPerTx,
+      deviceType: device?.deviceType,
+      ...params,
+    });
+  }
+
+  private _energyPriceCache:
+    | { price: Promise<number | undefined>; fetchedAt: number }
+    | undefined;
+
+  // sun per energy. A large list builds its txs in parallel, so they share
+  // one lookup.
+  private async _getEnergyPrice(): Promise<number> {
+    let cache = this._energyPriceCache;
+    if (
+      !cache ||
+      Date.now() - cache.fetchedAt >=
+        timerUtils.getTimeDurationMs({ minute: 1 })
+    ) {
+      cache = { price: this._fetchEnergyPrice(), fetchedAt: Date.now() };
+      this._energyPriceCache = cache;
+    }
+    const price = await cache.price;
+    if (price === undefined && this._energyPriceCache === cache) {
+      // A failed lookup is not kept: the next tx asks the node again
+      this._energyPriceCache = undefined;
+    }
+    return price ?? TRON_FALLBACK_ENERGY_PRICE;
+  }
+
+  private async _fetchEnergyPrice(): Promise<number | undefined> {
+    try {
+      const [price] =
+        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>(
+          {
+            networkId: this.networkId,
+            body: [
+              {
+                route: 'rpc',
+                params: { method: 'eth_gasPrice', params: [] },
+              },
+            ],
+          },
+        );
+      const energyPrice = new BigNumber(price);
+      if (energyPrice.isFinite() && energyPrice.gt(0)) {
+        return energyPrice.toNumber();
+      }
+    } catch (e) {
+      console.error('fetchEnergyPrice ERROR:', e);
+    }
+    return undefined;
+  }
+
+  private async _getBatchTransferFeeLimit(params: {
+    encodedTx: IEncodedTxTron;
+    from: string;
+    transferCount: number;
+  }): Promise<number> {
+    const { encodedTx, from, transferCount } = params;
+    const [energyPrice, requiredEnergy] = await Promise.all([
+      this._getEnergyPrice(),
+      // The simulation behind the estimate fails while the approval this
+      // call spends is not on chain yet; the limit then assumes the most a
+      // transfer is known to cost.
+      this.estimateFee({
+        accountId: this.accountId,
+        networkId: this.networkId,
+        accountAddress: from,
+        encodedTx,
+      }).then(
+        (resp) => resp.data.data.feeTron?.[0]?.requiredEnergy,
+        () => undefined,
+      ),
+    ]);
+    return getTronBulkSendFeeLimit({
+      requiredEnergy,
+      transferCount,
+      energyPrice,
+    });
+  }
+
+  // Builds a call of the bulk send contract whose fee limit follows the
+  // batch. The limit caps the energy of the whole tx, staked and rented
+  // energy included, so under the 150 TRX TronWeb gives by default a larger
+  // batch ends in OUT_OF_ENERGY however much energy the account holds
+  // (OK-68314).
+  private async _buildBatchTransferTx(params: {
+    contractAddress: string;
+    methodSignature: string;
+    callValue?: string;
+    parameters: { type: string; value: unknown }[];
+    from: string;
+    transferCount: number;
+    errorMessage: string;
   }): Promise<IEncodedTxTron> {
-    const { transfersInfo, from, contractAddress, isSameAmount } = params;
+    const {
+      contractAddress,
+      methodSignature,
+      callValue,
+      parameters,
+      from,
+      transferCount,
+      errorMessage,
+    } = params;
 
-    const network = await this.getNetwork();
-
-    const recipients = transfersInfo.map((t) => t.to);
-
-    if (isSameAmount) {
-      // Use sendTRXSameAmount for better energy efficiency
-      const amountOnChain = chainValueUtils.convertAmountToChainValue({
-        network,
-        value: transfersInfo[0].amount,
-      });
-      const totalValue = new BigNumber(amountOnChain)
-        .times(transfersInfo.length)
-        .toFixed();
-
+    const build = async (feeLimit?: number) => {
       const [
         {
           result: { result },
@@ -462,28 +561,76 @@ export default class Vault extends VaultBase {
               method: 'transactionBuilder.triggerSmartContract',
               params: [
                 contractAddress,
-                'sendTRXSameAmount(address[],uint256)',
-                { callValue: totalValue },
-                [
-                  { type: 'address[]', value: recipients },
-                  { type: 'uint256', value: amountOnChain },
-                ],
+                methodSignature,
+                {
+                  ...(callValue ? { callValue } : null),
+                  ...(feeLimit ? { feeLimit } : null),
+                },
+                parameters,
                 from,
               ],
             },
           },
         ],
       });
-
       if (!result) {
-        throw new OneKeyInternalError(
-          'Unable to build native batch transfer transaction',
-        );
+        throw new OneKeyInternalError(errorMessage);
       }
+      return transaction;
+    };
 
-      return this._extendTxExpiration({
-        transaction,
-        expiration: TRON_TX_EXPIRATION_TIME,
+    // The fee limit is no input of the simulation, so the call is built
+    // first and built again only when it needs more than it came with.
+    let transaction = await build();
+    const feeLimit = await this._getBatchTransferFeeLimit({
+      encodedTx: transaction,
+      from,
+      transferCount,
+    });
+    if (feeLimit > Number(transaction.raw_data.fee_limit ?? 0)) {
+      transaction = await build(feeLimit);
+    }
+
+    return this._extendTxExpiration({
+      transaction,
+      expiration: TRON_TX_EXPIRATION_TIME,
+    });
+  }
+
+  private async _buildNativeBatchTransfer(params: {
+    transfersInfo: ITransferInfo[];
+    from: string;
+    contractAddress: string;
+    isSameAmount: boolean;
+  }): Promise<IEncodedTxTron> {
+    const { transfersInfo, from, contractAddress, isSameAmount } = params;
+
+    const network = await this.getNetwork();
+
+    const recipients = transfersInfo.map((t) => t.to);
+    const errorMessage = 'Unable to build native batch transfer transaction';
+
+    if (isSameAmount) {
+      // Use sendTRXSameAmount for better energy efficiency
+      const amountOnChain = chainValueUtils.convertAmountToChainValue({
+        network,
+        value: transfersInfo[0].amount,
+      });
+      const totalValue = new BigNumber(amountOnChain)
+        .times(transfersInfo.length)
+        .toFixed();
+
+      return this._buildBatchTransferTx({
+        contractAddress,
+        methodSignature: 'sendTRXSameAmount(address[],uint256)',
+        callValue: totalValue,
+        parameters: [
+          { type: 'address[]', value: recipients },
+          { type: 'uint256', value: amountOnChain },
+        ],
+        from,
+        transferCount: transfersInfo.length,
+        errorMessage,
       });
     }
 
@@ -508,42 +655,14 @@ export default class Vault extends VaultBase {
       t.amount,
     ]);
 
-    const [
-      {
-        result: { result },
-        transaction,
-      },
-    ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-      result: { result: boolean };
-      transaction: Types.Transaction;
-    }>({
-      networkId: this.networkId,
-      body: [
-        {
-          route: 'tronweb',
-          params: {
-            method: 'transactionBuilder.triggerSmartContract',
-            params: [
-              contractAddress,
-              'sendTRX((address,uint256)[])',
-              { callValue: totalValue },
-              [{ type: '(address,uint256)[]', value: transferTuples }],
-              from,
-            ],
-          },
-        },
-      ],
-    });
-
-    if (!result) {
-      throw new OneKeyInternalError(
-        'Unable to build native batch transfer transaction',
-      );
-    }
-
-    return this._extendTxExpiration({
-      transaction,
-      expiration: TRON_TX_EXPIRATION_TIME,
+    return this._buildBatchTransferTx({
+      contractAddress,
+      methodSignature: 'sendTRX((address,uint256)[])',
+      callValue: totalValue,
+      parameters: [{ type: '(address,uint256)[]', value: transferTuples }],
+      from,
+      transferCount: transfersInfo.length,
+      errorMessage,
     });
   }
 
@@ -576,6 +695,7 @@ export default class Vault extends VaultBase {
     const isUSDT = tokenInfo.address === USDTAddress;
 
     const recipients = transfersInfo.map((t) => t.to);
+    const errorMessage = 'Unable to build token batch transfer transaction';
 
     // Use ViaContract by default (fewer notifications for sender).
     // Fall back to direct transferFrom for fee-on-transfer tokens.
@@ -587,51 +707,20 @@ export default class Vault extends VaultBase {
         value: transfersInfo[0].amount,
       });
 
-      const methodSignature =
-        isFeeOnTransfer || isUSDT
-          ? 'sendTRC20SameAmount(address,address[],uint256)'
-          : 'sendTRC20SameAmountViaContract(address,address[],uint256)';
-
-      const [
-        {
-          result: { result },
-          transaction,
-        },
-      ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-        result: { result: boolean };
-        transaction: Types.Transaction;
-      }>({
-        networkId: this.networkId,
-        body: [
-          {
-            route: 'tronweb',
-            params: {
-              method: 'transactionBuilder.triggerSmartContract',
-              params: [
-                contractAddress,
-                methodSignature,
-                {},
-                [
-                  { type: 'address', value: tokenInfo.address },
-                  { type: 'address[]', value: recipients },
-                  { type: 'uint256', value: amountOnChain },
-                ],
-                from,
-              ],
-            },
-          },
+      return this._buildBatchTransferTx({
+        contractAddress,
+        methodSignature:
+          isFeeOnTransfer || isUSDT
+            ? 'sendTRC20SameAmount(address,address[],uint256)'
+            : 'sendTRC20SameAmountViaContract(address,address[],uint256)',
+        parameters: [
+          { type: 'address', value: tokenInfo.address },
+          { type: 'address[]', value: recipients },
+          { type: 'uint256', value: amountOnChain },
         ],
-      });
-
-      if (!result) {
-        throw new OneKeyInternalError(
-          'Unable to build token batch transfer transaction',
-        );
-      }
-
-      return this._extendTxExpiration({
-        transaction,
-        expiration: TRON_TX_EXPIRATION_TIME,
+        from,
+        transferCount: transfersInfo.length,
+        errorMessage,
       });
     }
 
@@ -651,50 +740,19 @@ export default class Vault extends VaultBase {
       t.amount,
     ]);
 
-    const methodSignature =
-      isFeeOnTransfer || isUSDT
-        ? 'sendTRC20(address,(address,uint256)[])'
-        : 'sendTRC20ViaContract(address,(address,uint256)[])';
-
-    const [
-      {
-        result: { result },
-        transaction,
-      },
-    ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-      result: { result: boolean };
-      transaction: Types.Transaction;
-    }>({
-      networkId: this.networkId,
-      body: [
-        {
-          route: 'tronweb',
-          params: {
-            method: 'transactionBuilder.triggerSmartContract',
-            params: [
-              contractAddress,
-              methodSignature,
-              {},
-              [
-                { type: 'address', value: tokenInfo.address },
-                { type: '(address,uint256)[]', value: transferTuples },
-              ],
-              from,
-            ],
-          },
-        },
+    return this._buildBatchTransferTx({
+      contractAddress,
+      methodSignature:
+        isFeeOnTransfer || isUSDT
+          ? 'sendTRC20(address,(address,uint256)[])'
+          : 'sendTRC20ViaContract(address,(address,uint256)[])',
+      parameters: [
+        { type: 'address', value: tokenInfo.address },
+        { type: '(address,uint256)[]', value: transferTuples },
       ],
-    });
-
-    if (!result) {
-      throw new OneKeyInternalError(
-        'Unable to build token batch transfer transaction',
-      );
-    }
-
-    return this._extendTxExpiration({
-      transaction,
-      expiration: TRON_TX_EXPIRATION_TIME,
+      from,
+      transferCount: transfersInfo.length,
+      errorMessage,
     });
   }
 

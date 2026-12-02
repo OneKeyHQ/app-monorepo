@@ -443,6 +443,7 @@ export type IVaultSettings = {
   // Max recipients per OneToMany bulk send tx (contract call or native batch).
   // Larger lists are split into multiple txs to stay under per-tx limits.
   // Leave unset when the vault splits by other means (e.g. SOL tx size).
+  // An account may allow fewer: read vault.getBulkSendMaxTransfersPerTx().
   bulkSendMaxTransfersPerTx?: number;
 };
 

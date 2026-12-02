@@ -381,15 +381,11 @@ describe('ServiceSend.batchSignAndSendTransaction sentTxsTrackingId', () => {
     ).rejects.toThrow('history write failed');
 
     Object.assign(backgroundApi, {
-      serviceNetwork: {
-        getVaultSettings: jest
-          .fn()
-          .mockResolvedValue({ bulkSendMaxTransfersPerTx: 200 }),
-      },
       serviceAccount: {
         getAccount: jest.fn().mockResolvedValue({ address: '0xfrom' }),
       },
     });
+    jest.spyOn(service, 'getBulkSendMaxTransfersPerTx').mockResolvedValue(200);
     // The pending tx is neither on chain nor in history yet
     jest.spyOn(service, 'getNextNonce').mockResolvedValue(6);
     const prepare = jest
@@ -415,15 +411,11 @@ describe('ServiceSend.batchSignAndSendTransaction sentTxsTrackingId', () => {
   test('bulk send rebuild starts above the nonce of a kept tx whose outcome is unknown', async () => {
     const { service, backgroundApi } = makeService();
     Object.assign(backgroundApi, {
-      serviceNetwork: {
-        getVaultSettings: jest
-          .fn()
-          .mockResolvedValue({ bulkSendMaxTransfersPerTx: 200 }),
-      },
       serviceAccount: {
         getAccount: jest.fn().mockResolvedValue({ address: '0xfrom' }),
       },
     });
+    jest.spyOn(service, 'getBulkSendMaxTransfersPerTx').mockResolvedValue(200);
     // The kept tx (nonce 7) may sit in a mempool no lookup of ours sees: the
     // chain still reports 7 as the next nonce and local history has nothing
     jest.spyOn(service, 'getNextNonce').mockResolvedValue(7);
