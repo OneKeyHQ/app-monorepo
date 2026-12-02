@@ -456,9 +456,12 @@ jest.mock('../../../hooks/useEtherFiLegacyActionGuard', () => ({
 jest.mock('../../../hooks/useFitModalHeight', () => ({
   easeModalHeightChanges: jest.fn(),
 }));
-jest.mock('../../../router', () => ({
-  preloadEarnPayWithTokenSelect: jest.fn(async () => undefined),
-}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/pages/EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect',
+  () => ({
+    preloadEarnPayWithTokenSelect: jest.fn(async () => undefined),
+  }),
+);
 jest.mock('../../../components/EarnRiskWarningDialog', () => ({
   useEarnRiskWarningGate: () => async () => true,
 }));

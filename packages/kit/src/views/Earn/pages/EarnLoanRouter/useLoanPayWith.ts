@@ -31,7 +31,7 @@ import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
-import { preloadEarnPayWithTokenSelect } from '../../../Staking/router';
+import { preloadEarnPayWithTokenSelect } from '../EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect';
 import {
   getEarnFunding,
   refreshEarnFunding,

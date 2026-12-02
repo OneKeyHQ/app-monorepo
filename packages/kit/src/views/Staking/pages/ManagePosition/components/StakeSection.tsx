@@ -39,6 +39,7 @@ import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/views/Earn/pages/EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect';
 import {
   reconcileEarnFundingContinuation,
   reserveEarnFundingContinuation,
@@ -127,7 +128,6 @@ import { useEtherFiStakeApproval } from '../../../hooks/useEtherFiStakeApproval'
 import { easeModalHeightChanges } from '../../../hooks/useFitModalHeight';
 import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
-import { preloadEarnPayWithTokenSelect } from '../../../router';
 import {
   resolveEarnStakeRequestSymbol,
   resolveEarnStakeType,

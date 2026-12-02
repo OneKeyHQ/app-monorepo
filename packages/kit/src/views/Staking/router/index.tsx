@@ -12,6 +12,7 @@ import { ModalAssetDetailsStack } from '../../AssetDetails/router';
 import { EARN_GUIDE_MODAL_SIZE } from '../../Earn/components/desktopHome/earnGuide.utils';
 import { EARN_ASSET_SELECT_SIZE } from '../../Earn/pages/EarnAssetSelect/earnAssetSelectSize';
 import { EARN_LOAN_MODAL_SIZE } from '../../Earn/pages/EarnLoanRouter/loanRouterModal';
+import { EarnPayWithTokenSelect } from '../../Earn/pages/EarnPayWithTokenSelect/lazyEarnPayWithTokenSelect';
 import {
   EARN_DESKTOP_OFFERS_MODAL_WIDTH,
   EARN_OFFERS_MODAL_WIDTH,
@@ -56,16 +57,6 @@ const EarnGuide = LazyLoad(
 // route itself: its first open then renders at once instead of suspending,
 // which holds the modal back a few hundred ms more
 export const preloadEarnGuide = () => EarnGuide.preload();
-
-const EarnPayWithTokenSelect = LazyLoad(
-  () =>
-    import(
-      /* webpackChunkName: "defi-asset-pickers" */ '@onekeyhq/kit/src/views/Earn/pages/EarnPayWithTokenSelect'
-    ),
-);
-// Loaded while a deposit form with Pay with shows, the same way
-export const preloadEarnPayWithTokenSelect = () =>
-  EarnPayWithTokenSelect.preload();
 
 const EarnLoanRouter = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
