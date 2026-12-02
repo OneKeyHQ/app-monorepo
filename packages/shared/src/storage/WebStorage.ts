@@ -106,8 +106,10 @@ async function migrateFromLegacyStorage({
     };
     // Keep the legacy read and destination commit inside the same reset fence.
     if (
-      key === `${EWebStorageKeyPrefix.SimpleDB}lightning` ||
-      key === `${EWebStorageKeyPrefix.SimpleDB}privacyChainKeys`
+      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
+      resetUtils.simpleDbCredentialEntities.includes(
+        key.slice(legacyKeyPrefix.length),
+      )
     ) {
       await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
     } else {

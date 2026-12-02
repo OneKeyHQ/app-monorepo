@@ -39,6 +39,18 @@ const isResettingError = (error: unknown) =>
 
 const SIMPLE_DB_CREDENTIAL_LOCK = 'onekey-simple-db-credentials';
 const credentialWrites = new Set<Promise<unknown>>();
+const simpleDbCredentialEntities: readonly string[] = [
+  'lightning',
+  'privacyChainKeys',
+];
+type ICredentialResetState = { pending: boolean; generation?: string };
+let credentialResetState:
+  | { read: () => Promise<ICredentialResetState>; generation?: string }
+  | undefined;
+
+const setCredentialResetState = (state?: typeof credentialResetState) => {
+  credentialResetState = state;
+};
 
 const getCredentialLocks = () =>
   platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
@@ -56,14 +68,24 @@ const runSimpleDbCredentialWrite = async <T>(
   };
   if (isResetting) return blocked();
   const locks = getCredentialLocks();
-  const admit = () => (isResetting ? blocked() : write());
+  const admit = async () => {
+    if (isResetting) return blocked();
+    if (credentialResetState) {
+      const { read, generation } = credentialResetState;
+      const current = await read();
+      if (isResetting || current.pending || current.generation !== generation) {
+        return blocked();
+      }
+    }
+    return write();
+  };
   const pending = locks
     ? locks.request(
         SIMPLE_DB_CREDENTIAL_LOCK,
         { mode: 'shared', ifAvailable: true },
         (lock) => (lock ? admit() : blocked()),
       )
-    : Promise.resolve(admit());
+    : admit();
   credentialWrites.add(pending);
   try {
     return await pending;
@@ -98,6 +120,8 @@ export default {
   isResettingError,
   suspendSnapshotWrites,
   isSnapshotWriteSuspended,
+  simpleDbCredentialEntities,
+  setCredentialResetState,
   runSimpleDbCredentialWrite,
   drainSimpleDbCredentialWrites,
   withSimpleDbCredentialResetLock,

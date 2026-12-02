@@ -10,6 +10,7 @@ import type { ITravelModeAwareAsyncStorage } from '@onekeyhq/shared/src/storage/
 import appStorageUtils from '@onekeyhq/shared/src/storage/appStorageUtils';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import dbPerfMonitor from '@onekeyhq/shared/src/utils/debug/dbPerfMonitor';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   type IUnreadableSelfHealLogger,
@@ -272,7 +273,10 @@ abstract class SimpleDbEntityBase<T> {
       | ((rawData: T | null | undefined) => T)
       | ((rawData: T | null | undefined) => Promise<T>),
   ): Promise<T | undefined> {
-    return this.setRawDataWithCommitGuard(dataOrBuilder);
+    const write = () => this.setRawDataWithCommitGuard(dataOrBuilder);
+    return resetUtils.simpleDbCredentialEntities.includes(this.entityName)
+      ? resetUtils.runSimpleDbCredentialWrite(write)
+      : write();
   }
 
   protected async setRawDataWithCommitGuard(

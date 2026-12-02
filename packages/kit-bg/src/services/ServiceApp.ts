@@ -73,6 +73,7 @@ import {
   broadcastAppReset,
   listenForAppReset,
   readAppResetMarker,
+  readWalletConnectResetState,
   runWithAppResetLock,
   saveAppResetSummary,
   unblockWalletMigrationAfterReset,
@@ -114,7 +115,7 @@ const SIMPLE_DB_NAME = 'OneKeySimpleDB';
 const SIMPLE_DB_LEGACY_NAME = 'OneKeyStorage';
 const SIMPLE_DB_CREDENTIALS = {
   storeName: 'keyvaluepairs',
-  keys: ['lightning', 'privacyChainKeys'].map(getSimpleDbEntityKey),
+  keys: resetUtils.simpleDbCredentialEntities.map(getSimpleDbEntityKey),
 };
 const V5_WALLET_DATABASES = Object.values(EIndexedDBBucketNames).map(
   INDEXED_DB_NAME,
@@ -1117,7 +1118,20 @@ class ServiceApp extends ServiceBase {
       beginSupabaseAuthAppReset();
       this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
     });
-    if (!(await this.getInterruptedAppResetId())) return false;
+    const browserResetState =
+      platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
+        ? await readWalletConnectResetState()
+        : undefined;
+    if (browserResetState) {
+      resetUtils.setCredentialResetState({
+        read: readWalletConnectResetState,
+        generation: browserResetState.generation,
+      });
+    }
+    if (
+      !(browserResetState?.pending ?? (await this.getInterruptedAppResetId()))
+    )
+      return false;
     resetUtils.startResetting();
     return this.resetStartupDecision.promise;
   }

@@ -1,7 +1,10 @@
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 describe('SimpleDB credential writes during app reset', () => {
-  afterEach(() => resetUtils.endResetting());
+  afterEach(() => {
+    resetUtils.setCredentialResetState();
+    resetUtils.endResetting();
+  });
 
   it('waits for admitted writes and rejects new ones until reset ends', async () => {
     const gate = Promise.withResolvers<void>();
@@ -25,5 +28,27 @@ describe('SimpleDB credential writes during app reset', () => {
     resetUtils.endResetting();
     await resetUtils.runSimpleDbCredentialWrite(second);
     expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the persisted marker and the startup generation before a write', async () => {
+    const read = jest.fn().mockResolvedValue({
+      pending: false,
+      generation: 'current',
+    });
+    resetUtils.setCredentialResetState({ read, generation: 'current' });
+    const write = jest.fn().mockResolvedValue('saved');
+    await expect(resetUtils.runSimpleDbCredentialWrite(write)).resolves.toBe(
+      'saved',
+    );
+
+    read.mockResolvedValueOnce({ pending: true, generation: 'current' });
+    await expect(resetUtils.runSimpleDbCredentialWrite(write)).rejects.toThrow(
+      'Cannot perform operation while resetting',
+    );
+    read.mockResolvedValueOnce({ pending: false, generation: 'next' });
+    await expect(resetUtils.runSimpleDbCredentialWrite(write)).rejects.toThrow(
+      'Cannot perform operation while resetting',
+    );
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });
