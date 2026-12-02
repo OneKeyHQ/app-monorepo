@@ -1059,15 +1059,22 @@ it('retries the exact held derivation when the same token is reselected', async 
 });
 
 it('keeps the selected BTC derivation when its wallet balance disappears', async () => {
+  const nativeSegwit = {
+    ...alternateBtc,
+    payerLabel: 'Native SegWit',
+    amount: '1',
+    fiatValueUsd: '1',
+  };
   const defaultBtc: IEarnRouterPayToken = {
     ...alternateBtc,
     key: 'btc-default-holding',
     accountId: 'source-btc-default',
+    payerLabel: 'Taproot',
     token: { ...alternateBtc.token, $key: 'btc-default-holding' },
     amount: '1',
     fiatValueUsd: '1',
   };
-  mockHeldTokens = [alternateBtc, defaultBtc];
+  mockHeldTokens = [nativeSegwit, defaultBtc];
   const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
   const useTestPayWith = (
     props: Pick<
@@ -1095,6 +1102,15 @@ it('keeps the selected BTC derivation when its wallet balance disappears', async
   const onPicked = jest.fn();
   act(() => result.current.openPicker(onPicked));
   const params = mockPushModal.mock.calls.at(-1)?.[1].params;
+  expect(
+    params?.heldTokens?.map(({ payerLabel, balanceParsed }) => ({
+      payerLabel,
+      balanceParsed,
+    })),
+  ).toEqual([
+    { payerLabel: 'Native SegWit', balanceParsed: '1' },
+    { payerLabel: 'Taproot', balanceParsed: '1' },
+  ]);
   const defaultRow = params?.heldTokens?.[1];
   expect(defaultRow?.balanceParsed).toBe('1');
   await act(async () => {
@@ -1116,7 +1132,7 @@ it('keeps the selected BTC derivation when its wallet balance disappears', async
   const retained = { startKey: result.current.pickedKey, typedAmount: '0.5' };
   expect(retained.startKey).toBeDefined();
   view.rerender(retained);
-  mockHeldTokens = [alternateBtc];
+  mockHeldTokens = [nativeSegwit];
   view.rerender(retained);
   const afterRemoval = result.current;
   await act(async () => {});
@@ -1138,7 +1154,7 @@ it('keeps the selected BTC derivation when its wallet balance disappears', async
   expect(reopened.result.current.payToken?.amount).toBe('0');
   expect(reopened.result.current.canSwap).toBe(false);
 
-  mockHeldTokens = [alternateBtc, defaultBtc];
+  mockHeldTokens = [nativeSegwit, defaultBtc];
   reopened.rerender(retained);
   expect(reopened.result.current.payToken?.amount).toBe('1');
   expect(reopened.result.current.canSwap).toBe(true);

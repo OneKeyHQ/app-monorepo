@@ -1084,6 +1084,9 @@ describe('ServiceApp.resetApp', () => {
       expect(checkIfV4DbExist).toHaveBeenCalledTimes(1);
       expect(resetLocalDb).toHaveBeenCalledTimes(1);
       expect(restartApp).not.toHaveBeenCalled();
+      if (stage === 'earnStorage') {
+        expect(clear).not.toHaveBeenCalled();
+      }
 
       await expect(service.resetApp()).resolves.toBeUndefined();
 

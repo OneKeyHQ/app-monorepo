@@ -1,9 +1,10 @@
 import { Mutex } from 'async-mutex';
-import { createMMKV } from 'react-native-mmkv';
+import { createMMKV, existsMMKV } from 'react-native-mmkv';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { callNativeStorage } from '@onekeyhq/shared/src/storage/nativeStorageBridge';
 import { syncNativeStorageMMKV } from '@onekeyhq/shared/src/storage/nativeStorageMigrationModule';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
@@ -12,7 +13,10 @@ import { getSimpleDbEntityKey } from './simpleDbFacadeCompatibility';
 
 import type { ISimpleDbStorage } from './SimpleDbEntityBase';
 
-const EARN_STORAGE_ID = 'onekey-earn-storage-v1';
+const PREVIEW_STORAGE_ID = 'onekey-earn-storage-v1';
+const PREVIEW_RESTORED_KEY = 'simple_db_v5:earn_preview_storage_restored_v1';
+const PREVIEW_RESTORED = 'restored';
+const PREVIEW_RETIRED = 'retired';
 const EARN_STORAGE_KEYS = new Set(
   ['earnData', 'earnExtraData', 'earnOrders', 'earnFunding'].map(
     getSimpleDbEntityKey,
@@ -20,80 +24,119 @@ const EARN_STORAGE_KEYS = new Set(
 );
 
 const mutex = new Mutex();
-let storage: ReturnType<typeof createMMKV> | undefined;
+let storageReady = false;
+let previewStorage: ReturnType<typeof createMMKV> | undefined;
 
-function getStorage() {
+function assertNativeBackground() {
   if (!platformEnv.isNativeBackgroundThread) {
     throw new OneKeyLocalError('Earn storage requires Native background');
   }
-  storage ??= createMMKV({ id: EARN_STORAGE_ID });
-  return storage;
 }
 
-function readString(store: ReturnType<typeof getStorage>, key: string) {
+function readAppStorage(key: string) {
+  return callNativeStorage<string | null>({
+    scope: 'asyncStorage',
+    operation: 'getItem',
+    key,
+    strictString: true,
+  });
+}
+
+function readPreviewString(store: ReturnType<typeof createMMKV>, key: string) {
   const value = store.getString(key);
   if (value === undefined && store.contains(key)) {
-    throw new OneKeyLocalError('Earn storage value is unreadable');
+    throw new OneKeyLocalError('Earn preview storage value is unreadable');
   }
   return value;
 }
 
-async function prepareKey(store: ReturnType<typeof getStorage>, key: string) {
-  const checkpoint = `migration:${key}`;
-  let phase = readString(store, checkpoint);
-  if (phase === 'complete') return;
+function getPreviewStorage() {
+  previewStorage ??= createMMKV({ id: PREVIEW_STORAGE_ID });
+  return previewStorage;
+}
 
-  const source = await appStorage.getItem(key);
-  resetUtils.checkNotInResetting();
-  const staged = readString(store, key);
-  if (phase === undefined) {
-    if (staged !== undefined && staged !== source) {
-      throw new OneKeyLocalError('Earn storage migration data mismatch');
-    }
-    phase = source === null ? 'empty' : 'copied';
-    store.set(checkpoint, phase);
+async function clearPreviewStorage() {
+  const store = getPreviewStorage();
+  store.clearAll();
+  await syncNativeStorageMMKV(PREVIEW_STORAGE_ID);
+  if (store.getAllKeys().length) {
+    throw new OneKeyLocalError('Earn preview storage cleanup failed');
   }
-  if (phase === 'copied' && staged === undefined && source !== null) {
-    store.set(key, source);
-  }
-  const copied = readString(store, key);
-  if (
-    store.getString(checkpoint) !== phase ||
-    (phase === 'copied' &&
-      (copied === undefined || (source !== null && copied !== source))) ||
-    (phase === 'empty' && (copied !== undefined || source !== null)) ||
-    (phase !== 'empty' && phase !== 'copied')
-  ) {
-    throw new OneKeyLocalError('Earn storage migration data mismatch');
-  }
+}
 
-  // Re-flush the copy even when resuming a checkpoint from an interrupted run.
-  // AppStorage owns the durable removal of its old key.
-  await syncNativeStorageMMKV(EARN_STORAGE_ID);
-  resetUtils.checkNotInResetting();
-  if (source !== null) {
-    await appStorage.removeItem(key);
-    if ((await appStorage.getItem(key)) !== null) {
-      throw new OneKeyLocalError('Old Earn storage key is still present');
+async function prepareStorage() {
+  if (storageReady) return;
+  // Released bundles continue to use the same AppStorage keys. Only preview
+  // builds could have put them in a separate file.
+  if (existsMMKV(PREVIEW_STORAGE_ID)) {
+    const phase = await readAppStorage(PREVIEW_RESTORED_KEY);
+    if (phase === PREVIEW_RETIRED) {
+      storageReady = true;
+      return;
+    }
+    if (phase !== null && phase !== PREVIEW_RESTORED) {
+      throw new OneKeyLocalError('Earn preview storage checkpoint is invalid');
+    }
+    if (phase === null) {
+      const source = getPreviewStorage();
+      if (source.getAllKeys().length === 0) {
+        storageReady = true;
+        return;
+      }
+      const entries: [string, string][] = [
+        [PREVIEW_RESTORED_KEY, PREVIEW_RESTORED],
+      ];
+      for (const key of EARN_STORAGE_KEYS) {
+        const previewPhase = readPreviewString(source, `migration:${key}`);
+        const value = readPreviewString(source, key);
+        const current = await readAppStorage(key);
+        if (
+          (previewPhase === 'copied' &&
+            value === undefined &&
+            current === null) ||
+          (value !== undefined &&
+            previewPhase !== 'copied' &&
+            previewPhase !== 'complete') ||
+          (value !== undefined && current !== null && value !== current)
+        ) {
+          throw new OneKeyLocalError('Earn preview storage data mismatch');
+        }
+        if (value !== undefined && current === null) {
+          entries.push([key, value]);
+        }
+      }
+
+      // Keep the preview source until the AppStorage batch is durable.
+      resetUtils.checkNotInResetting();
+      await appStorage.multiSet(entries);
+      const persisted = new Map(
+        await appStorage.multiGet(entries.map(([key]) => key)),
+      );
+      if (entries.some(([key, value]) => persisted.get(key) !== value)) {
+        throw new OneKeyLocalError(
+          'Earn preview storage restore verification failed',
+        );
+      }
+    }
+    // An older bundle can clear AppStorage and its marker. Retire the
+    // preview records first so the old reset cannot resurrect them later.
+    resetUtils.checkNotInResetting();
+    await clearPreviewStorage();
+    resetUtils.checkNotInResetting();
+    await appStorage.setItem(PREVIEW_RESTORED_KEY, PREVIEW_RETIRED);
+    if ((await readAppStorage(PREVIEW_RESTORED_KEY)) !== PREVIEW_RETIRED) {
+      throw new OneKeyLocalError(
+        'Earn preview storage retirement verification failed',
+      );
     }
   }
-  resetUtils.checkNotInResetting();
-  store.set(checkpoint, 'complete');
-  try {
-    await syncNativeStorageMMKV(EARN_STORAGE_ID);
-    if (store.getString(checkpoint) !== 'complete') {
-      throw new OneKeyLocalError('Earn storage migration checkpoint missing');
-    }
-  } catch (error) {
-    store.set(checkpoint, phase);
-    throw error;
-  }
+  storageReady = true;
 }
 
 async function withEarnStorage<T>(
   key: string,
   onBlocked: () => T,
-  operation: (store: ReturnType<typeof getStorage>) => T | Promise<T>,
+  operation: () => T | Promise<T>,
 ) {
   if (!EARN_STORAGE_KEYS.has(key)) {
     throw new OneKeyLocalError('Invalid Earn storage key');
@@ -103,11 +146,11 @@ async function withEarnStorage<T>(
     onBlocked,
     operation: () =>
       mutex.runExclusive(async () => {
+        assertNativeBackground();
         resetUtils.checkNotInResetting();
-        const store = getStorage();
-        await prepareKey(store, key);
+        await prepareStorage();
         resetUtils.checkNotInResetting();
-        return operation(store);
+        return operation();
       }),
   });
 }
@@ -117,17 +160,16 @@ const nativeEarnStorage: ISimpleDbStorage = {
     return withEarnStorage(
       key,
       () => null,
-      (store) => readString(store, key) ?? null,
+      () => readAppStorage(key),
     );
   },
   async setItem(key, value) {
     await withEarnStorage(
       key,
       () => undefined,
-      async (store) => {
-        store.set(key, value);
-        await syncNativeStorageMMKV(EARN_STORAGE_ID);
-        if (store.getString(key) !== value) {
+      async () => {
+        await appStorage.setItem(key, value);
+        if ((await readAppStorage(key)) !== value) {
           throw new OneKeyLocalError('Earn storage write verification failed');
         }
       },
@@ -137,10 +179,9 @@ const nativeEarnStorage: ISimpleDbStorage = {
     await withEarnStorage(
       key,
       () => undefined,
-      async (store) => {
-        store.remove(key);
-        await syncNativeStorageMMKV(EARN_STORAGE_ID);
-        if (store.contains(key)) {
+      async () => {
+        await appStorage.removeItem(key);
+        if ((await readAppStorage(key)) !== null) {
           throw new OneKeyLocalError(
             'Earn storage removal verification failed',
           );
@@ -151,8 +192,6 @@ const nativeEarnStorage: ISimpleDbStorage = {
 };
 
 export function getNativeEarnStorage(): ISimpleDbStorage | undefined {
-  // Standalone Native hosts retain their current SimpleDB backend. The native
-  // durability Bridge is owned by bg and is unavailable on those hosts.
   return platformEnv.enableNativeBackgroundThread
     ? nativeEarnStorage
     : undefined;
@@ -164,11 +203,10 @@ export async function resetNativeEarnStorageForAppReset() {
     throw new OneKeyLocalError('Earn storage reset requires App Reset');
   }
   await mutex.runExclusive(async () => {
-    const store = getStorage();
-    store.clearAll();
-    await syncNativeStorageMMKV(EARN_STORAGE_ID);
-    if (store.getAllKeys().length) {
-      throw new OneKeyLocalError('Earn storage reset verification failed');
+    assertNativeBackground();
+    if (existsMMKV(PREVIEW_STORAGE_ID)) {
+      await clearPreviewStorage();
     }
+    storageReady = false;
   });
 }
