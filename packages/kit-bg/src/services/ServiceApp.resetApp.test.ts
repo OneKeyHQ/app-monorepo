@@ -2328,7 +2328,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(markResetFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('logs a failed legacy V5 wallet database without rejecting reset', async () => {
+  it('logs an incomplete legacy V5 wallet credential clear', async () => {
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
@@ -2359,7 +2359,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           resetData: (logger: typeof log) => Promise<void>;
         }
       ).resetData(log),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow('legacyV5WalletDatabase:OneKeyV5');
     expect(log).toHaveBeenCalledWith(
       'walletDatabase',
       'completed',
@@ -2378,7 +2378,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     );
   });
 
-  it('logs a legacy browser wallet open error without blocking reset', async () => {
+  it('reports a legacy browser wallet credential open error', async () => {
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
@@ -2413,7 +2413,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           resetData: (logger: typeof log) => Promise<void>;
         }
       ).resetData(log),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow('legacyWalletDatabase');
     expect(log).toHaveBeenCalledWith(
       'legacyWalletDatabase',
       'failed',
@@ -2422,7 +2422,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(checkIfV4DbExist).not.toHaveBeenCalled();
   });
 
-  it('continues after the browser wallet database times out at five seconds', async () => {
+  it('retains the pending reset marker after wallet credential cleanup times out at five seconds', async () => {
     jest.useFakeTimers();
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
@@ -2517,13 +2517,19 @@ describe('ServiceApp privacy database reset ordering', () => {
     const outcome = service.resetApp().catch((error: unknown) => error);
     await entered.promise;
     await jest.advanceTimersByTimeAsync(5000);
-    expect(await outcome).toBeUndefined();
+    expect(await outcome).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('walletDatabase'),
+      }),
+    );
     expect(walletReset).toHaveBeenCalledTimes(1);
     expect(await getAppResetSummaryLog()).toContain(
       '"stage":"walletDatabase","result":"timeout"',
     );
-    await expect(readAppResetMarker()).resolves.toBeUndefined();
-    expect(restart).toHaveBeenCalledTimes(1);
+    await expect(readAppResetMarker()).resolves.toMatchObject({
+      operationId: expect.any(String),
+    });
+    expect(restart).not.toHaveBeenCalled();
     erase.resolve();
   });
 
@@ -2746,6 +2752,52 @@ describe('ServiceApp privacy database reset ordering', () => {
         } else {
           Reflect.deleteProperty(globalThis, 'sessionStorage');
         }
+      }
+    },
+  );
+
+  it.each(['OneKeySimpleDB', 'OneKeyStorage'])(
+    'clears only credential records from %s in the required SimpleDB stage',
+    async (name) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onupgradeneeded = () => {
+          const store = request.result.createObjectStore('keyvaluepairs');
+          store.put('fixture', 'simple_db_v5:lightning');
+          store.put('fixture', 'simple_db_v5:privacyChainKeys');
+          store.put('keep', 'simple_db_v5:appStatus');
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+
+      try {
+        const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+          clearSimpleDbCredentials: (
+            log: () => void,
+            failedStages: Map<string, unknown>,
+            deadline: number,
+          ) => Promise<void>;
+        };
+        const failures = new Map<string, unknown>();
+        await service.clearSimpleDbCredentials(
+          () => {},
+          failures,
+          Date.now() + 5000,
+        );
+        expect(failures.size).toBe(0);
+        const store = db
+          .transaction('keyvaluepairs')
+          .objectStore('keyvaluepairs');
+        await expect(
+          new Promise<IDBValidKey[]>((resolve, reject) => {
+            const request = store.getAllKeys();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          }),
+        ).resolves.toEqual(['simple_db_v5:appStatus']);
+      } finally {
+        db.close();
       }
     },
   );

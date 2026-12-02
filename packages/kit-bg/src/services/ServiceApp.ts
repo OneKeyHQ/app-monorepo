@@ -56,6 +56,7 @@ import {
   localSecretEnvelopeService,
 } from '../dbs/local/localSecretEnvelope';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
+import { getSimpleDbEntityKey } from '../dbs/simple/base/simpleDbFacadeCompatibility';
 import simpleDb from '../dbs/simple/simpleDb';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { v4appStorage } from '../migrations/v4ToV5Migration/v4appStorage';
@@ -104,6 +105,17 @@ const WORKBOX_EXPIRATION_INDEXED_DB_NAME = 'workbox-expiration';
 const UI_SNAPSHOT_DATABASE = 'onekey-ui-snapshot';
 const BROWSER_LOG_DATABASE = 'OneKeyDiagnosticLogs';
 const V5_WALLET_BUCKETS = new Set<string>(Object.values(EIndexedDBBucketNames));
+const WALLET_CREDENTIAL_BUCKETS = [
+  EIndexedDBBucketNames.account,
+  EIndexedDBBucketNames.backupAccount,
+];
+const SIMPLE_DB_BUCKET = 'simple-db_onekey-bucket';
+const SIMPLE_DB_NAME = 'OneKeySimpleDB';
+const SIMPLE_DB_LEGACY_NAME = 'OneKeyStorage';
+const SIMPLE_DB_CREDENTIALS = {
+  storeName: 'keyvaluepairs',
+  keys: ['lightning', 'privacyChainKeys'].map(getSimpleDbEntityKey),
+};
 const V5_WALLET_DATABASES = Object.values(EIndexedDBBucketNames).map(
   INDEXED_DB_NAME,
 );
@@ -369,24 +381,36 @@ class ServiceApp extends ServiceBase {
     const logWalletStage: IResetStageLogger = (...args) =>
       (walletLogger?.log ?? log)(...args);
     const browserDbDeadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
-    const runWalletCleanup = (
+    const storageBuckets = (globalThis.navigator as INavigator | undefined)
+      ?.storageBuckets;
+    const clearedWalletCredentialBuckets = new Set<string>();
+    const runWalletCleanup = async (
       stage: string,
       task: (canClear?: () => boolean) => unknown,
-    ) =>
-      platformEnv.isNative
-        ? runCleanup(stage, () => task())
-        : this.runOptionalResetCleanup(
-            log,
-            stage,
-            async (canContinue) => {
-              if (this.completedResetCleanups.has(stage)) return;
-              const canClear = () =>
-                canContinue() && Date.now() < browserDbDeadline;
-              await task(canClear);
-              if (canClear()) this.completedResetCleanups.add(stage);
-            },
-            { deadline: browserDbDeadline, rejoinPending: false },
-          );
+      credentialsPending: () => boolean = () => true,
+    ) => {
+      if (platformEnv.isNative) return runCleanup(stage, () => task());
+      await this.runOptionalResetCleanup(
+        log,
+        stage,
+        async (canContinue) => {
+          if (this.completedResetCleanups.has(stage)) return;
+          const canClear = () =>
+            canContinue() && Date.now() < browserDbDeadline;
+          await task(canClear);
+          if (canClear()) this.completedResetCleanups.add(stage);
+        },
+        { deadline: browserDbDeadline, rejoinPending: false },
+      );
+      if (!this.completedResetCleanups.has(stage) && credentialsPending()) {
+        // A failed credential clear keeps the durable reset marker for a
+        // user-confirmed retry. The other cleanup stages still run.
+        failedStages.set(
+          stage,
+          new OneKeyLocalError(`${stage}: credential cleanup is incomplete.`),
+        );
+      }
+    };
     const walletCleanups = [
       runWalletCleanup('legacyWalletDatabase', async (canClear) => {
         // The browser clear handles missing databases and surfaces open errors.
@@ -401,25 +425,34 @@ class ServiceApp extends ServiceBase {
     // The wallet records may still be needed to locate Keyless credentials.
     if (!failedStages.has('keylessStorage')) {
       walletCleanups.push(
-        runWalletCleanup('walletDatabase', (canClear) =>
-          localDb.reset({
-            canClear,
-            reportAfterMs: platformEnv.isNative
-              ? RESET_LOCAL_STAGE_DEADLINE_MS
-              : Math.max(0, browserDbDeadline - Date.now()),
-            onBucketStage: (name, event, details) => {
-              logWalletStage(`walletDatabase:${name}`, event, details);
-              if (event === 'blocked') {
-                logWalletStage('walletDatabase', event, { detail: name });
-              }
-            },
-          }),
+        runWalletCleanup(
+          'walletDatabase',
+          (canClear) =>
+            localDb.reset({
+              canClear,
+              reportAfterMs: platformEnv.isNative
+                ? RESET_LOCAL_STAGE_DEADLINE_MS
+                : Math.max(0, browserDbDeadline - Date.now()),
+              onBucketStage: (name, event, details) => {
+                if (event === 'cleared')
+                  clearedWalletCredentialBuckets.add(name);
+                logWalletStage(`walletDatabase:${name}`, event, details);
+                if (event === 'blocked') {
+                  logWalletStage('walletDatabase', event, { detail: name });
+                }
+              },
+            }),
+          () =>
+            WALLET_CREDENTIAL_BUCKETS.some(
+              (bucket) =>
+                !clearedWalletCredentialBuckets.has(
+                  storageBuckets ? bucket : INDEXED_DB_NAME(bucket),
+                ),
+            ),
         ),
       );
       if (!platformEnv.isNative && globalThis.indexedDB) {
         const indexedDB = globalThis.indexedDB;
-        const storageBuckets = (globalThis.navigator as INavigator | undefined)
-          ?.storageBuckets;
         // Old migration sources and fallback copies can hold wallet records
         // even when the active wallet database is in a named bucket.
         const names = [
@@ -429,26 +462,42 @@ class ServiceApp extends ServiceBase {
         walletCleanups.push(
           ...names.map((name) => {
             const stage = `legacyV5WalletDatabase:${name}`;
-            return runWalletCleanup(stage, (canClear) =>
-              IndexedDBPromised.clearDatabaseForReset(
-                indexedDB,
-                name,
-                () => logWalletStage(stage, 'blocked'),
-                canClear,
-              ),
+            return runWalletCleanup(
+              stage,
+              (canClear) =>
+                IndexedDBPromised.clearDatabaseForReset(
+                  indexedDB,
+                  name,
+                  () => logWalletStage(stage, 'blocked'),
+                  canClear,
+                ),
+              () =>
+                name === LEGACY_INDEXED_DB_NAME ||
+                WALLET_CREDENTIAL_BUCKETS.some(
+                  (bucket) => INDEXED_DB_NAME(bucket) === name,
+                ),
             );
           }),
         );
       }
     }
     if (!platformEnv.isNative) {
-      if (
-        !failedStages.size &&
-        (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
-      ) {
-        walletCleanups.push(
-          this.clearRemainingStorageBuckets(log, browserDbDeadline),
+      if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
+        const simpleDbCleanup = this.clearSimpleDbCredentials(
+          log,
+          failedStages,
+          browserDbDeadline,
         );
+        walletCleanups.push(simpleDbCleanup);
+        if (!failedStages.size) {
+          walletCleanups.push(
+            this.clearRemainingStorageBuckets(
+              log,
+              browserDbDeadline,
+              simpleDbCleanup,
+            ),
+          );
+        }
       }
       if (
         !platformEnv.isDesktop &&
@@ -513,9 +562,75 @@ class ServiceApp extends ServiceBase {
 
   private deleteClearedBrowserDatabases?: () => void;
 
+  private async clearSimpleDbCredentials(
+    log: IResetStageLogger,
+    failedStages: Map<string, unknown>,
+    deadline: number,
+  ) {
+    const indexedDB = globalThis.indexedDB;
+    if (!indexedDB) return;
+    const buckets = (globalThis.navigator as INavigator | undefined)
+      ?.storageBuckets;
+    const clear = (
+      factory: IDBFactory,
+      name: string,
+      canClear: () => boolean,
+    ) =>
+      IndexedDBPromised.clearDatabaseForReset(
+        factory,
+        name,
+        undefined,
+        canClear,
+        undefined,
+        SIMPLE_DB_CREDENTIALS,
+      );
+    const clearSource = (
+      source: string,
+      task: (canClear: () => boolean) => Promise<void>,
+    ) => {
+      const stage = `simpleDbCredentials:${source}`;
+      return this.runResetCleanup(
+        log,
+        failedStages,
+        stage,
+        async () => {
+          await task(() => Date.now() < deadline);
+          if (Date.now() >= deadline) {
+            throw new OneKeyLocalError(
+              'SimpleDB credential cleanup did not finish in time.',
+            );
+          }
+        },
+        { deadline, rejoinPending: false },
+      );
+    };
+    await Promise.all([
+      ...[SIMPLE_DB_NAME, SIMPLE_DB_LEGACY_NAME].map((name) =>
+        clearSource(name, (canClear) => clear(indexedDB, name, canClear)),
+      ),
+      ...(buckets
+        ? [
+            clearSource(SIMPLE_DB_BUCKET, async (canClear) => {
+              if (
+                !(await buckets.keys()).includes(SIMPLE_DB_BUCKET) ||
+                !canClear()
+              )
+                return;
+              const factory =
+                await IndexedDBPromised.getBucketIndexedDBFactory(
+                  SIMPLE_DB_BUCKET,
+                );
+              await clear(factory, SIMPLE_DB_NAME, canClear);
+            }),
+          ]
+        : []),
+    ]);
+  }
+
   private async clearRemainingStorageBuckets(
     log: IResetStageLogger,
     deadline: number,
+    simpleDbCleanup: Promise<void>,
   ) {
     const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
     if (!buckets) return;
@@ -528,14 +643,15 @@ class ServiceApp extends ServiceBase {
     await Promise.all(
       (names ?? [])
         .filter((name) => !V5_WALLET_BUCKETS.has(name))
-        .map((name) =>
-          this.runOptionalResetCleanup(
+        .map(async (name) => {
+          if (name === SIMPLE_DB_BUCKET) await simpleDbCleanup;
+          await this.runOptionalResetCleanup(
             log,
             `optionalBucket:${name}`,
             () => buckets.delete(name),
             { deadline },
-          ),
-        ),
+          );
+        }),
     );
   }
 

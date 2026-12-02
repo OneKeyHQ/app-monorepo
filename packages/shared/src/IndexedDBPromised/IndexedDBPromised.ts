@@ -674,6 +674,7 @@ export class IndexedDBPromised<
     onBlocked?: () => void,
     canClear?: () => boolean,
     afterClear?: (transaction: IDBTransaction) => void,
+    onlyKeys?: { storeName: string; keys: readonly IDBValidKey[] },
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const request = factory.open(name);
@@ -701,7 +702,9 @@ export class IndexedDBPromised<
             resolve();
             return;
           }
-          const stores = Array.from(db.objectStoreNames);
+          const stores = Array.from(db.objectStoreNames).filter(
+            (store) => !onlyKeys || store === onlyKeys.storeName,
+          );
           if (stores.length === 0) {
             resolve();
             return;
@@ -712,7 +715,12 @@ export class IndexedDBPromised<
             reject(tx.error ?? new OneKeyLocalError(`${name} clear aborted`));
           try {
             for (const store of stores) {
-              tx.objectStore(store).clear();
+              const objectStore = tx.objectStore(store);
+              if (onlyKeys) {
+                for (const key of onlyKeys.keys) objectStore.delete(key);
+              } else {
+                objectStore.clear();
+              }
             }
             afterClear?.(tx);
           } catch (error) {

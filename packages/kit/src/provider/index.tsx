@@ -176,13 +176,9 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         {operationId ? (
           <>
             <SizableText textAlign="center">
-              {intl.formatMessage({
-                id: 'app_reset.resume_prompt',
-                defaultMessage:
-                  intl.locale === 'zh-CN'
-                    ? '上次重置未完成。你可以继续清理本地数据，或取消本次重置。已经删除的数据无法恢复。'
-                    : 'The previous reset did not finish. Continue deleting local data, or cancel to stop this reset. Data already deleted cannot be restored.',
-              })}
+              {intl.locale === 'zh-CN'
+                ? '上次重置未完成。继续清理，或取消本次重置。已删除的数据无法恢复。'
+                : 'The previous reset is incomplete. Continue or cancel it. Deleted data cannot be restored.'}
             </SizableText>
             <Button
               variant="destructive"

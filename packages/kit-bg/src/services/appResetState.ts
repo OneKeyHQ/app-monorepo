@@ -53,6 +53,7 @@ const SUMMARY_STAGES = new Set([
 const SUMMARY_STAGE_PREFIXES = [
   'walletDatabase:',
   'legacyV5WalletDatabase:',
+  'simpleDbCredentials:',
   'optionalIndexedDB:',
   'storageBucket:',
   'optionalBucket:',
@@ -100,7 +101,8 @@ function isPrioritySummaryStage(stage: string) {
   return (
     SUMMARY_STAGES.has(stage) ||
     stage.startsWith('walletDatabase:') ||
-    stage.startsWith('legacyV5WalletDatabase:')
+    stage.startsWith('legacyV5WalletDatabase:') ||
+    stage.startsWith('simpleDbCredentials:')
   );
 }
 
