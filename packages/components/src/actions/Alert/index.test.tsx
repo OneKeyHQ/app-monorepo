@@ -21,6 +21,7 @@ type IMockBoxProps = {
   role?: string;
   tabIndex?: number;
   flexBasis?: number | string;
+  flexDirection?: string;
   accessibilityLabel?: string;
   onPress?: () => void;
   onKeyDown?: (event: { key: string; preventDefault: () => void }) => void;
@@ -67,6 +68,7 @@ jest.mock('../../primitives', () => {
     tabIndex,
     ref,
     flexBasis,
+    flexDirection,
     accessibilityLabel,
     onPress,
     onKeyDown,
@@ -78,6 +80,7 @@ jest.mock('../../primitives', () => {
       tabIndex={tabIndex}
       data-testid={testID}
       data-basis={flexBasis}
+      data-direction={flexDirection}
       data-label={accessibilityLabel}
       onClick={onPress}
       onKeyDown={onKeyDown}
@@ -309,24 +312,55 @@ describe('Alert action', () => {
     expect(onSecondaryPress).not.toHaveBeenCalled();
   });
 
-  it('keeps room for the spinner, so that loading does not move it', () => {
-    const basisOf = (isPrimaryLoading?: boolean) => {
-      const { container, unmount } = render(
-        <Alert
-          type="info"
-          title="Title"
-          action={{ ...action, isPrimaryLoading }}
-        />,
+  describe('with one button', () => {
+    // How tall the text is when laid out beside the button.
+    let textHeight: jest.SpyInstance<number, []>;
+    const TWO_LINES = 2 * 20 + 4;
+    const THREE_LINES = 3 * 20;
+    const placementOf = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>('[data-direction]')?.dataset
+        .direction;
+
+    beforeAll(() => {
+      textHeight = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get');
+    });
+    afterAll(() => {
+      textHeight.mockRestore();
+    });
+
+    it('stays beside the text while the text takes two lines there', () => {
+      textHeight.mockReturnValue(TWO_LINES);
+      const { container } = render(
+        <Alert type="info" title="Title" description="Body" action={action} />,
       );
-      const basis = Number(
-        container.querySelector<HTMLElement>('[data-basis]')?.dataset.basis,
+      expect(placementOf(container)).toBe('row');
+    });
+
+    it('goes under the text when the text would take more', () => {
+      textHeight.mockReturnValue(THREE_LINES);
+      const { container } = render(
+        <Alert type="info" title="Title" action={action} />,
       );
-      unmount();
-      return basis;
-    };
-    const SPINNER_AND_GAP = 28;
-    expect(basisOf(false)).toBe(basisOf(true) + SPINNER_AND_GAP);
-    expect(basisOf(undefined)).toBe(basisOf(true));
+      expect(placementOf(container)).toBe('column');
+      expect(
+        getTextColumn().contains(screen.getByTestId('alert-primary-btn')),
+      ).toBe(false);
+    });
+
+    it('measures again for other words, but not when the button loads', () => {
+      textHeight.mockReturnValue(TWO_LINES);
+      const { container, rerender } = render(
+        <Alert type="info" title="Title" action={action} />,
+      );
+      textHeight.mockReturnValue(THREE_LINES);
+      rerender(<Alert type="info" title="Title" action={loadingAction} />);
+      expect(placementOf(container)).toBe('row');
+
+      rerender(
+        <Alert type="info" title="A longer title" action={loadingAction} />,
+      );
+      expect(placementOf(container)).toBe('column');
+    });
   });
 
   it('leaves the second action quiet unless it weighs the same', () => {

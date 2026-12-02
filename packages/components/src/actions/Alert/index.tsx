@@ -1,8 +1,16 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Children, forwardRef, useCallback, useEffect, useState } from 'react';
+import {
+  Children,
+  forwardRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
-import { AccessibilityInfo, StyleSheet } from 'react-native';
+import { AccessibilityInfo, PixelRatio, StyleSheet } from 'react-native';
 
 import { styled } from '@onekeyhq/components/src/shared/tamagui';
 import type {
@@ -30,6 +38,7 @@ import type {
   IStackProps,
   IYStackProps,
 } from '../../primitives';
+import type { LayoutChangeEvent } from 'react-native';
 
 export type IAlertType =
   | 'info'
@@ -118,8 +127,9 @@ type IAlertSecondaryAction = {
 };
 
 /**
- * On an alert that cannot be closed: a button at the end of the bar, under the
- * text when it would leave the text too little room; two always go under it.
+ * On an alert that cannot be closed: a button at the end of the bar while the
+ * text beside it takes two lines or fewer, and under the text when it would take
+ * more; two always go under it.
  */
 type IAlertButtonAction = IAlertActionBase & {
   isPrimaryLoading?: boolean;
@@ -261,12 +271,87 @@ const CLOSE_OVERHANG = 7;
 // The icon and the gap after it.
 const ICON_COLUMN_WIDTH = s(20) + s(8);
 
-// With less room than this next to the buttons, the text breaks every word or
-// two, so the buttons drop under it.
-const MIN_TEXT_WIDTH = 140;
+// Two lines of text, and the gap between a heading and the line under it.
+const TWO_LINES_HEIGHT = 2 * 20;
+const HEADING_GAP = s(4);
 
-// What a button grows by while it loads: the spinner and the gap after it.
-const SPINNER_WIDTH = 20 + s(8);
+type IMeasurable = {
+  measure: (
+    callback: (x: number, y: number, width: number, height: number) => void,
+  ) => void;
+};
+
+type IButtonPlacement = 'measuring' | 'beside' | 'under';
+
+// A button stays beside the text while the text takes two lines or fewer there;
+// with more, the button goes under the text. The text is laid out beside the
+// button first and measured before anything is painted, which a layout effect
+// allows on the web and on the new architecture. It is measured again when its
+// words or its width change, but not when the button starts loading, so that a
+// press never moves the button.
+function useButtonPlacement({
+  enabled,
+  words,
+}: {
+  enabled: boolean;
+  words: string;
+}) {
+  const [placement, setPlacement] = useState<IButtonPlacement>('measuring');
+  const rowRef = useRef<TamaguiElement>(null);
+  const textRef = useRef<TamaguiElement>(null);
+  const rowWidth = useRef(0);
+  const measuredWords = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (!enabled || placement !== 'measuring') return;
+    const row = rowRef.current;
+    const text = textRef.current;
+    if (!row || !text) return;
+    const decide = (width: number, textHeight: number) => {
+      rowWidth.current = width;
+      measuredWords.current = words;
+      const fontScale = platformEnv.isNative ? PixelRatio.getFontScale() : 1;
+      setPlacement(
+        // 1 for rounding.
+        textHeight > TWO_LINES_HEIGHT * fontScale + HEADING_GAP + 1
+          ? 'under'
+          : 'beside',
+      );
+    };
+    if (platformEnv.isNative) {
+      (row as unknown as IMeasurable).measure((_x, _y, width) => {
+        (text as unknown as IMeasurable).measure((_tx, _ty, _tw, height) =>
+          decide(width, height),
+        );
+      });
+    } else {
+      // Sizes before transforms, as a sheet that scales in has them.
+      decide(
+        (row as HTMLElement).offsetWidth,
+        (text as HTMLElement).offsetHeight,
+      );
+    }
+  }, [enabled, placement, words]);
+
+  useLayoutEffect(() => {
+    if (
+      enabled &&
+      measuredWords.current !== null &&
+      measuredWords.current !== words
+    ) {
+      setPlacement('measuring');
+    }
+  }, [enabled, words]);
+
+  const onRowLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width } = event.nativeEvent.layout;
+    if (Math.abs(width - rowWidth.current) < 0.5) return;
+    rowWidth.current = width;
+    setPlacement('measuring');
+  }, []);
+
+  return { placement, rowRef, textRef, onRowLayout };
+}
 
 // The room the close button takes from the heading: the button, less what hangs
 // into the padding, and its touch area before it with 9 to spare.
@@ -358,6 +443,12 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
         });
       }
     }, [announcement, isClosed]);
+
+    const buttonPlacement = useButtonPlacement({
+      // A single button on an alert that cannot be closed.
+      enabled: Boolean(action) && !onCloseProp && !action?.secondary,
+      words: [title, description, action?.primary].join('\n'),
+    });
 
     if (isClosed) return null;
 
@@ -537,40 +628,36 @@ export const Alert = forwardRef<TamaguiElement, IAlertProps>(
         </XStack>
       );
     } else if (inlineButtons) {
+      const isUnder = buttonPlacement.placement === 'under';
       content = (
-        // The row starts where the text does and the icon hangs out to its
-        // left, so buttons that drop to the next line land under the text. They
-        // can shrink because Yoga only wraps the row if the text isn't the one
-        // child that can.
+        // The same elements either way, so that moving the button doesn't
+        // mount it again.
         <XStack
+          ref={buttonPlacement.rowRef}
+          onLayout={buttonPlacement.onRowLayout}
           flex={1}
-          ml={iconColumnWidth}
-          flexWrap="wrap"
-          alignItems="center"
+          flexDirection={isUnder ? 'column' : 'row'}
+          alignItems={isUnder ? 'stretch' : 'center'}
           gap="$3"
         >
           <XStack
-            flexGrow={1}
-            flexShrink={1}
-            flexBasis={
-              iconColumnWidth +
-              MIN_TEXT_WIDTH +
-              // Room for the spinner, or the button would drop under the text
-              // for as long as it loads.
-              (action?.isPrimaryLoading === false ? SPINNER_WIDTH : 0)
-            }
-            ml={-iconColumnWidth}
+            ref={buttonPlacement.textRef}
+            // Beside the button, the text takes what the button leaves.
+            flexGrow={isUnder ? undefined : 1}
+            flexShrink={isUnder ? undefined : 1}
+            flexBasis={isUnder ? undefined : 0}
+            minWidth={isUnder ? undefined : 0}
             gap="$2"
             alignItems="flex-start"
           >
             {iconAndText}
           </XStack>
           <XStack
-            flexShrink={1}
+            // Beside the text the button keeps its width; under it, it starts
+            // where the text does.
+            flexShrink={isUnder ? undefined : 0}
             maxWidth="100%"
-            flexWrap="wrap"
-            gap="$4"
-            alignItems="center"
+            ml={isUnder ? iconColumnWidth : 0}
           >
             {inlineButtons}
           </XStack>
