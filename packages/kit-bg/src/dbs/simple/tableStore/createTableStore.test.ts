@@ -287,7 +287,7 @@ describe('createTableStore.native (SQLite backend)', () => {
       const iosStore = createSqliteTableStore(testSchema);
       await iosStore.count();
       expect(openMock).toHaveBeenCalledWith({
-        name: 'onekey-table-store-v1.sqlite',
+        name: 'onekey-table-store.sqlite',
         location: 'databases',
       });
 
@@ -297,7 +297,7 @@ describe('createTableStore.native (SQLite backend)', () => {
       const androidStore = createSqliteTableStore(testSchema);
       await androidStore.count();
       expect(openMock).toHaveBeenCalledWith({
-        name: 'onekey-table-store-v1.sqlite',
+        name: 'onekey-table-store.sqlite',
       });
     } finally {
       (platformEnv as { isNativeIOS?: boolean }).isNativeIOS =

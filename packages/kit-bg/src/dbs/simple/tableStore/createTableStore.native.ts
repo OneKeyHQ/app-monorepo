@@ -14,7 +14,7 @@ import type {
 } from './types';
 import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
-const TABLE_STORE_SQLITE_DB_NAME = 'onekey-table-store-v1.sqlite';
+const TABLE_STORE_SQLITE_DB_NAME = 'onekey-table-store.sqlite';
 const IOS_TABLE_STORE_SQLITE_SUBDIR = 'databases';
 
 let sharedDbPromise: Promise<DB> | undefined;
@@ -23,8 +23,8 @@ const tableInitPromises = new Map<string, Promise<void>>();
 
 /**
  * Opens the shared native SQLite database lazily on first use in `bg`:
- * - iOS: `<AppContainer>/Library/databases/onekey-table-store-v1.sqlite`
- * - Android: `/data/data/<packageName>/databases/onekey-table-store-v1.sqlite`
+ * - iOS: `<AppContainer>/Library/databases/onekey-table-store.sqlite`
+ * - Android: `/data/data/<packageName>/databases/onekey-table-store.sqlite`
  *
  * Memory & write-amplification guardrails:
  * - `WAL` + `synchronous = NORMAL`: fast concurrent reads and reduced disk syncs.
