@@ -190,10 +190,7 @@ import {
   isSupportedCloudSyncDataType,
 } from '../../services/ServicePrimeCloudSync/cloudSyncCheckUtils';
 import cloudSyncItemBuilder from '../../services/ServicePrimeCloudSync/cloudSyncItemBuilder';
-import {
-  isPublicAccountCreationContext,
-  withPublicAccountCreationContext,
-} from '../../services/ServicePrimeCloudSync/publicAccountCreationContext';
+import { isPublicAccountCreationContext } from '../../services/ServicePrimeCloudSync/publicAccountCreationContext';
 import {
   buildPublicAccountSnapshot,
   getPublicAccountSnapshotId,
