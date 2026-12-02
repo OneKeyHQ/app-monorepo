@@ -1749,7 +1749,7 @@ function EarnOffersDepositContent({
           </YStack>
           <Page.Footer>
             <XStack aria-hidden>
-              <YStack flex={1} px="$5" pt="$3" pb="$3">
+              <YStack flex={1} px="$5" pt="$3" pb="$2.5">
                 <Skeleton w="100%" h={50} borderRadius={25} />
               </YStack>
               <YStack w={offersColumnWidth} flexShrink={0} />

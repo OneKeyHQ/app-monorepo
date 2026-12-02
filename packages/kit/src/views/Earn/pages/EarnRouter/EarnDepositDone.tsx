@@ -108,6 +108,10 @@ export function EarnDepositDone({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const reduceMotion = useReducedMotion();
+  const isDesktop = platformEnv.isDesktop;
+  const buttonProps = isDesktop
+    ? { ...EARN_HALF_BUTTON, minHeight: 50 }
+    : EARN_HALF_BUTTON;
   const deposited = formatDoneAmount(info.amount, info.symbol);
   const description = info.target
     ? copy.depositedTo(deposited, info.target)
@@ -131,12 +135,10 @@ export function EarnDepositDone({
   ) : null;
   return (
     <>
-      <YStack px="$5" pt="$5" pb="$5" gap={platformEnv.isDesktop ? '$6' : '$8'}>
-        <EarnDoneHeader
-          line={platformEnv.isDesktop ? undefined : description}
-        />
-        {platformEnv.isDesktop ? (
-          <YStack gap="$2">
+      <YStack px="$5" pt="$5" pb="$5" gap={isDesktop ? '$7' : '$8'}>
+        <EarnDoneHeader line={isDesktop ? undefined : description} />
+        {isDesktop ? (
+          <YStack gap="$2" ml="$0.5" mr="$-0.5">
             <EarnDoneReceiptRow
               target={info.target}
               targetLogoURI={info.targetLogoURI}
@@ -152,7 +154,8 @@ export function EarnDepositDone({
       <Page.Footer>
         <EarnFooterFade fadesIn>
           <Page.FooterActions
-            pb={platformEnv.isDesktop ? '$3' : undefined}
+            pr={isDesktop ? 18 : undefined}
+            pb={isDesktop ? '$2.5' : undefined}
             onCancelText={intl.formatMessage({
               id: ETranslations.earn_my_portfolio__title,
             })}
@@ -161,13 +164,17 @@ export function EarnDepositDone({
               id: ETranslations.global_done,
             })}
             onConfirm={onDone}
-            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+            buttonContainerProps={
+              isDesktop
+                ? { ...EARN_FULL_WIDTH_BUTTONS, gap: '$3.5' }
+                : EARN_FULL_WIDTH_BUTTONS
+            }
             cancelButtonProps={{
-              ...EARN_HALF_BUTTON,
+              ...buttonProps,
               testID: 'earn-deposit-done-portfolio',
             }}
             confirmButtonProps={{
-              ...EARN_HALF_BUTTON,
+              ...buttonProps,
               testID: 'earn-deposit-done',
             }}
           />

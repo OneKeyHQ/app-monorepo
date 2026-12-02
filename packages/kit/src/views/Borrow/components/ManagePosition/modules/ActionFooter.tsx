@@ -11,15 +11,21 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { Keyboard } from 'react-native';
 
+import { Stack } from '@onekeyhq/components';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
-import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import {
+  EarnFormActionPlacementContext,
+  EarnFormFooter,
+} from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import { EstimateNetworkFee } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee';
 import {
   EStakeProgressStep,
   StakeProgress,
 } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import {
   EarnFormCompactContext,
+  EarnFormRow,
   EarnFormSwitchingContext,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import {
@@ -60,6 +66,7 @@ export function ActionFooter({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const isCompact = useContext(EarnFormCompactContext);
+  const formActionPlacement = useContext(EarnFormActionPlacementContext);
   const { state, actions, actionResult, approval } = useManagePositionContext();
   const {
     action,
@@ -75,6 +82,7 @@ export function ActionFooter({
 
   const {
     checkAmountLoading,
+    estimateFeeResp,
     isCheckAmountMessageError,
     checkAmountResult,
     riskOfLiquidationAlert,
@@ -457,6 +465,27 @@ export function ActionFooter({
           modal's footer or under the form, the steps above it */}
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
+        extraContent={
+          platformEnv.isDesktop &&
+          isEarnForm &&
+          action === 'supply' &&
+          typeof formActionPlacement === 'number' ? (
+            <Stack pl={36} pr="$8" testID="earn-offer-network-fee">
+              {estimateFeeResp && Number(estimateFeeResp.feeFiatValue) > 0 ? (
+                <EstimateNetworkFee
+                  isVisible
+                  estimateFeeResp={estimateFeeResp}
+                />
+              ) : (
+                <EarnFormRow
+                  label={intl.formatMessage({
+                    id: ETranslations.global_est_network_fee,
+                  })}
+                />
+              )}
+            </Stack>
+          ) : undefined
+        }
         progress={progressContent}
         confirmText={confirmText}
         confirmButtonProps={{

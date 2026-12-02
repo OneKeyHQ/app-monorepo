@@ -100,6 +100,7 @@ export function EarnFormFooter({
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   const placement = useContext(EarnFormActionPlacementContext);
+  const isWide = typeof placement === 'number';
   // Every form's button eases between its looks, the loading form's too:
   // the footer that follows it reuses the same button, which must not take
   // on an animation it didn't start with
@@ -132,6 +133,12 @@ export function EarnFormFooter({
       </YStack>
     );
   }
+  let footerPaddingBottom: '$2.5' | '$3' | undefined;
+  if (isWide) {
+    footerPaddingBottom = '$2.5';
+  } else if (placement === 'fixed') {
+    footerPaddingBottom = '$3';
+  }
   const actions = (
     <EarnFooterFade>
       <YStack bg="$bgApp">
@@ -144,14 +151,14 @@ export function EarnFormFooter({
           )}
         </FooterPath>
         <Page.FooterActions
-          pb={
-            placement === 'fixed' || typeof placement === 'number'
-              ? '$3'
-              : undefined
-          }
+          pb={footerPaddingBottom}
           onConfirmText={confirmText}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          confirmButtonProps={{ ...buttonProps, size: 'large' }}
+          confirmButtonProps={{
+            ...buttonProps,
+            size: 'large',
+            ...(isWide ? { minHeight: 50 } : undefined),
+          }}
         />
       </YStack>
       {keyboardStage}
@@ -159,7 +166,7 @@ export function EarnFormFooter({
   );
   return (
     <Page.Footer>
-      {typeof placement === 'number' ? (
+      {isWide ? (
         <XStack>
           <YStack flex={1} minWidth={0}>
             {actions}
