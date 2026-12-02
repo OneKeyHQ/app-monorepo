@@ -6214,7 +6214,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       (item) => !isRejectedPublicAccountSnapshotWrite(item),
     );
     if (!writableItems.length) return;
-    this.recordCloudSyncPoolWrite(tx);
+    this.recordCloudSyncPoolWrite?.(tx);
 
     // add new item
     await this.txAddRecords({
@@ -14099,10 +14099,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     >,
   ): Promise<T> {
     const requestedAt = this.getLocalCloudMutationTime();
-    const isInitialPoolSnapshot = this.captureCloudSyncPoolReadGuard();
+    const isInitialPoolSnapshot = observeVersions
+      ? this.captureCloudSyncPoolReadGuard()
+      : undefined;
     const observation = observeVersions?.()
       .then((items) =>
-        isInitialPoolSnapshot()
+        isInitialPoolSnapshot?.()
           ? items.map((item) => (item ? { ...item } : undefined))
           : [],
       )

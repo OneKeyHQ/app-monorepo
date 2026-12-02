@@ -53,24 +53,31 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
 
   private deviceWriteTransactions = new Set<object>();
 
-  private cloudSyncWriteTransactions = new Set<object>();
+  private cloudSyncWriteTransactions?: Set<object>;
 
-  protected cloudSyncPoolRevision = 0;
+  protected cloudSyncPoolRevision?: number;
+
+  private getCloudSyncWriteTransactions(): Set<object> {
+    if (!this.cloudSyncWriteTransactions) {
+      this.cloudSyncWriteTransactions = new Set<object>();
+    }
+    return this.cloudSyncWriteTransactions;
+  }
 
   protected recordCloudSyncPoolWrite(tx?: object) {
-    this.cloudSyncPoolRevision += 1;
-    if (tx && this.transactionAgents.has(tx)) {
-      this.cloudSyncWriteTransactions.add(tx);
+    this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
+    if (tx && this.transactionAgents?.has(tx)) {
+      this.getCloudSyncWriteTransactions().add(tx);
     }
   }
 
   protected captureCloudSyncPoolReadGuard(): () => boolean {
-    const revision = this.cloudSyncPoolRevision;
-    const clean = this.cloudSyncWriteTransactions.size === 0;
+    const revision = this.cloudSyncPoolRevision ?? 0;
+    const clean = (this.cloudSyncWriteTransactions?.size ?? 0) === 0;
     return () =>
       clean &&
-      this.cloudSyncWriteTransactions.size === 0 &&
-      this.cloudSyncPoolRevision === revision;
+      (this.cloudSyncWriteTransactions?.size ?? 0) === 0 &&
+      (this.cloudSyncPoolRevision ?? 0) === revision;
   }
 
   protected getReadyDbForAdmittedOperation(): Promise<ILocalDBAgent> {
@@ -210,7 +217,7 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
               if (this.deviceWriteTransactions.has(tx)) {
                 deviceWriteTransaction = tx;
               }
-              if (this.cloudSyncWriteTransactions.has(tx)) {
+              if (this.cloudSyncWriteTransactions?.has(tx)) {
                 cloudSyncWriteTransaction = tx;
               }
               this.transactionAgents.delete(tx);
@@ -225,8 +232,8 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
           this.clearDeviceRecordsCache();
         }
         if (cloudSyncWriteTransaction) {
-          this.cloudSyncWriteTransactions.delete(cloudSyncWriteTransaction);
-          this.cloudSyncPoolRevision += 1;
+          this.cloudSyncWriteTransactions?.delete(cloudSyncWriteTransaction);
+          this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
         }
       }
     };
@@ -580,8 +587,8 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       params.name === ELocalDBStoreNames.CloudSyncItem ? {} : undefined;
     if (deviceWrite) this.deviceWriteTransactions.add(deviceWrite);
     if (cloudSyncWrite) {
-      this.cloudSyncWriteTransactions.add(cloudSyncWrite);
-      this.cloudSyncPoolRevision += 1;
+      this.getCloudSyncWriteTransactions().add(cloudSyncWrite);
+      this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
     }
     this.clearStoreCachedDataIfMatch(params.name);
     try {
@@ -592,8 +599,8 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
         this.clearDeviceRecordsCache();
       }
       if (cloudSyncWrite) {
-        this.cloudSyncWriteTransactions.delete(cloudSyncWrite);
-        this.cloudSyncPoolRevision += 1;
+        this.cloudSyncWriteTransactions?.delete(cloudSyncWrite);
+        this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
       }
     }
   }
