@@ -260,6 +260,28 @@ async function changeAndWaitForSave(layoutId: string) {
 const readSavedSource = async (layoutId: string) =>
   (await readTradingViewNativeLayoutSnapshot('perps', layoutId))?.source;
 
+// Another page, e.g. another extension tab, saves the layout on `source`.
+async function saveFromOtherPage(
+  layoutId: string,
+  source: ITradingViewNativeSource,
+) {
+  const saved = await readTradingViewNativeLayoutSnapshot('perps', layoutId);
+  if (!saved) throw new OneKeyLocalError('No saved layout');
+  await writeTradingViewNativeLayoutSnapshot('perps', layoutId, {
+    ...saved,
+    source,
+  });
+  await act(async () => {
+    await mockStores.layouts.set((current) =>
+      updateTradingViewNativeLayout(
+        normalizeTradingViewNativeLayouts(current),
+        layoutId,
+        { updatedAt: Date.now() + 1 },
+      ),
+    );
+  });
+}
+
 function getController() {
   if (!controller) throw new OneKeyLocalError('No layouts controller');
   return controller;
@@ -641,6 +663,94 @@ describe('TradingViewNativeLayoutsProvider', () => {
     await waitFor(() => expect(getController().isDirty).toBe(true), {
       timeout: 3000,
     });
+  });
+
+  it('keeps the symbol another page saved to a layout this page keeps its symbol for', async () => {
+    await writeTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      savedSnapshot(coin('BTC')),
+    );
+    renderProvider({
+      source: coin('ETH'),
+      onSourceChange: jest.fn(async () => true),
+    });
+    await changeAndWaitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await saveFromOtherPage(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, coin('SOL'));
+    // A change of the chart state saves here too, with that symbol.
+    await act(async () => {
+      await mockStores.indicatorSettings.set(
+        createPerpsTradingViewNativeIndicatorSettings(),
+      );
+    });
+    await waitFor(
+      async () => {
+        const saved = await readTradingViewNativeLayoutSnapshot(
+          'perps',
+          TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        );
+        expect(saved?.indicatorSettings.mainIndicators).toHaveLength(0);
+      },
+      { timeout: 3000 },
+    );
+    expect(
+      await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+    ).toEqual(coin('SOL'));
+  });
+
+  it('saves nothing over another page’s save of the open layout while autosave is on', async () => {
+    const onSourceChange = jest.fn(async () => true);
+    const view = renderProvider({ onSourceChange });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    // ETH is picked here, and the layout saves it.
+    view.rerender(
+      <TradingViewNativeLayoutsProvider
+        namespace="perps"
+        source={coin('ETH')}
+        onSourceChange={onSourceChange}
+      >
+        <Probe />
+      </TradingViewNativeLayoutsProvider>,
+    );
+    await waitFor(
+      async () =>
+        expect(
+          await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+        ).toEqual(coin('ETH')),
+      { timeout: 3000 },
+    );
+    await saveFromOtherPage(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, coin('SOL'));
+    // With nothing changed here since, the pages do not take turns saving.
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1500);
+      });
+    });
+    expect(
+      await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+    ).toEqual(coin('SOL'));
+  });
+
+  it('copies the chart with the symbol on screen, the original keeping its own', async () => {
+    await writeTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      savedSnapshot(coin('BTC')),
+    );
+    renderProvider({
+      source: coin('ETH'),
+      onSourceChange: jest.fn(async () => true),
+    });
+    await changeAndWaitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await act(async () => {
+      await getController().copyLayout('Copy');
+    });
+    const copyId = layoutsState().activeLayoutId;
+    expect(copyId).not.toBe(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    expect(await readSavedSource(copyId)).toEqual(coin('ETH'));
+    expect(
+      await readSavedSource(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+    ).toEqual(coin('BTC'));
   });
 
   it('renames a layout', async () => {

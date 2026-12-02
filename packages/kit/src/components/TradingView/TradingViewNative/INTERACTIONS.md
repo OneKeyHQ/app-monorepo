@@ -245,17 +245,20 @@ under separate owners:
     pane heights and drawings. The page is asked for the symbol even when it
     shows it, so a trade switch still on its way gives way. A new layout
     starts from the default chart with the symbol on screen; a copy takes the
-    chart as it is, drawings included, and its original goes back to what it
-    saved last.
+    chart as it is, drawings and the symbol on screen included, and its
+    original goes back to what it saved last.
   - A page's symbol becomes the open layout's once the page switches symbols
-    while the layout is open, or opens it on its symbol. Until then the layout
-    keeps the symbol it saved: on a page that mounts on another symbol, e.g. a
-    second tab, on a page another page opened the layout for, and after a
-    switch to the layout's symbol that failed. So no page writes its own
-    symbol over a layout it did not pick it for.
+    while the layout is open, opens it on its symbol, or copies it. Until then
+    the layout keeps the symbol saved last, also by another page since: on a
+    page that mounts on another symbol, e.g. a second tab, on a page another
+    page opened the layout for, and after a switch to the layout's symbol that
+    failed. So no page writes its own symbol over a layout it did not pick it
+    for.
   - Each page compares the chart with the open layout's last save as stored,
-    read again whenever the layout's modified time moves, e.g. after another
-    page saved it.
+    read again whenever the layout's modified time moves. Without autosave a
+    save by another page is the new baseline of the unsaved changes; with it
+    a page saves on changes of its chart state only, never in reply to another
+    page's save, so two pages never keep saving over each other.
   - Autosave saves the open layout a moment after the chart state changes.
     Without it the layout has unsaved changes while its state differs from
     its snapshot, apart from a chart saving the default interval it shows,
