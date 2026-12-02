@@ -23649,6 +23649,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/utils/subIndicatorRender/range.ts": 2017,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/subIndicatorRender/scene.ts": 17256,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/subIndicatorRender/settings.ts": 18470,
+    "packages/kit/src/components/TradingView/TradingViewNative/utils/subIndicatorRender/types.ts": 6359,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/timeAxisScale.ts": 5665,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/tradeMarkScene.ts": 14268,
     "packages/kit/src/components/TradingView/TradingViewNative/web/useChartPriceSelection.tsx": 9162,
