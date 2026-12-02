@@ -89,7 +89,8 @@ const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
       <Alert
         key={swapTipsState.updatedAt}
         type="info"
-        fullBleed
+        mx="$pagePadding"
+        mt="$2"
         title={swapTips.title}
         description={swapTips.description}
         action={action}
