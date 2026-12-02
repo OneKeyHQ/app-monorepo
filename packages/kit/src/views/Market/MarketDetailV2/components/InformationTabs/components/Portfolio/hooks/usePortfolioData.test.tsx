@@ -2,6 +2,10 @@
 import { act, renderHook } from '@testing-library/react';
 
 import type {
+  ILocalWalletAccountBalance,
+  ILocalWalletAccountState,
+} from '@onekeyhq/kit-bg/src/vaults/localWallet/types';
+import type {
   IMarketAccountPortfolioItem,
   IMarketAccountPortfolioResponse,
 } from '@onekeyhq/shared/types/marketV2';
@@ -13,6 +17,7 @@ type IScopedPortfolioData = {
   networkId: string;
   tokenAddress: string;
   accountAddress?: string;
+  localAccountId?: string;
 };
 
 type IFetchPortfolioParams = {
@@ -28,6 +33,15 @@ const mockFetchMarketAccountPortfolio = jest.fn<
   [IFetchPortfolioParams]
 >();
 const mockRun = jest.fn();
+type ILocalWalletParams = { accountId: string; networkId: string };
+const mockGetLocalWalletAccountBalance = jest.fn<
+  Promise<Partial<ILocalWalletAccountBalance> | null>,
+  [ILocalWalletParams]
+>();
+const mockGetLocalWalletAccountState = jest.fn<
+  Promise<Partial<ILocalWalletAccountState>>,
+  [ILocalWalletParams]
+>();
 let mockPortfolioResult: IScopedPortfolioData | undefined;
 let mockCapturedMethod: (() => Promise<IScopedPortfolioData>) | undefined;
 let mockCapturedDeps: unknown[] = [];
@@ -46,6 +60,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceMarketV2: {
       fetchMarketAccountPortfolio: (params: IFetchPortfolioParams) =>
         mockFetchMarketAccountPortfolio(params),
+    },
+    servicePrivacyChain: {
+      getLocalWalletAccountBalance: (params: ILocalWalletParams) =>
+        mockGetLocalWalletAccountBalance(params),
+      getLocalWalletAccountState: (params: ILocalWalletParams) =>
+        mockGetLocalWalletAccountState(params),
     },
   },
 }));
@@ -85,6 +105,8 @@ describe('usePortfolioData', () => {
   beforeEach(() => {
     mockFetchMarketAccountPortfolio.mockReset();
     mockRun.mockReset();
+    mockGetLocalWalletAccountBalance.mockReset();
+    mockGetLocalWalletAccountState.mockReset();
     mockPortfolioResult = undefined;
     mockCapturedMethod = undefined;
     mockCapturedDeps = [];
@@ -123,7 +145,71 @@ describe('usePortfolioData', () => {
       'evm--8453',
       '0xaccount',
       'xpub',
+      undefined,
+      false,
+      'evm--8453:0xSAME:0xaccount:',
     ]);
+  });
+
+  it('uses total local XMR balance and scopes late results to the account ID', async () => {
+    mockGetLocalWalletAccountBalance.mockResolvedValue({
+      totalParsed: '2.123456789001',
+      spendable: '0',
+    });
+    const { result, rerender } = renderHook(
+      ({ accountId }) =>
+        usePortfolioData({
+          tokenAddress: '',
+          networkId: 'xmr--0',
+          accountAddress: 'local-xmr-address',
+          accountId,
+          tokenDetail: { networkId: 'xmr--0', address: '', price: '200' },
+        }),
+      { initialProps: { accountId: 'first-account' } },
+    );
+    mockPortfolioResult = await mockCapturedMethod?.();
+    expect(mockGetLocalWalletAccountBalance).toHaveBeenCalledWith({
+      networkId: 'xmr--0',
+      accountId: 'first-account',
+    });
+    expect(mockFetchMarketAccountPortfolio).not.toHaveBeenCalled();
+    rerender({ accountId: 'first-account' });
+    expect(result.current.portfolioData).toEqual([
+      expect.objectContaining({
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        amount: '2.123456789001',
+        totalPrice: '424.6913578002',
+      }),
+    ]);
+
+    rerender({ accountId: 'second-account' });
+    expect(result.current.portfolioData).toEqual([]);
+    expect(result.current.isPortfolioPending).toBe(true);
+  });
+
+  it('distinguishes a known zero from an unavailable XMR balance', async () => {
+    mockGetLocalWalletAccountBalance.mockResolvedValueOnce({
+      totalParsed: '0',
+    });
+    mockGetLocalWalletAccountBalance.mockResolvedValueOnce(null);
+    mockGetLocalWalletAccountState.mockResolvedValue({ enabled: true });
+    const { result } = renderHook(() =>
+      usePortfolioData({
+        tokenAddress: '',
+        networkId: 'xmr--0',
+        accountAddress: 'local-xmr-address',
+        accountId: 'account',
+      }),
+    );
+    await expect(mockCapturedMethod?.()).resolves.toMatchObject({ list: [] });
+    await act(async () => {
+      await expect(mockCapturedMethod?.()).rejects.toThrow(
+        'balance unavailable',
+      );
+    });
+    expect(result.current.isPortfolioFailed).toBe(true);
+    expect(mockFetchMarketAccountPortfolio).not.toHaveBeenCalled();
   });
 
   it('keeps tiny Stock holdings without changing non-Stock portfolio rules', () => {
