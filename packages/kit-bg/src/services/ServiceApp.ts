@@ -1186,6 +1186,8 @@ class ServiceApp extends ServiceBase {
       );
     }
     if (recoveryErasureFailed) throw new RecoveryCacheErasureError();
+    // Local cleanup ran in parallel; unloading would interrupt pending logout.
+    await remoteAuth;
     if (platformEnv.isDesktop) {
       // Reload to stop renderer-owned writers before sweeping remaining
       // IndexedDB data. This phase uses the same clear as Web and extension.

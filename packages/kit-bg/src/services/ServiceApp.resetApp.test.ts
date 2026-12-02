@@ -604,7 +604,7 @@ describe('ServiceApp.resetApp', () => {
     );
   });
 
-  test('finishes local reset while remote revocation and notification requests never settle', async () => {
+  test('cleans locally before the logout deadline and restarts at the deadline', async () => {
     jest.useFakeTimers();
     mockResetRevoke.mockImplementation(() => new Promise(() => {}));
     const unregisterClient = jest.fn(() => new Promise(() => {}));
@@ -625,19 +625,22 @@ describe('ServiceApp.resetApp', () => {
       .mockResolvedValue(undefined);
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
 
-    await service.resetApp();
+    const reset = service.resetApp();
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(mockResetAuthErase).toHaveBeenCalledTimes(1);
     expect(resetData).toHaveBeenCalledTimes(1);
-    expect(restartApp).toHaveBeenCalledWith({
-      mode: EAppRestartMode.All,
-      reason: 'auth.resetData',
-    });
+    expect(restartApp).not.toHaveBeenCalled();
     const [signal] = mockResetRevoke.mock.calls[0];
     expect(unregisterClient).toHaveBeenCalledWith({ signal });
     expect(signal.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(10_000);
     expect(signal.aborted).toBe(true);
+    await reset;
+    expect(restartApp).toHaveBeenCalledWith({
+      mode: EAppRestartMode.All,
+      reason: 'auth.resetData',
+    });
   });
 
   test('shows a developer-only fault marker and continues local reset when the simulation is armed', async () => {
@@ -670,7 +673,8 @@ describe('ServiceApp.resetApp', () => {
     jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
 
-    await service.resetApp();
+    const reset = service.resetApp();
+    await jest.advanceTimersByTimeAsync(0);
     expect(takeFault).toHaveBeenCalledWith('resetRemoteTimeout');
     expect(emit).toHaveBeenCalledWith(
       EAppEventBusNames.ShowToast,
@@ -684,6 +688,7 @@ describe('ServiceApp.resetApp', () => {
     expect(signal.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(10_000);
     expect(signal.aborted).toBe(true);
+    await reset;
   });
 
   test('stops after an unresolved local drain and joins it on retry', async () => {
