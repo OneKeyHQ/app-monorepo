@@ -91,6 +91,9 @@ const REALTIME_STALE_THRESHOLD = 60_000;
 // A desktop window next to another focused app still shows the chart, so it
 // keeps streaming until the window is hidden or minimized.
 const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
+// Focus of the desktop window; elsewhere the same as visibility. Fullscreen
+// toggles report an unknown state while the window keeps focus.
+const CHART_FOCUS_OPTIONS = { ignoreUnknownDesktopState: true };
 // Native Market history is capped at 200 points. Keep two slots before the
 // target so a newest-page response still retains the requested candle.
 const VIEWPORT_TARGET_FORWARD_CANDLE_COUNT =
@@ -2218,6 +2221,8 @@ export function useTradingViewNativeKLine({
     getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS),
   );
   const isVisibleRef = useRef(isVisible);
+  const isFocusedRef = useRef(true);
+  const supportsRealtimeRef = useRef(supportsRealtime);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
   const [subscriberId] = useState(() => {
@@ -2242,6 +2247,10 @@ export function useTradingViewNativeKLine({
     currentSeriesKeyRef.current = seriesKey;
     onRealtimePointRef.current = onRealtimePoint;
   }, [onRealtimePoint, seriesKey]);
+
+  useLayoutEffect(() => {
+    supportsRealtimeRef.current = supportsRealtime;
+  }, [supportsRealtime]);
 
   useEffect(() => {
     emitTradingViewNativeDebugEvent({
@@ -2287,19 +2296,50 @@ export function useTradingViewNativeKLine({
       name: 'visibility.initial',
     });
     isVisibleRef.current = currentVisibility;
+    isFocusedRef.current = getCurrentVisibilityState();
     setIsVisible(currentVisibility);
-    return onVisibilityStateChange((nextVisibility) => {
-      const wasVisible = isVisibleRef.current;
-      emitTradingViewNativeDebugEvent({
-        details: { from: wasVisible, to: nextVisibility },
-        name: 'visibility.changed',
-      });
-      isVisibleRef.current = nextVisibility;
-      setIsVisible(nextVisibility);
-      if (!wasVisible && nextVisibility) {
-        setHistoryRefreshRevision((current) => current + 1);
+    const refreshHistory = () =>
+      setHistoryRefreshRevision((current) => current + 1);
+    // A chart with a realtime feed missed updates while hidden. A chart
+    // without one refreshes when the window is both shown and focused, so
+    // returning to a restored window refreshes it once, whichever comes first.
+    const removeVisibilityListener = onVisibilityStateChange(
+      (nextVisibility) => {
+        const wasVisible = isVisibleRef.current;
+        emitTradingViewNativeDebugEvent({
+          details: { from: wasVisible, to: nextVisibility },
+          name: 'visibility.changed',
+        });
+        isVisibleRef.current = nextVisibility;
+        setIsVisible(nextVisibility);
+        if (
+          !wasVisible &&
+          nextVisibility &&
+          (supportsRealtimeRef.current || isFocusedRef.current)
+        ) {
+          refreshHistory();
+        }
+      },
+      CHART_VISIBILITY_OPTIONS,
+    );
+    // Nothing updates a chart without a realtime feed, so it also refreshes
+    // when the user comes back to a desktop window that stayed on screen.
+    const removeFocusListener = onVisibilityStateChange((nextFocus) => {
+      const wasFocused = isFocusedRef.current;
+      isFocusedRef.current = nextFocus;
+      if (
+        !wasFocused &&
+        nextFocus &&
+        isVisibleRef.current &&
+        !supportsRealtimeRef.current
+      ) {
+        refreshHistory();
       }
-    }, CHART_VISIBILITY_OPTIONS);
+    }, CHART_FOCUS_OPTIONS);
+    return () => {
+      removeVisibilityListener();
+      removeFocusListener();
+    };
   }, []);
 
   useEffect(() => {

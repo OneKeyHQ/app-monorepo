@@ -56,6 +56,11 @@ const PERPS_SOURCE: ITradingViewNativeSource = {
   coin: 'BTC',
   environment: 'mainnet',
 };
+// Stock history has no realtime feed and no polling.
+const STOCK_SOURCE: ITradingViewNativeSource = {
+  kind: 'stock',
+  stockId: 'AAPL',
+};
 
 const mockFetchHistory = jest.fn<
   Promise<ITradingViewNativeHistoryResponse | null>,
@@ -86,6 +91,13 @@ function setDocumentVisibility(state: DocumentVisibilityState) {
   documentVisibilityState = state;
   act(() => {
     document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+// Lets a history refresh that a change started reach the provider.
+async function flushEffects() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -161,6 +173,12 @@ describe('TradingViewNative K-line in the desktop renderer', () => {
     act(() => realtimePointListener?.(buildPoint(105, 100)));
     act(() => realtimePointListener?.(buildPoint(110, 200)));
     expect(result.current.points.map((point) => point.c)).toEqual([105, 110]);
+
+    // The feed never stopped, so getting focus back loads nothing.
+    emitDesktopAppState('active');
+    await flushEffects();
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+    expect(mockSubscribeRealtime).toHaveBeenCalledTimes(1);
   });
 
   it('starts streaming in a window that opens without focus', async () => {
@@ -185,8 +203,68 @@ describe('TradingViewNative K-line in the desktop renderer', () => {
     expect(result.current.dataState.status).toBe('stale');
 
     setDocumentVisibility('visible');
+    emitDesktopAppState('active');
     await waitFor(() => expect(mockSubscribeRealtime).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.dataState.status).toBe('live'));
+    await flushEffects();
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
   });
+
+  it('refreshes a chart without a realtime feed when the shown window gets focus back', async () => {
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: STOCK_SOURCE }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(1));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    emitDesktopAppState('blur');
+    await flushEffects();
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    emitDesktopAppState('active');
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+    expect(mockSubscribeRealtime).not.toHaveBeenCalled();
+  });
+
+  it('ignores the unknown app state of a fullscreen toggle', async () => {
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: STOCK_SOURCE }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(1));
+
+    emitDesktopAppState(undefined);
+    emitDesktopAppState('active');
+    await flushEffects();
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['shown before it gets focus', ['visible', 'active'] as const],
+    ['focused before it is shown', ['active', 'visible'] as const],
+  ])(
+    'refreshes a chart without a realtime feed once when a hidden window comes back %s',
+    async (_name, steps) => {
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source: STOCK_SOURCE }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(1));
+
+      emitDesktopAppState('background');
+      setDocumentVisibility('hidden');
+      await flushEffects();
+      expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+      steps.forEach((step) => {
+        if (step === 'visible') {
+          setDocumentVisibility('visible');
+        } else {
+          emitDesktopAppState('active');
+        }
+      });
+      await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+      await flushEffects();
+      expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    },
+  );
 });
