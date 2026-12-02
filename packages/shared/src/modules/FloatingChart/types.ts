@@ -46,7 +46,10 @@ export interface IFloatingChartAppearance {
     priceLineUp: string;
     priceLineDown: string;
   };
-  /** Native font family names. */
+  /**
+   * Font families by role. On iOS and Android each name is a weight of its
+   * own; on the web each role draws its family at 400, 500 or 600.
+   */
   fonts: {
     regular: string;
     medium: string;
@@ -68,9 +71,10 @@ export interface IFloatingChartState {
 
 /**
  * A live chart in a system window above the app's own pages and other apps: a
- * picture in picture on iOS, a system overlay on Android. The window draws
- * itself and gets its candles from the exchange, as the app's JavaScript stops
- * its timers in the background.
+ * picture in picture on iOS, a system overlay on Android, a Document
+ * Picture-in-Picture window on the web. The window draws itself and gets its
+ * candles from the exchange, as the app's JavaScript stops or slows its timers
+ * in the background.
  */
 export interface IFloatingChartModule {
   isSupported: () => boolean;

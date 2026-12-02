@@ -1,13 +1,13 @@
 /** @jest-environment jsdom */
 
+import { PerpsFloatingChartContainer } from '.';
+
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 
 import type {
   IFloatingChartAppearance,
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
-
-import { PerpsFloatingChartContainer } from './index.native';
 
 let mockState: IFloatingChartState = { isOpen: false };
 let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;

@@ -10,7 +10,7 @@ import type {
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 
-import { PerpFloatingChartButton } from './PerpFloatingChartButton.native';
+import { PerpFloatingChartButton } from './PerpFloatingChartButton';
 
 let mockSupported = true;
 let mockState: IFloatingChartState = { isOpen: false };
@@ -102,7 +102,7 @@ async function press(button: HTMLElement) {
   });
 }
 
-describe('mobile floating chart button', () => {
+describe('floating chart button', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSupported = true;

@@ -71,6 +71,8 @@ interface IBaseTradingViewPerpsV2Props {
   isNativeChartFullscreen?: boolean;
   onNativeChartFullscreenChange?: (isFullscreen: boolean) => void;
   onChartSwitch?: () => void;
+  /** Extra control at the end of the desktop controls row. */
+  nativeControlsTrailing?: ReactNode;
   /** Extra control at the end of the mobile controls row. */
   mobileToolbarExtra?: ReactNode;
   webviewKey?: string;
@@ -300,6 +302,7 @@ export function TradingViewPerpsV2(
     isNativeChartFullscreen,
     onNativeChartFullscreenChange,
     onChartSwitch,
+    nativeControlsTrailing,
     mobileToolbarExtra,
     reloadOnSymbolChange = false,
     collapseChartExpandSignal,
@@ -854,6 +857,7 @@ export function TradingViewPerpsV2(
           mobileToolbarExtra={
             isChartControlsReady ? mobileToolbarExtra : undefined
           }
+          trailingControl={nativeControlsTrailing}
         />
       ) : null}
       <Stack position="relative" flex={1} minHeight={0}>

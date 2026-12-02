@@ -1,3 +1,4 @@
+import { Children, isValidElement } from 'react';
 import type { ContextType, ReactElement, ReactNode } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react-native';
@@ -1181,6 +1182,30 @@ it.each(['native', 'tradingView'] as const)(
     }
   },
 );
+
+it('offers the floating chart at the end of the desktop toolbar in both chart modes', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  try {
+    mockCustomSettings.chartMode = 'tradingView';
+    const view = renderTradingViewCandles();
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].nativeControlsTrailing,
+    ).toMatchObject({ type: PerpFloatingChartButton });
+
+    mockCustomSettings.chartMode = 'native';
+    view.rerender(<PerpCandles />);
+    const trailing = mockNativeChart.mock.lastCall?.[0]
+      .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+    expect(
+      Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      ),
+    ).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('PerpCandles account switch', () => {
   it('leaves the rebuild decision to the chart instead of remounting it', () => {
