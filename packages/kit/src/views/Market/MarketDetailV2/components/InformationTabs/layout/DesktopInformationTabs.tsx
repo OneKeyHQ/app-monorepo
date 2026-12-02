@@ -7,15 +7,15 @@ import {
   Icon,
   SizableText,
   Tab,
-  Tabs,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
+import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
+import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useMarketTransactionsRealtimePauseAtom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   NUMBER_FORMATTER,
   formatDisplayNumber,
@@ -32,9 +32,8 @@ import { TransactionsHistory } from '../components/TransactionsHistory';
 import { MAX_BUFFERED_TRANSACTIONS } from '../components/TransactionsHistory/hooks/transactionBufferUtils';
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
 
+import { MarketDetailScrollView } from './MarketDetailScrollView';
 import { StickyHeader } from './StickyHeader';
-
-import type { TabBarProps } from 'react-native-collapsible-tab-view';
 
 function UpdatesArrowIcon() {
   return <Icon name="ArrowTopSolid" size="$3.5" color="$iconInverse" />;
@@ -44,7 +43,7 @@ function DesktopInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   ...props
-}: TabBarProps<string> & {
+}: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
 }) {
@@ -65,10 +64,11 @@ function DesktopInformationTabsHeader({
     scrollTransactionsToTop?.();
   }, [resumeRealtimeUpdates, scrollTransactionsToTop]);
   const renderTabBarItem = useCallback(
-    (itemProps: React.ComponentProps<typeof TabBarItem>) => (
+    (itemProps: React.ComponentProps<typeof TabBarItem>, index: number) => (
       <TabBarItem
         key={itemProps.name}
         {...itemProps}
+        testID={`market-detail-information-tab-${index}`}
         label={
           itemProps.name === holdersTabName ? holdersTabLabel : itemProps.name
         }
@@ -237,7 +237,7 @@ export function DesktopInformationTabs({
             id: ETranslations.global_liquidity,
           })}
         >
-          <Tabs.ScrollView>
+          <MarketDetailScrollView>
             <TokenLiquidityPools
               showTitle={false}
               variant="desktop"
@@ -245,16 +245,12 @@ export function DesktopInformationTabs({
               pt="$0"
               pb="$4"
             />
-          </Tabs.ScrollView>
+          </MarketDetailScrollView>
         </Tab>
       ),
       shouldShowHoldersTab && (
         <Tab key="holders" name={holdersTabName}>
-          <Holders
-            tokenAddress={tokenAddress}
-            networkId={networkId}
-            webScrollHost={scrollHost}
-          />
+          <Holders tokenAddress={tokenAddress} networkId={networkId} />
         </Tab>
       ),
     ].filter(Boolean);
@@ -269,7 +265,6 @@ export function DesktopInformationTabs({
     isPortfolioPending,
     isPortfolioFailed,
     holdersTabName,
-    scrollHost,
     isNative,
     tokenLogoUrl,
     isBTCNetwork,
@@ -291,7 +286,7 @@ export function DesktopInformationTabs({
   );
 
   const renderTabBar = useCallback(
-    ({ ...props }: any) => (
+    (props: IAppPagerTabBarProps) => (
       <DesktopInformationTabsHeader
         {...props}
         holdersTabName={holdersTabName}
@@ -299,6 +294,16 @@ export function DesktopInformationTabs({
       />
     ),
     [holdersTabLabel, holdersTabName],
+  );
+
+  const pages = useMemo(
+    () =>
+      tabs.map((tab) => ({
+        key: String(tab.key),
+        name: tab.props.name,
+        children: tab.props.children,
+      })),
+    [tabs],
   );
 
   // Generate unique key based on tabs composition
@@ -311,17 +316,18 @@ export function DesktopInformationTabs({
 
   return (
     <HoldersLayoutProvider>
-      <Tabs.Container
+      <AppPager
+        testID="market-detail-information-pager"
         key={tabsKey}
         renderTabBar={renderTabBar}
         // Opens on My position when that was the last tab picked on any detail
         // page; read once when the tabs mount.
         initialTabName={preferPosition ? positionTabName : undefined}
         onTabChange={handleTabChange}
-        disableScroll={!platformEnv.isNative}
-      >
-        {tabs}
-      </Tabs.Container>
+        pages={pages}
+        externalScrollHost={scrollHost}
+        animationEnabled={false}
+      />
     </HoldersLayoutProvider>
   );
 }

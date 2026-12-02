@@ -44,6 +44,7 @@ export type IAppPagerProps = {
   onIndexChange?: (index: number) => void;
   disableScroll?: boolean;
   disableVerticalScroll?: boolean;
+  externalScrollHost?: HTMLElement | null;
   initialHeaderHeight?: number;
   initialStickyHeaderHeight?: number;
   getStickyHeaderHeight?: (pageKey: string) => number;

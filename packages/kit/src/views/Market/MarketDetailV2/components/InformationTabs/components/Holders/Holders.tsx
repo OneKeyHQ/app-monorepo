@@ -19,8 +19,6 @@ import { useMarketHolders } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useMarketDetailIsFocusedTab } from '../../layout/MarketDetailScroll';
-
 import { HoldersSkeleton } from './components/HoldersSkeleton';
 import { useHoldersWidth } from './HoldersLayoutContext';
 import { buildHolderRow, holderLayout, holderRowKey } from './holderTable';
@@ -35,21 +33,18 @@ interface IHoldersProps {
   tokenAddress: string;
   networkId: string;
   scrollEnabled?: boolean;
-  webScrollHost?: HTMLElement | null;
 }
 
 function HoldersBase({
   tokenAddress,
   networkId,
   scrollEnabled = true,
-  webScrollHost,
 }: IHoldersProps) {
   const intl = useIntl();
   const theme = useNativeListTheme();
   const { copyText } = useClipboard();
-  const isLegacyTabFocused = useMarketDetailIsFocusedTab();
   const pagerPage = useAppPagerPage();
-  const isTabFocused = pagerPage.key ? pagerPage.isFocused : isLegacyTabFocused;
+  const isTabFocused = pagerPage.isFocused;
   const { holders, isRefreshing, isInitialPending, isInitialError, onRefresh } =
     useMarketHolders({
       tokenAddress,
@@ -175,16 +170,14 @@ function HoldersBase({
         flex={platformEnv.isNative ? 1 : undefined}
         pl={layout.listInsetLeft}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-        pointerEvents={scrollEnabled ? 'auto' : 'none'}
       >
         <NativeList
           key={owner}
           ref={ref}
           snapshot={base}
+          scrollEnabled={scrollEnabled}
           style={platformEnv.isNative ? { flex: 1 } : { width: '100%' }}
-          webScrollHost={
-            isTabFocused ? (webScrollHost ?? pagerPage.owner) : null
-          }
+          webScrollHost={isTabFocused ? pagerPage.owner : null}
           onRowAction={handleAction}
           listFooter={
             !isRefreshing && holders.length ? <ListEndIndicator /> : undefined

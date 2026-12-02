@@ -10395,16 +10395,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-list@npm:6.8.0-54":
-  version: 6.8.0-54
-  resolution: "@onekeyfe/react-native-native-list@npm:6.8.0-54"
+"@onekeyfe/react-native-native-list@npm:6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-native-list@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/af07c82070791b1a51718d9c3e5d773052e0c8bdc5e002a80415ed583e9946f37c0716cad20868fb5813a97d9be02dece0cf318a3df1c66f237d61a557fd9eaf
+  checksum: 10/679d2c40481bec1881d9b8189e9f2a8c6ac5390267e7057ac7d30864bbf3d34f0a85a0e4fc530269ea3be0688aa419db26c7bbdc4bff639ae9dcf8dedac6ab39
   languageName: node
   linkType: hard
 
@@ -11059,7 +11059,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit@workspace:packages/kit"
   dependencies:
-    "@onekeyfe/react-native-native-list": "npm:6.8.0-54"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-55"
     "@onekeyfe/react-native-qr-scanner": "npm:6.8.0-54"
     "@onekeyfe/react-native-text": "npm:6.8.0-54"
     "@onekeyhq/components": "npm:*"
@@ -11110,7 +11110,7 @@ __metadata:
     "@onekeyfe/react-native-image-crop-picker": "npm:6.8.0-54"
     "@onekeyfe/react-native-keychain-module": "npm:6.8.0-54"
     "@onekeyfe/react-native-lite-card": "npm:6.8.0-54"
-    "@onekeyfe/react-native-native-list": "npm:6.8.0-54"
+    "@onekeyfe/react-native-native-list": "npm:6.8.0-55"
     "@onekeyfe/react-native-native-logger": "npm:6.8.0-54"
     "@onekeyfe/react-native-native-overlay": "npm:6.8.0-54"
     "@onekeyfe/react-native-network-throttle": "npm:6.8.0-54"
@@ -11206,7 +11206,7 @@ __metadata:
     react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.8.0-54"
     react-native-network-logger: "npm:2.0.1"
     react-native-nitro-modules: "npm:0.37.0"
-    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.8.0-54"
+    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.8.0-55"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
     react-native-ping: "npm:@onekeyfe/react-native-ping@6.8.0-54"
@@ -44040,15 +44040,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.8.0-54":
-  version: 6.8.0-54
-  resolution: "@onekeyfe/react-native-pager-view@npm:6.8.0-54"
+"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.8.0-55":
+  version: 6.8.0-55
+  resolution: "@onekeyfe/react-native-pager-view@npm:6.8.0-55"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/122434c35d503fd3fa1400e42907eaae5c201ff0c4c9a60f88099f351d7a7723a1696569cf1f1b1fe9ef911d26e8eab7cbf039db650d1c77e08bffbea8e6942b
+  checksum: 10/2ec32e21468451b32762af3773a78f9a0d7fdc2d3ff5c32c3513c703bd19c7e56f90a585d53fae41d99062c240665cfb77741449a00f1abf2133dd6a9bc72802
   languageName: node
   linkType: hard
 

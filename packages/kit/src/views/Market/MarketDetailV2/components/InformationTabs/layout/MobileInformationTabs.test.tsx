@@ -25,6 +25,32 @@ let mockGtLg = false;
 let mockStockId: string | undefined;
 let mockFinancials: ReturnType<typeof useStockFinancials>;
 
+jest.mock('./MarketDetailScroll', () => ({
+  MarketDetailHeaderGesture: ({ children }: { children?: ReactNode }) =>
+    children,
+  MarketDetailList: ({
+    data,
+    renderItem,
+    ListEmptyComponent,
+  }: {
+    data: IMarketAccountPortfolioDisplayItem[];
+    renderItem: (info: {
+      item: IMarketAccountPortfolioDisplayItem;
+    }) => ReactNode;
+    ListEmptyComponent: ReactNode;
+  }) => (
+    <div>
+      {data.length > 0
+        ? data.map((item) => (
+            <div key={`${item.networkId}:${item.tokenAddress}`}>
+              {renderItem({ item })}
+            </div>
+          ))
+        : ListEmptyComponent}
+    </div>
+  ),
+}));
+
 jest.mock('react-native-pager-view', () => ({
   useWebCollapsiblePagerPage: () => null,
 }));
@@ -87,30 +113,6 @@ jest.mock('@onekeyhq/components', () => {
       <div data-testid={`information-tab-${name ?? ''}`}>{children}</div>
     ),
     TabBar: () => <div data-testid="information-tab-bar" />,
-    Tabs: {
-      ScrollView: Box,
-      FlatList: ({
-        data,
-        renderItem,
-        ListEmptyComponent,
-      }: {
-        data: IMarketAccountPortfolioDisplayItem[];
-        renderItem: (info: {
-          item: IMarketAccountPortfolioDisplayItem;
-        }) => ReactNode;
-        ListEmptyComponent: ReactNode;
-      }) => (
-        <div>
-          {data.length > 0
-            ? data.map((item) => (
-                <div key={`${item.networkId}:${item.tokenAddress}`}>
-                  {renderItem({ item })}
-                </div>
-              ))
-            : ListEmptyComponent}
-        </div>
-      ),
-    },
   };
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({

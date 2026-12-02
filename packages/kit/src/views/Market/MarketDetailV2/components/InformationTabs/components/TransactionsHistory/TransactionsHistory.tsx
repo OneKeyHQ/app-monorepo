@@ -176,7 +176,9 @@ export function TransactionsHistoryBase({
         return;
       }
 
-      const tabsContainer = listRoot.closest('.onekey-tabs-container');
+      const tabsContainer = listRoot.closest(
+        '[data-testid="market-detail-information-pager"]',
+      );
       const stickyHeader = tabsContainer?.querySelector(
         '.market-transactions-sticky-header',
       ) as HTMLElement | null;

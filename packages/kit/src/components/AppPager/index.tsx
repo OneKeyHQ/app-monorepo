@@ -80,6 +80,7 @@ export function AppPager({
   onIndexChange,
   disableScroll,
   disableVerticalScroll,
+  externalScrollHost,
   animationEnabled = platformEnv.isNative,
   isRouteFocused = true,
   nativeTabBar,
@@ -122,6 +123,7 @@ export function AppPager({
         initialPage={controller.initialIndex}
         scrollEnabled={animationEnabled && !disableScroll}
         isActive={isRouteFocused}
+        externalScrollHost={externalScrollHost}
         pageRetentionDistance={pages.length}
         header={renderHeader?.()}
         nativeTabBar={nativeTabBar}

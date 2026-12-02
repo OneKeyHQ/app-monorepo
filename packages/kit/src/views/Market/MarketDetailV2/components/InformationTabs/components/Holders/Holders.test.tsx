@@ -84,10 +84,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useNativeListTheme', () => ({
   useNativeListTheme: () => ({}),
 }));
 jest.mock('@onekeyhq/kit/src/components/AppPager/useAppPagerPage', () => ({
-  useAppPagerPage: () => ({ owner: null }),
-}));
-jest.mock('../../layout/MarketDetailScroll', () => ({
-  useMarketDetailIsFocusedTab: () => true,
+  useAppPagerPage: () => ({ key: 'holders', owner: null, isFocused: true }),
 }));
 jest.mock('@onekeyhq/kit/src/components/AppPager/AppPagerContent', () => ({
   AppPagerContent: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -98,9 +95,10 @@ jest.mock('@onekeyfe/react-native-native-list', () => ({
     snapshot,
     listEmpty,
     onRowAction,
+    scrollEnabled,
   }: import('@onekeyfe/react-native-native-list').NativeListProps) =>
     snapshot.rows.length ? (
-      <>
+      <div data-testid="holders-list" data-scroll-enabled={scrollEnabled}>
         <output data-testid="holder-columns">
           {snapshot.rows[0].type === 'dataRow'
             ? snapshot.rows[0].tableColumns
@@ -128,7 +126,7 @@ jest.mock('@onekeyfe/react-native-native-list', () => ({
               )),
             ),
         )}
-      </>
+      </div>
     ) : (
       <>{listEmpty}</>
     ),
@@ -239,4 +237,22 @@ it('keeps headers and rows aligned across a classic scrollbar width boundary', (
   expect(
     queryByText(ETranslations.dexmarket_details_history_amount),
   ).toBeNull();
+});
+
+it('locks list scrolling without disabling address actions, then restores scrolling', () => {
+  const address = '0x1234567890abcdef';
+  mockHoldersState.holders = [
+    { accountAddress: address, amount: '12', fiatValue: '2' },
+  ];
+  const { getByTestId, getByRole, rerender } = render(
+    <Holders tokenAddress="0xa" networkId="evm--1" scrollEnabled={false} />,
+    { wrapper: HoldersLayoutProvider },
+  );
+  expect(getByTestId('holders-list').dataset.scrollEnabled).toBe('false');
+  fireEvent.click(
+    getByRole('button', { name: ETranslations.global_copy_address }),
+  );
+  expect(mockCopy).toHaveBeenCalledWith(address);
+  rerender(<Holders tokenAddress="0xa" networkId="evm--1" />);
+  expect(getByTestId('holders-list').dataset.scrollEnabled).toBe('true');
 });
