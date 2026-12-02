@@ -55,10 +55,16 @@ jobs:
       - name: Check comment author permission
         id: authorize
         env:
-          COMMENT_AUTHOR_ASSOCIATION: ${{ github.event.comment.author_association }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
         run: |
-          case "${COMMENT_AUTHOR_ASSOCIATION}" in
-            OWNER|MEMBER|COLLABORATOR)
+          if [ -z "${COMMENT_AUTHOR}" ]; then
+            echo "IS_AUTHORIZED=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PERMISSION="$(gh api "repos/${REPO}/collaborators/${COMMENT_AUTHOR}/permission" --jq '.permission' 2>/dev/null || echo none)"
+          case "${PERMISSION}" in
+            admin|maintain|write)
               echo "IS_AUTHORIZED=true" >> "$GITHUB_OUTPUT"
               ;;
             *)
