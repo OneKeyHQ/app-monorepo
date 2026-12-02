@@ -1150,6 +1150,10 @@ export default class Vault extends VaultBase {
       const { owner_address: fromAddressHex, to_address: toAddressHex } =
         encodedTx.raw_data.contract[0].parameter
           .value as Types.TransferContract;
+      const amountOnChain = chainValueUtils.convertAmountToChainValue({
+        network,
+        value: nativeAmountInfo.maxSendAmount,
+      });
 
       const [transaction] =
         await this.backgroundApi.serviceAccountProfile.sendProxyRequest<Types.Transaction>(
@@ -1162,10 +1166,7 @@ export default class Vault extends VaultBase {
                   method: 'transactionBuilder.sendTrx',
                   params: [
                     TronWeb.utils.address.fromHex(toAddressHex),
-                    chainValueUtils.convertAmountToChainValue({
-                      network,
-                      value: nativeAmountInfo.maxSendAmount,
-                    }),
+                    amountOnChain,
                     TronWeb.utils.address.fromHex(fromAddressHex),
                   ],
                 },
@@ -1173,10 +1174,19 @@ export default class Vault extends VaultBase {
             ],
           },
         );
-      return this._extendTxExpiration({
+      const transferTx = await this._extendTxExpiration({
         transaction,
         expiration: TRON_TX_EXPIRATION_TIME,
       });
+      // Built again after the user confirmed: it has to be the transfer it
+      // replaces, with the max amount worked out here.
+      assertTronTransferTx({
+        transaction: transferTx,
+        from: fromAddressHex,
+        to: toAddressHex,
+        amount: amountOnChain,
+      });
+      return transferTx;
     }
 
     return Promise.resolve(encodedTx);

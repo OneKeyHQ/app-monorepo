@@ -449,6 +449,57 @@ describe('VaultTron bulk send tx check', () => {
     ).rejects.toThrow(mismatch('recipient'));
   });
 
+  // A max send is built again after the user confirmed, with the amount
+  // the fee leaves
+  it('takes the max send built again for the same sender and recipient', async () => {
+    const { vault } = makeVault({ estimateFee: estimateOf(0) });
+    const encodedTx = await vault._buildEncodedTxFromTransfer({
+      transfersInfo: oneTransfer(true),
+    });
+
+    const rebuilt = await vault._updateNativeTokenAmount({
+      encodedTx,
+      nativeAmountInfo: { maxSendAmount: '1.2' },
+    });
+    expect(rebuilt.raw_data.contract[0].parameter.value).toEqual({
+      owner_address: TronWeb.utils.address.toHex(sender),
+      to_address: TronWeb.utils.address.toHex(recipient),
+      amount: 1_200_000,
+    });
+  });
+
+  it('refuses a max send built again for another recipient or amount', async () => {
+    const encodedTx = await makeVault({
+      estimateFee: estimateOf(0),
+    }).vault._buildEncodedTxFromTransfer({ transfersInfo: oneTransfer(true) });
+
+    const redirecting = makeVault({
+      estimateFee: estimateOf(0),
+      changeCall: (transfer) => {
+        transfer.to_address = attackerHex;
+      },
+    });
+    await expect(
+      redirecting.vault._updateNativeTokenAmount({
+        encodedTx,
+        nativeAmountInfo: { maxSendAmount: '1.2' },
+      }),
+    ).rejects.toThrow(mismatch('recipient'));
+
+    const inflating = makeVault({
+      estimateFee: estimateOf(0),
+      changeCall: (transfer) => {
+        transfer.amount = 1_500_000;
+      },
+    });
+    await expect(
+      inflating.vault._updateNativeTokenAmount({
+        encodedTx,
+        nativeAmountInfo: { maxSendAmount: '1.2' },
+      }),
+    ).rejects.toThrow(mismatch('amount'));
+  });
+
   it('refuses a token transfer that pays another recipient', async () => {
     const { vault } = makeVault({
       estimateFee: estimateOf(0),
