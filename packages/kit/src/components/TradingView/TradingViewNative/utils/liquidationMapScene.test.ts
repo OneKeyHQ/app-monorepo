@@ -1,6 +1,11 @@
 import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
-import { appendTradingViewNativeLiquidationMapCommands } from './liquidationMapScene';
+import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
+  formatTradingViewNativeLiquidationMapUsd,
+  getTradingViewNativeLiquidationMapAxisInset,
+  getTradingViewNativeLiquidationMapScene,
+} from './liquidationMapScene';
 
 import type {
   ITradingViewNativeChartSceneCommand,
@@ -9,18 +14,21 @@ import type {
 import type {
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeLiquidationMapBucket,
+  ITradingViewNativeLiquidationMapComponent,
 } from '../types';
 
-const PLOT_LEFT = 4;
+const PLOT_LEFT = 0;
 const PLOT_WIDTH = 400;
+const PLOT_RIGHT = PLOT_LEFT + PLOT_WIDTH;
+const CANVAS_WIDTH = 480;
+const PRICE_AXIS_X = PLOT_RIGHT;
 const PRICE_CHART_HEIGHT = 200;
 const PANE_TOP = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
 const PANE_BOTTOM = PANE_TOP + PRICE_CHART_HEIGHT;
+// Every character is 6px wide.
+const CHAR_WIDTH = 6;
 
-type IMapProps = Extract<
-  ITradingViewNativeChartLeafComponent,
-  { type: 'liquidationMap' }
->['props'];
+type IMapProps = ITradingViewNativeLiquidationMapComponent['props'];
 
 function createMap(
   buckets:
@@ -47,43 +55,48 @@ function createMap(
   };
 }
 
-// By default the pane shows prices 100 to 200 over 200px: 2px per unit of
-// price, with the current price at 150.
+// The pane shows prices 100 to 200 over 200px: 2px per unit of price, with
+// the current price at 150, 100px into the pane.
 function buildScene(
   components: ITradingViewNativeChartLeafComponent[],
   pointer?: { x: number; y: number },
-  {
-    maxPrice = 200,
-    minPrice = 100,
-  }: { maxPrice?: number; minPrice?: number } = {},
+  { referencePrice = 150 }: { referencePrice?: number } = {},
 ) {
-  const commands: ITradingViewNativeChartSceneCommand[] = [];
   const customPaintStyles: Record<
     string,
     ITradingViewNativeChartScenePaintStyle
   > = {};
-  const hover = appendTradingViewNativeLiquidationMapCommands({
-    commands,
+  const scene = getTradingViewNativeLiquidationMapScene({
+    canvasWidth: CANVAS_WIDTH,
     components,
-    crosshair: pointer ? { ...pointer, visible: true } : undefined,
     customPaintStyles,
-    maxPrice,
-    minPrice,
+    maxPrice: 200,
+    measureTextWidth: (text) => text.length * CHAR_WIDTH,
+    minPrice: 100,
     plotLeft: PLOT_LEFT,
     plotWidth: PLOT_WIDTH,
+    pointer,
+    priceAxisX: PRICE_AXIS_X,
     priceChartHeight: PRICE_CHART_HEIGHT,
     priceScaleMode: 'linear',
-    referencePrice: 150,
+    referencePrice,
   });
-  const rects = commands.flatMap((command) =>
-    command.kind === 'rect' ? [command] : [],
-  );
-  return { commands, customPaintStyles, hover, rects };
+  const paintOf = (command: ITradingViewNativeChartSceneCommand) =>
+    'customPaintId' in command && command.customPaintId
+      ? customPaintStyles[command.customPaintId]
+      : undefined;
+  const rectsOf = (commands: ITradingViewNativeChartSceneCommand[]) =>
+    commands.flatMap((command) => (command.kind === 'rect' ? [command] : []));
+  return { customPaintStyles, paintOf, rectsOf, scene };
 }
+
+const yOf = (price: number) => PANE_TOP + (200 - price) * 2;
+// Widths are shares of the plot, so they carry rounding error.
+const near = (value: number) => expect.closeTo(value, 6) as number;
 
 describe('TradingViewNative liquidation map scene', () => {
   it('adds nothing for a chart without a liquidation map', () => {
-    const { commands, customPaintStyles } = buildScene([
+    const { customPaintStyles, scene } = buildScene([
       {
         id: 'line',
         type: 'referenceLine',
@@ -97,333 +110,697 @@ describe('TradingViewNative liquidation map scene', () => {
       },
     ]);
 
-    expect(commands).toEqual([]);
+    expect(scene).toEqual({
+      axisCommands: [],
+      hidesHorizontalGrid: false,
+      overlayCommands: [],
+      plotCommands: [],
+    });
     expect(customPaintStyles).toEqual({});
   });
 
-  it('draws one bar per bucket at its price range, sized by notional', () => {
-    const { customPaintStyles, rects } = buildScene([
-      createMap([
-        { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
-        { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 250 },
-      ]),
-    ]);
+  describe('docked bars', () => {
+    it('sits on the right edge of the plot by default, the largest bar reaching across the column', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap([
+          { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+          { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 250 },
+        ]),
+      ]);
 
-    expect(rects).toHaveLength(2);
-    const [shortBar, longBar] = rects;
-    // 190 is 10 below the top of a 100-wide range: 20px into the pane.
-    expect(shortBar).toMatchObject({
-      customPaintId: 'liquidationMap:map:short',
-      x: PLOT_LEFT,
-      y: PANE_TOP + 20,
-      // 20px tall, less the gap that separates it from the next level.
-      height: 19,
-      width: PLOT_WIDTH * 0.3,
+      expect(scene.hidesHorizontalGrid).toBe(true);
+      const bars = rectsOf(scene.plotCommands);
+      expect(bars).toHaveLength(2);
+      // The column is 28% of the plot: 112px.
+      expect(bars[0]).toMatchObject({
+        x: PLOT_RIGHT - 112,
+        width: near(112),
+        y: yOf(190),
+        // 20px tall, less the gap that separates it from the next level.
+        height: 19.5,
+      });
+      expect(bars[1]).toMatchObject({ x: PLOT_RIGHT - 28, width: near(28) });
+      expect(paintOf(bars[0])).toEqual({ color: '#00ff00', opacity: 0.75 });
+      expect(paintOf(bars[1])).toEqual({ color: '#ff0000', opacity: 0.75 });
+      // Inside a clip to the price pane.
+      expect(scene.plotCommands[0]).toEqual({
+        kind: 'clip',
+        rect: { x: PLOT_LEFT, y: PANE_TOP, width: PLOT_WIDTH, height: 200 },
+      });
+      expect(scene.plotCommands.at(-1)).toEqual({ kind: 'restore' });
     });
-    expect(longBar).toMatchObject({
-      customPaintId: 'liquidationMap:map:long',
-      x: PLOT_LEFT,
-      y: PANE_TOP + 160,
-      height: 19,
-      width: PLOT_WIDTH * 0.3 * 0.25,
+
+    it('sits on the left edge on that side, at the width it is given', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap(
+          [{ priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 }],
+          { maxWidthRatio: 0.5, side: 'left' },
+        ),
+      ]);
+
+      expect(rectsOf(scene.plotCommands)[0]).toMatchObject({
+        x: PLOT_LEFT,
+        width: 200,
+      });
     });
-    expect(customPaintStyles['liquidationMap:map:short']).toEqual({
-      color: '#00ff00',
-      opacity: 0.45,
+
+    it('stacks the position size tiers from the edge, darker for larger positions', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap([
+          {
+            priceLow: 180,
+            priceHigh: 190,
+            side: 'short',
+            notionalUsd: 1000,
+            tierNotionalUsd: [250, 0, 750],
+          },
+        ]),
+      ]);
+
+      const segments = rectsOf(scene.plotCommands);
+      expect(segments.map(({ x, width }) => ({ x, width }))).toEqual([
+        { x: near(PLOT_RIGHT - 28), width: near(28) },
+        { x: near(PLOT_RIGHT - 112), width: near(84) },
+      ]);
+      expect(segments.map((segment) => paintOf(segment)?.opacity)).toEqual([
+        0.35, 0.75,
+      ]);
     });
-    expect(customPaintStyles['liquidationMap:map:long']).toEqual({
-      color: '#ff0000',
-      opacity: 0.45,
+
+    it('marks a mostly isolated range with a strip on its edge', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap([
+          {
+            priceLow: 180,
+            priceHigh: 190,
+            side: 'short',
+            notionalUsd: 1000,
+            isolatedUsd: 600,
+          },
+          {
+            priceLow: 110,
+            priceHigh: 120,
+            side: 'long',
+            notionalUsd: 1000,
+            isolatedUsd: 400,
+          },
+        ]),
+      ]);
+
+      const strips = rectsOf(scene.plotCommands).filter(
+        (rect) => rect.width === 2,
+      );
+      expect(strips).toEqual([
+        expect.objectContaining({ x: PLOT_RIGHT - 2, y: yOf(190) }),
+      ]);
+      expect(paintOf(strips[0])).toEqual({ color: '#00ff00', opacity: 1 });
+    });
+
+    it('fades the ranges the price went through since the snapshot', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap(
+          [
+            // Shorts below 160 and longs above 140 are gone.
+            {
+              priceLow: 155,
+              priceHigh: 158,
+              side: 'short',
+              notionalUsd: 1000,
+              isolatedUsd: 900,
+            },
+            { priceLow: 160, priceHigh: 170, side: 'short', notionalUsd: 500 },
+            { priceLow: 141, priceHigh: 145, side: 'long', notionalUsd: 500 },
+            { priceLow: 130, priceHigh: 140, side: 'long', notionalUsd: 500 },
+          ],
+          { tradedPriceRange: { high: 159, low: 141 } },
+        ),
+      ]);
+
+      const opacities = rectsOf(scene.plotCommands).map(
+        (rect) => paintOf(rect)?.opacity,
+      );
+      // Bar, strip, then the bars of the other three ranges.
+      expect(opacities).toEqual([0.1875, 0.25, 0.75, 0.1875, 0.75]);
+    });
+
+    it('scales against what the pane shows', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap([
+          { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+          // Off the pane, so it does not set the scale.
+          { priceLow: 210, priceHigh: 220, side: 'short', notionalUsd: 9000 },
+        ]),
+      ]);
+
+      expect(rectsOf(scene.plotCommands)).toEqual([
+        expect.objectContaining({ width: near(112) }),
+      ]);
+    });
+
+    it('shows the largest of the buckets that share a pixel row', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap([
+          { priceLow: 160, priceHigh: 160.2, side: 'short', notionalUsd: 100 },
+          {
+            priceLow: 160.2,
+            priceHigh: 160.4,
+            side: 'short',
+            notionalUsd: 400,
+          },
+        ]),
+      ]);
+
+      expect(rectsOf(scene.plotCommands)).toEqual([
+        expect.objectContaining({ height: 2, width: near(112) }),
+      ]);
+    });
+
+    it('draws the finest grouping whose bars are tall enough, or the one it is given', () => {
+      const fine = [
+        {
+          priceLow: 150,
+          priceHigh: 151,
+          side: 'short' as const,
+          notionalUsd: 10,
+        },
+      ];
+      const coarse = [
+        {
+          priceLow: 150,
+          priceHigh: 160,
+          side: 'short' as const,
+          notionalUsd: 10,
+        },
+      ];
+      // 1 of price is 2px: too thin; 10 is 20px.
+      const auto = buildScene([createMap([fine, coarse])]);
+      expect(auto.rectsOf(auto.scene.plotCommands)[0]).toMatchObject({
+        y: yOf(160),
+      });
+      const fixed = buildScene([createMap([fine, coarse], { groupIndex: 0 })]);
+      expect(fixed.rectsOf(fixed.scene.plotCommands)[0]).toMatchObject({
+        y: yOf(151),
+        height: 2,
+      });
+    });
+
+    it('skips buckets it cannot place', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap([
+          { priceLow: 0, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+          { priceLow: 180, priceHigh: 170, side: 'short', notionalUsd: 1000 },
+          { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 0 },
+          {
+            priceLow: 180,
+            priceHigh: 190,
+            side: 'short',
+            notionalUsd: Number.NaN,
+          },
+        ]),
+      ]);
+
+      expect(rectsOf(scene.plotCommands)).toEqual([]);
     });
   });
 
-  it('applies the width ratio and opacity of the component', () => {
-    const { customPaintStyles, rects } = buildScene([
-      createMap(
-        [{ priceLow: 140, priceHigh: 150, side: 'long', notionalUsd: 10 }],
-        { maxWidthRatio: 0.5, opacity: 0.8 },
-      ),
-    ]);
+  describe('running totals', () => {
+    const buckets: ITradingViewNativeLiquidationMapBucket[] = [
+      { priceLow: 160, priceHigh: 170, side: 'short', notionalUsd: 1000 },
+      { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 3000 },
+      { priceLow: 130, priceHigh: 140, side: 'long', notionalUsd: 2000 },
+    ];
+    const cumulative = {
+      longLabel: 'Longs',
+      shortLabel: 'Shorts',
+      style: 'line' as const,
+    };
 
-    expect(rects[0]?.width).toBe(PLOT_WIDTH * 0.5);
-    expect(customPaintStyles['liquidationMap:map:long']?.opacity).toBe(0.8);
-  });
+    it('steps away from the price, the larger total across the column', () => {
+      const { paintOf, scene } = buildScene([
+        createMap(buckets, {
+          backgroundColor: '#ffffff',
+          cumulative,
+          guideColor: '#111111',
+        }),
+      ]);
 
-  it('keeps bar lengths when the largest bucket is outside the pane', () => {
-    const { rects } = buildScene([
-      createMap([
-        { priceLow: 300, priceHigh: 310, side: 'short', notionalUsd: 1000 },
-        { priceLow: 140, priceHigh: 150, side: 'long', notionalUsd: 500 },
-      ]),
-    ]);
+      const lines = scene.plotCommands.flatMap((command) =>
+        command.kind === 'polyline' ? [command] : [],
+      );
+      expect(lines).toHaveLength(2);
+      const [longs, shorts] = lines;
+      // Longs: $2,000 of the larger $4,000 total reach half the column.
+      expect(longs.points.at(-1)).toEqual({
+        x: PLOT_RIGHT - 56,
+        y: PANE_BOTTOM,
+      });
+      expect(paintOf(longs)).toEqual({
+        color: '#ff0000',
+        opacity: 1,
+        strokeWidth: 1.4,
+      });
+      // Shorts step out at the middle of each range: $1,000, then $4,000.
+      expect(shorts.points).toEqual([
+        { x: PLOT_RIGHT, y: yOf(165) },
+        { x: PLOT_RIGHT, y: yOf(165) },
+        { x: PLOT_RIGHT - 28, y: yOf(165) },
+        { x: PLOT_RIGHT - 28, y: yOf(185) },
+        { x: PLOT_RIGHT - 112, y: yOf(185) },
+        { x: PLOT_RIGHT - 112, y: PANE_TOP },
+      ]);
+    });
 
-    expect(rects).toHaveLength(1);
-    expect(rects[0]?.width).toBe(PLOT_WIDTH * 0.3 * 0.5);
-  });
+    it('puts each side total at its end of the pane, on the docked edge', () => {
+      const { scene } = buildScene([
+        createMap(buckets, {
+          backgroundColor: '#ffffff',
+          cumulative,
+          guideColor: '#111111',
+        }),
+      ]);
 
-  it('clips a bucket that crosses the edge of the price pane', () => {
-    const { rects } = buildScene([
-      createMap([
-        { priceLow: 195, priceHigh: 220, side: 'short', notionalUsd: 100 },
-        { priceLow: 80, priceHigh: 105, side: 'long', notionalUsd: 100 },
-      ]),
-    ]);
+      const texts = scene.plotCommands.flatMap((command) =>
+        command.kind === 'text' ? [command] : [],
+      );
+      expect(texts.map(({ text }) => text)).toEqual([
+        'Longs $2K',
+        'Shorts $4K',
+      ]);
+      // A 9-character label is 54px, with 4px of padding each side and a 2px
+      // marker on the edge.
+      expect(texts[0]).toMatchObject({ x: PLOT_RIGHT - 64 + 4 });
+      const markers = scene.plotCommands.filter(
+        (command) =>
+          command.kind === 'rect' &&
+          command.width === 2 &&
+          command.height === 15,
+      );
+      expect(markers).toEqual([
+        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_BOTTOM - 18 }),
+        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_TOP + 3 }),
+      ]);
+    });
 
-    expect(rects).toHaveLength(2);
-    expect(rects[0]?.y).toBe(PANE_TOP);
-    expect(rects[0]?.height).toBe(9);
-    expect(rects[1]?.y).toBe(PANE_BOTTOM - 10);
-    expect((rects[1]?.y ?? 0) + (rects[1]?.height ?? 0)).toBeLessThanOrEqual(
-      PANE_BOTTOM,
-    );
-  });
+    it('fills under the line in the area style', () => {
+      const { paintOf, scene } = buildScene([
+        createMap(buckets, { cumulative: { ...cumulative, style: 'area' } }),
+      ]);
 
-  it('shows the largest of the buckets that share a pixel row', () => {
-    // 0.25 of price is half a pixel: four buckets land on one 2px row.
-    const buckets = [100, 400, 200, 300].map(
-      (notionalUsd, index): ITradingViewNativeLiquidationMapBucket => ({
-        priceLow: 150 + index * 0.25,
-        priceHigh: 150 + (index + 1) * 0.25,
-        side: 'short',
-        notionalUsd,
-      }),
-    );
-    const { rects } = buildScene([
-      createMap([
-        ...buckets,
-        { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 800 },
-      ]),
-    ]);
+      const areas = scene.plotCommands.flatMap((command) =>
+        command.kind === 'polygon' ? [command] : [],
+      );
+      expect(areas).toHaveLength(2);
+      expect(paintOf(areas[1])).toEqual({ color: '#00ff00', opacity: 0.14 });
+      expect(areas[1].points[0]).toEqual({ x: PLOT_RIGHT, y: yOf(165) });
+      expect(areas[1].points.at(-1)).toEqual({ x: PLOT_RIGHT, y: PANE_TOP });
+    });
 
-    const shortBars = rects.filter(
-      (rect) => rect.customPaintId === 'liquidationMap:map:short',
-    );
-    expect(shortBars).toHaveLength(1);
-    expect(shortBars[0]).toMatchObject({
-      height: 2,
-      width: PLOT_WIDTH * 0.3 * 0.5,
+    it('leaves out ranges already traded through', () => {
+      const { scene } = buildScene([
+        createMap(buckets, {
+          cumulative,
+          guideColor: '#111111',
+          tradedPriceRange: { high: 171, low: 150 },
+        }),
+      ]);
+
+      const texts = scene.plotCommands.flatMap((command) =>
+        command.kind === 'text' ? [command.text] : [],
+      );
+      expect(texts).toEqual(['Longs $2K', 'Shorts $3K']);
     });
   });
 
-  it('draws the finest grouping whose bars are tall enough', () => {
-    // At 2px per unit of price, a bucket 0.5 wide is 1px tall and one 2 wide
-    // is 4px tall.
-    const fine = [0, 1, 2, 3].map(
-      (index): ITradingViewNativeLiquidationMapBucket => ({
-        priceLow: 150 + index * 0.5,
-        priceHigh: 150 + (index + 1) * 0.5,
-        side: 'short',
-        notionalUsd: 100,
-      }),
-    );
-    const coarse: ITradingViewNativeLiquidationMapBucket[] = [
-      { priceLow: 150, priceHigh: 152, side: 'short', notionalUsd: 400 },
+  describe('layouts', () => {
+    const buckets: ITradingViewNativeLiquidationMapBucket[] = [
+      { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+      { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 250 },
     ];
 
-    const zoomedOut = buildScene([createMap([fine, coarse])]);
-    expect(zoomedOut.rects).toHaveLength(1);
-    expect(zoomedOut.rects[0]).toMatchObject({
-      height: 3,
-      width: PLOT_WIDTH * 0.3,
+    it('draws a ribbon of cells shaded by notional', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap(buckets, {
+          cumulative: { longLabel: 'L', shortLabel: 'S', style: 'line' },
+          layout: 'ribbons',
+        }),
+      ]);
+
+      const cells = rectsOf(scene.plotCommands);
+      expect(cells).toEqual([
+        expect.objectContaining({ x: PLOT_RIGHT - 11, width: 11 }),
+        expect.objectContaining({ x: PLOT_RIGHT - 11, width: 11 }),
+      ]);
+      expect(cells.map((cell) => paintOf(cell)?.opacity)).toEqual([0.95, 0.24]);
+      // No running totals on a ribbon.
+      expect(
+        scene.plotCommands.some((command) => command.kind === 'polyline'),
+      ).toBe(false);
     });
 
-    // The same groupings with the fine one already tall enough.
-    const tallFine = fine.map((bucket, index) => ({
-      ...bucket,
-      priceLow: 150 + index * 2,
-      priceHigh: 150 + (index + 1) * 2,
-    }));
-    const zoomedIn = buildScene([
-      createMap([
-        tallFine,
-        [{ priceLow: 150, priceHigh: 158, side: 'short', notionalUsd: 400 }],
-      ]),
-    ]);
-    expect(zoomedIn.rects).toHaveLength(4);
-  });
+    it('draws in the price axis under its labels', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap(buckets, { layout: 'axis', side: 'left' }),
+      ]);
 
-  it('falls back to the coarsest grouping when none is tall enough', () => {
-    const fine: ITradingViewNativeLiquidationMapBucket[] = [
-      { priceLow: 150, priceHigh: 150.1, side: 'long', notionalUsd: 10 },
-    ];
-    const coarse: ITradingViewNativeLiquidationMapBucket[] = [
-      { priceLow: 150, priceHigh: 150.5, side: 'long', notionalUsd: 50 },
-    ];
+      expect(scene.axisCommands[0]).toEqual({
+        kind: 'clip',
+        rect: {
+          height: 200,
+          width: CANVAS_WIDTH - PRICE_AXIS_X,
+          x: PRICE_AXIS_X,
+          y: PANE_TOP,
+        },
+      });
+      // Always on the right, the whole axis wide for the largest.
+      expect(rectsOf(scene.axisCommands)[0]).toMatchObject({
+        x: PRICE_AXIS_X,
+        width: CANVAS_WIDTH - PRICE_AXIS_X,
+      });
+    });
 
-    const { rects } = buildScene([createMap([fine, coarse])]);
+    it('draws a rail at the end of a grown price axis, over everything', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap(buckets, {
+          backgroundColor: '#ffffff',
+          cumulative: {
+            longLabel: 'Longs',
+            shortLabel: 'Shorts',
+            style: 'line',
+          },
+          guideColor: '#111111',
+          layout: 'rail',
+        }),
+      ]);
 
-    expect(rects).toHaveLength(1);
-    expect(rects[0]).toMatchObject({ height: 2, width: PLOT_WIDTH * 0.3 });
+      const railLeft =
+        CANVAS_WIDTH - TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH;
+      expect(scene.plotCommands).toEqual([]);
+      const [background, separator] = rectsOf(scene.overlayCommands);
+      expect(background).toMatchObject({ x: railLeft, width: 64 });
+      expect(paintOf(background)).toEqual({ color: '#ffffff', opacity: 1 });
+      expect(separator).toMatchObject({ x: railLeft, width: 1 });
+      // A rail shows the amounts alone.
+      expect(
+        scene.overlayCommands.flatMap((command) =>
+          command.kind === 'text' ? [command.text] : [],
+        ),
+      ).toEqual(['$250', '$1K']);
+    });
+
+    it('draws a rail over the start of the plot on the left', () => {
+      const { rectsOf, scene } = buildScene([
+        createMap(buckets, {
+          backgroundColor: '#ffffff',
+          guideColor: '#111111',
+          layout: 'rail',
+          side: 'left',
+        }),
+      ]);
+
+      const rects = rectsOf(scene.overlayCommands);
+      expect(rects[0]).toMatchObject({ x: PLOT_LEFT, width: 64 });
+      // The separator on its inner edge, bars from the outer one.
+      expect(rects[1]).toMatchObject({ x: PLOT_LEFT + 63, width: 1 });
+      expect(rects[2]).toMatchObject({ x: PLOT_LEFT, width: 64 });
+    });
   });
 
   describe('with the pointer in the column of the map', () => {
-    // Shorts at 160-170 and 170-180, a long at 120-130. Price 175 is 50px
-    // into the pane, and the column is the first 120px of the plot.
-    const farShort: ITradingViewNativeLiquidationMapBucket = {
-      priceLow: 170,
-      priceHigh: 180,
-      side: 'short',
-      notionalUsd: 1_000_000,
-      positionCount: 2,
-      isolatedUsd: 1_000_000,
-    };
     const buckets: ITradingViewNativeLiquidationMapBucket[] = [
-      { priceLow: 160, priceHigh: 170, side: 'short', notionalUsd: 2_000_000 },
-      farShort,
-      { priceLow: 120, priceHigh: 130, side: 'long', notionalUsd: 93_299 },
+      { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+      { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 250 },
     ];
-    const overFarShort = { x: PLOT_LEFT + 10, y: PANE_TOP + 50 };
 
-    it('highlights the bar of the row and reports its range', () => {
-      const { customPaintStyles, hover, rects } = buildScene(
-        [createMap(buckets)],
-        overFarShort,
-      );
+    it('reports the range under the pointer and the edge the map sits on', () => {
+      const { scene } = buildScene([createMap(buckets)], {
+        x: PLOT_RIGHT - 100,
+        y: yOf(115),
+      });
 
-      // Three bars and the hovered one drawn again on top.
-      expect(rects).toHaveLength(4);
-      expect(rects[3]).toMatchObject({
-        customPaintId: 'liquidationMap:map:hovered',
-        y: PANE_TOP + 40,
-        width: PLOT_WIDTH * 0.3 * 0.5,
-      });
-      expect(customPaintStyles['liquidationMap:map:hovered']).toEqual({
-        color: '#00ff00',
-        opacity: 0.9,
-      });
-      expect(hover).toEqual({
+      expect(scene.hover).toEqual({
+        anchor: { x: PLOT_RIGHT - 100, y: yOf(115) },
+        bucket: buckets[1],
         componentId: 'map',
         groupIndex: 0,
-        priceLow: 170,
-        priceHigh: 180,
-        bucket: farShort,
+        priceHigh: 120,
+        priceLow: 110,
         referencePrice: 150,
-        // Past the end of the 60px bar, at the pointer's height.
-        anchor: { x: PLOT_LEFT + 60, y: PANE_TOP + 50 },
+        side: 'right',
       });
     });
 
-    it('selects the row from anywhere in the column', () => {
-      // Past the end of the bar, still inside the column.
-      const { hover, rects } = buildScene([createMap(buckets)], {
-        x: PLOT_LEFT + 100,
-        y: PANE_TOP + 50,
-      });
-
-      expect(rects).toHaveLength(4);
-      expect(hover?.bucket).toBe(farShort);
-      expect(hover?.anchor).toEqual({ x: PLOT_LEFT + 100, y: PANE_TOP + 50 });
-    });
-
-    it('tints the whole row when given a color for it', () => {
-      const { customPaintStyles, rects } = buildScene(
-        [createMap(buckets, { hoveredRowColor: '#888888' })],
-        overFarShort,
+    it('outlines the bar, tints the row and guides from the price to it and its mirror', () => {
+      const { paintOf, scene } = buildScene(
+        [createMap(buckets, { guideColor: '#111111' })],
+        { x: PLOT_RIGHT - 100, y: yOf(115) },
       );
 
-      expect(rects).toHaveLength(5);
-      // Across the column, under the highlighted bar.
-      expect(rects[3]).toMatchObject({
-        customPaintId: 'liquidationMap:map:hoveredRow',
-        x: PLOT_LEFT,
-        y: PANE_TOP + 40,
-        width: PLOT_WIDTH * 0.3,
+      const outline = scene.plotCommands.find(
+        (command) =>
+          command.kind === 'rect' && paintOf(command)?.drawStyle === 'stroke',
+      );
+      expect(outline).toMatchObject({
+        x: near(PLOT_RIGHT - 28 - 0.5),
+        width: near(29),
+        y: yOf(120) - 0.5,
+      });
+      const row = scene.plotCommands.find(
+        (command) =>
+          command.kind === 'rect' && paintOf(command)?.opacity === 0.1,
+      );
+      expect(row).toMatchObject({
+        x: near(PLOT_RIGHT - 112),
+        width: near(112),
+        y: yOf(120),
         height: 20,
       });
-      expect(rects[4]?.customPaintId).toBe('liquidationMap:map:hovered');
-      expect(customPaintStyles['liquidationMap:map:hoveredRow']).toEqual({
-        color: '#888888',
-        opacity: 0.12,
-      });
+      // The arrow runs from the price to the middle of the row, 5px inside
+      // the edge, with a dot on the price.
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({
+          kind: 'line',
+          x1: PLOT_RIGHT - 5,
+          y1: yOf(150),
+          y2: yOf(115),
+        }),
+      );
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({
+          kind: 'polygon',
+          points: [
+            { x: PLOT_RIGHT - 5, y: yOf(115) },
+            { x: PLOT_RIGHT - 8, y: yOf(115) - 5 },
+            { x: PLOT_RIGHT - 2, y: yOf(115) - 5 },
+          ],
+        }),
+      );
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({ kind: 'circle', cy: yOf(150), radius: 1.6 }),
+      );
+      // The mirror of 115 is 185: shaded from the price, dashed across there.
+      const shade = scene.plotCommands.find(
+        (command) =>
+          command.kind === 'rect' && paintOf(command)?.opacity === 0.07,
+      );
+      expect(shade).toMatchObject({ y: yOf(185), height: 70 });
+      const dashed = scene.plotCommands.filter(
+        (command) => command.kind === 'line' && paintOf(command)?.dash,
+      );
+      expect(dashed).toEqual([
+        expect.objectContaining({ y1: yOf(150), y2: yOf(185) }),
+        expect.objectContaining({
+          x1: PLOT_RIGHT - 112,
+          x2: PLOT_RIGHT,
+          y1: yOf(185),
+        }),
+      ]);
     });
 
-    it('reports the grouping it draws', () => {
-      // At 2px per unit of price the fine buckets are 1px tall, so the coarse
-      // grouping is the one in view.
-      const fine: ITradingViewNativeLiquidationMapBucket[] = [
-        { priceLow: 175, priceHigh: 175.5, side: 'short', notionalUsd: 100 },
-      ];
-      const { hover } = buildScene(
-        [createMap([fine, [farShort]])],
-        overFarShort,
+    it('names the grid cell where nobody is liquidated', () => {
+      const { scene } = buildScene(
+        [createMap(buckets, {}, { priceRatio: 1.25 })],
+        { x: PLOT_RIGHT - 100, y: yOf(160) },
       );
 
-      expect(hover?.groupIndex).toBe(1);
-      expect(hover?.bucket).toBe(farShort);
-    });
-
-    describe('on a price range without a bucket', () => {
-      // Buckets double in price: 128-256, 256-512, 512-1024. The pane shows
-      // 100 to 1100, 5 units of price per pixel; 400 is 140px into it.
-      const grid: ITradingViewNativeLiquidationMapBucket[] = [
-        { priceLow: 512, priceHigh: 1024, side: 'short', notionalUsd: 4e6 },
-        { priceLow: 128, priceHigh: 256, side: 'long', notionalUsd: 1e6 },
-      ];
-      const pane = { maxPrice: 1100, minPrice: 100 };
-      const overEmptyRange = { x: PLOT_LEFT + 10, y: PANE_TOP + 140 };
-
-      it('reports the grid cell under the pointer', () => {
-        const { hover, rects } = buildScene(
-          [createMap(grid, { hoveredRowColor: '#888888' }, { priceRatio: 2 })],
-          overEmptyRange,
-          pane,
-        );
-
-        expect(hover?.bucket).toBeUndefined();
-        expect(hover?.priceLow).toBeCloseTo(256, 9);
-        expect(hover?.priceHigh).toBeCloseTo(512, 9);
-        expect(hover?.anchor).toEqual(overEmptyRange);
-        // No bar to highlight, only the row: 512 down to 256 is 117.6px to
-        // 168.8px into the pane.
-        expect(rects).toHaveLength(3);
-        expect(rects[2]?.customPaintId).toBe('liquidationMap:map:hoveredRow');
-        expect(rects[2]?.y).toBeCloseTo(PANE_TOP + 117.6, 6);
-        expect(rects[2]?.height).toBeCloseTo(51.2, 6);
-      });
-
-      it('reports nothing when the grouping names no grid', () => {
-        const { hover, rects } = buildScene(
-          [createMap(grid, { hoveredRowColor: '#888888' })],
-          overEmptyRange,
-          pane,
-        );
-
-        expect(hover).toBeUndefined();
-        expect(rects).toHaveLength(2);
-      });
+      // 1.25 ** 22 ≈ 135.5 and 1.25 ** 23 ≈ 169.4.
+      expect(scene.hover?.bucket).toBeUndefined();
+      expect(scene.hover?.priceLow).toBeCloseTo(1.25 ** 22, 6);
+      expect(scene.hover?.priceHigh).toBeCloseTo(1.25 ** 23, 6);
     });
 
     it('reports nothing outside the column', () => {
-      // To the right of the column, at the price of a bar.
-      const outside = buildScene([createMap(buckets)], {
-        x: PLOT_LEFT + 121,
-        y: PANE_TOP + 50,
+      const { scene } = buildScene([createMap(buckets)], {
+        x: PLOT_RIGHT - 200,
+        y: yOf(115),
       });
-      expect(outside.hover).toBeUndefined();
-      expect(outside.rects).toHaveLength(3);
-      // Under the price pane.
-      expect(
-        buildScene([createMap(buckets)], {
-          x: PLOT_LEFT + 10,
-          y: PANE_BOTTOM + 10,
-        }).hover,
-      ).toBeUndefined();
-      // Without a pointer.
-      expect(buildScene([createMap(buckets)]).hover).toBeUndefined();
+
+      expect(scene.hover).toBeUndefined();
     });
   });
 
-  it('skips buckets it cannot place', () => {
-    const { rects } = buildScene([
-      createMap([
-        { priceLow: 150, priceHigh: 150, side: 'long', notionalUsd: 100 },
-        { priceLow: 160, priceHigh: 150, side: 'long', notionalUsd: 100 },
-        { priceLow: 150, priceHigh: 160, side: 'long', notionalUsd: 0 },
-        { priceLow: NaN, priceHigh: 160, side: 'long', notionalUsd: 100 },
-        { priceLow: 150, priceHigh: 160, side: 'long', notionalUsd: NaN },
-      ]),
+  it('shades the plot between the price and a what-if price', () => {
+    const { paintOf, scene } = buildScene([
+      createMap(
+        [{ priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 }],
+        { whatIf: { color: '#0000ff', price: 170 } },
+      ),
     ]);
 
-    expect(rects).toEqual([]);
+    const shade = scene.plotCommands.find(
+      (command) =>
+        command.kind === 'rect' && paintOf(command)?.opacity === 0.08,
+    );
+    expect(shade).toMatchObject({
+      x: PLOT_LEFT,
+      width: PLOT_WIDTH,
+      y: yOf(170),
+      height: 40,
+    });
+  });
+
+  describe('changes since the previous snapshot', () => {
+    function drawChange(previousNotionalUsd: number) {
+      return buildScene([
+        createMap(
+          [
+            { priceLow: 180, priceHigh: 190, side: 'short', notionalUsd: 1000 },
+            {
+              priceLow: 160,
+              priceHigh: 170,
+              side: 'short',
+              notionalUsd: 500,
+              previousNotionalUsd,
+            },
+          ],
+          { guideColor: '#111111', showChanges: true },
+        ),
+      ]);
+    }
+
+    it('darkens the length a range gained', () => {
+      const { paintOf, scene } = drawChange(250);
+
+      // The bar, then the 28px it gained at its end, solid and darkened.
+      const rects = scene.plotCommands.filter(
+        (command) => command.kind === 'rect' && command.y === yOf(170),
+      );
+      expect(
+        rects.map((command) => ({
+          paint: paintOf(command),
+          width: command.kind === 'rect' ? command.width : 0,
+          x: command.kind === 'rect' ? command.x : 0,
+        })),
+      ).toEqual([
+        {
+          paint: { color: '#00ff00', opacity: 0.75 },
+          width: near(56),
+          x: near(PLOT_RIGHT - 56),
+        },
+        {
+          paint: { color: '#00ff00', opacity: 1 },
+          width: near(28),
+          x: near(PLOT_RIGHT - 56),
+        },
+        {
+          paint: { color: '#111111', opacity: 0.4 },
+          width: near(28),
+          x: near(PLOT_RIGHT - 56),
+        },
+      ]);
+    });
+
+    it('outlines the length a range had before it shrank', () => {
+      const { paintOf, scene } = drawChange(1000);
+
+      const outline = scene.plotCommands.find(
+        (command) => command.kind === 'rect' && paintOf(command)?.dash,
+      );
+      expect(outline).toMatchObject({
+        x: near(PLOT_RIGHT - 112),
+        width: near(111.5),
+        y: yOf(170) + 0.5,
+      });
+      expect(paintOf(outline!)).toMatchObject({
+        drawStyle: 'stroke',
+        opacity: 0.7,
+      });
+    });
+
+    it('puts a dot past a range that appeared', () => {
+      const { scene } = drawChange(0);
+
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({
+          kind: 'circle',
+          cx: PLOT_RIGHT - 56 - 5,
+          radius: 2.2,
+        }),
+      );
+    });
+
+    it('marks nothing while the map does not show changes', () => {
+      const { scene } = buildScene([
+        createMap([
+          {
+            priceLow: 160,
+            priceHigh: 170,
+            side: 'short',
+            notionalUsd: 500,
+            previousNotionalUsd: 0,
+          },
+        ]),
+      ]);
+
+      expect(
+        scene.plotCommands.some((command) => command.kind === 'circle'),
+      ).toBe(false);
+    });
+  });
+});
+
+describe('getTradingViewNativeLiquidationMapAxisInset', () => {
+  const bucket = {
+    priceLow: 180,
+    priceHigh: 190,
+    side: 'short' as const,
+    notionalUsd: 1000,
+  };
+
+  it('makes room for a rail on the right, also inside a group', () => {
+    expect(
+      getTradingViewNativeLiquidationMapAxisInset([
+        {
+          id: 'group',
+          type: 'group',
+          children: [createMap([bucket], { layout: 'rail' })],
+        },
+      ]),
+    ).toBe(TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH);
+  });
+
+  it('needs no room for other layouts, a rail on the left or an empty map', () => {
+    expect(
+      getTradingViewNativeLiquidationMapAxisInset([createMap([bucket])]),
+    ).toBe(0);
+    expect(
+      getTradingViewNativeLiquidationMapAxisInset([
+        createMap([bucket], { layout: 'rail', side: 'left' }),
+      ]),
+    ).toBe(0);
+    expect(
+      getTradingViewNativeLiquidationMapAxisInset([
+        createMap([], { layout: 'rail' }),
+      ]),
+    ).toBe(0);
+  });
+});
+
+describe('formatTradingViewNativeLiquidationMapUsd', () => {
+  it('keeps three significant digits', () => {
+    expect(formatTradingViewNativeLiquidationMapUsd(93_299)).toBe('$93.3K');
+    expect(formatTradingViewNativeLiquidationMapUsd(46_123_000)).toBe('$46.1M');
+    expect(formatTradingViewNativeLiquidationMapUsd(999_950)).toBe('$1M');
+    expect(formatTradingViewNativeLiquidationMapUsd(250)).toBe('$250');
+    expect(formatTradingViewNativeLiquidationMapUsd(-1)).toBe('--');
   });
 });

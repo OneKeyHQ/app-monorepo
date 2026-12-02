@@ -93,6 +93,24 @@ describe('TradingViewNative web canvas layout', () => {
     expect(expandedWidth).toBeGreaterThan(autoWidth);
   });
 
+  it('leaves the room it is given after the labels, as a rail needs', () => {
+    const canvas = createCanvas();
+    const scale = { mode: 'linear' as const, rangeScale: 1 };
+    const width = getTradingViewNativeCanvasPriceAxisWidth(
+      canvas,
+      LABELS,
+      scale,
+    );
+
+    expect(
+      getTradingViewNativeCanvasPriceAxisWidth(
+        canvas,
+        { ...LABELS, extraWidth: 64 },
+        scale,
+      ),
+    ).toBe(width + 64);
+  });
+
   it('limits price-axis interaction to the main chart pane', () => {
     const input = {
       canvas: createCanvas(),

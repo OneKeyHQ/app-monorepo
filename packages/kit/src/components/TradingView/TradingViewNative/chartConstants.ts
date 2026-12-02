@@ -64,6 +64,10 @@ export const TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE = 0.875;
 export const TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE =
   10 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE;
 export const TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE = 11;
+export const TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE = 10;
+// The app's monospace face on web, as the components theme loads it.
+export const TRADING_VIEW_NATIVE_MONO_FONT_FAMILY =
+  '"GeistMono-Medium", "GeistMono-Regular", ui-monospace, Menlo, monospace';
 export const TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING = 8;
 export const TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP = 8;
 export const TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP = 3;

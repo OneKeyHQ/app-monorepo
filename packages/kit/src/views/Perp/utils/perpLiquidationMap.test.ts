@@ -1,14 +1,20 @@
 import type { ITradingViewNativeLiquidationMapBucket } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 
 import {
+  PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
+  PERP_LIQUIDATION_MAP_PRESETS,
   formatPerpLiquidationMapPercent,
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
+  formatPerpLiquidationMapWhatIfLabel,
   getMockPerpLiquidationMap,
   getMockPerpLiquidationMapSnapshot,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapCardData,
+  getPerpLiquidationMapPreset,
+  getPerpLiquidationMapSettings,
   getPerpLiquidationMapSnapshotMinutes,
+  getPerpLiquidationMapWhatIf,
 } from './perpLiquidationMap';
 
 import type { IHydromancerLiquidationMap } from './perpLiquidationMap';
@@ -120,6 +126,43 @@ describe('getPerpLiquidationMapBucketGroups', () => {
     }
   });
 
+  it('splits each level by position size and sizes each group', () => {
+    const [fine, coarse] = getPerpLiquidationMapBucketGroups(BTC_SAMPLE);
+
+    expect(fine?.groupSize).toBe(1);
+    expect(coarse?.groupSize).toBe(2);
+    expect(fine?.buckets[0]?.tierNotionalUsd).toEqual([11_190, 76_879, 0, 0]);
+    // Without a previous snapshot, nothing to compare.
+    expect(fine?.buckets[0]).not.toHaveProperty('previousNotionalUsd');
+  });
+
+  it('carries what each level held in the previous snapshot', () => {
+    const previous: IHydromancerLiquidationMap = {
+      ...BTC_SAMPLE,
+      groups: {
+        '1': {
+          long: {
+            ...BTC_SAMPLE.groups['1']!.long,
+            k: [21_980],
+            t0: ['50000'],
+            t1: ['0'],
+            t2: ['0'],
+            t3: ['0'],
+            count: [1],
+            iso: ['0'],
+            max: ['50000'],
+          },
+          short: { k: [], count: [], iso: [], max: [] },
+        },
+      },
+    };
+    const [fine] = getPerpLiquidationMapBucketGroups(BTC_SAMPLE, previous);
+    const levels = fine?.buckets.map((bucket) => bucket.previousNotionalUsd);
+
+    // The first long level held $50,000; the rest are new.
+    expect(levels).toEqual([50_000, 0, 0, 0]);
+  });
+
   it('keeps longs below the mark price and shorts above', () => {
     const mark = Number(BTC_SAMPLE.markAtSnapshot);
     for (const group of getPerpLiquidationMapBucketGroups(BTC_SAMPLE)) {
@@ -215,6 +258,46 @@ describe('getMockPerpLiquidationMap', () => {
         Math.abs(total.notional - (totals[0]?.notional ?? 0)),
       ).toBeLessThan(400);
     }
+  });
+
+  it('keeps its levels in place while the price moves a little', () => {
+    const levelsOf = (markPrice: number) =>
+      getMockPerpLiquidationMap({ ...ARGS, markPrice }).groups['1']?.short.k;
+    // 76,440 and 76,500 are within half a percent of each other.
+    expect(levelsOf(76_500)?.slice(10)).toEqual(levelsOf(76_440)?.slice(10));
+  });
+
+  it('changes a few levels from one snapshot to the next', () => {
+    const notionalOf = (snapshotId: string) => {
+      const map = getMockPerpLiquidationMap({ ...ARGS, snapshotId });
+      const side = map.groups['1']?.long;
+      return new Map(
+        side?.k.map((level, index) => [level, Number(side.t0?.[index])]) ?? [],
+      );
+    };
+    const before = notionalOf('mock.1');
+    const after = notionalOf('mock.2');
+    let same = 0;
+    let changed = 0;
+    for (const [level, notional] of after) {
+      if (before.get(level) === notional) same += 1;
+      else changed += 1;
+    }
+    expect(changed).toBeGreaterThan(0);
+    expect(same).toBeGreaterThan(changed);
+  });
+
+  it('spreads most levels over more than one position size', () => {
+    const map = getMockPerpLiquidationMap(ARGS);
+    const side = map.groups['1']?.short;
+    const tiersUsed =
+      side?.k.map(
+        (_, index) =>
+          map.tiers.filter((__, tier) => Number(side[`t${tier}`]?.[index]) > 0)
+            .length,
+      ) ?? [];
+    const stacked = tiersUsed.filter((count) => count > 1).length;
+    expect(stacked).toBeGreaterThan(tiersUsed.length / 2);
   });
 
   it('draws around the mark price whatever its magnitude', () => {
@@ -447,5 +530,104 @@ describe('liquidation map card formats', () => {
     expect(formatPerpLiquidationMapPrice(1708.24)).toBe('1,708.2');
     expect(formatPerpLiquidationMapPrice(73.4042)).toBe('73.404');
     expect(formatPerpLiquidationMapPrice(0.000_123_456)).toBe('0.00012346');
+  });
+});
+
+describe('liquidation map settings', () => {
+  it('fills what is left out with the standard preset', () => {
+    expect(getPerpLiquidationMapSettings(undefined)).toEqual(
+      PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
+    );
+    expect(
+      getPerpLiquidationMapSettings({ layout: 'rail', side: undefined }),
+    ).toEqual({ ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS, layout: 'rail' });
+  });
+
+  it('names the preset the settings match', () => {
+    const settings = PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS;
+    expect(getPerpLiquidationMapPreset(settings)).toBe('standard');
+    expect(
+      getPerpLiquidationMapPreset({
+        ...settings,
+        ...PERP_LIQUIDATION_MAP_PRESETS.detailed,
+      }),
+    ).toBe('detailed');
+    // The style of a hidden line does not count.
+    expect(
+      getPerpLiquidationMapPreset({
+        ...settings,
+        ...PERP_LIQUIDATION_MAP_PRESETS.minimal,
+        cumulativeStyle: 'area',
+      }),
+    ).toBe('minimal');
+    expect(
+      getPerpLiquidationMapPreset({ ...settings, whatIf: true }),
+    ).toBeUndefined();
+  });
+});
+
+describe('getPerpLiquidationMapWhatIf', () => {
+  const buckets: ITradingViewNativeLiquidationMapBucket[] = [
+    {
+      priceLow: 101,
+      priceHigh: 102,
+      side: 'short',
+      notionalUsd: 1000,
+      positionCount: 2,
+    },
+    {
+      priceLow: 104,
+      priceHigh: 105,
+      side: 'short',
+      notionalUsd: 3000,
+      positionCount: 5,
+    },
+    {
+      priceLow: 97,
+      priceHigh: 98,
+      side: 'long',
+      notionalUsd: 2000,
+      positionCount: 4,
+    },
+  ];
+
+  it('sums the shorts a move up reaches, and the longs a move down does', () => {
+    expect(
+      getPerpLiquidationMapWhatIf({
+        buckets,
+        price: 104.5,
+        referencePrice: 100,
+      }),
+    ).toEqual({
+      side: 'short',
+      distancePercent: 4.5,
+      notionalUsd: 4000,
+      positionCount: 7,
+    });
+    expect(
+      getPerpLiquidationMapWhatIf({ buckets, price: 99, referencePrice: 100 }),
+    ).toMatchObject({ side: 'long', notionalUsd: 0, positionCount: 0 });
+    expect(
+      getPerpLiquidationMapWhatIf({ buckets, price: 100, referencePrice: 0 }),
+    ).toBeUndefined();
+  });
+
+  it('reads like the provider label', () => {
+    expect(
+      formatPerpLiquidationMapWhatIfLabel(60_263, {
+        side: 'short',
+        distancePercent: 1.004,
+        notionalUsd: 2_050_000,
+        positionCount: 29,
+      }),
+    ).toBe('60,263 (+1.0%) → $2.05M shorts liquidated · 29 positions');
+    expect(
+      formatPerpLiquidationMapWhatIfLabel(59_375, {
+        side: 'long',
+        distancePercent: -0.5,
+        notionalUsd: 5_000_000,
+        positionCount: 69,
+      }),
+    ).toBe('59,375 (-0.5%) → $5M longs liquidated · 69 positions');
   });
 });

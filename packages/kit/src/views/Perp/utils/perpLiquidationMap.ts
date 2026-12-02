@@ -2,6 +2,7 @@ import type {
   ITradingViewNativeLiquidationMapBucket,
   ITradingViewNativeLiquidationMapBucketGroup,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
 /**
  * One side of a liquidation map, column by column: entry `i` of every array
@@ -53,30 +54,69 @@ export interface IHydromancerLiquidationMap {
   >;
 }
 
-function getLevelNotionalUsd(
+function getLevelTierNotionalUsd(
   side: IHydromancerLiquidationMapSide,
   index: number,
   tierCount: number,
 ) {
-  let notionalUsd = 0;
+  const tiers: number[] = [];
   for (let tier = 0; tier < tierCount; tier += 1) {
-    notionalUsd += Number(side[`t${tier}`]?.[index] ?? 0);
+    const value = Number(side[`t${tier}`]?.[index] ?? 0);
+    tiers.push(Number.isFinite(value) && value > 0 ? value : 0);
   }
+  return tiers;
+}
+
+function getLevelNotionalUsd(tiers: readonly number[]) {
+  let notionalUsd = 0;
+  for (const value of tiers) notionalUsd += value;
   return notionalUsd;
 }
 
+/** Notional of each level of a map, by group size, side and level. */
+function getLevelNotionalIndex(map: IHydromancerLiquidationMap) {
+  const index = new Map<string, number>();
+  for (const [groupSize, group] of Object.entries(map.groups)) {
+    if (group) {
+      for (const side of ['long', 'short'] as const) {
+        const levels = group[side];
+        levels.k.forEach((level, levelIndex) => {
+          index.set(
+            `${groupSize}:${side}:${level}`,
+            getLevelNotionalUsd(
+              getLevelTierNotionalUsd(levels, levelIndex, map.tiers.length),
+            ),
+          );
+        });
+      }
+    }
+  }
+  return index;
+}
+
 export interface IPerpLiquidationMapBucketGroup extends ITradingViewNativeLiquidationMapBucketGroup {
+  /** Grid steps per bucket. */
+  groupSize: number;
   /** Width of a bucket as the source names it, e.g. `0.1%`. */
   sizeLabel: string;
 }
 
-/** The map at every group size, finest first, as price ranges the chart draws. */
+/**
+ * The map at every group size, finest first, as price ranges the chart draws.
+ * With the previous snapshot's map, each range also carries what it held then.
+ */
 export function getPerpLiquidationMapBucketGroups(
   map: IHydromancerLiquidationMap,
+  previousMap?: IHydromancerLiquidationMap,
 ): IPerpLiquidationMapBucketGroup[] {
   const levelWidth = Number(map.grid.levelWidth);
   if (!Number.isFinite(levelWidth) || levelWidth <= 0) return [];
   const step = Math.log1p(levelWidth);
+  // Levels only line up on the same grid.
+  const previousLevels =
+    previousMap && previousMap.grid.levelWidth === map.grid.levelWidth
+      ? getLevelNotionalIndex(previousMap)
+      : undefined;
   return map.grid.groupSizes
     .toSorted((left, right) => left - right)
     .flatMap((groupSize) => {
@@ -85,11 +125,12 @@ export function getPerpLiquidationMapBucketGroups(
       const buckets = (['long', 'short'] as const).flatMap((side) => {
         const levels = group[side];
         return levels.k.flatMap((level, index) => {
-          const notionalUsd = getLevelNotionalUsd(
+          const tierNotionalUsd = getLevelTierNotionalUsd(
             levels,
             index,
             map.tiers.length,
           );
+          const notionalUsd = getLevelNotionalUsd(tierNotionalUsd);
           return Number.isInteger(level) &&
             Number.isFinite(notionalUsd) &&
             notionalUsd > 0
@@ -101,6 +142,14 @@ export function getPerpLiquidationMapBucketGroups(
                   notionalUsd,
                   positionCount: levels.count[index],
                   isolatedUsd: Number(levels.iso[index]),
+                  tierNotionalUsd,
+                  ...(previousLevels
+                    ? {
+                        previousNotionalUsd:
+                          previousLevels.get(`${groupSize}:${side}:${level}`) ??
+                          0,
+                      }
+                    : {}),
                 },
               ]
             : [];
@@ -110,6 +159,7 @@ export function getPerpLiquidationMapBucketGroups(
         ? [
             {
               buckets,
+              groupSize,
               priceRatio: Math.exp(groupSize * step),
               // The width the source names: 0.05% per grid step.
               sizeLabel: `${Number(
@@ -320,6 +370,161 @@ export function formatPerpLiquidationMapPrice(price: number) {
   ).format(price);
 }
 
+export type IPerpLiquidationMapPreset = 'minimal' | 'standard' | 'detailed';
+
+/** What the map shows until its settings change: the standard preset. */
+export const PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS: Required<IPerpsLiquidationMapSettings> =
+  {
+    layout: 'dock',
+    side: 'right',
+    grouping: 'auto',
+    cumulative: true,
+    cumulativeStyle: 'line',
+    widthPercent: 28,
+    tooltip: true,
+    whatIf: false,
+    changes: false,
+    palette: 'standard',
+  };
+
+/** What each preset of Hydromancer's panel turns on and off. */
+export const PERP_LIQUIDATION_MAP_PRESETS: Record<
+  IPerpLiquidationMapPreset,
+  Pick<
+    Required<IPerpsLiquidationMapSettings>,
+    'changes' | 'cumulative' | 'cumulativeStyle' | 'whatIf'
+  >
+> = {
+  minimal: {
+    changes: false,
+    cumulative: false,
+    cumulativeStyle: 'line',
+    whatIf: false,
+  },
+  standard: {
+    changes: false,
+    cumulative: true,
+    cumulativeStyle: 'line',
+    whatIf: false,
+  },
+  detailed: {
+    changes: true,
+    cumulative: true,
+    cumulativeStyle: 'area',
+    whatIf: true,
+  },
+};
+
+export const PERP_LIQUIDATION_MAP_WIDTH_PERCENT = {
+  max: 60,
+  min: 12,
+  step: 4,
+};
+
+/** The saved settings over the defaults. */
+export function getPerpLiquidationMapSettings(
+  settings: IPerpsLiquidationMapSettings | undefined,
+): Required<IPerpsLiquidationMapSettings> {
+  const resolved = { ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS };
+  if (settings) {
+    for (const key of Object.keys(settings) as (keyof typeof settings)[]) {
+      const value = settings[key];
+      if (value !== undefined) {
+        Object.assign(resolved, { [key]: value });
+      }
+    }
+  }
+  return resolved;
+}
+
+/** The preset the settings match, if any. */
+export function getPerpLiquidationMapPreset(
+  settings: Required<IPerpsLiquidationMapSettings>,
+): IPerpLiquidationMapPreset | undefined {
+  return (
+    Object.keys(PERP_LIQUIDATION_MAP_PRESETS) as IPerpLiquidationMapPreset[]
+  ).find((preset) => {
+    const values = PERP_LIQUIDATION_MAP_PRESETS[preset];
+    return (
+      values.cumulative === settings.cumulative &&
+      // The style of a hidden line does not count.
+      (!values.cumulative ||
+        values.cumulativeStyle === settings.cumulativeStyle) &&
+      values.whatIf === settings.whatIf &&
+      values.changes === settings.changes
+    );
+  });
+}
+
+/** What a move of the price to a what-if price would liquidate. */
+export interface IPerpLiquidationMapWhatIf {
+  side: IPerpLiquidationMapSide;
+  distancePercent: number;
+  notionalUsd: number;
+  positionCount: number;
+}
+
+export function getPerpLiquidationMapWhatIf({
+  buckets,
+  price,
+  referencePrice,
+}: {
+  buckets: readonly ITradingViewNativeLiquidationMapBucket[];
+  price: number;
+  /** The current price. */
+  referencePrice: number;
+}): IPerpLiquidationMapWhatIf | undefined {
+  if (
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !Number.isFinite(referencePrice) ||
+    referencePrice <= 0
+  ) {
+    return undefined;
+  }
+  const side: IPerpLiquidationMapSide =
+    price >= referencePrice ? 'short' : 'long';
+  let notionalUsd = 0;
+  let positionCount = 0;
+  for (const bucket of buckets) {
+    // A range counts once the price reaches into it.
+    const isReached =
+      side === 'short'
+        ? bucket.priceLow < price && bucket.priceHigh > referencePrice
+        : bucket.priceHigh > price && bucket.priceLow < referencePrice;
+    if (
+      bucket.side === side &&
+      isReached &&
+      Number.isFinite(bucket.notionalUsd) &&
+      bucket.notionalUsd > 0
+    ) {
+      notionalUsd += bucket.notionalUsd;
+      positionCount += Math.round(bucket.positionCount ?? 0);
+    }
+  }
+  return {
+    side,
+    distancePercent: ((price - referencePrice) / referencePrice) * 100,
+    notionalUsd,
+    positionCount,
+  };
+}
+
+// Placeholder copy in English, as the rest of the map's copy.
+export function formatPerpLiquidationMapWhatIfLabel(
+  price: number,
+  whatIf: IPerpLiquidationMapWhatIf,
+) {
+  const percent = Math.abs(whatIf.distancePercent).toFixed(1);
+  let sign = '';
+  if (Number(percent) !== 0) sign = whatIf.distancePercent > 0 ? '+' : '-';
+  return `${formatPerpLiquidationMapPrice(price)} (${sign}${percent}%) → ${formatPerpLiquidationMapUsd(
+    whatIf.notionalUsd,
+  )} ${whatIf.side === 'long' ? 'longs' : 'shorts'} liquidated · ${
+    whatIf.positionCount
+  } positions`;
+}
+
 /**
  * Hydromancer's snapshot index, as its Charts frontend API served it on
  * 2026-12-01 (`/frontend/v1/liquidation-map/snapshot`), without the revision
@@ -372,6 +577,11 @@ const MOCK_PEAK_NOTIONAL_USD = 6_000_000;
 // leverage tiers (50x, 40x, 25x, 20x) cluster.
 const MOCK_CLUSTER_DISTANCES_PCT = [1.8, 2.3, 3.8, 4.8];
 const MOCK_CLUSTER_WIDTH_PCT = 0.25;
+// The map stays put while the price moves within half of this many levels
+// (1% of price), so snapshots can be compared level by level.
+const MOCK_ANCHOR_STEP_LEVELS = 20;
+// Between two snapshots, about this share of levels grows and as many shrink.
+const MOCK_CHANGED_SHARE = 0.12;
 
 function hashText(text: string) {
   let hash = 2_166_136_261;
@@ -398,6 +608,50 @@ interface IMockLevel {
   largestUsd: number;
   level: number;
   notionalUsd: number;
+  /** `notionalUsd` by position size tier (`MOCK_TIERS`). */
+  tierUsd: number[];
+}
+
+function getMockTier(notionalUsd: number) {
+  let tier = 0;
+  MOCK_TIERS.forEach((tierStart, index) => {
+    if (notionalUsd >= tierStart) tier = index;
+  });
+  return tier;
+}
+
+// The largest position sits in its own tier; the rest of the level spreads
+// over the smaller tiers, so most bars stack two or three shades.
+function splitMockTiers({
+  largestUsd,
+  notionalUsd,
+  weights,
+}: {
+  largestUsd: number;
+  notionalUsd: number;
+  weights: number[];
+}) {
+  const tierUsd = MOCK_TIERS.map(() => 0);
+  const topTier = getMockTier(largestUsd);
+  tierUsd[topTier] += largestUsd;
+  let weightSum = 0;
+  for (let tier = 0; tier <= topTier; tier += 1) weightSum += weights[tier];
+  const rest = Math.max(0, notionalUsd - largestUsd);
+  for (let tier = 0; tier <= topTier; tier += 1) {
+    tierUsd[tier] += (rest * weights[tier]) / weightSum;
+  }
+  return tierUsd;
+}
+
+function scaleMockLevel(level: IMockLevel, scale: number): IMockLevel {
+  return {
+    ...level,
+    count: Math.max(1, Math.round(level.count * scale)),
+    isolatedUsd: level.isolatedUsd * scale,
+    largestUsd: level.largestUsd * Math.min(1, scale),
+    notionalUsd: level.notionalUsd * scale,
+    tierUsd: level.tierUsd.map((value) => value * scale),
+  };
 }
 
 function toMockSide(levels: IMockLevel[]): IHydromancerLiquidationMapSide {
@@ -407,13 +661,9 @@ function toMockSide(levels: IMockLevel[]): IHydromancerLiquidationMapSide {
     iso: levels.map(({ isolatedUsd }) => Math.round(isolatedUsd).toString()),
     max: levels.map(({ largestUsd }) => Math.round(largestUsd).toString()),
   };
-  MOCK_TIERS.forEach((tierStart, tier) => {
-    const tierEnd = MOCK_TIERS[tier + 1] ?? Infinity;
-    // The whole level goes to the tier of its largest position.
-    side[`t${tier}`] = levels.map(({ largestUsd, notionalUsd }) =>
-      largestUsd >= tierStart && largestUsd < tierEnd
-        ? Math.round(notionalUsd).toString()
-        : '0',
+  MOCK_TIERS.forEach((_, tier) => {
+    side[`t${tier}`] = levels.map(({ tierUsd }) =>
+      Math.round(tierUsd[tier]).toString(),
     );
   });
   return side;
@@ -433,6 +683,9 @@ function groupMockLevels(levels: IMockLevel[], groupSize: number) {
             largestUsd: Math.max(current.largestUsd, level.largestUsd),
             level: key,
             notionalUsd: current.notionalUsd + level.notionalUsd,
+            tierUsd: current.tierUsd.map(
+              (value, tier) => value + level.tierUsd[tier],
+            ),
           }
         : { ...level, level: key },
     );
@@ -445,16 +698,25 @@ function groupMockLevels(levels: IMockLevel[], groupSize: number) {
 /**
  * Mock data in the shape of the real map, deterministic per coin. It stands in
  * until the backend serves Hydromancer's map.
+ *
+ * The levels stay where they are while the price moves less than half a
+ * percent from where the map was laid out, and each snapshot (`snapshotId`)
+ * grows, shrinks, adds and drops a few of them, as real snapshots do.
  */
 export function getMockPerpLiquidationMap({
   coin,
   markPrice,
+  snapshotId,
 }: {
   coin: string;
   markPrice: number;
+  snapshotId?: string;
 }): IHydromancerLiquidationMap {
   const random = createRandom(hashText(coin));
+  const change = createRandom(hashText(`${coin}:${snapshotId ?? ''}`));
   const markLevel = Math.log(markPrice) / Math.log1p(MOCK_LEVEL_WIDTH);
+  const anchorLevel =
+    Math.round(markLevel / MOCK_ANCHOR_STEP_LEVELS) * MOCK_ANCHOR_STEP_LEVELS;
   const sides = { long: [] as IMockLevel[], short: [] as IMockLevel[] };
   for (const side of ['short', 'long'] as const) {
     // Each side leans on its own clusters, as the two books never mirror.
@@ -470,22 +732,49 @@ export function getMockPerpLiquidationMap({
           (clusterWeights[clusterIndex] ?? 0) *
           Math.exp(-0.5 * offset * offset);
       });
+      // A fixed number of draws per level keeps every level's numbers the
+      // same from one call to the next.
       const notionalUsd =
         MOCK_PEAK_NOTIONAL_USD * weight * (0.35 + random() * 0.65);
-      const count = Math.max(1, Math.round(notionalUsd / 250_000));
       const isolatedShare = random();
-      // A quiet level now and then, so the map is not one solid block.
-      if (random() > 0.12) {
-        sides[side].push({
-          count,
-          isolatedUsd: notionalUsd * isolatedShare,
-          largestUsd: notionalUsd / Math.sqrt(count),
-          level:
-            side === 'short'
-              ? Math.ceil(markLevel) + index
-              : Math.floor(markLevel) - 1 - index,
+      const isQuiet = random() <= 0.12;
+      const tierWeights = MOCK_TIERS.map(() => 0.2 + random());
+      // About $30K a position, as on the provider's BTC map.
+      const count = Math.max(1, Math.round(notionalUsd / 30_000));
+      const largestUsd = notionalUsd / Math.sqrt(count);
+      let level: IMockLevel | undefined = {
+        count,
+        isolatedUsd: notionalUsd * isolatedShare,
+        largestUsd,
+        level: side === 'short' ? anchorLevel + index : anchorLevel - 1 - index,
+        notionalUsd,
+        tierUsd: splitMockTiers({
+          largestUsd,
           notionalUsd,
-        });
+          weights: tierWeights,
+        }),
+      };
+      const roll = change();
+      const amount = change();
+      if (isQuiet) {
+        // A quiet level now and then, so the map is not one solid block; a
+        // snapshot fills a few of them.
+        level = roll < 0.25 ? scaleMockLevel(level, 0.3) : undefined;
+      } else if (roll < MOCK_CHANGED_SHARE) {
+        level = scaleMockLevel(level, 1.25 + amount * 0.6);
+      } else if (roll < MOCK_CHANGED_SHARE * 2) {
+        level = scaleMockLevel(level, 0.35 + amount * 0.45);
+      } else if (roll < MOCK_CHANGED_SHARE * 2 + 0.02) {
+        level = undefined;
+      }
+      // Nothing is liquidated on the far side of the price it was taken at.
+      if (
+        level &&
+        (side === 'short'
+          ? level.level >= markLevel
+          : level.level + 1 <= markLevel)
+      ) {
+        sides[side].push(level);
       }
     }
   }
@@ -498,7 +787,7 @@ export function getMockPerpLiquidationMap({
   }
   return {
     market: coin,
-    revision: `mock.${coin}`,
+    revision: `mock.${coin}.${snapshotId ?? ''}`,
     grid: {
       levelWidth: MOCK_LEVEL_WIDTH.toString(),
       groupSizes: MOCK_GROUP_SIZES,

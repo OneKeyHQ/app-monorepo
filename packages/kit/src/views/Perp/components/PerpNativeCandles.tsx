@@ -12,6 +12,7 @@ import type {
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
+  ITradingViewNativeReferenceLineAction,
   ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 // Imported from its own module, not the chart's index: pages that only use
@@ -65,7 +66,7 @@ import {
 } from './FavoritesBar/FavoriteTokenItem';
 import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpLiquidationMapCard } from './PerpLiquidationMapCard';
-import { PerpLiquidationMapToggle } from './PerpLiquidationMapToggle';
+import { PerpLiquidationMapSettings } from './PerpLiquidationMapSettings';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -319,6 +320,19 @@ function PerpNativeSplitPanel({
     () => [...liquidationMap.chartComponents, ...lines, ...marks],
     [liquidationMap.chartComponents, lines, marks],
   );
+  // The map's what-if line drags like an order line; the rest are orders.
+  const { onWhatIfLineAction, whatIfLineId } = liquidationMap;
+  const orderLineAction = canTrade ? onReferenceLineAction : undefined;
+  const handleReferenceLineAction = useMemo(() => {
+    if (!whatIfLineId) return orderLineAction;
+    return async (action: ITradingViewNativeReferenceLineAction) => {
+      if (action.id === whatIfLineId) {
+        await onWhatIfLineAction(action);
+        return;
+      }
+      await orderLineAction?.(action);
+    };
+  }, [onWhatIfLineAction, orderLineAction, whatIfLineId]);
   const tokenDisplay = coin === activeInstrument.coin ? activeDisplay : display;
   const handleSelectToken = useCallback(
     (selection: IPerpTokenSelection) =>
@@ -379,11 +393,13 @@ function PerpNativeSplitPanel({
         priceDecimalPlaces={metadata.priceDecimalPlaces}
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
-        onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
+        onReferenceLineAction={handleReferenceLineAction}
         onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
         onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
         nativeControlsTools={
-          instrument.mode === 'perp' ? <PerpLiquidationMapToggle /> : undefined
+          instrument.mode === 'perp' ? (
+            <PerpLiquidationMapSettings />
+          ) : undefined
         }
         nativeControlsTrailing={
           <>
