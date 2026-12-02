@@ -239,7 +239,7 @@ jest.mock('@onekeyhq/components', () => {
     Content: Container,
     HeightAnimator: Container,
   });
-  const Alert = ({
+  const Notice = ({
     title,
     action,
     renderTitle,
@@ -263,7 +263,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Accordion,
     Page,
-    Alert,
+    Notice,
+    NoticeGroup: Container,
     Button: ({
       children,
       onPress,
@@ -477,6 +478,17 @@ jest.mock('../ProtocolDetails/EarnText', () => ({
   EarnText: ({ text }: { text?: { text?: string } }) => (
     <span>{text?.text}</span>
   ),
+  getCheckAmountAlertProps: ({
+    type,
+    text,
+  }: {
+    type?: string;
+    text?: { text?: string };
+  }) => ({
+    type: type ?? 'warning',
+    renderTitle: () => <span>{text?.text}</span>,
+  }),
+  resolveEarnAlertType: (type?: string) => type ?? 'warning',
 }));
 jest.mock('../ProtocolDetails/EarnTooltip', () => ({
   EarnTooltip: () => null,

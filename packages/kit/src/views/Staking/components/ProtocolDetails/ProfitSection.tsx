@@ -1,8 +1,8 @@
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   IconButton,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -79,7 +79,8 @@ function ProfitInfo({
         {intl.formatMessage({ id: ETranslations.global_profit })}
       </SizableText>
       {earnPoints ? (
-        <Alert
+        <Notice
+          type="default"
           title={intl.formatMessage({ id: ETranslations.earn_earn_points })}
           description={intl.formatMessage({
             id: ETranslations.earn_earn_points_desc,

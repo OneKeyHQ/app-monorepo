@@ -11,10 +11,10 @@ import type {
 } from '@onekeyhq/components';
 import {
   Accordion,
-  Alert,
   Badge,
   Icon,
   IconButton,
+  Notice,
   ScrollView,
   SizableText,
   XStack,
@@ -514,12 +514,7 @@ function YourComponentDemo() {
     <FakeWrapper gap="$5">
       {/* maps alerts */}
       {MOCK_DATA.alert.map((alert) => (
-        <Alert
-          key={alert}
-          description={alert}
-          type="warning"
-          icon="InfoSquareOutline"
-        />
+        <Notice key={alert} description={alert} type="warning" />
       ))}
 
       {/* site mark */}

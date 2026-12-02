@@ -5,12 +5,13 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Dialog,
   Divider,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   Popover,
   SegmentControl,
@@ -21,6 +22,10 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
@@ -28,7 +33,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
@@ -1147,86 +1151,63 @@ function RepayWithCollateralForm({
             </Stack>
           </Stack>
 
-          {isCheckAmountMessageError ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="critical"
-              title={checkAmountMessage}
-            />
-          ) : null}
+          <NoticeGroup>
+            {isCheckAmountMessageError ? (
+              <Notice type="critical" announce title={checkAmountMessage} />
+            ) : null}
 
-          {isRepayBlocked ? (
-            <Alert
-              type="critical"
-              renderTitle={() => (
-                <YStack>
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_reminder,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
+            {isRepayBlocked ? (
+              <Notice
+                type="critical"
+                announce
+                title={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_reminder,
+                })}
+                description={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_withdraw_desc,
+                })}
+              />
+            ) : null}
+
+            {effectiveNeedsSetupLut ? (
+              <Notice
+                type="info"
+                title={intl.formatMessage({
+                  id: ETranslations.defi_account_activation_fee_notice,
+                })}
+              />
+            ) : null}
+
+            {checkAmountAlerts.length > 0
+              ? checkAmountAlerts.map((alert, index) => (
+                  <Notice
+                    key={`${alert.type}-${index}`}
+                    {...getCheckAmountAlertProps(alert)}
+                    action={
+                      alert.button
+                        ? {
+                            primary: alert.button.text.text,
+                            onPrimaryPress: () => {
+                              if (alert.button?.data?.link) {
+                                handleOpenWebSite({
+                                  navigation,
+                                  useCurrentWindow: false,
+                                  webSite: {
+                                    url: alert.button.data.link,
+                                    title: alert.button.data.link,
+                                    logo: undefined,
+                                    sortIndex: undefined,
+                                  },
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
                   />
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_withdraw_desc,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
-                  />
-                </YStack>
-              )}
-            />
-          ) : null}
-
-          {effectiveNeedsSetupLut ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="info"
-              title={intl.formatMessage({
-                id: ETranslations.defi_account_activation_fee_notice,
-              })}
-            />
-          ) : null}
-
-          {checkAmountAlerts.length > 0
-            ? checkAmountAlerts.map((alert, index) => (
-                <Alert
-                  key={`${alert.type}-${index}`}
-                  type={alert.type}
-                  renderTitle={() => (
-                    <YStack>
-                      <EarnText text={alert.title} size="$bodyMdMedium" />
-                      <EarnText text={alert.text} size="$bodyMdMedium" />
-                      <EarnText text={alert.description} size="$bodyMdMedium" />
-                    </YStack>
-                  )}
-                  action={
-                    alert.button
-                      ? {
-                          primary: alert.button.text.text,
-                          onPrimaryPress: () => {
-                            if (alert.button?.data?.link) {
-                              handleOpenWebSite({
-                                navigation,
-                                useCurrentWindow: false,
-                                webSite: {
-                                  url: alert.button.data.link,
-                                  title: alert.button.data.link,
-                                  logo: undefined,
-                                  sortIndex: undefined,
-                                },
-                              });
-                            }
-                          },
-                        }
-                      : undefined
-                  }
-                />
-              ))
-            : null}
+                ))
+              : null}
+          </NoticeGroup>
 
           <YStack
             p="$3.5"

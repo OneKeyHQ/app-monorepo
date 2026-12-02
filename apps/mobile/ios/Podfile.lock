@@ -604,6 +604,28 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
+  - op-sqlite (19.0.6):
+    - hermes-engine
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
   - OpenSSL-Universal (3.6.2000)
   - Pbkdf2 (6.8.0-55):
     - hermes-engine
@@ -4156,6 +4178,7 @@ DEPENDENCIES:
   - "OneKeyImage (from `../../../node_modules/@onekeyfe/react-native-image`)"
   - "OneKeyTextInput (from `../../../node_modules/@onekeyfe/react-native-text-input`)"
   - "OnramperReactNative (from `../../../node_modules/@onramper/onramper-react-native`)"
+  - "op-sqlite (from `../../../node_modules/@op-engineering/op-sqlite`)"
   - Pbkdf2 (from `../../../node_modules/react-native-fast-pbkdf2`)
   - "PerpDepthBar (from `../../../node_modules/@onekeyfe/react-native-perp-depth-bar`)"
   - Ping (from `../../../node_modules/react-native-ping`)
@@ -4447,6 +4470,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/@onekeyfe/react-native-text-input"
   OnramperReactNative:
     :path: "../../../node_modules/@onramper/onramper-react-native"
+  op-sqlite:
+    :path: "../../../node_modules/@op-engineering/op-sqlite"
   Pbkdf2:
     :path: "../../../node_modules/react-native-fast-pbkdf2"
   PerpDepthBar:
@@ -4796,6 +4821,7 @@ SPEC CHECKSUMS:
   OneKeyImage: 3fac8660f9e375470a041f6f576073645d8ec216
   OneKeyTextInput: 5cd5ed675d97061ac7960c07977d92e6a4bbc806
   OnramperReactNative: 288960a8f2ebb2d76458480389a3f8b5648cfa2e
+  op-sqlite: e62aa29804cff973722575c5843e08039e533c23
   OpenSSL-Universal: ecee7b138fa75a74ecf00d7ffd248fb584739b9e
   Pbkdf2: 059029c3914ee2b37c716d3c69da531f6708d48c
   PerpDepthBar: e571c815884fd529a3ebd154db141fc18135f579

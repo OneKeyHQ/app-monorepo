@@ -27,7 +27,8 @@ jest.mock('@onekeyhq/components', () => {
     return <div data-testid={testID}>{children}</div>;
   }
   return {
-    Alert: Container,
+    Notice: Container,
+    NoticeGroup: Container,
     HeightTransition: Container,
     SizableText: Container,
     Stack: Container,
@@ -44,12 +45,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
   useBrowserAction: () => ({ current: { handleOpenWebSite: jest.fn() } }),
 }));
 
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
-  () => ({
-    EarnText: () => null,
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
+  EarnText: () => null,
+}));
 
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput',

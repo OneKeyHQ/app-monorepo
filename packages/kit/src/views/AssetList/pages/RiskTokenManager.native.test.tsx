@@ -162,7 +162,7 @@ jest.mock('@onekeyhq/components', () => {
   );
   Stack.displayName = 'MockStack';
   return {
-    Alert: Wrap,
+    Notice: Wrap,
     Button: Wrap,
     LazyTooltip: ({ open }: { open: boolean }) =>
       open ? <div data-testid="native-tooltip" /> : null,
