@@ -180,7 +180,7 @@ function SignatureAssetDetailItem({
               color={
                 transferDirection === ETransferDirection.In
                   ? '$textSuccess'
-                  : '$textText'
+                  : '$text'
               }
               {...textProps}
             >
@@ -198,7 +198,7 @@ function SignatureAssetDetailItem({
               color={
                 transferDirection === ETransferDirection.In
                   ? '$textSuccess'
-                  : '$textText'
+                  : '$text'
               }
               {...textProps}
             >{`  ${symbol}`}</SizableText>
@@ -209,7 +209,7 @@ function SignatureAssetDetailItem({
               color={
                 transferDirection === ETransferDirection.In
                   ? '$textSuccess'
-                  : '$textText'
+                  : '$text'
               }
               {...textProps}
             >{`  ${name}`}</SizableText>

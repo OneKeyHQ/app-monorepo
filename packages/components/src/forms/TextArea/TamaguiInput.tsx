@@ -47,7 +47,7 @@ export const defaultStyles = {
   },
 
   focusVisibleStyle: {
-    outlineColor: '$outlineColor',
+    outlineColor: '$focusRing',
     outlineWidth: 2,
     outlineStyle: 'solid',
   },

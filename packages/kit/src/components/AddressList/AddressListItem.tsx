@@ -55,7 +55,7 @@ function AddressListItem(props: IAddressListItemProps) {
         })}
     >
       {shouldDisplayAccount ? (
-        <SizableText size="$bodyMd" color="$textPrimary" numberOfLines={1}>
+        <SizableText size="$bodyMd" color="$text" numberOfLines={1}>
           {accountName}
         </SizableText>
       ) : null}
