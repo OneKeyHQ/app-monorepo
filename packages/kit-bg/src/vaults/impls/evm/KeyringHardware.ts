@@ -22,6 +22,7 @@ import {
   convertDeviceError,
   convertDeviceResponse,
 } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import { CoreSDKLoader } from '@onekeyhq/shared/src/hardware/instance';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
@@ -88,6 +89,30 @@ export class KeyringHardware extends KeyringHardwareBase {
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
     const { unsignedTx } = params;
+    if (unsignedTx.revokeDelegation) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      const { connectId = '', deviceId } = dbDevice;
+      const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+      const { getHDPath } = await CoreSDKLoader();
+      const { buildHardwareRevocation, finishHardwareRevocation } =
+        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+      const revocation = await buildHardwareRevocation(
+        encodedTx,
+        await this.vault.getAccountAddress(),
+        chainId,
+        getHDPath(path),
+      );
+      const result = await convertDeviceResponse(async () =>
+        sdk.evmSignTransaction(connectId, deviceId, {
+          path,
+          transaction: revocation.hwTransaction,
+          ...deviceCommonParams,
+        }),
+      );
+      return finishHardwareRevocation(encodedTx, revocation, result);
+    }
     return hardwareEvmSignTransaction({
       sdk,
       path,
