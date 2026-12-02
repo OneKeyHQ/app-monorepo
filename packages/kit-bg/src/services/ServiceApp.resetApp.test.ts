@@ -2515,7 +2515,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(
       (service as unknown as { resetData: () => Promise<void> }).resetData(),
     ).rejects.toThrow(
-      'App reset could not complete appStorage (Storage locked). Retry Reset App.',
+      'App reset could not complete appStorage: Storage locked. Retry Reset App.',
     );
     expect(clear.mock.calls.map(([, name]) => name).toSorted()).toEqual([
       'OneKey',
