@@ -2375,3 +2375,36 @@ test('shared SVG extraction removes real below-threshold copies across independe
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('createExtensionConfig publishes default chrome EXT_CHANNEL to process.env before creating compilers', () => {
+  const prevEnv = {
+    NODE_ENV: process.env.NODE_ENV,
+    EXT_MANIFEST_V3: process.env.EXT_MANIFEST_V3,
+    ONEKEY_LAVAMOAT: process.env.ONEKEY_LAVAMOAT,
+    EXT_CHANNEL: process.env.EXT_CHANNEL,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.EXT_MANIFEST_V3 = '1';
+    process.env.ONEKEY_LAVAMOAT = '1';
+    delete process.env.EXT_CHANNEL;
+
+    const createExtensionConfig = require('../webpack/webpack.ext.config');
+    const compilers = createExtensionConfig({
+      basePath: path.join(repoRoot, 'apps/ext'),
+    });
+    assert.equal(process.env.EXT_CHANNEL, 'chrome');
+    assert.equal(compilers.length, 3);
+    const buildTimeEnvPath =
+      require.resolve('../../packages/shared/src/buildTimeEnv');
+    delete require.cache[buildTimeEnvPath];
+    const buildTimeEnv = require(buildTimeEnvPath);
+    assert.equal(buildTimeEnv.isExtChrome, true);
+    assert.equal(buildTimeEnv.isExtEdge, false);
+  } finally {
+    for (const [key, value] of Object.entries(prevEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

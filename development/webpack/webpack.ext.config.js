@@ -12,6 +12,9 @@ const { merge } = require('webpack-merge');
 const { SubresourceIntegrityPlugin } = require('webpack-subresource-integrity');
 
 const { LavaMoatError } = require('../lavamoat/error.cjs');
+const {
+  rewriteExtensionRemoteCode,
+} = require('../plugins/extensionRemoteCode');
 const { getReleaseEnvSource } = require('../rspack/releaseEnv.ts');
 const { createBaseResolveOptions } = require('../rspack/rspack.resolve.config');
 
@@ -66,28 +69,11 @@ class ExtensionRemoteCodePlugin {
                 !trustedCopyScript.test(filename)
               ) {
                 const source = asset.source().toString();
-                let updated = source
-                  .replaceAll('https://browser.sentry-cdn.com', '')
-                  .replaceAll('https://svelte-stripe-js.vercel.app', '')
-                  .replaceAll('https://maps.googleapis.com/maps/api/js', '')
-                  .replace(
-                    /r\.src=`\$\{n\}\/js\/telegram-login\.js`/g,
-                    'r.src=``',
-                  )
-                  .replace(
-                    /g\.src=`\$\{v\}\/js\/telegram-login\.js`/g,
-                    'g.src=``',
-                  );
-                if (source.includes('webpackChunkStripeJSouter')) {
-                  updated = updated.replace(
-                    /(\.p\s*=\s*)(["'])https:\/\/js\.stripe\.com\/v3\/\2/g,
-                    '$1$2$2',
-                  );
-                }
-                if (updated !== source) {
+                const { code, changed } = rewriteExtensionRemoteCode(source);
+                if (changed) {
                   compilation.updateAsset(
                     filename,
-                    new webpack.sources.RawSource(updated),
+                    new webpack.sources.RawSource(code),
                   );
                 }
               }
@@ -345,6 +331,7 @@ module.exports = function createExtensionConfig({ basePath }) {
       'The protected extension entry currently supports Chromium MV3 only.',
     );
   }
+  process.env.EXT_CHANNEL = browser;
   const releaseMetaSource = getReleaseEnvSource();
   const releaseMetaIntegrity = `sha384-${createHash('sha384')
     .update(releaseMetaSource)

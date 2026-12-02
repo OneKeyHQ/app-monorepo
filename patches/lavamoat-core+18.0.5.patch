@@ -1,8 +1,16 @@
 diff --git a/node_modules/lavamoat-core/src/endowmentsToolkit.js b/node_modules/lavamoat-core/src/endowmentsToolkit.js
-index c6ca339..3eac95d 100644
+index c6ca339..d0f8772 100644
 --- a/node_modules/lavamoat-core/src/endowmentsToolkit.js
 +++ b/node_modules/lavamoat-core/src/endowmentsToolkit.js
-@@ -711,7 +711,10 @@ function instrumentDynamicValueAtPath(pathParts, sourceRef, targetRef) {
+@@ -708,10 +708,18 @@ function instrumentDynamicValueAtPath(pathParts, sourceRef, targetRef) {
+         parent = sourceRef
+ 
+       for (let i = 1; i < pathParts.length; i++) {
++        // OneKey patch: guard optional-chain reads on writable globals that are
++        // not yet initialized on the host global (e.g. globalThis.expo?.isRunningOnQuest).
++        if (leaf === null || leaf === undefined) {
++          return undefined
++        }
          parent = leaf
          leaf = leaf[pathParts[i]]
        }

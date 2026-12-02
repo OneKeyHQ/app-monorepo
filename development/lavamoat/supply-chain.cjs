@@ -63,6 +63,18 @@ function publishedFileHashes(directory, expected) {
   return hashes;
 }
 
+function verifyArchive(archivePath, expectedSha512, resolution) {
+  if (!archivePath || !fs.existsSync(archivePath)) {
+    fail(`Missing fetched archive for checksum-less package: ${resolution}`);
+  }
+  const actualSha512 = createHash('sha512')
+    .update(fs.readFileSync(archivePath))
+    .digest('hex');
+  if (actualSha512 !== expectedSha512) {
+    fail(`Reviewed archiveSha512 changed: ${resolution}`);
+  }
+}
+
 function loadContext(root, parseSyml, workspaces = [root]) {
   const manifest = readJson(path.join(root, 'package.json'));
   const policy = readJson(path.join(root, POLICY_PATH));
@@ -110,14 +122,22 @@ function loadContext(root, parseSyml, workspaces = [root]) {
         }
       }
     }
+    if (entry.archiveSha512 !== undefined) {
+      if (
+        typeof entry.archiveSha512 !== 'string' ||
+        !/^[a-f0-9]{128}$/.test(entry.archiveSha512)
+      ) {
+        fail(`Invalid archiveSha512: ${entry.resolution}`);
+      }
+    }
     if (
       entry.allow &&
       entry.checksum === null &&
       !entry.resolution.includes('@workspace:') &&
-      !entry.fileHashes
+      (!entry.fileHashes || !entry.archiveSha512)
     ) {
       fail(
-        `Review the original archive file hashes before enabling checksum-less package: ${entry.resolution}`,
+        `Review the original archive digest and file hashes before enabling checksum-less package: ${entry.resolution}`,
       );
     }
     approvals.set(entry.resolution, entry);
@@ -337,6 +357,13 @@ function verifyEntry(context, actual, executing = false) {
       fail(`Reviewed ${key} changed: ${actual.resolution}`);
     }
   }
+  if (entry.archiveSha512) {
+    const archivePath =
+      typeof context.resolveArchivePath === 'function'
+        ? context.resolveArchivePath(actual.resolution)
+        : null;
+    verifyArchive(archivePath, entry.archiveSha512, actual.resolution);
+  }
   if (executing && !entry.allow)
     fail(`Lifecycle execution is denied: ${actual.resolution}`);
 }
@@ -422,4 +449,5 @@ module.exports = {
   normalizeLocator,
   publishedFileHashes,
   readInstalled,
+  verifyArchive,
 };

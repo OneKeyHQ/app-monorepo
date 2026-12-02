@@ -551,6 +551,12 @@ test('published files under build/ are verified; generated outputs do not replac
     path.join(packageDirectory, 'build/payload.js'),
     'process.exit(0);\n',
   );
+  const archivePath = path.join(directory, 'conditional-fixture-1.0.0.zip');
+  fs.writeFileSync(archivePath, 'reviewed-archive-bytes');
+  const archiveSha512 = require('node:crypto')
+    .createHash('sha512')
+    .update('reviewed-archive-bytes')
+    .digest('hex');
   const expected = checker.publishedFileHashes(packageDirectory, {
     'build/payload.js': '',
     'package.json': '',
@@ -570,9 +576,11 @@ test('published files under build/ are verified; generated outputs do not replac
           checksum: null,
           allow: true,
           fileHashes: expected,
+          archiveSha512,
         },
       ],
     ]),
+    resolveArchivePath: () => archivePath,
     parseSyml: () => ({
       __metadata: { version: 1 },
       [resolution]: { locations: ['fixture'] },
@@ -592,6 +600,27 @@ test('published files under build/ are verified; generated outputs do not replac
     path.join(packageDirectory, 'package.json'),
     'install',
   );
+  fs.writeFileSync(archivePath, 'tampered-archive-with-extra-native-binary');
+  assert.throws(
+    () =>
+      checker.checkExecution(
+        context,
+        path.join(packageDirectory, 'package.json'),
+        'install',
+      ),
+    /Reviewed archiveSha512 changed/,
+  );
+  fs.rmSync(archivePath);
+  assert.throws(
+    () =>
+      checker.checkExecution(
+        context,
+        path.join(packageDirectory, 'package.json'),
+        'install',
+      ),
+    /Missing fetched archive/,
+  );
+  fs.writeFileSync(archivePath, 'reviewed-archive-bytes');
   fs.writeFileSync(
     path.join(packageDirectory, 'build/payload.js'),
     'process.exit(1);\n',

@@ -6,6 +6,11 @@ import HtmlWebpackPlugin from 'html-webpack-plugin';
 import { merge } from 'webpack-merge';
 
 import {
+  EXTENSION_REMOTE_CODE_RULES,
+  rewriteExtensionRemoteCode,
+} from '../plugins/extensionRemoteCode';
+
+import {
   applyExtChannelToEnv,
   isDev,
   isManifestV3,
@@ -91,30 +96,15 @@ class ChromeExtensionV3ViolationPlugin implements RspackPluginInstance {
           (assets) => {
             for (const [file, asset] of Object.entries(assets)) {
               if (file.endsWith('.js')) {
-                let content = asset.source().toString();
-                let changed = false;
-
-                for (const config of this.replaceConfigs) {
-                  const matchesContentMarker =
-                    !config.contentMarker ||
-                    content.includes(config.contentMarker);
-                  if (matchesContentMarker) {
-                    config.regexToFind.lastIndex = 0;
-                    if (config.regexToFind.test(content)) {
-                      config.regexToFind.lastIndex = 0;
-                      content = content.replace(
-                        config.regexToFind,
-                        config.replacement,
-                      );
-                      changed = true;
-                    }
-                  }
-                }
+                const { code, changed } = rewriteExtensionRemoteCode(
+                  asset.source().toString(),
+                  this.replaceConfigs,
+                );
 
                 if (changed) {
                   compilation.updateAsset(
                     file,
-                    new rspack.sources.RawSource(content),
+                    new rspack.sources.RawSource(code),
                   );
                 }
               }
@@ -127,33 +117,7 @@ class ChromeExtensionV3ViolationPlugin implements RspackPluginInstance {
 }
 
 function createChromeExtensionV3ViolationPlugin(): RspackPluginInstance {
-  return new ChromeExtensionV3ViolationPlugin([
-    {
-      regexToFind: /https:\/\/browser\.sentry-cdn\.com/g,
-      replacement: '',
-    },
-    {
-      regexToFind: /https:\/\/svelte-stripe-js\.vercel\.app/g,
-      replacement: '',
-    },
-    {
-      regexToFind: /r\.src=`\$\{n\}\/js\/telegram-login\.js`/g,
-      replacement: 'r.src=``',
-    },
-    {
-      regexToFind: /g\.src=`\$\{v\}\/js\/telegram-login\.js`/g,
-      replacement: 'g.src=``',
-    },
-    {
-      regexToFind: /https:\/\/maps\.googleapis\.com\/maps\/api\/js/g,
-      replacement: '',
-    },
-    {
-      contentMarker: 'webpackChunkStripeJSouter',
-      regexToFind: /(\.p\s*=\s*)(["'])https:\/\/js\.stripe\.com\/v3\/\2/g,
-      replacement: '$1$2$2',
-    },
-  ]);
+  return new ChromeExtensionV3ViolationPlugin(EXTENSION_REMOTE_CODE_RULES);
 }
 
 function createHtmlPlugin({

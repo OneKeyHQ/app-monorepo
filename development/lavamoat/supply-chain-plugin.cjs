@@ -4,10 +4,12 @@
 module.exports = {
   name: 'onekey-supply-chain',
   factory(require) {
+    const fs = require('node:fs');
     const path = require('node:path');
     const { createRequire } = require('node:module');
     const { BaseCommand } = require('@yarnpkg/cli');
     const {
+      Cache,
       Configuration,
       InstallMode,
       Project,
@@ -37,6 +39,29 @@ module.exports = {
       return { checker, context };
     }
 
+    async function attachArchiveResolver(project, context) {
+      const cache = await Cache.find(project.configuration, {
+        immutable: true,
+        check: false,
+      });
+      context.resolveArchivePath = (resolution) => {
+        const locator = structUtils.parseLocator(resolution, true);
+        const primary = cache.getLocatorPath(locator, null);
+        if (primary) {
+          const nativePrimary = npath.fromPortablePath(primary);
+          if (fs.existsSync(nativePrimary)) return nativePrimary;
+        }
+        if (cache.mirrorCwd !== null) {
+          const mirror = cache.getLocatorMirrorPath(locator);
+          if (mirror) {
+            const nativeMirror = npath.fromPortablePath(mirror);
+            if (fs.existsSync(nativeMirror)) return nativeMirror;
+          }
+        }
+        return primary ? npath.fromPortablePath(primary) : null;
+      };
+    }
+
     class CheckCommand extends BaseCommand {
       static paths = [['supply-chain', 'check']];
 
@@ -47,6 +72,7 @@ module.exports = {
         );
         const { project } = await Project.find(configuration, this.context.cwd);
         const { checker, context } = checkerFor(project);
+        await attachArchiveResolver(project, context);
         checker.checkConfiguration(context, configuration.get('enableScripts'));
         const installed = checker.checkInstalled(context);
         this.context.stdout.write(
@@ -100,10 +126,11 @@ module.exports = {
           });
           return dependency;
         },
-        setupScriptEnvironment(project, env) {
+        async setupScriptEnvironment(project, env) {
           let current = executionContexts.get(project);
           if (!current) {
             current = checkerFor(project);
+            await attachArchiveResolver(project, current.context);
             executionContexts.set(project, current);
           }
           const { checker, context } = current;
@@ -124,11 +151,12 @@ module.exports = {
           env.npm_config_ignore_scripts = 'true';
           env.YARN_ENABLE_SCRIPTS = 'false';
         },
-        afterAllInstalled(project, options) {
+        async afterAllInstalled(project, options) {
           // Only Yarn's lockfile-only mode omits linking. This hook receives the
           // official mode and runs before the configured after-install plugin.
           if (options?.mode === InstallMode.UpdateLockfile) return;
           const { checker, context } = checkerFor(project);
+          await attachArchiveResolver(project, context);
           checker.checkInstalled(context);
         },
       },
