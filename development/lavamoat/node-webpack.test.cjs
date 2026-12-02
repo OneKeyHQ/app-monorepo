@@ -1168,6 +1168,7 @@ test('Desktop OTA metadata hashes every surviving emitted and copied asset after
       '../babelTools': {
         developmentConsts: { platforms: { desktop: 'desktop' } },
       },
+      '../plugins/desktopBundleFileHashMetadata': require('../plugins/desktopBundleFileHashMetadata'),
       './constant': { NODE_ENV: 'production', ENABLE_ANALYZER: false },
       './lavamoat': {
         createLavaMoatWebpackOptimization: () => ({}),

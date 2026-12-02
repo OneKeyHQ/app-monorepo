@@ -73,8 +73,64 @@ function checkEsbuild(directory, version) {
   );
 }
 
+function runYarn(args) {
+  const execPath = process.env.npm_execpath;
+  if (execPath && /\.[cm]?js$/i.test(execPath) && fs.existsSync(execPath)) {
+    return run([execPath, ...args]);
+  }
+  const executable = process.platform === 'win32' ? 'yarn.cmd' : 'yarn';
+  return run(args, executable);
+}
+
+function getYarnCacheDirectories() {
+  const directories = [];
+  if (process.env.YARN_CACHE_FOLDER) {
+    directories.push(process.env.YARN_CACHE_FOLDER);
+  }
+  for (const key of ['cacheFolder', 'globalFolder']) {
+    try {
+      const value = runYarn(['config', 'get', key])
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .at(-1);
+      if (value) {
+        directories.push(
+          key === 'globalFolder' ? path.join(value, 'cache') : value,
+        );
+      }
+    } catch {
+      // Fall back to remaining configured cache directories.
+    }
+  }
+  directories.push(path.join(root, '.yarn/cache'));
+  return [...new Set(directories)].filter((dir) => fs.existsSync(dir));
+}
+
+function attachArchiveResolver(context) {
+  let cacheDirectories = null;
+  context.resolveArchivePath = (resolution) => {
+    const separator = resolution.lastIndexOf('@');
+    if (separator <= 0) return null;
+    const ident = resolution.slice(0, separator).replaceAll('/', '-');
+    const reference = resolution.slice(separator + 1).replaceAll(':', '-');
+    const prefix = `${ident}-${reference}-`;
+    if (cacheDirectories === null) {
+      cacheDirectories = getYarnCacheDirectories();
+    }
+    for (const directory of cacheDirectories) {
+      const match = fs
+        .readdirSync(directory)
+        .find((entry) => entry.startsWith(prefix) && entry.endsWith('.zip'));
+      if (match) return path.join(directory, match);
+    }
+    return null;
+  };
+}
+
 function main() {
   const context = checker.loadContext(root, parse);
+  attachArchiveResolver(context);
   const binaries = checker
     .checkInstalled(context)
     .filter(({ resolution }) =>
