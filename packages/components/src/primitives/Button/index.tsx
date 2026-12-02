@@ -24,6 +24,7 @@ import { useSharedPress } from './useEvent';
 import type { IIconProps, IKeyOfIcons } from '../Icon';
 
 export interface IButtonProps extends ThemeableStackProps {
+  'aria-controls'?: string;
   type?: ButtonHTMLAttributes<HTMLButtonElement>['type'];
   size?: 'small' | 'medium' | 'large';
   variant?:

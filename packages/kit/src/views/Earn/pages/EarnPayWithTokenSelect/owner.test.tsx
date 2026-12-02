@@ -1,0 +1,433 @@
+/** @jest-environment jsdom */
+
+import EarnPayWithTokenSelectPage from '.';
+
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+let mockCurrent = true;
+let mockAcrossNetworks = false;
+let mockScreenName = 'picker';
+const mockListeners = new Set<() => void>();
+const mockBlurListeners = new Set<() => void>();
+const mockScreenNavigation = {
+  isFocused: () => mockScreenName === 'picker',
+  addListener: (_event: string, listener: () => void) => {
+    mockBlurListeners.add(listener);
+    return () => {
+      mockBlurListeners.delete(listener);
+    };
+  },
+  getState: () => ({ index: 0, routes: [{ name: mockScreenName }] }),
+};
+const mockOnSelect = jest.fn();
+const mockPopStack = jest.fn();
+const mockPush = jest.fn();
+const mockReadAddress = jest.fn<Promise<string | undefined>, [unknown]>();
+const mockReadTokens = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockCheckRisk = jest.fn<Promise<boolean>, [unknown]>();
+const mockVerifyOwner = jest.fn<Promise<boolean>, []>();
+const mockOwner = {
+  token: 'owner-a',
+  revision: '1',
+  isCurrent: () => mockCurrent,
+  verifyCurrent: () => mockVerifyOwner(),
+  subscribe: (listener: () => void) => {
+    mockListeners.add(listener);
+    return () => {
+      mockListeners.delete(listener);
+    };
+  },
+};
+const mockToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0xtoken',
+  symbol: 'USDC',
+  decimals: 6,
+  price: '1',
+};
+
+jest.mock('@onekeyhq/components', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const deferred = jest.requireActual<
+    typeof import('../../../../../../components/src/hooks/useDeferredPromise')
+  >('../../../../../../components/src/hooks/useDeferredPromise');
+  const Wrapper = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('div', null, children);
+  const Page = Object.assign(Wrapper, { Header: Wrapper, Body: Wrapper });
+  return {
+    Page,
+    Button: ({
+      children,
+      onPress,
+      testID,
+    }: {
+      children?: React.ReactNode;
+      onPress?: () => void;
+      testID?: string;
+    }) =>
+      React.createElement(
+        'button',
+        { onClick: onPress, 'data-testid': testID },
+        children,
+      ),
+    ActionList: Wrapper,
+    Alert: Wrapper,
+    Divider: Wrapper,
+    Empty: Wrapper,
+    Icon: Wrapper,
+    ListView: Wrapper,
+    SizableText: Wrapper,
+    Skeleton: Wrapper,
+    Stack: Wrapper,
+    XStack: Wrapper,
+    YStack: Wrapper,
+    Toast: { message: jest.fn(), error: jest.fn() },
+    useClipboard: () => ({ getClipboard: async () => '', copyText: jest.fn() }),
+    useMedia: () => ({ gtMd: true, md: false }),
+    useSafeAreaInsets: () => ({ bottom: 0 }),
+    getCurrentVisibilityState: () => true,
+    onVisibilityStateChange: () => () => undefined,
+    useDeferredPromise: deferred.useDeferredPromise,
+    useNetInfo: () => ({ isRawInternetReachable: true }),
+  };
+});
+jest.mock('@react-navigation/core', () => ({ useIsFocused: () => true }));
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual<typeof import('@react-navigation/native')>(
+    '@react-navigation/native',
+  ),
+  useNavigation: () => mockScreenNavigation,
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/platformEnv')
+  >('@onekeyhq/shared/src/platformEnv');
+  return {
+    __esModule: true,
+    default: { ...actual.default, isDesktop: true, isRuntimeBrowser: false },
+  };
+});
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      fetchSwapNetworks: async () => [
+        { networkId: 'evm--1', name: 'Ethereum', supportCrossChainSwap: true },
+        { networkId: 'evm--8453', name: 'Base', supportCrossChainSwap: true },
+      ],
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/NetworkToggleGroup', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/TokenListItem', () => ({
+  TokenListItem: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/TokenSelectorFilter', () => ({
+  TokenSelectorLpTokenSwitch: () => null,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup',
+  () => ({ __esModule: true, default: () => null }),
+);
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({
+    popStack: mockPopStack,
+    push: mockPush,
+    isFocused: () => true,
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
+  useAppRoute: () => ({
+    key: 'picker-test',
+    params: {
+      accountId: 'external--wc--test--0',
+      networkId: 'evm--1',
+      acrossNetworks: mockAcrossNetworks,
+      accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
+      externalOwner: mockOwner,
+      onSelect: mockOnSelect,
+    },
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useDebounce', () => ({
+  useDebounce: (value: string) => value,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector',
+  () => ({ __esModule: true, default: () => jest.fn() }),
+);
+jest.mock('@onekeyhq/shared/src/modules3rdParty/fuse', () => ({
+  useFuse: () => ({ search: () => [] }),
+}));
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openUrlExternal: jest.fn(),
+}));
+jest.mock('@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck', () => ({
+  useSwapTokenRiskCheck: () => mockCheckRisk,
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  EJotaiContextStoreNames: { swap: 'swap' },
+  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+  useTokenSelectorFilterPersistAtom: () => [
+    { swapShowLpTokensOnly: false },
+    jest.fn(),
+  ],
+}));
+jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
+  useEarnDesktopHomeCopy: () => ({ payWith: 'Pay with' }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop',
+  () => ({
+    SwapTokenSelectorDesktop: ({
+      tokens,
+      onSelectToken,
+      tokenListEmptyComponent,
+      networks,
+      onSelectNetwork,
+    }: {
+      tokens: ISwapToken[];
+      onSelectToken: (token: ISwapToken) => void;
+      tokenListEmptyComponent?: import('react').ReactNode;
+      networks: { networkId: string }[];
+      onSelectNetwork: (network: { networkId: string }) => void;
+    }) => {
+      const React = jest.requireActual<typeof import('react')>('react');
+      return React.createElement(
+        'div',
+        null,
+        networks.map((network) =>
+          React.createElement(
+            'button',
+            {
+              key: network.networkId,
+              'data-testid': `network-${network.networkId}`,
+              onClick: () => onSelectNetwork(network),
+            },
+            network.networkId,
+          ),
+        ),
+        tokens.length
+          ? tokens.map((token) =>
+              React.createElement(
+                'button',
+                {
+                  key: token.contractAddress,
+                  'data-testid': 'picker-token',
+                  onClick: () => onSelectToken(token),
+                },
+                token.symbol,
+              ),
+            )
+          : tokenListEmptyComponent,
+      );
+    },
+  }),
+);
+jest.mock('../EarnRouter/earnPayWithPickerData', () => {
+  const network = { networkId: 'evm--1', name: 'Ethereum', symbol: 'ETH' };
+  return {
+    buildPayWithPickerRequestKey: () => 'request',
+    buildPayWithPickerHeldDeFiKey: () => 'defi',
+    getPayWithPickerAccountAddress: () => undefined,
+    getPayWithPickerNetwork: (networkId: string) => ({ ...network, networkId }),
+    isPayWithPickerLpFilterShown: () => false,
+    payWithPickerHeldDeFiLists: new Map(),
+    payWithPickerTokenLists: new Map(),
+    readPayWithPickerAccountAddress: jest.fn(),
+    readVerifiedPayWithPickerAccountAddress: (args: unknown) =>
+      mockReadAddress(args),
+    readPayWithPickerHeldDeFiTokens: jest.fn(),
+    readPayWithPickerNetwork: async (networkId: string) => ({
+      ...network,
+      networkId,
+    }),
+    readPayWithPickerTokens: (args: unknown) => mockReadTokens(args),
+  };
+});
+
+beforeEach(() => {
+  mockCurrent = true;
+  mockAcrossNetworks = false;
+  mockScreenName = 'picker';
+  mockListeners.clear();
+  mockBlurListeners.clear();
+  mockOnSelect.mockReset();
+  mockPopStack.mockReset();
+  mockPush.mockReset().mockImplementation(() => {
+    mockScreenName = 'EarnPayWithTokenRisk';
+    mockBlurListeners.forEach((listener) => listener());
+  });
+  mockReadAddress.mockReset().mockResolvedValue('0xaaa');
+  mockReadTokens.mockReset().mockResolvedValue([mockToken]);
+  mockCheckRisk.mockReset().mockResolvedValue(false);
+  mockVerifyOwner.mockReset().mockImplementation(async () => mockCurrent);
+});
+
+it('selects a token while the captured owner remains current', async () => {
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockOnSelect).toHaveBeenCalledWith(mockToken));
+  expect(mockPopStack).toHaveBeenCalledTimes(1);
+});
+
+it('hides the picker and rejects a risk confirmation after owner invalidation', async () => {
+  mockCheckRisk.mockResolvedValue(true);
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+  const params = mockPush.mock.calls[0]?.[1] as { onConfirm: () => void };
+  act(() => {
+    mockCurrent = false;
+    mockListeners.forEach((listener) => listener());
+  });
+  expect(screen.getByTestId('earn-pay-with-owner-back')).toBeTruthy();
+  await act(async () => {
+    params.onConfirm();
+    await Promise.resolve();
+  });
+  expect(mockOnSelect).not.toHaveBeenCalled();
+  expect(mockPopStack).not.toHaveBeenCalled();
+});
+
+it('does not open the risk reminder when the owner changes during risk checking', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  mockCheckRisk.mockReturnValueOnce(pending.promise);
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockCheckRisk).toHaveBeenCalledTimes(1));
+  act(() => {
+    mockCurrent = false;
+    mockListeners.forEach((listener) => listener());
+  });
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(mockOnSelect).not.toHaveBeenCalled();
+});
+
+it('accepts a risk confirmation while that reminder remains focused', async () => {
+  mockCheckRisk.mockResolvedValue(true);
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+  const params = mockPush.mock.calls[0]?.[1] as { onConfirm: () => void };
+  await act(async () => {
+    params.onConfirm();
+    await Promise.resolve();
+  });
+  expect(mockOnSelect).toHaveBeenCalledWith(mockToken);
+});
+
+it('does not commit a risk confirmation if the reminder closes during verification', async () => {
+  mockCheckRisk.mockResolvedValue(true);
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+  const params = mockPush.mock.calls[0]?.[1] as { onConfirm: () => void };
+  const pending = Promise.withResolvers<boolean>();
+  mockVerifyOwner.mockReturnValueOnce(pending.promise);
+  act(() => params.onConfirm());
+  mockScreenName = 'picker';
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockOnSelect).not.toHaveBeenCalled();
+  expect(mockPopStack).not.toHaveBeenCalled();
+});
+
+it('does not commit a token after focus leaves and returns during verification', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  render(<EarnPayWithTokenSelectPage />);
+  const token = await screen.findByTestId('picker-token');
+  mockVerifyOwner.mockClear().mockReturnValueOnce(pending.promise);
+  fireEvent.click(token);
+  act(() => {
+    mockScreenName = 'other';
+    mockBlurListeners.forEach((listener) => listener());
+    mockScreenName = 'picker';
+  });
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockOnSelect).not.toHaveBeenCalled();
+});
+
+it('commits only once when a token is pressed twice during owner verification', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  render(<EarnPayWithTokenSelectPage />);
+  const token = await screen.findByTestId('picker-token');
+  mockVerifyOwner.mockClear().mockReturnValueOnce(pending.promise);
+  fireEvent.click(token);
+  fireEvent.click(token);
+  expect(mockVerifyOwner).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  await waitFor(() => expect(mockOnSelect).toHaveBeenCalledTimes(1));
+  expect(mockPopStack).toHaveBeenCalledTimes(1);
+});
+
+it('does not commit after the picker unmounts during owner verification', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const view = render(<EarnPayWithTokenSelectPage />);
+  const token = await screen.findByTestId('picker-token');
+  mockVerifyOwner.mockClear().mockReturnValueOnce(pending.promise);
+  fireEvent.click(token);
+  view.unmount();
+  await act(async () => {
+    pending.resolve(true);
+    await pending.promise;
+  });
+  expect(mockOnSelect).not.toHaveBeenCalled();
+  expect(mockPopStack).not.toHaveBeenCalled();
+});
+
+it('retries an unavailable network address', async () => {
+  mockReadAddress
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce('0xaaa');
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('earn-pay-with-address-retry'));
+  await waitFor(() => expect(mockReadAddress).toHaveBeenCalledTimes(2));
+  expect(await screen.findByTestId('picker-token')).toBeTruthy();
+});
+
+it('keeps network selection available when one network address fails', async () => {
+  mockAcrossNetworks = true;
+  mockReadAddress.mockImplementation(async (args: unknown) => {
+    const { networkId } = args as { networkId: string };
+    return networkId === 'evm--1' ? undefined : '0xbbb';
+  });
+  render(<EarnPayWithTokenSelectPage />);
+  expect(await screen.findByTestId('earn-pay-with-address-retry')).toBeTruthy();
+  fireEvent.click(await screen.findByTestId('network-evm--8453'));
+  expect(await screen.findByTestId('picker-token')).toBeTruthy();
+});
