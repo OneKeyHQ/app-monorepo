@@ -140,7 +140,9 @@ import { clearAllSnapshotCaches } from '@onekeyhq/shared/src/storage/SnapshotCac
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import { INDEXED_DB_NAME } from '../dbs/local/consts';
 import localDb from '../dbs/local/localDb';
+import { EIndexedDBBucketNames } from '../dbs/local/types';
 import { resetNativeEarnStorageForAppReset } from '../dbs/simple/base/nativeEarnStorage';
 
 import {
@@ -2862,12 +2864,88 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(startup).resolves.toBe(true);
     expect(restart).toHaveBeenCalledTimes(1);
     await expect(readAppResetMarker()).resolves.toBeUndefined();
-    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(true);
+    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
     const fresh = new ServiceApp({ backgroundApi: {} });
     await expect(fresh.resumeInterruptedAppReset('cancel-reset')).resolves.toBe(
       false,
     );
     await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
+  });
+
+  it('unblocks wallet migration after required credential stores clear even when a non-credential bucket fails', async () => {
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    jest.replaceProperty(platformEnv, 'isRuntimeBrowser', true);
+    const sessionStorageDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'sessionStorage',
+    );
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: { clear: jest.fn() },
+    });
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockResolvedValue(undefined);
+    jest.mocked(localDb.reset).mockImplementationOnce(async (options) => {
+      if (typeof options === 'object' && options) {
+        options.onBucketStage(
+          INDEXED_DB_NAME(EIndexedDBBucketNames.account),
+          'cleared',
+          { elapsedMs: 0 },
+        );
+        options.onBucketStage(
+          INDEXED_DB_NAME(EIndexedDBBucketNames.backupAccount),
+          'cleared',
+          { elapsedMs: 0 },
+        );
+      }
+      throw new OneKeyLocalError('Non-credential bucket timed out');
+    });
+
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceCloudBackupV2: {
+          beginLocalRecoveryReset: jest.fn(),
+          prepareLocalRecoveryForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        serviceNotification: {
+          unregisterClient: jest.fn().mockResolvedValue('completed'),
+        },
+        servicePrivacyChain: {
+          dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
+      },
+    });
+    jest.spyOn(service, 'restartApp').mockResolvedValue(undefined);
+
+    try {
+      await service.resetApp();
+
+      await expect(readAppResetMarker()).resolves.toBeUndefined();
+      await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
+    } finally {
+      if (sessionStorageDescriptor) {
+        Object.defineProperty(
+          globalThis,
+          'sessionStorage',
+          sessionStorageDescriptor,
+        );
+      } else {
+        delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+      }
+    }
   });
 
   it('clears Desktop credential stores before a planned restart', async () => {

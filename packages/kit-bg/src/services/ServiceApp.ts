@@ -1176,8 +1176,9 @@ class ServiceApp extends ServiceBase {
       }
       await writeAppResetMarker();
       this.resetMarker = undefined;
-      // Leave the wallet migration guard intact: cancellation does not
-      // prove that the prior wallet stores were erased.
+      if (!platformEnv.isNative) {
+        await unblockWalletMigrationAfterReset(operationId);
+      }
       broadcastAppReset('cancelled');
       this.resetStartupDecision.resolve(true);
       await this.restartApp({
@@ -1209,6 +1210,12 @@ class ServiceApp extends ServiceBase {
           this.clearRemainingBrowserData(log, failedStages, deadline),
         ]);
         this.throwIfResetStagesFailed(failedStages);
+        await this.runOptionalResetCleanup(
+          log,
+          'walletMigrationBlock',
+          () => unblockWalletMigrationAfterReset(marker.operationId),
+          { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
+        );
         await this.finishAppReset(log);
         resetUtils.endResetting();
         return true;
@@ -1413,18 +1420,11 @@ class ServiceApp extends ServiceBase {
       this.backgroundApi.serviceKeylessWallet?.eraseKeylessStorageForAppReset(),
     );
     await this.resetData(log, failedStages);
-    if (
-      !platformEnv.isNative &&
-      this.completedResetCleanups.has('walletDatabase') &&
-      this.completedResetCleanups.has(
-        `legacyV5WalletDatabase:${LEGACY_INDEXED_DB_NAME}`,
-      ) &&
-      V5_WALLET_DATABASES.every(
-        (name) =>
-          !(globalThis.navigator as INavigator | undefined)?.storageBuckets ||
-          this.completedResetCleanups.has(`legacyV5WalletDatabase:${name}`),
-      )
-    ) {
+    if (!platformEnv.isNative) {
+      // resetData already requires the credential-bearing wallet stores and
+      // legacy migration sources (account, backupAccount, OneKeyV5) to be
+      // cleared; timeouts on non-credential buckets should not keep future
+      // backup recovery blocked.
       await this.runOptionalResetCleanup(
         log,
         'walletMigrationBlock',
