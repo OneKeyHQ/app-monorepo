@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey আপনার পরিচয় যাচাইয়ের তথ্য পরিচালনা করে না",
   "swap_how_trading_works_provider__desc": "পরিষেবাটি সেই প্রদানকারীর শর্তের অধীন। OneKey আপনার তহবিল ধরে রাখে না এবং ট্রেডের প্রতিপক্ষ নয়।",
   "swap_how_trading_works_provider__title": "ট্রেড আপনার বেছে নেওয়া প্রদানকারী সম্পাদন করে",
+  "swap_max_insufficient_for_network_fees__msg": "নেটওয়ার্ক ফি এর জন্য পর্যাপ্ত {token} নেই। কমপক্ষে {amount} {token} প্রয়োজন",
   "swap_now__action": "এখনই Swap করুন",
   "swap_page.account_to_address_title": "ঠিকানা সম্পাদনা করুন",
   "swap_page.alert.account_does_not_support_swap": "সংযুক্ত অ্যাকাউন্ট স্বপ সমর্থন করে না। অন্য অ্যাকাউন্ট ব্যবহার করুন।",

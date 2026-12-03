@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey ไม่ได้จัดการข้อมูลยืนยันตัวตนของคุณ",
   "swap_how_trading_works_provider__desc": "บริการอยู่ภายใต้ข้อกำหนดของผู้ให้บริการรายนั้น OneKey ไม่ได้ถือครองเงินของคุณและไม่ใช่คู่สัญญาในการซื้อขาย",
   "swap_how_trading_works_provider__title": "การซื้อขายดำเนินการโดยผู้ให้บริการที่คุณเลือก",
+  "swap_max_insufficient_for_network_fees__msg": "ยอด {token} ไม่เพียงพอสำหรับค่าธรรมเนียมเครือข่าย ต้องมีอย่างน้อย {amount} {token}",
   "swap_now__action": "Swap เลย",
   "swap_page.account_to_address_title": "แก้ไขที่อยู่",
   "swap_page.alert.account_does_not_support_swap": "บัญชีที่เชื่อมต่อไม่สนับสนุนการแลกเปลี่ยน ลองใช้อีกบัญชีหนึ่ง",

@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey ne traite pas vos informations de vérification d’identité",
   "swap_how_trading_works_provider__desc": "Le service est soumis aux conditions de ce fournisseur. OneKey ne détient pas vos fonds et n’est pas contrepartie de la transaction.",
   "swap_how_trading_works_provider__title": "Les transactions sont exécutées par le fournisseur que vous choisissez",
+  "swap_max_insufficient_for_network_fees__msg": "Fonds insuffisants en {token} pour les frais de réseau. Au moins {amount} {token} sont nécessaires",
   "swap_now__action": "Faire un Swap",
   "swap_page.account_to_address_title": "Modifier l'adresse",
   "swap_page.alert.account_does_not_support_swap": "Le compte connecté ne prend pas en charge l'échange. Essayez-en un autre.",

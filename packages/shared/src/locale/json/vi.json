@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey không xử lý thông tin xác minh danh tính của bạn",
   "swap_how_trading_works_provider__desc": "Dịch vụ tuân theo điều khoản của nhà cung cấp đó. OneKey không nắm giữ tiền của bạn và không phải là đối tác giao dịch.",
   "swap_how_trading_works_provider__title": "Giao dịch do nhà cung cấp bạn chọn thực hiện",
+  "swap_max_insufficient_for_network_fees__msg": "Không đủ {token} để trả phí mạng. Cần ít nhất {amount} {token}",
   "swap_now__action": "Swap ngay",
   "swap_page.account_to_address_title": "Chỉnh sửa địa chỉ",
   "swap_page.alert.account_does_not_support_swap": "Tài khoản đã kết nối không hỗ trợ việc hoán đổi. Hãy thử một tài khoản khác.",

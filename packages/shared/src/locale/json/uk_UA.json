@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey не обробляє ваші дані для підтвердження особи",
   "swap_how_trading_works_provider__desc": "На сервіс поширюються умови цього провайдера. OneKey не зберігає ваші кошти й не є контрагентом угоди.",
   "swap_how_trading_works_provider__title": "Угоди виконує обраний вами провайдер",
+  "swap_max_insufficient_for_network_fees__msg": "Недостатньо {token} для оплати мережі. Потрібно принаймні {amount} {token}",
   "swap_now__action": "Здійснити Swap",
   "swap_page.account_to_address_title": "Редагувати адресу",
   "swap_page.alert.account_does_not_support_swap": "Підключений обліковий запис не підтримує обмін. Спробуйте інший.",

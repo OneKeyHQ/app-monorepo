@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey は本人確認情報を取り扱いません",
   "swap_how_trading_works_provider__desc": "サービスにはそのプロバイダーの規約が適用されます。OneKey は資金を預からず、取引の相手方でもありません。",
   "swap_how_trading_works_provider__title": "取引は選択したプロバイダーが実行します",
+  "swap_max_insufficient_for_network_fees__msg": "ネットワーク手数料に対して {token} が不足しています。最低 {amount} {token} が必要です",
   "swap_now__action": "今すぐSwap",
   "swap_page.account_to_address_title": "アドレスを編集",
   "swap_page.alert.account_does_not_support_swap": "接続されたアカウントはスワップをサポートしていません。他のアカウントを試してみてください。",

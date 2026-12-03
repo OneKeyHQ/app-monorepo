@@ -6425,6 +6425,7 @@
   "swap_how_trading_works_identity__title": "OneKey 不會接觸你的身分驗證資訊",
   "swap_how_trading_works_provider__desc": "服務受該服務商的條款約束。OneKey 不託管你的資金，也不是交易對手方。",
   "swap_how_trading_works_provider__title": "交易由你選擇的服務商執行",
+  "swap_max_insufficient_for_network_fees__msg": "{token} 不足以支付網路費用，至少需要 {amount} {token}",
   "swap_now__action": "立即 Swap",
   "swap_page.account_to_address_title": "編輯地址",
   "swap_page.alert.account_does_not_support_swap": "連接的帳戶不支援交易。請嘗試其他的。",
