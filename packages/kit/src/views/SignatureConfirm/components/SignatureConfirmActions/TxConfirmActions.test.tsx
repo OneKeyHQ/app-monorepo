@@ -192,6 +192,7 @@ jest.mock('../../hooks/useGasAccountAnalyticsContext', () => ({
   useGasAccountAnalyticsContext: () => undefined,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
