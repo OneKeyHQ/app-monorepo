@@ -292,6 +292,16 @@ class ServiceApp extends ServiceBase {
         await resetNativeEarnStorageForAppReset();
       });
     }
+    await runCleanup('tableStores', async () => {
+      const { clearAllTableStoresForAppReset } =
+        await import('../dbs/simple/tableStore/createTableStore');
+      await clearAllTableStoresForAppReset();
+    });
+    await runCleanup('mapStores', async () => {
+      const { clearAllMapStoresForAppReset } =
+        await import('../dbs/simple/mapStore/createMapStore');
+      await clearAllMapStoresForAppReset();
+    });
     // Preserve AppStorage and its recovery marker if the preview file
     // could not be erased. Otherwise a later launch could import it again.
     if (!failedStages.has('earnStorage')) {
