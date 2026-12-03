@@ -289,6 +289,12 @@ describe('ServiceTradingViewNativeLayouts across tabs', () => {
     await first.service.loadLayouts('perps');
     await second.service.loadLayouts('perps');
 
+    // The second tab opened a layout before, as the first is about to: both
+    // then count one layout opened.
+    await second.perps.perpsTradingViewLayoutsAtom.set({
+      ...(await readLayouts(second)),
+      revision: 1,
+    });
     // As the layouts manager opens one: its atom first, then storage.
     await first.perps.perpsTradingViewLayoutsAtom.set({
       ...(await readLayouts(first)),
@@ -312,10 +318,11 @@ describe('ServiceTradingViewNativeLayouts across tabs', () => {
     });
     await flush();
 
-    // The charts of the other tab remount on it; the opener's do so once.
+    // The charts of the other tab remount on it, whatever it counted
+    // before; the opener's do so once.
     expect(await readLayouts(second)).toMatchObject({
       activeLayoutId: 'b',
-      revision: 1,
+      revision: 2,
     });
     expect(await readLayouts(first)).toMatchObject({
       activeLayoutId: 'b',

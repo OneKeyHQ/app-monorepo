@@ -569,6 +569,18 @@ function TradingViewNativeLayoutsManagerView({
         );
       }
       const pageSourceKey = getTradingViewNativeSourceKey(current.source);
+      savedRef.current = { layoutId, updatedAt, snapshot };
+      drawingsChangedRef.current = false;
+      // The layout opens as soon as its state is written, before the page
+      // switches symbols, which can take a request. Until it is open, the
+      // pages and tabs sharing the chart state hold it under the layout
+      // left, and their autosave would save it there.
+      let openedRevision = 0;
+      await updateLayouts((state) => {
+        const next = openTradingViewNativeLayout(state, layoutId, Date.now());
+        openedRevision = next.revision;
+        return next;
+      });
       if (current.onSourceChange && snapshot.source) {
         // Asked for the symbol on screen too: a switch still on its way, e.g.
         // one a panel of the replaced split view asked for, gives way to it.
@@ -576,14 +588,6 @@ function TradingViewNativeLayoutsManagerView({
         // leaves the page on its own.
         await current.onSourceChange(snapshot.source).catch(() => false);
       }
-      savedRef.current = { layoutId, updatedAt, snapshot };
-      drawingsChangedRef.current = false;
-      let openedRevision = 0;
-      await updateLayouts((state) => {
-        const next = openTradingViewNativeLayout(state, layoutId, Date.now());
-        openedRevision = next.revision;
-        return next;
-      });
       // The layout keeps its symbol until the page moves from the one it
       // showed before: to this one, or to another the user picked since.
       // Without the switch, e.g. after a failed request, it stays.

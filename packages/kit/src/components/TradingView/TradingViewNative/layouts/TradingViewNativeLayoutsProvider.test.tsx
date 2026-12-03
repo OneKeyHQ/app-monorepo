@@ -555,6 +555,34 @@ describe('TradingViewNativeLayoutsProvider', () => {
     expect(screen.getByTestId('chart')).toBeTruthy();
   });
 
+  it('opens a layout before the page has switched to its symbol', async () => {
+    await addSavedLayout(coin('SOL'));
+    let finishSwitch: (switched: boolean) => void = () => undefined;
+    const openWhenAsked: string[] = [];
+    // The switch takes a request. Pages sharing the chart state autosave it
+    // meanwhile, under the layout that is open then.
+    const onSourceChange = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          openWhenAsked.push(layoutsState().activeLayoutId);
+          finishSwitch = resolve;
+        }),
+    );
+    renderProvider({ onSourceChange });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = getController().openLayout('saved');
+    });
+    await waitFor(() => expect(onSourceChange).toHaveBeenCalled());
+    expect(openWhenAsked).toEqual(['saved']);
+    await act(async () => {
+      finishSwitch(true);
+      await opening;
+    });
+    expect(getController().activeLayout.id).toBe('saved');
+  });
+
   it('deletes a closed layout, never the open one', async () => {
     renderProvider();
     await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
