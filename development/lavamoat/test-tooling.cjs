@@ -743,8 +743,8 @@ function testPolicyArtifactValidation(tempRoot) {
   const validateWorkflow = fs
     .readFileSync(validateWorkflowFile, 'utf8')
     .replace(
-      'yarn lavamoat:ci:build --skip-registry',
-      'echo missing-protected-builds',
+      'run: yarn lavamoat:build:web\n',
+      'run: echo missing-protected-builds\n',
     );
   writeFile(validateWorkflowFile, validateWorkflow);
   expectStatus(
@@ -768,8 +768,8 @@ function testPolicyArtifactValidation(tempRoot) {
     fs
       .readFileSync(missingUploadValidateWorkflowFile, 'utf8')
       .replace(
-        'uses: actions/upload-artifact@v4\n        with:\n          name: lavamoat-policy-diff-all',
-        'uses: actions/cache@v4\n        with:\n          name: lavamoat-policy-diff-all',
+        'uses: actions/upload-artifact@v4\n        with:\n          name: lavamoat-policy-diff-web\n',
+        'uses: actions/cache@v4\n        with:\n          name: lavamoat-policy-diff-web\n',
       ),
   );
   expectStatus(

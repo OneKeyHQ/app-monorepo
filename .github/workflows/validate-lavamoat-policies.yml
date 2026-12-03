@@ -27,11 +27,116 @@ env:
   YARN_ENABLE_GLOBAL_CACHE: true
 
 jobs:
-  validate:
-    name: validate-lavamoat-policies
+  changes:
+    name: detect-lavamoat-scope
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 10
+    outputs:
+      tooling: ${{ steps.filter.outputs.tooling }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+      web: ${{ steps.filter.outputs.web }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      ext: ${{ steps.filter.outputs.ext }}
+      web_embed: ${{ steps.filter.outputs.web_embed }}
+      node: ${{ steps.filter.outputs.node }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
+      - name: Determine affected LavaMoat targets
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          set_all() {
+            for key in tooling mobile web desktop ext web_embed node; do
+              echo "${key}=true" >> "$GITHUB_OUTPUT"
+            done
+          }
+
+          # Always run full coverage on push, manual dispatch, and release/hotfix PRs.
+          if [ "${EVENT_NAME}" != "pull_request" ] || [[ "${BASE_REF}" == release/* ]] || [[ "${BASE_REF}" == hotfix/* ]]; then
+            set_all
+            exit 0
+          fi
+
+          if [ -z "${BASE_SHA}" ]; then
+            set_all
+            exit 0
+          fi
+
+          if ! git fetch --no-tags --depth=1 origin "${BASE_SHA}" 2>/dev/null; then
+            set_all
+            exit 0
+          fi
+
+          CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" HEAD || true)"
+          if [ -z "${CHANGED_FILES}" ]; then
+            set_all
+            exit 0
+          fi
+
+          tooling=false
+          mobile=false
+          web=false
+          desktop=false
+          ext=false
+          web_embed=false
+          node=false
+
+          while IFS= read -r file; do
+            case "${file}" in
+              package.json|yarn.lock|.yarnrc.yml|.yarn/*|patches/*|lavamoat/*|development/*|packages/*|babel.config.*|tsconfig.*|.github/workflows/validate-lavamoat-policies.yml|.github/workflows/update-lavamoat-policies.yml)
+                set_all
+                exit 0
+                ;;
+              apps/web/*)
+                tooling=true
+                web=true
+                ;;
+              apps/desktop/*)
+                tooling=true
+                desktop=true
+                node=true
+                ;;
+              apps/ext/*)
+                tooling=true
+                ext=true
+                ;;
+              apps/web-embed/*)
+                tooling=true
+                web_embed=true
+                ;;
+              apps/cli/*)
+                tooling=true
+                node=true
+                ;;
+              apps/mobile/*)
+                tooling=true
+                mobile=true
+                ;;
+            esac
+          done <<< "${CHANGED_FILES}"
+
+          echo "tooling=${tooling}" >> "$GITHUB_OUTPUT"
+          echo "mobile=${mobile}" >> "$GITHUB_OUTPUT"
+          echo "web=${web}" >> "$GITHUB_OUTPUT"
+          echo "desktop=${desktop}" >> "$GITHUB_OUTPUT"
+          echo "ext=${ext}" >> "$GITHUB_OUTPUT"
+          echo "web_embed=${web_embed}" >> "$GITHUB_OUTPUT"
+          echo "node=${node}" >> "$GITHUB_OUTPUT"
+
+  tooling-and-mobile:
+    name: lavamoat-tooling-and-mobile
+    needs: changes
+    if: ${{ needs.changes.outputs.tooling == 'true' || needs.changes.outputs.mobile == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,43 +175,6 @@ jobs:
           DEBUG: pw:browser
         run: xvfb-run -a yarn lavamoat:test-tooling
 
-      - name: Set up Java for native WebEmbed policy tests
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Validate Mobile lockdown integration
-        run: >-
-          yarn jest --runInBand --coverage=false --runTestsByPath
-          apps/mobile/plugins/__tests__/mobileLockdown.test.js
-          apps/mobile/plugins/__tests__/devVendor.test.js
-          apps/mobile/scripts/__tests__/check-mobile-lockdown-runtime.test.js
-          apps/mobile/scripts/__tests__/native-dev-shell.test.js
-          apps/mobile/scripts/__tests__/mobile-lockdown-release.test.js
-          apps/mobile/scripts/__tests__/prepare-lockdown-web-embed.test.js
-          packages/shared/src/polyfills/polyfillBootstrapContract.test.ts
-          packages/shared/src/errors/nativePromiseRejectionTracker.test.js
-          packages/shared/src/modules3rdParty/sentry/index.native.test.ts
-          apps/mobile/scripts/__tests__/mobile-lockdown-web-embed-readiness.test.js
-          apps/mobile/scripts/__tests__/mobile-lockdown-web-embed-trace.test.js
-          apps/mobile/scripts/__tests__/web-embed-asset-loader.test.js
-
-      - name: Compile Mobile lockdown fixtures with Hermes
-        env:
-          NODE_ENV: production
-          TAMAGUI_TARGET: native
-        run: |
-          env -u ONEKEY_MOBILE_LOCKDOWN node apps/mobile/scripts/check-mobile-lockdown.js
-          ONEKEY_MOBILE_LOCKDOWN=true node apps/mobile/scripts/check-mobile-lockdown.js
-          ONEKEY_MOBILE_LOCKDOWN=false node apps/mobile/scripts/check-mobile-lockdown.js
-
-      - name: Generate all LavaMoat policies
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_OPTIONS: '--max_old_space_size=8192'
-        run: yarn lavamoat:policy:all
-
       - name: Validate LavaMoat policy artifacts
         run: yarn lavamoat:validate-artifacts
 
@@ -125,60 +193,213 @@ jobs:
           path: ${{ runner.temp }}/lavamoat-policy-review
           if-no-files-found: ignore
 
+      - name: Set up Java for native WebEmbed policy tests
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Validate Mobile lockdown integration
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        run: >-
+          yarn jest --runInBand --coverage=false --runTestsByPath
+          apps/mobile/plugins/__tests__/mobileLockdown.test.js
+          apps/mobile/plugins/__tests__/devVendor.test.js
+          apps/mobile/scripts/__tests__/check-mobile-lockdown-runtime.test.js
+          apps/mobile/scripts/__tests__/native-dev-shell.test.js
+          apps/mobile/scripts/__tests__/mobile-lockdown-release.test.js
+          apps/mobile/scripts/__tests__/prepare-lockdown-web-embed.test.js
+          packages/shared/src/polyfills/polyfillBootstrapContract.test.ts
+          packages/shared/src/errors/nativePromiseRejectionTracker.test.js
+          packages/shared/src/modules3rdParty/sentry/index.native.test.ts
+          apps/mobile/scripts/__tests__/mobile-lockdown-web-embed-readiness.test.js
+          apps/mobile/scripts/__tests__/mobile-lockdown-web-embed-trace.test.js
+          apps/mobile/scripts/__tests__/web-embed-asset-loader.test.js
+
+      - name: Compile Mobile lockdown fixtures with Hermes
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        env:
+          NODE_ENV: production
+          TAMAGUI_TARGET: native
+        run: |
+          env -u ONEKEY_MOBILE_LOCKDOWN node apps/mobile/scripts/check-mobile-lockdown.js
+          ONEKEY_MOBILE_LOCKDOWN=true node apps/mobile/scripts/check-mobile-lockdown.js
+          ONEKEY_MOBILE_LOCKDOWN=false node apps/mobile/scripts/check-mobile-lockdown.js
+
+  web:
+    name: lavamoat-web
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'yarn'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Install Dependency
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: yarn install --immutable
+
+      - name: Cache babel-loader for web
+        uses: actions/cache@v4
+        with:
+          path: apps/web/node_modules/.cache/babel-loader
+          key: lavamoat-babel-web-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
+          restore-keys: |
+            lavamoat-babel-web-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
+            lavamoat-babel-web-${{ runner.os }}-
+
+      - name: Install Chromium for protected runtime validation
+        run: yarn exec playwright-core install --with-deps chromium
+
+      - name: Allow the installed browsers to create their namespace sandboxes
+        run: |
+          node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
+          for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
+            test ! -e "/etc/apparmor.d/$profile"
+            test ! -L "/etc/apparmor.d/$profile"
+            sudo install -o root -g root -m 0644 -- "$RUNNER_TEMP/lavamoat-browser-apparmor/$profile" "/etc/apparmor.d/$profile"
+            sudo apparmor_parser -r "/etc/apparmor.d/$profile"
+          done
+
+      - name: Generate Web LavaMoat policy
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: yarn lavamoat:policy:web
+
       - name: Check working tree
         id: check-working-tree
         run: |
-          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-all.patch; then
-            if [ -f lavamoat-policy-diff-all.patch ]; then
+          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-web.patch; then
+            if [ -f lavamoat-policy-diff-web.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
                 --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
                 '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
               git diff --stat -- lavamoat
-              git ls-files --others --exclude-standard -- lavamoat
-              wc -c lavamoat-policy-diff-all.patch
-            else
-              echo "No LavaMoat policy diff patch was produced."
+              wc -c lavamoat-policy-diff-web.patch
             fi
-            echo "::error::LavaMoat policy files are not up to date."
+            echo "::error::LavaMoat policy files for web are not up to date."
             exit 1
           fi
 
-      - name: Build protected Web and Desktop renderer
+      - name: Build protected Web bundle
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
-        run: yarn lavamoat:ci:build --registry-only
+        run: yarn lavamoat:build:web
 
-      - name: Build remaining protected artifacts
+      - name: Verify protected Web startup and deep links
+        id: web-smoke
+        run: yarn lavamoat:smoke:web --output "${{ runner.temp }}/lavamoat-web-smoke"
+
+      - name: Upload protected Web startup evidence
+        if: ${{ always() && steps.web-smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-web-smoke
+          path: ${{ runner.temp }}/lavamoat-web-smoke
+          if-no-files-found: ignore
+
+      - name: Upload policy diff on failure
+        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-diff-web
+          path: |
+            lavamoat-policy-diff-web.patch
+            lavamoat-policy-diff-base.json
+          if-no-files-found: ignore
+
+  desktop-renderer:
+    name: lavamoat-desktop-renderer
+    needs: changes
+    if: ${{ needs.changes.outputs.desktop == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'yarn'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Install Dependency
         env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: yarn install --immutable
+
+      - name: Cache babel-loader for desktop renderer
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/node_modules/.cache/babel-loader
+          key: lavamoat-babel-desktop-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
+          restore-keys: |
+            lavamoat-babel-desktop-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
+            lavamoat-babel-desktop-${{ runner.os }}-
+
+      - name: Install Chromium for protected runtime validation
+        run: yarn exec playwright-core install --with-deps chromium
+
+      - name: Allow the installed browsers to create their namespace sandboxes
+        run: |
+          node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
+          for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
+            test ! -e "/etc/apparmor.d/$profile"
+            test ! -L "/etc/apparmor.d/$profile"
+            sudo install -o root -g root -m 0644 -- "$RUNNER_TEMP/lavamoat-browser-apparmor/$profile" "/etc/apparmor.d/$profile"
+            sudo apparmor_parser -r "/etc/apparmor.d/$profile"
+          done
+
+      - name: Generate Desktop renderer LavaMoat policy
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
-        run: yarn lavamoat:ci:build --skip-registry
+        run: yarn lavamoat:policy:desktop-renderer
 
-      - name: Verify protected extension startup and DApp bridge
-        id: extension-smoke
-        timeout-minutes: 5
-        run: xvfb-run -a yarn workspace @onekeyhq/ext test:lavamoat --output "${{ runner.temp }}/lavamoat-extension-smoke"
+      - name: Check working tree
+        id: check-working-tree
+        run: |
+          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-desktop-renderer.patch; then
+            if [ -f lavamoat-policy-diff-desktop-renderer.patch ]; then
+              jq -n \
+                --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
+                --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
+                '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
+              git diff --stat -- lavamoat
+              wc -c lavamoat-policy-diff-desktop-renderer.patch
+            fi
+            echo "::error::LavaMoat policy files for desktop-renderer are not up to date."
+            exit 1
+          fi
 
-      - name: Upload protected extension evidence
-        if: ${{ always() && steps.extension-smoke.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: lavamoat-extension-smoke
-          path: ${{ runner.temp }}/lavamoat-extension-smoke
-          if-no-files-found: ignore
-
-      - name: Verify protected preload isolation and IPC
-        id: preload-smoke
-        run: xvfb-run -a yarn workspace @onekeyhq/desktop test:preload:lavamoat --production-output --output "${{ runner.temp }}/lavamoat-preload-smoke"
-
-      - name: Upload protected preload evidence
-        if: ${{ always() && steps.preload-smoke.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: lavamoat-preload-smoke
-          path: ${{ runner.temp }}/lavamoat-preload-smoke
-          if-no-files-found: ignore
+      - name: Build protected Desktop renderer and main
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: |
+          yarn lavamoat:build:desktop-renderer
+          NODE_OPTIONS='--max_old_space_size=4096' yarn workspace @onekeyhq/desktop build:main
 
       - name: Verify protected Desktop startup and Preferences
         id: desktop-smoke
@@ -193,6 +414,303 @@ jobs:
         with:
           name: lavamoat-desktop-smoke
           path: ${{ runner.temp }}/lavamoat-desktop-smoke
+          if-no-files-found: ignore
+
+      - name: Upload policy diff on failure
+        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-diff-desktop-renderer
+          path: |
+            lavamoat-policy-diff-desktop-renderer.patch
+            lavamoat-policy-diff-base.json
+          if-no-files-found: ignore
+
+  ext:
+    name: lavamoat-ext
+    needs: changes
+    if: ${{ needs.changes.outputs.ext == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'yarn'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Install Dependency
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: yarn install --immutable
+
+      - name: Cache babel-loader for extension
+        uses: actions/cache@v4
+        with:
+          path: apps/ext/node_modules/.cache/babel-loader
+          key: lavamoat-babel-ext-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
+          restore-keys: |
+            lavamoat-babel-ext-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
+            lavamoat-babel-ext-${{ runner.os }}-
+
+      - name: Install Chromium for protected runtime validation
+        run: yarn exec playwright-core install --with-deps chromium
+
+      - name: Allow the installed browsers to create their namespace sandboxes
+        run: |
+          node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
+          for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
+            test ! -e "/etc/apparmor.d/$profile"
+            test ! -L "/etc/apparmor.d/$profile"
+            sudo install -o root -g root -m 0644 -- "$RUNNER_TEMP/lavamoat-browser-apparmor/$profile" "/etc/apparmor.d/$profile"
+            sudo apparmor_parser -r "/etc/apparmor.d/$profile"
+          done
+
+      - name: Generate Extension LavaMoat policies
+        env:
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: |
+          yarn lavamoat:policy:ext-pages
+          yarn lavamoat:policy:ext-background
+          yarn lavamoat:policy:ext-content-script
+
+      - name: Check working tree
+        id: check-working-tree
+        run: |
+          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-ext.patch; then
+            if [ -f lavamoat-policy-diff-ext.patch ]; then
+              jq -n \
+                --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
+                --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
+                '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
+              git diff --stat -- lavamoat
+              wc -c lavamoat-policy-diff-ext.patch
+            fi
+            echo "::error::LavaMoat policy files for ext are not up to date."
+            exit 1
+          fi
+
+      - name: Build protected Extension bundles
+        env:
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: |
+          yarn lavamoat:build:ext-pages
+          yarn lavamoat:build:ext-background
+          yarn lavamoat:build:ext-content-script
+          yarn workspace @onekeyhq/ext lavamoat:finalize
+
+      - name: Verify protected extension startup and DApp bridge
+        id: extension-smoke
+        timeout-minutes: 5
+        run: xvfb-run -a yarn workspace @onekeyhq/ext test:lavamoat --output "${{ runner.temp }}/lavamoat-extension-smoke"
+
+      - name: Upload protected extension evidence
+        if: ${{ always() && steps.extension-smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-extension-smoke
+          path: ${{ runner.temp }}/lavamoat-extension-smoke
+          if-no-files-found: ignore
+
+      - name: Upload policy diff on failure
+        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-diff-ext
+          path: |
+            lavamoat-policy-diff-ext.patch
+            lavamoat-policy-diff-base.json
+          if-no-files-found: ignore
+
+  web-embed:
+    name: lavamoat-web-embed
+    needs: changes
+    if: ${{ needs.changes.outputs.web_embed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'yarn'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Install Dependency
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: yarn install --immutable
+
+      - name: Cache babel-loader for web-embed
+        uses: actions/cache@v4
+        with:
+          path: apps/web-embed/node_modules/.cache/babel-loader
+          key: lavamoat-babel-web-embed-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
+          restore-keys: |
+            lavamoat-babel-web-embed-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
+            lavamoat-babel-web-embed-${{ runner.os }}-
+
+      - name: Install Chromium for protected runtime validation
+        run: yarn exec playwright-core install --with-deps chromium
+
+      - name: Allow the installed browsers to create their namespace sandboxes
+        run: |
+          node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
+          for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
+            test ! -e "/etc/apparmor.d/$profile"
+            test ! -L "/etc/apparmor.d/$profile"
+            sudo install -o root -g root -m 0644 -- "$RUNNER_TEMP/lavamoat-browser-apparmor/$profile" "/etc/apparmor.d/$profile"
+            sudo apparmor_parser -r "/etc/apparmor.d/$profile"
+          done
+
+      - name: Generate Web Embed LavaMoat policy
+        env:
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: yarn lavamoat:policy:web-embed
+
+      - name: Check working tree
+        id: check-working-tree
+        run: |
+          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-web-embed.patch; then
+            if [ -f lavamoat-policy-diff-web-embed.patch ]; then
+              jq -n \
+                --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
+                --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
+                '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
+              git diff --stat -- lavamoat
+              wc -c lavamoat-policy-diff-web-embed.patch
+            fi
+            echo "::error::LavaMoat policy files for web-embed are not up to date."
+            exit 1
+          fi
+
+      - name: Build protected Web Embed bundle
+        env:
+          NODE_OPTIONS: '--max_old_space_size=8192'
+          WEB_EMBED_SKIP_POSTBUILD: 'true'
+        run: yarn lavamoat:build:web-embed
+
+      - name: Verify protected Web Embed navigation and lazy API dispatch
+        id: web-embed-smoke
+        timeout-minutes: 10
+        run: |
+          yarn lavamoat:smoke:web-embed --output "${{ runner.temp }}/lavamoat-web-embed-smoke/http"
+          yarn lavamoat:smoke:web-embed --file-ota --output "${{ runner.temp }}/lavamoat-web-embed-smoke/file-ota"
+
+      - name: Upload protected Web Embed evidence
+        if: ${{ always() && steps.web-embed-smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-web-embed-smoke
+          path: ${{ runner.temp }}/lavamoat-web-embed-smoke
+          if-no-files-found: ignore
+
+      - name: Upload policy diff on failure
+        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-policy-diff-web-embed
+          path: |
+            lavamoat-policy-diff-web-embed.patch
+            lavamoat-policy-diff-base.json
+          if-no-files-found: ignore
+
+  cli-and-desktop-node:
+    name: lavamoat-cli-and-desktop-node
+    needs: changes
+    if: ${{ needs.changes.outputs.node == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'yarn'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Install Dependency
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: yarn install --immutable
+
+      - name: Allow the installed browsers to create their namespace sandboxes
+        run: |
+          node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
+          for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
+            test ! -e "/etc/apparmor.d/$profile"
+            test ! -L "/etc/apparmor.d/$profile"
+            sudo install -o root -g root -m 0644 -- "$RUNNER_TEMP/lavamoat-browser-apparmor/$profile" "/etc/apparmor.d/$profile"
+            sudo apparmor_parser -r "/etc/apparmor.d/$profile"
+          done
+
+      - name: Generate CLI and Desktop Node LavaMoat policies
+        env:
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        run: |
+          yarn lavamoat:policy:cli
+          yarn lavamoat:policy:desktop-main
+          yarn lavamoat:policy:desktop-preload
+          yarn lavamoat:policy:desktop-services-index
+          yarn lavamoat:policy:desktop-services-enum
+          yarn lavamoat:policy:desktop-services-windowsHello
+          yarn lavamoat:policy:desktop-services-checkBiometricAuthChanged
+          yarn lavamoat:policy:node-build
+
+      - name: Check working tree
+        id: check-working-tree
+        run: |
+          if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-node.patch; then
+            if [ -f lavamoat-policy-diff-node.patch ]; then
+              jq -n \
+                --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
+                --arg lavamoatTree "$(git rev-parse HEAD:lavamoat)" \
+                '{yarnLockBlob: $yarnLockBlob, lavamoatTree: $lavamoatTree}' > lavamoat-policy-diff-base.json
+              git diff --stat -- lavamoat
+              wc -c lavamoat-policy-diff-node.patch
+            fi
+            echo "::error::LavaMoat policy files for cli/desktop-node are not up to date."
+            exit 1
+          fi
+
+      - name: Build protected CLI, Desktop Node, and build-tools bundles
+        env:
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: |
+          yarn copy:inject
+          yarn workspace @onekeyfe/cli build
+          yarn workspace @onekeyhq/desktop build:main
+          yarn lavamoat:build:node-build
+
+      - name: Verify protected preload isolation and IPC
+        id: preload-smoke
+        run: xvfb-run -a yarn workspace @onekeyhq/desktop test:preload:lavamoat --production-output --output "${{ runner.temp }}/lavamoat-preload-smoke"
+
+      - name: Upload protected preload evidence
+        if: ${{ always() && steps.preload-smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavamoat-preload-smoke
+          path: ${{ runner.temp }}/lavamoat-preload-smoke
           if-no-files-found: ignore
 
       - name: Verify protected CLI schema and offline commands
@@ -221,45 +739,59 @@ jobs:
           path: ${{ runner.temp }}/lavamoat-services-smoke
           if-no-files-found: ignore
 
-      - name: Verify protected Web Embed navigation and lazy API dispatch
-        id: web-embed-smoke
-        timeout-minutes: 10
-        run: |
-          yarn lavamoat:smoke:web-embed --output "${{ runner.temp }}/lavamoat-web-embed-smoke/http"
-          yarn lavamoat:smoke:web-embed --file-ota --output "${{ runner.temp }}/lavamoat-web-embed-smoke/file-ota"
-
-      - name: Upload protected Web Embed evidence
-        if: ${{ always() && steps.web-embed-smoke.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: lavamoat-web-embed-smoke
-          path: ${{ runner.temp }}/lavamoat-web-embed-smoke
-          if-no-files-found: ignore
-
-      - name: Verify protected Web startup and deep links
-        id: web-smoke
-        run: yarn lavamoat:smoke:web --output "${{ runner.temp }}/lavamoat-web-smoke"
-
-      - name: Upload protected Web startup evidence
-        if: ${{ always() && steps.web-smoke.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: lavamoat-web-smoke
-          path: ${{ runner.temp }}/lavamoat-web-smoke
-          if-no-files-found: ignore
-
       - name: Upload policy diff on failure
         if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
-          name: lavamoat-policy-diff-all
-          path: lavamoat-policy-diff-all.patch
+          name: lavamoat-policy-diff-node
+          path: |
+            lavamoat-policy-diff-node.patch
+            lavamoat-policy-diff-base.json
           if-no-files-found: ignore
 
-      - name: Upload policy diff base metadata on failure
-        if: ${{ failure() && steps.check-working-tree.outcome == 'failure' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: lavamoat-policy-diff-base
-          path: lavamoat-policy-diff-base.json
-          if-no-files-found: ignore
+  validate:
+    name: validate-lavamoat-policies
+    needs:
+      - changes
+      - tooling-and-mobile
+      - web
+      - desktop-renderer
+      - ext
+      - web-embed
+      - cli-and-desktop-node
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all LavaMoat validation jobs succeeded
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          TOOLING_RESULT: ${{ needs.tooling-and-mobile.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+          DESKTOP_RESULT: ${{ needs.desktop-renderer.result }}
+          EXT_RESULT: ${{ needs.ext.result }}
+          WEB_EMBED_RESULT: ${{ needs.web-embed.result }}
+          NODE_RESULT: ${{ needs.cli-and-desktop-node.result }}
+        run: |
+          set -euo pipefail
+          failed=false
+          for pair in \
+            "changes:${CHANGES_RESULT}" \
+            "tooling-and-mobile:${TOOLING_RESULT}" \
+            "web:${WEB_RESULT}" \
+            "desktop-renderer:${DESKTOP_RESULT}" \
+            "ext:${EXT_RESULT}" \
+            "web-embed:${WEB_EMBED_RESULT}" \
+            "cli-and-desktop-node:${NODE_RESULT}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            echo "${name}: ${result}"
+            if [ "${result}" != "success" ] && [ "${result}" != "skipped" ]; then
+              failed=true
+            fi
+          done
+          if [ "${failed}" = "true" ]; then
+            echo "::error::One or more LavaMoat validation jobs failed or were cancelled."
+            exit 1
+          fi
