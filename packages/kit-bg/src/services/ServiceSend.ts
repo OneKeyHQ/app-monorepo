@@ -1701,6 +1701,11 @@ class ServiceSend extends ServiceBase {
         // Set by the batch loop: an earlier attempt of this uuid left the
         // device with no verdict, whether it is sent again or signed anew.
         hasEarlierAmbiguousAttempt?: boolean;
+        // Set by the batch loop for a request the confirm page let through
+        // on the terms that nothing is broadcast: no payload of this call,
+        // newly signed or stored, goes out, whatever the developer setting
+        // reads by the time the signature is back.
+        devSignOnlyRequired?: IBatchSignTransactionParamsBase['devSignOnlyRequired'];
       },
   ): Promise<
     ISignedTxPro & { primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction }
@@ -1762,6 +1767,7 @@ class ServiceSend extends ServiceBase {
       preserveBroadcastTxIdOnError,
       skipBroadcastRecordCheck,
       rebroadcastSignedTx,
+      devSignOnlyRequired,
     } = params;
     let hasEarlierAmbiguousAttempt = Boolean(params.hasEarlierAmbiguousAttempt);
 
@@ -1992,8 +1998,12 @@ class ServiceSend extends ServiceBase {
     const isAlwaysSignOnlySendTxConfigured = Boolean(
       devSetting?.settings?.alwaysSignOnlySendTx,
     );
+    // The setting is read after the signing, which can take as long as the
+    // user needs. A request admitted as sign-only stays one even when the
+    // setting was turned off in the meantime.
     const alwaysSignOnlySendTxInDev =
-      isDevModeEnabled && isAlwaysSignOnlySendTxConfigured;
+      Boolean(devSignOnlyRequired) ||
+      (isDevModeEnabled && isAlwaysSignOnlySendTxConfigured);
     const broadcastSkipReason = alwaysSignOnlySendTxInDev
       ? 'alwaysSignOnlySendTx'
       : staticBroadcastSkipReason;
@@ -2618,10 +2628,15 @@ class ServiceSend extends ServiceBase {
     if (devSignOnlyRequired) {
       await this.assertDevSignOnlyInForce({ accountId });
     }
+    // Decided once for the request. One admitted as sign-only above stays
+    // one for every tx of it, whatever the setting reads later on.
+    const isSignOnlyInDev =
+      Boolean(devSignOnlyRequired) ||
+      (await this.isAlwaysSignOnlySendTxInDev());
     // Decided before any broadcast: nothing may throw after one. Developer
     // mode "always sign only" signs without broadcasting, so it uses nothing.
     const broadcastUsage =
-      freeTrialUsage && !signOnly && !(await this.isAlwaysSignOnlySendTxInDev())
+      freeTrialUsage && !signOnly && !isSignOnlyInDev
         ? freeTrialUsage
         : undefined;
 
@@ -2704,6 +2719,7 @@ class ServiceSend extends ServiceBase {
     const shouldTrackDeFiTransactions =
       hasDeFiAction &&
       !signOnly &&
+      !devSignOnlyRequired &&
       !(await this.isAlwaysSignOnlySendTxInDev().catch(() => {
         console.error('[ServiceDeFi] Unable to read the sign-only setting');
         return false;
@@ -2817,6 +2833,7 @@ class ServiceSend extends ServiceBase {
                   transferPayload,
                   isPrivateSend,
                   useDefaultRpc,
+                  devSignOnlyRequired,
                 });
           try {
             signedTx = broadcastRecord?.signedTx ?? (await buildSignedTx());

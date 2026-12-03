@@ -3,16 +3,19 @@ yarn jest packages/kit-bg/src/services/ServiceSend.devSignOnlyRequired.test.ts
 
 Covers the background side of the developer setting that lets the tx confirm
 page skip its insufficient balance check (OK-68314): a request sent under
-that override is signed only while nothing would reach the network. Params
-are JSON round-tripped like the split runtimes.
+that override is signed only while nothing would reach the network, and
+nothing of it is broadcast afterwards whatever the setting reads by then.
+Params are JSON round-tripped like the split runtimes.
 */
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type { IDecodedTx, ISendTxBaseParams } from '@onekeyhq/shared/types/tx';
 
 import { vaultFactory } from '../vaults/factory';
+import { ESignedTxBroadcastStatus } from '../vaults/types';
 
 import ServiceSend from './ServiceSend';
 
+import type { IBroadcastRecord } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 import type { IBatchSignTransactionParamsBase } from '../vaults/types';
 
 jest.mock('p-limit', () => ({
@@ -187,5 +190,187 @@ describe('ServiceSend.batchSignAndSendTransaction devSignOnlyRequired', () => {
     await sendFromUi(service, { accountId: 'external--60--wallet-1' });
 
     expect(signAndSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The send itself runs here, down to the vault: what is signed and what is
+// broadcast are the vault's calls.
+const solNetworkId = 'sol--101';
+const hdAccountId = 'hd-1--0';
+const signOnlyOff = { enabled: true, settings: {} };
+
+function makeSendingService() {
+  const records = new Map<string, IBroadcastRecord>();
+  const broadcastRecords = {
+    records,
+    getRecord: jest.fn(async (uuid: string) => records.get(uuid)),
+    upsertRecord: jest.fn(async (record: IBroadcastRecord) => {
+      records.set(record.uuid, record);
+    }),
+    updateRecord: jest.fn(
+      async (uuid: string, patch: Partial<IBroadcastRecord>) => {
+        const record = records.get(uuid);
+        if (record) {
+          records.set(uuid, { ...record, ...patch });
+        }
+      },
+    ),
+    deleteRecord: jest.fn(async (uuid: string) => {
+      records.delete(uuid);
+    }),
+  };
+  const vault = {
+    getTxDiagnosticContext: jest.fn(
+      (tx: IUnsignedTxPro) => tx.solanaTxDiagnostic,
+    ),
+    signTransaction: jest.fn(
+      async ({ unsignedTx }: { unsignedTx: IUnsignedTxPro }) =>
+        makeSignedTx(unsignedTx),
+    ),
+    broadcastTransaction: jest.fn(
+      async ({ signedTx }: { signedTx: ISignedTxPro }) => ({
+        txid: signedTx.txid,
+      }),
+    ),
+    checkShouldRetryBroadcastTx: jest.fn().mockResolvedValue(false),
+    checkSignedTxBroadcastStatus: jest
+      .fn()
+      .mockResolvedValue(ESignedTxBroadcastStatus.Unknown),
+    isSignedTxRejectedByBroadcast: jest.fn().mockResolvedValue(false),
+    isUnsignedTxConflictingWithSignedTx: jest.fn().mockResolvedValue(true),
+    refreshUnsignedTxBeforeBatchSign: jest.fn((tx: IUnsignedTxPro) =>
+      Promise.resolve(tx),
+    ),
+    refreshUnsignedTxBeforeSign: jest.fn((tx: IUnsignedTxPro) =>
+      Promise.resolve(tx),
+    ),
+    buildDecodedTx: jest
+      .fn()
+      .mockResolvedValue({ actions: [] } as unknown as IDecodedTx),
+  };
+  (vaultFactory.getVault as unknown as jest.Mock).mockResolvedValue(vault);
+
+  const getDevSetting = jest.fn().mockResolvedValue(signOnlyDevSetting);
+  const backgroundApi = {
+    serviceAccount: {
+      getAccountAddressForApi: jest.fn().mockResolvedValue('sender'),
+      getAccount: jest.fn().mockResolvedValue({
+        address: 'sender',
+        indexedAccountId: undefined,
+      }),
+    },
+    servicePassword: {
+      promptPasswordVerifyByAccount: jest.fn().mockResolvedValue({
+        password: 'password',
+        deviceParams: undefined,
+      }),
+    },
+    serviceHardwareUI: {
+      withHardwareProcessing: jest.fn((callback: () => Promise<ISignedTxPro>) =>
+        callback(),
+      ),
+    },
+    serviceDevSetting: { getDevSetting },
+    serviceNetwork: {
+      getVaultSettings: jest.fn().mockResolvedValue({
+        maxRetryBroadcastTxCount: 0,
+        minRetryBroadcastTxInterval: 0,
+        nonceRequired: false,
+      }),
+    },
+    serviceSignature: {
+      addItemFromSendProcess: jest.fn().mockResolvedValue(undefined),
+    },
+    serviceHistory: {
+      saveSendConfirmHistoryTxs: jest.fn().mockResolvedValue(undefined),
+    },
+    servicePrivacyChain: {
+      onLocalWalletTransactionBroadcast: jest.fn().mockResolvedValue(undefined),
+    },
+    simpleDb: { broadcastRecords },
+  };
+  const Ctor = ServiceSend as unknown as new (args: {
+    backgroundApi: unknown;
+  }) => ServiceSend;
+  return {
+    service: new Ctor({ backgroundApi }),
+    vault,
+    getDevSetting,
+    records,
+  };
+}
+
+function sendForReal(
+  service: ServiceSend,
+  params: Pick<IBatchParams, 'unsignedTxs' | 'devSignOnlyRequired'>,
+) {
+  const batchParams: IBatchParams = {
+    networkId: solNetworkId,
+    accountId: hdAccountId,
+    signOnly: false,
+    transferPayload: undefined,
+    ...params,
+  };
+  return service.batchSignAndSendTransaction(
+    JSON.parse(JSON.stringify(batchParams)) as IBatchParams,
+  );
+}
+
+describe('ServiceSend devSignOnlyRequired broadcast decision', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('broadcasts no tx of a batch once the setting is turned off while signing', async () => {
+    const { service, vault, getDevSetting } = makeSendingService();
+    vault.signTransaction.mockImplementation(async ({ unsignedTx }) => {
+      // Turned off on another screen while the device waits for the user.
+      getDevSetting.mockResolvedValue(signOnlyOff);
+      return makeSignedTx(unsignedTx);
+    });
+
+    await sendForReal(service, {
+      unsignedTxs: [makeUnsignedTx('tx-1'), makeUnsignedTx('tx-2')],
+      devSignOnlyRequired: true,
+    });
+
+    expect(vault.signTransaction).toHaveBeenCalledTimes(2);
+    expect(vault.refreshUnsignedTxBeforeBatchSign).toHaveBeenCalledTimes(1);
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('does not send the stored payload of an earlier attempt again', async () => {
+    const { service, vault, getDevSetting, records } = makeSendingService();
+    const unsignedTx = makeUnsignedTx('tx-1');
+    records.set('tx-1', {
+      uuid: 'tx-1',
+      accountId: hdAccountId,
+      networkId: solNetworkId,
+      signedTx: makeSignedTx(unsignedTx),
+      attemptedAt: 1,
+      isBroadcast: false,
+      isSettled: false,
+    });
+    // The stored payload is the one a retry sends again.
+    vault.isUnsignedTxConflictingWithSignedTx.mockResolvedValue(false);
+    getDevSetting
+      .mockResolvedValueOnce(signOnlyDevSetting)
+      .mockResolvedValue(signOnlyOff);
+
+    await sendForReal(service, {
+      unsignedTxs: [unsignedTx],
+      devSignOnlyRequired: true,
+    });
+
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('broadcasts a request without the override when the setting is off', async () => {
+    const { service, vault, getDevSetting } = makeSendingService();
+    getDevSetting.mockResolvedValue(signOnlyOff);
+
+    await sendForReal(service, { unsignedTxs: [makeUnsignedTx('tx-1')] });
+
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
   });
 });
