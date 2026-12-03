@@ -92,11 +92,6 @@ import {
 } from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
 import {
-  buildTradingViewNativeChartDataCsv,
-  getTradingViewNativeChartDataFileName,
-  saveTradingViewNativeChartDataCsv,
-} from './layouts/chartDataExport';
-import {
   getTradingViewNativeLayoutDrawingKey,
   getTradingViewNativeLayoutNamespace,
 } from './layouts/layoutStorage';
@@ -1618,6 +1613,12 @@ const TradingViewNativeContent = memo(
     };
     const handleExportChartData = useCallback(() => {
       void (async () => {
+        // Loads with the first export rather than with every chart.
+        const {
+          buildTradingViewNativeChartDataCsv,
+          getTradingViewNativeChartDataFileName,
+          saveTradingViewNativeChartDataCsv,
+        } = await import('./layouts/chartDataExport');
         const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
         if (!csv) {
           Toast.error({

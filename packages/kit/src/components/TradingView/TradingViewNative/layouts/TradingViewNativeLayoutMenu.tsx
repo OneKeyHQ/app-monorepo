@@ -22,16 +22,9 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getRecentTradingViewNativeLayouts,
   getTradingViewNativeLayoutCopyName,
+  getTradingViewNativeLayoutDescription,
   isTradingViewNativeLayoutNameTaken,
 } from './layoutModel';
-import {
-  getTradingViewNativeLayoutDescription,
-  showTradingViewNativeOpenLayoutDialog,
-} from './showTradingViewNativeOpenLayoutDialog';
-import {
-  confirmTradingViewNativeLayoutDelete,
-  showTradingViewNativeLayoutNameDialog,
-} from './tradingViewNativeLayoutDialogs';
 import { TradingViewNativeLayoutsContext } from './TradingViewNativeLayoutsContext';
 
 import type { ITradingViewNativeLayoutsController } from './TradingViewNativeLayoutsContext';
@@ -103,6 +96,9 @@ function getNameDialogProps(
   };
 }
 
+// The dialogs open on a press: they load then, not with every chart.
+const loadLayoutDialogs = () => import('./tradingViewNativeLayoutDialogs');
+
 export function showTradingViewNativeCreateLayoutDialog(
   controller: ITradingViewNativeLayoutsController,
   intl: IntlShape,
@@ -110,30 +106,36 @@ export function showTradingViewNativeCreateLayoutDialog(
   const title = intl.formatMessage({
     id: ETranslations.chart_layout_create__action,
   });
-  showTradingViewNativeLayoutNameDialog({
-    ...getNameDialogProps(controller, intl),
-    title,
-    confirmText: intl.formatMessage({ id: ETranslations.global_create }),
-    defaultName: '',
-    onSubmit: controller.createLayout,
-  });
+  void loadLayoutDialogs().then(({ showTradingViewNativeLayoutNameDialog }) =>
+    showTradingViewNativeLayoutNameDialog({
+      ...getNameDialogProps(controller, intl),
+      title,
+      confirmText: intl.formatMessage({ id: ETranslations.global_create }),
+      defaultName: '',
+      onSubmit: controller.createLayout,
+    }),
+  );
 }
 
 export function showTradingViewNativeCopyLayoutDialog(
   controller: ITradingViewNativeLayoutsController,
   intl: IntlShape,
 ) {
-  showTradingViewNativeLayoutNameDialog({
-    ...getNameDialogProps(controller, intl),
-    title: intl.formatMessage({ id: ETranslations.chart_layout_copy__action }),
-    confirmText: intl.formatMessage({ id: ETranslations.global_create }),
-    defaultName: getTradingViewNativeLayoutCopyName({
-      defaultName: controller.defaultLayoutName,
-      name: controller.getLayoutName(controller.activeLayout),
-      state: controller.layouts,
+  void loadLayoutDialogs().then(({ showTradingViewNativeLayoutNameDialog }) =>
+    showTradingViewNativeLayoutNameDialog({
+      ...getNameDialogProps(controller, intl),
+      title: intl.formatMessage({
+        id: ETranslations.chart_layout_copy__action,
+      }),
+      confirmText: intl.formatMessage({ id: ETranslations.global_create }),
+      defaultName: getTradingViewNativeLayoutCopyName({
+        defaultName: controller.defaultLayoutName,
+        name: controller.getLayoutName(controller.activeLayout),
+        state: controller.layouts,
+      }),
+      onSubmit: controller.copyLayout,
     }),
-    onSubmit: controller.copyLayout,
-  });
+  );
 }
 
 export function showTradingViewNativeRenameLayoutDialog(
@@ -141,33 +143,41 @@ export function showTradingViewNativeRenameLayoutDialog(
   intl: IntlShape,
 ) {
   const { activeLayout } = controller;
-  showTradingViewNativeLayoutNameDialog({
-    ...getNameDialogProps(controller, intl, activeLayout.id),
-    title: intl.formatMessage({ id: ETranslations.global_rename }),
-    confirmText: intl.formatMessage({ id: ETranslations.global_rename }),
-    defaultName: controller.getLayoutName(activeLayout),
-    onSubmit: (name) => controller.renameLayout(activeLayout.id, name),
-  });
+  void loadLayoutDialogs().then(({ showTradingViewNativeLayoutNameDialog }) =>
+    showTradingViewNativeLayoutNameDialog({
+      ...getNameDialogProps(controller, intl, activeLayout.id),
+      title: intl.formatMessage({ id: ETranslations.global_rename }),
+      confirmText: intl.formatMessage({ id: ETranslations.global_rename }),
+      defaultName: controller.getLayoutName(activeLayout),
+      onSubmit: (name) => controller.renameLayout(activeLayout.id, name),
+    }),
+  );
 }
 
 export function showTradingViewNativeLayoutListDialog(
   controller: ITradingViewNativeLayoutsController,
   intl: IntlShape,
 ) {
-  showTradingViewNativeOpenLayoutDialog({
-    intl,
-    namespace: controller.namespace,
-    onOpen: (id) => {
-      void controller.openLayout(id);
-    },
-    onDelete: (layout, name) => {
-      confirmTradingViewNativeLayoutDelete({
+  void import('./showTradingViewNativeOpenLayoutDialog').then(
+    ({ showTradingViewNativeOpenLayoutDialog }) =>
+      showTradingViewNativeOpenLayoutDialog({
         intl,
-        name,
-        onConfirm: () => controller.deleteLayout(layout.id),
-      });
-    },
-  });
+        namespace: controller.namespace,
+        onOpen: (id) => {
+          void controller.openLayout(id);
+        },
+        onDelete: (layout, name) => {
+          void loadLayoutDialogs().then(
+            ({ confirmTradingViewNativeLayoutDelete }) =>
+              confirmTradingViewNativeLayoutDelete({
+                intl,
+                name,
+                onConfirm: () => controller.deleteLayout(layout.id),
+              }),
+          );
+        },
+      }),
+  );
 }
 
 function LayoutMenuContent({

@@ -263,7 +263,7 @@ export interface IBackgroundApi extends IBackgroundApiBridge {
   servicePrivacyChain: ServicePrivacyChain;
   serviceReferralCode: ServiceReferralCode;
   serviceDBBackup: ServiceDBBackup;
-  serviceTradingViewNativeLayouts: ServiceTradingViewNativeLayouts;
+  serviceTradingViewNativeLayouts: ILazyServiceProxy<ServiceTradingViewNativeLayouts>;
   serviceWalletBanner: ServiceWalletBanner;
   serviceWalletStatus: ServiceWalletStatus;
   serviceApproval: ServiceApproval;

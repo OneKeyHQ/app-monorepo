@@ -1,5 +1,6 @@
 import { isEqual } from 'lodash';
 
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
   createTradingViewNativeLayouts,
@@ -132,6 +133,25 @@ export function getActiveTradingViewNativeLayout(
 ): ITradingViewNativeLayoutSummary {
   const list = getTradingViewNativeLayoutList(state);
   return list.find((layout) => layout.id === state.activeLayoutId) ?? list[0];
+}
+
+/** Symbols, interval and modified time, as the list and the menu describe a layout. */
+export function getTradingViewNativeLayoutDescription(
+  layout: ITradingViewNativeLayoutSummary,
+  { withTime }: { withTime: boolean },
+) {
+  const parts = [
+    [layout.symbols?.join(', '), layout.interval].filter(Boolean).join(', '),
+  ];
+  if (withTime && layout.updatedAt) {
+    parts.push(
+      formatDate(new Date(layout.updatedAt), {
+        hideSeconds: true,
+        hideTheYear: true,
+      }),
+    );
+  }
+  return parts.filter(Boolean).join(' · ');
 }
 
 export function getTradingViewNativeLayoutName(

@@ -12,7 +12,13 @@ import {
   useState,
 } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -870,7 +876,8 @@ describe('TradingViewNativeContainer', () => {
     await act(async () => {
       layoutsControl?.props.onExportChartData();
     });
-    expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1);
+    // The export module loads on the first export.
+    await waitFor(() => expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1));
     expect(mockSaveChartDataCsv.mock.calls[0]?.[1]).toMatch(/^BTC_1H_/);
   });
 

@@ -65,7 +65,6 @@ import {
   writeTradingViewNativeLayoutIndicatorPanes,
   writeTradingViewNativeLayoutSnapshot,
 } from './layoutStorage';
-import { confirmTradingViewNativeLayoutUnsavedChanges } from './tradingViewNativeLayoutDialogs';
 import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 
 import type { ITradingViewNativeLayoutSnapshot } from './layoutSnapshot';
@@ -525,6 +524,9 @@ function TradingViewNativeLayoutsManagerView({
       return true;
     }
     if (!(await hasUnsavedChanges(layout.id, snapshot))) return true;
+    // Loads with the first prompt rather than with the charts.
+    const { confirmTradingViewNativeLayoutUnsavedChanges } =
+      await import('./tradingViewNativeLayoutDialogs');
     const choice = await confirmTradingViewNativeLayoutUnsavedChanges({
       intl,
       name: latest.current.getLayoutName(layout),

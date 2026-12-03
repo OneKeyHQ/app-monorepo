@@ -15,7 +15,6 @@ import {
 } from '@onekeyhq/components';
 import type { ISelectItem } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import type {
   ITradingViewNativeLayoutNamespace,
   ITradingViewNativeLayoutSummary,
@@ -25,6 +24,7 @@ import {
   canDeleteTradingViewNativeLayout,
   filterTradingViewNativeLayouts,
   getActiveTradingViewNativeLayout,
+  getTradingViewNativeLayoutDescription,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
   normalizeTradingViewNativeLayouts,
@@ -36,25 +36,6 @@ import type { ITradingViewNativeLayoutSort } from './layoutModel';
 import type { IntlShape } from 'react-intl';
 
 const LIST_MAX_HEIGHT = 360;
-
-/** Symbols, interval and modified time, as the list and the menu describe a layout. */
-export function getTradingViewNativeLayoutDescription(
-  layout: ITradingViewNativeLayoutSummary,
-  { withTime }: { withTime: boolean },
-) {
-  const parts = [
-    [layout.symbols?.join(', '), layout.interval].filter(Boolean).join(', '),
-  ];
-  if (withTime && layout.updatedAt) {
-    parts.push(
-      formatDate(new Date(layout.updatedAt), {
-        hideSeconds: true,
-        hideTheYear: true,
-      }),
-    );
-  }
-  return parts.filter(Boolean).join(' · ');
-}
 
 function LayoutRow({
   canDelete,

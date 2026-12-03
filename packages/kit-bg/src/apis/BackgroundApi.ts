@@ -29,6 +29,7 @@ import type ServiceStaking from '../services/ServiceStaking';
 import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
 
 type ILazyServiceModule<T extends object> = {
@@ -939,14 +940,12 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceTradingViewNativeLayouts() {
-    const ServiceTradingViewNativeLayouts =
-      require('../services/ServiceTradingViewNativeLayouts') as typeof import('../services/ServiceTradingViewNativeLayouts');
-    const value = new ServiceTradingViewNativeLayouts.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceTradingViewNativeLayouts', { value });
-    return value;
+  // Only pages with chart layouts use it; it loads with them, not at startup.
+  get serviceTradingViewNativeLayouts(): ILazyServiceProxy<ServiceTradingViewNativeLayouts> {
+    return this.buildLazyService(
+      'serviceTradingViewNativeLayouts',
+      () => import('../services/ServiceTradingViewNativeLayouts'),
+    );
   }
 
   get serviceWalletBanner() {
