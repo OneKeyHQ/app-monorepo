@@ -28,10 +28,14 @@ import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
+import { HighFeeLookButton } from '../SignatureConfirmPage/HighFeeButtons';
+
 import TxConfirmActions from './TxConfirmActions';
 
 type IFooterActions = {
-  confirmButton?: { props: { onConfirm: () => void } };
+  confirmButton?: {
+    props: { onConfirm: () => void; actionButton?: { type: unknown } };
+  };
   onConfirm?: () => Promise<void>;
   onCancel: (close: () => void, closePageStack: () => void) => void;
   confirmButtonProps?: { disabled: boolean };
@@ -53,6 +57,9 @@ const mockGetDevice = jest.fn<Promise<unknown>, [unknown]>();
 let mockAfterSendEnabled = false;
 let mockPayer = 'gasAccount';
 let mockFeeOverflow = false;
+let mockTxStatus: { isSubmitting: boolean; isFeeOverflow?: boolean } = {
+  isSubmitting: false,
+};
 let mockAcceptFeeOverflow = true;
 let mockIsAccepted = true;
 // The new page's footer: nothing to wait for, nothing found.
@@ -215,7 +222,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useShouldRejectDappAction', () => ({
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useSendSelectedFeeInfoAtom: () => [{ feeInfos: [] }],
   useSendFeeStatusAtom: () => [{}],
-  useSendTxStatusAtom: () => [{ isSubmitting: false }],
+  useSendTxStatusAtom: () => [mockTxStatus],
   useEffectiveFeePayerAtom: () => ['gasAccount'],
   useGasAccountUiStateAtom: () => [
     { selectedPayer: mockPayer, gasAccountQuote: { quoteId: 'quote-1' } },
@@ -2768,6 +2775,8 @@ describe('TxConfirmActions result-unknown latch', () => {
 describe('TxConfirmActions on the new page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // A send latched by an earlier test would block this page's.
+    mockLatchedTxUuids.clear();
     mockBatchSend.mockResolvedValue([
       { signedTx: { txid: '0xsent' }, decodedTx: { actions: [] } },
     ]);
@@ -2776,6 +2785,7 @@ describe('TxConfirmActions on the new page', () => {
     cleanup();
     mockGuard = mockGuardReady;
     mockIsAccepted = true;
+    mockTxStatus = { isSubmitting: false };
   });
 
   const confirm = async (state: Partial<typeof mockGuardReady>) => {
@@ -2812,6 +2822,28 @@ describe('TxConfirmActions on the new page', () => {
   it('sends past a finding once it is accepted', async () => {
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockBatchSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts an unusually high fee in Confirm’s place, only once the check has ended with nothing to tick (T3.9)', () => {
+    mockTxStatus = { isSubmitting: false, isFeeOverflow: true };
+    const actionOf = (state: Partial<typeof mockGuardReady>) => {
+      cleanup();
+      mockGuard = { ...mockGuardReady, ...state };
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          isNewLayout
+        />,
+      );
+      return getFooterActions().confirmButton?.props.actionButton?.type;
+    };
+    expect(actionOf({})).toBe(HighFeeLookButton);
+    expect(actionOf({ isChecking: true })).toBeUndefined();
+    expect(actionOf({ isWaiting: true })).toBeUndefined();
+    expect(actionOf({ isCard: true, isTickNeeded: true })).toBeUndefined();
   });
 });
 
