@@ -8,6 +8,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   isSpotInstrument,
   parseDexCoin,
@@ -94,7 +95,9 @@ export function SimpleMarketPortfolio({
   const symbol = parseDexCoin(coin).displayName;
   const quantity = (value: BigNumber.Value) => {
     const number = new BigNumber(value);
-    return number.isFinite() ? `${number.toFormat()} ${symbol}` : '--';
+    return number.isFinite()
+      ? `${formatLocalizedNumberString(number.toFixed())} ${symbol}`
+      : '--';
   };
   const detail = (id: ETranslations, value: string) => ({
     label: intl.formatMessage({ id }),
@@ -105,13 +108,17 @@ export function SimpleMarketPortfolio({
       formatTemplate: 'yyyy-LL-dd HH:mm:ss',
     });
   const triggerCondition = (value: string) =>
-    value.replace(/^Price (above|below)\b/, (_match, direction: string) =>
-      intl.formatMessage({
-        id:
-          direction === 'above'
-            ? ETranslations.perp_tp_sl_above
-            : ETranslations.perp_tp_sl_below,
-      }),
+    value.replace(
+      /^Price (above|below)\b(\s*)(.*)$/,
+      (_match, direction: string, separator: string, price: string) => {
+        const label = intl.formatMessage({
+          id:
+            direction === 'above'
+              ? ETranslations.perp_tp_sl_above
+              : ETranslations.perp_tp_sl_below,
+        });
+        return `${label}${separator}${formatLocalizedNumberString(price)}`;
+      },
     );
   if (!position && orders.length === 0 && twapOrders.length === 0) return null;
   return (

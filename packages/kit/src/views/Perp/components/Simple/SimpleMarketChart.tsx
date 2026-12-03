@@ -358,7 +358,6 @@ function SimpleMarketLineChart({
         lineColorToken="bgAccent"
         pulseLastPoint
         showPriceScale={false}
-        showHoverLabel={false}
         clearHoverOnTouchEnd
         onHoverChange={setHoverPoint}
       />

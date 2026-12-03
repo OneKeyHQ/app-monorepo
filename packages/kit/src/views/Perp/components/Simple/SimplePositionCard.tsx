@@ -10,6 +10,7 @@ import {
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getTpSlKind } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
   getHyperliquidTokenImageUris,
@@ -160,7 +161,7 @@ export function SimplePositionCard({
                 includeFontPadding={false}
                 color="$textSubdued"
               >
-                {`${new BigNumber(position.szi).abs().toFormat()} ${parseDexCoin(position.coin).displayName}`}
+                {`${formatLocalizedNumberString(new BigNumber(position.szi).abs().toFixed())} ${parseDexCoin(position.coin).displayName}`}
               </SizableText>
               <SizableText
                 flex={1}
@@ -171,7 +172,7 @@ export function SimplePositionCard({
                 includeFontPadding={false}
                 color={pnlColor}
               >
-                {`${roi.gt(0) ? '+' : ''}${roi.isFinite() ? `${roi.toFixed(2)}%` : '--'}`}
+                {`${roi.gt(0) ? '+' : ''}${roi.isFinite() ? `${formatLocalizedNumberString(roi.toFixed(2))}%` : '--'}`}
               </SizableText>
             </XStack>
           </YStack>
@@ -259,7 +260,7 @@ export function SimplePositionSummary({
     if (pnl.gt(0)) sign = '+';
     if (pnl.lt(0)) sign = '-';
     const decimals = pnl.abs().gt(0) && pnl.abs().lt(1) ? 4 : 2;
-    pnlDisplay = `${sign}$${pnl.abs().toFormat(decimals)}`;
+    pnlDisplay = `${sign}$${formatLocalizedNumberString(pnl.abs().toFixed(decimals))}`;
   }
   return (
     <Button
@@ -340,7 +341,7 @@ export function SimplePositionSummary({
             >
               {displayValue(
                 roi.isFinite()
-                  ? `${roi.gt(0) ? '+' : ''}${roi.toFixed(2)}%`
+                  ? `${roi.gt(0) ? '+' : ''}${formatLocalizedNumberString(roi.toFixed(2))}%`
                   : '--',
               )}
             </SizableText>

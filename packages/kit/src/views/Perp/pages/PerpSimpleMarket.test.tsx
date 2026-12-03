@@ -5,6 +5,7 @@ import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { atom, createStore } from 'jotai';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
 import {
@@ -312,6 +313,8 @@ const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
 
 it('shows the position in both the card and footer with assets hidden on home', () => {
+  const { locale, messages } = appLocale.intl;
+  appLocale.setLocale('de', messages);
   positions = [
     {
       ...positionItem,
@@ -325,8 +328,8 @@ it('shows the position in both the card and footer with assets hidden on home', 
     const view = render(<PerpSimpleMarket />);
     expect(view.getAllByText('67.55')).toHaveLength(2);
     expect(view.getAllByText('+0.18')).toHaveLength(2);
-    expect(view.getByText('0.00104 BTC')).toBeTruthy();
-    expect(view.getByText('+8.33%')).toBeTruthy();
+    expect(view.getByText('0,00104 BTC')).toBeTruthy();
+    expect(view.getByText('+8,33%')).toBeTruthy();
     expect(
       view.getByTestId('perps-simple-position-margin').textContent,
     ).toContain('2.21');
@@ -336,6 +339,7 @@ it('shows the position in both the card and footer with assets hidden on home', 
         .hasAttribute('disabled'),
     ).toBe(false);
   } finally {
+    appLocale.setLocale(locale, messages);
     positions = [];
   }
 });
