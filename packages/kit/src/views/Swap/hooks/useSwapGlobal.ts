@@ -80,7 +80,6 @@ import {
   SWAP_COLD_START_HOME_SCENE_NAME,
   buildSwapAutomaticDefaultTokenContext,
   buildSwapDefaultSelectedTokensForNetwork,
-  buildSwapDefaultSelectedTokensFromHomeAccount,
   buildSwapDefaultTokenSeed,
   buildSwapInitParamsConsumptionKey,
   buildSwapSelectedTokensColdStartContext,
@@ -2573,25 +2572,23 @@ export function useSwapInit(
         checkSupportTokenSwapType(defaultFromToken, true);
       }
       if (didSetDefaultSelectedTokens) {
-        const currentContext = homeAccountSyncResult.synced
-          ? buildSwapDefaultSelectedTokensFromHomeAccount({
+        const selectedTokens = {
+          fromToken: fromTokenRef.current,
+          toToken: toTokenRef.current,
+        };
+        const nextContext = homeAccountSyncResult.synced
+          ? buildSwapAutomaticDefaultTokenContext({
               homeSelectedAccount: {
                 ...homeAccountSyncResult.selectedAccount,
                 networkId: defaultTokenNetworkId,
               },
-              swapType: preferredDefaultSwapType,
-              swapNetworks: swapNetworksRef.current,
-              defaultConfigStatus: getDefaultConfigStatus(),
-            })?.context
+              ...selectedTokens,
+              swapType: defaultSelectedTokens.swapType,
+            })
           : getCurrentSelectedTokensColdStartContext();
-        if (currentContext) {
-          const nextContext = {
-            ...currentContext,
-            defaultTokenSeed: buildSwapDefaultTokenSeed({
-              fromToken: fromTokenRef.current,
-              toToken: toTokenRef.current,
-            }),
-          };
+        if (nextContext) {
+          nextContext.defaultTokenSeed ??=
+            buildSwapDefaultTokenSeed(selectedTokens);
           selectedTokensColdStartContextRef.current = nextContext;
           setSelectedTokensColdStartContext(nextContext);
         }
