@@ -1,6 +1,7 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 
 import {
+  DEVICE_CONTROL_ERROR_SUBCODE,
   HardwareTotpError,
   ServiceHardwareTotpManager,
   TOTP_ERROR_SUBCODE,
@@ -227,6 +228,41 @@ describe('ServiceHardwareTotpManager', () => {
         params: { subcode: TOTP_ERROR_SUBCODE.SessionExpired },
       }),
     ).toMatchObject({ kind: 'session_expired' });
+  });
+
+  it('isolates device_control subcodes from TotpErrorCode so DeviceError_Busy(1) is never misclassified as capacity_full', () => {
+    expect(
+      classifyTotpHardwareError(
+        {
+          code: HardwareErrorCode.DeviceBusy,
+          message: 'Time sync busy',
+          params: { subcode: DEVICE_CONTROL_ERROR_SUBCODE.Busy },
+        },
+        'device_control',
+      ),
+    ).toMatchObject({ kind: 'busy' });
+
+    expect(
+      classifyTotpHardwareError(
+        {
+          code: HardwareErrorCode.RuntimeError,
+          message: 'Time request unavailable',
+          params: { subcode: 0 },
+        },
+        'device_control',
+      ),
+    ).toMatchObject({ kind: 'busy' });
+
+    expect(
+      classifyTotpHardwareError(
+        {
+          code: HardwareErrorCode.NotInitialized,
+          message: 'Wallet not initialized',
+          params: { subcode: DEVICE_CONTROL_ERROR_SUBCODE.NotInitialized },
+        },
+        'device_control',
+      ),
+    ).toMatchObject({ kind: 'not_initialized' });
   });
 
   it('throws HardwareTotpError(unsupported) when SDK bridge lacks TOTP method', async () => {

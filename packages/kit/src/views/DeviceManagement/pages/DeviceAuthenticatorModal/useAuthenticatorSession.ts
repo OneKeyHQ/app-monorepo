@@ -6,6 +6,7 @@ import {
   classifyTotpHardwareError,
 } from '@onekeyhq/kit-bg/src/services/ServiceHardware/ServiceHardwareTotpManager';
 import type {
+  IDeviceTimeGetResult,
   IDeviceTimeSyncResult,
   ITotpAccountImportPayload,
   ITotpDeviceStatus,
@@ -80,6 +81,10 @@ export type IAuthenticatorHardwareClient = {
     mode?: 'manual_confirm' | 'background_silent';
     timeoutMs?: number;
   }) => Promise<IDeviceTimeSyncResult>;
+  getDeviceTime?: (params: {
+    connectId: string;
+    timeoutMs?: number;
+  }) => Promise<IDeviceTimeGetResult>;
   cancel?: (connectId: string) => Promise<unknown>;
   isHardwareDeviceConnected?: (params: {
     connectId?: string;
@@ -97,6 +102,7 @@ export type IAuthenticatorSessionState = {
   step: IAuthenticatorStep;
   loadingStatus: boolean;
   status: ITotpDeviceStatus | null;
+  deviceTime: IDeviceTimeGetResult | null;
   scanErrorCode: ITotpQrParseErrorCode | null;
   scanErrorMessage: string | null;
   importSourceLabel: string;
@@ -139,6 +145,9 @@ export function useAuthenticatorSession({
   const [step, setStep] = useState<IAuthenticatorStep>('home');
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [status, setStatus] = useState<ITotpDeviceStatus | null>(null);
+  const [deviceTime, setDeviceTime] = useState<IDeviceTimeGetResult | null>(
+    null,
+  );
   const [scanErrorCode, setScanErrorCode] =
     useState<ITotpQrParseErrorCode | null>(null);
   const [scanErrorMessage, setScanErrorMessage] = useState<string | null>(null);
@@ -229,6 +238,18 @@ export function useAuthenticatorSession({
     if (!connectId) return null;
     setLoadingStatus(true);
     setLastAction('status');
+    // Fetch real firmware-pro2 DeviceTimeGet (60471) independently so clock status works
+    // even on firmware that only ships feat/utc_sync before DeviceTotp* merges.
+    if (client.getDeviceTime) {
+      void client
+        .getDeviceTime({ connectId })
+        .then((timeRes) => {
+          if (mountedRef.current) {
+            setDeviceTime(timeRes);
+          }
+        })
+        .catch(() => undefined);
+    }
     try {
       const nextStatus = await client.getDeviceTotpStatus({ connectId });
       if (!mountedRef.current) return null;
@@ -678,6 +699,11 @@ export function useAuthenticatorSession({
       });
       if (!mountedRef.current || gen !== flowGenerationRef.current) return;
       setSyncTimeResult(res);
+      setDeviceTime({
+        unixSecond: res.syncedTimestamp,
+        lastSyncSecond: res.syncedTimestamp,
+        hasSynced: res.applied,
+      });
       setStatus((prev) =>
         prev
           ? {
@@ -690,7 +716,7 @@ export function useAuthenticatorSession({
       setStep('sync_time_success');
     } catch (error) {
       if (!mountedRef.current || gen !== flowGenerationRef.current) return;
-      const classified = classifyTotpHardwareError(error);
+      const classified = classifyTotpHardwareError(error, 'device_control');
       if (classified.kind === 'cancelled') {
         setStep('home');
         return;
@@ -732,6 +758,7 @@ export function useAuthenticatorSession({
       step,
       loadingStatus,
       status,
+      deviceTime,
       scanErrorCode,
       scanErrorMessage,
       importSourceLabel,

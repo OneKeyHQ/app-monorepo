@@ -27,6 +27,23 @@ export const TOTP_ERROR_SUBCODE = {
   PersistFailed: 12,
 } as const;
 
+// DeviceErrorCode values from firmware-pro2 messages_device_control.proto
+// (used by DeviceTimeSync / DeviceTimeGet — distinct namespace from TotpErrorCode).
+export const DEVICE_CONTROL_ERROR_SUBCODE = {
+  None: 0,
+  Busy: 1,
+  NotInitialized: 2,
+  ActionCancelled: 3,
+  PinAlreadyUsed: 4,
+  PersistFailed: 5,
+  SeError: 6,
+  InvalidLanguage: 7,
+  WallpaperNotUsable: 8,
+  DeviceLocked: 9,
+} as const;
+
+export type IHardwareErrorDomain = 'totp' | 'device_control';
+
 export const TOTP_DEFAULT_CONFIRM_TIMEOUT_MS = 60_000;
 export const TOTP_SILENT_TIMEOUT_MS = 10_000;
 
@@ -103,6 +120,7 @@ export type ITotpHardwareErrorKind =
   | 'timeout'
   | 'disconnected'
   | 'busy'
+  | 'not_initialized'
   | 'unsupported'
   | 'invalid_data'
   | 'unknown';
@@ -213,6 +231,7 @@ function extractNumericField(
  */
 export function classifyTotpHardwareError(
   error: unknown,
+  domain: IHardwareErrorDomain = 'totp',
 ): ITotpHardwareErrorInfo {
   if (error instanceof HardwareTotpError) {
     return error.info;
@@ -238,6 +257,92 @@ export function classifyTotpHardwareError(
   const requestedCount = extractNumericField(params, 'requestedCount');
   const rawMessage = typeof record?.message === 'string' ? record.message : '';
   const lower = rawMessage.toLowerCase();
+
+  if (domain === 'device_control') {
+    if (
+      code === HardwareErrorCode.DeviceBusy ||
+      subcode === DEVICE_CONTROL_ERROR_SUBCODE.Busy ||
+      lower.includes('time request unavailable') ||
+      lower.includes('time sync unavailable') ||
+      lower.includes('time sync busy')
+    ) {
+      return {
+        kind: 'busy',
+        subcode,
+        message: 'Device is busy with another operation.',
+      };
+    }
+    if (
+      code === HardwareErrorCode.NotInitialized ||
+      subcode === DEVICE_CONTROL_ERROR_SUBCODE.NotInitialized ||
+      lower.includes('wallet not initialized')
+    ) {
+      return {
+        kind: 'not_initialized',
+        subcode,
+        message: 'Device is not initialized yet.',
+      };
+    }
+    if (
+      subcode === DEVICE_CONTROL_ERROR_SUBCODE.ActionCancelled ||
+      code === HardwareErrorCode.ActionCancelled ||
+      code === HardwareErrorCode.PinCancelled ||
+      lower.includes('cancel')
+    ) {
+      return {
+        kind: 'cancelled',
+        subcode,
+        message: 'Operation was cancelled.',
+      };
+    }
+    if (
+      code === HardwareErrorCode.PollingTimeout ||
+      code === HardwareErrorCode.BridgeTimeoutError ||
+      lower.includes('timeout') ||
+      lower.includes('timed out')
+    ) {
+      return {
+        kind: 'timeout',
+        subcode,
+        message: 'Device time sync timed out.',
+      };
+    }
+    if (
+      code === HardwareErrorCode.BleDeviceDisconnected ||
+      lower.includes('disconnect')
+    ) {
+      return {
+        kind: 'disconnected',
+        subcode,
+        message: 'Device disconnected.',
+      };
+    }
+    if (
+      code === HardwareErrorCode.DeviceNotSupportMethod ||
+      lower.includes('not support')
+    ) {
+      return {
+        kind: 'unsupported',
+        subcode,
+        message: 'Current firmware does not support device time sync.',
+      };
+    }
+    if (
+      code === HardwareErrorCode.CallMethodInvalidParameter ||
+      lower.includes('invalid time')
+    ) {
+      return {
+        kind: 'invalid_data',
+        subcode,
+        message: 'Invalid timestamp for device time sync.',
+      };
+    }
+    return {
+      kind: 'unknown',
+      subcode,
+      message: 'Device time sync failed.',
+    };
+  }
 
   if (subcode === TOTP_ERROR_SUBCODE.CapacityFull) {
     return {
@@ -556,7 +661,9 @@ export class ServiceHardwareTotpManager {
         isSilent ? { silentMode: true } : undefined,
       );
     } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
+      throw new HardwareTotpError(
+        classifyTotpHardwareError(error, 'device_control'),
+      );
     }
   }
 
@@ -581,7 +688,9 @@ export class ServiceHardwareTotpManager {
         { silentMode: true },
       );
     } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
+      throw new HardwareTotpError(
+        classifyTotpHardwareError(error, 'device_control'),
+      );
     }
   }
 }

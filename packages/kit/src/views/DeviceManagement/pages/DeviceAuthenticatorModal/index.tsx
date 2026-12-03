@@ -113,6 +113,9 @@ function useAuthenticatorCopy() {
       syncTimeSubtitle: isZh
         ? '若正确账户的新验证码连续被网站拒绝，可从 App 校时。'
         : 'If valid codes are repeatedly rejected, sync device time from OneKey App.',
+      syncTimeNotSyncedSubtitle: isZh
+        ? '设备断电重启后尚未校时，请立即同步时间以生成准确验证码。'
+        : 'Device clock has not been synced since cold boot. Sync now for accurate codes.',
       accountFullTitle: isZh ? '账户已满' : 'Account Limit Reached',
       accountFullDesc: (deviceName: string, max: number) =>
         isZh
@@ -167,9 +170,11 @@ function useAuthenticatorCopy() {
       exportConfirmDesc: isZh
         ? '在设备上确认并输入主 PIN 后，即可查看并选择要导出的账户。'
         : 'Confirm and enter your main PIN on the device to view and select accounts to export.',
-      syncTimeConfirmDesc: isZh
-        ? '在设备上确认后，将同步当前时间以生成准确的验证码。'
-        : 'Confirm on the device to write the current time for accurate verification codes.',
+      syncTimeInProgressTitle: isZh ? '正在同步时间' : 'Syncing Time',
+      syncTimeConfirmDesc: (deviceName: string) =>
+        isZh
+          ? `正在将当前 UTC 时间写入 ${deviceName}，请稍候。`
+          : `Writing current UTC time to ${deviceName}. Please wait.`,
       importedSuccessTitle: (count: number) =>
         isZh ? `已导入 ${count} 个账户` : `Imported ${count} accounts`,
       syncTimeSuccessTitle: isZh ? '时间已同步' : 'Time Synced',
@@ -234,6 +239,11 @@ function useAuthenticatorCopy() {
                 title: '设备正忙',
                 desc: '请先完成或取消设备上的当前操作，再重试。',
               };
+            case 'not_initialized':
+              return {
+                title: '设备尚未初始化',
+                desc: '请先在设备上完成钱包创建或恢复，再进行此操作。',
+              };
             case 'unsupported':
               return {
                 title: '当前固件暂不支持',
@@ -276,6 +286,11 @@ function useAuthenticatorCopy() {
             return {
               title: 'Device Busy',
               desc: 'Finish or cancel the current action on the device and try again.',
+            };
+          case 'not_initialized':
+            return {
+              title: 'Device Not Initialized',
+              desc: 'Complete wallet setup on the device before performing this action.',
             };
           case 'unsupported':
             return {
@@ -322,6 +337,8 @@ export function DeviceAuthenticatorModal() {
         backgroundApiProxy.serviceHardware.closeDeviceTotpExportSession(params),
       syncDeviceTime: (params) =>
         backgroundApiProxy.serviceHardware.syncDeviceTime(params),
+      getDeviceTime: (params) =>
+        backgroundApiProxy.serviceHardware.getDeviceTime(params),
       cancel: (cid) =>
         backgroundApiProxy.serviceHardware.cancel({ connectId: cid }),
       isHardwareDeviceConnected: (params) =>
@@ -394,7 +411,11 @@ export function DeviceAuthenticatorModal() {
               />
               <ListItem
                 title={copy.syncTime}
-                subtitle={copy.syncTimeSubtitle}
+                subtitle={
+                  state.deviceTime && !state.deviceTime.hasSynced
+                    ? copy.syncTimeNotSyncedSubtitle
+                    : copy.syncTimeSubtitle
+                }
                 titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
                 drillIn
                 onPress={actions.startManualSyncTime}
@@ -494,11 +515,12 @@ export function DeviceAuthenticatorModal() {
       case 'import_confirm':
       case 'export_confirm':
       case 'sync_time_confirm': {
+        const isTimeSync = state.step === 'sync_time_confirm';
         let desc = copy.importConfirmDesc;
         if (state.step === 'export_confirm') {
           desc = copy.exportConfirmDesc;
-        } else if (state.step === 'sync_time_confirm') {
-          desc = copy.syncTimeConfirmDesc;
+        } else if (isTimeSync) {
+          desc = copy.syncTimeConfirmDesc(deviceName);
         }
         return (
           <YStack
@@ -510,7 +532,9 @@ export function DeviceAuthenticatorModal() {
           >
             <Spinner size="large" />
             <SizableText size="$headingLg" textAlign="center" mt="$2">
-              {copy.confirmOnDeviceTitle(deviceName)}
+              {isTimeSync
+                ? copy.syncTimeInProgressTitle
+                : copy.confirmOnDeviceTitle(deviceName)}
             </SizableText>
             <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
               {desc}

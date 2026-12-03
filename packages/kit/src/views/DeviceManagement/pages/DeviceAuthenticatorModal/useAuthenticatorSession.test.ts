@@ -101,6 +101,11 @@ function createMockClient(overrides?: Partial<IAuthenticatorHardwareClient>) {
       applied: true,
       mode: 'manual_confirm' as const,
     })),
+    getDeviceTime: jest.fn(async () => ({
+      unixSecond: 1_796_000_000,
+      lastSyncSecond: 0,
+      hasSynced: false,
+    })),
     cancel: jest.fn(async () => undefined),
     isHardwareDeviceConnected: jest.fn(async () => true),
     ...overrides,
@@ -441,6 +446,31 @@ describe('useAuthenticatorSession', () => {
     expect(client.closeDeviceTotpExportSession).toHaveBeenCalledWith({
       connectId: 'pro2-1',
       sessionId: 'stale-session-999',
+    });
+  });
+
+  it('reads cold-boot BLE RTC state via getDeviceTime and updates hasSynced after manual sync', async () => {
+    const client = createMockClient();
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+    );
+    await waitFor(() =>
+      expect(result.current.state.deviceTime).toEqual({
+        unixSecond: 1_796_000_000,
+        lastSyncSecond: 0,
+        hasSynced: false,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startManualSyncTime();
+    });
+
+    expect(result.current.state.step).toBe('sync_time_success');
+    expect(result.current.state.deviceTime).toEqual({
+      unixSecond: 1_796_200_555,
+      lastSyncSecond: 1_796_200_555,
+      hasSynced: true,
     });
   });
 });

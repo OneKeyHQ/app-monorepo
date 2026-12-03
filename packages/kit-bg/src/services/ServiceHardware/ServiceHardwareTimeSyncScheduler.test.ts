@@ -77,4 +77,38 @@ describe('ServiceHardwareTimeSyncScheduler', () => {
     await jest.advanceTimersByTimeAsync(90_000);
     expect(syncSilent).toHaveBeenCalledTimes(1);
   });
+
+  it('performs one bounded retry when initial connect tick hits transient BLE coprocessor busy', async () => {
+    let attempts = 0;
+    const syncSilent = jest.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new HardwareTotpError({
+          kind: 'busy',
+          message: 'Time request unavailable',
+        });
+      }
+      return {
+        syncedTimestamp: 1_796_200_123,
+        applied: true,
+        mode: 'background_silent' as const,
+      };
+    });
+
+    const scheduler = new ServiceHardwareTimeSyncScheduler({
+      syncSilent,
+      initialDelayMs: 1000,
+      busyRetryDelayMs: 3000,
+      intervalMs: 60_000,
+    });
+
+    scheduler.notifyConnected({ connectId: 'pro2-cold-boot', protocol: 'V2' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(syncSilent).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(syncSilent).toHaveBeenCalledTimes(2);
+
+    scheduler.dispose();
+  });
 });
