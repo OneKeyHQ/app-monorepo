@@ -3,6 +3,7 @@ import {
   TRADING_VIEW_NATIVE_LINE_WIDTH as COMPARE_LINE_WIDTH,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LABEL_HEIGHT as CURRENT_PRICE_LABEL_HEIGHT,
   TRADING_VIEW_NATIVE_FLOATING_PRICE_LABEL_HORIZONTAL_PADDING as FLOATING_PRICE_LABEL_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING as LEGEND_BACKGROUND_VERTICAL_PADDING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING as PRICE_AXIS_LABEL_LEFT_PADDING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET as PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../chartConstants';
@@ -23,7 +24,9 @@ import {
   getTradingViewNativePriceY,
 } from './chartLayout';
 import {
+  appendLegendBadgeCommands,
   formatTradingViewNativePriceChange,
+  getCompareLegendBadges,
   getTradingViewNativeChartLegendRowLayouts,
 } from './chartLegend';
 import { mergeTradingViewNativePriceRanges } from './priceScale';
@@ -41,6 +44,8 @@ import type {
 
 export const COMPARE_TAG_HORIZONTAL_PADDING = 6;
 const COMPARE_LEGEND_BULLET = '●';
+// The web action buttons share the canvas row's hit region.
+const COMPARE_LEGEND_ROW_PADDING = 4;
 
 export interface ITradingViewNativeCompareLegendHitRegion {
   key: string;
@@ -393,40 +398,57 @@ export function appendTradingViewNativeCompareLegendCommands({
       items: [
         { label: COMPARE_LEGEND_BULLET, value: '' },
         { label: series.title, value: '' },
+        ...getCompareLegendBadges(series.legendLabels),
         { label: '', value: valueText },
       ],
       maxX,
       measureTextWidth,
-      top: rowTop,
+      top:
+        rowTop +
+        COMPARE_LEGEND_ROW_PADDING +
+        LEGEND_BACKGROUND_VERTICAL_PADDING,
     });
     const firstLayout = layouts[0];
     const lastLayout = layouts[layouts.length - 1];
-    if (
-      !firstLayout ||
-      !lastLayout ||
-      lastLayout.backgroundRect.y + lastLayout.backgroundRect.height > maxBottom
-    ) {
+    if (!firstLayout || !lastLayout) {
+      return { bottom: rowTop, hitRegions };
+    }
+    const bottom =
+      lastLayout.backgroundRect.y +
+      lastLayout.backgroundRect.height +
+      COMPARE_LEGEND_ROW_PADDING;
+    if (bottom > maxBottom) {
       return { bottom: rowTop, hitRegions };
     }
     const fillPaintId = getCompareFillPaintId(series.key);
-    let segmentIndex = 0;
     for (const layout of layouts) {
       commands.push(
         { kind: 'clip', rect: layout.clipRect },
         { ...layout.backgroundRect, kind: 'rect', paint: 'legendBackground' },
       );
+      const centerY =
+        layout.backgroundRect.y + layout.backgroundRect.height / 2;
       for (const segment of layout.segments) {
-        const textBaselineY = segment.textBaselineY ?? layout.textBaselineY;
-        const isTitle = segmentIndex === 1;
-        if (segment.label) {
+        if (segment.badgeRect) {
+          appendLegendBadgeCommands(
+            commands,
+            segment.badgeRect,
+            segment.label,
+            segment.badge,
+            series.hidden,
+          );
+        } else if (segment.label) {
           commands.push({
-            ...(isTitle || series.hidden ? {} : { customPaintId: fillPaintId }),
+            ...(segment.label === COMPARE_LEGEND_BULLET && !series.hidden
+              ? { customPaintId: fillPaintId }
+              : {}),
             font: 'legend',
             kind: 'text',
             paint: series.hidden ? 'legendTextMuted' : 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            centerInk: 'vertical',
+            y: centerY,
           });
         }
         if (segment.value) {
@@ -437,24 +459,22 @@ export function appendTradingViewNativeCompareLegendCommands({
             paint: series.hidden ? 'legendTextMuted' : 'axisText',
             text: segment.value,
             x: segment.valueX,
-            y: textBaselineY,
+            centerInk: 'vertical',
+            y: centerY,
           });
         }
-        segmentIndex += 1;
       }
       commands.push({ kind: 'restore' });
     }
-    const bottom =
-      lastLayout.backgroundRect.y + lastLayout.backgroundRect.height;
     hitRegions.push({
       key: series.key,
       rect: {
-        height: bottom - firstLayout.backgroundRect.y,
+        height: bottom - rowTop,
         width: Math.max(
           ...layouts.map((layout) => layout.backgroundRect.width),
         ),
         x: firstLayout.backgroundRect.x,
-        y: firstLayout.backgroundRect.y,
+        y: rowTop,
       },
     });
     rowTop = bottom;

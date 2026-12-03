@@ -237,7 +237,6 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     volume: { flex: 1 },
     marketCap: { flex: 1 },
   },
-  TradingModeBadge: () => null,
   PerpTokenSelectorRow: ({
     mockedToken,
     desktopLayout,

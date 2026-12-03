@@ -18,8 +18,6 @@ import type {
 import type { ITradingViewNativeCompareLegendHitRegion } from '../utils/compareScene';
 
 const MENU_PANEL_PROPS = { width: 180 };
-// Room above and below the row for its 20px buttons.
-const CARD_VERTICAL_INSET = 3;
 
 function LegendActionButton({
   icon,
@@ -55,7 +53,6 @@ function LegendActionButton({
  */
 export const TradingViewNativeCompareLegendActions = memo(
   ({
-    backgroundColor,
     borderColor,
     hidden,
     mode,
@@ -63,7 +60,6 @@ export const TradingViewNativeCompareLegendActions = memo(
     onLeave,
     region,
   }: {
-    backgroundColor: string;
     borderColor: string;
     hidden: boolean;
     mode: ITradingViewNativeCompareMode;
@@ -121,21 +117,16 @@ export const TradingViewNativeCompareLegendActions = memo(
           borderRadius: 4,
           boxSizing: 'border-box',
           display: 'flex',
-          height: rect.height + CARD_VERTICAL_INSET * 2,
+          height: rect.height,
           left: rect.x - 1,
           position: 'absolute',
-          top: Math.max(rect.y - CARD_VERTICAL_INSET, 0),
+          top: rect.y,
           zIndex: 2,
         }}
       >
         {/* Keeps the row under the pointer while it moves to the buttons. */}
         <div style={{ height: '100%', width: rect.width }} />
-        <XStack
-          gap="$0.5"
-          pr="$0.5"
-          alignItems="center"
-          style={{ backgroundColor }}
-        >
+        <XStack gap="$0.5" pr="$0.5" alignItems="center">
           <LegendActionButton
             testID="trading-view-native-compare-legend-visibility"
             icon={hidden ? 'EyeOffOutline' : 'EyeOutline'}

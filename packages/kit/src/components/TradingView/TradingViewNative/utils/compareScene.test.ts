@@ -1,5 +1,7 @@
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
+import { buildTradingViewNativeComparePane } from '../compare/useTradingViewNativeCompareRenderData';
+
 import { buildTradingViewNativeChartScene } from './chartScene';
 import {
   getTradingViewNativeCompareAxisColumnLabel,
@@ -66,6 +68,75 @@ function buildScene(
 }
 
 describe('TradingViewNative compare scene', () => {
+  it('draws each market label on a separate rounded badge in both legends', () => {
+    const pane = buildTradingViewNativeComparePane({
+      color: '#3179F5',
+      legendLabels: ['Spot'],
+      symbol: {
+        color: '#3179F5',
+        key: 'spot',
+        mode: 'pane',
+        source: { kind: 'hyperliquid', environment: 'mainnet', coin: '@142' },
+        symbol: 'BTC/USDC',
+      },
+      title: 'BTC/USDC',
+      values: [10, 11, 12, 13],
+    });
+    const scene = buildScene({
+      compareSeries: [compareSeries({ legendLabels: ['Perp', 'xyz'] })],
+      subIndicatorPanes: [pane],
+    });
+    const badges = scene.commands.flatMap((command, index) =>
+      command.kind === 'roundRect' &&
+      (command.paint === 'legendBadgeBackground' ||
+        command.paint === 'legendDexBackground')
+        ? texts(scene.commands.slice(index + 1, index + 2))
+        : [],
+    );
+    expect(badges.toSorted()).toEqual(['Perp', 'Spot', 'xyz']);
+    const region = scene.subIndicatorLegendHitRegions.find(
+      (hit) => hit.compareKey === 'spot',
+    )?.rect;
+    expect(region).toBeDefined();
+    if (!region) return;
+    const paneLabels = scene.commands.filter(
+      (command) =>
+        command.kind === 'text' && command.centerInk && command.y >= region.y,
+    );
+    // The pane title, market badge and price share the action buttons' center.
+    expect(paneLabels).toHaveLength(3);
+    for (const label of paneLabels) {
+      expect(label).toMatchObject({ y: region.y + region.height / 2 });
+    }
+  });
+
+  it('centers the dot, title, badges and value on the hover action row', () => {
+    const scene = buildScene({
+      compareSeries: [compareSeries({ legendLabels: ['Perp', 'xyz'] })],
+    });
+    const region = scene.compareLegendHitRegions?.[0]?.rect;
+    expect(region).toBeDefined();
+    if (!region) return;
+    const centerY = region.y + region.height / 2;
+    const rowText = scene.commands.filter(
+      (command) => command.kind === 'text' && command.centerInk === 'vertical',
+    );
+    expect(rowText).toHaveLength(3);
+    for (const command of rowText)
+      expect(command).toMatchObject({ y: centerY });
+    const badges = scene.commands.filter(
+      (command) =>
+        command.kind === 'roundRect' &&
+        (command.paint === 'legendBadgeBackground' ||
+          command.paint === 'legendDexBackground'),
+    );
+    expect(badges).toHaveLength(2);
+    for (const badge of badges) {
+      if (badge.kind === 'roundRect')
+        expect(badge.y + badge.height / 2).toBe(centerY);
+    }
+  });
+
   it('starts percent symbols at the main close of the first visible bar', () => {
     const prepared = prepareTradingViewNativeCompareScene({
       compareSeries: [
@@ -163,6 +234,33 @@ describe('TradingViewNative compare scene', () => {
     ).toBe(true);
     expect(scene.compareLegendHitRegions?.[0]?.key).toBe('eth');
   });
+
+  it.each([800, 180])(
+    'keeps adjacent legend action cards in their own rows at width %i',
+    (width) => {
+      const series = [
+        compareSeries({
+          key: 'perp',
+          title: 'BTCUSDC',
+          legendLabels: ['Perp'],
+        }),
+        compareSeries({
+          key: 'spot',
+          title: 'BTC/USDC',
+          legendLabels: ['Spot'],
+        }),
+      ];
+      const scene = buildScene({ compareSeries: series, width });
+      const regions = scene.compareLegendHitRegions ?? [];
+      expect(regions.map(({ key }) => key)).toEqual(['perp', 'spot']);
+      const [first, second] = regions.map(({ rect }) => rect);
+      expect(first.y + first.height).toBeLessThanOrEqual(second.y);
+      for (const { rect } of regions) {
+        // The 20px controls and both borders must fit inside a single row.
+        expect(rect.height).toBeGreaterThanOrEqual(22);
+      }
+    },
+  );
 
   it('draws a symbol on a scale of its own on the left axis', () => {
     const scene = buildScene({
