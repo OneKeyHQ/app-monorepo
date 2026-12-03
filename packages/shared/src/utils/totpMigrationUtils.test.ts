@@ -1,3 +1,4 @@
+/* cspell:ignore JBSWY DPEHPK */
 import { Buffer } from 'buffer';
 
 import {
@@ -10,7 +11,10 @@ import {
   wipeParsedTotpAccounts,
 } from './totpMigrationUtils';
 
-function buildMultiBatchGoogleMigrationUri(batchSize: number, batchIndex: number): string {
+function buildMultiBatchGoogleMigrationUri(
+  batchSize: number,
+  batchIndex: number,
+): string {
   // Minimal valid payload with one entry + custom batch_size / batch_index
   const singleUri = encodeGoogleAuthenticatorMigrationUri(
     [
@@ -169,5 +173,21 @@ describe('totpMigrationUtils', () => {
     );
     expect(oversized.maxBytes).toBe(MAX_EXPORT_QR_URI_BYTES);
     expect(oversized.exceedsLimit).toBe(true);
+  });
+
+  it('rejects non-30s custom periods when encoding Google Authenticator migration QR', () => {
+    expect(() =>
+      encodeGoogleAuthenticatorMigrationUri([
+        {
+          recordId: 1,
+          issuer: 'CustomPeriod',
+          account: 'user@example.com',
+          secretHex: '48656c6c6f21deadbeef',
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 60,
+        },
+      ]),
+    ).toThrow(/30-second/);
   });
 });

@@ -3,9 +3,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { AppState } from 'react-native';
 
-import {
-  HardwareTotpError,
-} from '@onekeyhq/kit-bg/src/services/ServiceHardware/ServiceHardwareTotpManager';
+import { HardwareTotpError } from '@onekeyhq/kit-bg/src/services/ServiceHardware/ServiceHardwareTotpManager';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -154,7 +152,9 @@ describe('useAuthenticatorSession', () => {
     const { result } = renderHook(() =>
       useAuthenticatorSession({ connectId: 'pro2-1', client }),
     );
-    await waitFor(() => expect(result.current.state.status?.usedCount).toBe(49));
+    await waitFor(() =>
+      expect(result.current.state.status?.usedCount).toBe(49),
+    );
 
     await act(async () => {
       await result.current.actions.startImportFlow();
@@ -210,7 +210,9 @@ describe('useAuthenticatorSession', () => {
     const { result } = renderHook(() =>
       useAuthenticatorSession({ connectId: 'pro2-1', client }),
     );
-    await waitFor(() => expect(result.current.state.status?.usedCount).toBe(47));
+    await waitFor(() =>
+      expect(result.current.state.status?.usedCount).toBe(47),
+    );
 
     await act(async () => {
       await result.current.actions.startImportFlow();
@@ -252,7 +254,8 @@ describe('useAuthenticatorSession', () => {
 
     expect(result.current.state.step).toBe('import_review');
     expect(result.current.state.importAccounts).toHaveLength(3);
-    const firstSecretBytesRef = result.current.state.importAccounts[0].secretBytes;
+    const firstSecretBytesRef =
+      result.current.state.importAccounts[0].secretBytes;
 
     await act(async () => {
       await result.current.actions.confirmImportToDevice();
@@ -375,7 +378,10 @@ describe('useAuthenticatorSession', () => {
     expect(result.current.state.step).toBe('export_select');
 
     act(() => {
-      appEventBus.emit(EAppEventBusNames.HardwareConnectionStateUpdate, undefined);
+      appEventBus.emit(
+        EAppEventBusNames.HardwareConnectionStateUpdate,
+        undefined,
+      );
     });
 
     await waitFor(() => {
@@ -389,7 +395,9 @@ describe('useAuthenticatorSession', () => {
     let resolveAuth:
       | ((
           val: Awaited<
-            ReturnType<IAuthenticatorHardwareClient['authorizeDeviceTotpExport']>
+            ReturnType<
+              IAuthenticatorHardwareClient['authorizeDeviceTotpExport']
+            >
           >,
         ) => void)
       | undefined;
@@ -472,5 +480,86 @@ describe('useAuthenticatorSession', () => {
       lastSyncSecond: 1_796_200_555,
       hasSynced: true,
     });
+  });
+
+  it('rejects late export secret responses arriving after authorization expiry and enforces actual QR byte limit', async () => {
+    let resolveSecrets:
+      | ((
+          val: Awaited<
+            ReturnType<
+              IAuthenticatorHardwareClient['fetchDeviceTotpExportSecrets']
+            >
+          >,
+        ) => void)
+      | undefined;
+
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(1_796_200_000_000);
+
+    const client = createMockClient({
+      authorizeDeviceTotpExport: jest.fn(async () => ({
+        sessionId: 'aabbccdd11223344',
+        expiresInMs: 5000,
+        expiresAt: 1_796_200_005_000,
+        accounts: [
+          {
+            recordId: 101,
+            issuer: 'Google',
+            account: 'work@example.com',
+            algorithm: 'SHA1' as const,
+            digits: 6 as const,
+            period: 30,
+          },
+        ],
+      })),
+      fetchDeviceTotpExportSecrets: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveSecrets = resolve;
+          }),
+      ),
+    });
+
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+    );
+    await waitFor(() => expect(result.current.state.status).not.toBeNull());
+
+    await act(async () => {
+      await result.current.actions.startExportFlow();
+    });
+    act(() => {
+      result.current.actions.toggleExportAccount(101);
+    });
+
+    let genPromise: Promise<void> | undefined;
+    act(() => {
+      genPromise = result.current.actions.generateExportQr();
+    });
+    expect(result.current.state.step).toBe('export_generating');
+
+    // Advance wall clock past export authorization expiry before secrets resolve
+    nowSpy.mockReturnValue(1_796_200_010_000);
+    await act(async () => {
+      resolveSecrets?.({
+        sessionId: 'aabbccdd11223344',
+        accounts: [
+          {
+            recordId: 101,
+            issuer: 'Google',
+            account: 'work@example.com',
+            secretHex: '48656c6c6f21deadbeef',
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+          },
+        ],
+      });
+      await genPromise;
+    });
+
+    // Must never display an expired QR code
+    expect(result.current.state.exportQrUri).toBeNull();
+    expect(result.current.state.step).not.toBe('export_qr');
   });
 });

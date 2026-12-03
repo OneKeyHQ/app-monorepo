@@ -19,7 +19,9 @@ function createHost(sdk: IHardwareTotpSdkBridge) {
     convertHardwareResponse: jest.fn(async (fn) => {
       const res = await fn();
       if (!res.success) {
-        const err = new Error(res.payload.error || 'Hardware error') as Error & {
+        const err = new Error(
+          res.payload.error || 'Hardware error',
+        ) as Error & {
           code?: number;
           params?: Record<string, unknown>;
         };
@@ -96,7 +98,8 @@ describe('ServiceHardwareTotpManager', () => {
       deviceTimeSync: jest.fn(async (_cid, params) => ({
         success: true as const,
         payload: {
-          syncedTimestamp: params?.unixSecond ?? params?.unixTimestamp ?? 1_796_200_000,
+          syncedTimestamp:
+            params?.unixSecond ?? params?.unixTimestamp ?? 1_796_200_000,
           applied: true,
           mode: params?.mode ?? ('manual_confirm' as const),
         },
@@ -263,6 +266,37 @@ describe('ServiceHardwareTotpManager', () => {
         'device_control',
       ),
     ).toMatchObject({ kind: 'not_initialized' });
+  });
+
+  it('preserves classified info from cross-runtime rehydrated errors and payload.params', () => {
+    // Simulates iOS/Android RPC rehydration where instanceof HardwareTotpError is false
+    const rehydrated = new Error('Main PIN required') as Error & {
+      info?: Record<string, unknown>;
+    };
+    rehydrated.info = {
+      kind: 'main_pin_required',
+      subcode: TOTP_ERROR_SUBCODE.MainPinRequired,
+      message: 'Main PIN verification is required.',
+    };
+    expect(classifyTotpHardwareError(rehydrated)).toMatchObject({
+      kind: 'main_pin_required',
+      subcode: TOTP_ERROR_SUBCODE.MainPinRequired,
+    });
+
+    // Simulates convertDeviceResponse error shape carrying payload.params
+    expect(
+      classifyTotpHardwareError({
+        payload: {
+          code: HardwareErrorCode.RuntimeError,
+          params: {
+            subcode: TOTP_ERROR_SUBCODE.SessionExpired,
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: 'session_expired',
+      subcode: TOTP_ERROR_SUBCODE.SessionExpired,
+    });
   });
 
   it('throws HardwareTotpError(unsupported) when SDK bridge lacks TOTP method', async () => {

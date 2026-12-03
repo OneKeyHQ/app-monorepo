@@ -811,6 +811,12 @@ class ServiceHardware extends ServiceBase {
           this.deviceProtocolByConnectId.set(normalizedConnectId, protocol);
         }
         this.bindDeviceProtocolToSDK({ connectId, protocol });
+        if (protocol === 'V2') {
+          this.getTimeSyncScheduler().notifyConnected({
+            connectId,
+            protocol,
+          });
+        }
         if (previousProtocol !== protocol) {
           changedConnectIds.push(connectId);
         }

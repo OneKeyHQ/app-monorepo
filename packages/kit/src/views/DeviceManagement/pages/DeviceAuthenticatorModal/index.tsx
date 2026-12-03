@@ -17,10 +17,12 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
+import useRecoveryPhraseProtected from '@onekeyhq/kit/src/hooks/useRecoveryPhraseProtected';
 import { ScanQrCode } from '@onekeyhq/kit/src/views/ScanQrCode/components';
-import type { ITotpHardwareErrorInfo } from '@onekeyhq/kit-bg/src/services/ServiceHardware/ServiceHardwareTotpManager';
+import type { ITotpHardwareErrorInfo } from '@onekeyhq/shared/src/hardware/totpErrors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalDeviceManagementRoutes,
@@ -30,6 +32,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import { TOTP_DEFAULT_MAX_ACCOUNTS } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
 import type { ITotpQrParseErrorCode } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { DeviceManagementTestIDs } from '../../testIDs';
 import { DeviceCommonHeader } from '../DeviceCommonHeader';
@@ -45,6 +48,11 @@ import type {
 
 // Match DeviceDetailsFrame column width on wide viewports (desktop/web).
 const AUTHENTICATOR_CONTENT_MAX_WIDTH = 640;
+
+function SensitiveQrCaptureGuard() {
+  useRecoveryPhraseProtected({ dialogType: 'sensitiveInformation' });
+  return null;
+}
 
 function useAuthenticatorCopy() {
   const intl = useIntl();
@@ -187,6 +195,9 @@ function useAuthenticatorCopy() {
       exportExceedsQrLimit: isZh
         ? '已选账户超出单张静态二维码容量上限，请减少选择。'
         : 'Selected accounts exceed single QR code capacity. Please select fewer accounts.',
+      exportUnsupportedPeriod: isZh
+        ? 'Google 验证器迁移二维码仅支持 30 秒周期账户，请取消勾选非 30 秒周期账户。'
+        : 'Google Authenticator migration QR only supports 30-second TOTP accounts. Deselect accounts with custom periods.',
       exportSessionCountdown: (sec: number) =>
         isZh ? `授权会话将在 ${sec} 秒后过期` : `Session expires in ${sec}s`,
       generateQr: isZh ? '生成二维码' : 'Generate QR Code',
@@ -300,7 +311,8 @@ function useAuthenticatorCopy() {
           default:
             return {
               title: 'Operation Failed',
-              desc: info.message || 'Please check device connection and try again.',
+              desc:
+                info.message || 'Please check device connection and try again.',
             };
         }
       },
@@ -309,7 +321,7 @@ function useAuthenticatorCopy() {
   );
 }
 
-export function DeviceAuthenticatorModal() {
+function DeviceAuthenticatorModalContent() {
   const route = useAppRoute<
     IModalDeviceManagementParamList | ITabDeviceManagementParamList,
     | EModalDeviceManagementRoutes.DeviceAuthenticatorModal
@@ -585,6 +597,7 @@ export function DeviceAuthenticatorModal() {
                   <Checkbox
                     value={selectAllCheckedState}
                     onChange={actions.toggleSelectAllExportAccounts}
+                    shouldStopPropagation
                     testID="device-mgmt-authenticator-export-select-all"
                   />
                 </XStack>
@@ -616,6 +629,7 @@ export function DeviceAuthenticatorModal() {
                         onChange={() =>
                           actions.toggleExportAccount(item.recordId)
                         }
+                        shouldStopPropagation
                         testID={`device-mgmt-authenticator-export-item-${item.recordId}`}
                       />
                     </XStack>
@@ -624,9 +638,16 @@ export function DeviceAuthenticatorModal() {
               </ListItemGroup>
             )}
 
-            {state.exportQrBudget.exceedsLimit ? (
+            {state.exportQrBudget.exceedsLimit ||
+            state.exportValidationError === 'oversized' ? (
               <SizableText size="$bodySm" color="$textCritical">
                 {copy.exportExceedsQrLimit}
+              </SizableText>
+            ) : null}
+
+            {state.exportValidationError === 'unsupported_period' ? (
+              <SizableText size="$bodySm" color="$textCritical">
+                {copy.exportUnsupportedPeriod}
               </SizableText>
             ) : null}
           </YStack>
@@ -845,8 +866,12 @@ export function DeviceAuthenticatorModal() {
     );
   };
 
+  const shouldProtectCapture =
+    state.step === 'import_scan' || state.step === 'export_qr';
+
   return (
     <Page scrollEnabled>
+      {shouldProtectCapture ? <SensitiveQrCaptureGuard /> : null}
       <DeviceCommonHeader title={copy.headerTitle(state.step)} />
       <Page.Body>
         <YStack
@@ -862,6 +887,17 @@ export function DeviceAuthenticatorModal() {
       </Page.Body>
       {renderFooter()}
     </Page>
+  );
+}
+
+export function DeviceAuthenticatorModal() {
+  return (
+    <AccountSelectorProviderMirror
+      config={{ sceneName: EAccountSelectorSceneName.home }}
+      enabledNum={[0]}
+    >
+      <DeviceAuthenticatorModalContent />
+    </AccountSelectorProviderMirror>
   );
 }
 

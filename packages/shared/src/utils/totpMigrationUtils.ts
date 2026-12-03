@@ -203,9 +203,11 @@ class ProtoReader {
 
   readString(): string {
     const bytes = this.readBytes();
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
-      'utf8',
-    );
+    return Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ).toString('utf8');
   }
 
   skipField(wireType: number): void {
@@ -247,7 +249,11 @@ function writeTag(out: number[], fieldNumber: number, wireType: number): void {
   writeVarint(out, (fieldNumber << 3) | wireType);
 }
 
-function writeBytesField(out: number[], fieldNumber: number, bytes: Uint8Array): void {
+function writeBytesField(
+  out: number[],
+  fieldNumber: number,
+  bytes: Uint8Array,
+): void {
   writeTag(out, fieldNumber, 2);
   writeVarint(out, bytes.length);
   for (let i = 0; i < bytes.length; i += 1) {
@@ -255,17 +261,32 @@ function writeBytesField(out: number[], fieldNumber: number, bytes: Uint8Array):
   }
 }
 
-function writeStringField(out: number[], fieldNumber: number, str: string): void {
+function writeStringField(
+  out: number[],
+  fieldNumber: number,
+  str: string,
+): void {
   const bytes = Buffer.from(str, 'utf8');
-  writeBytesField(out, fieldNumber, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  writeBytesField(
+    out,
+    fieldNumber,
+    new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+  );
 }
 
-function writeVarintField(out: number[], fieldNumber: number, value: number): void {
+function writeVarintField(
+  out: number[],
+  fieldNumber: number,
+  value: number,
+): void {
   writeTag(out, fieldNumber, 0);
   writeVarint(out, value);
 }
 
-function normalizeIssuerAndAccount(rawIssuer: string, rawName: string): {
+function normalizeIssuerAndAccount(
+  rawIssuer: string,
+  rawName: string,
+): {
   issuer: string;
   account: string;
 } {
@@ -356,7 +377,9 @@ function decodeBase64Payload(raw: string): Uint8Array | null {
 function parseGoogleMigrationOtpParameter(
   bytes: Uint8Array,
   batchEntryIndex: number,
-): { ok: true; account: IParsedTotpAccount } | { ok: false; code: ITotpQrParseErrorCode; message: string } {
+):
+  | { ok: true; account: IParsedTotpAccount }
+  | { ok: false; code: ITotpQrParseErrorCode; message: string } {
   const reader = new ProtoReader(bytes);
   let secretBytes: Uint8Array | null = null;
   let name = '';
@@ -421,7 +444,11 @@ function parseGoogleMigrationOtpParameter(
     };
   }
 
-  if (rawType === GOOGLE_OTP_TYPE_HOTP || (rawType !== GOOGLE_OTP_TYPE_UNSPECIFIED && rawType !== GOOGLE_OTP_TYPE_TOTP)) {
+  if (
+    rawType === GOOGLE_OTP_TYPE_HOTP ||
+    (rawType !== GOOGLE_OTP_TYPE_UNSPECIFIED &&
+      rawType !== GOOGLE_OTP_TYPE_TOTP)
+  ) {
     wipeUint8Array(secretBytes);
     return {
       ok: false,
@@ -642,7 +669,8 @@ function parseStandardOtpAuthUri(uri: string): ITotpQrParseResult {
     return {
       ok: false,
       code: 'unsupported_entry',
-      message: 'HOTP accounts are not supported. Only TOTP accounts can be imported.',
+      message:
+        'HOTP accounts are not supported. Only TOTP accounts can be imported.',
     };
   }
   if (otpType !== 'totp') {
@@ -743,7 +771,11 @@ function parseStandardOtpAuthUri(uri: string): ITotpQrParseResult {
   let period = TOTP_DEFAULT_PERIOD;
   if (rawPeriod !== undefined) {
     const parsedPeriod = Number(rawPeriod);
-    if (!Number.isInteger(parsedPeriod) || parsedPeriod <= 0 || parsedPeriod > 3600) {
+    if (
+      !Number.isInteger(parsedPeriod) ||
+      parsedPeriod <= 0 ||
+      parsedPeriod > 3600
+    ) {
       wipeUint8Array(secretBytes);
       return {
         ok: false,
@@ -754,7 +786,10 @@ function parseStandardOtpAuthUri(uri: string): ITotpQrParseResult {
     period = parsedPeriod;
   }
 
-  const normalized = normalizeIssuerAndAccount(params.get('issuer') ?? '', label);
+  const normalized = normalizeIssuerAndAccount(
+    params.get('issuer') ?? '',
+    label,
+  );
   if (!normalized.issuer && !normalized.account) {
     wipeUint8Array(secretBytes);
     return {
@@ -856,6 +891,11 @@ export function encodeGoogleAuthenticatorMigrationUri(
 
   const payloadOut: number[] = [];
   for (const item of accounts) {
+    if (item.period !== undefined && item.period !== TOTP_DEFAULT_PERIOD) {
+      throw new OneKeyLocalError(
+        `Google Authenticator migration QR only supports ${TOTP_DEFAULT_PERIOD}-second TOTP periods (got ${item.period}s).`,
+      );
+    }
     const secretBytes = hexToBytes(item.secretHex);
     try {
       const entryBytes = encodeOtpParameter({
@@ -892,6 +932,10 @@ export function encodeGoogleAuthenticatorMigrationUri(
   } finally {
     wipeUint8Array(payloadBytes);
   }
+}
+
+export function measureExportQrUriBytes(uri: string): number {
+  return Buffer.byteLength(uri, 'utf8');
 }
 
 /**
