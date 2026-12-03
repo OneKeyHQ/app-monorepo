@@ -334,16 +334,28 @@ const JIRA_KEY = new RegExp(
  * and only app-monorepo / app-modules PRs may do that, so onekey-i18n PRs
  * carry the keys in their body instead (which it does not scan).
  */
+// Any key-like run in a finished name, also one only followed by more
+// characters (`ok-12ab`), which is how the plan key may extend a branch hint.
+const JIRA_KEY_PREFIX = new RegExp(
+  `(?<![A-Za-z0-9])(${JIRA_PROJECTS.join('|')})-?\\d`,
+  'i',
+);
+
 function stripJiraKeys(branch) {
   const keys = [];
-  const stripped = branch.replace(JIRA_KEY, (_match, project, number) => {
-    const key = `${project.toUpperCase()}-${number}`;
-    if (!keys.includes(key)) keys.push(key);
-    return '';
-  });
-  if (!keys.length) return { branch, keys };
-  return {
-    branch: stripped
+  let current = branch;
+  // Removing a key and its separators can join a new one (`OK-OK-1-2`), so
+  // repeat until nothing is left to remove.
+  for (;;) {
+    let found = false;
+    const stripped = current.replace(JIRA_KEY, (_match, project, number) => {
+      const key = `${project.toUpperCase()}-${number}`;
+      if (!keys.includes(key)) keys.push(key);
+      found = true;
+      return '';
+    });
+    if (!found) break;
+    current = stripped
       .split('/')
       .map((part) =>
         part
@@ -351,16 +363,23 @@ function stripJiraKeys(branch) {
           .replace(/^[-_]+|[-_]+$/g, ''),
       )
       .filter(Boolean)
-      .join('/'),
-    keys,
-  };
+      .join('/');
+  }
+  return { branch: current, keys };
 }
 
 function proposalFor(plan) {
   const approval = plan.approval.slice(0, 12);
   const { branch, keys } = stripJiraKeys(plan.workspace.branch);
-  // A branch named only after an issue keeps a stable, key-free label.
-  const label = branch || `plan-${approval}`;
+  // Names that would still read as a key (an empty branch, or one the hint's
+  // separator rewrite turns into a key, as `OK/1` into `OK-1`) fall back to
+  // stable, key-free ones.
+  const keyFree = (text) => !JIRA_KEY_PREFIX.test(text);
+  const fallback = `plan-${approval}`;
+  const label = branch && keyFree(branch) ? branch : fallback;
+  const hint = branch
+    ? `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`
+    : 'app';
   return {
     title: `feat: app copy from ${label}`,
     body: [
@@ -374,9 +393,7 @@ function proposalFor(plan) {
       ...plan.entries.map((entry) => `- \`${entry.key}\``),
       '',
     ].join('\n'),
-    branchHint: branch
-      ? `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`
-      : 'app',
+    branchHint: keyFree(`${hint}-${approval}`) ? hint : 'app',
     // One branch per approved plan, so a rerun finds the PR it already opened.
     key: approval,
   };

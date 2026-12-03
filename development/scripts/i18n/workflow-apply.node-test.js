@@ -22,6 +22,8 @@ test('stripJiraKeys removes OK issue keys as whole tokens only', () => {
     ['feat/ok-1-x', 'feat/x', ['OK-1']],
     ['fix_ok-12_y', 'fix_y', ['OK-12']],
     ['ok-1-ok-2-x', 'x', ['OK-1', 'OK-2']],
+    // Removing a key can join the separators around another one.
+    ['feat/OK-OK-123-456', 'feat', ['OK-123', 'OK-456']],
     ['yikzero/ok-123', 'yikzero', ['OK-123']],
     ['OK-123', '', ['OK-123']],
     // Without a key the name is left exactly as it was.
@@ -67,6 +69,15 @@ test('the onekey-i18n proposal carries Jira keys only in its body', () => {
       'app-yikzero-hotfix-v6.8.0',
       [],
     ],
+    [
+      'feat/OK-OK-123-456',
+      'feat: app copy from feat',
+      'app-feat',
+      ['OK-123', 'OK-456'],
+    ],
+    // Not a key itself, but the hint's separator rewrite would make `OK-123`.
+    ['feat/OK/123', 'feat: app copy from feat/OK/123', 'app', []],
+    ['yikzero/ok-12a', 'feat: app copy from plan-abcdef012345', 'app', []],
   ];
   for (const [branch, title, branchHint, keys] of cases) {
     const proposal = proposalFor(planOn(branch));
@@ -113,6 +124,15 @@ test('the onekey-i18n proposal carries Jira keys only in its body', () => {
       '',
     ].join('\n'),
   );
+});
+
+test('a plan key that would complete a key in the branch hint is not used', () => {
+  const proposal = proposalFor({
+    ...planOn('feat/ok'),
+    approval: `1234${APPROVAL}`,
+  });
+  assert.equal(proposal.title, 'feat: app copy from feat/ok');
+  assert.equal(centralBranch(proposal), 'i18n/app-1234abcdef01');
 });
 
 test('a rerun of the same plan names the same onekey-i18n branch', () => {
