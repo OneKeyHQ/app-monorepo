@@ -11,10 +11,11 @@ import type { PropsWithChildren } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
+  useDustSweepPreferencesAtom,
   useDustSweepPreferencesPersistAtom,
-  useDustSweepPreferencesV2PersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -57,8 +58,9 @@ function isDefaultSelected(token: IDustSweepToken) {
 function useDustSweepController(params: IDustSweepRouteParams) {
   const isFocused = useRouteIsFocused();
   const [legacyPreferences] = useDustSweepPreferencesPersistAtom();
-  const [preferences, setPreferences] = useDustSweepPreferencesV2PersistAtom();
+  const [preferences] = useDustSweepPreferencesAtom();
   const [localThreshold, setLocalThreshold] = useState<IDustSweepThreshold>();
+  const thresholdReady = preferences.ready || localThreshold !== undefined;
   // Native persistence echoes asynchronously; keep this page's choice immediate.
   const threshold =
     localThreshold ??
@@ -261,7 +263,10 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   // Cached assets remain usable while their first refresh is pending. A
   // post-transaction owner refresh retains its own barrier and exclusions.
   const assetsReady =
-    !!current && assetStatus === 'ready' && !assetsUnavailable;
+    thresholdReady &&
+    !!current &&
+    assetStatus === 'ready' &&
+    !assetsUnavailable;
   const sweptKeys = currentReconciliation?.sweptKeys;
   useEffect(() => {
     if (!selecting || !currentNetworkId || currentNetworkId === networkId)
@@ -288,7 +293,13 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   );
   useEffect(() => {
     // Freeze each displayed selection before background reads can add tokens.
-    if (selecting && current && !selection && !assetsUnavailable)
+    if (
+      thresholdReady &&
+      selecting &&
+      current &&
+      !selection &&
+      !assetsUnavailable
+    )
       setSelection({
         scope: loadParams,
         owner: currentOwner,
@@ -304,6 +315,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     selecting,
     selection,
     threshold,
+    thresholdReady,
   ]);
   const snapshot = useMemo<IDustSweepSnapshot | undefined>(
     () =>
@@ -338,7 +350,12 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       visited.current = undefined;
       return;
     }
-    if (refreshStatus !== 'idle' || visited.current === loadParams) return;
+    if (
+      !thresholdReady ||
+      refreshStatus !== 'idle' ||
+      visited.current === loadParams
+    )
+      return;
     visited.current = loadParams;
     defaultLogger.dex.dustSweep.dustSweepPageVisited({
       page: 'select',
@@ -352,6 +369,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     isFocused,
     loadParams,
     refreshStatus,
+    thresholdReady,
     params.entry,
     visible.length,
     hidden.length,
@@ -372,9 +390,13 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       networkChoiceScope.current = loadParams;
       setLocalThreshold(value);
       setSelection(undefined);
-      void setPreferences({ threshold: value });
+      void backgroundApiProxy.serviceSwap
+        .setDustSweepThreshold(value)
+        .catch(() => {
+          // The background method reports storage errors to the user.
+        });
     },
-    [selecting, setPreferences, loadParams],
+    [selecting, loadParams],
   );
   const toggle = useCallback(
     (key: string) => {
@@ -523,7 +545,8 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     selectedValueUsd,
     canStart,
     isFocused,
-    loadStatus,
+    loadStatus:
+      !thresholdReady && loadStatus === 'ready' ? 'loading' : loadStatus,
     refreshStatus,
     assetStatus,
     retryAssets,

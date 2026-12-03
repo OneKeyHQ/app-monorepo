@@ -27,14 +27,14 @@ export const {
 });
 
 export const {
-  target: dustSweepPreferencesV2PersistAtom,
-  use: useDustSweepPreferencesV2PersistAtom,
+  target: dustSweepPreferencesAtom,
+  use: useDustSweepPreferencesAtom,
 } = globalAtom<{
+  ready: boolean;
   threshold?: IDustSweepThreshold;
 }>({
-  persist: true,
-  name: EAtomNames.dustSweepPreferencesV2PersistAtom,
-  initialValue: {},
+  name: EAtomNames.dustSweepPreferencesAtom,
+  initialValue: { ready: false },
 });
 
 // The stock token issuer the user last picked by hand (normalized, e.g.

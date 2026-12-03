@@ -6,6 +6,7 @@ import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
+import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 
 import { EAtomNames } from './atomNames';
 import {
@@ -27,6 +28,16 @@ import { jotaiDefaultStore } from './utils/jotaiDefaultStore';
 
 import type { ISettingsPersistAtom } from './atoms/settings';
 import type { IJotaiWritableAtomPro } from './types';
+
+// Read-only migration source from earlier builds of the V2 preference.
+const dustSweepPreviewKey = 'g_states_v5:dustSweepPreferencesV2PersistAtom';
+
+function getJotaiStorageKeys() {
+  return [
+    ...Object.values(EAtomNames).map(buildJotaiStorageKey),
+    dustSweepPreviewKey,
+  ];
+}
 
 async function initLocalDbForJotaiIfNeeded() {
   // Web main reads Jotai state from OneKeyGlobalStates IndexedDB. Importing
@@ -75,8 +86,7 @@ async function preloadAtomStorageValues(isTravelModeActive: boolean) {
     // batchMap is null when underlying storage doesn't support batch read (e.g., mobile native)
     if (batchMap) {
       const storageMap = new Map<string, any>();
-      for (const name of Object.values(EAtomNames)) {
-        const key = buildJotaiStorageKey(name);
+      for (const key of getJotaiStorageKeys()) {
         const value = batchMap.get(key);
         storageMap.set(key, value);
       }
@@ -87,8 +97,7 @@ async function preloadAtomStorageValues(isTravelModeActive: boolean) {
   // Fallback: individual reads (extension UI mock storage, mobile native storage)
   const storageMap = new Map<string, any>();
   await Promise.all(
-    Object.values(EAtomNames).map(async (name) => {
-      const key = buildJotaiStorageKey(name);
+    getJotaiStorageKeys().map(async (key) => {
       const value = await onekeyJotaiStorage.getItem(key, undefined);
       storageMap.set(key, value);
     }),
@@ -105,9 +114,7 @@ async function migrateToMMKVIfNeeded() {
   if (!platformEnv.isNative) return;
   if (!('migrateFromAsyncStorage' in onekeyJotaiStorage)) return;
 
-  const allKeys = Object.values(EAtomNames).map((name) =>
-    buildJotaiStorageKey(name),
-  );
+  const allKeys = getJotaiStorageKeys();
   const probeKey = buildJotaiStorageKey(EAtomNames.settingsPersistAtom);
   await (
     onekeyJotaiStorage as {
@@ -116,39 +123,39 @@ async function migrateToMMKVIfNeeded() {
   ).migrateFromAsyncStorage(allKeys, probeKey);
 }
 
-async function migrateDustSweepThreshold(storage: Map<string, unknown>) {
+async function loadDustSweepThreshold(storage: Map<string, unknown>) {
   const legacyKey = buildJotaiStorageKey(
     EAtomNames.dustSweepPreferencesPersistAtom,
   );
   const legacy = storage.get(legacyKey);
-  if (
-    !legacy ||
-    typeof legacy !== 'object' ||
-    !('threshold' in legacy) ||
-    legacy.threshold !== 500
-  ) {
-    return;
-  }
-
-  const versionedKey = buildJotaiStorageKey(
-    EAtomNames.dustSweepPreferencesV2PersistAtom,
-  );
-  const current = storage.get(versionedKey);
-  const currentThreshold =
-    current && typeof current === 'object' && 'threshold' in current
-      ? current.threshold
+  const repairLegacy =
+    legacy && typeof legacy === 'object' && 'threshold' in legacy
+      ? legacy.threshold === 500
+      : false;
+  const preview = storage.get(dustSweepPreviewKey);
+  const previewThreshold =
+    preview && typeof preview === 'object' && 'threshold' in preview
+      ? DUST_SWEEP_THRESHOLDS.find((value) => value === preview.threshold)
       : undefined;
-  if (
-    !DUST_SWEEP_THRESHOLDS.some((threshold) => threshold === currentThreshold)
-  ) {
-    const migrated = { threshold: legacy.threshold };
-    // Preserve the choice before repairing the key that older versions read.
-    await onekeyJotaiStorage.setItem(versionedKey, migrated);
-    storage.set(versionedKey, migrated);
+  const { readDustSweepThreshold } =
+    await import('../../services/ServiceSwap/dustSweepThresholdStorage');
+  const threshold = await readDustSweepThreshold(
+    previewThreshold ?? (repairLegacy ? 500 : undefined),
+  );
+  // Keep the migration source until the independent store confirms the write.
+  try {
+    if (repairLegacy) {
+      const compatible = { threshold: 10 };
+      await onekeyJotaiStorage.setItem(legacyKey, compatible);
+      storage.set(legacyKey, compatible);
+    }
+    if (preview !== undefined) {
+      await onekeyJotaiStorage.removeItem(dustSweepPreviewKey);
+    }
+  } catch (error) {
+    console.error('Failed to clean up legacy Dust Sweep preferences', error);
   }
-  const compatible = { threshold: 10 };
-  await onekeyJotaiStorage.setItem(legacyKey, compatible);
-  storage.set(legacyKey, compatible);
+  return threshold;
 }
 
 let jotaiInitPromise: ReturnType<typeof jotaiInitImpl> | undefined;
@@ -176,12 +183,13 @@ async function jotaiInitImpl() {
     import('./atoms'),
     preloadAtomStorageValues(isTravelModeActive),
   ]);
+  let dustSweepThreshold: IDustSweepThreshold | undefined;
   if (!isTravelModeActive) {
     try {
-      await migrateDustSweepThreshold(preloadedStorage);
+      dustSweepThreshold = await loadDustSweepThreshold(preloadedStorage);
     } catch (error) {
       // The current bundle can use a compatible default and retry next launch.
-      console.error('Failed to migrate Dust Sweep preferences', error);
+      console.error('Failed to load Dust Sweep preferences', error);
     }
   }
 
@@ -257,6 +265,13 @@ async function jotaiInitImpl() {
       >;
       let initValue = atomObj.initialValue;
 
+      if (value.name === EAtomNames.dustSweepPreferencesAtom) {
+        await jotaiDefaultStore.set(atomObj, {
+          ready: true,
+          threshold: dustSweepThreshold,
+        });
+        return;
+      }
       if (!atomObj.persist) {
         return;
       }

@@ -153,7 +153,7 @@ export enum EAtomNames {
 
   // swap
   dustSweepPreferencesPersistAtom = 'dustSweepPreferencesPersistAtom',
-  dustSweepPreferencesV2PersistAtom = 'dustSweepPreferencesV2PersistAtom',
+  dustSweepPreferencesAtom = 'dustSweepPreferencesAtom',
   swapStockIssuerPreferencePersistAtom = 'swapStockIssuerPreferencePersistAtom',
   swapProJumpTokenAtom = 'swapProJumpTokenAtom',
   swapFromMarketJumpTokenAtom = 'swapFromMarketJumpTokenAtom',

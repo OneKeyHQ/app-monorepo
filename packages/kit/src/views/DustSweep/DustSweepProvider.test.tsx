@@ -42,10 +42,12 @@ import {
 import type { IDustSweepState } from './stateMachine';
 
 type ILegacyPreferences = { threshold: 1 | 10 | 100 };
-type IStoredPreferences = { threshold?: IDustSweepThreshold };
+type IStoredPreferences = { ready?: boolean; threshold?: IDustSweepThreshold };
 
-let mockDeferPreferences = false;
-const mockWritePreferences = jest.fn();
+let mockPreferencesReady = true;
+const mockWritePreferences = jest
+  .fn<Promise<void>, [IDustSweepThreshold]>()
+  .mockResolvedValue(undefined);
 const mockWriteLegacyPreferences = jest.fn();
 const mockAddHidden = jest.fn();
 let mockSetPreferences: Dispatch<SetStateAction<IStoredPreferences>>;
@@ -62,9 +64,7 @@ function useMockLegacyPreferences() {
 function useMockPreferences() {
   const result = useState<IStoredPreferences>({});
   mockSetPreferences = result[1];
-  return mockDeferPreferences
-    ? ([result[0], mockWritePreferences] as const)
-    : result;
+  return [{ ready: mockPreferencesReady, ...result[0] }, result[1]] as const;
 }
 
 let mockFocused = true;
@@ -74,7 +74,16 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDustSweepPreferencesPersistAtom: () => useMockLegacyPreferences(),
-  useDustSweepPreferencesV2PersistAtom: () => useMockPreferences(),
+  useDustSweepPreferencesAtom: () => useMockPreferences(),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      setDustSweepThreshold: (value: IDustSweepThreshold) =>
+        mockWritePreferences(value),
+    },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/errors', () => ({
   OneKeyLocalError: Error,
@@ -234,12 +243,12 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   beforeEach(() => {
     invalidateDustSweepNetworksCache(routeParams.walletId);
     jest.clearAllMocks();
+    mockPreferencesReady = true;
     mockLoadNetworks.mockReset();
     mockRefreshNetwork.mockReset();
     mockValidateContexts.mockReset();
     mockValidateContexts.mockResolvedValue([base, ethereum]);
     mockFocused = true;
-    mockDeferPreferences = false;
     mockBatchSequence = 0;
     mockRefreshNetwork.mockImplementation(async ({ entry }) => entry);
     mockUseSession.mockImplementation(useMockSession);
@@ -2068,7 +2077,6 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it('updates the threshold, candidates and selection before persistence echoes back', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
     act(() => result.current.toggle(base.tokens[0].key));
@@ -2135,7 +2143,6 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it('keeps the old threshold compatible when saving $500 for the new bundle', async () => {
-    mockDeferPreferences = true;
     const entry = network('evm--8453', ['25', '250']);
     mockLoadNetworks.mockResolvedValue({
       networks: [entry],
@@ -2151,12 +2158,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     act(() => result.current.selectThreshold(500));
     expect(result.current.selected).toEqual(entry.tokens);
     expect(mockWritePreferences).toHaveBeenCalledTimes(1);
-    expect(mockWritePreferences).toHaveBeenCalledWith({ threshold: 500 });
+    expect(mockWritePreferences).toHaveBeenCalledWith(500);
     expect(mockWriteLegacyPreferences).not.toHaveBeenCalled();
   });
 
   it('keeps the last rapid threshold selection despite stale preference echoes', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
 
@@ -2178,8 +2184,24 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
   });
 
+  it('blocks Convert until the stored threshold has loaded', async () => {
+    mockPreferencesReady = false;
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.current).toEqual(base));
+    expect(result.current.loadStatus).toBe('loading');
+    expect(result.current.canStart).toBe(false);
+    act(() => {
+      result.current.start();
+    });
+    expect(result.current.session.state.snapshot).toBeUndefined();
+
+    act(() => mockSetPreferences({ ready: true, threshold: 500 }));
+    expect(result.current.loadStatus).toBe('ready');
+    expect(result.current.canStart).toBe(true);
+    expect(result.current.selected).toEqual(base.tokens);
+  });
+
   it('uses hydrated preferences until the user chooses a threshold', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
 
@@ -2199,7 +2221,6 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it('preserves manual token choices when persisted preferences hydrate later', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
     act(() => result.current.toggle(base.tokens[0].key));
