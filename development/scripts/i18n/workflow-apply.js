@@ -359,8 +359,8 @@ function stripJiraKeys(branch) {
       .split('/')
       .map((part) =>
         part
-          .replace(/[-_]{2,}/g, (run) => run[0])
-          .replace(/^[-_]+|[-_]+$/g, ''),
+          .replace(/[-_.]{2,}/g, (run) => run[0])
+          .replace(/^[-_.]+|[-_.]+$/g, ''),
       )
       .filter(Boolean)
       .join('/');
@@ -377,9 +377,15 @@ function proposalFor(plan) {
   const keyFree = (text) => !JIRA_KEY_PREFIX.test(text);
   const fallback = `plan-${approval}`;
   const label = branch && keyFree(branch) ? branch : fallback;
-  const hint = branch
-    ? `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`
-    : 'app';
+  const hintOf = (name) => `app-${name.replace(/[^A-Za-z0-9._-]+/g, '-')}`;
+  const hint = branch ? hintOf(branch) : 'app';
+  // `i18n/<hint>-<approval>` must stay a valid git ref; with the hint's
+  // characters only `..` can break it.
+  const branchHint =
+    keyFree(`${hint}-${approval}`) && !hint.includes('..') ? hint : 'app';
+  // What apply named this plan's branch and commit before keys were removed,
+  // so a rerun of a plan an earlier version started finds its PR.
+  const legacyHint = hintOf(plan.workspace.branch);
   return {
     title: `feat: app copy from ${label}`,
     body: [
@@ -393,9 +399,18 @@ function proposalFor(plan) {
       ...plan.entries.map((entry) => `- \`${entry.key}\``),
       '',
     ].join('\n'),
-    branchHint: keyFree(`${hint}-${approval}`) ? hint : 'app',
+    branchHint,
     // One branch per approved plan, so a rerun finds the PR it already opened.
     key: approval,
+    previous:
+      legacyHint === branchHint
+        ? []
+        : [
+            {
+              branchHint: legacyHint,
+              title: `feat: app copy from ${plan.workspace.branch}`,
+            },
+          ],
   };
 }
 

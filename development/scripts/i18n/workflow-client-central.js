@@ -305,7 +305,14 @@ class CentralClient {
    * through the REST git/commits endpoint, so the branch is created first and
    * the commit is added to it.
    */
-  async finalize({ title, body, branchHint = PROJECT_SLUG, key }) {
+  async finalize({
+    title,
+    body,
+    branchHint = PROJECT_SLUG,
+    key,
+    // Names an earlier version of apply gave this plan's branch and commits.
+    previous = [],
+  }) {
     if (this.changed.size === 0) return null;
     const repo = `/repos/${CENTRAL_REPO}`;
     const files = [...this.changed].toSorted();
@@ -313,26 +320,28 @@ class CentralClient {
     const changeId = this.changeId(files, 64);
     const branch = named ?? `i18n/${branchHint}-${changeId.slice(0, 7)}`;
     if (named) {
-      const owner = CENTRAL_REPO.split('/')[0];
-      const [open] = await this.api.get(
-        `${repo}/pulls?state=open&base=${encodeURIComponent(this.base)}&head=${encodeURIComponent(`${owner}:${named}`)}`,
-      );
-      if (open) {
-        // Copy pushed to that PR since would otherwise ride on this approval.
-        const held = await this.commitHoldingChange(repo, named, files, {
-          title,
+      const candidates = [
+        { branch: named, title },
+        ...previous
+          .map((item) => ({
+            branch: `i18n/${item.branchHint}-${key}`,
+            title: item.title,
+          }))
+          .filter((item) => item.branch !== named),
+      ];
+      for (const candidate of candidates) {
+        const reused = await this.reuseOpenPull(repo, candidate, files, {
           changeId,
         });
-        if (!held)
-          throw new Error(
-            `onekey-i18n PR #${open.number} (${named}) no longer holds exactly this plan's change. Review it, then close it or prepare a new plan.`,
-          );
-        await this.checkBranchHead(repo, named, held);
-        const current = await this.api.get(`${repo}/pulls/${open.number}`);
-        this.checkPull(current, held);
-        this.changed.clear();
-        return proposalOf(current, named, held, files);
+        if (reused) return reused;
       }
+      // A branch under an earlier name without an open PR may hold part of
+      // this plan's upload; starting over under the new name would duplicate it.
+      for (const candidate of candidates.slice(1))
+        if (await this.branchExists(repo, candidate.branch))
+          throw new Error(
+            `onekey-i18n branch ${candidate.branch} from an earlier apply of this plan exists without an open PR. Inspect it: open its PR if it holds this change, or delete it if it is stale, then rerun apply.`,
+          );
     }
     const head = (await this.api.get(`${repo}/git/ref/heads/${this.base}`))
       .object.sha;
@@ -430,6 +439,39 @@ class CentralClient {
     this.checkPull(pull, proposed);
     this.changed.clear();
     return proposalOf(pull, branch, proposed, files);
+  }
+
+  /** The open PR of `branch`, reused only while it holds exactly this change. */
+  async reuseOpenPull(repo, { branch, title }, files, { changeId }) {
+    const owner = CENTRAL_REPO.split('/')[0];
+    const [open] = await this.api.get(
+      `${repo}/pulls?state=open&base=${encodeURIComponent(this.base)}&head=${encodeURIComponent(`${owner}:${branch}`)}`,
+    );
+    if (!open) return null;
+    // Copy pushed to that PR since would otherwise ride on this approval.
+    const held = await this.commitHoldingChange(repo, branch, files, {
+      title,
+      changeId,
+    });
+    if (!held)
+      throw new Error(
+        `onekey-i18n PR #${open.number} (${branch}) no longer holds exactly this plan's change. Review it, then close it or prepare a new plan.`,
+      );
+    await this.checkBranchHead(repo, branch, held);
+    const current = await this.api.get(`${repo}/pulls/${open.number}`);
+    this.checkPull(current, held);
+    this.changed.clear();
+    return proposalOf(current, branch, held, files);
+  }
+
+  async branchExists(repo, branch) {
+    try {
+      await this.api.get(`${repo}/git/ref/heads/${branch}`);
+      return true;
+    } catch (error) {
+      if (error.status === 404) return false;
+      throw error;
+    }
   }
 
   async checkBranchHead(repo, branch, expected) {

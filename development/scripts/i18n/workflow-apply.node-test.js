@@ -21,6 +21,8 @@ test('stripJiraKeys removes OK issue keys as whole tokens only', () => {
     ['yikzero/OK-68119-pro2', 'yikzero/pro2', ['OK-68119']],
     ['feat/ok-1-x', 'feat/x', ['OK-1']],
     ['fix_ok-12_y', 'fix_y', ['OK-12']],
+    // Dots around a key must not leave `..`, which no git ref may contain.
+    ['feat/release.OK-123.v680', 'feat/release.v680', ['OK-123']],
     ['ok-1-ok-2-x', 'x', ['OK-1', 'OK-2']],
     // Removing a key can join the separators around another one.
     ['feat/OK-OK-123-456', 'feat', ['OK-123', 'OK-456']],
@@ -78,6 +80,12 @@ test('the onekey-i18n proposal carries Jira keys only in its body', () => {
     // Not a key itself, but the hint's separator rewrite would make `OK-123`.
     ['feat/OK/123', 'feat: app copy from feat/OK/123', 'app', []],
     ['yikzero/ok-12a', 'feat: app copy from plan-abcdef012345', 'app', []],
+    [
+      'feat/release.OK-123.v680',
+      'feat: app copy from feat/release.v680',
+      'app-feat-release.v680',
+      ['OK-123'],
+    ],
   ];
   for (const [branch, title, branchHint, keys] of cases) {
     const proposal = proposalFor(planOn(branch));
@@ -133,6 +141,22 @@ test('a plan key that would complete a key in the branch hint is not used', () =
   });
   assert.equal(proposal.title, 'feat: app copy from feat/ok');
   assert.equal(centralBranch(proposal), 'i18n/app-1234abcdef01');
+});
+
+test('a proposal names the branch and title an earlier apply gave the plan', () => {
+  assert.deepEqual(proposalFor(planOn('feat/x')).previous, []);
+  assert.deepEqual(
+    proposalFor(planOn('yikzero/ok66559-hotfix-v680')).previous,
+    [
+      {
+        branchHint: 'app-yikzero-ok66559-hotfix-v680',
+        title: 'feat: app copy from yikzero/ok66559-hotfix-v680',
+      },
+    ],
+  );
+  assert.deepEqual(proposalFor(planOn('feat/OK/123')).previous, [
+    { branchHint: 'app-feat-OK-123', title: 'feat: app copy from feat/OK/123' },
+  ]);
 });
 
 test('a rerun of the same plan names the same onekey-i18n branch', () => {
