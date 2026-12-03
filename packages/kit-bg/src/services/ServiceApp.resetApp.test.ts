@@ -3027,6 +3027,91 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
+  it('auto-runs the planned Desktop sweep once on cold start without prompting', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
+    await writeAppResetMarker({
+      operationId: 'desktop-auto-sweep-ok',
+      preserveBackupRecovery: false,
+      desktopIndexedDBCleanup: true,
+    });
+
+    const service = new ServiceApp({ backgroundApi: {} });
+    const restart = jest
+      .spyOn(service, 'restartApp')
+      .mockResolvedValue(undefined);
+
+    const [decision, interruptedId] = await Promise.all([
+      service.waitForAppResetDecision(),
+      service.getInterruptedAppResetId(),
+    ]);
+    expect(decision).toBe(false);
+    expect(interruptedId).toBeUndefined();
+    expect(restart).not.toHaveBeenCalled();
+    await expect(readAppResetMarker()).resolves.toBeUndefined();
+  });
+
+  it('falls back to manual continuation without looping when the automatic Desktop sweep fails', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
+    const originalClear = IndexedDBPromised.clearDatabaseForReset;
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockImplementation((factory, name, ...args) => {
+        if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) {
+          return Promise.reject(
+            new OneKeyLocalError('Desktop credential store busy'),
+          );
+        }
+        return originalClear.call(IndexedDBPromised, factory, name, ...args);
+      });
+    await writeAppResetMarker({
+      operationId: 'desktop-auto-sweep-fail',
+      preserveBackupRecovery: false,
+      desktopIndexedDBCleanup: true,
+    });
+
+    const firstBoot = new ServiceApp({ backgroundApi: {} });
+    const firstRestart = jest
+      .spyOn(firstBoot, 'restartApp')
+      .mockResolvedValue(undefined);
+    const firstDecision = firstBoot.waitForAppResetDecision();
+
+    // First boot attempts once, persists the attempted flag, does not restart,
+    // and exposes the operationId for the manual Continue / Cancel prompt.
+    await expect(firstBoot.getInterruptedAppResetId()).resolves.toBe(
+      'desktop-auto-sweep-fail',
+    );
+    expect(firstRestart).not.toHaveBeenCalled();
+    await expect(readAppResetMarker()).resolves.toMatchObject({
+      operationId: 'desktop-auto-sweep-fail',
+      desktopIndexedDBCleanup: true,
+      desktopAutoCleanupAttempted: true,
+    });
+
+    // A subsequent restart does NOT auto-run again (no retry loop).
+    clear.mockClear();
+    const secondBoot = new ServiceApp({ backgroundApi: {} });
+    const secondRestart = jest
+      .spyOn(secondBoot, 'restartApp')
+      .mockResolvedValue(undefined);
+    const secondDecision = secondBoot.waitForAppResetDecision();
+    await expect(secondBoot.getInterruptedAppResetId()).resolves.toBe(
+      'desktop-auto-sweep-fail',
+    );
+    expect(clear).not.toHaveBeenCalled();
+    expect(secondRestart).not.toHaveBeenCalled();
+
+    // Manual Continue completes cleanup and unblocks startup.
+    clear.mockRestore();
+    await expect(
+      secondBoot.resumeInterruptedAppReset('desktop-auto-sweep-fail'),
+    ).resolves.toBe(false);
+    await expect(secondDecision).resolves.toBe(false);
+    await expect(readAppResetMarker()).resolves.toBeUndefined();
+    void firstDecision;
+  });
+
   it('formats recoveryDrain failure without double-wrapping the stage message', async () => {
     const service = new ServiceApp({
       backgroundApi: {

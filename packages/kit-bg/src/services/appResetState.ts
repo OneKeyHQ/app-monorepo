@@ -27,6 +27,7 @@ export type IAppResetMarker = {
   operationId: string;
   preserveBackupRecovery: boolean;
   desktopIndexedDBCleanup?: true;
+  desktopAutoCleanupAttempted?: true;
   walletConnectRuntimeRestarted?: true;
 };
 
