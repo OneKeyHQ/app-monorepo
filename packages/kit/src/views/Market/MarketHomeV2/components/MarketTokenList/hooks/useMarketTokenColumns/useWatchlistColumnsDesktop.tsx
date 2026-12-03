@@ -52,6 +52,7 @@ import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import { getMarketWatchlistRowKind } from '../../utils/marketWatchlistRowKind';
+import { getCopyableMarketTokenAddress } from '../../utils/tokenListHelpers';
 
 import type { IMarketToken } from '../../MarketTokenData';
 import type { IntlShape } from 'react-intl';
@@ -354,7 +355,7 @@ export function WatchlistTokenIdentity({
       subtitle={
         <WatchlistTokenSubtitle
           name={record.name}
-          address={record.address}
+          address={getCopyableMarketTokenAddress(record)}
           copyFrom={copyFrom}
         />
       }

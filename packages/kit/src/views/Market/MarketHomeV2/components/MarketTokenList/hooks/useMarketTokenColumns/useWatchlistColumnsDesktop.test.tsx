@@ -297,6 +297,27 @@ describe('useWatchlistColumnsDesktop', () => {
       expect(line.props.revealed?.props.address).toBe(spotToken.address);
     });
 
+    test('does not reveal a persisted EVM native marker as a contract address', () => {
+      const record = {
+        ...spotToken,
+        name: 'Ethereum',
+        isNative: true,
+        address: '0x0000000000000000000000000000000000000000',
+        quoteAddress: '',
+      };
+      const line = expand<{
+        resting: ReactElement<{ children: string }>;
+        revealed?: ReactElement;
+      }>(subtitleOf(record));
+
+      expect(line.props.resting.props.children).toBe('Ethereum');
+      expect(line.props.revealed).toBeUndefined();
+      const star = renderCell('star', record).props.children as ReactElement<{
+        contractAddress?: string;
+      }>;
+      expect(star.props.contractAddress).toBe(record.address);
+    });
+
     test('still shows a name that repeats the symbol', () => {
       const line = expand<{ resting: ReactElement<{ children: string }> }>(
         subtitleOf({ ...spotToken, name: 'CASHCAT' }),

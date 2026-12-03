@@ -53,6 +53,7 @@ import {
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
 import { getMarketWatchlistRowKind } from '../MarketTokenList/utils/marketWatchlistRowKind';
 import {
+  getCopyableMarketTokenAddress,
   marketTokenKey,
   toMarketRowKey,
 } from '../MarketTokenList/utils/tokenListHelpers';
@@ -443,6 +444,7 @@ export function WebMarketTokenList({
           (item.perpsCoin
             ? watchlist.some((entry) => entry.perpsCoin === item.perpsCoin)
             : watched.has(getMarketWatchlistKey(identity)));
+        const copyableAddress = getCopyableMarketTokenAddress(item);
         const cells = webColumns.map<WebMarketTableCell>((column) => {
           const key = column.key;
           if (key === 'star')
@@ -528,9 +530,9 @@ export function WebMarketTokenList({
             if (kind === 'token') subtitle = item.name?.trim();
             else if (kind === 'perps') subtitle = item.perpsSubtitle;
             const address =
-              kind === 'token' && item.address
+              kind === 'token' && copyableAddress
                 ? accountUtils.shortenAddress({
-                    address: item.address,
+                    address: copyableAddress,
                     leadingLength: 6,
                     trailingLength: 4,
                   })
@@ -989,7 +991,7 @@ export function WebMarketTokenList({
                   style: { fontWeight: 'medium' },
                 },
               ];
-            } else if (!item.address) {
+            } else if (!copyableAddress) {
               secondary = [{ text: '--', tone: 'primary' }];
             }
             return {
@@ -1028,19 +1030,21 @@ export function WebMarketTokenList({
               },
               title: { text: item.symbol },
               secondary,
-              hoverSecondary: [
-                {
-                  text: accountUtils.shortenAddress({
-                    address: item.address,
-                    leadingLength: 6,
-                    trailingLength: 4,
-                  }),
-                },
-              ],
-              hoverActionKey: 'copy',
-              hoverActionLabel: intl.formatMessage({
-                id: ETranslations.global_copy,
-              }),
+              hoverSecondary: copyableAddress
+                ? [
+                    {
+                      text: accountUtils.shortenAddress({
+                        address: copyableAddress,
+                        leadingLength: 6,
+                        trailingLength: 4,
+                      }),
+                    },
+                  ]
+                : undefined,
+              hoverActionKey: copyableAddress ? 'copy' : undefined,
+              hoverActionLabel: copyableAddress
+                ? intl.formatMessage({ id: ETranslations.global_copy })
+                : undefined,
               badges: item.communityRecognized
                 ? [
                     {
@@ -1274,10 +1278,12 @@ export function WebMarketTokenList({
         return;
       }
       if (event.actionKey === 'copy') {
-        copyText(item.address);
+        const copyableAddress = getCopyableMarketTokenAddress(item);
+        if (!copyableAddress) return;
+        copyText(copyableAddress);
         defaultLogger.dex.actions.dexCopyCA({
           copyFrom,
-          copiedContent: item.address,
+          copiedContent: copyableAddress,
         });
         return;
       }

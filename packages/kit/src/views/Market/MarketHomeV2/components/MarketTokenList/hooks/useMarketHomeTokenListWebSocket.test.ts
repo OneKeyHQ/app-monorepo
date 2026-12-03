@@ -183,4 +183,36 @@ describe('market home token list websocket helpers', () => {
       address: '',
     });
   });
+
+  test.each(['', 'native'])(
+    'uses the native quote alias %j throughout the live update',
+    (quoteAddress) => {
+      const token = buildToken({
+        address: '0x0000000000000000000000000000000000000000',
+        quoteAddress,
+        isNative: true,
+      });
+      const subscriptions = buildMarketHomeTokenSubscriptions({
+        tokens: [token],
+      });
+      const subscription = findMatchingSubscription({
+        subscriptions,
+        payload: {
+          channel: 'ohlcv',
+          tokenAddress: quoteAddress,
+          networkId: token.networkId,
+          data: { address: quoteAddress, c: 2, unixTime: 3600 },
+        },
+      });
+      expect(subscription?.address).toBe(quoteAddress);
+      expect(
+        applyMarketTokenListLiveOverrides({
+          tokens: [token],
+          liveTokenOverrides: [
+            { networkId: token.networkId, address: quoteAddress, price: 2 },
+          ],
+        })[0],
+      ).toMatchObject({ address: token.address, price: 2 });
+    },
+  );
 });

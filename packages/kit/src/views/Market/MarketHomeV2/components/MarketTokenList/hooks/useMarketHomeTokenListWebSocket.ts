@@ -78,8 +78,12 @@ function normalizeAddress({
 function getTokenLiveOverrideKey({
   networkId,
   address,
-}: Pick<IMarketToken, 'networkId' | 'address'>) {
-  return `${networkId}:${normalizeAddress({ networkId, address })}`;
+  quoteAddress,
+}: Pick<IMarketToken, 'networkId' | 'address' | 'quoteAddress'>) {
+  return `${networkId}:${normalizeAddress({
+    networkId,
+    address: quoteAddress ?? address,
+  })}`;
 }
 
 function getTokenSubscriptionKey({
@@ -137,7 +141,7 @@ export function buildMarketHomeTokenSubscriptions({
     if (!token.perpsCoin && token.networkId) {
       const subscription = {
         networkId: token.networkId,
-        address: token.address,
+        address: token.quoteAddress ?? token.address,
         symbol: token.symbol,
         chartType,
         currency,

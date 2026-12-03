@@ -177,7 +177,7 @@ it.each([true, false])(
       ...(hasContractQuote
         ? [{ address: contractAddress, symbol: 'USDT', isNative: false }]
         : []),
-      { address: '', symbol: 'NEAR', isNative: true },
+      { address: '', quoteAddress: 'native', symbol: 'NEAR', isNative: true },
       { address: '0xaave', symbol: 'AAVE', isNative: false },
     ]);
     expect(new Set(result.current.data.map((item) => item.id)).size).toBe(

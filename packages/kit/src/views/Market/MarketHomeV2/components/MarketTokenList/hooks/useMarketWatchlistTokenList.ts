@@ -701,7 +701,11 @@ export function useMarketWatchlistTokenList({
             sortIndex: sortIndex ?? 0,
           },
         );
-        const spotToken = { ...token, stockId: undefined };
+        const spotToken = {
+          ...token,
+          quoteAddress: quote.address,
+          stockId: undefined,
+        };
         return { ...spotToken, id: marketTokenKey(spotToken) };
       })
       .filter((item) => item !== undefined);
