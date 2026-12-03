@@ -5,8 +5,8 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   LazyTooltip,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -841,9 +841,8 @@ function TokenDetailsOverview(props: IProps) {
     <Stack mx="$-2">
       {isWatchOnly ? (
         <Stack pt="$5" px="$5">
-          <Alert
+          <Notice
             type="warning"
-            icon="ErrorOutline"
             title={intl.formatMessage({
               id: ETranslations.watch_only_alert_do_not_send,
             })}

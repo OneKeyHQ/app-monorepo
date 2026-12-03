@@ -302,7 +302,7 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
-    Alert: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
+    Notice: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
       <button data-testid="stake-assets-retry" onClick={action?.onPrimaryPress}>
         Retry
       </button>
@@ -456,7 +456,7 @@ jest.mock('../../../hooks/useEtherFiLegacyActionGuard', () => ({
 jest.mock('../../../hooks/useFitModalHeight', () => ({
   easeModalHeightChanges: jest.fn(),
 }));
-jest.mock('../../../router', () => ({
+jest.mock('@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect', () => ({
   preloadEarnPayWithTokenSelect: jest.fn(async () => undefined),
 }));
 jest.mock('../../../components/EarnRiskWarningDialog', () => ({

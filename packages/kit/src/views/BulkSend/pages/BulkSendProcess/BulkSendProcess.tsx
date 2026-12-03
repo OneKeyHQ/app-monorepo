@@ -6,9 +6,9 @@ import { isNil, isUndefined } from 'lodash';
 import { type IntlShape, useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -1163,8 +1163,7 @@ function BulkSendProcessContent({
           <Stack px="$5" $gtMd={{ px: '$0' }}>
             <BulkSendHeader bulkSendMode={bulkSendMode} />
             {progressState !== EBulkSendProgressState.Finished ? (
-              <Alert
-                icon="InfoCircleOutline"
+              <Notice
                 title={intl.formatMessage({
                   id: ETranslations.wallet_bulk_send_alert_keep_page_active,
                 })}

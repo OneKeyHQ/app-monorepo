@@ -13,10 +13,11 @@ import {
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Alert, Spinner, Toast, YStack, useMedia } from '@onekeyhq/components';
+import { Notice, Spinner, Toast, YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
 import {
   isUnsupportedAaveNativeReserve,
@@ -127,7 +128,6 @@ import { useEtherFiStakeApproval } from '../../../hooks/useEtherFiStakeApproval'
 import { easeModalHeightChanges } from '../../../hooks/useFitModalHeight';
 import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
-import { preloadEarnPayWithTokenSelect } from '../../../router';
 import {
   resolveEarnStakeRequestSymbol,
   resolveEarnStakeType,
@@ -826,7 +826,7 @@ const StakeSectionContent = ({
   const isRecoveryBlocked = Boolean(destination && !handoff);
   const pendingDestinationNotice =
     destination && destination.status !== 'preparing' ? (
-      <Alert
+      <Notice
         type="warning"
         title={intl.formatMessage({
           id: ETranslations.earn_pending_transactions_data_out_of_sync,
@@ -2718,7 +2718,7 @@ const StakeSectionContent = ({
     retainedView = <Spinner />;
   } else if (needsRetainedValidation && retained.status === 'unavailable') {
     retainedView = (
-      <Alert
+      <Notice
         type="critical"
         title={intl.formatMessage({
           id: ETranslations.global_an_error_occurred,
@@ -2769,7 +2769,7 @@ const StakeSectionContent = ({
       depositTokenToBuy.decimals < 0
     ) {
       return renderPayForm(
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
@@ -3084,7 +3084,7 @@ const StakeSectionContent = ({
               selectedStakeApproval.error ? (
                 <>
                   {stakeBeforeFooter}
-                  <Alert
+                  <Notice
                     type="critical"
                     title={intl.formatMessage({
                       id: ETranslations.global_an_error_occurred,

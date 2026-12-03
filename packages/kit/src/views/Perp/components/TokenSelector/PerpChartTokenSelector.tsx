@@ -97,6 +97,8 @@ export type IPerpChartTokenItem = IPerpTokenSelection & {
   label: string;
   dexLabel?: string;
   tokenImageUris: string[];
+  /** The size decimals its price precision follows from. */
+  szDecimals?: number;
 };
 
 export interface IPerpChartTokenUniverse {
@@ -108,14 +110,15 @@ export interface IPerpChartTokenUniverse {
 }
 
 // Labels as the panel's own header shows them.
-function toPerpItem(coin: string): IPerpChartTokenItem {
-  const { displayName, dexLabel } = parseDexCoin(coin);
+function toPerpItem(asset: IPerpsUniverse): IPerpChartTokenItem {
+  const { displayName, dexLabel } = parseDexCoin(asset.name);
   return {
     mode: 'perp',
-    coin,
+    coin: asset.name,
     label: `${displayName}USDC`,
     dexLabel,
-    tokenImageUris: getHyperliquidTokenImageUris(coin),
+    tokenImageUris: getHyperliquidTokenImageUris(asset.name),
+    szDecimals: asset.szDecimals,
   };
 }
 
@@ -125,6 +128,7 @@ function toSpotItem(universe: ISpotUniverse): IPerpChartTokenItem {
     coin: universe.name,
     label: formatSpotPairDisplayName(universe.baseName, universe.quoteName),
     tokenImageUris: [getHyperliquidTokenImageUrl(universe.baseName)],
+    szDecimals: universe.baseSzDecimals,
   };
 }
 
@@ -142,6 +146,7 @@ export function getPerpChartTokenItems({
   perpFavorites,
   spotFavorites,
   favoritesOrder,
+  onlyMode,
 }: {
   universe: IPerpChartTokenUniverse;
   /** The volumes to rank the perps by. */
@@ -150,13 +155,17 @@ export function getPerpChartTokenItems({
   perpFavorites: string[];
   spotFavorites: string[];
   favoritesOrder: ITokenSelectorFavoriteOrderEntry[];
+  /** Only the perps or the spot pairs, picked before the list is cut. */
+  onlyMode?: IPerpChartTokenItem['mode'];
 }): IPerpChartTokenItem[] {
+  const isListed = (item: IPerpChartTokenItem) =>
+    !onlyMode || item.mode === onlyMode;
   const perps = universe.perpsByDex
     .flatMap((assets, dexIndex) =>
       assets
         .filter((asset) => !asset.isDelisted)
         .map((asset) => ({
-          item: toPerpItem(asset.name),
+          item: toPerpItem(asset),
           volume:
             Number(
               assetCtxsByDex[dexIndex]?.[toCtxIndex(asset.assetId, dexIndex)]
@@ -195,6 +204,7 @@ export function getPerpChartTokenItems({
       ),
       ...spot,
     ]
+      .filter(isListed)
       .toSorted((a, b) => rank(a) - rank(b))
       .slice(0, MAX_ITEMS);
   }
@@ -215,11 +225,13 @@ export function getPerpChartTokenItems({
   return [
     ...favorites,
     ...perps.filter((item) => !favoritePerps.has(item.coin)),
-  ].slice(0, MAX_ITEMS);
+  ]
+    .filter(isListed)
+    .slice(0, MAX_ITEMS);
 }
 
 // Already cached by the Perps page, so this resolves at once.
-async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
+export async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
   const { serviceHyperliquid } = backgroundApiProxy;
   const [{ universesByDex }, { universes }, aliases, spotAssetCtxs] =
     await Promise.all([

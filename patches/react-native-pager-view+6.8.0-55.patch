@@ -1,0 +1,219 @@
+diff --git a/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js b/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
+index a8de378..5fe8fec 100644
+--- a/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
++++ b/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
+@@ -123,6 +123,7 @@ export class CollapsiblePagerView extends React.PureComponent {
+         this.forceUpdate();
+       }
+     }
++    this.measureChrome();
+     this.scheduleScrollConfiguration();
+     this.syncFallbackHeader();
+     this.notifyMountedPagesChanged();
+@@ -253,24 +254,31 @@ export class CollapsiblePagerView extends React.PureComponent {
+     if (this.disposed || this.chromeMeasureFrame !== null || typeof requestAnimationFrame !== "function") return;
+     this.chromeMeasureFrame = requestAnimationFrame(() => {
+       this.chromeMeasureFrame = null;
+-      const header = this.headerContent;
+-      const sticky = this.stickyContent;
+-      const nextHeader = header?.isConnected ? Math.max(0, header.getBoundingClientRect().height) : 0;
+-      const nextSticky = sticky?.isConnected ? Math.max(0, sticky.getBoundingClientRect().height) : 0;
+-      const headerChanged = this.measuredHeaderHeight !== nextHeader || this.headerMeasured !== Boolean(header?.isConnected);
+-      const stickyChanged = this.measuredStickyHeight !== nextSticky || this.stickyMeasured !== Boolean(sticky?.isConnected);
+-      this.measuredHeaderHeight = nextHeader;
+-      this.measuredStickyHeight = nextSticky;
+-      this.headerMeasured = Boolean(header?.isConnected);
+-      this.stickyMeasured = Boolean(sticky?.isConnected);
+-      this.syncToolbar();
+-      this.syncTabColors();
+-      if (headerChanged || stickyChanged) {
+-        this.forceUpdate();
+-        this.scheduleScrollConfiguration();
+-      }
++      this.measureChrome();
+     });
+   };
++
++  // OneKey patch: also measured in the commit that mounts the header, so
++  // the first frame already places the tab bar under it (a frame measured
++  // later painted the tab bar at the top, then dropped it by the header).
++  measureChrome = () => {
++    const header = this.headerContent;
++    const sticky = this.stickyContent;
++    const nextHeader = header?.isConnected ? Math.max(0, header.getBoundingClientRect().height) : 0;
++    const nextSticky = sticky?.isConnected ? Math.max(0, sticky.getBoundingClientRect().height) : 0;
++    const headerChanged = this.measuredHeaderHeight !== nextHeader || this.headerMeasured !== Boolean(header?.isConnected);
++    const stickyChanged = this.measuredStickyHeight !== nextSticky || this.stickyMeasured !== Boolean(sticky?.isConnected);
++    this.measuredHeaderHeight = nextHeader;
++    this.measuredStickyHeight = nextSticky;
++    this.headerMeasured = Boolean(header?.isConnected);
++    this.stickyMeasured = Boolean(sticky?.isConnected);
++    this.syncToolbar();
++    this.syncTabColors();
++    if (headerChanged || stickyChanged) {
++      this.forceUpdate();
++      this.scheduleScrollConfiguration();
++    }
++  };
+   onPageBridge = (key, bridge) => {
+     if (bridge) {
+       this.pageBridges.set(key, bridge);
+@@ -1012,8 +1020,27 @@ export class CollapsiblePagerView extends React.PureComponent {
+     if (this.headerSlot) this.headerSlot.style.transform = transform;
+     if (this.stickySlot) this.stickySlot.style.transform = transform;
+   };
++  activePageNeedsInsets() {
++    if (this.props.externalScrollHost !== undefined) return false;
++    const element = this.pageScrollElement(this.state.selectedPage);
++    if (!element?.isConnected) return false;
++    if (this.configuredScrollElement?.element !== element) return true;
++    const style = timelineStyle(element);
++    return style.getPropertyValue(PAGER_HEADER_INSET) !== `${this.headerHeight}px` || style.getPropertyValue(PAGER_STICKY_INSET) !== `${this.stickyHeaderHeight}px`;
++  }
+   scheduleScrollConfiguration() {
+-    if (this.disposed || this.configureFrame !== null) return;
++    if (this.disposed) return;
++    // OneKey patch: a page without its insets would paint once at the
++    // pager's top and then drop below the header; set them before that frame.
++    if (this.activePageNeedsInsets()) {
++      if (this.configureFrame !== null) {
++        cancelAnimationFrame(this.configureFrame);
++        this.configureFrame = null;
++      }
++      this.configureActiveScrollElement();
++      return;
++    }
++    if (this.configureFrame !== null) return;
+     if (typeof requestAnimationFrame === "function") {
+       this.configureFrame = requestAnimationFrame(this.configureActiveScrollElement);
+     } else {
+@@ -1099,6 +1126,9 @@ export class CollapsiblePagerView extends React.PureComponent {
+         }
+         this.restorePageOffset(position);
+       };
++      // OneKey patch: before the frame as well, so the header does not show
++      // the new page at its top for a frame before its offset lands.
++      restore();
+       if (typeof requestAnimationFrame === "function") {
+         requestAnimationFrame(restore);
+       } else {
+diff --git a/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx b/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
+index f8a9a74..df95350 100644
+--- a/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
++++ b/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
+@@ -309,6 +309,7 @@ export class CollapsiblePagerView extends React.PureComponent<
+         this.forceUpdate();
+       }
+     }
++    this.measureChrome();
+     this.scheduleScrollConfiguration();
+     this.syncFallbackHeader();
+     this.notifyMountedPagesChanged();
+@@ -460,33 +461,40 @@ export class CollapsiblePagerView extends React.PureComponent<
+       return;
+     this.chromeMeasureFrame = requestAnimationFrame(() => {
+       this.chromeMeasureFrame = null;
+-      const header = this.headerContent;
+-      const sticky = this.stickyContent;
+-      const nextHeader = header?.isConnected
+-        ? Math.max(0, header.getBoundingClientRect().height)
+-        : 0;
+-      const nextSticky = sticky?.isConnected
+-        ? Math.max(0, sticky.getBoundingClientRect().height)
+-        : 0;
+-      const headerChanged =
+-        this.measuredHeaderHeight !== nextHeader ||
+-        this.headerMeasured !== Boolean(header?.isConnected);
+-      const stickyChanged =
+-        this.measuredStickyHeight !== nextSticky ||
+-        this.stickyMeasured !== Boolean(sticky?.isConnected);
+-      this.measuredHeaderHeight = nextHeader;
+-      this.measuredStickyHeight = nextSticky;
+-      this.headerMeasured = Boolean(header?.isConnected);
+-      this.stickyMeasured = Boolean(sticky?.isConnected);
+-      this.syncToolbar();
+-      this.syncTabColors();
+-      if (headerChanged || stickyChanged) {
+-        this.forceUpdate();
+-        this.scheduleScrollConfiguration();
+-      }
++      this.measureChrome();
+     });
+   };
+ 
++  // OneKey patch: also measured in the commit that mounts the header, so
++  // the first frame already places the tab bar under it (a frame measured
++  // later painted the tab bar at the top, then dropped it by the header).
++  private measureChrome = () => {
++    const header = this.headerContent;
++    const sticky = this.stickyContent;
++    const nextHeader = header?.isConnected
++      ? Math.max(0, header.getBoundingClientRect().height)
++      : 0;
++    const nextSticky = sticky?.isConnected
++      ? Math.max(0, sticky.getBoundingClientRect().height)
++      : 0;
++    const headerChanged =
++      this.measuredHeaderHeight !== nextHeader ||
++      this.headerMeasured !== Boolean(header?.isConnected);
++    const stickyChanged =
++      this.measuredStickyHeight !== nextSticky ||
++      this.stickyMeasured !== Boolean(sticky?.isConnected);
++    this.measuredHeaderHeight = nextHeader;
++    this.measuredStickyHeight = nextSticky;
++    this.headerMeasured = Boolean(header?.isConnected);
++    this.stickyMeasured = Boolean(sticky?.isConnected);
++    this.syncToolbar();
++    this.syncTabColors();
++    if (headerChanged || stickyChanged) {
++      this.forceUpdate();
++      this.scheduleScrollConfiguration();
++    }
++  };
++
+   private onPageBridge = (key: string, bridge: WebCollapsiblePagerPageBridge | null) => {
+     if (bridge) {
+       this.pageBridges.set(key, bridge);
+@@ -1456,8 +1464,31 @@ export class CollapsiblePagerView extends React.PureComponent<
+     if (this.stickySlot) this.stickySlot.style.transform = transform;
+   };
+ 
++  private activePageNeedsInsets() {
++    if (this.props.externalScrollHost !== undefined) return false;
++    const element = this.pageScrollElement(this.state.selectedPage);
++    if (!element?.isConnected) return false;
++    if (this.configuredScrollElement?.element !== element) return true;
++    const style = timelineStyle(element);
++    return (
++      style.getPropertyValue(PAGER_HEADER_INSET) !== `${this.headerHeight}px` ||
++      style.getPropertyValue(PAGER_STICKY_INSET) !== `${this.stickyHeaderHeight}px`
++    );
++  }
++
+   private scheduleScrollConfiguration() {
+-    if (this.disposed || this.configureFrame !== null) return;
++    if (this.disposed) return;
++    // OneKey patch: a page without its insets would paint once at the
++    // pager's top and then drop below the header; set them before that frame.
++    if (this.activePageNeedsInsets()) {
++      if (this.configureFrame !== null) {
++        cancelAnimationFrame(this.configureFrame);
++        this.configureFrame = null;
++      }
++      this.configureActiveScrollElement();
++      return;
++    }
++    if (this.configureFrame !== null) return;
+     if (typeof requestAnimationFrame === "function") {
+       this.configureFrame = requestAnimationFrame(
+         this.configureActiveScrollElement
+@@ -1581,6 +1612,9 @@ export class CollapsiblePagerView extends React.PureComponent<
+           }
+           this.restorePageOffset(position);
+         };
++        // OneKey patch: before the frame as well, so the header does not show
++        // the new page at its top for a frame before its offset lands.
++        restore();
+         if (typeof requestAnimationFrame === "function") {
+           requestAnimationFrame(restore);
+         } else {
