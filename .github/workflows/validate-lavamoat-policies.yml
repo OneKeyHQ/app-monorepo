@@ -233,8 +233,6 @@ jobs:
     if: ${{ needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web
     steps:
       - uses: actions/checkout@v4
         with:
@@ -280,6 +278,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web
         run: yarn lavamoat:policy:web
 
       - name: Check working tree
@@ -303,6 +302,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web
         run: yarn lavamoat:build:web
 
       - name: Verify protected Web startup and deep links
@@ -333,8 +333,6 @@ jobs:
     if: ${{ needs.changes.outputs.desktop == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-desktop
     steps:
       - uses: actions/checkout@v4
         with:
@@ -380,6 +378,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-desktop
         run: yarn lavamoat:policy:desktop-renderer
 
       - name: Check working tree
@@ -403,6 +402,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-desktop
         run: |
           yarn lavamoat:build:desktop-renderer
           NODE_OPTIONS='--max_old_space_size=4096' yarn workspace @onekeyhq/desktop build:main
@@ -438,8 +438,6 @@ jobs:
     if: ${{ needs.changes.outputs.ext == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-ext
     steps:
       - uses: actions/checkout@v4
         with:
@@ -484,6 +482,7 @@ jobs:
       - name: Generate Extension LavaMoat policies
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-ext
         run: |
           yarn lavamoat:policy:ext-pages
           yarn lavamoat:policy:ext-background
@@ -509,6 +508,7 @@ jobs:
       - name: Build protected Extension bundles
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-ext
         run: |
           yarn lavamoat:build:ext-pages
           yarn lavamoat:build:ext-background
@@ -544,8 +544,6 @@ jobs:
     if: ${{ needs.changes.outputs.web_embed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web-embed
     steps:
       - uses: actions/checkout@v4
         with:
@@ -590,6 +588,7 @@ jobs:
       - name: Generate Web Embed LavaMoat policy
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web-embed
         run: yarn lavamoat:policy:web-embed
 
       - name: Check working tree
@@ -613,6 +612,7 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           WEB_EMBED_SKIP_POSTBUILD: 'true'
+          ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web-embed
         run: yarn lavamoat:build:web-embed
 
       - name: Verify protected Web Embed navigation and lazy API dispatch
