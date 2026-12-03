@@ -653,6 +653,9 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: yarn install --immutable
 
+      - name: Install Chromium for protected runtime validation
+        run: yarn exec playwright-core install --with-deps chromium
+
       - name: Allow the installed browsers to create their namespace sandboxes
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
