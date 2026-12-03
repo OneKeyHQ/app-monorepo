@@ -246,14 +246,6 @@ const TIME_FIELDS: Record<string, ISignatureConfirmPageTimeRole> = {
   expiry: 'orderExpiry',
 };
 
-// Where these requests are about the contract itself, their details stay on the page instead of folding.
-const DETAILS_ON_PAGE = new Set([
-  'deployContract',
-  'transferOwnership',
-  'pushMultiSignature',
-  'multiSignature',
-]);
-
 const EVM_ADDRESS = /^0x[\da-f]{40}$/i;
 
 // A Safe transaction the multisig account is asked to sign: the address it calls and the coin it sends, read from the
@@ -763,12 +755,22 @@ export function buildSignatureConfirmPageModel(
     hero.push({ kind: 'unreadable' });
   }
 
-  // Show more holds the technical details. The wallet's own coin sends and revokes have none worth a look; a few requests
-  // about a contract itself keep them on the page. Where the page can't say what a request changes, the contract it calls
-  // is all there is to go on, so that stays on the page too.
+  // What is on the page and what folds under Show more, the same for every request. On the page: the frame (network, fee,
+  // rent, from), what happens (the hero, how long an approval or an order lasts) and everyone the request deals with (its
+  // parties, the contracts the server lists, anything flagged). Under Show more: how it is done (the token ID, the method,
+  // other times, the raw data and nonce, a described message). A request about an account or code itself keeps its
+  // details on the page, and one a device must confirm keeps everything there; the wallet's own sends and revokes have
+  // nothing to fold but a nonce to change.
   const isWalletOwn = !input.origin;
-  const isUnread = hero.length === 1 && hero[0].kind === 'unreadable';
+  const isWalletOwnSimple =
+    isTransaction &&
+    isWalletOwn &&
+    (parseType === 'send' || parseType === 'revokeApproval');
   const singleNft = nfts.length === 1 ? nfts[0] : undefined;
+  // The address the request calls, where the server names none: who the request deals with if nobody else is named. Where
+  // someone is, the page already says who it deals with, and the address (the token an approval or a send is about) is
+  // left out, as today's page leaves it.
+  let calledAddress: ISignatureConfirmPageRow | undefined;
   if (
     isTransaction &&
     contracts.length === 0 &&
@@ -783,17 +785,30 @@ export function buildSignatureConfirmPageModel(
         row.kind === 'address' && isSameAddress(row.address, input.toAddress),
     )
   ) {
-    contracts.push({
+    calledAddress = {
       kind: 'address',
       role: 'contract',
       label: '',
       address: input.toAddress,
       tags: [],
       isNavigable: true,
-    });
+    };
   }
+  // The hero names an account (a new owner, the multisig) or code (a deploy): what the request does is in its details, the
+  // contract it changes among them.
+  const isAboutAccountOrCode = hero.some(
+    (line) => line.kind === 'account' || line.kind === 'text',
+  );
+  const isAnyoneNamed =
+    counterparts.length > 0 ||
+    recipients.length > 0 ||
+    hero.some((line) => line.kind === 'account');
+  const isCalledOnPage =
+    Boolean(calledAddress) && (!isAnyoneNamed || isAboutAccountOrCode);
+  // The wallet's own send names the token it sends, which the page already shows.
+  const contractsOnPage = isWalletOwnSimple ? [] : contracts;
   let more: ISignatureConfirmPageRow[] = [
-    ...(isUnread ? [] : contracts),
+    ...(isWalletOwnSimple ? contracts : []),
     ...(singleNft?.nft.itemId
       ? [{ kind: 'tokenId' as const, value: singleNft.nft.itemId }]
       : []),
@@ -807,11 +822,7 @@ export function buildSignatureConfirmPageModel(
   } else if (isDescribedSignature) {
     more.push({ kind: 'message' });
   }
-  if (
-    isTransaction &&
-    isWalletOwn &&
-    (parseType === 'send' || parseType === 'revokeApproval')
-  ) {
+  if (isWalletOwnSimple) {
     // An NFT the wallet sends still names its contract and token ID.
     more =
       parseType === 'send' && singleNft
@@ -832,9 +843,10 @@ export function buildSignatureConfirmPageModel(
     ...counterparts,
     ...approvalTimes,
     ...flaggedContracts,
-    ...(isUnread ? contracts : []),
+    ...contractsOnPage,
+    ...(isCalledOnPage && calledAddress ? [calledAddress] : []),
   ];
-  if (input.isDeviceSigned || DETAILS_ON_PAGE.has(parseType ?? '')) {
+  if (input.isDeviceSigned || isAboutAccountOrCode) {
     rows.push(...more);
     more = [];
   }

@@ -234,7 +234,7 @@ const EXPECTED: Record<
       'from',
       'spender 0x68b3… [Uniswap, Initial interact]',
     ],
-    more: ['contract 0xaf88…', 'data'],
+    more: ['data'],
   },
   // Approve to a wallet
   approve_eoa: {
@@ -246,7 +246,7 @@ const EXPECTED: Record<
       'from',
       'spender 0x7099… [EOA!, Initial interact]',
     ],
-    more: ['contract 0xaf88…', 'data'],
+    more: ['data'],
   },
   // T1.5 Approve · unlimited
   approve_max: {
@@ -258,33 +258,39 @@ const EXPECTED: Record<
       'from',
       'spender 0x68b3… [Uniswap, Initial interact]',
     ],
-    more: ['contract 0xaf88…', 'data'],
+    more: ['data'],
   },
   // T5.2 ApproveNft
   approve_nft: {
     title: 'approval',
     hero: ['approve BoredApeYachtClub'],
     rows: ['network', 'fee', 'from', 'spender 0x1e00… [OpenSea]'],
-    more: ['contract 0xbc4c…', 'tokenId 1', 'data'],
+    more: ['tokenId 1', 'data'],
   },
   // T2.3 Bridge
   bridge: {
     title: 'contractInteraction',
     hero: ['−0.0001 ETH'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x0000… [Arbitrum, Initial interact]',
-      'operation withdrawEth',
-      'data',
     ],
+    more: ['operation withdrawEth', 'data'],
   },
   // T2.8 BulkSend
   bulk_send: {
     title: 'send',
     hero: ['−0.00005 ETH'],
-    rows: ['network', 'fee', 'from'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0xd152… [Disperse.app, Interacted before]',
+    ],
     recipients: ['0x7099… 0.00002 ETH', '0x3e5c… 0.00003 ETH [Contract]'],
-    more: ['contract 0xd152… [Disperse.app, Interacted before]', 'data'],
+    more: ['data'],
   },
   // T5.10 CancelTx
   cancel: {
@@ -379,28 +385,39 @@ const EXPECTED: Record<
     title: 'approval',
     hero: ['collection BoredApeYachtClub'],
     rows: ['network', 'fee', 'from', 'spender 0x1e00… [OpenSea]'],
-    more: ['contract 0xbc4c…', 'data'],
+    more: ['data'],
   },
   // T1.4 NftSend
   nft_send: {
     title: 'send',
     hero: ['−BoredApeYachtClub'],
     rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
-    more: ['contract 0xbc4c…', 'tokenId 1'],
+    more: ['tokenId 1'],
   },
   // (3) order paid to another address
   order_other: {
     title: 'order',
     hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH to 0x7099…'],
-    rows: ['network', 'orderExpiry', 'from', 'recipient 0x7099…'],
-    more: ['contract 0x9008… [CoW Protocol, Initial interact]', 'message'],
+    rows: [
+      'network',
+      'orderExpiry',
+      'from',
+      'recipient 0x7099…',
+      'contract 0x9008… [CoW Protocol, Initial interact]',
+    ],
+    more: ['message'],
   },
   // T1.11 SignOrder (receiver = you)
   order_self: {
     title: 'order',
     hero: ['sell 100 USDC', 'buyAtLeast 0.03 WETH'],
-    rows: ['network', 'orderExpiry', 'from'],
-    more: ['contract 0x9008… [CoW Protocol, Initial interact]', 'message'],
+    rows: [
+      'network',
+      'orderExpiry',
+      'from',
+      'contract 0x9008… [CoW Protocol, Initial interact]',
+    ],
+    more: ['message'],
   },
   // S2.20 PermitWallet
   permit2_eoa: {
@@ -457,28 +474,28 @@ const EXPECTED: Record<
     title: 'revoke',
     hero: ['revoke USDC'],
     rows: ['network', 'fee', 'from', 'revokeFrom 0x68b3… [Uniswap]'],
-    more: ['contract 0xaf88…', 'data'],
+    more: ['data'],
   },
   // T5.4 RevokeBatch
   revoke_batch: {
     title: 'revoke',
     hero: ['revoke USDC', 'revoke USDT'],
     rows: ['network', 'fee', 'from', 'revokeFrom 0x68b3… [Uniswap]'],
-    more: ['contract 0x0000…', 'data'],
+    more: ['data'],
   },
   // T5.6 RevokeCollection
   revoke_collection: {
     title: 'revoke',
     hero: ['revoke collection BoredApeYachtClub'],
     rows: ['network', 'fee', 'from', 'revokeFrom 0x1e00… [OpenSea]'],
-    more: ['contract 0xbc4c…', 'data'],
+    more: ['data'],
   },
   // T5.5 RevokeNft
   revoke_nft: {
     title: 'revoke',
     hero: ['revoke BoredApeYachtClub'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0xbc4c…', 'tokenId 1', 'data'],
+    rows: ['network', 'fee', 'from', 'contract 0xbc4c…'],
+    more: ['tokenId 1', 'data'],
   },
   // T5.13 SafeExec
   safe_exec: {
@@ -513,12 +530,13 @@ const EXPECTED: Record<
   seaport: {
     title: 'order',
     hero: ['sell BoredApeYachtClub', 'buyAtLeast 9.75 ETH'],
-    rows: ['network', 'orderExpiry', 'from'],
-    more: [
+    rows: [
+      'network',
+      'orderExpiry',
+      'from',
       'contract 0x0000… [OpenSea, Initial interact]',
-      'tokenId 1',
-      'message',
     ],
+    more: ['tokenId 1', 'message'],
   },
   // T1.3 WalletFloat · native send
   send_native: {
@@ -531,8 +549,8 @@ const EXPECTED: Record<
   sign_typed: {
     title: 'signMessage',
     hero: ['message'],
-    rows: ['network', 'from', 'message'],
-    more: ['contract 0x0000… [Initial interact]', 'operation Login'],
+    rows: ['network', 'from', 'contract 0x0000… [Initial interact]', 'message'],
+    more: ['operation Login'],
   },
   // T1.13 SignEth (sign-in)
   sign_in_message: {
@@ -587,30 +605,37 @@ const EXPECTED: Record<
   stake: {
     title: 'stake',
     hero: ['−0.0001 ETH', '+0.000099999999999999 stETH'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0xae7a… [Lido, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0xae7a… [Lido, Interacted before]',
+    ],
+    more: ['data'],
   },
   // (3) swap paid to another address
   swap_other: {
     title: 'contractInteraction',
     hero: ['−0.0001 ETH'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x68b3… [Uniswap, Initial interact]',
-      'operation exactInputSingle',
-      'data',
     ],
+    more: ['operation exactInputSingle', 'data'],
   },
   // T1.1 Main · dApp swap
   swap_self: {
     title: 'contractInteraction',
     hero: ['−0.0001 ETH', '+0.224065 USDC'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x68b3… [Uniswap, Initial interact]',
-      'operation exactInputSingle',
-      'data',
     ],
+    more: ['operation exactInputSingle', 'data'],
   },
   // T1.3 · token send (backend sample)
   token_send: {
@@ -670,47 +695,73 @@ const EXPECTED: Record<
   unwrap: {
     title: 'swap',
     hero: ['−0.0001 WETH', '+0.0001 ETH'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0x82af… [Wrapped Ether, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0x82af… [Wrapped Ether, Interacted before]',
+    ],
+    more: ['data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_a: {
     title: 'swap',
     hero: ['−0.0001 ETH', '+0.22407 USDC'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0xa51a… [Uniswap, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0xa51a… [Uniswap, Interacted before]',
+    ],
+    more: ['data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_b: {
     title: 'swap',
     hero: ['−0.0001 ETH', '+0.224077 USDC'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0x5e32… [Uniswap, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0x5e32… [Uniswap, Interacted before]',
+    ],
+    more: ['data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_c: {
     title: 'contractInteraction',
     hero: ['−0.0001 ETH', '+0.224077 USDC'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x4c60… [Uniswap, Initial interact]',
-      'operation execute',
-      'data',
     ],
+    more: ['operation execute', 'data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_other: {
     title: 'swap',
     hero: ['−0.0001 ETH'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0xa51a… [Uniswap, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0xa51a… [Uniswap, Interacted before]',
+    ],
+    more: ['data'],
   },
   // T5.7 Wrap
   wrap: {
     title: 'swap',
     hero: ['−0.0001 ETH', '+0.0001 WETH'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0x82af… [Wrapped Ether, Interacted before]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0x82af… [Wrapped Ether, Interacted before]',
+    ],
+    more: ['data'],
   },
   // T2.1 SendTag · XRP with a destination tag
   xrp_tag: {
@@ -833,18 +884,14 @@ describe('buildSignatureConfirmPageModel', () => {
   });
 
   it('offers the explorer where the server does, and for what the app adds itself', () => {
-    const rows = (isNavigable?: boolean) =>
+    const build = (
+      components: IDisplayComponent[],
+      parseType: ISignatureConfirmPageInput['parseType'],
+    ) =>
       buildSignatureConfirmPageModel({
         kind: 'transaction',
-        display: {
-          title: '',
-          alerts: [],
-          components: [
-            addressComponent(OWN),
-            addressComponent(OTHER, { isNavigable }),
-          ],
-        },
-        parseType: 'approveToken',
+        display: { title: '', alerts: [], components },
+        parseType,
         networkId: 'evm--1',
         accountAddress: OWN,
         origin: 'https://app.example.org',
@@ -855,12 +902,19 @@ describe('buildSignatureConfirmPageModel', () => {
       [...model.rows, ...model.more].flatMap((row) =>
         row.kind === 'address' ? [[row.role, Boolean(row.isNavigable)]] : [],
       );
-    expect(addresses(rows(true))).toEqual([
-      ['spender', true],
-      ['contract', true],
-    ]);
-    expect(addresses(rows(false))).toEqual([
-      ['spender', false],
+    // The server's addresses, as it says.
+    for (const isNavigable of [true, false]) {
+      expect(
+        addresses(
+          build(
+            [addressComponent(OWN), addressComponent(OTHER, { isNavigable })],
+            'approveToken',
+          ),
+        ),
+      ).toEqual([['spender', isNavigable]]);
+    }
+    // The address the request calls, which the app adds where nobody else is named.
+    expect(addresses(build([addressComponent(OWN)], 'unknown'))).toEqual([
       ['contract', true],
     ]);
   });
@@ -976,7 +1030,7 @@ describe('buildSignatureConfirmPageModel', () => {
     });
   });
 
-  it('keeps folding a contract that isn’t flagged, unless nothing the request changes can be read', () => {
+  it('puts every contract the server lists on the page, whatever the request changes, and folds how it is done', () => {
     const contract = addressComponent(CONTRACT, {
       tags: [
         { value: 'OpenSea', displayType: 'default' },
@@ -990,19 +1044,32 @@ describe('buildSignatureConfirmPageModel', () => {
         ?.reply.data?.display?.components.filter(
           (component) => component.type === EParseTxComponentType.Simulation,
         ) ?? [];
-    expect(page([...changes, contract])).toMatchObject({
-      hero: ['−0.0001 ETH', '+0.224065 USDC'],
-      rows: ['network', 'fee', 'from'],
-      more: ['contract 0x3C44… [OpenSea, Initial interact]', 'data'],
-    });
-    expect(page([contract])).toMatchObject({
-      hero: ['unreadable'],
-      rows: [
-        'network',
-        'fee',
-        'from',
-        'contract 0x3C44… [OpenSea, Initial interact]',
-      ],
+    for (const components of [[...changes, contract], [contract]]) {
+      expect(page(components)).toMatchObject({
+        rows: [
+          'network',
+          'fee',
+          'from',
+          'contract 0x3C44… [OpenSea, Initial interact]',
+        ],
+        more: ['data'],
+      });
+    }
+  });
+
+  it('names the address a request calls only where nobody else is named', () => {
+    // A swap's own call, with nothing it names: the address it calls is who it deals with.
+    expect(page([]).rows).toEqual([
+      'network',
+      'fee',
+      'from',
+      'contract 0x3C44…',
+    ]);
+    // An approval names its spender: the address it calls, the token, is left out, as today's page leaves it.
+    expect(
+      page([addressComponent(OTHER)], { parseType: 'approveToken' }),
+    ).toMatchObject({
+      rows: ['network', 'fee', 'from', 'spender 0x7099…'],
       more: ['data'],
     });
   });
