@@ -1,4 +1,5 @@
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -9,10 +10,14 @@ import {
 } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapNetworkDefaultTokenPair } from '@onekeyhq/shared/src/utils/swapEntryUtils';
-import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import {
+  isXmrSwapNetwork,
+  isXmrUnavailableOnWeb,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
+  getSwapBridgeDefaultToToken,
   swapBridgeDefaultTokenConfigs,
   swapBridgeDefaultTokenExtraConfigs,
   swapDefaultSetTokens,
@@ -599,6 +604,32 @@ type ISwapDefaultTokensState =
       };
     };
 
+function getXmrFallbackPair(
+  network: ISwapNetwork | undefined,
+  swapNetworks: ISwapNetwork[],
+) {
+  if (network?.supportCrossChainSwap !== true) return undefined;
+
+  const { id, name, symbol, decimals, logoURI } = presetNetworksMap.xmr;
+  const fromToken: ISwapToken = {
+    networkId: id,
+    contractAddress: '',
+    name,
+    symbol,
+    decimals,
+    logoURI,
+    isNative: true,
+  };
+  const toToken = getSwapBridgeDefaultToToken(fromToken);
+  return swapNetworks.some(
+    (target) =>
+      target.networkId === toToken.networkId &&
+      target.supportCrossChainSwap === true,
+  )
+    ? { fromToken, toToken }
+    : undefined;
+}
+
 export function resolveSwapDefaultTokensState({
   networkId,
   swapType: preferredSwapType,
@@ -624,13 +655,30 @@ export function resolveSwapDefaultTokensState({
     networkId,
     swapType: preferredSwapType,
   });
+  const configNetwork = swapNetworks.find(
+    (network) => network.networkId === configNetworkId,
+  );
+  if (isXmrSwapNetwork(networkId)) {
+    if (isXmrUnavailableOnWeb(networkId) || useLimitDefaults) {
+      return { status: 'empty' };
+    }
+    if (defaultConfigStatus === 'pending') return { status: 'loading' };
+    if (defaultConfigStatus !== 'success') return { status: 'empty' };
+
+    const pair =
+      getSwapNetworkDefaultTokenPair(configNetwork, swapNetworks) ??
+      getXmrFallbackPair(configNetwork, swapNetworks);
+    return pair
+      ? {
+          status: 'ready',
+          tokens: { ...pair, swapType: ESwapTabSwitchType.BRIDGE },
+        }
+      : { status: 'empty' };
+  }
   const backendDefaultTokens =
     defaultConfigStatus === 'failed'
       ? undefined
-      : getSwapNetworkDefaultTokenPair(
-          swapNetworks.find((network) => network.networkId === configNetworkId),
-          swapNetworks,
-        );
+      : getSwapNetworkDefaultTokenPair(configNetwork, swapNetworks);
   const fromToken = useLimitDefaults
     ? defaultTokens?.limitFromToken
     : (backendDefaultTokens?.fromToken ?? defaultTokens?.fromToken);

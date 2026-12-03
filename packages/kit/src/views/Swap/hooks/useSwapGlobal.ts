@@ -31,6 +31,7 @@ import {
   buildUnifiedSwapProviderManagers,
   canUseUnifiedSwapProviderManagers,
 } from '@onekeyhq/shared/src/utils/swapProviderManagerUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
@@ -319,6 +320,14 @@ export function useSwapInit(
       initialStatusRef: initialDefaultConfigStatusRef,
       networkConfigStatus,
     });
+  const getAutomaticDefaultConfigStatus = useCallback(
+    (networkId?: string) =>
+      // XMR defaults need confirmed support from the current network response.
+      isXmrSwapNetwork(networkId)
+        ? networkConfigStatusRef.current
+        : getDefaultConfigStatus(),
+    [getDefaultConfigStatus, networkConfigStatusRef],
+  );
   const swapInitParamsSnapshot = {
     key: swapInitParamsConsumptionKey,
     swapTabPrefillRequestId: swapTabPrefill?.requestId,
@@ -1005,7 +1014,9 @@ export function useSwapInit(
               initialSelectedTokensSyncedRef.current &&
               networkConfigStatusRef.current === 'success'
                 ? 'success'
-                : getDefaultConfigStatus(),
+                : getAutomaticDefaultConfigStatus(
+                    homeSelectedAccount.networkId,
+                  ),
           });
         if (selectedTokensSyncAction.type === 'replace-with-defaults') {
           const { defaultTokens } = selectedTokensSyncAction;
@@ -1069,7 +1080,7 @@ export function useSwapInit(
       switchSwapTypeIfNeeded,
       updateSelectedAccount,
       swapNetworksRef,
-      getDefaultConfigStatus,
+      getAutomaticDefaultConfigStatus,
       networkConfigStatusRef,
     ],
   );
@@ -1880,7 +1891,9 @@ export function useSwapInit(
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
       swapNetworks: swapNetworksRef.current,
-      defaultConfigStatus: getDefaultConfigStatus(),
+      defaultConfigStatus: getAutomaticDefaultConfigStatus(
+        selectedTokensColdStartContextRef.current?.networkId,
+      ),
       selectedAccount: swapSelectedAccountRef.current,
       preserveSelectedTokens:
         hasImportTokenParams ||
@@ -2016,8 +2029,21 @@ export function useSwapInit(
     hasSelectedTokens = Boolean(fromTokenRef.current || toTokenRef.current);
     if (hasImportParams && params?.importNetworkId && !hasImportTokenParams) {
       // A cached network can still lose Swap support on refresh.
-      if (pendingSwapDraft?.current && getDefaultConfigStatus() === 'pending')
+      const isXmrImport = isXmrSwapNetwork(params.importNetworkId);
+      const importConfigStatus = getAutomaticDefaultConfigStatus(
+        params.importNetworkId,
+      );
+      if (
+        (isXmrImport || pendingSwapDraft?.current) &&
+        importConfigStatus === 'pending'
+      ) {
         return;
+      }
+      if (isXmrImport && importConfigStatus === 'failed') {
+        // Release the pickers while keeping the import available for a retry.
+        markInitialSelectedTokensSynced();
+        return;
+      }
       const importNetwork = swapNetworksRef.current.find(
         (net) => net.networkId === params.importNetworkId,
       );
@@ -2026,7 +2052,7 @@ export function useSwapInit(
       const draftNetworkStatus =
         pendingSwapDraft?.current && networkConfigStatusRef.current;
       const canUseLocalSwapDefaults =
-        getDefaultConfigStatus() === 'failed' &&
+        importConfigStatus === 'failed' &&
         draftNetworkStatus !== 'success' &&
         importSupportCheckType === ESwapTabSwitchType.SWAP &&
         !importNetwork;
@@ -2388,14 +2414,17 @@ export function useSwapInit(
     const preferredDefaultSwapType = getCurrentRouteSwapType(
       swapTypeSwitchRef.current,
     );
+    const automaticDefaultConfigStatus = getAutomaticDefaultConfigStatus(
+      defaultTokenNetworkId,
+    );
     const defaultSelectedTokens = buildSwapDefaultSelectedTokensForNetwork({
       networkId: defaultTokenNetworkId,
       swapType: preferredDefaultSwapType,
       swapNetworks: swapNetworksRef.current,
-      defaultConfigStatus: getDefaultConfigStatus(),
+      defaultConfigStatus: automaticDefaultConfigStatus,
     });
     if (!defaultSelectedTokens) {
-      if (getDefaultConfigStatus() === 'pending') {
+      if (automaticDefaultConfigStatus === 'pending') {
         return;
       }
       clearSelectedTokensColdStartCache({
@@ -2619,6 +2648,7 @@ export function useSwapInit(
     scheduleEmptyAccountRetry,
     shouldPreserveUserInputSelectedTokens,
     swapNetworksRef,
+    getAutomaticDefaultConfigStatus,
     getDefaultConfigStatus,
   ]);
 

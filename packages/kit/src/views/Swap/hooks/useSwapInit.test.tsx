@@ -2706,6 +2706,115 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
     },
   );
 
+  it.each([
+    { walletMore: false, mode: 'missing' },
+    { walletMore: true, mode: 'missing' },
+    { walletMore: false, mode: 'configured' },
+    { walletMore: true, mode: 'configured' },
+    { walletMore: false, mode: 'manual' },
+    { walletMore: true, mode: 'manual' },
+    { walletMore: true, mode: 'retry' },
+    { walletMore: true, mode: 'stale-cache' },
+  ])(
+    'settles late XMR defaults (Wallet More=$walletMore, mode=$mode)',
+    async ({ walletMore, mode }) => {
+      jest.useFakeTimers();
+      const scope = walletMore ? 'store:swapHomeMore' : 'store:swap';
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: scope,
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const xmr: ISwapToken = {
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        contractAddress: '',
+        decimals: 12,
+        isNative: true,
+      };
+      selectedAccount = { ...homeSelectedAccount, networkId: xmr.networkId };
+      const xmrHomeInfo = { ...homeInfo, selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(xmrHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(xmrHomeInfo);
+      const xmrNetwork: ISwapNetwork = {
+        networkId: xmr.networkId,
+        name: 'Monero',
+        symbol: 'XMR',
+        supportCrossChainSwap: true,
+        supportSingleSwap: false,
+      };
+      const configuredXmrNetwork = {
+        ...xmrNetwork,
+        defaultSelectTokenDetail: { from: xmr, to: configuredTo },
+      };
+      const networks = [
+        { ...freshNetwork, networkId: 'evm--1', supportCrossChainSwap: true },
+        { ...configuredNetwork, supportCrossChainSwap: true },
+        mode === 'configured' ? configuredXmrNetwork : xmrNetwork,
+      ];
+      const cached = mode === 'stale-cache' ? [configuredXmrNetwork] : [];
+      mockGetNetworkCache.mockResolvedValue({
+        data:
+          mode === 'retry' ? [] : [freshNetwork, configuredNetwork, ...cached],
+      });
+      const request = deferred<ISwapNetwork[]>();
+      mockFetchNetworks
+        .mockReturnValueOnce(request.promise)
+        .mockResolvedValue(networks);
+      renderMarket(
+        walletMore
+          ? {
+              swapSource: ESwapSource.WALLET_HOME,
+              importNetworkId: xmr.networkId,
+            }
+          : {},
+        scope,
+      );
+      await act(async () => {});
+      await act(async () => jest.advanceTimersByTime(5000));
+      expectEmptyPair();
+
+      if (mode === 'manual') {
+        act(() => {
+          mockStore.set(
+            swapTabPrefillEditRevisionAtom(),
+            (currentRevision) => currentRevision + 1,
+          );
+          mockStore.set(swapSelectToTokenAtom(), configuredTo);
+        });
+      }
+
+      if (mode === 'retry') {
+        await act(async () => request.reject(new Error('offline')));
+        expectEmptyPair();
+        expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+        await act(async () => jest.advanceTimersByTime(30_000));
+      } else {
+        await act(async () => request.resolve(networks));
+      }
+
+      if (mode === 'manual') {
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo);
+        return;
+      }
+      expect(mockStore.get(swapSelectFromTokenAtom())).toMatchObject(xmr);
+      expect(mockStore.get(swapSelectToTokenAtom())).toMatchObject(
+        mode === 'configured'
+          ? configuredTo
+          : { networkId: 'evm--1', symbol: 'ETH' },
+      );
+    },
+  );
+
   it.each([false, true])(
     'initializes a cold Stock exit from Home config (recovered after timeout: %s)',
     async (afterTimeout) => {
