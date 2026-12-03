@@ -54,6 +54,7 @@ import org.json.JSONObject;
 import so.onekey.app.wallet.storage.OneKeyNativeStorageMigrationPackage;
 import so.onekey.app.wallet.sentry.OneKeyNativeCrashDiagnostics;
 import so.onekey.app.wallet.travelmode.OneKeyTravelModeLaunchEpochPackage;
+import so.onekey.app.wallet.floatingchart.OneKeyFloatingChartPackage;
 import so.onekey.app.wallet.marketwidget.OneKeyMarketWidgetPackage;
 
 public class BaseMainApplication extends Application implements ReactApplication {
@@ -127,6 +128,7 @@ public class BaseMainApplication extends Application implements ReactApplication
         List<ReactPackage> packages = new PackageList(this).getPackages();
         packages.add(new OneKeyTravelModeLaunchEpochPackage());
         packages.add(new OneKeyMarketWidgetPackage());
+        packages.add(new OneKeyFloatingChartPackage());
         return packages;
       }
 
@@ -202,6 +204,7 @@ public class BaseMainApplication extends Application implements ReactApplication
           List<ReactPackage> mainPackages = new PackageList(this).getPackages();
           mainPackages.add(new OneKeyTravelModeLaunchEpochPackage());
           mainPackages.add(new OneKeyMarketWidgetPackage());
+          mainPackages.add(new OneKeyFloatingChartPackage());
           mReactHost =
             ExpoReactHostFactory.getDefaultReactHost(
               this.getApplicationContext(),
@@ -423,6 +426,8 @@ public class BaseMainApplication extends Application implements ReactApplication
       backgroundPackages.add(new OneKeyNativeStorageMigrationPackage());
       backgroundPackages.add(new OneKeyTravelModeLaunchEpochPackage());
       backgroundPackages.add(new OneKeyMarketWidgetPackage());
+      // Travel Mode closes the floating chart from the background runtime.
+      backgroundPackages.add(new OneKeyFloatingChartPackage());
       manager.setReactPackages(backgroundPackages);
 
       ReactHost reactHost = getReactHost();
