@@ -216,12 +216,13 @@ const EXPECTED: Record<
   add_liquidity: {
     title: 'contractInteraction',
     hero: ['unreadable'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x1b02… [SushiSwap, Initial interact]',
-      'operation addLiquidityETH',
-      'data',
     ],
+    more: ['operation addLiquidityETH', 'data'],
   },
   // T1.5 Approve
   approve_1000: {
@@ -308,12 +309,13 @@ const EXPECTED: Record<
   claim_aave: {
     title: 'contractInteraction',
     hero: ['unreadable'],
-    rows: ['network', 'fee', 'from'],
-    more: [
+    rows: [
+      'network',
+      'fee',
+      'from',
       'contract 0x929e… [Aave, Initial interact]',
-      'operation claimAllRewardsToSelf',
-      'data',
     ],
+    more: ['operation claimAllRewardsToSelf', 'data'],
   },
   // T5.11 Deploy
   deploy: {
@@ -656,8 +658,13 @@ const EXPECTED: Record<
   unknown_call: {
     title: 'contractInteraction',
     hero: ['unreadable'],
-    rows: ['network', 'fee', 'from'],
-    more: ['contract 0x68b3… [Uniswap, Initial interact]', 'data'],
+    rows: [
+      'network',
+      'fee',
+      'from',
+      'contract 0x68b3… [Uniswap, Initial interact]',
+    ],
+    more: ['data'],
   },
   // T5.7 Wrap (unwrap)
   unwrap: {
@@ -886,7 +893,7 @@ describe('buildSignatureConfirmPageModel', () => {
             ],
           }),
         ],
-        { parseType: 'approveToken' },
+        { parseType: 'approveToken', toAddress: undefined },
       ).rows,
     ).toEqual([
       'network',
@@ -969,19 +976,34 @@ describe('buildSignatureConfirmPageModel', () => {
     });
   });
 
-  it('keeps folding a contract that isn’t flagged', () => {
-    expect(
-      page([
-        addressComponent(CONTRACT, {
-          tags: [
-            { value: 'OpenSea', displayType: 'default' },
-            { value: 'Initial interact', displayType: 'warning' },
-          ],
-        }),
-      ]),
-    ).toMatchObject({
+  it('keeps folding a contract that isn’t flagged, unless nothing the request changes can be read', () => {
+    const contract = addressComponent(CONTRACT, {
+      tags: [
+        { value: 'OpenSea', displayType: 'default' },
+        { value: 'Initial interact', displayType: 'warning' },
+      ],
+    });
+    // What the swap fixture's simulation says it changes.
+    const changes =
+      fixtures
+        .find((item) => item.name === 'swap_self')
+        ?.reply.data?.display?.components.filter(
+          (component) => component.type === EParseTxComponentType.Simulation,
+        ) ?? [];
+    expect(page([...changes, contract])).toMatchObject({
+      hero: ['−0.0001 ETH', '+0.224065 USDC'],
       rows: ['network', 'fee', 'from'],
       more: ['contract 0x3C44… [OpenSea, Initial interact]', 'data'],
+    });
+    expect(page([contract])).toMatchObject({
+      hero: ['unreadable'],
+      rows: [
+        'network',
+        'fee',
+        'from',
+        'contract 0x3C44… [OpenSea, Initial interact]',
+      ],
+      more: ['data'],
     });
   });
 
@@ -989,6 +1011,7 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(
       page([addressComponent(OWN), addressComponent(OWN)], {
         parseType: 'send',
+        toAddress: undefined,
       }).rows,
     ).toEqual(['network', 'fee', 'from', 'recipient 0xf39F…']);
   });
@@ -1044,10 +1067,7 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(walletSend(false)).toEqual([]);
     expect(walletSend(true)).toEqual(['nonce']);
     // A site's request keeps its data row, which holds the nonce.
-    expect(page([], { isNonceEditable: true }).more).toEqual([
-      'contract 0x3C44…',
-      'data',
-    ]);
+    expect(page([], { isNonceEditable: true }).more).toEqual(['data']);
   });
 
   it('previews the wallet send from its form as the read page lays it out', () => {

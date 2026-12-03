@@ -764,8 +764,10 @@ export function buildSignatureConfirmPageModel(
   }
 
   // Show more holds the technical details. The wallet's own coin sends and revokes have none worth a look; a few requests
-  // about a contract itself keep them on the page.
+  // about a contract itself keep them on the page. Where the page can't say what a request changes, the contract it calls
+  // is all there is to go on, so that stays on the page too.
   const isWalletOwn = !input.origin;
+  const isUnread = hero.length === 1 && hero[0].kind === 'unreadable';
   const singleNft = nfts.length === 1 ? nfts[0] : undefined;
   if (
     isTransaction &&
@@ -791,7 +793,7 @@ export function buildSignatureConfirmPageModel(
     });
   }
   let more: ISignatureConfirmPageRow[] = [
-    ...contracts,
+    ...(isUnread ? [] : contracts),
     ...(singleNft?.nft.itemId
       ? [{ kind: 'tokenId' as const, value: singleNft.nft.itemId }]
       : []),
@@ -830,6 +832,7 @@ export function buildSignatureConfirmPageModel(
     ...counterparts,
     ...approvalTimes,
     ...flaggedContracts,
+    ...(isUnread ? contracts : []),
   ];
   if (input.isDeviceSigned || DETAILS_ON_PAGE.has(parseType ?? '')) {
     rows.push(...more);
