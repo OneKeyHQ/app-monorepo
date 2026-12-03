@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore MACD
 
 import type { ReactElement, ReactNode, SetStateAction } from 'react';
 import {
@@ -1959,6 +1960,74 @@ describe('TradingViewNativeContainer', () => {
       expect(
         dialogOptions.value.indicators.find(({ id }) => id === 'MACD#2'),
       ).toMatchObject({ instanceOf: 'MACD' });
+    });
+
+    it('counts panes saved in a desktop layout against a mobile limit', () => {
+      // VOL and three MACD panes, as a desktop layout can save them, then
+      // the same settings in a mobile layout that allows four panes.
+      const subIndicator = (
+        id: 'VOL' | 'MACD',
+        instanceId?: string,
+      ): ITradingViewNativeIndicatorSettings['subIndicators'][number] => ({
+        active: true,
+        id,
+        ...(instanceId ? { instanceId } : {}),
+        lines: {},
+        parameters: {},
+        transparency: 0,
+      });
+      mockInitialIndicatorSettings = {
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          subIndicator('VOL'),
+          subIndicator('MACD'),
+          subIndicator('MACD', 'MACD#2'),
+          subIndicator('MACD', 'MACD#3'),
+        ],
+      };
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="mobile"
+          showNativeIndicatorQuickBar
+          maxSelectableSubIndicatorCount={4}
+        />,
+      );
+      const paneIds = () =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).subIndicatorPanes?.map(({ instanceId }) => instanceId);
+      const chip = (indicator: string) =>
+        screen.getByTestId<HTMLButtonElement>(
+          `trading-view-native-indicator-quick-bar-item-${indicator}`,
+        );
+      const controlsProps = () =>
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          subIndicatorPaneCounts?: Record<string, number>;
+        };
+
+      expect(paneIds()).toEqual(['VOL', 'MACD', 'MACD#2', 'MACD#3']);
+      // The selection controls get the same count the quick bar uses.
+      expect(controlsProps().subIndicatorPaneCounts).toEqual({
+        MACD: 3,
+        VOL: 1,
+      });
+      // All four panes are taken: the quick bar offers no fifth one, and the
+      // indicators on show can still be turned off.
+      expect(chip('RSI').disabled).toBe(true);
+      expect(chip('MACD').disabled).toBe(false);
+      fireEvent.click(chip('RSI'));
+      expect(paneIds()).toEqual(['VOL', 'MACD', 'MACD#2', 'MACD#3']);
+
+      // Turning MACD off frees its three panes.
+      fireEvent.click(chip('MACD'));
+      expect(paneIds()).toEqual(['VOL']);
+      expect(controlsProps().subIndicatorPaneCounts).toBeUndefined();
+      expect(chip('RSI').disabled).toBe(false);
+      fireEvent.click(chip('RSI'));
+      expect(paneIds()).toEqual(['VOL', 'RSI']);
     });
 
     it('counts both panes and edits the indicator itself on mobile', () => {

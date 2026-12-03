@@ -24,6 +24,7 @@ import {
   getTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
+  getTradingViewNativeSubIndicatorPaneCounts,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -948,6 +949,30 @@ describe('indicatorSettingsAdapter sub-indicator instances', () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  it('reports the panes per indicator only while one has several', () => {
+    expect(
+      getTradingViewNativeSubIndicatorPaneCounts(
+        getTradingViewNativeSubIndicatorInstances(twoMacdSettings),
+      ),
+    ).toEqual({ MACD: 2 });
+    expect(
+      getTradingViewNativeSubIndicatorPaneCounts(
+        getTradingViewNativeSubIndicatorInstances(settingsWith([storedMacd()])),
+      ),
+    ).toBeUndefined();
+    // A hidden instance takes no pane.
+    expect(
+      getTradingViewNativeSubIndicatorPaneCounts(
+        getTradingViewNativeSubIndicatorInstances(
+          settingsWith([
+            storedMacd(),
+            storedMacd({ active: false, instanceId: 'MACD#2' }),
+          ]),
+        ),
+      ),
+    ).toBeUndefined();
   });
 
   it('counts every pane against the limit on new activations', () => {

@@ -53,13 +53,36 @@ export function getIndicatorSections(
   return { mainIndicators, subIndicators };
 }
 
+/** Panes of each sub-indicator that the chart shows more than once. */
+export type ITradingViewNativeSubIndicatorPaneCounts = Readonly<
+  Record<string, number>
+>;
+
+export function getTradingViewNativeSubIndicatorPaneCounts(
+  indicators: readonly ITradingViewIndicatorOption[],
+): ITradingViewNativeSubIndicatorPaneCounts | undefined {
+  let paneCounts: Record<string, number> | undefined;
+  for (const indicator of indicators) {
+    if (indicator.paneCount !== undefined && indicator.paneCount > 1) {
+      paneCounts ??= {};
+      paneCounts[indicator.value] = indicator.paneCount;
+    }
+  }
+  return paneCounts;
+}
+
+/**
+ * Sub-indicator panes the given indicators take. The limit on sub-indicators
+ * is a limit on panes, so one shown in several counts with all of them.
+ */
 export function getTradingViewNativeSubIndicatorCount(
   activeIndicatorValues: ReadonlySet<string>,
+  subIndicatorPaneCounts?: ITradingViewNativeSubIndicatorPaneCounts,
 ) {
   let count = 0;
   activeIndicatorValues.forEach((indicatorValue) => {
     if (isTradingViewNativeSubIndicator(indicatorValue)) {
-      count += 1;
+      count += subIndicatorPaneCounts?.[indicatorValue] ?? 1;
     }
   });
   return count;
@@ -69,10 +92,12 @@ export function canToggleTradingViewNativeIndicatorOn({
   indicatorValue,
   activeIndicatorValues,
   maxSelectableSubIndicatorCount,
+  subIndicatorPaneCounts,
 }: {
   indicatorValue: string;
   activeIndicatorValues: ReadonlySet<string>;
   maxSelectableSubIndicatorCount?: number;
+  subIndicatorPaneCounts?: ITradingViewNativeSubIndicatorPaneCounts;
 }) {
   const normalizedMaxSelectableSubIndicatorCount =
     typeof maxSelectableSubIndicatorCount === 'number' &&
@@ -89,8 +114,10 @@ export function canToggleTradingViewNativeIndicatorOn({
   }
 
   return (
-    getTradingViewNativeSubIndicatorCount(activeIndicatorValues) <
-    normalizedMaxSelectableSubIndicatorCount
+    getTradingViewNativeSubIndicatorCount(
+      activeIndicatorValues,
+      subIndicatorPaneCounts,
+    ) < normalizedMaxSelectableSubIndicatorCount
   );
 }
 

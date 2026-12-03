@@ -1,9 +1,11 @@
+// cspell:ignore MACD
 import {
   canToggleTradingViewNativeIndicatorOn,
   commitNativeIndicatorSelection,
   getIndicatorSections,
   getNativeIndicatorSelectionUpdates,
   getTradingViewNativeSubIndicatorCount,
+  getTradingViewNativeSubIndicatorPaneCounts,
 } from './indicatorUtils';
 
 import type { ITradingViewIndicatorOption } from '../types';
@@ -40,6 +42,57 @@ describe('native indicator selector utilities', () => {
         maxSelectableSubIndicatorCount: 1,
       }),
     ).toBe(false);
+  });
+
+  it('counts every pane of an indicator shown more than once against the limit', () => {
+    // VOL and three MACD panes: two indicators, four panes.
+    const activeIndicatorValues = new Set(['VOL', 'MACD']);
+    const subIndicatorPaneCounts = getTradingViewNativeSubIndicatorPaneCounts([
+      { label: 'VOL', value: 'VOL', active: true },
+      { label: 'MACD', value: 'MACD', active: true, paneCount: 3 },
+      { label: 'RSI', value: 'RSI', active: false },
+    ]);
+
+    expect(subIndicatorPaneCounts).toEqual({ MACD: 3 });
+    expect(
+      getTradingViewNativeSubIndicatorCount(
+        activeIndicatorValues,
+        subIndicatorPaneCounts,
+      ),
+    ).toBe(4);
+    const canToggleOn = (
+      indicatorValue: string,
+      maxSelectableSubIndicatorCount: number,
+    ) =>
+      canToggleTradingViewNativeIndicatorOn({
+        activeIndicatorValues,
+        indicatorValue,
+        maxSelectableSubIndicatorCount,
+        subIndicatorPaneCounts,
+      });
+    expect(canToggleOn('RSI', 4)).toBe(false);
+    expect(canToggleOn('RSI', 5)).toBe(true);
+    // Turning the shown ones off, or a main indicator on, is never limited.
+    expect(canToggleOn('MACD', 4)).toBe(true);
+    expect(canToggleOn('MA', 4)).toBe(true);
+    // Without MACD its panes are free again.
+    expect(
+      canToggleTradingViewNativeIndicatorOn({
+        activeIndicatorValues: new Set(['VOL']),
+        indicatorValue: 'RSI',
+        maxSelectableSubIndicatorCount: 4,
+        subIndicatorPaneCounts,
+      }),
+    ).toBe(true);
+  });
+
+  it('has no pane counts while every indicator has one pane', () => {
+    expect(
+      getTradingViewNativeSubIndicatorPaneCounts([
+        { label: 'VOL', value: 'VOL', active: true },
+        { label: 'MACD', value: 'MACD', active: true, paneCount: 1 },
+      ]),
+    ).toBeUndefined();
   });
 
   it('uses canonical values instead of display labels in updates', () => {

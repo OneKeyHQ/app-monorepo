@@ -84,6 +84,7 @@ import {
   getTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
+  getTradingViewNativeSubIndicatorPaneCounts,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -457,14 +458,25 @@ const TradingViewNativeContent = memo(
       () => getIndicatorSections(getAppNativeIndicators(activeIndicatorValues)),
       [activeIndicatorValues],
     );
+    // Every control that turns sub-indicators on counts panes, like the save
+    // in `updateTradingViewNativeIndicatorActiveState` does.
+    const subIndicatorPaneCounts = useMemo(
+      () => getTradingViewNativeSubIndicatorPaneCounts(subIndicatorInstances),
+      [subIndicatorInstances],
+    );
     const canToggleIndicatorOn = useCallback(
       (indicatorValue: string) =>
         canToggleTradingViewNativeIndicatorOn({
           indicatorValue,
           activeIndicatorValues,
           maxSelectableSubIndicatorCount,
+          subIndicatorPaneCounts,
         }),
-      [activeIndicatorValues, maxSelectableSubIndicatorCount],
+      [
+        activeIndicatorValues,
+        maxSelectableSubIndicatorCount,
+        subIndicatorPaneCounts,
+      ],
     );
     useLayoutEffect(() => {
       onPriceUpdateRef.current = onPriceUpdate;
@@ -1599,6 +1611,7 @@ const TradingViewNativeContent = memo(
         intervalConfig={intervalConfig}
         activeIndicatorValues={activeIndicatorValues}
         maxSelectableSubIndicatorCount={maxSelectableSubIndicatorCount}
+        subIndicatorPaneCounts={subIndicatorPaneCounts}
         layoutMode={nativeControlsLayoutMode}
         flushDesktopControls={nativeControlsFlushHorizontalInset}
         leadingControl={nativeControlsLeading}

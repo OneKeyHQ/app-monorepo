@@ -1405,6 +1405,26 @@ export function getTradingViewNativeSubIndicatorInstances(
   });
 }
 
+/**
+ * Panes per sub-indicator, for the limit on sub-indicators: it counts panes,
+ * and an indicator shown in several takes them all. Nothing while every
+ * indicator has one pane at most.
+ */
+export function getTradingViewNativeSubIndicatorPaneCounts(
+  instances: readonly ITradingViewNativeSubIndicatorInstanceConfig[],
+): Readonly<Record<string, number>> | undefined {
+  const paneCounts: Record<string, number> = {};
+  let hasRepeatedIndicator = false;
+  for (const instance of instances) {
+    if (instance.isVisible !== false) {
+      const paneCount = (paneCounts[instance.indicator] ?? 0) + 1;
+      paneCounts[instance.indicator] = paneCount;
+      hasRepeatedIndicator = hasRepeatedIndicator || paneCount > 1;
+    }
+  }
+  return hasRepeatedIndicator ? paneCounts : undefined;
+}
+
 export function getTradingViewNativeMainIndicatorSettings(
   settings: ITradingViewNativeIndicatorSettings,
 ): Partial<

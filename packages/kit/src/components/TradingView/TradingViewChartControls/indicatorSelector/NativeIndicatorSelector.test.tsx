@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+// cspell:ignore MACD
 
 import type { ReactNode } from 'react';
 
@@ -310,4 +311,50 @@ describe('mobile indicator settings navigation', () => {
       expect(onSettingsPress).toHaveBeenCalledTimes(phase === 'close' ? 1 : 2);
     },
   );
+
+  it('counts the panes of an indicator shown several times against the limit', async () => {
+    // VOL and three MACD panes saved in a desktop layout, a limit of four.
+    const onSelectionConfirm = jest.fn(() => Promise.resolve());
+    render(
+      <IndicatorListDialogContent
+        indicators={[
+          { label: 'VOL', value: 'VOL', active: true },
+          { label: 'MACD', value: 'MACD', active: true, paneCount: 3 },
+          { label: 'RSI', value: 'RSI', active: false },
+          { label: 'KDJ', value: 'KDJ', active: false },
+        ]}
+        maxSelectableSubIndicatorCount={4}
+        onSelect={jest.fn()}
+        onSelectionConfirm={onSelectionConfirm}
+        onResetLayout={jest.fn()}
+      />,
+    );
+    const press = (value: string) =>
+      fireEvent.click(
+        screen.getByTestId(`trading-view-native-indicator-item-${value}`),
+      );
+    const confirm = () =>
+      fireEvent.click(
+        screen.getByTestId('trading-view-native-indicators-confirm-button'),
+      );
+
+    // All four panes are taken: RSI cannot be added.
+    press('RSI');
+    confirm();
+    await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+    expect(onSelectionConfirm).not.toHaveBeenCalled();
+
+    // Without MACD its three panes are free: RSI and KDJ fit.
+    press('MACD');
+    press('RSI');
+    press('KDJ');
+    confirm();
+    await waitFor(() => expect(onSelectionConfirm).toHaveBeenCalledTimes(1));
+    expect(onSelectionConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activeIndicatorValues: new Set(['VOL', 'RSI', 'KDJ']),
+        replaceSubIndicators: true,
+      }),
+    );
+  });
 });
