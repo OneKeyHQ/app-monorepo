@@ -107,6 +107,11 @@ import {
 } from './libs/desktopApiModuleAllowlist';
 import { createFetchStreamRelay } from './libs/fetchStreamRelay';
 import {
+  getFloatingChartWindowOptions,
+  isFloatingChartWindowRequest,
+  setupFloatingChartWindow,
+} from './libs/floatingChartWindow';
+import {
   createMainWindowClosedHandler,
   createSafelyBrowserWindowGetter,
   getMainWindow,
@@ -1051,9 +1056,20 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     isAppReady = true;
   });
 
-  browserWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void openExternalUrl(url);
+  browserWindow.webContents.setWindowOpenHandler((details) => {
+    if (isFloatingChartWindowRequest(details)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: getFloatingChartWindowOptions(),
+      };
+    }
+    void openExternalUrl(details.url);
     return { action: 'deny' };
+  });
+  browserWindow.webContents.on('did-create-window', (childWindow, details) => {
+    if (isFloatingChartWindowRequest(details)) {
+      setupFloatingChartWindow(childWindow, browserWindow);
+    }
   });
 
   const isTrustedMainSender = (
