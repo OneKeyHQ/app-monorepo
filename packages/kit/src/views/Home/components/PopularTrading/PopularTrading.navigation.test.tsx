@@ -98,6 +98,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
     isDesktop: false,
+    isExtension: true,
     isExtensionUiPopup: true,
     isNative: false,
     isNativeAndroid: false,
@@ -307,6 +308,7 @@ beforeEach(() => {
   jest.replaceProperty(platformEnv, 'isNative', false);
   jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
   jest.replaceProperty(platformEnv, 'isDesktop', false);
+  jest.replaceProperty(platformEnv, 'isExtension', true);
   jest.replaceProperty(platformEnv, 'isExtensionUiPopup', true);
   mockShowFavorites = false;
   mockRecommendationResult = undefined;
@@ -333,7 +335,9 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('reserves the same content space when switching to empty favorites in non-desktop table layout', async () => {
+it('reserves the same content space when switching to empty favorites on web', async () => {
+  jest.replaceProperty(platformEnv, 'isExtension', false);
+  jest.replaceProperty(platformEnv, 'isExtensionUiPopup', false);
   mockRecommendationResult = [mockRecord];
   const view = render(<PopularTrading tableLayout />);
   const content = screen.getByTestId('home-market-content');
@@ -352,8 +356,36 @@ it('reserves the same content space when switching to empty favorites in non-des
   expect(content.style.minHeight).toBe(height);
 });
 
+it.each([
+  { recommendations: [mockRecord], text: 'Bitcoin' },
+  { recommendations: [], text: ETranslations.global_no_data },
+])(
+  'fits wide extension empty favorites showing $text to their content',
+  async ({ recommendations, text }) => {
+    jest.replaceProperty(platformEnv, 'isExtensionUiPopup', false);
+    mockRecommendationResult = recommendations;
+    const view = render(<PopularTrading tableLayout />);
+    const content = screen.getByTestId('home-market-content');
+    const categoryHeight = content.style.minHeight;
+    expect(Number.parseFloat(categoryHeight)).toBeGreaterThan(0);
+
+    mockShowFavorites = true;
+    view.rerender(<PopularTrading tableLayout />);
+    await act(mockRefreshFavorites);
+
+    expect(content.contains(screen.getByText(text))).toBe(true);
+    expect(content.style.minHeight).toBe('');
+
+    mockShowFavorites = false;
+    view.rerender(<PopularTrading tableLayout />);
+    expect(screen.getByText('Open token')).toBeTruthy();
+    expect(content.style.minHeight).toBe(categoryHeight);
+  },
+);
+
 it('sizes desktop empty favorites to their content while keeping category height reserved across switches', async () => {
   jest.replaceProperty(platformEnv, 'isDesktop', true);
+  jest.replaceProperty(platformEnv, 'isExtension', false);
   jest.replaceProperty(platformEnv, 'isExtensionUiPopup', false);
   mockRecommendationResult = [mockRecord];
   const view = render(<PopularTrading tableLayout />);
@@ -378,6 +410,7 @@ it('sizes desktop empty favorites to their content while keeping category height
 
 it('keeps keyboard focus on Add Tokens when the desktop layout changes', async () => {
   jest.replaceProperty(platformEnv, 'isDesktop', true);
+  jest.replaceProperty(platformEnv, 'isExtension', false);
   jest.replaceProperty(platformEnv, 'isExtensionUiPopup', false);
   mockShowFavorites = true;
   mockRecommendationResult = [mockRecord];
