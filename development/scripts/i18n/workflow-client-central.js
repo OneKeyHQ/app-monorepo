@@ -318,7 +318,10 @@ class CentralClient {
     const files = [...this.changed].toSorted();
     const named = key ? `i18n/${branchHint}-${key}` : null;
     const changeId = this.changeId(files, 64);
-    const branch = named ?? `i18n/${branchHint}-${changeId.slice(0, 7)}`;
+    let branch = named ?? `i18n/${branchHint}-${changeId.slice(0, 7)}`;
+    // Headline of the commits; it sizes the batches, so a resumed upload
+    // keeps the one its first batches were packed with.
+    let commitTitle = title;
     if (named) {
       const candidates = [
         { branch: named, title },
@@ -335,13 +338,15 @@ class CentralClient {
         });
         if (reused) return reused;
       }
-      // A branch under an earlier name without an open PR may hold part of
-      // this plan's upload; starting over under the new name would duplicate it.
+      // A branch under an earlier name without an open PR may hold this
+      // plan's upload or part of it. Continue there, through the same checks
+      // as a rerun on the current name, instead of uploading it again.
       for (const candidate of candidates.slice(1))
-        if (await this.branchExists(repo, candidate.branch))
-          throw new Error(
-            `onekey-i18n branch ${candidate.branch} from an earlier apply of this plan exists without an open PR. Inspect it: open its PR if it holds this change, or delete it if it is stale, then rerun apply.`,
-          );
+        if (await this.branchExists(repo, candidate.branch)) {
+          branch = candidate.branch;
+          commitTitle = candidate.title;
+          break;
+        }
     }
     const head = (await this.api.get(`${repo}/git/ref/heads/${this.base}`))
       .object.sha;
@@ -366,7 +371,11 @@ class CentralClient {
           `onekey-i18n ${this.base} changed ${moved.join(', ')} after ${this.source.tag} ${this.source.version}. Wait for its release, then sync and preview again.`,
         );
     }
-    const batches = this.commitBatches(files, { branch, title, changeId });
+    const batches = this.commitBatches(files, {
+      branch,
+      title: commitTitle,
+      changeId,
+    });
     let completedBatches = 0;
     let parent = head;
     let proposed = null;
@@ -419,7 +428,7 @@ class CentralClient {
         parent = await this.commitOnBranch({
           branch,
           parent,
-          title,
+          title: commitTitle,
           files: batches[index],
           body:
             batches.length > 1
