@@ -2,16 +2,16 @@ name: validate-lavamoat-policies
 
 on:
   workflow_dispatch:
+  schedule:
+    # Daily full protected build and 7-target runtime smoke on base branch at 03:00 UTC+8.
+    - cron: '0 19 * * *'
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches:
       - onekey
       - x
       - hotfix/*
       - release/*
-  push:
-    branches:
-      - onekey
-      - x
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      run_smoke: ${{ steps.filter.outputs.run_smoke }}
       tooling: ${{ steps.filter.outputs.tooling }}
       mobile: ${{ steps.filter.outputs.mobile }}
       web: ${{ steps.filter.outputs.web }}
@@ -49,35 +50,57 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HAS_FULL_SMOKE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'lavamoat:full-smoke') }}
         run: |
           set -euo pipefail
-          set_all() {
-            for key in tooling mobile web desktop ext web_embed node; do
-              echo "${key}=true" >> "$GITHUB_OUTPUT"
-            done
+          emit_outputs() {
+            local mode="$1"
+            local reason="$2"
+            local run_smoke="$3"
+            local tooling="$4"
+            local mobile="$5"
+            local web="$6"
+            local desktop="$7"
+            local ext="$8"
+            local web_embed="$9"
+            local node="${10}"
+            echo "run_smoke=${run_smoke}" >> "$GITHUB_OUTPUT"
+            echo "tooling=${tooling}" >> "$GITHUB_OUTPUT"
+            echo "mobile=${mobile}" >> "$GITHUB_OUTPUT"
+            echo "web=${web}" >> "$GITHUB_OUTPUT"
+            echo "desktop=${desktop}" >> "$GITHUB_OUTPUT"
+            echo "ext=${ext}" >> "$GITHUB_OUTPUT"
+            echo "web_embed=${web_embed}" >> "$GITHUB_OUTPUT"
+            echo "node=${node}" >> "$GITHUB_OUTPUT"
+            {
+              echo "### LavaMoat Validation Scope"
+              echo "- **Mode**: \`${mode}\`"
+              echo "- **Reason**: ${reason}"
+              echo "- **Targets**: tooling=${tooling}, mobile=${mobile}, web=${web}, desktop=${desktop}, ext=${ext}, web_embed=${web_embed}, node=${node}"
+            } >> "$GITHUB_STEP_SUMMARY"
           }
 
-          # Always run full coverage on push, manual dispatch, and release/hotfix PRs.
-          if [ "${EVENT_NAME}" != "pull_request" ] || [[ "${BASE_REF}" == release/* ]] || [[ "${BASE_REF}" == hotfix/* ]]; then
-            set_all
+          # Always run full protected build + runtime smoke on schedule or manual dispatch.
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            emit_outputs "full-build-and-smoke" "Non-PR trigger (${EVENT_NAME})" true true true true true true true true
             exit 0
           fi
 
-          if [ -z "${BASE_SHA}" ]; then
-            set_all
+          # Manual opt-in label for full protected build + smoke on any PR.
+          if [ "${HAS_FULL_SMOKE_LABEL}" = "true" ]; then
+            emit_outputs "full-build-and-smoke" "PR label lavamoat:full-smoke present" true true true true true true true true
             exit 0
           fi
 
-          if ! git fetch --no-tags --depth=1 origin "${BASE_SHA}" 2>/dev/null; then
-            set_all
+          if [ -z "${BASE_SHA}" ] || ! git fetch --no-tags --depth=1 origin "${BASE_SHA}" 2>/dev/null; then
+            emit_outputs "full-build-and-smoke" "Unable to compute PR base diff (fail-closed)" true true true true true true true true
             exit 0
           fi
 
           CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" HEAD || true)"
           if [ -z "${CHANGED_FILES}" ]; then
-            set_all
+            emit_outputs "full-build-and-smoke" "Empty diff result (fail-closed)" true true true true true true true true
             exit 0
           fi
 
@@ -91,9 +114,18 @@ jobs:
 
           while IFS= read -r file; do
             case "${file}" in
-              package.json|yarn.lock|.yarnrc.yml|.yarn/*|patches/*|lavamoat/*|development/*|packages/*|babel.config.*|tsconfig.*|.github/workflows/validate-lavamoat-policies.yml|.github/workflows/update-lavamoat-policies.yml)
-                set_all
+              package.json|*/package.json|yarn.lock|.yarnrc.yml|.yarn/*|patches/*|lavamoat/*|development/lavamoat/*|development/webpack/*|development/babelTools.js|babel.config.*|tsconfig.*|.github/workflows/validate-lavamoat-policies.yml|.github/workflows/update-lavamoat-policies.yml|packages/shared/src/security/*|packages/shared/src/polyfills/*|apps/desktop/app/*|apps/ext/src/entry/*|apps/mobile/plugins/*|apps/web-embed/scripts/*|apps/cli/webpack.config.lavamoat.cjs)
+                emit_outputs "full-build-and-smoke" "High-risk dependency, security, build, or LavaMoat path changed (${file})" true true true true true true true true
                 exit 0
+                ;;
+              packages/*|development/*)
+                tooling=true
+                mobile=true
+                web=true
+                desktop=true
+                ext=true
+                web_embed=true
+                node=true
                 ;;
               apps/web/*)
                 tooling=true
@@ -123,13 +155,12 @@ jobs:
             esac
           done <<< "${CHANGED_FILES}"
 
-          echo "tooling=${tooling}" >> "$GITHUB_OUTPUT"
-          echo "mobile=${mobile}" >> "$GITHUB_OUTPUT"
-          echo "web=${web}" >> "$GITHUB_OUTPUT"
-          echo "desktop=${desktop}" >> "$GITHUB_OUTPUT"
-          echo "ext=${ext}" >> "$GITHUB_OUTPUT"
-          echo "web_embed=${web_embed}" >> "$GITHUB_OUTPUT"
-          echo "node=${node}" >> "$GITHUB_OUTPUT"
+          if [ "${tooling}" = "false" ] && [ "${mobile}" = "false" ] && [ "${web}" = "false" ] && [ "${desktop}" = "false" ] && [ "${ext}" = "false" ] && [ "${web_embed}" = "false" ] && [ "${node}" = "false" ]; then
+            emit_outputs "skipped" "No app, package, dependency, or LavaMoat files changed" false false false false false false false false
+            exit 0
+          fi
+
+          emit_outputs "policy-only" "Regular PR (policy validation only; full protected build + smoke runs on high-risk PRs and nightly schedule)" false "${tooling}" "${mobile}" "${web}" "${desktop}" "${ext}" "${web_embed}" "${node}"
 
   tooling-and-mobile:
     name: lavamoat-tooling-and-mobile
@@ -157,9 +188,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node --test development/lavamoat/prepare-linux-browser-sandbox.test.cjs
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
@@ -171,6 +204,7 @@ jobs:
           done
 
       - name: Validate LavaMoat tooling
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           DEBUG: pw:browser
         run: xvfb-run -a yarn lavamoat:test-tooling
@@ -194,14 +228,14 @@ jobs:
           if-no-files-found: ignore
 
       - name: Set up Java for native WebEmbed policy tests
-        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Validate Mobile lockdown integration
-        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
         run: >-
           yarn jest --runInBand --coverage=false --runTestsByPath
           apps/mobile/plugins/__tests__/mobileLockdown.test.js
@@ -218,7 +252,7 @@ jobs:
           apps/mobile/scripts/__tests__/web-embed-asset-loader.test.js
 
       - name: Compile Mobile lockdown fixtures with Hermes
-        if: ${{ needs.changes.outputs.mobile == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_ENV: production
           TAMAGUI_TARGET: native
@@ -262,9 +296,11 @@ jobs:
             lavamoat-babel-web-${{ runner.os }}-
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
           for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
@@ -299,6 +335,7 @@ jobs:
           fi
 
       - name: Build protected Web bundle
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -306,6 +343,7 @@ jobs:
         run: yarn lavamoat:build:web
 
       - name: Verify protected Web startup and deep links
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: web-smoke
         run: yarn lavamoat:smoke:web --output "${{ runner.temp }}/lavamoat-web-smoke"
 
@@ -362,9 +400,11 @@ jobs:
             lavamoat-babel-desktop-${{ runner.os }}-
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
           for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
@@ -399,6 +439,7 @@ jobs:
           fi
 
       - name: Build protected Desktop renderer and main
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -408,6 +449,7 @@ jobs:
           NODE_OPTIONS='--max_old_space_size=4096' yarn workspace @onekeyhq/desktop build:main
 
       - name: Verify protected Desktop startup and Preferences
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: desktop-smoke
         timeout-minutes: 5
         run: |
@@ -467,9 +509,11 @@ jobs:
             lavamoat-babel-ext-${{ runner.os }}-
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
           for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
@@ -506,6 +550,7 @@ jobs:
           fi
 
       - name: Build protected Extension bundles
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-ext
@@ -516,6 +561,7 @@ jobs:
           yarn workspace @onekeyhq/ext lavamoat:finalize
 
       - name: Verify protected extension startup and DApp bridge
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: extension-smoke
         timeout-minutes: 5
         run: xvfb-run -a yarn workspace @onekeyhq/ext test:lavamoat --output "${{ runner.temp }}/lavamoat-extension-smoke"
@@ -573,9 +619,11 @@ jobs:
             lavamoat-babel-web-embed-${{ runner.os }}-
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
           for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
@@ -609,6 +657,7 @@ jobs:
           fi
 
       - name: Build protected Web Embed bundle
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           WEB_EMBED_SKIP_POSTBUILD: 'true'
@@ -616,6 +665,7 @@ jobs:
         run: yarn lavamoat:build:web-embed
 
       - name: Verify protected Web Embed navigation and lazy API dispatch
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: web-embed-smoke
         timeout-minutes: 10
         run: |
@@ -666,9 +716,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Install Chromium for protected runtime validation
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
           for profile in onekey-lavamoat-ci-chromium onekey-lavamoat-ci-electron; do
@@ -709,6 +761,7 @@ jobs:
           fi
 
       - name: Build protected CLI, Desktop Node, and build-tools bundles
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: |
@@ -718,6 +771,7 @@ jobs:
           yarn lavamoat:build:node-build
 
       - name: Verify protected preload isolation and IPC
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: preload-smoke
         run: xvfb-run -a yarn workspace @onekeyhq/desktop test:preload:lavamoat --production-output --output "${{ runner.temp }}/lavamoat-preload-smoke"
 
@@ -730,6 +784,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Verify protected CLI schema and offline commands
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: cli-smoke
         timeout-minutes: 5
         run: yarn workspace @onekeyfe/cli test:lavamoat --production-output --output "${{ runner.temp }}/lavamoat-cli-smoke"
@@ -743,6 +798,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Verify protected Desktop utility processes
+        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         id: services-smoke
         timeout-minutes: 5
         run: xvfb-run -a yarn workspace @onekeyhq/desktop test:services:lavamoat --production-output --output "${{ runner.temp }}/lavamoat-services-smoke"
@@ -811,3 +867,13 @@ jobs:
             echo "::error::One or more LavaMoat validation jobs failed or were cancelled."
             exit 1
           fi
+
+  notify-failure:
+    needs: validate
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: lavamoat
