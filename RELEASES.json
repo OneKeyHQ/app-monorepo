@@ -1,0 +1,18 @@
+[
+  {
+    "seq": 1,
+    "commit": "0cfb97aaf6f9cd0e6e8ac606e6fa06e7e32a0404",
+    "date": "2026-12-03T03:30:24Z",
+    "prs": [
+      "#14884",
+      "#14889",
+      "#14890",
+      "#14900",
+      "#14901",
+      "#14906",
+      "#14917",
+      "#14924"
+    ],
+    "notes": "fix: delist Manta Atlantic from the client (OK-68301) (#14884), fix: isolate Neo N3 address validation and recover URL account navigation (#14889), fix: filter spot pairs in split-view token search (OK-68268) (#14890), fix: show region warnings for private Swap and Send (OK-68317) (#14900), fix: draw the wallet market chart with the native chart (OK-68323) (#14901), feat: ask Pro 2 Prime claimers where they first heard about OneKey (OK-68119) (#14906), fix: let iOS swipe back from the native chart edge (OK-68383) (#14917), fix: remove Infini pending recovery settings entry (#14924)"
+  }
+]
