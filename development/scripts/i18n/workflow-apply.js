@@ -318,19 +318,67 @@ async function writeEntries(plan, client, receipt, receiptFile) {
   }
 }
 
-function proposalFor(plan) {
-  const branch = plan.workspace.branch;
+const JIRA_BROWSE_URL = 'https://onekeyhq.atlassian.net/browse/';
+// Jira project keys that may appear in app-monorepo branch names. Only listed
+// projects are matched: a generic `[A-Z]+-?\d+` pattern would also take words
+// such as `beta2`, `es2022` or `fix-1234` for issue keys.
+const JIRA_PROJECTS = ['OK'];
+const JIRA_KEY = new RegExp(
+  `(?<![A-Za-z0-9])(${JIRA_PROJECTS.join('|')})-?(\\d+)(?![A-Za-z0-9])`,
+  'gi',
+);
+
+/**
+ * Removes Jira issue keys (`OK-123`, `ok123`) from a branch name. GitHub for
+ * Jira links and transitions issues named in a PR's title, commits or branch,
+ * and only app-monorepo / app-modules PRs may do that, so onekey-i18n PRs
+ * carry the keys in their body instead (which it does not scan).
+ */
+function stripJiraKeys(branch) {
+  const keys = [];
+  const stripped = branch.replace(JIRA_KEY, (_match, project, number) => {
+    const key = `${project.toUpperCase()}-${number}`;
+    if (!keys.includes(key)) keys.push(key);
+    return '';
+  });
+  if (!keys.length) return { branch, keys };
   return {
-    title: `feat: app copy from ${branch}`,
+    branch: stripped
+      .split('/')
+      .map((part) =>
+        part
+          .replace(/[-_]{2,}/g, (run) => run[0])
+          .replace(/^[-_]+|[-_]+$/g, ''),
+      )
+      .filter(Boolean)
+      .join('/'),
+    keys,
+  };
+}
+
+function proposalFor(plan) {
+  const approval = plan.approval.slice(0, 12);
+  const { branch, keys } = stripJiraKeys(plan.workspace.branch);
+  // A branch named only after an issue keeps a stable, key-free label.
+  const label = branch || `plan-${approval}`;
+  return {
+    title: `feat: app copy from ${label}`,
     body: [
-      `Copy for app-monorepo branch \`${branch}\` (${plan.mode} mode, approval \`${plan.approval.slice(0, 12)}\`).`,
+      branch
+        ? `Copy for app-monorepo branch \`${branch}\` (${plan.mode} mode, approval \`${approval}\`).`
+        : `Copy for app-monorepo (${plan.mode} mode, approval \`${approval}\`).`,
+      ...(keys.length
+        ? ['', ...keys.map((key) => `Jira: ${JIRA_BROWSE_URL}${key}`)]
+        : []),
       '',
       ...plan.entries.map((entry) => `- \`${entry.key}\``),
       '',
     ].join('\n'),
-    branchHint: `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`,
+    branchHint: branch
+      ? `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`
+      : 'app',
     // One branch per approved plan, so a rerun finds the PR it already opened.
-    key: plan.approval.slice(0, 12),
+    key: approval,
   };
 }
 
@@ -361,4 +409,6 @@ module.exports = {
   verifyRemote,
   verifyProject,
   inspectEntry,
+  proposalFor,
+  stripJiraKeys,
 };
