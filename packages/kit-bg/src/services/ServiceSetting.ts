@@ -1183,6 +1183,15 @@ class ServiceSetting extends ServiceBase {
   }
 
   @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
+    );
+  }
+
+  @backgroundMethod()
   public async getEnableBTCFreshAddress() {
     const { enableBTCFreshAddress } = await settingsPersistAtom.get();
     return enableBTCFreshAddress ?? false;
