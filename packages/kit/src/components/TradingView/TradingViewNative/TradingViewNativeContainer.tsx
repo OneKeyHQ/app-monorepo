@@ -72,6 +72,7 @@ import {
   getTradingViewNativeDebugErrorMessage,
 } from './data/tradingViewNativeDebugLogger';
 import {
+  buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
   getTradingViewNativeKLineInterval,
   getTradingViewNativeKLineIntervalForTimeRange,
@@ -1139,6 +1140,15 @@ const TradingViewNativeContent = memo(
       ],
     );
 
+    const getCalendarInitialTimeRange = useCallback(
+      () =>
+        buildTradingViewNativeCalendarInitialTimeRange({
+          interval: intervalConfig.activeInterval,
+          visibleRange: getVisibleTimeRange(),
+        }),
+      [getVisibleTimeRange, intervalConfig.activeInterval],
+    );
+
     const handleCalendarPanelSubmit = useCallback(
       (payload: ICalendarPanelSubmitPayload) => {
         const target: ITradingViewNativeViewportTarget =
@@ -1575,6 +1585,7 @@ const TradingViewNativeContent = memo(
         storageNamespace={storageNamespace}
         activeChartType={chartType}
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={isCompactDisplayMode}
         enableNativeChartSettings={enableNativeChartSettings}
         renderMobileIntervals={

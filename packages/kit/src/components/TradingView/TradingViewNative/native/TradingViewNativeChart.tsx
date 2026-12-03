@@ -793,8 +793,14 @@ export const TradingViewNativeChart = memo(
     }, []);
 
     const handleVisiblePointRangeChange = useCallback(
-      (startIndex: number, endIndex: number, followsLive: boolean) => {
+      (
+        startIndex: number,
+        endIndex: number,
+        followsLive: boolean,
+        centerIndex: number,
+      ) => {
         onVisiblePointRangeChange?.({
+          centerIndex,
           endIndex,
           followsLive,
           startIndex,
@@ -878,13 +884,15 @@ export const TradingViewNativeChart = memo(
           (current.chartWidth !== previous?.chartWidth ||
             current.followsLive !== previous?.followsLive ||
             current.startIndex !== previous?.startIndex ||
-            current.endIndex !== previous?.endIndex)
+            current.endIndex !== previous?.endIndex ||
+            current.centerIndex !== previous?.centerIndex)
         ) {
           scheduleOnRN(
             handleVisiblePointRangeChange,
             current.startIndex,
             current.endIndex,
             current.followsLive,
+            current.centerIndex,
           );
         }
       },
