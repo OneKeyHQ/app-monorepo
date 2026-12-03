@@ -267,9 +267,11 @@ function TxConfirmActions(props: IProps) {
   // Developer setting for QA: a tx that is only signed needs no funds. A
   // TRON resource rental is paid before the signing whatever that setting
   // says, and an external account's connector sends the tx while signing
-  // it, so the balance check stays for both.
+  // it, so the balance check stays for both. It stays for a request from a
+  // site as well: the site is handed what was signed and can send it.
   const skipInsufficientBalanceCheck =
     getDevSettingsSkipInsufficientBalanceCheck(devSettings) &&
+    !sourceInfo &&
     !accountUtils.isExternalAccount({ accountId }) &&
     !(
       tronResourceRentalInfo?.isResourceRentalNeeded &&

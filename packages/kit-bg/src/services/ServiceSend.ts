@@ -2576,9 +2576,17 @@ class ServiceSend extends ServiceBase {
   // The confirm page let this tx through without the funds to pay for it
   // because nothing would be broadcast. Hold the background to that before
   // any keyring is invoked: an external account's connector sends the tx
-  // while signing it, and this runtime reads the setting on its own.
-  private async assertDevSignOnlyInForce({ accountId }: { accountId: string }) {
+  // while signing it, a site gets the signed tx back and can send it, and
+  // this runtime reads the setting on its own.
+  private async assertDevSignOnlyInForce({
+    accountId,
+    sourceInfo,
+  }: {
+    accountId: string;
+    sourceInfo: IBatchSignTransactionParamsBase['sourceInfo'];
+  }) {
     if (
+      sourceInfo ||
       accountUtils.isExternalAccount({ accountId }) ||
       !(await this.isAlwaysSignOnlySendTxInDev())
     ) {
@@ -2626,17 +2634,17 @@ class ServiceSend extends ServiceBase {
       devSignOnlyRequired,
     } = params;
     if (devSignOnlyRequired) {
-      await this.assertDevSignOnlyInForce({ accountId });
+      await this.assertDevSignOnlyInForce({ accountId, sourceInfo });
     }
-    // Decided once for the request. One admitted as sign-only above stays
-    // one for every tx of it, whatever the setting reads later on.
-    const isSignOnlyInDev =
-      Boolean(devSignOnlyRequired) ||
-      (await this.isAlwaysSignOnlySendTxInDev());
     // Decided before any broadcast: nothing may throw after one. Developer
-    // mode "always sign only" signs without broadcasting, so it uses nothing.
+    // mode "always sign only" signs without broadcasting, so it uses nothing;
+    // a request admitted as sign-only above stays one whatever the setting
+    // reads later on.
     const broadcastUsage =
-      freeTrialUsage && !signOnly && !isSignOnlyInDev
+      freeTrialUsage &&
+      !signOnly &&
+      !devSignOnlyRequired &&
+      !(await this.isAlwaysSignOnlySendTxInDev())
         ? freeTrialUsage
         : undefined;
 

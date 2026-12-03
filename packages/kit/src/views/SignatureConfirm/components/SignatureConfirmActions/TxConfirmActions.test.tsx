@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 /* cspell:ignore Infini */
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
@@ -1753,13 +1753,17 @@ describe('TxConfirmActions sign-only balance check override', () => {
     mockSendTxStatus = { isSubmitting: false };
   });
 
-  const renderScreen = (accountId: string) =>
+  const renderScreen = (
+    accountId: string,
+    sourceInfo?: ComponentProps<typeof TxConfirmActions>['sourceInfo'],
+  ) =>
     render(
       <TxConfirmActions
         accountId={accountId}
         networkId="evm--1"
         securityCheckConfirmation="none"
         securityCheckAcknowledgementKey="tx-1"
+        sourceInfo={sourceInfo}
       />,
     );
 
@@ -1781,6 +1785,18 @@ describe('TxConfirmActions sign-only balance check override', () => {
 
   it('keeps the check for an external account, whose wallet sends on signing', () => {
     renderScreen('external--60--wallet-1');
+
+    expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
+  });
+
+  it('keeps the check for a request from a site, which gets the signed tx back', () => {
+    renderScreen('hd-1--0', {
+      id: 'request-1',
+      origin: 'https://site.example',
+      hostname: 'site.example',
+      scope: 'ethereum',
+      data: { method: 'eth_sendTransaction' },
+    } as ComponentProps<typeof TxConfirmActions>['sourceInfo']);
 
     expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
   });

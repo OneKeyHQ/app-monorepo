@@ -143,7 +143,8 @@ export interface IDevSettings {
   // bulk send of 50 recipients) without funding the test account. Only
   // honored together with alwaysSignOnlySendTx: nothing signed this way is
   // broadcast. Not honored for external accounts, whose connected wallet
-  // sends the tx while signing it.
+  // sends the tx while signing it, nor for a request from a site, which
+  // gets the signed tx back.
   skipInsufficientBalanceCheckWhenSignOnly?: boolean;
   // Disable custom User-Agent injection (debug only).
   // When true, buildCustomUA() returns null, all call sites fall back to

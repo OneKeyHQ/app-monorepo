@@ -122,7 +122,10 @@ function makeService(devSetting: {
 
 function sendFromUi(
   service: ServiceSend,
-  params: Pick<IBatchParams, 'accountId' | 'devSignOnlyRequired'>,
+  params: Pick<
+    IBatchParams,
+    'accountId' | 'devSignOnlyRequired' | 'sourceInfo'
+  >,
 ) {
   const batchParams: IBatchParams = {
     networkId,
@@ -175,6 +178,26 @@ describe('ServiceSend.batchSignAndSendTransaction devSignOnlyRequired', () => {
       sendFromUi(service, {
         accountId: 'external--60--wallet-1',
         devSignOnlyRequired: true,
+      }),
+    ).rejects.toThrow('this transaction would be sent');
+
+    expect(signAndSend).not.toHaveBeenCalled();
+  });
+
+  test('refuses a request from a site, which gets the signed tx back', async () => {
+    const { service, signAndSend } = makeService(signOnlyDevSetting);
+
+    await expect(
+      sendFromUi(service, {
+        accountId: 'hd-1--0',
+        devSignOnlyRequired: true,
+        sourceInfo: {
+          id: 'request-1',
+          origin: 'https://site.example',
+          hostname: 'site.example',
+          scope: 'ethereum',
+          data: { method: 'eth_sendTransaction' },
+        } as IBatchParams['sourceInfo'],
       }),
     ).rejects.toThrow('this transaction would be sent');
 
