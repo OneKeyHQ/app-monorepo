@@ -591,4 +591,28 @@ describe('SwapHeaderContainer', () => {
     expect(queryByText(ETranslations.swap_history_title)).toBeNull();
     expect(getByTestId('swap-header-right-actions')).toBeTruthy();
   });
+
+  it('keeps the K-line in the home column but not on a Market page', () => {
+    const { getByTestId, unmount } = render(
+      <SwapHeaderContainer singleSwapBridgeTab singleSwapBridgeTitle="Swap" />,
+    );
+    // The home column has no chart beside it.
+    expect(
+      getByTestId('swap-header-right-actions').getAttribute('data-hide-kline'),
+    ).toBe('false');
+    unmount();
+
+    const market = render(
+      <SwapHeaderContainer
+        singleSwapBridgeTab
+        enterFrom={ESwapSource.MARKET}
+      />,
+    );
+    // The Market page shows its own chart next to the form.
+    expect(
+      market
+        .getByTestId('swap-header-right-actions')
+        .getAttribute('data-hide-kline'),
+    ).toBe('true');
+  });
 });
