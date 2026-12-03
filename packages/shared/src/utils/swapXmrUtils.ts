@@ -1,21 +1,26 @@
 import { presetNetworksMap } from '../config/presetNetworks';
-import { XMR_COINGECKO_ID } from '../config/xmr';
+import { XMR_COINGECKO_ID, XMR_DECIMALS } from '../config/xmr';
 import platformEnv from '../platformEnv';
 
 import type { ISwapToken } from '../../types/swap/types';
 
-export function isXmrSwapNetwork(networkId?: string) {
+export function isXmrSwapNetwork(networkId?: unknown) {
   return networkId === presetNetworksMap.xmr.id;
 }
 
-export function normalizeXmrSwapTokenBalanceMultiplier(token: ISwapToken) {
-  if (
-    isXmrSwapNetwork(token.networkId) &&
-    token.balanceMultiplier !== undefined
-  ) {
-    return { ...token, balanceMultiplier: undefined };
+export function normalizeXmrSwapToken(token: ISwapToken) {
+  if (!isXmrSwapNetwork(token.networkId)) {
+    return token;
   }
-  return token;
+  const symbol =
+    token.isNative === true &&
+    token.contractAddress === '' &&
+    token.decimals === XMR_DECIMALS
+      ? presetNetworksMap.xmr.symbol
+      : token.symbol;
+  return symbol === token.symbol && token.balanceMultiplier === undefined
+    ? token
+    : { ...token, symbol, balanceMultiplier: undefined };
 }
 
 export function isXmrUnavailableOnWeb(networkId?: string) {

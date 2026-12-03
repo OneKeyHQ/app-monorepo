@@ -682,8 +682,12 @@ describe('jotaiContextStore reset flow', () => {
     });
   });
 
-  it.each([EJotaiContextStoreNames.swap, EJotaiContextStoreNames.swapHomeMore])(
-    'restores native XMR without a multiplier in %s',
+  it.each([
+    EJotaiContextStoreNames.swap,
+    EJotaiContextStoreNames.swapHomeMore,
+    EJotaiContextStoreNames.swapHomeTradePanel,
+  ])(
+    'restores native XMR and eligible receive multipliers in %s',
     (storeName) => {
       const xmr = {
         networkId: 'xmr--0',
@@ -702,7 +706,7 @@ describe('jotaiContextStore reset flow', () => {
       const globalCache = globalThis as IGlobalColdStartSnapshot;
       globalCache.__ONEKEY_CTX_ATOM_SNAPSHOT__ = {
         [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom}`]:
-          { ...xmr, balanceMultiplier: '2' },
+          { ...xmr, symbol: 'xmr', balanceMultiplier: '2' },
         [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom}`]:
           otherToken,
       };
@@ -714,6 +718,46 @@ describe('jotaiContextStore reset flow', () => {
 
       expect(store.get(swapSelectFromTokenAtom())).toEqual(xmr);
       expect(store.get(swapSelectToTokenAtom())).toEqual(otherToken);
+    },
+  );
+
+  it.each([true, false])(
+    'restores an EVM receive token for a saved XMR pair (native: %s)',
+    (isNative) => {
+      const storeName = EJotaiContextStoreNames.swapHomeMore;
+      const receiveToken = {
+        networkId: 'evm--1',
+        contractAddress: isNative ? '' : '0xtoken',
+        symbol: isNative ? 'ETH' : 'TOKEN',
+        decimals: 18,
+        isNative,
+        balanceMultiplier: isNative ? '1' : '1.25',
+      };
+      const globalCache = globalThis as IGlobalColdStartSnapshot;
+      globalCache.__ONEKEY_CTX_ATOM_SNAPSHOT__ = {
+        [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom}`]:
+          {
+            networkId: 'xmr--0',
+            contractAddress: '',
+            symbol: 'XMR',
+            decimals: 12,
+            isNative: true,
+          },
+        [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom}`]:
+          receiveToken,
+      };
+      platformEnv.isNative = true;
+
+      const store = jotaiContextStore.prepareStoreForImmediateUse({
+        storeName,
+      });
+
+      expect(store.get(swapSelectToTokenAtom())).toEqual({
+        ...receiveToken,
+        balanceMultiplier: isNative
+          ? undefined
+          : receiveToken.balanceMultiplier,
+      });
     },
   );
 

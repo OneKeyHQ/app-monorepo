@@ -8,10 +8,8 @@ import { getNetworkIdsMap } from '../config/networkIds';
 import { XMR_DECIMALS } from '../config/xmr';
 
 import { generateUUID } from './miscUtils';
-import {
-  isXmrSwapNetwork,
-  normalizeXmrSwapTokenBalanceMultiplier,
-} from './swapXmrUtils';
+import { isXmrSwapNetwork, normalizeXmrSwapToken } from './swapXmrUtils';
+import tokenRebaseUtils from './tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from './tokenUtils';
 
 import type {
@@ -113,12 +111,20 @@ export function getSwapNetworkDefaultTokenPair(
       fromToken,
       swapNetworks,
     });
-    return counterpart
-      ? {
-          fromToken: normalizeXmrSwapTokenBalanceMultiplier(fromToken),
-          toToken: counterpart,
-        }
-      : undefined;
+    if (!counterpart) {
+      return undefined;
+    }
+    // Only seed multiplier metadata for tokens Swap can revalidate.
+    const toTokenCanScale =
+      counterpart.isNative !== true &&
+      tokenRebaseUtils.supportsBalanceMultiplierLookup(counterpart);
+    return {
+      fromToken: normalizeXmrSwapToken(fromToken),
+      toToken:
+        counterpart.balanceMultiplier !== undefined && !toTokenCanScale
+          ? { ...counterpart, balanceMultiplier: undefined }
+          : counterpart,
+    };
   }
   if (
     !network ||
@@ -217,7 +223,7 @@ function getConfiguredNativeCrossChainCounterpart({
   );
   return targetNetwork?.supportCrossChainSwap ||
     (targetNetwork?.supportSingleSwap && !isXmrSwapNetwork(fromToken.networkId))
-    ? normalizeXmrSwapTokenBalanceMultiplier(configuredTo)
+    ? normalizeXmrSwapToken(configuredTo)
     : undefined;
 }
 

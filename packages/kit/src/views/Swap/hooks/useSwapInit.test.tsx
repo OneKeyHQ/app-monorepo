@@ -2689,7 +2689,7 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
             supportCrossChainSwap: true,
             supportSingleSwap: false,
             defaultSelectTokenDetail: {
-              from: { ...xmr, balanceMultiplier: '2' },
+              from: { ...xmr, symbol: 'xmr', balanceMultiplier: '2' },
               to: configuredTo,
             },
           },
